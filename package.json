@@ -3,27 +3,29 @@
   "version": "0.0.1",
   "private": true,
   "description": "pilot template",
-  "author": "Libon",
-  "packageManager": "pnpm@10.15.0",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/libondev/pilot.git"
-  },
-  "homepage": "https://github.com/libondev/pilot#readme",
   "keywords": [
     "electron",
     "vite",
     "vue",
     "vue3"
   ],
+  "homepage": "https://github.com/libondev/pilot#readme",
   "license": "MIT",
+  "author": "Libon",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/libondev/pilot.git"
+  },
   "type": "module",
   "main": "dist-electron/main/index.js",
   "scripts": {
     "dev": "vp dev",
     "build": "vue-tsc --noEmit && vp build && electron-builder",
     "preview": "vp preview",
-    "prepare": "vp config"
+    "prepare": "vp config",
+    "check": "vp check --fix",
+    "lint": "vp lint --fix",
+    "fmt": "vp fmt"
   },
   "dependencies": {
     "@gdsicon/vue": "^1.0.9",
@@ -52,5 +54,6 @@
   "volta": {
     "node": "24.19.0",
     "pnpm": "10.15.0"
-  }
+  },
+  "packageManager": "pnpm@10.15.0"
 }
