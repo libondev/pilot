@@ -28,6 +28,7 @@
     "fmt": "vp fmt"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "catalog:",
     "@gdsicon/vue": "catalog:",
     "@opencode-ai/models": "catalog:",
     "@pierre/diffs": "catalog:",
