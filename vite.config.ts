@@ -2,6 +2,7 @@ import GdsiResolver from '@gdsicon/vue/resolver'
 import Tailwindcss from '@tailwindcss/vite'
 import Vue from '@vitejs/plugin-vue'
 import PxdResolver from 'pxd/resolver'
+import AutoImport from 'unplugin-auto-import/vite'
 import { FileSystemHMRIconLoader } from 'unplugin-icons/loaders'
 import IconsResolver from 'unplugin-icons/resolver'
 import Icons from 'unplugin-icons/vite'
@@ -64,6 +65,10 @@ export default defineConfig(({ command }) => {
       }),
       Vue(),
       Tailwindcss(),
+      AutoImport({
+        imports: ['vue', { 'vue-router/auto-routes': ['routes', 'handleHotUpdate'] }],
+        dts: 'src/types/auto-imports.d.ts',
+      }),
       Components({
         resolvers: [
           IconsResolver({
