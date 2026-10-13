@@ -3,7 +3,7 @@ import AppHeader from './components/AppHeader.vue'
 </script>
 
 <template>
-  <PConfigProvider class="h-full">
+  <PConfigProvider size="sm" class="h-full">
     <AppHeader title="Pilot" />
 
     <main class="app-main border-t">

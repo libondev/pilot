@@ -6,12 +6,66 @@ settings:
 
 catalogs:
   default:
+    '@gdsicon/vue':
+      specifier: ^1.0.9
+      version: 1.0.9
+    '@opencode-ai/models':
+      specifier: ^0.0.103
+      version: 0.0.103
+    '@pierre/diffs':
+      specifier: ^1.5.2
+      version: 1.5.2
+    '@tailwindcss/vite':
+      specifier: ^4.3.3
+      version: 4.3.3
+    '@types/node':
+      specifier: ^24.19.2
+      version: 24.19.2
+    '@vitejs/plugin-vue':
+      specifier: ^6.0.10
+      version: 6.0.10
+    electron:
+      specifier: ^44.7.0
+      version: 44.7.0
+    electron-builder:
+      specifier: ^26.15.3
+      version: 26.15.3
+    pxd:
+      specifier: ^0.1.2
+      version: 0.1.2
+    tailwindcss:
+      specifier: ^4.3.3
+      version: 4.3.3
+    typescript:
+      specifier: ^6.0.3
+      version: 6.0.3
+    unplugin-icons:
+      specifier: ^24.0.0
+      version: 24.0.0
+    unplugin-vue-components:
+      specifier: ^32.1.0
+      version: 32.1.0
     vite:
       specifier: npm:@voidzero-dev/vite-plus-core@1.1.0
       version: 1.1.0
+    vite-plugin-electron:
+      specifier: ^1.1.2
+      version: 1.1.2
+    vite-plugin-electron-renderer:
+      specifier: ^1.0.0
+      version: 1.0.0
     vite-plus:
       specifier: 1.1.0
       version: 1.1.0
+    vue:
+      specifier: ^3.5.43
+      version: 3.5.43
+    vue-router:
+      specifier: ^5.4.0
+      version: 5.4.0
+    vue-tsc:
+      specifier: ^3.3.13
+      version: 3.3.13
 
 overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@1.1.0
@@ -21,65 +75,65 @@ importers:
   .:
     dependencies:
       '@gdsicon/vue':
-        specifier: ^1.0.9
+        specifier: 'catalog:'
         version: 1.0.9(vue@3.5.43(typescript@6.0.3))
       '@opencode-ai/models':
-        specifier: ^0.0.103
+        specifier: 'catalog:'
         version: 0.0.103
       '@pierre/diffs':
-        specifier: ^1.5.2
+        specifier: 'catalog:'
         version: 1.5.2(@shikijs/themes@4.5.0)
       pxd:
-        specifier: ^0.1.1
-        version: 0.1.1(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3)))(@vue/compiler-sfc@3.5.43)(vue@3.5.43(typescript@6.0.3)))(vue@3.5.43(typescript@6.0.3))
+        specifier: 'catalog:'
+        version: 0.1.2(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3)))(@vue/compiler-sfc@3.5.43)(vue@3.5.43(typescript@6.0.3)))(vue@3.5.43(typescript@6.0.3))
     devDependencies:
       '@tailwindcss/vite':
-        specifier: ^4.3.3
+        specifier: 'catalog:'
         version: 4.3.3(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3)))
       '@types/node':
-        specifier: ^24.19.2
+        specifier: 'catalog:'
         version: 24.19.2
       '@vitejs/plugin-vue':
-        specifier: ^6.0.10
+        specifier: 'catalog:'
         version: 6.0.10(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3)))(vue@3.5.43(typescript@6.0.3))
       electron:
-        specifier: ^44.7.0
+        specifier: 'catalog:'
         version: 44.7.0
       electron-builder:
-        specifier: ^26.15.3
+        specifier: 'catalog:'
         version: 26.15.3(electron-builder-squirrel-windows@26.15.3)
       tailwindcss:
-        specifier: ^4.3.3
+        specifier: 'catalog:'
         version: 4.3.3
       typescript:
-        specifier: ^6.0.3
+        specifier: 'catalog:'
         version: 6.0.3
       unplugin-icons:
-        specifier: ^24.0.0
+        specifier: 'catalog:'
         version: 24.0.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3)))(@vue/compiler-sfc@3.5.43)
       unplugin-vue-components:
-        specifier: ^32.1.0
+        specifier: 'catalog:'
         version: 32.1.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3)))(vue@3.5.43(typescript@6.0.3))
       vite:
         specifier: 'catalog:'
         version: '@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3))'
       vite-plugin-electron:
-        specifier: ^1.1.2
+        specifier: 'catalog:'
         version: 1.1.2(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3)))(vite-plugin-electron-renderer@1.0.0)
       vite-plugin-electron-renderer:
-        specifier: ^1.0.0
+        specifier: 'catalog:'
         version: 1.0.0
       vite-plus:
         specifier: 'catalog:'
         version: 1.1.0(@types/node@24.19.2)(@vitest/ui@5.0.3(vitest@5.0.3))(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3))
       vue:
-        specifier: ^3.5.43
+        specifier: 'catalog:'
         version: 3.5.43(typescript@6.0.3)
       vue-router:
-        specifier: ^5.4.0
+        specifier: 'catalog:'
         version: 5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3)))(@vue/compiler-sfc@3.5.43)(vue@3.5.43(typescript@6.0.3))
       vue-tsc:
-        specifier: ^3.3.13
+        specifier: 'catalog:'
         version: 3.3.13(typescript@6.0.3)
 
 packages:
@@ -2221,11 +2275,11 @@ packages:
     resolution: {integrity: sha512-BbubeCEyTuQjVMakvJQ/Sxbc93F2pwmbsxONT/ZRrwU7Ua38d8unYTwXpTVLAKJ4BDuH9IGztCjQcd/N/39Dvg==}
     engines: {node: '>=16.0.0'}
 
-  pxd@0.1.1:
-    resolution: {integrity: sha512-Dl77tZJiDKfGqv2kHxdYVycFYhPN9lriEjNF/AhfdgJpiCz/VkJYZMQIjRJYnYJX8JWs4CFFxGs7jcrgQONESw==}
+  pxd@0.1.2:
+    resolution: {integrity: sha512-IHfIp9EueolEmyS7s/RFPcJe8B215wnJoQzosgKMQewYryf2zSIPoGcqKB8GeWYMTRJB91QKhz4CnB67P8Ov/w==}
     peerDependencies:
       vue: '>=2.7.0 <3.0.0 || >=3.2.0'
-      vue-router: ^4.0.0
+      vue-router: ^3.5.0 || ^4.0.0
     peerDependenciesMeta:
       vue-router:
         optional: true
@@ -4814,7 +4868,7 @@ snapshots:
 
   pvutils@1.2.0: {}
 
-  pxd@0.1.1(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3)))(@vue/compiler-sfc@3.5.43)(vue@3.5.43(typescript@6.0.3)))(vue@3.5.43(typescript@6.0.3)):
+  pxd@0.1.2(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3)))(@vue/compiler-sfc@3.5.43)(vue@3.5.43(typescript@6.0.3)))(vue@3.5.43(typescript@6.0.3)):
     dependencies:
       '@chenglou/pretext': 0.0.9
       '@floating-ui/dom': 1.8.0

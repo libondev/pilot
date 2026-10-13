@@ -28,28 +28,28 @@
     "fmt": "vp fmt"
   },
   "dependencies": {
-    "@gdsicon/vue": "^1.0.9",
-    "@opencode-ai/models": "^0.0.103",
-    "@pierre/diffs": "^1.5.2",
-    "pxd": "^0.1.1"
+    "@gdsicon/vue": "catalog:",
+    "@opencode-ai/models": "catalog:",
+    "@pierre/diffs": "catalog:",
+    "pxd": "catalog:"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.3",
-    "@types/node": "^24.19.2",
-    "@vitejs/plugin-vue": "^6.0.10",
-    "electron": "^44.7.0",
-    "electron-builder": "^26.15.3",
-    "tailwindcss": "^4.3.3",
-    "typescript": "^6.0.3",
-    "unplugin-icons": "^24.0.0",
-    "unplugin-vue-components": "^32.1.0",
+    "@tailwindcss/vite": "catalog:",
+    "@types/node": "catalog:",
+    "@vitejs/plugin-vue": "catalog:",
+    "electron": "catalog:",
+    "electron-builder": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "unplugin-icons": "catalog:",
+    "unplugin-vue-components": "catalog:",
     "vite": "catalog:",
-    "vite-plugin-electron": "^1.1.2",
-    "vite-plugin-electron-renderer": "^1.0.0",
+    "vite-plugin-electron": "catalog:",
+    "vite-plugin-electron-renderer": "catalog:",
     "vite-plus": "catalog:",
-    "vue": "^3.5.43",
-    "vue-router": "^5.4.0",
-    "vue-tsc": "^3.3.13"
+    "vue": "catalog:",
+    "vue-router": "catalog:",
+    "vue-tsc": "catalog:"
   },
   "volta": {
     "node": "24.19.0",
