@@ -4,6 +4,7 @@
   "private": true,
   "description": "pilot template",
   "author": "Libon",
+  "packageManager": "pnpm@10.15.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/libondev/pilot.git"
