@@ -21,6 +21,15 @@
     "source.fixAll.eslint": "never",
     // "source.removeUnusedImports": "explicit"
   },
+  "[vue]": {
+    "editor.defaultFormatter": "oxc.oxc-vscode"
+  },
+  "[typescript]": {
+    "editor.defaultFormatter": "oxc.oxc-vscode"
+  },
+  "[javascript]": {
+    "editor.defaultFormatter": "oxc.oxc-vscode"
+  },
   "tailwindCSS.classAttributes": [
     "class",
     "className",
