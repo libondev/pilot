@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import type { ChromeColors } from '../electron/electron-env'
 
 // Required by Vite+'s type checker (tsgolint): it has no .vue support of its own
 declare module '*.vue' {
@@ -10,7 +11,7 @@ declare module '*.vue' {
 interface Window {
   // expose in the `electron/preload/index.ts`
   electronAPI: {
-    setTitleBarOverlay: (palette: { color: string; symbolColor: string }) => void
+    setChromeColors: (colors: ChromeColors) => void
     onMainProcessMessage: (callback: (message: string) => void) => () => void
   }
 }

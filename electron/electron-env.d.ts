@@ -2,7 +2,6 @@
 
 declare namespace NodeJS {
   interface ProcessEnv {
-    VSCODE_DEBUG?: 'true'
     /**
      * The built directory structure
      *
@@ -21,3 +20,5 @@ declare namespace NodeJS {
     VITE_PUBLIC: string
   }
 }
+
+export type ChromeColors = { backgroundColor: string; symbolColor: string }

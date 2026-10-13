@@ -10,6 +10,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import type { ChromeColors } from '../electron-env'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -78,17 +79,25 @@ app.on('web-contents-created', (_event, contents) => {
 
 const TITLE_BAR_HEIGHT = 40
 
-// Initial overlay colors, mirroring pxd's light theme; the renderer re-syncs them on theme change
-const initialTitleBarOverlay = {
-  color: '#f7f7f7',
-  symbolColor: '#171717',
+// The page paints the caption strip itself, so the overlay stays transparent and the strip
+// follows the app theme without a color we would have to keep in sync
+const titleBarOverlay = (symbolColor: string) => ({
+  color: '#00000000',
+  symbolColor,
   height: TITLE_BAR_HEIGHT,
-}
+})
+
+// Initial colors, mirroring pxd's light theme; the renderer re-syncs them after it mounts
+const initialChrome: ChromeColors = { backgroundColor: '#f7f7f7', symbolColor: '#171717' }
 
 async function createWindow() {
   const options: BrowserWindowConstructorOptions = {
     title: 'Main window',
     titleBarStyle: 'hidden',
+    show: false,
+    // Windows fills the pixels the renderer has not caught up with using this color, so it
+    // follows the title bar instead of the default white
+    backgroundColor: initialChrome.backgroundColor,
     minWidth: 375,
     minHeight: 667,
     // icon: path.join(process.env.VITE_PUBLIC, 'favicon.ico'),
@@ -97,11 +106,14 @@ async function createWindow() {
 
   // macOS keeps traffic lights under 'hidden'; Windows/Linux need the overlay for any controls
   if (process.platform !== 'darwin') {
-    options.titleBarOverlay = initialTitleBarOverlay
+    options.titleBarOverlay = titleBarOverlay(initialChrome.symbolColor)
   }
 
   const mainWindow = new BrowserWindow(options)
   win = mainWindow
+
+  // The renderer reports the real palette right after mount, so hold the window back until then
+  mainWindow.once('ready-to-show', () => mainWindow.show())
 
   mainWindow.on('closed', () => {
     if (win === mainWindow) {
@@ -125,13 +137,20 @@ async function createWindow() {
 // Window controls for the renderer's own header
 const senderWindow = (sender: WebContents) => BrowserWindow.fromWebContents(sender)
 
-// The overlay buttons are painted by the OS, so they only follow the app theme when told to
-ipcMain.on(
-  'window:set-title-bar-overlay',
-  ({ sender }, palette: { color: string; symbolColor: string }) => {
-    senderWindow(sender)?.setTitleBarOverlay({ ...palette, height: TITLE_BAR_HEIGHT })
-  },
-)
+// The overlay glyphs and the window background are drawn outside the renderer, so both only
+// follow the app theme when told to
+ipcMain.on('window:set-chrome-colors', ({ sender }, chrome: ChromeColors) => {
+  const target = senderWindow(sender)
+  if (!target) {
+    return
+  }
+
+  if (process.platform !== 'darwin') {
+    target.setTitleBarOverlay(titleBarOverlay(chrome.symbolColor))
+  }
+
+  target.setBackgroundColor(chrome.backgroundColor)
+})
 
 void app.whenReady().then(createWindow)
 

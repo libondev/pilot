@@ -15,10 +15,10 @@ const toHex = (cssColor: string) => {
   return canvas.fillStyle as string
 }
 
-const syncTitleBarOverlay = () => {
+const syncChromeColors = () => {
   const tokens = getComputedStyle(document.documentElement)
-  controls.setTitleBarOverlay({
-    color: toHex(tokens.getPropertyValue('--color-background-200')),
+  controls.setChromeColors({
+    backgroundColor: toHex(tokens.getPropertyValue('--color-background-200')),
     symbolColor: toHex(tokens.getPropertyValue('--color-foreground')),
   })
 }
@@ -26,9 +26,9 @@ const syncTitleBarOverlay = () => {
 let observer: MutationObserver | undefined
 
 onMounted(() => {
-  syncTitleBarOverlay()
+  syncChromeColors()
 
-  observer = new MutationObserver(syncTitleBarOverlay)
+  observer = new MutationObserver(syncChromeColors)
   observer.observe(document.documentElement, { attributeFilter: ['class'] })
 })
 
@@ -36,20 +36,18 @@ onBeforeUnmount(() => observer?.disconnect())
 </script>
 
 <template>
-  <header class="app-header flex items-center ps-3 gap-2 select-none bg-background-200">
+  <header class="app-header shrink-0 flex items-center gap-2 select-none bg-background-200">
     <span class="text-sm font-medium truncate flex-1 text-foreground">{{ title }}</span>
   </header>
 </template>
 
 <style>
 .app-header {
-  margin-inline-start: env(titlebar-area-x, 5rem);
-  inline-size: env(titlebar-area-width, calc(100% - 5rem));
+  padding-inline-start: calc(env(titlebar-area-x, 5rem) + 0.75rem);
+  padding-inline-end: calc(
+    100% - env(titlebar-area-x, 5rem) - env(titlebar-area-width, calc(100% - 5rem)) + 0.75rem
+  );
   block-size: env(titlebar-area-height, 2.5rem);
   -webkit-app-region: drag;
-}
-
-.app-header--actions {
-  -webkit-app-region: no-drag;
 }
 </style>

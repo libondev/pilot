@@ -31,3 +31,4 @@ bun.lock
 
 components.d.ts
 typed-router.d.ts
+tsconfig.node.tsbuildinfo

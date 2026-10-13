@@ -1,4 +1,5 @@
 import { ipcRenderer, contextBridge, type IpcRendererEvent } from 'electron'
+import type { ChromeColors } from '../electron-env'
 
 // --------- Expose a narrow API to the Renderer process ---------
 // Add one method per channel you actually need. Exposing `ipcRenderer` itself would hand the
@@ -10,8 +11,8 @@ const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
 }
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  setTitleBarOverlay: (palette: { color: string; symbolColor: string }) =>
-    ipcRenderer.send('window:set-title-bar-overlay', palette),
+  setChromeColors: (colors: ChromeColors) =>
+    ipcRenderer.send('window:set-chrome-colors', colors),
   onMainProcessMessage: (callback: (message: string) => void) =>
     subscribe('main-process-message', callback),
 })
