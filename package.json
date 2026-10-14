@@ -28,6 +28,10 @@
     "fmt": "vp fmt"
   },
   "dependencies": {
+    "@comark/vue": "catalog:",
+    "@earendil-works/pi-agent-core": "catalog:",
+    "@earendil-works/pi-ai": "catalog:",
+    "@earendil-works/pi-coding-agent": "catalog:",
     "@fontsource-variable/inter": "catalog:",
     "@gdsicon/vue": "catalog:",
     "@opencode-ai/models": "catalog:",
