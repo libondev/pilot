@@ -92,6 +92,8 @@ export default defineConfig(({ command }) => {
       Components({
         resolvers: [
           IconsResolver({
+            prefix: 'I',
+            enabledCollections: ['lucide', 'tabler'],
             customCollections: ['app'],
           }),
           PxdResolver(),

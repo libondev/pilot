@@ -24,6 +24,12 @@ catalogs:
     '@gdsicon/vue':
       specifier: ^1.0.9
       version: 1.0.9
+    '@iconify-json/lucide':
+      specifier: ^1.2.144
+      version: 1.2.144
+    '@iconify-json/tabler':
+      specifier: ^1.2.42
+      version: 1.2.42
     '@opencode-ai/models':
       specifier: ^0.0.103
       version: 0.0.103
@@ -116,6 +122,9 @@ importers:
       '@gdsicon/vue':
         specifier: 'catalog:'
         version: 1.0.9(vue@3.5.43(typescript@6.0.3))
+      '@iconify-json/lucide':
+        specifier: 'catalog:'
+        version: 1.2.144
       '@opencode-ai/models':
         specifier: 'catalog:'
         version: 0.0.103
@@ -132,6 +141,9 @@ importers:
         specifier: 'catalog:'
         version: 0.1.2(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3))(yaml@2.9.0))(@vue/compiler-sfc@3.5.43)(vue@3.5.43(typescript@6.0.3)))(vue@3.5.43(typescript@6.0.3))
     devDependencies:
+      '@iconify-json/tabler':
+        specifier: 'catalog:'
+        version: 1.2.42
       '@tailwindcss/vite':
         specifier: 'catalog:'
         version: 4.3.3(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3))(yaml@2.9.0))
@@ -443,6 +455,12 @@ packages:
     peerDependenciesMeta:
       '@modelcontextprotocol/sdk':
         optional: true
+
+  '@iconify-json/lucide@1.2.144':
+    resolution: {integrity: sha512-b1+e91RGPd4lLck6nTXeoQFiu8z/G3pXNl/tbsqfleTSzDdI9hUzKYQSGiA6T86NmaI0FtrCDM9MjMhoCwtTMg==}
+
+  '@iconify-json/tabler@1.2.42':
+    resolution: {integrity: sha512-fObaBh/H2zJphk3lS1dWPUf/buuGaCHQXnB4UYgKOPXQub5Ac1qEu0AHRj/0+E2FEl8pWfgM2xQWzfz7ffcY+A==}
 
   '@iconify/types@2.0.0':
     resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
@@ -3852,6 +3870,14 @@ snapshots:
       - bufferutil
       - supports-color
       - utf-8-validate
+
+  '@iconify-json/lucide@1.2.144':
+    dependencies:
+      '@iconify/types': 2.0.0
+
+  '@iconify-json/tabler@1.2.42':
+    dependencies:
+      '@iconify/types': 2.0.0
 
   '@iconify/types@2.0.0': {}
 

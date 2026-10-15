@@ -34,6 +34,7 @@
     "@earendil-works/pi-coding-agent": "catalog:",
     "@fontsource-variable/inter": "catalog:",
     "@gdsicon/vue": "catalog:",
+    "@iconify-json/lucide": "catalog:",
     "@opencode-ai/models": "catalog:",
     "@pierre/diffs": "catalog:",
     "commander": "catalog:",
@@ -41,6 +42,8 @@
     "pxd": "catalog:"
   },
   "devDependencies": {
+    "@iconify-json/lucide": "catalog:",
+    "@iconify-json/tabler": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",
     "@vitejs/plugin-vue": "catalog:",
