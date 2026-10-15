@@ -7,6 +7,7 @@
     "output": "release/${version}"
   },
   "files": ["dist", "dist-electron"],
+  "extraResources": [{ "from": "cli-dist", "to": "cli" }],
   "mac": {
     "target": ["dmg"],
     "artifactName": "${productName}-Mac-${version}-Installer.${ext}"
@@ -24,7 +25,8 @@
     "oneClick": false,
     "perMachine": false,
     "allowToChangeInstallationDirectory": true,
-    "deleteAppDataOnUninstall": false
+    "deleteAppDataOnUninstall": false,
+    "include": "build/installer.nsh"
   },
   "linux": {
     "target": ["AppImage"],

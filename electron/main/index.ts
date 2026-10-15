@@ -1,3 +1,4 @@
+import type { ChromeColors } from '../electron-env'
 import {
   app,
   BrowserWindow,
@@ -9,12 +10,18 @@ import {
 } from 'electron'
 import os from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import type { ChromeColors } from '../electron-env'
+import { registerCliInstall } from './cli-install.js'
+import { registerSettings } from './settings.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 process.env.APP_ROOT = path.join(__dirname, '../..')
+
+// Not userData: the installer owns that directory and wipes it on uninstall, and an update runs the
+// uninstaller on the way through. Pinned here so the CLI, which cannot call app.getPath(), agrees.
+process.env.PILOT_HOME ??= path.join(app.getPath('home'), '.pilot')
 
 export const MAIN_DIST = path.join(process.env.APP_ROOT, 'dist-electron')
 export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
@@ -79,8 +86,7 @@ app.on('web-contents-created', (_event, contents) => {
 
 const TITLE_BAR_HEIGHT = 40
 
-// The page paints the caption strip itself, so the overlay stays transparent and the strip
-// follows the app theme without a color we would have to keep in sync
+// The page paints the caption strip itself, so the overlay stays transparent and follows the theme
 const titleBarOverlay = (symbolColor: string) => ({
   color: '#00000000',
   symbolColor,
@@ -95,8 +101,7 @@ async function createWindow() {
     title: 'Main window',
     titleBarStyle: 'hidden',
     show: false,
-    // Windows fills the pixels the renderer has not caught up with using this color, so it
-    // follows the title bar instead of the default white
+    // Windows paints uncovered pixels with this, so it follows the title bar instead of white
     backgroundColor: initialChrome.backgroundColor,
     minWidth: 375,
     minHeight: 667,
@@ -127,18 +132,12 @@ async function createWindow() {
   } else {
     void mainWindow.loadFile(indexHtml)
   }
-
-  // Test actively push message to the Electron-Renderer
-  mainWindow.webContents.on('did-finish-load', () => {
-    mainWindow.webContents.send('main-process-message', new Date().toLocaleString())
-  })
 }
 
-// Window controls for the renderer's own header
 const senderWindow = (sender: WebContents) => BrowserWindow.fromWebContents(sender)
 
-// The overlay glyphs and the window background are drawn outside the renderer, so both only
-// follow the app theme when told to
+// The overlay glyphs and the window background are painted outside the renderer, so both follow the
+// app theme only when told to
 ipcMain.on('window:set-chrome-colors', ({ sender }, chrome: ChromeColors) => {
   const target = senderWindow(sender)
   if (!target) {
@@ -152,7 +151,11 @@ ipcMain.on('window:set-chrome-colors', ({ sender }, chrome: ChromeColors) => {
   target.setBackgroundColor(chrome.backgroundColor)
 })
 
-void app.whenReady().then(createWindow)
+void app.whenReady().then(() => {
+  registerCliInstall()
+  registerSettings()
+  return createWindow()
+})
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

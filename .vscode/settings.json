@@ -1,6 +1,8 @@
 {
   "js/ts.tsdk.path": "node_modules/typescript/lib",
   "js/ts.tsc.autoDetect": "off",
+  "js/ts.preferences.importModuleSpecifier": "relative",
+  "js/ts.preferences.importModuleSpecifierEnding": "js",
   "json.schemas": [
     {
       "fileMatch": [

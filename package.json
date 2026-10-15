@@ -20,7 +20,7 @@
   "main": "dist-electron/main/index.js",
   "scripts": {
     "dev": "vp dev",
-    "build": "vue-tsc --noEmit && vp build && electron-builder",
+    "build": "vue-tsc --noEmit && vp pack && vp build && electron-builder",
     "preview": "vp preview",
     "prepare": "vp config",
     "check": "vp check --fix",
@@ -36,6 +36,8 @@
     "@gdsicon/vue": "catalog:",
     "@opencode-ai/models": "catalog:",
     "@pierre/diffs": "catalog:",
+    "commander": "catalog:",
+    "jsonc-parser": "catalog:",
     "pxd": "catalog:"
   },
   "devDependencies": {

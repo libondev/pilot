@@ -12,17 +12,37 @@ import { notBundle } from 'vite-plugin-electron/plugin'
 import { defineConfig, lazyPlugins } from 'vite-plus'
 import VueRouter from 'vue-router/vite'
 
-// https://vitejs.dev/config/
 export default defineConfig(({ command }) => {
   const isServe = command === 'serve'
   const isBuild = command === 'build'
   const sourcemap = isServe
 
-  const ignorePatterns = ['dist', 'dist-electron', 'release', 'node_modules', '.vscode', '*.md']
+  const ignorePatterns = [
+    'dist',
+    'dist-electron',
+    'cli-dist',
+    'release',
+    'node_modules',
+    '.vscode',
+    '*.md',
+  ]
 
   return {
     staged: {
       '*.{js,ts,tsx,vue,html,css}': 'vp check --fix',
+    },
+    pack: {
+      entry: ['cli/index.ts'],
+      format: ['esm'],
+      platform: 'node',
+      outDir: 'cli-dist',
+      // cli-dist has no package.json marking it as ESM, so the extension carries it
+      outExtensions: () => ({ js: '.mjs' }),
+      // No node_modules ships beside the CLI outside the asar, so nothing may stay external
+      deps: { alwaysBundle: [/.*/] },
+      // jsonc-parser otherwise resolves to a UMD build whose internal requires the bundler cannot follow
+      alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' },
+      minify: isBuild,
     },
     fmt: {
       semi: false,
@@ -111,10 +131,6 @@ export default defineConfig(({ command }) => {
             },
           },
         },
-        // Polyfill the Electron and Node.js API for Renderer process.
-        // If you want to use Node.js in Renderer process, the `nodeIntegration` needs to be enabled in the Main process.
-        // See 👉 https://github.com/electron-vite/vite-plugin-electron-renderer
-        // renderer: {},
       }),
     ]),
     build: {

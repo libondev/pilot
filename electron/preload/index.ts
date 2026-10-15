@@ -1,9 +1,9 @@
-import { ipcRenderer, contextBridge, type IpcRendererEvent } from 'electron'
+import type { FileState } from '../../shared/settings-file.js'
+import type { Settings, SettingsPatch } from '../../shared/settings.js'
 import type { ChromeColors } from '../electron-env'
+import { ipcRenderer, contextBridge, type IpcRendererEvent } from 'electron'
 
-// --------- Expose a narrow API to the Renderer process ---------
-// Add one method per channel you actually need. Exposing `ipcRenderer` itself would hand the
-// renderer every ipcMain channel, so the surface here is the allowlist.
+// Allowlist for the renderer: exposing `ipcRenderer` itself would hand it every ipcMain channel
 const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
   const listener = (_event: IpcRendererEvent, payload: T) => callback(payload)
   ipcRenderer.on(channel, listener)
@@ -11,13 +11,21 @@ const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
 }
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  setChromeColors: (colors: ChromeColors) =>
-    ipcRenderer.send('window:set-chrome-colors', colors),
-  onMainProcessMessage: (callback: (message: string) => void) =>
-    subscribe('main-process-message', callback),
+  setChromeColors: (colors: ChromeColors) => ipcRenderer.send('window:set-chrome-colors', colors),
+  cli: {
+    status: () => ipcRenderer.invoke('cli:status') as Promise<boolean>,
+    install: () => ipcRenderer.invoke('cli:install') as Promise<void>,
+    uninstall: () => ipcRenderer.invoke('cli:uninstall') as Promise<void>,
+  },
+  settings: {
+    get: () => ipcRenderer.invoke('settings:get') as Promise<FileState<Settings>>,
+    // Only ever a patch; sending the whole document would overwrite the CLI's concurrent change
+    update: (patch: SettingsPatch) => ipcRenderer.invoke('settings:update', patch) as Promise<void>,
+    onChange: (callback: (state: FileState<Settings>) => void) =>
+      subscribe('settings:changed', callback),
+  },
 })
 
-// --------- Preload scripts loading ---------
 function domReady(condition: DocumentReadyState[] = ['complete', 'interactive']) {
   if (condition.includes(document.readyState)) {
     return Promise.resolve()

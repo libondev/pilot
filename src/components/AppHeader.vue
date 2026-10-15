@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SettingsGearIcon from '@gdsicon/vue/settings-gear'
 import { onBeforeUnmount, onMounted } from 'vue'
 
 defineProps<{ title: string }>()
@@ -36,8 +37,15 @@ onBeforeUnmount(() => observer?.disconnect())
 </script>
 
 <template>
-  <header class="app-header shrink-0 flex items-center gap-2 select-none bg-background-200">
+  <header
+    class="app-header shrink-0 flex gap-1.5 items-center select-none bg-background-200"
+    @dragstart.prevent
+  >
     <span class="text-sm font-medium truncate flex-1 text-foreground">{{ title }}</span>
+
+    <PLinkButton variant="ghost" href="/settings" class="text-gray-900" icon>
+      <SettingsGearIcon />
+    </PLinkButton>
   </header>
 </template>
 
@@ -45,9 +53,14 @@ onBeforeUnmount(() => observer?.disconnect())
 .app-header {
   padding-inline-start: calc(env(titlebar-area-x, 5rem) + 0.75rem);
   padding-inline-end: calc(
-    100% - env(titlebar-area-x, 5rem) - env(titlebar-area-width, calc(100% - 5rem)) + 0.75rem
+    100% - env(titlebar-area-x, 5rem) - env(titlebar-area-width, calc(100% - 5rem)) + 0.5rem
   );
   block-size: env(titlebar-area-height, 2.5rem);
   -webkit-app-region: drag;
+}
+
+.app-header button,
+.app-header a {
+  -webkit-app-region: no-drag;
 }
 </style>
