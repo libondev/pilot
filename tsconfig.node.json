@@ -10,5 +10,5 @@
     "resolveJsonModule": true,
     "allowSyntheticDefaultImports": true
   },
-  "include": ["electron", "vite.config.ts", "package.json"]
+  "include": ["electron", "shared", "vite.config.ts", "package.json"]
 }
