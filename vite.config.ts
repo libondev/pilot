@@ -94,7 +94,7 @@ export default defineConfig(({ command }) => {
       }),
       Tailwindcss(),
       AutoImport({
-        imports: ['vue', 'vue-i18n', { 'vue-router/auto-routes': ['routes', 'handleHotUpdate'] }],
+        imports: ['vue', 'vue-i18n', 'vue-router'],
         dts: 'src/types/auto-imports.d.ts',
       }),
       Components({
@@ -110,6 +110,7 @@ export default defineConfig(({ command }) => {
         dts: 'src/types/components.d.ts',
       }),
       Icons({
+        scale: 1.1,
         compiler: 'vue3',
         customCollections: {
           ...FileSystemHMRIconLoader('src/icons', 'app'),

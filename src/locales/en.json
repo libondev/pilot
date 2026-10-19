@@ -2,7 +2,196 @@
   "app": {
     "name": "Pilot"
   },
-  "language": {
-    "label": "Language"
+  "chat": {
+    "welcome": "Start a chat",
+    "welcomeHint": "Pick a model and ask anything. You can change the model later.",
+    "newChat": "New chat",
+    "untitled": "New chat",
+    "noSessions": "No conversations yet",
+    "empty": "Send a message to start the conversation.",
+    "placeholder": "Message Pilot…",
+    "send": "Send",
+    "stop": "Stop",
+    "thinking": "Thinking…",
+    "model": "Model",
+    "loading": "Loading…",
+    "delete": "Delete chat",
+    "deleteTitle": "Delete chat?",
+    "deleteDescription": "This removes the conversation from this computer. This cannot be undone.",
+    "cancel": "Cancel",
+    "deleteConfirm": "Delete chat",
+    "noModels": "No models are configured with an available key.",
+    "configure": "Open settings",
+    "startFailed": "Could not start the chat."
+  },
+  "errors": {
+    "chat": {
+      "aborted": "The request was stopped.",
+      "busy": "This conversation is still running. Stop it before trying again.",
+      "invalid": "The request was invalid.",
+      "keyMissing": "No API key is saved for {provider}.",
+      "keyUnreadable": "The key for {provider} cannot be decrypted on this computer. Enter it again.",
+      "modelMissing": "The selected model no longer exists. Pick another model.",
+      "notFound": "This conversation does not exist.",
+      "runFailed": "Request failed: {message}"
+    },
+    "cli": {
+      "entry": {
+        "missing": "Command line tool entry not found: {entry}. Reinstall the app.",
+        "missingDev": "Command line tool entry not found: {entry}. Run `vp pack` to generate cli-dist, then try again."
+      },
+      "path": {
+        "osascript": "osascript failed while updating PATH (exit code {code}).",
+        "powershell": "PowerShell failed while updating the user PATH (exit code {code})."
+      }
+    },
+    "credentials": {
+      "insecure": "The system keyring is not encrypting secrets, so Pilot will not store the API key.",
+      "invalid": "A saved credential is invalid.",
+      "missing": "No saved credential was found.",
+      "undecryptable": "A saved credential cannot be decrypted on this computer. Enter the key again.",
+      "unavailable": "Pilot cannot store the API key because the system keyring is unavailable. Unlock or install a keyring and try again.",
+      "unsupported": "A saved credential uses an unsupported scheme."
+    },
+    "file": {
+      "invalidJson": "{file} is not valid JSON at line {line}, column {column} ({reason}). Fix it and try again.",
+      "permissionsFailed": "{file} could not be restricted to owner-only permissions ({code}).",
+      "replaceFailed": "{file} could not be replaced ({code}). Another program may have it open.",
+      "unreadable": "{file} could not be read ({code})."
+    },
+    "models": {
+      "draft": {
+        "idInvalid": "The provider id is not valid.",
+        "keyConflict": "A key cannot be replaced and removed at the same time.",
+        "keyForbidden": "A keyless provider cannot store an API key.",
+        "modelsRequired": "A provider needs at least one model.",
+        "notObject": "The provider form did not send an object."
+      },
+      "file": {
+        "notObject": "models.json must contain a JSON object.",
+        "providerIdInvalid": "models.json contains an invalid provider id: \"{id}\".",
+        "providersMissing": "models.json must have a \"providers\" object.",
+        "unsupportedVersion": "models.json was written by an unsupported version of Pilot."
+      },
+      "list": {
+        "notArray": "\"models\" must be an array."
+      },
+      "model": {
+        "contextWindowInvalid": "Context window must be a positive number.",
+        "idDuplicate": "The model id \"{id}\" appears twice.",
+        "idRequired": "Every model needs a non-empty id.",
+        "maxTokensInvalid": "Maximum output must be a positive number.",
+        "reasoningInvalid": "Reasoning must be true or false."
+      },
+      "provider": {
+        "authUnknown": "Unknown provider authentication: {auth}.",
+        "baseUrlRequired": "Every provider needs a base URL.",
+        "baseUrlScheme": "The base URL \"{url}\" must start with http:// or https://.",
+        "credentialInvalid": "A provider credential must be a valid credential id.",
+        "nameRequired": "Every provider needs a name.",
+        "notFound": "No provider with id \"{id}\" is configured.",
+        "notObject": "Each provider must be a JSON object.",
+        "protocolUnknown": "Unknown provider protocol: {protocol}."
+      }
+    }
+  },
+  "header": {
+    "hideSidebar": "Hide sidebar",
+    "hideSidebarShortcut": "Hide sidebar (Ctrl+B)",
+    "showSidebar": "Show sidebar",
+    "showSidebarShortcut": "Show sidebar (Ctrl+B)"
+  },
+  "home": {
+    "hint": "Edit page and save to reload"
+  },
+  "settings": {
+    "backHome": "Back Home",
+    "cli": {
+      "installed": "Installation succeeded",
+      "label": "Enable CLI"
+    },
+    "language": {
+      "label": "Language",
+      "system": "System"
+    },
+    "motion": {
+      "label": "Reduce motion",
+      "locked": "Your system is set to reduce motion, so animations are off here and this switch is locked. The system preference reflects an accessibility need, so the app follows it until you turn it off in your system settings."
+    },
+    "providers": {
+      "title": "Model providers",
+      "description": "Connect the providers and models you want to use. API keys are encrypted and never leave this computer.",
+      "add": "Add provider",
+      "edit": "Edit provider",
+      "delete": "Delete provider",
+      "emptyTitle": "No providers configured",
+      "loading": "Loading providers…",
+      "emptyDescription": "Add a provider to make its models available in Pilot.",
+      "models": "Models",
+      "noModels": "No models added yet.",
+      "keySaved": "Key {hint}",
+      "keyless": "No API key required",
+      "keyMissing": "No API key saved",
+      "keyLost": "The saved key is missing from this computer.",
+      "keyUnavailable": "This computer cannot store API keys securely, so key entry is disabled. Provider and model settings still work.",
+      "keyUnavailableInsecure": "The system keyring is not encrypting secrets, so key entry is disabled. Unlock or install a keyring and restart Pilot.",
+      "deleteTitle": "Delete provider?",
+      "deleteDescription": "This removes {name}, its models and the API key saved for it. This cannot be undone.",
+      "deleteConfirm": "Delete provider",
+      "cancel": "Cancel",
+      "save": "Save",
+      "addTitle": "Add provider",
+      "editTitle": "Edit provider",
+      "form": {
+        "subtitle": "Point Pilot at an OpenAI-compatible, Anthropic or Google endpoint.",
+        "preset": "Start from a preset",
+        "presetCustom": "Custom",
+        "presetHint": "Presets fill the endpoint and common models; every field stays editable.",
+        "auth": "Authentication",
+        "authApiKey": "API key",
+        "authNone": "No key (local)",
+        "keylessHint": "Local servers such as Ollama usually need no key.",
+        "name": "Name",
+        "namePlaceholder": "DeepSeek",
+        "baseUrl": "API base URL",
+        "baseUrlPlaceholder": "https://api.deepseek.com/v1",
+        "protocol": "API format",
+        "apiKey": "API key",
+        "apiKeyPlaceholder": "Paste the API key",
+        "apiKeyKeep": "Leave empty to keep the saved key",
+        "apiKeySaved": "Saved {hint}",
+        "removeKey": "Remove saved key",
+        "keepKey": "Keep the saved key",
+        "verifyKey": "Verify key",
+        "verifyOk": "The key can be decrypted on this computer.",
+        "removeKeyPending": "The saved key will be deleted when you save.",
+        "models": "Models",
+        "addModel": "Add model",
+        "modelId": "Model ID",
+        "modelName": "Display name (optional)",
+        "removeModel": "Remove model",
+        "modelDefaultsHint": "Presets also fill the context window and output limit; custom models use 128k / 8k defaults.",
+        "nameRequired": "Enter a provider name.",
+        "baseUrlRequired": "Enter the API base URL.",
+        "baseUrlInvalid": "The API base URL must start with http:// or https://.",
+        "modelRequired": "Add at least one model.",
+        "modelIdRequired": "Every model needs an ID.",
+        "modelDuplicate": "Model IDs must be unique."
+      },
+      "protocols": {
+        "openai": "OpenAI compatible",
+        "openaiResponses": "OpenAI Responses",
+        "anthropic": "Anthropic",
+        "google": "Google Gemini"
+      }
+    },
+    "startup": {
+      "homePage": "Home page",
+      "label": "On startup",
+      "lastPage": "Last page"
+    }
+  },
+  "sidebar": {
+    "settings": "Settings"
   }
 }

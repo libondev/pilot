@@ -1,7 +1,21 @@
+import type {
+  ChatEvent,
+  ChatModelRef,
+  ChatSessionState,
+  ChatSessionSummary,
+  ModelCatalog,
+} from '../../shared/chat.js'
+import type { CredentialInfo, ProtectorAvailability } from '../../shared/credential-store.js'
+import type { ModelProvidersState, ProviderDraft } from '../../shared/model-provider-schema.js'
 import type { FileState } from '../../shared/settings-file.js'
 import type { Settings, SettingsPatch } from '../../shared/settings.js'
 import type { ChromeColors } from '../electron-env'
 import { ipcRenderer, contextBridge, type IpcRendererEvent } from 'electron'
+
+type CredentialStatus = {
+  availability: ProtectorAvailability
+  entries: CredentialInfo[]
+}
 
 // Allowlist for the renderer: exposing `ipcRenderer` itself would hand it every ipcMain channel
 const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
@@ -23,6 +37,37 @@ contextBridge.exposeInMainWorld('electronAPI', {
     update: (patch: SettingsPatch) => ipcRenderer.invoke('settings:update', patch) as Promise<void>,
     onChange: (callback: (state: FileState<Settings>) => void) =>
       subscribe('settings:changed', callback),
+  },
+  credentials: {
+    status: () => ipcRenderer.invoke('credentials:status') as Promise<CredentialStatus>,
+    set: (credentialId: string, apiKey: string) =>
+      ipcRenderer.invoke('credentials:set', credentialId, apiKey) as Promise<CredentialInfo>,
+    delete: (credentialId: string) =>
+      ipcRenderer.invoke('credentials:delete', credentialId) as Promise<boolean>,
+    verify: (credentialId: string) =>
+      ipcRenderer.invoke('credentials:verify', credentialId) as Promise<boolean>,
+  },
+  models: {
+    get: () => ipcRenderer.invoke('models:get') as Promise<ModelProvidersState>,
+    save: (draft: ProviderDraft) =>
+      ipcRenderer.invoke('models:save', draft) as Promise<ModelProvidersState>,
+    delete: (id: string) => ipcRenderer.invoke('models:delete', id) as Promise<ModelProvidersState>,
+    onChange: (callback: (state: ModelProvidersState) => void) =>
+      subscribe('models:changed', callback),
+  },
+  chat: {
+    list: () => ipcRenderer.invoke('chat:list') as Promise<ChatSessionSummary[]>,
+    catalog: () => ipcRenderer.invoke('chat:catalog') as Promise<ModelCatalog>,
+    create: (model: ChatModelRef) =>
+      ipcRenderer.invoke('chat:create', model) as Promise<ChatSessionState>,
+    get: (id: string) => ipcRenderer.invoke('chat:get', id) as Promise<ChatSessionState | null>,
+    send: (id: string, text: string) =>
+      ipcRenderer.invoke('chat:send', id, text) as Promise<ChatSessionState>,
+    abort: (id: string) => ipcRenderer.invoke('chat:abort', id) as Promise<boolean>,
+    setModel: (id: string, model: ChatModelRef) =>
+      ipcRenderer.invoke('chat:setModel', id, model) as Promise<ChatSessionState>,
+    delete: (id: string) => ipcRenderer.invoke('chat:delete', id) as Promise<void>,
+    onEvent: (callback: (event: ChatEvent) => void) => subscribe('chat:event', callback),
   },
 })
 

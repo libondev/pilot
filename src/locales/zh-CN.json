@@ -2,7 +2,196 @@
   "app": {
     "name": "Pilot"
   },
-  "language": {
-    "label": "语言"
+  "chat": {
+    "welcome": "开始对话",
+    "welcomeHint": "选择一个模型，然后开始提问。之后也可以切换模型。",
+    "newChat": "新建对话",
+    "untitled": "新对话",
+    "noSessions": "还没有对话",
+    "empty": "发送一条消息开始对话。",
+    "placeholder": "给 Pilot 发消息…",
+    "send": "发送",
+    "stop": "停止",
+    "thinking": "思考中…",
+    "model": "模型",
+    "loading": "加载中…",
+    "delete": "删除对话",
+    "deleteTitle": "删除对话？",
+    "deleteDescription": "这会从这台电脑上删除该对话，且无法撤销。",
+    "cancel": "取消",
+    "deleteConfirm": "删除对话",
+    "noModels": "还没有配置可用密钥的模型。",
+    "configure": "打开设置",
+    "startFailed": "无法开始对话。"
+  },
+  "errors": {
+    "chat": {
+      "aborted": "请求已停止。",
+      "busy": "这个对话仍在运行，请先停止再重试。",
+      "invalid": "请求无效。",
+      "keyMissing": "还没有为 {provider} 保存 API 密钥。",
+      "keyUnreadable": "{provider} 的密钥无法在这台电脑上解密，请重新输入。",
+      "modelMissing": "选中的模型已不存在，请重新选择。",
+      "notFound": "这个对话不存在。",
+      "runFailed": "请求失败：{message}"
+    },
+    "cli": {
+      "entry": {
+        "missing": "找不到命令行工具入口：{entry}。请重新安装应用。",
+        "missingDev": "找不到命令行工具入口：{entry}。请先运行 `vp pack` 生成 cli-dist，然后重试。"
+      },
+      "path": {
+        "osascript": "更新 PATH 时 osascript 执行失败（退出码 {code}）。",
+        "powershell": "更新用户 PATH 时 PowerShell 执行失败（退出码 {code}）。"
+      }
+    },
+    "credentials": {
+      "insecure": "系统密钥环没有加密，Pilot 不会保存 API 密钥。",
+      "invalid": "保存的凭据无效。",
+      "missing": "找不到已保存的凭据。",
+      "undecryptable": "已保存的凭据无法在这台电脑上解密，请重新输入密钥。",
+      "unavailable": "系统密钥环不可用，Pilot 无法保存 API 密钥。请解锁或安装密钥环后重试。",
+      "unsupported": "已保存的凭据使用了不受支持的加密方案。"
+    },
+    "file": {
+      "invalidJson": "{file} 在第 {line} 行第 {column} 列不是有效的 JSON（{reason}）。请修正后重试。",
+      "permissionsFailed": "无法将 {file} 限制为仅所有者可访问（{code}）。",
+      "replaceFailed": "无法替换 {file}（{code}）。可能有其他程序正在占用它。",
+      "unreadable": "无法读取 {file}（{code}）。"
+    },
+    "models": {
+      "draft": {
+        "idInvalid": "服务商 ID 无效。",
+        "keyConflict": "不能同时替换和移除密钥。",
+        "keyForbidden": "无需密钥的服务商不能保存 API 密钥。",
+        "modelsRequired": "一个服务商至少需要一个模型。",
+        "notObject": "服务商表单没有提交对象。"
+      },
+      "file": {
+        "notObject": "models.json 必须是一个 JSON 对象。",
+        "providerIdInvalid": "models.json 包含无效的服务商 ID：\"{id}\"。",
+        "providersMissing": "models.json 必须包含 \"providers\" 对象。",
+        "unsupportedVersion": "models.json 由不受支持的 Pilot 版本写入。"
+      },
+      "list": {
+        "notArray": "\"models\" 必须是数组。"
+      },
+      "model": {
+        "contextWindowInvalid": "上下文窗口必须是正数。",
+        "idDuplicate": "模型 ID \"{id}\" 重复。",
+        "idRequired": "每个模型都需要一个非空 ID。",
+        "maxTokensInvalid": "最大输出必须是正数。",
+        "reasoningInvalid": "推理标记必须是 true 或 false。"
+      },
+      "provider": {
+        "authUnknown": "未知的服务商认证方式：{auth}。",
+        "baseUrlRequired": "每个服务商都需要一个基础地址。",
+        "baseUrlScheme": "基础地址 \"{url}\" 必须以 http:// 或 https:// 开头。",
+        "credentialInvalid": "服务商密钥必须是一个有效的凭据 ID。",
+        "nameRequired": "每个服务商都需要一个名称。",
+        "notFound": "没有配置 ID 为 \"{id}\" 的服务商。",
+        "notObject": "每个服务商必须是一个 JSON 对象。",
+        "protocolUnknown": "未知的服务商接口格式：{protocol}。"
+      }
+    }
+  },
+  "header": {
+    "hideSidebar": "隐藏侧边栏",
+    "hideSidebarShortcut": "隐藏侧边栏 (Ctrl+B)",
+    "showSidebar": "显示侧边栏",
+    "showSidebarShortcut": "显示侧边栏 (Ctrl+B)"
+  },
+  "home": {
+    "hint": "编辑页面并保存，即可重新加载"
+  },
+  "settings": {
+    "backHome": "返回首页",
+    "cli": {
+      "installed": "安装成功",
+      "label": "启用 CLI"
+    },
+    "language": {
+      "label": "语言",
+      "system": "跟随系统"
+    },
+    "motion": {
+      "label": "减少动态效果",
+      "locked": "系统已设置为减少动态效果，因此这里的动画已关闭，该开关也已锁定。系统偏好反映的是无障碍需求，应用会一直遵循它，直到你在系统设置中关闭。"
+    },
+    "providers": {
+      "title": "模型服务",
+      "description": "连接你想使用的服务商和模型。API 密钥会加密保存在本机。",
+      "add": "添加服务商",
+      "edit": "编辑服务商",
+      "delete": "删除服务商",
+      "emptyTitle": "还没有配置服务商",
+      "loading": "正在加载服务商…",
+      "emptyDescription": "添加一个服务商后，它的模型就可以在 Pilot 中使用。",
+      "models": "模型",
+      "noModels": "还没有添加模型。",
+      "keySaved": "密钥 {hint}",
+      "keyless": "无需 API 密钥",
+      "keyMissing": "未保存 API 密钥",
+      "keyLost": "已保存的密钥在这台电脑上找不到了。",
+      "keyUnavailable": "这台电脑无法安全保存 API 密钥，因此密钥输入已禁用；服务商和模型配置仍然可用。",
+      "keyUnavailableInsecure": "系统密钥环没有真正加密，因此密钥输入已禁用。请解锁或安装密钥环后重启 Pilot。",
+      "deleteTitle": "删除服务商？",
+      "deleteDescription": "这会删除 {name}、它的模型以及为它保存的 API 密钥，且无法撤销。",
+      "deleteConfirm": "删除服务商",
+      "cancel": "取消",
+      "save": "保存",
+      "addTitle": "添加服务商",
+      "editTitle": "编辑服务商",
+      "form": {
+        "subtitle": "连接 OpenAI 兼容、Anthropic 或 Google 接口。",
+        "preset": "从预设开始",
+        "presetCustom": "自定义",
+        "presetHint": "预设会填入地址和常用模型，所有字段仍可修改。",
+        "auth": "认证方式",
+        "authApiKey": "API 密钥",
+        "authNone": "无需密钥（本地）",
+        "keylessHint": "Ollama 等本地服务通常不需要密钥。",
+        "name": "名称",
+        "namePlaceholder": "DeepSeek",
+        "baseUrl": "API 基础地址",
+        "baseUrlPlaceholder": "https://api.deepseek.com/v1",
+        "protocol": "接口格式",
+        "apiKey": "API 密钥",
+        "apiKeyPlaceholder": "粘贴 API 密钥",
+        "apiKeyKeep": "留空则保留已保存的密钥",
+        "apiKeySaved": "已保存 {hint}",
+        "removeKey": "移除已保存的密钥",
+        "keepKey": "保留已保存的密钥",
+        "verifyKey": "验证密钥",
+        "verifyOk": "密钥可以在这台电脑上解密。",
+        "removeKeyPending": "保存后将删除已保存的密钥。",
+        "models": "模型",
+        "addModel": "添加模型",
+        "modelId": "模型 ID",
+        "modelName": "显示名称（可选）",
+        "removeModel": "移除模型",
+        "modelDefaultsHint": "预设会同时填入上下文窗口和输出上限；自定义模型使用 128k / 8k 默认值。",
+        "nameRequired": "请输入服务商名称。",
+        "baseUrlRequired": "请输入 API 基础地址。",
+        "baseUrlInvalid": "API 基础地址必须以 http:// 或 https:// 开头。",
+        "modelRequired": "至少添加一个模型。",
+        "modelIdRequired": "每个模型都需要一个 ID。",
+        "modelDuplicate": "模型 ID 不能重复。"
+      },
+      "protocols": {
+        "openai": "OpenAI 兼容",
+        "openaiResponses": "OpenAI Responses",
+        "anthropic": "Anthropic",
+        "google": "Google Gemini"
+      }
+    },
+    "startup": {
+      "homePage": "首页",
+      "label": "启动时",
+      "lastPage": "上次的页面"
+    }
+  },
+  "sidebar": {
+    "settings": "设置"
   }
 }

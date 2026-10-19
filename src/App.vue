@@ -18,7 +18,7 @@ const pxdLocale = computed(() => (effectiveLocale.value === 'zh-CN' ? zhCN : enU
   <PConfigProvider
     size="sm"
     role="application"
-    :aria-label="$t('language.label')"
+    :aria-label="$t('app.name')"
     :locale="pxdLocale"
     class="h-full flex flex-col"
   >

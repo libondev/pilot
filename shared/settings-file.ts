@@ -6,10 +6,11 @@ import {
   type JSONPath,
   type ParseError,
 } from 'jsonc-parser'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import { AppError } from './app-error.js'
 
 /** What a reader sees: the last value that could be read, plus why the file is unreadable now. */
 export type FileState<T> = { value: T; error: string | null }
@@ -35,7 +36,11 @@ const readText = (file: string) => {
       return undefined
     }
 
-    throw error
+    throw new AppError(
+      'file.unreadable',
+      { file, code: (error as NodeJS.ErrnoException).code ?? 'unknown' },
+      { cause: error },
+    )
   }
 }
 
@@ -51,13 +56,12 @@ const parseChecked = <T>(file: string, text: string): T => {
   const { error, offset } = errors[0]
   const before = text.slice(0, offset)
 
-  throw new SyntaxError(
-    [
-      `${file} is not valid JSON: ${printParseErrorCode(error)} at line ${before.split('\n').length} column ${offset - before.lastIndexOf('\n')}.`,
-      'Fix that position and try again. Comments and trailing commas are already accepted, so only',
-      'a real syntax error lands here.',
-    ].join('\n'),
-  )
+  throw new AppError('file.invalidJson', {
+    file,
+    line: before.split('\n').length,
+    column: offset - before.lastIndexOf('\n'),
+    reason: printParseErrorCode(error),
+  })
 }
 
 export const readJson = <T>(file: string): T | undefined => {
@@ -69,19 +73,38 @@ export const readJson = <T>(file: string): T | undefined => {
 // Match the line endings already in the file, otherwise one edit produces a mixed-EOL document
 const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n')
 
-const writeFileAtomically = (file: string, text: string) => {
+// `mode` is for files whose contents are secret: a stale temp file may already exist with wider
+// permissions, so set them before the rename instead of relying on creation defaults.
+export const writeTextAtomically = (file: string, text: string, mode?: number) => {
   const pending = `${file}.tmp`
   // The CLI may be the first writer and never runs the startup code that creates this directory
   mkdirSync(path.dirname(file), { recursive: true })
-  writeFileSync(pending, text)
+  writeFileSync(pending, text, mode === undefined ? undefined : { mode })
+
+  // Windows has no POSIX modes; there the user profile's ACL is what protects the file. Everywhere
+  // else a permission that cannot be applied fails closed, because the secret must not stay readable.
+  if (mode !== undefined && process.platform !== 'win32') {
+    try {
+      chmodSync(pending, mode)
+    } catch (error) {
+      rmSync(pending, { force: true })
+
+      throw new AppError(
+        'file.permissionsFailed',
+        { file, code: (error as NodeJS.ErrnoException).code ?? 'unknown' },
+        { cause: error },
+      )
+    }
+  }
 
   try {
     renameSync(pending, file)
   } catch (error) {
     rmSync(pending, { force: true })
 
-    throw new Error(
-      `${file} could not be replaced (${(error as NodeJS.ErrnoException).code}). Another program may have it open.`,
+    throw new AppError(
+      'file.replaceFailed',
+      { file, code: (error as NodeJS.ErrnoException).code ?? 'unknown' },
       { cause: error },
     )
   }
@@ -106,5 +129,5 @@ export const patchJsonFile = (file: string, changes: JsonChange[]) => {
     )
   }
 
-  writeFileAtomically(file, next)
+  writeTextAtomically(file, next)
 }

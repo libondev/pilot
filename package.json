@@ -21,6 +21,7 @@
   "scripts": {
     "dev": "vp dev",
     "build": "vue-tsc --noEmit && vp pack && vp build && electron-builder",
+    "test": "vp test run",
     "preview": "vp preview",
     "prepare": "vp config",
     "check": "vp check --fix",
@@ -40,7 +41,8 @@
     "@tanstack/vue-hotkeys": "catalog:",
     "commander": "catalog:",
     "jsonc-parser": "catalog:",
-    "pxd": "catalog:"
+    "pxd": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@iconify-json/lucide": "catalog:",

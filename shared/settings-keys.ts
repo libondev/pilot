@@ -6,15 +6,15 @@ const moduleKey =
     `${module}.${key}` as const
 
 const appearance = moduleKey('appearance')
-const system = moduleKey('language')
+const language = moduleKey('language')
 const startup = moduleKey('startup')
 
 export const settingsKeys = {
   appearance: {
     reduceMotion: appearance('reduceMotion'),
   },
-  system: {
-    locale: system('locale'),
+  language: {
+    locale: language('locale'),
   },
   startup: {
     restoreRoute: startup('restoreRoute'),

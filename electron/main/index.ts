@@ -14,7 +14,10 @@ import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { settingsKeys } from '../../shared/settings-keys.js'
 import { readSettings } from '../../shared/settings.js'
+import { registerChatSessions } from './chat-sessions.js'
 import { registerCliInstall } from './cli-install.js'
+import { registerCredentials } from './credentials.js'
+import { registerModelProviders } from './model-providers.js'
 import { registerSettings } from './settings.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -172,6 +175,9 @@ ipcMain.on('window:set-chrome-colors', ({ sender }, chrome: ChromeColors) => {
 void app.whenReady().then(() => {
   registerCliInstall()
   registerSettings()
+  registerCredentials()
+  registerModelProviders()
+  registerChatSessions()
   return createWindow()
 })
 

@@ -4,9 +4,9 @@ import { computed, onScopeDispose, ref, watch } from 'vue'
 
 const STORAGE_KEY = 'fe.layout.sidebar-width'
 
-const MIN_SIZE = [200, 400]
+const MIN_SIZE = [240, 400]
 const DEFAULT_WIDTH = 256
-const SAVE_DELAY = 200
+const SAVE_DELAY = 300
 
 const clampWidth = (width: number, max: number) =>
   Math.min(Math.max(width, MIN_SIZE[0]), Math.max(max, MIN_SIZE[0]))
@@ -30,9 +30,7 @@ const readWidth = (max: number) => {
 const writeWidth = (width: number) => {
   try {
     localStorage.setItem(STORAGE_KEY, String(width))
-  } catch {
-    // Unavailable storage must not break resizing; the width just is not remembered.
-  }
+  } catch {}
 }
 
 export const useSidebar = () => {
@@ -72,7 +70,6 @@ export const useSidebar = () => {
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined
 
-  // Dragging updates the width on every frame; only the settled value is worth a write.
   watch(width, (value) => {
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => writeWidth(value), SAVE_DELAY)

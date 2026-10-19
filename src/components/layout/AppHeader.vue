@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import SettingsGearIcon from '@gdsicon/vue/settings-gear'
 import { onBeforeUnmount, onMounted } from 'vue'
 
 defineOptions({
@@ -12,8 +11,6 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{ toggleSidebar: [] }>()
-
-const { t } = useI18n()
 
 const controls = window.electronAPI
 const canvas = document.createElement('canvas').getContext('2d')
@@ -59,23 +56,15 @@ onBeforeUnmount(() => observer?.disconnect())
       icon
       variant="ghost"
       class="text-gray-900"
-      :aria-label="sidebarVisible ? t('hideSidebar') : t('showSidebar')"
-      :title="sidebarVisible ? t('hideSidebarShortcut') : t('showSidebarShortcut')"
+      :aria-label="sidebarVisible ? $t('header.hideSidebar') : $t('header.showSidebar')"
+      :title="sidebarVisible ? $t('header.hideSidebarShortcut') : $t('header.showSidebarShortcut')"
       @click="emit('toggleSidebar')"
     >
       <ITablerLayoutSidebarFilled v-if="sidebarVisible" />
       <ITablerLayoutSidebar v-else />
     </PButton>
 
-    <PLinkButton
-      icon
-      variant="ghost"
-      href="/settings"
-      inactive-class="text-gray-900"
-      active-class="pointer-events-none text-gray-500"
-    >
-      <SettingsGearIcon />
-    </PLinkButton>
+    <PThemeSwitcher icon variant="ghost" class="text-gray-900" />
   </header>
 </template>
 
@@ -94,20 +83,3 @@ onBeforeUnmount(() => observer?.disconnect())
   -webkit-app-region: no-drag;
 }
 </style>
-
-<i18n lang="json">
-{
-  "en": {
-    "hideSidebar": "Hide sidebar",
-    "hideSidebarShortcut": "Hide sidebar (Ctrl+B)",
-    "showSidebar": "Show sidebar",
-    "showSidebarShortcut": "Show sidebar (Ctrl+B)"
-  },
-  "zh-CN": {
-    "hideSidebar": "隐藏侧边栏",
-    "hideSidebarShortcut": "隐藏侧边栏 (Ctrl+B)",
-    "showSidebar": "显示侧边栏",
-    "showSidebarShortcut": "显示侧边栏 (Ctrl+B)"
-  }
-}
-</i18n>

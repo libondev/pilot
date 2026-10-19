@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
+import { AppError } from '../../shared/app-error.js'
 import { settingsDir } from '../../shared/settings-file.js'
 
 const run = promisify(execFile)
@@ -14,7 +15,7 @@ type ExecFailure = Error & { code?: number | string | null; stderr?: string; std
 const cliEntry = () =>
   app.isPackaged
     ? path.join(process.resourcesPath, 'cli', 'index.mjs')
-    : path.join(process.env.APP_ROOT, 'cli-dist', 'index.mjs')
+    : path.join(process.env.APP_ROOT ?? process.cwd(), 'cli-dist', 'index.mjs')
 
 const binDir = () => path.join(app.getPath('userData'), 'bin')
 const shimFile = () => path.join(binDir(), 'pilot')
@@ -47,13 +48,12 @@ const runPowerShell = async (args: string[]) => {
   } catch (error) {
     const failure = error as ExecFailure
 
-    throw new Error(
-      [
-        'PowerShell failed while updating the user PATH.',
-        `command: powershell.exe ${args.join(' ')}`,
-        `exit code: ${failure.code ?? 'unknown'}`,
-        `stderr: ${failure.stderr?.trim() || '(empty)'}`,
-      ].join('\n'),
+    throw new AppError(
+      'cli.path.powershell',
+      { code: String(failure.code ?? 'unknown') },
+      {
+        cause: error,
+      },
     )
   }
 }
@@ -92,14 +92,12 @@ const runOsascript = async (script: string) => {
   } catch (error) {
     const failure = error as ExecFailure
 
-    throw new Error(
-      [
-        'osascript failed while updating PATH.',
-        `script: ${script}`,
-        `exit code: ${failure.code ?? 'unknown'}`,
-        `stderr: ${failure.stderr?.trim() || '(empty)'}`,
-        'A stderr containing -600 or -128 means the administrator prompt was not approved.',
-      ].join('\n'),
+    throw new AppError(
+      'cli.path.osascript',
+      { code: String(failure.code ?? 'unknown') },
+      {
+        cause: error,
+      },
     )
   }
 }
@@ -140,16 +138,7 @@ const install = async () => {
   const entry = cliEntry()
 
   if (!existsSync(entry)) {
-    throw new Error(
-      [
-        `Command line tool entry not found: ${entry}`,
-        `app.isPackaged=${app.isPackaged}`,
-        `process.execPath=${process.execPath}`,
-        app.isPackaged
-          ? 'This installation looks incomplete: resources/cli/index.mjs is missing. Reinstall the app.'
-          : 'This is a development build: run `vp pack` to generate cli-dist, then try again.',
-      ].join('\n'),
-    )
+    throw new AppError(app.isPackaged ? 'cli.entry.missing' : 'cli.entry.missingDev', { entry })
   }
 
   // PATH first, shim last: the status check only looks for the shim, so a failure in between cannot

@@ -37,6 +37,7 @@ Other commands:
 | --- | --- |
 | `pnpm dev` | dev server + Electron (`vp dev`) |
 | `pnpm run build` | `vue-tsc --noEmit` + `vp build` + `electron-builder` |
+| `pnpm test` | `vp test run` |
 | `pnpm exec vp check` | format + lint + typecheck (add `--fix` to write, add `--no-fmt` / `--no-lint` to skip a step) |
 | `pnpm exec vp fmt` / `pnpm exec vp lint` | just formatting / just linting |
 | `pnpm exec vp staged` | what the pre-commit hook runs |
@@ -184,6 +185,19 @@ The renderer is deliberately locked down: `webPreferences` in `electron/main/ind
 - **CSP** is the meta tag in `index.html`: `script-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`. `style-src` keeps `'unsafe-inline'` on purpose, because Vite injects SFC styles that way in dev and the preload draws the loading spinner inline; `connect-src` allows `ws:` for the HMR socket. Locale messages are pre-compiled at build time (see [Localization](#localization)), so `'unsafe-eval'` is not needed either.
 - **Navigation** is pinned to the app's own URL: the `app.on('web-contents-created')` handler blocks `will-navigate` to anything else (https links are handed to the system browser) and denies every `window.open`.
 - **Node in the renderer is off.** If you really need it, enable `nodeIntegration`, set `sandbox: false` in the shared `webPreferences`, and add `"node"` to `types` in `tsconfig.json` — and review the trade-off. Prefer a whitelisted IPC method instead.
+
+### API keys
+
+User keys are not settings, and must not become a field in a model config either: `pilot settings list` prints every value, and a model file is the one thing users are expected to back up and share. They live in `~/.pilot/secrets.json` instead, encrypted twice:
+
+- **`safeStorage`** (DPAPI on Windows, Keychain on macOS, libsecret/kwallet on Linux) ties the file to the current OS user. A Linux keyring that fell back to `basic_text` is refused rather than treated as encryption.
+- **AES-256-GCM** under a key derived from the OS machine id ties it to this installation. That second lock is what makes a copied file useless even when the OS keychain was migrated along with it; Pilot reads the machine id but never writes it to disk.
+
+`CredentialStore.get()` only runs in the main process, and the preload exposes no channel that returns a decrypted key. Reinstalling the OS, changing computers or resetting the keychain changes the machine id, so the expected outcome is an error and a prompt to enter the key again, never a silent fallback to plaintext.
+
+### Model providers
+
+Settings → Model providers stores the list in `~/.pilot/models.json`. A provider keeps its name, base URL, protocol and models; its `credential` field only names the entry in `secrets.json`, so the file can be backed up, diffed or committed without carrying a key. Saving patches one provider at a time, so comments and unrelated providers survive an edit.
 
 Earlier versions of this template also shipped a `renderer: {}` preset in `vite.config.ts` (a Vite adapter polyfilling Electron and Node for the renderer) and an example second window with `nodeIntegration: true`; both were removed together with the lockdown.
 

@@ -1,9 +1,7 @@
+import type { Settings, SettingsPatch } from './settings-schema.js'
 import { patchJsonFile, readJson, settingsPath, type JsonChange } from './settings-file.js'
 
-export type Settings = Record<string, string>
-
-// Patches, never whole documents: a full write would clobber a concurrent change. null deletes a key.
-export type SettingsPatch = Record<string, string | null>
+export type { Settings, SettingsPatch } from './settings-schema.js'
 
 export const settingsFile = () => settingsPath('settings.json')
 
