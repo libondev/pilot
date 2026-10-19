@@ -37,6 +37,7 @@
     "@iconify-json/lucide": "catalog:",
     "@opencode-ai/models": "catalog:",
     "@pierre/diffs": "catalog:",
+    "@tanstack/vue-hotkeys": "catalog:",
     "commander": "catalog:",
     "jsonc-parser": "catalog:",
     "pxd": "catalog:"
@@ -44,6 +45,7 @@
   "devDependencies": {
     "@iconify-json/lucide": "catalog:",
     "@iconify-json/tabler": "catalog:",
+    "@intlify/unplugin-vue-i18n": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",
     "@vitejs/plugin-vue": "catalog:",
@@ -57,8 +59,10 @@
     "vite": "catalog:",
     "vite-plugin-electron": "catalog:",
     "vite-plugin-electron-renderer": "catalog:",
+    "vite-plugin-vue-layouts-next": "catalog:",
     "vite-plus": "catalog:",
     "vue": "catalog:",
+    "vue-i18n": "catalog:",
     "vue-router": "catalog:",
     "vue-tsc": "catalog:"
   },

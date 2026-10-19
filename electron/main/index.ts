@@ -12,6 +12,8 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { settingsKeys } from '../../shared/settings-keys.js'
+import { readSettings } from '../../shared/settings.js'
 import { registerCliInstall } from './cli-install.js'
 import { registerSettings } from './settings.js'
 
@@ -96,6 +98,20 @@ const titleBarOverlay = (symbolColor: string) => ({
 // Initial colors, mirroring pxd's light theme; the renderer re-syncs them after it mounts
 const initialChrome: ChromeColors = { backgroundColor: '#f7f7f7', symbolColor: '#171717' }
 
+const RESTORE_ROUTE_KEY = settingsKeys.startup.restoreRoute
+const LAST_ROUTE_KEY = settingsKeys.startup.lastRoute
+
+const initialRoute = () => {
+  try {
+    const settings = readSettings()
+    const route = settings[RESTORE_ROUTE_KEY] === 'last' ? settings[LAST_ROUTE_KEY] : undefined
+
+    return route?.startsWith('/') && !route.startsWith('//') && route.length <= 2048 ? route : '/'
+  } catch {
+    return '/'
+  }
+}
+
 async function createWindow() {
   const options: BrowserWindowConstructorOptions = {
     title: 'Main window',
@@ -126,11 +142,13 @@ async function createWindow() {
     }
   })
 
+  const route = initialRoute()
+
   if (VITE_DEV_SERVER_URL) {
-    void mainWindow.loadURL(VITE_DEV_SERVER_URL)
+    void mainWindow.loadURL(`${VITE_DEV_SERVER_URL}#${route}`)
     mainWindow.webContents.openDevTools()
   } else {
-    void mainWindow.loadFile(indexHtml)
+    void mainWindow.loadFile(indexHtml, { hash: route })
   }
 }
 

@@ -1,4 +1,5 @@
 import GdsiResolver from '@gdsicon/vue/resolver'
+import VueI18n from '@intlify/unplugin-vue-i18n/vite'
 import Tailwindcss from '@tailwindcss/vite'
 import Vue from '@vitejs/plugin-vue'
 import PxdResolver from 'pxd/resolver'
@@ -9,6 +10,7 @@ import Icons from 'unplugin-icons/vite'
 import Components from 'unplugin-vue-components/vite'
 import { electronSimple } from 'vite-plugin-electron/multi-env'
 import { notBundle } from 'vite-plugin-electron/plugin'
+import Layouts from 'vite-plugin-vue-layouts-next'
 import { defineConfig, lazyPlugins } from 'vite-plus'
 import VueRouter from 'vue-router/vite'
 
@@ -84,9 +86,15 @@ export default defineConfig(({ command }) => {
         dts: 'src/types/typed-router.d.ts',
       }),
       Vue(),
+      VueI18n({
+        include: ['src/locales/**'],
+      }),
+      Layouts({
+        dts: 'src/types/layouts.d.ts',
+      }),
       Tailwindcss(),
       AutoImport({
-        imports: ['vue', { 'vue-router/auto-routes': ['routes', 'handleHotUpdate'] }],
+        imports: ['vue', 'vue-i18n', { 'vue-router/auto-routes': ['routes', 'handleHotUpdate'] }],
         dts: 'src/types/auto-imports.d.ts',
       }),
       Components({

@@ -1,53 +1,25 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import ChevronLeftIcon from '@gdsicon/vue/chevron-left'
+import { onMounted, ref } from 'vue'
+import {
+  appSettings,
+  appSettingsError,
+  effectiveReduceMotion,
+  setLocale,
+  setReduceMotion,
+  setRestoreRoute,
+  systemReduceMotion,
+} from '../composables/use-app-settings.js'
+import { LOCALE_LABELS, SUPPORTED_LOCALES, isLocalePreference } from '../i18n/locales.js'
+
+const { t } = useI18n()
 
 const api = window.electronAPI
 const installed = ref(false)
 const busy = ref(false)
 const installError = ref('')
-const settingsError = ref('')
-const settings = ref<Record<string, string>>({})
-const draftKey = ref('')
-const draftValue = ref('')
-
-let off: (() => void) | undefined
 
 const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
-
-// The store reports the last readable value plus why it failed, so a broken file shows up here
-// instead of leaving stale settings on screen
-const apply = (state: { value: Record<string, string>; error: string | null }) => {
-  settings.value = state.value
-  settingsError.value = state.error ?? ''
-}
-
-// A patch is the only safe write: the CLI writes the same file from its own process and a snapshot
-// would drop its changes. Local state is left to the change event, so the page always shows the file
-const patch = async (changes: Record<string, string | null>) => {
-  settingsError.value = ''
-
-  try {
-    await api.settings.update(changes)
-    return true
-  } catch (cause) {
-    settingsError.value = describe(cause)
-    return false
-  }
-}
-
-const submit = async () => {
-  const key = draftKey.value.trim()
-  if (!key) {
-    return
-  }
-
-  if (await patch({ [key]: draftValue.value })) {
-    draftKey.value = ''
-    draftValue.value = ''
-  }
-}
-
-const remove = (key: string) => patch({ [key]: null })
 
 const toggleCli = async (value: unknown) => {
   busy.value = true
@@ -63,74 +35,152 @@ const toggleCli = async (value: unknown) => {
   }
 }
 
+const changeReduceMotion = (value: unknown) => {
+  // The OS preference cannot be overridden here; the switch is disabled whenever it is on
+  if (systemReduceMotion.value) {
+    return
+  }
+
+  void setReduceMotion(Boolean(value))
+}
+
+const changeRestoreRoute = (value: unknown) => {
+  if (value === 'last' || value === 'home') {
+    void setRestoreRoute(value)
+  }
+}
+
+const changeLocale = (value: unknown) => {
+  if (isLocalePreference(value)) {
+    void setLocale(value)
+  }
+}
+
 onMounted(async () => {
   try {
     installed.value = await api.cli.status()
   } catch (cause) {
     installError.value = describe(cause)
   }
-
-  try {
-    apply(await api.settings.get())
-  } catch (cause) {
-    settingsError.value = describe(cause)
-  }
-
-  off = api.settings.onChange(apply)
 })
-
-onUnmounted(() => off?.())
 </script>
 
 <template>
-  <section class="p-4 flex flex-col gap-4">
+  <section class="flex-1 min-h-0 p-4 space-y-4 overflow-y-auto">
+    <PLinkButton href="/" variant="ghost" class="-ms-2">
+      <template #prefix>
+        <ChevronLeftIcon />
+      </template>
+
+      {{ t('backHome') }}
+    </PLinkButton>
+
+    <div>
+      <PToggle
+        :model-value="installed"
+        :loading="busy"
+        :active-label="t('cli.label')"
+        @change="toggleCli"
+      />
+    </div>
+
+    <div>
+      <PToggle
+        :model-value="effectiveReduceMotion"
+        :disabled="systemReduceMotion"
+        :active-label="t('motion.label')"
+        @change="changeReduceMotion"
+      />
+
+      <PNote v-if="systemReduceMotion" size="sm" class="mt-2">
+        {{ t('motion.locked') }}
+      </PNote>
+    </div>
+
     <div class="flex items-center gap-3">
-      <PToggle :model-value="installed" :loading="busy" @update:model-value="toggleCli" />
+      <span class="text-sm">{{ t('startup.label') }}</span>
 
-      <div class="min-w-0 flex-1">
-        <div>命令行工具</div>
-        <div class="text-sm opacity-60">安装后可在终端用 pilot 命令读写下面的设置</div>
-      </div>
+      <PToggleButtonGroup
+        :multiple="false"
+        :model-value="appSettings.restoreRoute"
+        @update:model-value="changeRestoreRoute"
+      >
+        <PToggleButton :label="t('startup.lastPage')" value="last" />
+        <PToggleButton :label="t('startup.homePage')" value="home" />
+      </PToggleButtonGroup>
     </div>
 
-    <!-- Errors carry the full command and stderr, so keep the line breaks when showing them -->
-    <PNote v-if="installError" variant="error" class="font-mono text-xs whitespace-pre-wrap">{{
-      installError
-    }}</PNote>
-    <PNote v-else-if="installed" variant="success">已加入 PATH，新开的终端才生效</PNote>
+    <div class="flex items-center gap-3">
+      <span class="text-sm">{{ t('language.label') }}</span>
 
-    <div class="flex flex-col gap-2">
-      <div class="text-sm opacity-60">设置</div>
+      <PToggleButtonGroup
+        :multiple="false"
+        :model-value="appSettings.locale"
+        @update:model-value="changeLocale"
+      >
+        <PToggleButton :label="t('language.system')" value="system" />
 
-      <PNote v-if="settingsError" variant="error" class="font-mono text-xs whitespace-pre-wrap">{{
-        settingsError
-      }}</PNote>
-
-      <div v-else class="flex flex-col gap-1">
-        <div v-for="(value, key) in settings" :key="key" class="flex items-center gap-2">
-          <code class="min-w-0 flex-1 truncate">{{ key }}</code>
-          <span class="min-w-0 flex-1 truncate opacity-70">{{ value }}</span>
-          <PButton variant="ghost" size="xs" @click="remove(key)">删除</PButton>
-        </div>
-
-        <div v-if="!Object.keys(settings).length" class="text-sm opacity-60">（空）</div>
-      </div>
-
-      <div class="flex items-center gap-2">
-        <PInput v-model="draftKey" size="sm" placeholder="key" class="flex-1" @change="submit" />
-        <PInput
-          v-model="draftValue"
-          size="sm"
-          placeholder="value"
-          class="flex-1"
-          @change="submit"
+        <PToggleButton
+          v-for="locale in SUPPORTED_LOCALES"
+          :key="locale"
+          :label="LOCALE_LABELS[locale]"
+          :value="locale"
         />
-        <PButton variant="primary" size="sm" @click="submit">保存</PButton>
-      </div>
-
-      <div class="text-sm opacity-60">
-        这里和 <code>pilot settings set</code> 改的是同一个文件，任何一边改完另一边都会自动刷新。
-      </div>
+      </PToggleButtonGroup>
     </div>
+
+    <PNote v-if="installError" variant="error" :text="installError" />
+    <PNote v-else-if="appSettingsError" variant="error" :text="appSettingsError" />
+    <PNote v-else-if="installed" variant="success" :text="t('cli.installed')" />
   </section>
 </template>
+
+<route lang="yaml">
+meta:
+  layout: false
+</route>
+
+<i18n lang="json">
+{
+  "en": {
+    "backHome": "Back Home",
+    "cli": {
+      "installed": "Installation succeeded",
+      "label": "Enable CLI"
+    },
+    "language": {
+      "label": "Language",
+      "system": "System"
+    },
+    "motion": {
+      "label": "Reduce motion",
+      "locked": "Your system is set to reduce motion, so animations are off here and this switch is locked. The system preference reflects an accessibility need, so the app follows it until you turn it off in your system settings."
+    },
+    "startup": {
+      "homePage": "Home page",
+      "label": "On startup",
+      "lastPage": "Last page"
+    }
+  },
+  "zh-CN": {
+    "backHome": "返回首页",
+    "cli": {
+      "installed": "安装成功",
+      "label": "启用 CLI"
+    },
+    "language": {
+      "label": "语言",
+      "system": "跟随系统"
+    },
+    "motion": {
+      "label": "减少动态效果",
+      "locked": "系统已设置为减少动态效果，因此这里的动画已关闭，该开关也已锁定。系统偏好反映的是无障碍需求，应用会一直遵循它，直到你在系统设置中关闭。"
+    },
+    "startup": {
+      "homePage": "首页",
+      "label": "启动时",
+      "lastPage": "上次的页面"
+    }
+  }
+}
+</i18n>

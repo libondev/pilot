@@ -10,6 +10,7 @@ Originally based on [electron-vite/electron-vite-vue](https://github.com/electro
 🛠 [Vite+](https://viteplus.dev) toolchain: Vite, Rolldown, Vitest, Oxlint, Oxfmt and a lint-staged replacement, configured from a single `vite.config.ts`
 🎯 Based on the official [template-vue-ts](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-vue-ts), less invasive
 🌱 Extensible, really simple directory structure
+🌐 `vue-i18n` with pre-compiled message catalogs and a persisted language setting (see [Localization](#localization))
 🔒 Secure defaults: sandboxed renderer, allowlisted preload API, CSP and a navigation policy (see [Security Note](#security-note))
 🖥 Frameless window with a self-implemented header (window controls over IPC)
 🔩 Support C/C++ native addons
@@ -60,7 +61,17 @@ Other commands:
 + │   └── index.ts    entry of Preload-Scripts
   ├─┬ src
 + │ ├─┬ components
-+ │ │ └── AppHeader.vue   self-implemented header + window controls
++ │ │ └─┬ layout
++ │ │   ├── AppHeader.vue   self-implemented header + window controls
++ │ │   └── AppSidebar.vue  sidebar shell
++ │ ├─┬ i18n
++ │ │ ├── index.ts    vue-i18n instance + applyLocale()
++ │ │ └── locales.ts  shipped locales, language labels, system-locale matching
++ │ ├─┬ layouts
++ │ │ └── default.vue   app shell every page is wrapped in (vite-plugin-vue-layouts-next)
++ │ ├─┬ locales
++ │ │ ├── en.json     message catalog, and the source language
++ │ │ └── zh-CN.json
 + │ ├─┬ pages
 + │ │ └── index.vue   file based routes (vue-router auto-routes)
 + │ ├─┬ router
@@ -72,6 +83,48 @@ Other commands:
 + ├── .vite-hooks/pre-commit   runs `vp staged`
   └── vite.config.ts
 ```
+
+## Layouts
+
+Layouts are ordinary Vue components in `src/layouts`, and every page route is rendered as their child by [vite-plugin-vue-layouts-next](https://vue-layouts.loicduong.dev/). Pages that do not name one use `default.vue`, which holds the app shell (header + resizable sidebar); `src/App.vue` only renders `<RouterView />`.
+
+A page picks another layout through its route meta, which resolves to `src/layouts/admin.vue`:
+
+```vue
+<route lang="yaml">
+meta:
+  layout: admin
+</route>
+```
+
+The same thing with the `definePage` macro: `definePage({ meta: { layout: 'admin' } })`. At runtime `setPageLayout('admin')` and `useLayout()` switch and read it. Layout names are typed from `src/types/layouts.d.ts`, which is generated (and gitignored) like `typed-router.d.ts`.
+
+## Localization
+
+The renderer uses [`vue-i18n`](https://vue-i18n.intlify.dev/) with one catalog per language:
+
+```
+src/locales/en.json     messages, and the source language everything else is translated from
+src/locales/zh-CN.json
+src/i18n/locales.ts     shipped locales, language labels, system-locale matching
+src/i18n/index.ts       the vue-i18n instance and applyLocale()
+```
+
+`src/main.ts` installs it with `app.use(i18n)`. It runs in composition mode with `globalInjection`, so templates call `$t('header.showSidebar')` directly; a component that also needs `locale`, `d` or `n` calls `useI18n()`.
+
+`@intlify/unplugin-vue-i18n` pre-compiles everything under `src/locales` into message ASTs at build time — see `include` in `vite.config.ts`. The renderer never compiles a message while it runs, so the app keeps its CSP without adding `'unsafe-eval'`.
+
+The `language.locale` setting holds either `system` (the default) or a locale code. `system` is matched against `navigator.language` exactly first, then by base language (`zh-Hans-CN` and `zh-TW` both resolve to `zh-CN`), and otherwise falls back to English. The resolved locale also drives `<html lang>` and the `locale` prop of `<PConfigProvider>` in `src/App.vue`, which localizes pxd's own strings (dates, pagination, confirm buttons). The settings page carries a switcher, and the CLI reaches the same key:
+
+```sh
+pilot settings set language.locale zh-CN
+```
+
+### Adding a language
+
+1. Copy `src/locales/en.json` to `src/locales/<code>.json` and translate the values. Keys must match exactly, and `en` stays the source language, so add new keys there first.
+2. Add the code to `SUPPORTED_LOCALES` and the language's own name to `LOCALE_LABELS` in `src/i18n/locales.ts`.
+3. Point pxd at a matching locale in `src/App.vue`. `pxd/locales` ships `enUS` and `zhCN`; for anything else pass a patch, since missing values merge from `enUS`.
 
 ## App Icon
 
@@ -128,7 +181,7 @@ The renderer is deliberately locked down: `webPreferences` in `electron/main/ind
 
 - **The preload exposes an allowlist, not `ipcRenderer`.** `electron/preload/index.ts` publishes a single `window.electronAPI` object; the renderer can only call the methods listed there.
 - **To add a channel:** register the handler in the main process (`ipcMain.handle('my:channel', ...)`), add one method in the preload (`myAction: () => ipcRenderer.invoke('my:channel')`), and declare it on `Window` in `src/vite-env.d.ts` so the renderer is typed. Never expose `ipcRenderer`, its `send` / `invoke` passthroughs, or a channel name that comes from the renderer as-is.
-- **CSP** is the meta tag in `index.html`: `script-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`. `style-src` keeps `'unsafe-inline'` on purpose, because Vite injects SFC styles that way in dev and the preload draws the loading spinner inline; `connect-src` allows `ws:` for the HMR socket.
+- **CSP** is the meta tag in `index.html`: `script-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`. `style-src` keeps `'unsafe-inline'` on purpose, because Vite injects SFC styles that way in dev and the preload draws the loading spinner inline; `connect-src` allows `ws:` for the HMR socket. Locale messages are pre-compiled at build time (see [Localization](#localization)), so `'unsafe-eval'` is not needed either.
 - **Navigation** is pinned to the app's own URL: the `app.on('web-contents-created')` handler blocks `will-navigate` to anything else (https links are handed to the system browser) and denies every `window.open`.
 - **Node in the renderer is off.** If you really need it, enable `nodeIntegration`, set `sandbox: false` in the shared `webPreferences`, and add `"node"` to `types` in `tsconfig.json` — and review the trade-off. Prefer a whitelisted IPC method instead.
 
@@ -140,7 +193,7 @@ Placeholders still waiting for your values:
 
 - `package.json` — `name`, `description`, `author`, `repository`, `homepage`, and optionally `packageManager` + `engines`
 - `electron-builder.json` — `appId` (`YourAppID`) and `productName` (`YourAppName`)
-- `index.html` — the `<title>`, and the `title` prop passed to `<AppHeader>` in `src/App.vue`
+- `index.html` — the `<title>`; the in-app header title comes from the `app.name` message in `src/locales/`
 - `LICENSE` — the `Your Name` line (keep the upstream MIT notice above it)
 - `README.md` — this title, and the "Originally based on" line if you fork it elsewhere
 - App icon — see [App Icon](#app-icon)
