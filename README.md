@@ -12,8 +12,10 @@ Originally based on [electron-vite/electron-vite-vue](https://github.com/electro
 🌱 Extensible, really simple directory structure
 🌐 `vue-i18n` with pre-compiled message catalogs and a persisted language setting (see [Localization](#localization))
 🔒 Secure defaults: sandboxed renderer, allowlisted preload API, CSP and a navigation policy (see [Security Note](#security-note))
-🖥 Frameless window with a self-implemented header (window controls over IPC)
-🔩 Support C/C++ native addons
+🪟 Frameless window with a native title-bar overlay whose colours follow the theme over IPC
+💬 Chat against any configured provider, with replies streamed over IPC and conversations saved per session
+🔑 Provider keys encrypted twice — OS keyring plus a machine-bound AES envelope — and kept out of every settings and model file
+🧩 Providers, endpoints and models live in an editable `models.json`, so a preset can be tweaked by hand or in a diff
 
 ## Quick Setup
 
@@ -36,8 +38,8 @@ Other commands:
 | command | what it does |
 | --- | --- |
 | `pnpm dev` | dev server + Electron (`vp dev`) |
-| `pnpm run build` | `vue-tsc --noEmit` + `vp build` + `electron-builder` |
-| `pnpm test` | `vp test run` |
+| `pnpm run build` | `vue-tsc --noEmit` + `tsc -p tsconfig.node.json` + `vp pack` (CLI bundle) + `vp build` + `electron-builder` |
+| `pnpm run typecheck` | both type checks, renderer and main/CLI, without building |
 | `pnpm exec vp check` | format + lint + typecheck (add `--fix` to write, add `--no-fmt` / `--no-lint` to skip a step) |
 | `pnpm exec vp fmt` / `pnpm exec vp lint` | just formatting / just linting |
 | `pnpm exec vp staged` | what the pre-commit hook runs |
@@ -57,29 +59,58 @@ Other commands:
 ```diff
 + ├─┬ electron
 + │ ├─┬ main
-+ │ │ └── index.ts    entry of Electron-Main
++ │ │ ├── index.ts    entry of Electron-Main: window, navigation policy, IPC registration
++ │ │ └── ...         one module per IPC surface, plus file-store.ts (the settings watcher)
 + │ └─┬ preload
-+ │   └── index.ts    entry of Preload-Scripts
++ │   └── index.ts    entry of Preload-Scripts, publishes the allowlisted `electronAPI`
   ├─┬ src
 + │ ├─┬ components
-+ │ │ └─┬ layout
-+ │ │   ├── AppHeader.vue   self-implemented header + window controls
-+ │ │   └── AppSidebar.vue  sidebar shell
++ │ │ ├─┬ chat
++ │ │ │ └── ModelSelect.vue
++ │ │ ├─┬ common
++ │ │ │ └── ConfirmDeleteModal.vue   the "delete this?" dialog both lists use
++ │ │ ├─┬ layout
++ │ │ │ ├── AppHeader.vue   caption strip: theme sync + sidebar toggle
++ │ │ │ └── AppSidebar.vue  conversation list
++ │ │ └─┬ settings
++ │ │   └── ...         provider list, provider editor, setting row
++ │ ├─┬ composables
++ │ │ └── ...         app settings, chat state, model providers, sidebar, delete confirmation
++ │ ├─┬ contexts
++ │ │ └── sidebar.ts   the one sidebar instance per window
 + │ ├─┬ i18n
 + │ │ ├── index.ts    vue-i18n instance + applyLocale()
-+ │ │ └── locales.ts  shipped locales, language labels, system-locale matching
++ │ │ ├── locales.ts  shipped locales, language labels, system-locale matching
++ │ │ └── errors.ts   turns a coded AppError into text in the active locale
 + │ ├─┬ layouts
 + │ │ └── default.vue   app shell every page is wrapped in (vite-plugin-vue-layouts-next)
 + │ ├─┬ locales
 + │ │ ├── en.json     message catalog, and the source language
 + │ │ └── zh-CN.json
 + │ ├─┬ pages
-+ │ │ └── index.vue   file based routes (vue-router auto-routes)
++ │ │ ├── index.vue   file based routes (vue-router auto-routes)
++ │ │ ├── settings.vue
++ │ │ └── sessions/[id].vue
 + │ ├─┬ router
 + │ │ └── index.ts    router instance (hash history) + pxd view transitions
++ │ ├─┬ settings
++ │ │ └── ...         setting codecs, provider drafts, presets, protocol labels
++ │ ├─┬ styles
++ │ │ └── global.css  tailwind entry, fonts and the pxd theme import
++ │ ├─┬ types
++ │ │ └── ...         generated route/layout/component declarations, i18n message schema
   │ └── main.ts       entry of Electron-Renderer
   ├── index.html
   ├── package.json
++ ├── shared          types and parsers used by the renderer, the main process and the CLI
++ │ ├── core          AppError, narrowing guards, secret redaction
++ │ ├── storage       app data dir + atomic json read / patch / write
++ │ ├── settings      settings.json schema, flat keys, reader + patch writer
++ │ ├── credentials   secret types, cipher, credential store, machine id
++ │ ├── providers     provider/model schema, parser + validator, pi-ai runtime
++ │ ├── chat          chat types and the session file store
++ │ └── ipc           the ElectronApi contract both sides implement
++ ├── cli             the `pilot` command, bundled to cli-dist
 + ├── pnpm-workspace.yaml   catalog + overrides (vite is aliased to vite-plus-core)
 + ├── .vite-hooks/pre-commit   runs `vp staged`
   └── vite.config.ts
@@ -87,7 +118,7 @@ Other commands:
 
 ## Layouts
 
-Layouts are ordinary Vue components in `src/layouts`, and every page route is rendered as their child by [vite-plugin-vue-layouts-next](https://vue-layouts.loicduong.dev/). Pages that do not name one use `default.vue`, which holds the app shell (header + resizable sidebar); `src/App.vue` only renders `<RouterView />`.
+Layouts are ordinary Vue components in `src/layouts`, and every page route is rendered as their child by [vite-plugin-vue-layouts-next](https://vue-layouts.loicduong.dev/). Pages that do not name one use `default.vue`, which holds the resizable sidebar and the page slot. `src/App.vue` is the shell around both: it provides the pxd config (size, `locale`, ARIA role), renders the shared header, and lets its `<RouterView>` resolve the layout for the current route.
 
 A page picks another layout through its route meta, which resolves to `src/layouts/admin.vue`:
 
@@ -133,13 +164,16 @@ No icon is configured yet, so dev windows and installers use the default Electro
 
 ### 1. Dev window / taskbar (Windows, Linux)
 
-`electron/main/index.ts` keeps the line commented out:
+No `icon` option is set yet. Create `public/` and put `favicon.ico` in it — Vite copies `public/*` into `dist/` — then pass the packaged copy to the window in `electron/main/index.ts`:
 
 ```ts
-// icon: path.join(process.env.VITE_PUBLIC, 'favicon.ico'),
+const options: BrowserWindowConstructorOptions = {
+  // ...
+  icon: path.join(RENDERER_DIST, 'favicon.ico'),
+}
 ```
 
-Put `favicon.ico` in `public/` and uncomment the line. `VITE_PUBLIC` points at `public/` in dev and at `dist/` when packaged, and Vite copies `public/*` into `dist/`, so a single file covers both. macOS ignores this option — its Dock icon comes from the `.app` bundle (see below).
+`RENDERER_DIST` is `dist` in dev and in the packaged app, so one path covers both. macOS ignores this option — its Dock icon comes from the `.app` bundle (see below).
 
 ### 2. Installer and packaged app (electron-builder)
 
@@ -167,28 +201,28 @@ Without these the installer reuses the app icon.
 
 ### 3. UI logo (optional)
 
-`src/components/AppHeader.vue` has no logo at the moment. To add one: put the file in `public/`, insert `<img class="app-header__logo" src="/logo.svg" alt="" />` in the `<header>`, and restore the favicon link in `index.html` (`<link rel="icon" type="image/svg+xml" href="/logo.svg" />`).
+`src/components/layout/AppHeader.vue` has no logo at the moment. To add one: put the file in `public/`, insert `<img class="app-header__logo" src="/logo.svg" alt="" />` in the `<header>`, and restore the favicon link in `index.html` (`<link rel="icon" type="image/svg+xml" href="/logo.svg" />`).
 
 ### Verify
 
 - `pnpm dev` — window and taskbar icon
 - `pnpm run build` — inspect `release/<version>/`: the `.exe` and `*-Setup.exe` icons. Windows caches Explorer icons, so check the file properties if it looks stale.
 
-Also worth doing while you are here: `appId` and `productName` in `electron-builder.json` are still `YourAppID` / `YourAppName`, and both show up in the installer and the app name.
+Also worth doing while you are here: `appId` and `productName` in `electron-builder.json` are `com.example.pilot` / `pilot`, the values this template ships with, and both show up in the installer and the app name. The window title is set separately in `electron/main/index.ts`.
 
 ## Security Note
 
 The renderer is deliberately locked down: `webPreferences` in `electron/main/index.ts` is shared by every window and sets `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. Page scripts therefore have no `require`, no Node APIs and no filesystem access.
 
 - **The preload exposes an allowlist, not `ipcRenderer`.** `electron/preload/index.ts` publishes a single `window.electronAPI` object; the renderer can only call the methods listed there.
-- **To add a channel:** register the handler in the main process (`ipcMain.handle('my:channel', ...)`), add one method in the preload (`myAction: () => ipcRenderer.invoke('my:channel')`), and declare it on `Window` in `src/vite-env.d.ts` so the renderer is typed. Never expose `ipcRenderer`, its `send` / `invoke` passthroughs, or a channel name that comes from the renderer as-is.
-- **CSP** is the meta tag in `index.html`: `script-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`. `style-src` keeps `'unsafe-inline'` on purpose, because Vite injects SFC styles that way in dev and the preload draws the loading spinner inline; `connect-src` allows `ws:` for the HMR socket. Locale messages are pre-compiled at build time (see [Localization](#localization)), so `'unsafe-eval'` is not needed either.
+- **To add a channel:** register the handler in the main process (`ipcMain.handle('my:channel', ...)`), add the method to the `ElectronApi` type in `shared/ipc/ipc-api.ts`, then implement it in the preload. The preload annotates its object with that type, so a channel whose arguments or return value drift from the contract is a compile error rather than a runtime surprise; `src/vite-env.d.ts` derives `window.electronAPI` from the same type. Never expose `ipcRenderer`, its `send` / `invoke` passthroughs, or a channel name that comes from the renderer as-is.
+- **CSP** is the meta tag in `index.html`: `script-src 'self' 'unsafe-inline'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`. The one inline script is the theme bootstrap in `<head>`, which reads the stored colour scheme before the first paint. `style-src` keeps `'unsafe-inline'` on purpose, because Vite injects SFC styles that way in dev and pxd sets inline custom properties at runtime; `connect-src` allows `ws:` for the HMR socket. Locale messages are pre-compiled at build time (see [Localization](#localization)), so `'unsafe-eval'` is not needed either.
 - **Navigation** is pinned to the app's own URL: the `app.on('web-contents-created')` handler blocks `will-navigate` to anything else (https links are handed to the system browser) and denies every `window.open`.
 - **Node in the renderer is off.** If you really need it, enable `nodeIntegration`, set `sandbox: false` in the shared `webPreferences`, and add `"node"` to `types` in `tsconfig.json` — and review the trade-off. Prefer a whitelisted IPC method instead.
 
 ### API keys
 
-User keys are not settings, and must not become a field in a model config either: `pilot settings list` prints every value, and a model file is the one thing users are expected to back up and share. They live in `~/.pilot/secrets.json` instead, encrypted twice:
+User keys are not settings, and must not become a field in a model config either: `pilot settings list` prints every value, and a model file is the one thing users are expected to back up and share. They live in `~/.config/pilot/secrets.json` instead, encrypted twice:
 
 - **`safeStorage`** (DPAPI on Windows, Keychain on macOS, libsecret/kwallet on Linux) ties the file to the current OS user. A Linux keyring that fell back to `basic_text` is refused rather than treated as encryption.
 - **AES-256-GCM** under a key derived from the OS machine id ties it to this installation. That second lock is what makes a copied file useless even when the OS keychain was migrated along with it; Pilot reads the machine id but never writes it to disk.
@@ -197,26 +231,23 @@ User keys are not settings, and must not become a field in a model config either
 
 ### Model providers
 
-Settings → Model providers stores the list in `~/.pilot/models.json`. A provider keeps its name, base URL, protocol and models; its `credential` field only names the entry in `secrets.json`, so the file can be backed up, diffed or committed without carrying a key. Saving patches one provider at a time, so comments and unrelated providers survive an edit.
+Settings → Model providers stores the list in `~/.config/pilot/models.json`. A provider keeps its name, base URL, protocol and models; its `credential` field names the entry in `secrets.json`, so the file can be backed up, diffed or committed without carrying a key. `credential` is the only name the key is ever looked up by, and it is absent until a key is saved. Two providers may name the same entry to share one key; deleting one of them keeps the secret while the other still uses it. Every field the parser reads is required — a file missing `version`, `protocol`, `auth` or `models` is reported as invalid instead of being filled in — and saving patches one provider at a time, so comments and unrelated providers survive an edit.
 
-Earlier versions of this template also shipped a `renderer: {}` preset in `vite.config.ts` (a Vite adapter polyfilling Electron and Node for the renderer) and an example second window with `nodeIntegration: true`; both were removed together with the lockdown.
+A model's context window and maximum output sit in a panel behind the arrow on its row, collapsed until someone needs them. Both are prefilled from the [models.dev](https://models.dev) catalog, which `build/model-catalog.ts` projects out of `@opencode-ai/models` at build time and serves as `virtual:model-catalog`; the lookup prefers the provider the form points at and falls back to the most commonly published limits, then to 256K context and 128K output for a model the catalog does not list. Typed numbers are never overwritten.
+
+Earlier versions of this template also shipped a `renderer: {}` preset in `vite.config.ts` (a Vite adapter polyfilling Electron and Node for the renderer), the `vite-plugin-electron-renderer` package behind it, and an example second window with `nodeIntegration: true`; all three were removed together with the lockdown.
 
 ## Before you publish
 
-Placeholders still waiting for your values:
+Values this template ships with, and where they surface:
 
-- `package.json` — `name`, `description`, `author`, `repository`, `homepage`, and optionally `packageManager` + `engines`
-- `electron-builder.json` — `appId` (`YourAppID`) and `productName` (`YourAppName`)
+- `package.json` — `name`, `description`, `author`, `repository` and `homepage` already describe pilot; change them if you fork it
+- `electron-builder.json` — `appId` (`com.example.pilot`) and `productName` (`pilot`), both visible in the installer and the app name
 - `index.html` — the `<title>`; the in-app header title comes from the `app.name` message in `src/locales/`
-- `LICENSE` — the `Your Name` line (keep the upstream MIT notice above it)
+- `LICENSE` — the copyright line (keep the upstream MIT notice above it)
 - `README.md` — this title, and the "Originally based on" line if you fork it elsewhere
 - App icon — see [App Icon](#app-icon)
 
-```sh
-grep -rn "YourAppName\|YourAppID\|Your Name" --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=dist-electron --exclude-dir=release .
-```
-
 ## FAQ
 
-- [C/C++ addons, Node.js modules - Pre-Bundling](https://github.com/electron-vite/vite-plugin-electron-renderer#dependency-pre-bundling)
 - [dependencies vs devDependencies](https://github.com/electron-vite/vite-plugin-electron-renderer#dependencies-vs-devdependencies)

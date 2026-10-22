@@ -1,62 +1,47 @@
 <script setup lang="ts">
-import type { ModelProvider, ModelProviderProtocol } from '../../../shared/model-provider-schema.js'
+import type { ModelProvider } from '../../../shared/providers/model-provider-schema.js'
+import type { ProviderSource } from '../../settings/provider-drafts.js'
 import type { DeepReadonly } from 'vue'
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
+import { useConfirmDelete } from '../../composables/use-confirm-delete.js'
 import {
-  credentialAvailability,
+  credentialOf,
   deleteModelProvider,
   modelProviders,
   modelProvidersError,
   modelProvidersLoading,
-  providerCredentials,
   refreshModelProviders,
+  useKeyringMessage,
 } from '../../composables/use-model-providers.js'
-import { errorText } from '../../i18n/errors.js'
+import { useProtocolLabel } from '../../settings/protocol-labels.js'
+import ConfirmDeleteModal from '../common/ConfirmDeleteModal.vue'
 import ProviderEditorModal from './ProviderEditorModal.vue'
-
-defineOptions({
-  name: 'ModelProvidersSection',
-})
 
 type ProviderView = DeepReadonly<ModelProvider>
 
 const { t } = useI18n()
 
-const protocolLabels: Record<ModelProviderProtocol, string> = {
-  'openai-completions': 'settings.providers.protocols.openai',
-  'openai-responses': 'settings.providers.protocols.openaiResponses',
-  'anthropic-messages': 'settings.providers.protocols.anthropic',
-  'google-generative-ai': 'settings.providers.protocols.google',
-}
+const protocolLabel = useProtocolLabel()
 
 const editorOpen = ref(false)
-const editing = ref<ModelProvider | null>(null)
-const deleteOpen = ref(false)
-const deleteTarget = ref<ProviderView | null>(null)
-const deleting = ref(false)
-const deleteError = ref('')
+const editing = ref<ProviderSource | null>(null)
 
-const keyringMessage = computed(() => {
-  const state = credentialAvailability.value
-
-  if (state.available) {
-    return ''
-  }
-
-  return t(
-    state.reason === 'insecure'
-      ? 'settings.providers.keyUnavailableInsecure'
-      : 'settings.providers.keyUnavailable',
-  )
-})
-
-const protocolLabel = (protocol: ModelProviderProtocol) => t(protocolLabels[protocol])
-
-const credentialOf = (provider: ProviderView) =>
-  provider.credential ? providerCredentials.value[provider.credential] : undefined
+const keyringMessage = useKeyringMessage()
 
 const keyLost = (provider: ProviderView) =>
   provider.auth === 'api-key' && Boolean(provider.credential) && !credentialOf(provider)
+
+/**
+ * A card only mentions the key when it cannot be used. Which key is stored is the editor's business -
+ * it shows the hint in the empty field - so the list stays a summary of what each provider is.
+ */
+const keyWarning = (provider: ProviderView) => {
+  if (provider.auth === 'none' || credentialOf(provider)) {
+    return ''
+  }
+
+  return t(keyLost(provider) ? 'settings.providers.keyLost' : 'settings.providers.keyMissing')
+}
 
 const openCreate = () => {
   editing.value = null
@@ -64,45 +49,18 @@ const openCreate = () => {
 }
 
 const openEdit = (provider: ProviderView) => {
-  editing.value = {
-    id: provider.id,
-    name: provider.name,
-    baseUrl: provider.baseUrl,
-    protocol: provider.protocol,
-    auth: provider.auth,
-    ...(provider.credential ? { credential: provider.credential } : {}),
-    models: provider.models.map((model) => ({
-      ...model,
-      ...(model.name ? { name: model.name } : {}),
-    })),
-  }
+  editing.value = provider
   editorOpen.value = true
 }
 
-const askDelete = (provider: ProviderView) => {
-  deleteTarget.value = provider
-  deleteError.value = ''
-  deleteOpen.value = true
-}
-
-const confirmDelete = async () => {
-  if (!deleteTarget.value) {
-    return
-  }
-
-  deleting.value = true
-  deleteError.value = ''
-
-  try {
-    await deleteModelProvider(deleteTarget.value.id)
-    deleteOpen.value = false
-    deleteTarget.value = null
-  } catch (cause) {
-    deleteError.value = errorText(cause)
-  } finally {
-    deleting.value = false
-  }
-}
+const {
+  open: deleteOpen,
+  target: deleteTarget,
+  deleting,
+  error: deleteError,
+  ask: askDelete,
+  confirm: confirmDelete,
+} = useConfirmDelete<ProviderView>((provider) => deleteModelProvider(provider.id))
 
 onMounted(() => {
   void refreshModelProviders()
@@ -120,7 +78,7 @@ onMounted(() => {
         </p>
       </div>
 
-      <PButton class="shrink-0" size="sm" variant="primary" @click="openCreate">
+      <PButton class="shrink-0" variant="primary" @click="openCreate">
         {{ t('settings.providers.add') }}
       </PButton>
     </div>
@@ -145,12 +103,12 @@ onMounted(() => {
         <ITablerServer class="text-4xl" />
       </template>
 
-      <PButton size="sm" @click="openCreate">{{ t('settings.providers.add') }}</PButton>
+      <PButton @click="openCreate">{{ t('settings.providers.add') }}</PButton>
     </PEmptyState>
 
     <div v-else-if="modelProviders.length" class="space-y-2">
       <PCard v-for="provider in modelProviders" :key="provider.id">
-        <div class="space-y-3">
+        <div class="space-y-2">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
@@ -171,8 +129,8 @@ onMounted(() => {
             <div class="flex shrink-0 items-center gap-1">
               <PButton
                 icon
+                size="xs"
                 variant="ghost"
-                size="sm"
                 :title="t('settings.providers.edit')"
                 :aria-label="t('settings.providers.edit')"
                 @click="openEdit(provider)"
@@ -182,8 +140,9 @@ onMounted(() => {
 
               <PButton
                 icon
+                size="xs"
                 variant="ghost"
-                size="sm"
+                class="text-red-900"
                 :title="t('settings.providers.delete')"
                 :aria-label="t('settings.providers.delete')"
                 @click="askDelete(provider)"
@@ -193,25 +152,15 @@ onMounted(() => {
             </div>
           </div>
 
-          <div class="flex items-center gap-1.5 text-xs text-foreground-secondary">
+          <p
+            v-if="keyWarning(provider)"
+            class="flex items-center gap-1.5 text-xs text-foreground-secondary"
+          >
             <ITablerKey class="size-3.5 shrink-0" />
-
-            <span v-if="provider.auth === 'none'">{{ t('settings.providers.keyless') }}</span>
-
-            <span v-else-if="credentialOf(provider)">
-              {{ t('settings.providers.keySaved', { hint: credentialOf(provider)?.hint }) }}
-            </span>
-
-            <span v-else-if="keyLost(provider)">{{ t('settings.providers.keyLost') }}</span>
-
-            <span v-else>{{ t('settings.providers.keyMissing') }}</span>
-          </div>
+            {{ keyWarning(provider) }}
+          </p>
 
           <div class="space-y-1.5">
-            <div class="text-xs font-medium text-foreground-secondary">
-              {{ t('settings.providers.models') }}
-            </div>
-
             <div v-if="provider.models.length" class="flex flex-wrap gap-1.5">
               <span
                 v-for="model in provider.models"
@@ -239,27 +188,15 @@ onMounted(() => {
 
     <ProviderEditorModal v-model="editorOpen" :provider="editing" />
 
-    <PModal
+    <ConfirmDeleteModal
       v-model="deleteOpen"
       :title="t('settings.providers.deleteTitle')"
-      width="28rem"
-      closeable
-    >
-      <p class="text-sm text-gray-900">
-        {{ t('settings.providers.deleteDescription', { name: deleteTarget?.name ?? '' }) }}
-      </p>
-
-      <PNote v-if="deleteError" variant="error" class="mt-3">{{ deleteError }}</PNote>
-
-      <template #footer>
-        <PButton :disabled="deleting" @click="deleteOpen = false">
-          {{ t('settings.providers.cancel') }}
-        </PButton>
-
-        <PButton variant="error" :loading="deleting" @click="confirmDelete">
-          {{ t('settings.providers.deleteConfirm') }}
-        </PButton>
-      </template>
-    </PModal>
+      :description="t('settings.providers.deleteDescription', { name: deleteTarget?.name ?? '' })"
+      :confirm-label="t('settings.providers.deleteConfirm')"
+      :cancel-label="t('settings.providers.cancel')"
+      :busy="deleting"
+      :error="deleteError"
+      @confirm="confirmDelete"
+    />
   </section>
 </template>

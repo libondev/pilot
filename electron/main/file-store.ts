@@ -1,6 +1,7 @@
-import { mkdirSync, realpathSync, watch, watchFile } from 'node:fs'
+import type { FileState } from '../../shared/settings/settings-schema.js'
+import { mkdirSync, realpathSync, watch } from 'node:fs'
 import { basename } from 'node:path'
-import { settingsDir, type FileState } from '../../shared/settings-file.js'
+import { dataDir } from '../../shared/storage/json-file.js'
 
 export type FileStore<T> = {
   get: () => FileState<T>
@@ -8,6 +9,8 @@ export type FileStore<T> = {
   subscribe: (listener: (state: FileState<T>) => void) => () => void
 }
 
+// Keyed by file name: the watcher is not recursive and there is one settings directory, so a name is
+// unique among the files that can produce an event.
 const reloaders = new Map<string, () => void>()
 let watching = false
 
@@ -20,7 +23,7 @@ const watchSettingsDir = () => {
 
   watching = true
 
-  const dir = settingsDir()
+  const dir = dataDir()
   // Watching a missing directory throws, and this runs during startup
   mkdirSync(dir, { recursive: true })
 
@@ -69,10 +72,6 @@ export const createFileStore = <T>(file: string, read: () => T, fallback: T): Fi
   reloaders.set(name, reload)
   watchSettingsDir()
   reload()
-
-  // Backstop for a directory watcher that silently dies on a platform that cannot be tested here:
-  // it only has to notice, so the interval is long and a poll with no change notifies nobody
-  watchFile(file, { interval: 10_000, persistent: false }, reload)
 
   return {
     get: () => current,

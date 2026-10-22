@@ -1,4 +1,4 @@
-import type { ChatModelRef } from './chat.js'
+import type { ChatModelRef } from '../chat/chat.js'
 import type {
   ModelDefinition,
   ModelProvider,
@@ -33,8 +33,15 @@ export const providerStreams = (protocol: ModelProviderProtocol): ProviderStream
   }
 }
 
-/** Values pi-ai needs that the settings form does not ask for; presets can override the defaults. */
-export const toPiModel = (provider: ModelProvider, model: ModelDefinition): Model<Api> => ({
+/**
+ * Values pi-ai needs that the settings form does not ask for. Thinking needs both sides to agree:
+ * the model declares the capability, the chat asks for a level above `off`.
+ */
+const toPiModel = (
+  provider: ModelProvider,
+  model: ModelDefinition,
+  thinking: boolean,
+): Model<Api> => ({
   id: model.id,
   name: model.name ?? model.id,
   api: provider.protocol,
@@ -42,7 +49,7 @@ export const toPiModel = (provider: ModelProvider, model: ModelDefinition): Mode
   baseUrl: provider.baseUrl,
   input: ['text'] as ModelInputModality[],
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  reasoning: model.reasoning ?? false,
+  reasoning: thinking && Boolean(model.reasoning),
   contextWindow: model.contextWindow ?? 128_000,
   maxTokens: model.maxTokens ?? 8_192,
 })
@@ -67,6 +74,8 @@ const providerAuth = (provider: ModelProvider, resolveKey: ProviderKeyResolver):
 export const createModelRuntime = (
   providers: ModelProvider[],
   resolveKey: ProviderKeyResolver,
+  /** Whether the chat asked for a level above `off`; the model still has to declare the capability. */
+  thinking: boolean,
 ): Models => {
   const models = createModels()
 
@@ -81,7 +90,7 @@ export const createModelRuntime = (
         name: provider.name,
         baseUrl: provider.baseUrl,
         auth: providerAuth(provider, resolveKey),
-        models: provider.models.map((model) => toPiModel(provider, model)),
+        models: provider.models.map((model) => toPiModel(provider, model, thinking)),
         api: providerStreams(provider.protocol),
       }),
     )

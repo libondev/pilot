@@ -5,12 +5,24 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
-import { AppError } from '../../shared/app-error.js'
-import { settingsDir } from '../../shared/settings-file.js'
+import { AppError } from '../../shared/core/app-error.js'
+import { dataDir } from '../../shared/storage/json-file.js'
 
 const run = promisify(execFile)
 
 type ExecFailure = Error & { code?: number | string | null; stderr?: string; stdout?: string }
+
+// Both PATH helpers below fail the same way: the exit code is what the message needs, and the
+// command is not echoed because it embeds the user's PATH.
+const runCommand = async (file: string, args: string[], code: string) => {
+  try {
+    await run(file, args)
+  } catch (error) {
+    const failure = error as ExecFailure
+
+    throw new AppError(code, { code: String(failure.code ?? 'unknown') }, { cause: error })
+  }
+}
 
 const cliEntry = () =>
   app.isPackaged
@@ -26,7 +38,7 @@ const writeShims = () => {
   const exe = process.execPath
   const entry = cliEntry()
   // Baked in rather than derived by the CLI, so both sides can never end up on different paths
-  const home = settingsDir()
+  const home = dataDir()
 
   mkdirSync(binDir(), { recursive: true })
   // cmd.exe only resolves .cmd, Git Bash only resolves the extension-less one
@@ -39,23 +51,6 @@ const writeShims = () => {
     `${shimFile()}.cmd`,
     `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\nset PILOT_HOME=${home}\r\n"${exe}" "${entry}" %*\r\n`,
   )
-}
-
-// The full command is part of every failure message, so a copied error is enough to see what ran
-const runPowerShell = async (args: string[]) => {
-  try {
-    await run('powershell.exe', args)
-  } catch (error) {
-    const failure = error as ExecFailure
-
-    throw new AppError(
-      'cli.path.powershell',
-      { code: String(failure.code ?? 'unknown') },
-      {
-        cause: error,
-      },
-    )
-  }
 }
 
 // No PowerShell cmdlet broadcasts an environment change, so P/Invoke WM_SETTINGCHANGE; without it
@@ -86,31 +81,24 @@ const linkFile = () =>
     ? '/usr/local/bin/pilot'
     : path.join(os.homedir(), '.local', 'bin', 'pilot')
 
-const runOsascript = async (script: string) => {
-  try {
-    await run('osascript', ['-e', script])
-  } catch (error) {
-    const failure = error as ExecFailure
-
-    throw new AppError(
-      'cli.path.osascript',
-      { code: String(failure.code ?? 'unknown') },
-      {
-        cause: error,
-      },
-    )
-  }
-}
-
 const exposePath = async () => {
   if (process.platform === 'win32') {
-    await runPowerShell(['-NoProfile', '-NonInteractive', '-Command', pathScript(binDir(), true)])
+    await runCommand(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', pathScript(binDir(), true)],
+      'cli.path.powershell',
+    )
     return
   }
 
   if (process.platform === 'darwin') {
-    await runOsascript(
-      `do shell script "ln -sf '${shimFile()}' '${linkFile()}'" with administrator privileges`,
+    await runCommand(
+      'osascript',
+      [
+        '-e',
+        `do shell script "ln -sf '${shimFile()}' '${linkFile()}'" with administrator privileges`,
+      ],
+      'cli.path.osascript',
     )
     return
   }
@@ -122,12 +110,20 @@ const exposePath = async () => {
 
 const hidePath = async () => {
   if (process.platform === 'win32') {
-    await runPowerShell(['-NoProfile', '-NonInteractive', '-Command', pathScript(binDir(), false)])
+    await runCommand(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', pathScript(binDir(), false)],
+      'cli.path.powershell',
+    )
     return
   }
 
   if (process.platform === 'darwin') {
-    await runOsascript(`do shell script "rm -f '${linkFile()}'" with administrator privileges`)
+    await runCommand(
+      'osascript',
+      ['-e', `do shell script "rm -f '${linkFile()}'" with administrator privileges`],
+      'cli.path.osascript',
+    )
     return
   }
 

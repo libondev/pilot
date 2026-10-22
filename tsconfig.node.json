@@ -1,6 +1,5 @@
 {
   "compilerOptions": {
-    "composite": true,
     "module": "ESNext",
     "moduleResolution": "bundler",
     "moduleDetection": "force",
@@ -8,7 +7,8 @@
     "types": ["node"],
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "allowSyntheticDefaultImports": true
+    "allowSyntheticDefaultImports": true,
+    "noEmit": true
   },
-  "include": ["electron", "shared", "vite.config.ts", "package.json"]
+  "include": ["electron", "shared", "cli", "vite.config.ts", "package.json"]
 }

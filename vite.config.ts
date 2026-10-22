@@ -4,7 +4,6 @@ import Tailwindcss from '@tailwindcss/vite'
 import Vue from '@vitejs/plugin-vue'
 import PxdResolver from 'pxd/resolver'
 import AutoImport from 'unplugin-auto-import/vite'
-import { FileSystemHMRIconLoader } from 'unplugin-icons/loaders'
 import IconsResolver from 'unplugin-icons/resolver'
 import Icons from 'unplugin-icons/vite'
 import Components from 'unplugin-vue-components/vite'
@@ -13,6 +12,7 @@ import { notBundle } from 'vite-plugin-electron/plugin'
 import Layouts from 'vite-plugin-vue-layouts-next'
 import { defineConfig, lazyPlugins } from 'vite-plus'
 import VueRouter from 'vue-router/vite'
+import { modelCatalog } from './build/model-catalog.js'
 
 export default defineConfig(({ command }) => {
   const isServe = command === 'serve'
@@ -93,6 +93,7 @@ export default defineConfig(({ command }) => {
         dts: 'src/types/layouts.d.ts',
       }),
       Tailwindcss(),
+      modelCatalog(),
       AutoImport({
         imports: ['vue', 'vue-i18n', 'vue-router'],
         dts: 'src/types/auto-imports.d.ts',
@@ -101,8 +102,7 @@ export default defineConfig(({ command }) => {
         resolvers: [
           IconsResolver({
             prefix: 'I',
-            enabledCollections: ['lucide', 'tabler'],
-            customCollections: ['app'],
+            enabledCollections: ['tabler'],
           }),
           PxdResolver(),
           GdsiResolver({ prefix: 'IGds' }),
@@ -112,9 +112,6 @@ export default defineConfig(({ command }) => {
       Icons({
         scale: 1.1,
         compiler: 'vue3',
-        customCollections: {
-          ...FileSystemHMRIconLoader('src/icons', 'app'),
-        },
       }),
       electronSimple({
         main: {
@@ -135,7 +132,9 @@ export default defineConfig(({ command }) => {
           plugins: [notBundle()],
           options: {
             build: {
-              sourcemap: sourcemap ? 'inline' : undefined, // #332
+              // A sandboxed preload has no filesystem access to read a sibling .map, so the
+              // sourcemap has to be inlined for DevTools to show the original source
+              sourcemap: sourcemap ? 'inline' : undefined,
               minify: isBuild,
               outDir: 'dist-electron/preload',
               emptyOutDir: true,

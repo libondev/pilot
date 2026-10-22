@@ -1,13 +1,25 @@
 // Secrets are kept apart from settings.json and models.json on purpose: a model definition is meant
 // to be read, edited and synced, while a key is bound to one OS installation and must never leave it.
 
+import { isRecord } from '../core/guards.js'
+
 export const secretsFileName = 'secrets.json'
 
-// Stored per entry so a later protector can be added without guessing what an older cipher contains.
-export const secretScheme = 'safeStorage+device-v1'
+/**
+ * The on-disk cipher format, in one place: `scheme` is recorded on every entry, and `version` is
+ * embedded both in the envelope header and in the HKDF purpose, so bumping one without the other
+ * would produce entries that report "unsupported scheme" and envelopes that report "malformed".
+ */
+export const credentialCipher = {
+  scheme: 'safeStorage+device-v1',
+  version: 'v1',
+} as const
 
-/** What gets encrypted. An object instead of a bare string leaves room for OAuth fields later. */
-export type SecretPayload = { apiKey: string }
+// Stored per entry so a later protector can be added without guessing what an older cipher contains.
+export const secretScheme = credentialCipher.scheme
+
+/** Binds the envelope version into the associated data, so a future format cannot read this one. */
+export const secretPurpose = `pilot/credential/${credentialCipher.version}`
 
 export type CredentialEntry = {
   /** Protector that produced `cipher`; an unknown value is reported instead of guessed. */
@@ -48,7 +60,7 @@ export const isCredentialId = (value: unknown): value is string =>
 export const assertCredentialId = (value: unknown): string => {
   if (!isCredentialId(value)) {
     throw new Error(
-      'Credential ids are 1-64 letters, digits, dots, underscores or dashes and must not be a reserved word.',
+      'Credential ids are 1-64 characters from A-Z, a-z, 0-9, dot, underscore or dash, must start with a letter or digit, and must not be "constructor" or "prototype".',
     )
   }
 
@@ -61,9 +73,6 @@ export const hintFor = (apiKey: string) => {
 
   return key.length < 8 ? '••••' : `••••${key.slice(-4)}`
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const parseEntry = (id: string, value: unknown): CredentialEntry => {
   if (!isRecord(value)) {
@@ -109,12 +118,4 @@ export const parseSecretsFile = (value: unknown): SecretsFile => {
   }
 
   return { version: 1, credentials }
-}
-
-export const parseSecretPayload = (value: unknown): SecretPayload => {
-  if (!isRecord(value) || typeof value.apiKey !== 'string' || value.apiKey.length === 0) {
-    throw new Error('The stored credential does not contain an API key.')
-  }
-
-  return { apiKey: value.apiKey }
 }

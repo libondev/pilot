@@ -6,12 +6,12 @@ import AppHeader from './components/layout/AppHeader.vue'
 import { effectiveLocale } from './composables/use-app-settings.js'
 import { provideSidebar } from './contexts/sidebar.js'
 
-const { isSidebarCollapsed, toggleSidebar } = provideSidebar()
+const { collapsed, toggleSidebar } = provideSidebar()
 
 const route = useRoute()
-const hasSidebar = computed(() => route.meta.layout !== false)
 
 const pxdLocale = computed(() => (effectiveLocale.value === 'zh-CN' ? zhCN : enUS))
+const hasSidebar = computed(() => route.meta.layout !== false)
 </script>
 
 <template>
@@ -24,7 +24,7 @@ const pxdLocale = computed(() => (effectiveLocale.value === 'zh-CN' ? zhCN : enU
   >
     <AppHeader
       :title="$t('app.name')"
-      :sidebar-visible="!isSidebarCollapsed"
+      :sidebar-visible="!collapsed"
       :has-sidebar="hasSidebar"
       @toggle-sidebar="toggleSidebar"
     />

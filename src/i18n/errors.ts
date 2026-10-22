@@ -1,4 +1,4 @@
-import { errorPayload } from '../../shared/app-error.js'
+import { errorPayload } from '../../shared/core/app-error.js'
 import { i18n } from './index.js'
 
 /**

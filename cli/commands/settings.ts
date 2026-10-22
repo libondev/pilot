@@ -1,5 +1,5 @@
 import type { Command } from 'commander'
-import { readSettings, settingsFile, updateSettings } from '../../shared/settings.js'
+import { readSettings, settingsFile, updateSettings } from '../../shared/settings/settings.js'
 
 export const registerSettingsCommands = (program: Command) => {
   const settings = program.command('settings').description('Read or write settings.json')

@@ -84,13 +84,14 @@ const changeLocale = (value: unknown) => {
         </template>
 
         <template v-if="systemReduceMotion" #note>
-          <PNote size="sm">{{ t('settings.motion.locked') }}</PNote>
+          <PNote>{{ t('settings.motion.locked') }}</PNote>
         </template>
       </SettingRow>
 
       <SettingRow :label="t('settings.startup.label')">
         <template #default="{ labelId }">
           <PToggleButtonGroup
+            size="xs"
             :multiple="false"
             :aria-labelledby="labelId"
             :model-value="appSettings.restoreRoute"
@@ -105,6 +106,7 @@ const changeLocale = (value: unknown) => {
       <SettingRow :label="t('settings.language.label')">
         <template #default="{ labelId }">
           <PToggleButtonGroup
+            size="xs"
             :multiple="false"
             :aria-labelledby="labelId"
             :model-value="appSettings.locale"

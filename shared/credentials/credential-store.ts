@@ -1,30 +1,22 @@
 import type { SecretProtector } from './credential-crypto.js'
-import type {
-  CredentialInfo,
-  ProtectorAvailability,
-  SecretPayload,
-  SecretsFile,
-} from './credentials.js'
+import type { CredentialInfo, ProtectorAvailability, SecretsFile } from './credentials.js'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
+import { messageOf } from '../core/guards.js'
+import { readJson, writeTextAtomically } from '../storage/json-file.js'
 import { openSecret, sealSecret } from './credential-crypto.js'
-import {
-  assertCredentialId,
-  hintFor,
-  parseSecretPayload,
-  parseSecretsFile,
-  secretScheme,
-} from './credentials.js'
-import { readJson, writeTextAtomically } from './settings-file.js'
+import { assertCredentialId, hintFor, parseSecretsFile, secretScheme } from './credentials.js'
 
 export type { CredentialInfo, ProtectorAvailability } from './credentials.js'
 
 export type CredentialStore = {
   list: () => CredentialInfo[]
+  /** Whether an entry exists, without decrypting it. */
+  has: (credentialId: string) => boolean
   /** Encrypts and stores `apiKey` under `credentialId`, replacing any previous value. */
   set: (credentialId: string, apiKey: string) => CredentialInfo
   /** Decrypts on demand. Only the main process may call this; it must never cross IPC. */
-  get: (credentialId: string) => SecretPayload
+  get: (credentialId: string) => string
   delete: (credentialId: string) => boolean
   availability: () => ProtectorAvailability
 }
@@ -54,8 +46,6 @@ export class CredentialError extends Error {
   }
 }
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
 const readSecrets = (file: string): SecretsFile => {
   let value: unknown
 
@@ -81,8 +71,8 @@ const readSecrets = (file: string): SecretsFile => {
 }
 
 const writeSecrets = (file: string, secrets: SecretsFile) => {
-  // A fresh directory is created private; the file mode protects the secret even if ~/.pilot already
-  // existed with wider permissions.
+  // A fresh directory is created private; the file mode protects the secret even if the settings
+  // directory already existed with wider permissions.
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   writeTextAtomically(file, `${JSON.stringify(secrets, null, 2)}\n`, 0o600)
 }
@@ -106,18 +96,6 @@ const assertAvailable = (availability: ProtectorAvailability) => {
   }
 }
 
-const decode = (id: string, raw: string): SecretPayload => {
-  try {
-    return parseSecretPayload(JSON.parse(raw))
-  } catch (error) {
-    throw new CredentialError(
-      'invalid',
-      `Credential "${id}" does not contain a readable API key.`,
-      { cause: error },
-    )
-  }
-}
-
 export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStore => {
   const set = (credentialId: string, apiKey: string): CredentialInfo => {
     assertAvailable(deps.availability())
@@ -125,17 +103,19 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
     const id = checkId(credentialId)
     const key = apiKey.trim()
 
+    // Only emptiness is rejected on purpose: a provider's key may be short or oddly formatted, and
+    // guessing its shape here would refuse keys the provider itself accepts. `hintFor` handles the
+    // short case by showing no tail at all.
     if (!key) {
       throw new CredentialError('invalid', 'An API key cannot be empty.')
     }
 
     const file = deps.file()
     const current = readSecrets(file)
-    const payload: SecretPayload = { apiKey: key }
     let cipher: string
 
     try {
-      cipher = sealSecret(id, JSON.stringify(payload), deps.machine(), deps.protector)
+      cipher = sealSecret(id, key, deps.machine(), deps.protector)
     } catch (error) {
       // Covers both an unreadable machine id and a keyring that refuses to encrypt mid-write
       throw new CredentialError(
@@ -160,7 +140,7 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
     return { id, hint: entry.hint, updatedAt: entry.updatedAt }
   }
 
-  const get = (credentialId: string): SecretPayload => {
+  const get = (credentialId: string): string => {
     assertAvailable(deps.availability())
 
     const id = checkId(credentialId)
@@ -177,15 +157,11 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
       )
     }
 
-    let raw: string
-
     try {
-      raw = openSecret(id, entry.cipher, deps.machine(), deps.protector)
+      return openSecret(id, entry.cipher, deps.machine(), deps.protector)
     } catch (error) {
       throw new CredentialError('undecryptable', messageOf(error), { cause: error })
     }
-
-    return decode(id, raw)
   }
 
   const list = (): CredentialInfo[] =>
@@ -194,6 +170,12 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
       hint: entry.hint,
       updatedAt: entry.updatedAt,
     }))
+
+  const has = (credentialId: string): boolean => {
+    const id = checkId(credentialId)
+
+    return Object.hasOwn(readSecrets(deps.file()).credentials, id)
+  }
 
   const remove = (credentialId: string): boolean => {
     const id = checkId(credentialId)
@@ -213,6 +195,7 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
 
   return {
     list,
+    has,
     set,
     get,
     delete: remove,

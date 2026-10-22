@@ -1,6 +1,9 @@
-import type { ModelProvider, ModelProvidersState } from '../../shared/model-provider-schema.js'
-import { BrowserWindow, ipcMain } from 'electron'
-import { AppError } from '../../shared/app-error.js'
+import type {
+  ModelProvider,
+  ModelProvidersState,
+} from '../../shared/providers/model-provider-schema.js'
+import { ipcMain } from 'electron'
+import { AppError } from '../../shared/core/app-error.js'
 import {
   createProviderId,
   deleteModelProvider,
@@ -8,7 +11,8 @@ import {
   parseProviderDraft,
   readModelProviders,
   saveModelProvider,
-} from '../../shared/model-providers.js'
+} from '../../shared/providers/model-providers.js'
+import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialError } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
 
@@ -38,22 +42,24 @@ const reservedIds = () => {
   }
 }
 
+// Two providers may name the same secret on purpose, so dropping one of them must not take the
+// entry away from the others; only the last user removes it.
+const sharedByOthers = (providers: ModelProvider[], key: string | undefined, exceptId: string) =>
+  key !== undefined &&
+  providers.some((provider) => provider.id !== exceptId && provider.credential === key)
+
 export const registerModelProviders = () => {
   const models = createFileStore(modelProvidersFile(), readModelProviders, [])
   store = models
 
   ipcMain.handle('models:get', snapshot)
 
-  models.subscribe((state) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed()) {
-        window.webContents.send('models:changed', {
-          providers: state.value,
-          error: state.error,
-        } satisfies ModelProvidersState)
-      }
-    }
-  })
+  models.subscribe((state) =>
+    broadcastToWindows('models:changed', {
+      providers: state.value,
+      error: state.error,
+    } satisfies ModelProvidersState),
+  )
 
   ipcMain.handle('models:save', (_event, value: unknown) =>
     withCredentialError(() => {
@@ -73,20 +79,25 @@ export const registerModelProviders = () => {
       }
 
       const previous = byId.get(id)
+      // An existing provider keeps writing to the entry it names; a key saved for the first time
+      // gets its own entry, named after the provider.
+      const credentialId = previous?.credential ?? id
       let credential = previous?.credential
       let createdKey = false
 
-      if (draft.auth === 'none') {
-        // Switching to a keyless provider owns no secret; keep secrets.json free of an orphan.
-        credentialStore.delete(id)
-        credential = undefined
-      } else if (draft.removeApiKey) {
-        credentialStore.delete(id)
+      if (draft.auth === 'none' || draft.removeApiKey) {
+        // Switching to a keyless provider, or removing the key, owns no secret any more
+        if (!sharedByOthers(providers, previous?.credential, id)) {
+          if (previous?.credential) {
+            credentialStore.delete(previous.credential)
+          }
+        }
+
         credential = undefined
       } else if (draft.apiKey) {
-        credentialStore.set(id, draft.apiKey)
-        createdKey = !previous?.credential
-        credential = id
+        createdKey = !credentialStore.has(credentialId)
+        credentialStore.set(credentialId, draft.apiKey)
+        credential = credentialId
       }
 
       try {
@@ -102,7 +113,7 @@ export const registerModelProviders = () => {
       } catch (error) {
         // Only roll back a key this call introduced; an existing key may already be a replacement.
         if (createdKey) {
-          credentialStore.delete(id)
+          credentialStore.delete(credentialId)
         }
 
         throw error
@@ -118,13 +129,20 @@ export const registerModelProviders = () => {
     withCredentialError(() => {
       const id = typeof value === 'string' ? value : ''
       const providers = readModelProviders()
+      const provider = providers.find((entry) => entry.id === id)
 
-      if (!providers.some((provider) => provider.id === id)) {
+      if (!provider) {
         throw new AppError('models.provider.notFound', { id })
       }
 
       // The secret goes first: if that fails both sides stay intact and the delete can be retried.
-      credentialStore.delete(id)
+      // A shared entry survives while another provider still names it.
+      const credentialId = provider.credential
+
+      if (credentialId && !sharedByOthers(providers, credentialId, id)) {
+        credentialStore.delete(credentialId)
+      }
+
       deleteModelProvider(id)
       models.reload()
 

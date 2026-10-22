@@ -1,5 +1,5 @@
 // Types and validation shared by the renderer and the main process. Keep this file free of Node
-// imports: the settings UI bundles it, and pulling node:fs into the renderer trips its CSP.
+// imports: the renderer bundles it, and it has no Node runtime to resolve them against.
 export const providerProtocols = [
   'openai-completions',
   'openai-responses',
@@ -10,14 +10,6 @@ export const providerProtocols = [
 export type ModelProviderProtocol = (typeof providerProtocols)[number]
 
 export const defaultProviderProtocol: ModelProviderProtocol = 'openai-completions'
-
-// Values written by earlier builds. They are normalized when a models.json is read, so an existing
-// file keeps working without a manual edit.
-export const legacyProviderProtocols: Record<string, ModelProviderProtocol> = {
-  'openai-compatible': 'openai-completions',
-  anthropic: 'anthropic-messages',
-  google: 'google-generative-ai',
-}
 
 export const providerAuthValues = ['api-key', 'none'] as const
 
@@ -34,7 +26,7 @@ export type ModelDefinition = {
   contextWindow?: number
   /** Maximum output tokens; defaults to 8k when unset. */
   maxTokens?: number
-  /** Whether the model emits reasoning/thinking tokens. */
+  /** Whether the model can think at all: the chat only offers a thinking level when it is set. */
   reasoning?: boolean
 }
 
@@ -44,7 +36,10 @@ export type ModelProviderConfig = {
   protocol: ModelProviderProtocol
   /** `none` is for keyless local servers such as Ollama and LM Studio. */
   auth: ModelProviderAuth
-  /** Id of the entry in secrets.json; absent until a key has been saved. */
+  /**
+   * Name of the entry in secrets.json. Absent until a key has been saved, and never inferred from
+   * `id`: the field is the only thing that says where the key lives.
+   */
   credential?: string
   models: ModelDefinition[]
 }
@@ -72,18 +67,6 @@ export type ProviderDraft = {
 
 export const isModelProviderProtocol = (value: unknown): value is ModelProviderProtocol =>
   typeof value === 'string' && (providerProtocols as readonly string[]).includes(value)
-
-export const normalizeProviderProtocol = (value: unknown): ModelProviderProtocol | undefined => {
-  if (isModelProviderProtocol(value)) {
-    return value
-  }
-
-  if (typeof value === 'string' && value in legacyProviderProtocols) {
-    return legacyProviderProtocols[value]
-  }
-
-  return undefined
-}
 
 export const isModelProviderAuth = (value: unknown): value is ModelProviderAuth =>
   typeof value === 'string' && (providerAuthValues as readonly string[]).includes(value)

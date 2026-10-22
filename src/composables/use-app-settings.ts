@@ -1,7 +1,7 @@
 import type { AppLocale } from '../i18n/locales.js'
 import type { Router } from 'vue-router'
 import { computed, readonly, ref } from 'vue'
-import { settingsKeys } from '../../shared/settings-keys.js'
+import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { errorText } from '../i18n/errors.js'
 import { applyLocale } from '../i18n/index.js'
 import { resolveLocale } from '../i18n/locales.js'

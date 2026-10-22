@@ -1,0 +1,234 @@
+/**
+ * Session ids become database keys and were file names before that, so nothing is looked up before
+ * it matches. A UUID also keeps a value from being used as a path.
+ */
+export const chatSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/** One path a container covers. A `.code-workspace` may list several. */
+export type WorkspaceRoot = {
+  path: string
+  /** The label the workspace file gives this folder, null when it has none. */
+  name: string | null
+}
+
+/** A provider/model pair saved on a chat. */
+export type ChatModelRef = {
+  providerId: string
+  modelId: string
+}
+
+export type ChatContainerKind = 'default' | 'folder' | 'workspace' | 'agent'
+
+/** Built in and never removed, so a conversation always has somewhere to land. */
+export const defaultChatContainerId = '00000000-0000-0000-0000-000000000000'
+
+/**
+ * What a conversation is filed under. A folder and a `.code-workspace` file are both workspaces; an
+ * agent is one too once agents exist. The conversation only stores `containerId`, so a new kind of
+ * container never changes the conversation shape.
+ */
+export type ChatContainer = {
+  id: string
+  kind: ChatContainerKind
+  name: string
+  /**
+   * Absolute paths: one for a folder, one per entry in a `.code-workspace` file. The first is the
+   * working directory used when several roots have to be reduced to one.
+   */
+  roots: WorkspaceRoot[]
+  /** The `.code-workspace` file this was opened from, null for the other kinds. */
+  file: string | null
+  /**
+   * Per-container artwork: a data URL, an absolute file path or an icon name. Null keeps the icon of
+   * the container's kind. Nothing renders this yet; agents are the first that will set it.
+   */
+  icon: string | null
+  createdAt: string
+  /** A root is missing on disk. Its conversations stay readable: the messages live in the database. */
+  available: boolean
+}
+
+export type ChatRole = 'user' | 'assistant'
+
+/** How hard the model is asked to think; `off` never asks at all, which is what every model accepts. */
+export const chatThinkingLevels = ['off', 'low', 'medium', 'high'] as const
+
+export type ChatThinkingLevel = (typeof chatThinkingLevels)[number]
+
+export const defaultChatThinkingLevel: ChatThinkingLevel = 'off'
+
+export const isChatThinkingLevel = (value: unknown): value is ChatThinkingLevel =>
+  typeof value === 'string' && (chatThinkingLevels as readonly string[]).includes(value)
+
+export type ChatUsage = {
+  input: number
+  output: number
+  /** Prompt-cache reads and writes; counted in `totalTokens` and part of the context the model saw. */
+  cacheRead: number
+  cacheWrite: number
+  totalTokens: number
+}
+
+/** One run can hold several of these in order: a reply may think, answer, call a tool and answer again. */
+export type ChatPart =
+  | { id: string; type: 'text'; text: string }
+  | { id: string; type: 'thinking'; text: string }
+  | {
+      /** The provider's tool call id, which is what a replayed transcript must name. */
+      id: string
+      type: 'tool'
+      name: string
+      /** Arguments as the model sent them, pretty-printed; parsed again when the turn is replayed. */
+      input: string
+      /** Absent while the call is still running. */
+      output?: string
+      isError?: boolean
+    }
+
+export type ChatMessage = {
+  id: string
+  role: ChatRole
+  /** Concatenated text parts; the only content of a reply stored before parts existed. */
+  content: string
+  createdAt: string
+  /** The full sequence for an assistant turn; absent on user messages and on rows from before parts. */
+  parts?: ChatPart[]
+  /** A localized coded error string, set when this assistant turn failed. */
+  error?: string
+  usage?: ChatUsage
+  /** How long the model request that produced this reply took, as pi measured it. */
+  durationMs?: number
+  /**
+   * The process died while this reply was streaming. `content` is whatever the last snapshot
+   * captured, which may be empty, and the turn is never replayed to the model as a finished answer.
+   */
+  interrupted?: boolean
+}
+
+export type ChatSession = {
+  version: 1
+  id: string
+  containerId: string
+  title: string
+  createdAt: string
+  updatedAt: string
+  model: ChatModelRef
+  /** Per conversation, because it changes the cost and latency of every request it is used for. */
+  effort: ChatThinkingLevel
+  messages: ChatMessage[]
+}
+
+/**
+ * What the sidebar shows for a conversation. `aborted` is absent on purpose: a run the user stopped
+ * is one they were watching, so it is stored as `read`.
+ */
+export type ChatSessionStatus = 'running' | 'done' | 'error' | 'interrupted' | 'read'
+
+/** What a stored row holds. `running` is memory state, so it never reaches the database. */
+export type StoredChatSessionStatus = Exclude<ChatSessionStatus, 'running'>
+
+export type ChatSessionSummary = {
+  id: string
+  containerId: string
+  title: string
+  createdAt: string
+  updatedAt: string
+  model: ChatModelRef
+  /** Listed from `drafts` rather than `sessions`: the conversation has no row of its own yet. */
+  draft: boolean
+  /** Hidden from the sidebar's main list, but still stored with all of its messages. */
+  archived: boolean
+  /**
+   * The last run's outcome, or `read` once the user has seen it. `running` is read from the main
+   * process's in-flight map on each push, so a crashed process cannot leave a stale "running" behind.
+   */
+  status: ChatSessionStatus
+}
+
+/**
+ * A conversation that has not started, plus the unsent text of any conversation. `model` is null for
+ * a conversation that already exists: its model lives on the session, only the typed text is kept.
+ */
+export type ChatDraft = {
+  id: string
+  containerId: string
+  text: string
+  model: ChatModelRef | null
+  createdAt: string
+  updatedAt: string
+}
+
+/**
+ * The conversation that is open in the renderer. `model` is null while the conversation is still a
+ * draft: the model is picked before its first message, and only then does the session exist.
+ */
+export type ChatSessionState = {
+  session: Omit<ChatSession, 'model'> & { model: ChatModelRef | null }
+  streaming: boolean
+  /** Assistant text accumulated for the run currently in flight. */
+  partial: string
+  /** Everything the run has produced so far, in order; empty until it starts and when it settles. */
+  parts: ChatPart[]
+  /** Run-level failure, already coded for the renderer's error translator. */
+  error: string | null
+}
+
+export type ModelChoice = {
+  providerId: string
+  providerName: string
+  modelId: string
+  modelName: string
+  /** Declared in the provider settings; without it the chat hides the thinking level. */
+  reasoning: boolean
+  available: boolean
+}
+
+export type ModelCatalog = {
+  models: ModelChoice[]
+  error: string | null
+}
+
+export type ChatEvent =
+  | { type: 'state'; state: ChatSessionState }
+  /** One chunk of text or thinking, appended to the part it names; `state` carries the full run. */
+  | { type: 'delta'; sessionId: string; partId: string; delta: string }
+  /** A part that started or reached its final content; the renderer replaces the one with the same id. */
+  | { type: 'part'; sessionId: string; part: ChatPart }
+  | { type: 'sessions'; sessions: ChatSessionSummary[] }
+  | { type: 'containers'; containers: ChatContainer[] }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isPart = (value: unknown): value is ChatPart => {
+  if (!isRecord(value) || typeof value.id !== 'string') {
+    return false
+  }
+
+  if (value.type === 'text' || value.type === 'thinking') {
+    return typeof value.text === 'string'
+  }
+
+  return (
+    value.type === 'tool' &&
+    typeof value.name === 'string' &&
+    typeof value.input === 'string' &&
+    (value.output === undefined || typeof value.output === 'string') &&
+    (value.isError === undefined || typeof value.isError === 'boolean')
+  )
+}
+
+/** Stored parts are JSON, so a hand-edited or truncated value has to fall back to the plain text. */
+export const parseChatParts = (value: unknown): ChatPart[] | undefined => {
+  if (typeof value !== 'string' || !value) {
+    return undefined
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(value)
+
+    return Array.isArray(parsed) ? parsed.filter(isPart) : undefined
+  } catch {
+    return undefined
+  }
+}

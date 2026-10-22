@@ -1,0 +1,295 @@
+import { mkdirSync } from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { dataDir } from '../storage/json-file.js'
+import { defaultChatContainerId } from './chat.js'
+import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
+
+/**
+ * One database file replaces the directory of JSON files. The two reasons it is SQLite rather than
+ * JSON Lines: a crashed run has to be recovered from three rows written together (the user message,
+ * the run lease, the snapshot chunks), which needs a transaction; and every message is a row, so a
+ * future "read another conversation" tool is a query instead of a full scan of every file.
+ *
+ * The old `sessions/*.json` files are deliberately not imported: this schema does not carry the
+ * previous format forward and nothing reads that directory any more. The files are left on disk
+ * untouched, so they can still be inspected or deleted by hand.
+ */
+
+const schemaVersion = 11
+
+const schema = `
+create table if not exists containers (
+  id         text not null primary key,
+  kind       text not null check (kind in ('default', 'folder', 'workspace', 'agent')),
+  name       text not null,
+  roots      text not null,
+  file       text,
+  icon       text,
+  created_at text not null,
+  updated_at text not null
+) strict;
+
+-- The same workspace opened twice must be the same container, so the identity is the path, not the row.
+create unique index if not exists containers_by_file on containers (file) where file is not null;
+create unique index if not exists containers_by_folder on containers (roots) where kind = 'folder';
+
+create table if not exists sessions (
+  id          text    primary key,
+  version     integer not null,
+  title       text    not null,
+  created_at  text    not null,
+  updated_at  text    not null,
+  archived_at text,
+  -- The last run's outcome, or 'read' once the user has seen it. A run in flight is memory state,
+  -- so 'running' is deliberately not a value here.
+  status      text    not null default 'read'
+                      check (status in ('done', 'error', 'interrupted', 'read')),
+  provider_id text    not null,
+  model_id    text    not null,
+  effort      text    not null default 'off'
+                      check (effort in ('off', 'low', 'medium', 'high'))
+) strict;
+
+create table if not exists messages (
+  id                 text    primary key,
+  session_id         text    not null references sessions (id) on delete cascade,
+  seq                integer not null,
+  role               text    not null check (role in ('user', 'assistant')),
+  content            text    not null,
+  parts              text,
+  created_at         text    not null,
+  error              text,
+  interrupted        integer not null default 0,
+  input_tokens       integer,
+  output_tokens      integer,
+  cache_read_tokens  integer,
+  cache_write_tokens integer,
+  total_tokens       integer,
+  duration_ms        integer,
+  unique (session_id, seq)
+) strict;
+
+create index if not exists messages_by_session on messages (session_id, seq);
+
+create table if not exists runs (
+  id         text primary key,
+  session_id text not null references sessions (id) on delete cascade,
+  message_id text not null,
+  started_at text not null,
+  ended_at   text,
+  outcome    text check (outcome in ('done', 'error', 'aborted', 'interrupted'))
+) strict;
+
+create index if not exists runs_open on runs (ended_at) where ended_at is null;
+
+create table if not exists run_chunks (
+  run_id  text    not null references runs (id) on delete cascade,
+  seq     integer not null,
+  content text    not null,
+  primary key (run_id, seq)
+) strict;
+
+-- Two things live here: a conversation that was opened but never sent (provider_id/model_id set),
+-- and the unsent text of any conversation, including a started one (provider_id/model_id null).
+-- Neither is a session, so an abandoned draft can never show up as an empty conversation.
+create table if not exists drafts (
+  id          text primary key,
+  text        text not null default '',
+  provider_id text,
+  model_id    text,
+  created_at  text not null,
+  updated_at  text not null
+) strict;
+
+create index if not exists drafts_by_updated on drafts (updated_at);
+`
+
+let connection: DatabaseSync | undefined
+let connectionFile: string | undefined
+
+const databaseFile = () => path.join(dataDir(), 'sessions.db')
+
+// `create table if not exists` never alters a table, so a column added to `schema` after the table
+// shipped is missing from every database created before it.
+// `container_id` is nullable only because `alter table` cannot add a not-null column to a table that
+// already has rows; the migration backfills every row and every write sets it.
+const addedColumns = [
+  { table: 'sessions', column: 'archived_at', definition: 'text' },
+  { table: 'sessions', column: 'container_id', definition: 'text' },
+  // `alter table` backfills every existing row with the default, which is the migration: a
+  // conversation from before this column existed has no unseen reply to announce.
+  {
+    table: 'sessions',
+    column: 'status',
+    definition: `text not null default 'read' check (status in ('done', 'error', 'interrupted', 'read'))`,
+  },
+  { table: 'drafts', column: 'container_id', definition: 'text' },
+  { table: 'containers', column: 'icon', definition: 'text' },
+  // Null on every row written before parts existed; those messages render their plain text.
+  { table: 'messages', column: 'parts', definition: 'text' },
+  // The default is the migration: a conversation from before the slider existed never thinks.
+  {
+    table: 'sessions',
+    column: 'effort',
+    definition: `text not null default 'off' check (effort in ('off', 'low', 'medium', 'high'))`,
+  },
+  // Null on every reply written before the duration was recorded.
+  { table: 'messages', column: 'duration_ms', definition: 'integer' },
+  { table: 'messages', column: 'cache_read_tokens', definition: 'integer' },
+  { table: 'messages', column: 'cache_write_tokens', definition: 'integer' },
+]
+
+const missingColumns = (db: DatabaseSync) =>
+  addedColumns.filter(({ table, column }) => {
+    const columns = db.prepare(`pragma table_info(${table})`).all() as { name: string }[]
+
+    return !columns.some((info) => info.name === column)
+  })
+
+// v5 stores each root as `{ path, name }` instead of a bare path: a workspace file can label its
+// folders, and the label has to survive the import. Folders are canonicalised here too, so a
+// workspace created before that rule existed is not duplicated by importing it again. Idempotent.
+const upgradeRoots = (db: DatabaseSync) => {
+  const rows = db.prepare('select id, kind, roots from containers').all() as {
+    id: string
+    kind: string
+    roots: string
+  }[]
+
+  for (const row of rows) {
+    let parsed: unknown
+
+    try {
+      parsed = JSON.parse(row.roots)
+    } catch {
+      continue
+    }
+
+    const roots = parseWorkspaceRoots(parsed)
+
+    if (!roots.length) {
+      continue
+    }
+
+    const next =
+      row.kind === 'folder'
+        ? roots.map((root) => ({ ...root, path: canonicalPath(root.path) }))
+        : roots
+    const encoded = JSON.stringify(next)
+
+    if (encoded !== row.roots) {
+      db.prepare('update containers set roots = ? where id = ?').run(encoded, row.id)
+    }
+  }
+}
+
+const migrate = (db: DatabaseSync) => {
+  const row = db.prepare('pragma user_version').get() as { user_version?: number } | undefined
+  const current = Number(row?.user_version ?? 0)
+
+  // The columns decide, not the version alone: a database stamped with the current version by a
+  // build that shipped the schema without its migration still has to be repaired.
+  if (current >= schemaVersion && !missingColumns(db).length) {
+    return
+  }
+
+  db.exec('begin immediate')
+
+  try {
+    db.exec(schema)
+
+    // Seeded before the backfill below: every conversation that predates containers has to land in
+    // one that exists.
+    const now = new Date().toISOString()
+
+    db.prepare(
+      `insert or ignore into containers (id, kind, name, roots, file, created_at, updated_at)
+       values (?, 'default', 'Default workspace', '[]', null, ?, ?)`,
+    ).run(defaultChatContainerId, now, now)
+
+    for (const { table, column, definition } of missingColumns(db)) {
+      db.exec(`alter table ${table} add column ${column} ${definition}`)
+    }
+
+    upgradeRoots(db)
+
+    // Only rows written before containers existed leave these null; every write names one.
+    db.prepare('update sessions set container_id = ? where container_id is null').run(
+      defaultChatContainerId,
+    )
+    db.prepare('update drafts set container_id = ? where container_id is null').run(
+      defaultChatContainerId,
+    )
+
+    db.exec(`pragma user_version = ${schemaVersion}`)
+    db.exec('commit')
+  } catch (error) {
+    db.exec('rollback')
+
+    throw error
+  }
+}
+
+const connect = (file: string) => {
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+
+  const db = new DatabaseSync(file)
+
+  // WAL lets the renderer's list reads run while a run is appending chunks. `synchronous = full`
+  // costs one fsync per commit and buys the guarantee this whole design exists for: a message that
+  // was reported as saved is on disk after a power cut.
+  db.exec('pragma journal_mode = wal')
+  db.exec('pragma synchronous = full')
+  db.exec('pragma foreign_keys = on')
+  db.exec('pragma busy_timeout = 5000')
+
+  migrate(db)
+
+  return db
+}
+
+/** The single connection the main process uses. Re-opened if `PILOT_HOME` points somewhere else. */
+export const chatDatabase = (): DatabaseSync => {
+  const file = databaseFile()
+
+  if (connection && connectionFile === file) {
+    return connection
+  }
+
+  connection?.close()
+  connection = undefined
+
+  const db = connect(file)
+  connection = db
+  connectionFile = file
+
+  return db
+}
+
+export const closeChatDatabase = () => {
+  connection?.close()
+  connection = undefined
+  connectionFile = undefined
+}
+
+/**
+ * `begin immediate` takes the write lock up front: two writers (the app and the CLI) then queue on
+ * the busy timeout instead of one of them discovering the conflict halfway through.
+ */
+export const transaction = <T>(work: () => T): T => {
+  const db = chatDatabase()
+
+  db.exec('begin immediate')
+
+  try {
+    const result = work()
+    db.exec('commit')
+
+    return result
+  } catch (error) {
+    db.exec('rollback')
+
+    throw error
+  }
+}

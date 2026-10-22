@@ -1,43 +1,44 @@
-import type { FileState } from '../../shared/settings-file.js'
-import { BrowserWindow, ipcMain } from 'electron'
-import {
-  readSettings,
-  settingsFile,
-  updateSettings,
-  type Settings,
-  type SettingsPatch,
-} from '../../shared/settings.js'
-import { createFileStore, type FileStore } from './file-store.js'
+import type { Settings, SettingsPatch } from '../../shared/settings/settings.js'
+import { ipcMain } from 'electron'
+import { isRecord } from '../../shared/core/guards.js'
+import { readSettings, settingsFile, updateSettings } from '../../shared/settings/settings.js'
+import { broadcastToWindows } from './broadcast.js'
+import { createFileStore } from './file-store.js'
 
-let store: FileStore<Settings> | undefined
-
-const requireStore = () => {
-  if (!store) {
-    throw new Error('settings were used before registerSettings() ran during startup')
+// Everything crossing IPC is treated as unknown, including a patch from our own renderer: a value
+// that is not a string would be written to settings.json as `[object Object]`.
+const parsePatch = (value: unknown): SettingsPatch => {
+  if (!isRecord(value)) {
+    throw new Error('settings:update expects an object of key/value pairs.')
   }
 
-  return store
+  const patch: SettingsPatch = {}
+
+  for (const [key, entry] of Object.entries(value)) {
+    if (key.length === 0 || key.length > 128) {
+      throw new Error(`settings:update received an invalid key: "${key}".`)
+    }
+
+    if (entry !== null && typeof entry !== 'string') {
+      throw new Error(`settings:update received a non-string value for "${key}".`)
+    }
+
+    patch[key] = entry
+  }
+
+  return patch
 }
 
-// Where main-process features hook in when a settings change has to be re-applied
-export const subscribeSettings = (listener: (state: FileState<Settings>) => void) =>
-  requireStore().subscribe(listener)
-
 export const registerSettings = () => {
-  const settings = createFileStore(settingsFile(), readSettings, {})
-  store = settings
+  const settings = createFileStore<Settings>(settingsFile(), readSettings, {})
 
   ipcMain.handle('settings:get', settings.get)
-  ipcMain.handle('settings:update', (_event, patch: SettingsPatch) => {
-    updateSettings(patch)
+  ipcMain.handle('settings:update', (_event, patch: unknown) => {
+    updateSettings(parsePatch(patch))
     // Reload eagerly instead of waiting for the watcher, which could silently miss the event; the
     // duplicate that causes is dropped by the content check
     settings.reload()
   })
 
-  settings.subscribe((state) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      window.webContents.send('settings:changed', state)
-    }
-  })
+  settings.subscribe((state) => broadcastToWindows('settings:changed', state))
 }

@@ -1,112 +1,98 @@
 <script setup lang="ts">
 import type {
-  ModelProvider,
-  ModelProviderAuth,
-  ModelProviderProtocol,
+  ModelDefinition,
   ProviderDraft,
-} from '../../../shared/model-provider-schema.js'
-import { computed, ref, watch } from 'vue'
+} from '../../../shared/providers/model-provider-schema.js'
+import type { ProviderSource } from '../../settings/provider-drafts.js'
+import { computed, reactive, ref, watch } from 'vue'
 import {
   isModelProviderAuth,
   isModelProviderProtocol,
   providerProtocols,
-} from '../../../shared/model-provider-schema.js'
+} from '../../../shared/providers/model-provider-schema.js'
 import {
   credentialAvailability,
-  providerCredentials,
+  credentialOf,
   saveModelProvider,
+  useKeyringMessage,
 } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
-import { presetDraft, providerPresets } from '../../settings/provider-presets.js'
+import { fallbackModelLimits, lookupModelLimits } from '../../settings/model-limits.js'
+import { useProtocolLabel } from '../../settings/protocol-labels.js'
+import {
+  authLabelKey,
+  authValues,
+  draftFromPreset,
+  draftFromProvider,
+  emptyDraft,
+} from '../../settings/provider-drafts.js'
+import { providerPresets } from '../../settings/provider-presets.js'
 
-defineOptions({
-  name: 'ProviderEditorModal',
-})
-
-const props = defineProps<{ provider: ModelProvider | null }>()
+const props = defineProps<{ provider: ProviderSource | null }>()
 const open = defineModel<boolean>({ required: true })
 
 const { t } = useI18n()
 
-const api = window.electronAPI
-
-const protocolLabels: Record<ModelProviderProtocol, string> = {
-  'openai-completions': 'settings.providers.protocols.openai',
-  'openai-responses': 'settings.providers.protocols.openaiResponses',
-  'anthropic-messages': 'settings.providers.protocols.anthropic',
-  'google-generative-ai': 'settings.providers.protocols.google',
-}
-
-const emptyDraft = (): ProviderDraft => ({
-  name: '',
-  baseUrl: '',
-  protocol: 'openai-completions',
-  auth: 'api-key',
-  models: [{ id: '', name: '' }],
-  apiKey: '',
-})
+const protocolLabel = useProtocolLabel()
 
 const draft = ref<ProviderDraft>(emptyDraft())
 const presetId = ref('custom')
 const removeKey = ref(false)
 const saving = ref(false)
-const verifying = ref(false)
-const verifyMessage = ref('')
-const verifyOk = ref(false)
 const error = ref('')
 
+// Which rows have their limits open. Collapsed is the default because most models need no change,
+// and the catalog has already filled in a sane pair by the time the row is opened.
+const expanded = reactive(new Set<ModelDefinition>())
+
 const existingCredential = computed(() =>
-  props.provider?.credential ? providerCredentials.value[props.provider.credential] : undefined,
+  props.provider ? credentialOf(props.provider) : undefined,
 )
-const keyLost = computed(() => Boolean(props.provider?.credential) && !existingCredential.value)
+const keyLost = computed(
+  () =>
+    props.provider?.auth === 'api-key' &&
+    Boolean(props.provider.credential) &&
+    !existingCredential.value,
+)
+
+// The field also records what is stored: the hint of the saved key sits where a new key would be
+// typed, so the label row carries no text beside it.
+const apiKeyPlaceholder = computed(() => {
+  const credential = existingCredential.value
+
+  if (removeKey.value) {
+    return t('settings.providers.form.removeKeyPending')
+  }
+
+  return credential ? credential.hint : t('settings.providers.form.apiKeyPlaceholder')
+})
+
+// One control, two states: the row reads as a removal until it is pressed, then offers the way back.
+const savedKeyAction = computed(() =>
+  removeKey.value ? t('settings.providers.form.keepKey') : t('settings.providers.form.removeKey'),
+)
 
 const protocolOptions = computed(() =>
-  providerProtocols.map((value) => ({ value, label: t(protocolLabels[value]) })),
+  providerProtocols.map((value) => ({ value, label: protocolLabel(value) })),
 )
 
-const authOptions = computed(() => [
-  { value: 'api-key', label: t('settings.providers.form.authApiKey') },
-  { value: 'none', label: t('settings.providers.form.authNone') },
-])
+const authOptions = computed(() =>
+  authValues.map((value) => ({ value, label: t(authLabelKey(value)) })),
+)
 
 const presetOptions = computed(() => [
   { value: 'custom', label: t('settings.providers.form.presetCustom') },
   ...providerPresets.map((preset) => ({ value: preset.id, label: preset.name })),
 ])
 
-const keyringMessage = computed(() => {
-  const state = credentialAvailability.value
-
-  if (state.available) {
-    return ''
-  }
-
-  return t(
-    state.reason === 'insecure'
-      ? 'settings.providers.keyUnavailableInsecure'
-      : 'settings.providers.keyUnavailable',
-  )
-})
+const keyringMessage = useKeyringMessage()
 
 const reset = () => {
-  const provider = props.provider
-
-  draft.value = provider
-    ? {
-        name: provider.name,
-        baseUrl: provider.baseUrl,
-        protocol: provider.protocol,
-        auth: provider.auth,
-        models: provider.models.map((model) => ({ ...model })),
-        apiKey: '',
-      }
-    : emptyDraft()
+  draft.value = props.provider ? draftFromProvider(props.provider) : emptyDraft()
   presetId.value = 'custom'
   removeKey.value = false
-  verifying.value = false
-  verifyMessage.value = ''
-  verifyOk.value = false
   error.value = ''
+  expanded.clear()
 }
 
 watch(
@@ -135,7 +121,6 @@ const changeAuth = (value: unknown) => {
   if (value === 'none') {
     draft.value.apiKey = ''
     removeKey.value = false
-    verifyMessage.value = ''
   }
 }
 
@@ -158,20 +143,9 @@ const applyPreset = (value: unknown) => {
     return
   }
 
-  draft.value = presetDraft(preset)
+  draft.value = draftFromPreset(preset)
   removeKey.value = false
-  verifying.value = false
-  verifyMessage.value = ''
-  verifyOk.value = false
 }
-
-watch(
-  () => draft.value.apiKey,
-  () => {
-    verifyMessage.value = ''
-    verifyOk.value = false
-  },
-)
 
 const addModel = () => {
   draft.value.models.push({ id: '', name: '' })
@@ -179,115 +153,107 @@ const addModel = () => {
 
 const removeModel = (index: number) => {
   if (draft.value.models.length > 1) {
-    draft.value.models.splice(index, 1)
+    const [removed] = draft.value.models.splice(index, 1)
+
+    if (removed) {
+      expanded.delete(removed)
+    }
   }
 }
 
-const removeSavedKey = () => {
-  removeKey.value = true
-  draft.value.apiKey = ''
+const toggleLimits = (model: ModelDefinition) => {
+  if (expanded.has(model)) {
+    expanded.delete(model)
+  } else {
+    expanded.add(model)
+  }
 }
 
-const keepSavedKey = () => {
-  removeKey.value = false
-}
+// Numbers the user typed are theirs to keep. A row is open to being refilled while it has no limits
+// at all, or while the ones it shows are the ones the last lookup wrote.
+const catalogOwned = new WeakMap<ModelDefinition, true>()
 
-const verifySavedKey = async () => {
-  const credentialId = props.provider?.credential
+const canPrefill = (model: ModelDefinition) =>
+  catalogOwned.has(model) || (model.contextWindow === undefined && model.maxTokens === undefined)
 
-  if (!credentialId || !api) {
+/**
+ * Fills a model's limits once its id is committed. The catalog is the source of truth when it knows
+ * the id; a model it has never seen gets the form's fallback instead of an empty field.
+ */
+const fillLimits = async (model: ModelDefinition) => {
+  const id = model.id.trim()
+
+  if (!id || !canPrefill(model)) {
     return
   }
 
-  verifying.value = true
-  verifyMessage.value = ''
-  verifyOk.value = false
+  const limits =
+    (await lookupModelLimits(id, { providerId: presetId.value, baseUrl: draft.value.baseUrl })) ??
+    fallbackModelLimits
 
-  try {
-    await api.credentials.verify(credentialId)
-    verifyOk.value = true
-    verifyMessage.value = t('settings.providers.form.verifyOk')
-  } catch (cause) {
-    verifyOk.value = false
-    verifyMessage.value = errorText(cause)
-  } finally {
-    verifying.value = false
+  // The id may have moved on, or the user may have typed a limit, while the catalog was loading.
+  if (model.id.trim() !== id || !canPrefill(model)) {
+    return
+  }
+
+  model.contextWindow = limits.context
+  model.maxTokens = limits.output
+  catalogOwned.set(model, true)
+}
+
+// Lookups queue up and saving waits for the queue, so a form typed in and saved in one motion still
+// carries the limits: the click that submits blurs the id field, which starts the lookup first.
+let pendingPrefill = Promise.resolve()
+
+const prefillLimits = (model: ModelDefinition) => {
+  pendingPrefill = pendingPrefill.then(() => fillLimits(model))
+}
+
+// The presets mark the models they know; this is the only way to mark a custom one, and the chat
+// reads it to decide whether to offer a thinking level at all.
+const setReasoning = (model: ModelDefinition, value: unknown) => {
+  model.reasoning = Boolean(value)
+}
+
+// `null` is what an emptied number field reports; the parser only understands absent or a count.
+const setLimit = (
+  model: ModelDefinition,
+  field: 'contextWindow' | 'maxTokens',
+  value: number | null | undefined,
+) => {
+  catalogOwned.delete(model)
+  model[field] =
+    typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : undefined
+}
+
+// One control, two states: the row reads as a removal until it is pressed, then offers the way back,
+// which is why the pending text and the label are the only things that change.
+const toggleSavedKey = () => {
+  removeKey.value = !removeKey.value
+
+  if (removeKey.value) {
+    draft.value.apiKey = ''
   }
 }
 
-const validate = () => {
-  if (!draft.value.name.trim()) {
-    return t('settings.providers.form.nameRequired')
-  }
-
-  const baseUrl = draft.value.baseUrl.trim()
-
-  if (!baseUrl) {
-    return t('settings.providers.form.baseUrlRequired')
-  }
-
-  if (!/^https?:\/\//i.test(baseUrl)) {
-    return t('settings.providers.form.baseUrlInvalid')
-  }
-
-  if (draft.value.models.length === 0) {
-    return t('settings.providers.form.modelRequired')
-  }
-
-  const ids = new Set<string>()
-
-  for (const model of draft.value.models) {
-    const id = model.id.trim()
-
-    if (!id) {
-      return t('settings.providers.form.modelIdRequired')
-    }
-
-    if (ids.has(id)) {
-      return t('settings.providers.form.modelDuplicate')
-    }
-
-    ids.add(id)
-  }
-
-  return ''
-}
-
+// The main process owns the rules (shared/providers/model-providers.ts) and rejects with a coded error, which
+// errorText translates, so the form does not repeat the checks.
 const save = async () => {
-  const problem = validate()
-
-  if (problem) {
-    error.value = problem
-
-    return
-  }
-
   saving.value = true
   error.value = ''
 
   try {
-    const models = draft.value.models.map((model) => {
-      const id = model.id.trim()
-      const name = model.name?.trim()
-
-      return {
-        id,
-        ...(name ? { name } : {}),
-        ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
-        ...(model.maxTokens ? { maxTokens: model.maxTokens } : {}),
-        ...(model.reasoning !== undefined ? { reasoning: model.reasoning } : {}),
-      }
-    })
+    await pendingPrefill
 
     await saveModelProvider({
       ...(props.provider ? { id: props.provider.id } : {}),
-      name: draft.value.name.trim(),
-      baseUrl: draft.value.baseUrl.trim(),
+      name: draft.value.name,
+      baseUrl: draft.value.baseUrl,
       protocol: draft.value.protocol,
       auth: draft.value.auth,
-      models,
-      ...(draft.value.auth === 'api-key' && !removeKey.value && draft.value.apiKey?.trim()
-        ? { apiKey: draft.value.apiKey.trim() }
+      models: draft.value.models,
+      ...(draft.value.auth === 'api-key' && !removeKey.value && draft.value.apiKey
+        ? { apiKey: draft.value.apiKey }
         : {}),
       ...(draft.value.auth === 'api-key' && removeKey.value ? { removeApiKey: true } : {}),
     })
@@ -390,22 +356,12 @@ const save = async () => {
           </span>
 
           <div class="flex min-w-0 items-center gap-2">
-            <span v-if="existingCredential" class="truncate text-xs text-foreground-secondary">
-              {{ t('settings.providers.form.apiKeySaved', { hint: existingCredential.hint }) }}
-            </span>
-
-            <span v-else-if="keyLost" class="truncate text-xs text-foreground-secondary">
+            <span v-if="keyLost" class="truncate text-xs text-foreground-secondary">
               {{ t('settings.providers.keyLost') }}
             </span>
 
-            <PButton
-              v-if="existingCredential && !removeKey"
-              size="sm"
-              variant="ghost"
-              :loading="verifying"
-              @click="verifySavedKey"
-            >
-              {{ t('settings.providers.form.verifyKey') }}
+            <PButton v-if="existingCredential" variant="ghost" @click="toggleSavedKey">
+              {{ savedKeyAction }}
             </PButton>
           </div>
         </div>
@@ -414,37 +370,11 @@ const save = async () => {
           v-model="draft.apiKey"
           password
           :disabled="removeKey || !credentialAvailability.available"
-          :placeholder="
-            existingCredential
-              ? t('settings.providers.form.apiKeyKeep')
-              : t('settings.providers.form.apiKeyPlaceholder')
-          "
+          :placeholder="apiKeyPlaceholder"
           autocomplete="off"
         />
 
-        <p
-          v-if="verifyMessage"
-          class="text-xs"
-          :class="verifyOk ? 'text-green-700' : 'text-red-700'"
-        >
-          {{ verifyMessage }}
-        </p>
-
         <p v-if="keyringMessage" class="text-xs text-foreground-secondary">{{ keyringMessage }}</p>
-
-        <div v-if="existingCredential" class="flex items-center justify-between gap-2">
-          <span class="text-xs text-foreground-secondary">
-            {{ removeKey ? t('settings.providers.form.removeKeyPending') : '' }}
-          </span>
-
-          <PButton v-if="!removeKey" size="sm" variant="ghost" @click="removeSavedKey">
-            {{ t('settings.providers.form.removeKey') }}
-          </PButton>
-
-          <PButton v-else size="sm" variant="ghost" @click="keepSavedKey">
-            {{ t('settings.providers.form.keepKey') }}
-          </PButton>
-        </div>
       </div>
 
       <div class="space-y-2">
@@ -453,42 +383,106 @@ const save = async () => {
             {{ t('settings.providers.form.models') }}
           </span>
 
-          <PButton size="sm" variant="ghost" @click="addModel">
+          <PButton variant="ghost" @click="addModel">
             {{ t('settings.providers.form.addModel') }}
           </PButton>
         </div>
 
-        <div v-for="(model, index) in draft.models" :key="index" class="flex items-start gap-2">
-          <div class="grid flex-1 gap-2 sm:grid-cols-2">
-            <PInput
-              v-model="model.id"
-              :placeholder="t('settings.providers.form.modelId')"
-              :aria-label="t('settings.providers.form.modelId')"
-            />
+        <!-- A row is the model itself: id, name and the way to remove it. Its limits stay folded
+             away, behind the arrow, because the catalog usually has them right already. -->
+        <div v-for="(model, index) in draft.models" :key="index" class="space-y-1.5">
+          <div class="flex items-center gap-2">
+            <PButton
+              icon
+              variant="ghost"
+              :aria-label="t('settings.providers.form.toggleLimits')"
+              :aria-expanded="expanded.has(model)"
+              :title="t('settings.providers.form.toggleLimits')"
+              @click="toggleLimits(model)"
+            >
+              <ITablerChevronRight
+                class="motion-safe:transition-transform"
+                :class="expanded.has(model) ? 'rotate-90' : ''"
+              />
+            </PButton>
 
-            <PInput
-              v-model="model.name"
-              :placeholder="t('settings.providers.form.modelName')"
-              :aria-label="t('settings.providers.form.modelName')"
-            />
+            <div class="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
+              <PInput
+                v-model="model.id"
+                :placeholder="t('settings.providers.form.modelId')"
+                :aria-label="t('settings.providers.form.modelId')"
+                @change="prefillLimits(model)"
+              />
+
+              <PInput
+                v-model="model.name"
+                :placeholder="t('settings.providers.form.modelName')"
+                :aria-label="t('settings.providers.form.modelName')"
+              />
+            </div>
+
+            <PButton
+              icon
+              variant="ghost"
+              :disabled="draft.models.length === 1"
+              :aria-label="t('settings.providers.form.removeModel')"
+              :title="t('settings.providers.form.removeModel')"
+              @click="removeModel(index)"
+            >
+              <ITablerTrash />
+            </PButton>
           </div>
 
-          <PButton
-            icon
-            variant="ghost"
-            size="sm"
-            :disabled="draft.models.length === 1"
-            :aria-label="t('settings.providers.form.removeModel')"
-            :title="t('settings.providers.form.removeModel')"
-            @click="removeModel(index)"
-          >
-            <ITablerTrash />
-          </PButton>
-        </div>
+          <!-- The panel sits under the row and lines up with the fields above it, so it reads as
+               part of the same model rather than as another list. -->
+          <div v-if="expanded.has(model)" class="grid gap-2 pt-1 sm:grid-cols-2 sm:ps-10">
+            <label class="block">
+              <span class="mb-1 block text-xs text-foreground-secondary">
+                {{ t('settings.providers.form.contextWindow') }}
+              </span>
 
-        <p class="text-xs text-foreground-secondary">
-          {{ t('settings.providers.form.modelDefaultsHint') }}
-        </p>
+              <PNumberInput
+                :model-value="model.contextWindow ?? null"
+                :min="1"
+                :controls="false"
+                thousands
+                @update:model-value="setLimit(model, 'contextWindow', $event)"
+              />
+            </label>
+
+            <label class="block">
+              <span class="mb-1 block text-xs text-foreground-secondary">
+                {{ t('settings.providers.form.maxTokens') }}
+              </span>
+
+              <PNumberInput
+                :model-value="model.maxTokens ?? null"
+                :min="1"
+                :controls="false"
+                thousands
+                @update:model-value="setLimit(model, 'maxTokens', $event)"
+              />
+            </label>
+
+            <div class="flex items-center justify-between gap-2 sm:col-span-2">
+              <div class="min-w-0">
+                <span class="block text-xs text-foreground-secondary">
+                  {{ t('settings.providers.form.reasoning') }}
+                </span>
+
+                <span class="block text-xs text-foreground-secondary">
+                  {{ t('settings.providers.form.reasoningHint') }}
+                </span>
+              </div>
+
+              <PToggle
+                :model-value="model.reasoning ?? false"
+                :aria-label="t('settings.providers.form.reasoning')"
+                @change="setReasoning(model, $event)"
+              />
+            </div>
+          </div>
+        </div>
       </div>
 
       <PNote v-if="error" variant="error">{{ error }}</PNote>

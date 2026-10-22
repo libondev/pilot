@@ -6,23 +6,32 @@ import {
   type JSONPath,
   type ParseError,
 } from 'jsonc-parser'
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { AppError } from './app-error.js'
-
-/** What a reader sees: the last value that could be read, plus why the file is unreadable now. */
-export type FileState<T> = { value: T; error: string | null }
+import { AppError } from '../core/app-error.js'
 
 /** A single edit. `undefined` as the value removes the path instead of setting it. */
 export type JsonChange = [path: JSONPath, value: unknown]
 
 // A directory of its own instead of userData, which the installer wipes on uninstall and on the way
 // through an update. Also derivable without Electron, which is how the CLI agrees on the same path.
-export const settingsDir = () => process.env.PILOT_HOME ?? path.join(homedir(), '.pilot')
+export const pilotHome = (home: string) => path.join(home, '.config', 'pilot')
 
-export const settingsPath = (name: string) => path.join(settingsDir(), name)
+/** The app data directory every module writes into: settings.json, models.json, secrets.json, sessions.db. */
+export const dataDir = () => process.env.PILOT_HOME ?? pilotHome(homedir())
+
+export const dataPath = (name: string) => path.join(dataDir(), name)
 
 // A BOM is what a Windows editor adds on save, so it is noise rather than corruption
 const stripBom = (raw: string) => (raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw)
@@ -76,7 +85,9 @@ const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n')
 // `mode` is for files whose contents are secret: a stale temp file may already exist with wider
 // permissions, so set them before the rename instead of relying on creation defaults.
 export const writeTextAtomically = (file: string, text: string, mode?: number) => {
-  const pending = `${file}.tmp`
+  // Unique per writer: the app and the CLI can write the same file at the same time, and a shared
+  // `<file>.tmp` would let either of them truncate the other's pending content.
+  const pending = `${file}.${process.pid}.${randomUUID()}.tmp`
   // The CLI may be the first writer and never runs the startup code that creates this directory
   mkdirSync(path.dirname(file), { recursive: true })
   writeFileSync(pending, text, mode === undefined ? undefined : { mode })
@@ -111,23 +122,51 @@ export const writeTextAtomically = (file: string, text: string, mode?: number) =
 }
 
 // Edits the text instead of re-serializing it, which is what keeps comments and formatting intact
-export const patchJsonFile = (file: string, changes: JsonChange[]) => {
-  const text = readText(file) ?? '{}\n'
+type FileSignature = { mtimeMs: number; size: number } | undefined
 
-  // Refuse to rewrite a file that does not parse, rather than edit it mid-fix
-  parseChecked(file, text)
-
-  let next = text
-
-  for (const [path, value] of changes) {
-    // Edits carry offsets into the text they were computed from, so each one edits the previous result
-    next = applyEdits(
-      next,
-      modify(next, path, value, {
-        formattingOptions: { tabSize: 2, insertSpaces: true, eol: eolOf(next) },
-      }),
-    )
+const signatureOf = (file: string): FileSignature => {
+  try {
+    const stats = statSync(file)
+    return { mtimeMs: stats.mtimeMs, size: stats.size }
+  } catch {
+    return undefined
   }
+}
 
-  writeTextAtomically(file, next)
+const sameSignature = (left: FileSignature, right: FileSignature) =>
+  left?.mtimeMs === right?.mtimeMs && left?.size === right?.size
+
+// The CLI patches the same files from its own process, so a patch computed from text that changed
+// meanwhile would silently drop the other writer's edit. Recompute a few times before conceding.
+const PATCH_ATTEMPTS = 3
+
+export const patchJsonFile = (file: string, changes: JsonChange[]) => {
+  for (let attempt = 1; attempt <= PATCH_ATTEMPTS; attempt += 1) {
+    const start = signatureOf(file)
+    const text = readText(file) ?? '{}\n'
+
+    // Refuse to rewrite a file that does not parse, rather than edit it mid-fix
+    parseChecked(file, text)
+
+    let next = text
+
+    for (const [jsonPath, value] of changes) {
+      // Edits carry offsets into the text they were computed from, so each one edits the previous result
+      next = applyEdits(
+        next,
+        modify(next, jsonPath, value, {
+          formattingOptions: { tabSize: 2, insertSpaces: true, eol: eolOf(next) },
+        }),
+      )
+    }
+
+    // Another process wrote in between: reading again is cheaper than losing its change, and the
+    // last attempt writes anyway so a writer that keeps touching the file cannot block this one
+    if (attempt < PATCH_ATTEMPTS && !sameSignature(start, signatureOf(file))) {
+      continue
+    }
+
+    writeTextAtomically(file, next)
+    return
+  }
 }

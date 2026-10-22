@@ -1,22 +1,14 @@
 import type {
   ModelDefinition,
-  ModelProviderAuth,
-  ModelProviderProtocol,
   ProviderDraft,
-} from '../../shared/model-provider-schema.js'
+} from '../../shared/providers/model-provider-schema.js'
 
 /**
- * Starting points for the add form. Nothing here is authoritative: the user can edit every field,
- * and the model metadata is only a default for the context budget and output limit.
+ * Starting points for the add form. A preset is a provider without the fields the user supplies
+ * (the key) or the main process generates (the id), so it is derived from the draft type rather than
+ * redeclared beside it. `draftFromPreset` turns one into a form value.
  */
-export type ProviderPreset = {
-  id: string
-  name: string
-  baseUrl: string
-  protocol: ModelProviderProtocol
-  auth: ModelProviderAuth
-  models: ModelDefinition[]
-}
+export type ProviderPreset = Omit<ProviderDraft, 'apiKey' | 'id'> & { id: string }
 
 const model = (
   id: string,
@@ -38,7 +30,11 @@ export const providerPresets: ProviderPreset[] = [
     models: [
       model('gpt-4.1', 'GPT-4.1', { contextWindow: 1_047_576, maxTokens: 32_768 }),
       model('gpt-4o', 'GPT-4o', { contextWindow: 128_000, maxTokens: 16_384 }),
-      model('o4-mini', 'o4-mini', { contextWindow: 200_000, maxTokens: 100_000, reasoning: true }),
+      model('o4-mini', 'o4-mini', {
+        contextWindow: 200_000,
+        maxTokens: 100_000,
+        reasoning: true,
+      }),
     ],
   },
   {
@@ -137,12 +133,3 @@ export const providerPresets: ProviderPreset[] = [
     models: [model('local-model', 'Local model', { contextWindow: 32_768, maxTokens: 8_192 })],
   },
 ]
-
-export const presetDraft = (preset: ProviderPreset): ProviderDraft => ({
-  name: preset.name,
-  baseUrl: preset.baseUrl,
-  protocol: preset.protocol,
-  auth: preset.auth,
-  models: preset.models.map((entry) => ({ ...entry })),
-  apiKey: '',
-})

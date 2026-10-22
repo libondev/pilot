@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue'
+import { useHotkey } from '@tanstack/vue-hotkeys'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { titleBarHeight } from '../../../shared/ipc/ipc-api.js'
+import { activeChat } from '../../composables/use-chat.js'
 
-defineOptions({
-  name: 'AppHeader',
-})
 defineProps<{
   title: string
   hasSidebar: boolean
@@ -12,7 +13,36 @@ defineProps<{
 
 const emit = defineEmits<{ toggleSidebar: [] }>()
 
-const controls = window.electronAPI
+const route = useRoute()
+const router = useRouter()
+
+const routeId = computed(() => {
+  const id = (route.params as Record<string, unknown>).id
+  return typeof id === 'string' ? id : ''
+})
+
+// A session page carries no container, and the open conversation outlives navigation, so only a
+// session the route names may lend its workspace.
+const containerId = computed(() => {
+  const query = route.query.container
+
+  if (typeof query === 'string') {
+    return query
+  }
+
+  const session = activeChat.value?.session
+  return session && session.id === routeId.value ? session.containerId : ''
+})
+
+const newChatPath = computed(() =>
+  containerId.value ? `/?container=${encodeURIComponent(containerId.value)}` : '/',
+)
+
+useHotkey('Mod+N', () => void router.push(newChatPath.value))
+
+// Absent when the page is opened outside Electron, for example in a plain browser against the dev
+// server, where there is no preload to expose it
+const controls = window.electronAPI as Window['electronAPI'] | undefined
 const canvas = document.createElement('canvas').getContext('2d')
 
 const toHex = (cssColor: string) => {
@@ -25,6 +55,10 @@ const toHex = (cssColor: string) => {
 }
 
 const syncChromeColors = () => {
+  if (!controls) {
+    return
+  }
+
   const tokens = getComputedStyle(document.documentElement)
   controls.setChromeColors({
     backgroundColor: toHex(tokens.getPropertyValue('--color-background-200')),
@@ -47,15 +81,14 @@ onBeforeUnmount(() => observer?.disconnect())
 <template>
   <header
     class="app-header shrink-0 flex gap-1 items-center select-none bg-background-200"
+    :style="{ '--app-titlebar-height': `${titleBarHeight}px` }"
     @dragstart.prevent
   >
-    <span class="text-sm font-medium truncate flex-1 ps-0.5 text-foreground">{{ title }}</span>
-
     <PButton
-      v-if="hasSidebar"
       icon
       variant="ghost"
       class="text-gray-900"
+      :class="{ 'pointer-events-none opacity-50': !hasSidebar }"
       :aria-label="sidebarVisible ? $t('header.hideSidebar') : $t('header.showSidebar')"
       :title="sidebarVisible ? $t('header.hideSidebarShortcut') : $t('header.showSidebarShortcut')"
       @click="emit('toggleSidebar')"
@@ -64,17 +97,41 @@ onBeforeUnmount(() => observer?.disconnect())
       <ITablerLayoutSidebar v-else />
     </PButton>
 
+    <PLinkButton
+      v-if="hasSidebar && !sidebarVisible"
+      :href="newChatPath"
+      variant="ghost"
+      class="text-gray-900"
+      :aria-label="$t('chat.newChat')"
+      :title="$t('chat.newChatShortcut')"
+      icon
+    >
+      <ITablerCirclePlus2 />
+    </PLinkButton>
+
+    <span class="text-sm font-medium truncate ps-0.5 flex-1 text-foreground">{{ title }}</span>
+
     <PThemeSwitcher icon variant="ghost" class="text-gray-900" />
+
+    <PLinkButton
+      href="/settings"
+      variant="ghost"
+      active-class="pointer-events-none opacity-50"
+      inactive-class="text-gray-900"
+      icon
+    >
+      <ITablerSettings />
+    </PLinkButton>
   </header>
 </template>
 
 <style>
 .app-header {
-  padding-inline-start: calc(env(titlebar-area-x, 5rem) + 0.75rem);
+  padding-inline-start: calc(env(titlebar-area-x, 5rem) + 0.3175rem);
   padding-inline-end: calc(
     100% - env(titlebar-area-x, 5rem) - env(titlebar-area-width, calc(100% - 5rem)) + 0.25rem
   );
-  block-size: env(titlebar-area-height, 2.5rem);
+  block-size: env(titlebar-area-height, var(--app-titlebar-height, 2.5rem));
   -webkit-app-region: drag;
 }
 

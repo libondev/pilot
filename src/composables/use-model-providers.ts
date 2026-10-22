@@ -1,11 +1,13 @@
-import type { CredentialInfo, ProtectorAvailability } from '../../shared/credentials.js'
+import type { CredentialInfo, ProtectorAvailability } from '../../shared/credentials/credentials.js'
 import type {
   ModelProvider,
   ModelProvidersState,
   ProviderDraft,
-} from '../../shared/model-provider-schema.js'
-import { readonly, ref } from 'vue'
+} from '../../shared/providers/model-provider-schema.js'
+import { computed, readonly, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { errorText } from '../i18n/errors.js'
+import { plain } from '../ipc/plain.js'
 
 // The renderer only ever sees provider metadata and key hints. There is deliberately no IPC channel
 // that returns a decrypted key, so keeping this state in memory is safe.
@@ -22,6 +24,35 @@ export const providerCredentials = readonly(credentials)
 export const credentialAvailability = readonly(availability)
 export const modelProvidersError = readonly(error)
 export const modelProvidersLoading = readonly(loading)
+
+/**
+ * The saved key metadata for a provider. `credential` is the entry name; a provider without one has
+ * no key yet, which is different from a key whose entry has gone missing.
+ */
+export const credentialOf = (provider: { credential?: string }) =>
+  provider.credential ? providerCredentials.value[provider.credential] : undefined
+
+/**
+ * The provider list and the editor show the same warning when the keyring cannot hold a secret, so
+ * the wording is derived in one place instead of twice.
+ */
+export const useKeyringMessage = () => {
+  const { t } = useI18n()
+
+  return computed(() => {
+    const state = availability.value
+
+    if (state.available) {
+      return ''
+    }
+
+    return t(
+      state.reason === 'insecure'
+        ? 'settings.providers.keyUnavailableInsecure'
+        : 'settings.providers.keyUnavailable',
+    )
+  })
+}
 
 const apply = (state: ModelProvidersState) => {
   providers.value = state.providers
@@ -83,7 +114,9 @@ export const saveModelProvider = async (draft: ProviderDraft) => {
     return
   }
 
-  apply(await api.models.save(draft))
+  // This composable is the only door to the channel, so it is also where reactive state stops: the
+  // form keeps its draft in a `ref`, and a proxy cannot be structure-cloned.
+  apply(await api.models.save(plain(draft)))
   await refreshStatus()
 }
 

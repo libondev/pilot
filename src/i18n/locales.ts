@@ -18,7 +18,7 @@ export const LOCALE_LABELS: Record<AppLocale, string> = {
   'zh-CN': '简体中文',
 }
 
-export const isAppLocale = (value: unknown): value is AppLocale =>
+const isAppLocale = (value: unknown): value is AppLocale =>
   typeof value === 'string' && (SUPPORTED_LOCALES as readonly string[]).includes(value)
 
 export const isLocalePreference = (value: unknown): value is LocalePreference =>

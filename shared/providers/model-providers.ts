@@ -4,15 +4,11 @@ import type {
   ModelProviderConfig,
   ProviderDraft,
 } from './model-provider-schema.js'
-import { AppError } from './app-error.js'
-import { isCredentialId } from './credentials.js'
-import {
-  defaultProviderAuth,
-  defaultProviderProtocol,
-  isModelProviderAuth,
-  normalizeProviderProtocol,
-} from './model-provider-schema.js'
-import { patchJsonFile, readJson, settingsPath } from './settings-file.js'
+import { AppError } from '../core/app-error.js'
+import { isRecord } from '../core/guards.js'
+import { isCredentialId } from '../credentials/credentials.js'
+import { patchJsonFile, readJson, dataPath } from '../storage/json-file.js'
+import { isModelProviderAuth, isModelProviderProtocol } from './model-provider-schema.js'
 
 export type {
   ModelDefinition,
@@ -28,31 +24,30 @@ export {
   defaultProviderProtocol,
   isModelProviderAuth,
   isModelProviderProtocol,
-  legacyProviderProtocols,
-  normalizeProviderProtocol,
   providerAuthValues,
   providerProtocols,
 } from './model-provider-schema.js'
 
 // Provider configuration is public: names, endpoints and model ids are meant to be edited, synced
 // and shared. The key referenced by `credential` lives in secrets.json and never appears here.
-export const modelProvidersFileName = 'models.json'
+const modelProvidersFileName = 'models.json'
 
 export type ModelProvidersFile = {
   version: 1
   providers: Record<string, ModelProviderConfig>
 }
 
-export const modelProvidersFile = () => settingsPath(modelProvidersFileName)
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
+export const modelProvidersFile = () => dataPath(modelProvidersFileName)
 
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0
 
+// Error params are strings, so an invalid value is reported as written rather than as [object Object]
+const describe = (value: unknown) =>
+  typeof value === 'string' ? value : (JSON.stringify(value) ?? 'unknown')
+
 const parsePositiveInteger = (value: unknown, code: string) => {
-  if (value === undefined || value === null) {
+  if (value === undefined) {
     return undefined
   }
 
@@ -89,10 +84,6 @@ const parseModel = (value: unknown): ModelDefinition => {
 }
 
 const parseModels = (value: unknown): ModelDefinition[] => {
-  if (value === undefined) {
-    return []
-  }
-
   if (!Array.isArray(value)) {
     throw new AppError('models.list.notArray')
   }
@@ -130,31 +121,22 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
     throw new AppError('models.provider.baseUrlScheme', { url: baseUrl })
   }
 
-  const protocol = normalizeProviderProtocol(
-    value.protocol === undefined ? defaultProviderProtocol : value.protocol,
-  )
+  const protocol = value.protocol
 
-  if (!protocol) {
-    throw new AppError('models.provider.protocolUnknown', {
-      protocol:
-        typeof value.protocol === 'string'
-          ? value.protocol
-          : (JSON.stringify(value.protocol) ?? 'unknown'),
-    })
+  if (!isModelProviderProtocol(protocol)) {
+    throw new AppError('models.provider.protocolUnknown', { protocol: describe(protocol) })
   }
 
-  const auth = value.auth === undefined ? defaultProviderAuth : value.auth
+  const auth = value.auth
 
   if (!isModelProviderAuth(auth)) {
-    throw new AppError('models.provider.authUnknown', {
-      auth: typeof auth === 'string' ? auth : (JSON.stringify(auth) ?? 'unknown'),
-    })
+    throw new AppError('models.provider.authUnknown', { auth: describe(auth) })
   }
 
   const candidate = value.credential
   let credential: string | undefined
 
-  if (typeof candidate === 'string' && candidate.length > 0) {
+  if (candidate !== undefined) {
     if (!isCredentialId(candidate)) {
       throw new AppError('models.provider.credentialInvalid')
     }
@@ -172,12 +154,12 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
   }
 }
 
-export const parseModelProvidersFile = (value: unknown): ModelProvidersFile => {
+const parseModelProvidersFile = (value: unknown): ModelProvidersFile => {
   if (!isRecord(value)) {
     throw new AppError('models.file.notObject')
   }
 
-  if (value.version !== undefined && value.version !== 1) {
+  if (value.version !== 1) {
     throw new AppError('models.file.unsupportedVersion')
   }
 

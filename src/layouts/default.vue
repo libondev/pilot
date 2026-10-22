@@ -2,16 +2,18 @@
 import AppSidebar from '../components/layout/AppSidebar.vue'
 import { useSidebarContext } from '../contexts/sidebar.js'
 
-defineOptions({
-  name: 'DefaultLayout',
-})
-
-const { sizes, minSize, isSidebarCollapsed } = useSidebarContext()
+const { sizes, collapsed, minSize, defaultSizes } = useSidebarContext()
 </script>
 
 <template>
-  <div class="app-body flex-1 min-h-0 flex" :class="{ 'sidebar-collapsed': isSidebarCollapsed }">
-    <PResizable v-model="sizes" :min-size="minSize" unit="px">
+  <div class="flex-1 min-h-0 flex">
+    <PResizable
+      v-model="sizes"
+      v-model:collapsed="collapsed"
+      :min-size="minSize"
+      :default-value="defaultSizes"
+      unit="px"
+    >
       <template #leading>
         <AppSidebar />
       </template>
@@ -24,9 +26,3 @@ const { sizes, minSize, isSidebarCollapsed } = useSidebarContext()
     </PResizable>
   </div>
 </template>
-
-<style>
-.app-body.sidebar-collapsed .pxd-resizable-handle {
-  display: none;
-}
-</style>

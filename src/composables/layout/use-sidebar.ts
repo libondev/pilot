@@ -1,78 +1,63 @@
 import { useHotkey } from '@tanstack/vue-hotkeys'
 import { cachedOn, cachedOff } from 'pxd/utils/event'
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { onScopeDispose, ref, watch } from 'vue'
+import { settings } from '../../settings/schema.js'
+import { appSettings, setSetting } from '../use-app-settings.js'
 
-const STORAGE_KEY = 'fe.layout.sidebar-width'
-
-const MIN_SIZE = [240, 400]
-const DEFAULT_WIDTH = 256
+// The sidebar is a view of two settings rather than a private copy: settings.json is what the CLI
+// writes and what the next launch reads, so width and collapsed state belong there too.
+const MIN_TRAILING = 400
+const MIN_WIDTH = 180
+const DEFAULT_WIDTH = settings.sidebarWidth.fallback
 const SAVE_DELAY = 300
 
-const clampWidth = (width: number, max: number) =>
-  Math.min(Math.max(width, MIN_SIZE[0]), Math.max(max, MIN_SIZE[0]))
+const MIN_SIZE = [MIN_WIDTH, MIN_TRAILING]
+const DEFAULT_SIZES = [DEFAULT_WIDTH, 0]
 
-const readWidth = (max: number) => {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-
-    if (stored === null || stored.trim() === '') {
-      return DEFAULT_WIDTH
-    }
-
-    const width = Number(stored)
-
-    return Number.isFinite(width) ? clampWidth(width, max) : DEFAULT_WIDTH
-  } catch {
-    return DEFAULT_WIDTH
-  }
-}
-
-const writeWidth = (width: number) => {
-  try {
-    localStorage.setItem(STORAGE_KEY, String(width))
-  } catch {}
-}
+const fitWidth = (width: number) =>
+  Math.min(Math.max(width, MIN_WIDTH), Math.max(window.innerWidth - MIN_TRAILING, MIN_WIDTH))
 
 export const useSidebar = () => {
-  const viewport = ref(window.innerWidth)
-  const maxWidth = computed(() => Math.max(viewport.value - MIN_SIZE[1], MIN_SIZE[0]))
-
-  const width = ref(readWidth(maxWidth.value))
-  const collapsed = ref(false)
+  const storedWidth = appSettings.value.sidebarWidth
+  const width = ref(fitWidth(storedWidth > 0 ? storedWidth : DEFAULT_WIDTH))
+  const collapsed = ref(appSettings.value.sidebarCollapsed)
+  const sizes = ref<number[]>([width.value, 0])
 
   const syncViewport = () => {
-    viewport.value = window.innerWidth
+    if (!collapsed.value) {
+      sizes.value = [fitWidth(sizes.value[0]), 0]
+    }
   }
 
   cachedOn(window, 'resize', syncViewport)
-
-  const isSidebarCollapsed = computed(() => collapsed.value)
-  const minSize = computed(() => (collapsed.value ? [0, 0] : MIN_SIZE))
-
-  const sizes = computed<number[]>({
-    get: () => (collapsed.value ? [0, 0] : [clampWidth(width.value, maxWidth.value), 0]),
-    set: (value) => {
-      const [leading] = value
-
-      if (!leading) {
-        collapsed.value = true
-        return
-      }
-
-      collapsed.value = false
-      width.value = leading
-    },
-  })
 
   const toggleSidebar = () => {
     collapsed.value = !collapsed.value
   }
 
+  // Both values are written together after the gesture settles, and only when they differ from what
+  // the file already says, so mounting does not rewrite settings.json.
+  const persist = () => {
+    if (appSettings.value.sidebarWidth !== width.value) {
+      void setSetting('sidebarWidth', width.value)
+    }
+
+    if (appSettings.value.sidebarCollapsed !== collapsed.value) {
+      void setSetting('sidebarCollapsed', collapsed.value)
+    }
+  }
+
   let saveTimer: ReturnType<typeof setTimeout> | undefined
 
-  watch(width, (value) => {
+  // A fold arrives as a zero leading size, so `width` keeps the last real width for the next expand
+  // and for settings.json
+  watch([sizes, collapsed], () => {
+    if (sizes.value[0] > 0) {
+      width.value = sizes.value[0]
+    }
+
     clearTimeout(saveTimer)
-    saveTimer = setTimeout(() => writeWidth(value), SAVE_DELAY)
+    saveTimer = setTimeout(persist, SAVE_DELAY)
   })
 
   onScopeDispose(() => {
@@ -80,11 +65,11 @@ export const useSidebar = () => {
 
     if (saveTimer !== undefined) {
       clearTimeout(saveTimer)
-      writeWidth(width.value)
+      persist()
     }
   })
 
   useHotkey('Mod+B', toggleSidebar)
 
-  return { sizes, minSize, isSidebarCollapsed, toggleSidebar }
+  return { sizes, collapsed, minSize: MIN_SIZE, defaultSizes: DEFAULT_SIZES, toggleSidebar }
 }

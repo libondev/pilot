@@ -1,23 +1,21 @@
-import type { CredentialInfo, ProtectorAvailability } from '../../shared/credential-store.js'
+import type { CredentialStatus } from '../../shared/ipc/ipc-api.js'
 import { ipcMain } from 'electron'
-import { AppError } from '../../shared/app-error.js'
-import { createCredentialStore, CredentialError } from '../../shared/credential-store.js'
-import { secretsFileName } from '../../shared/credentials.js'
-import { machineId } from '../../shared/device-id.js'
-import { settingsPath } from '../../shared/settings-file.js'
+import { AppError } from '../../shared/core/app-error.js'
+import {
+  createCredentialStore,
+  CredentialError,
+} from '../../shared/credentials/credential-store.js'
+import { secretsFileName } from '../../shared/credentials/credentials.js'
+import { machineId } from '../../shared/credentials/device-id.js'
+import { dataPath } from '../../shared/storage/json-file.js'
 import { osProtector, protectorAvailability } from './credential-protector.js'
 
 export const credentialStore = createCredentialStore({
-  file: () => settingsPath(secretsFileName),
+  file: () => dataPath(secretsFileName),
   machine: machineId,
   protector: osProtector,
   availability: protectorAvailability,
 })
-
-export type CredentialStatus = {
-  availability: ProtectorAvailability
-  entries: CredentialInfo[]
-}
 
 const requireText = (value: unknown, name: string) => {
   if (typeof value !== 'string' || value.length === 0) {
@@ -58,13 +56,5 @@ export const registerCredentials = () => {
 
   ipcMain.handle('credentials:delete', (_event, credentialId: unknown) =>
     withCredentialError(() => credentialStore.delete(requireText(credentialId, 'credentialId'))),
-  )
-
-  // Proof that this computer can decrypt the entry, without returning the key to the renderer.
-  ipcMain.handle('credentials:verify', (_event, credentialId: unknown) =>
-    withCredentialError(() => {
-      credentialStore.get(requireText(credentialId, 'credentialId'))
-      return true
-    }),
   )
 }

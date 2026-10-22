@@ -1,21 +1,21 @@
 import type {
+  ChatContainer,
+  ChatDraft,
   ChatEvent,
   ChatModelRef,
   ChatSessionState,
   ChatSessionSummary,
+  ChatThinkingLevel,
   ModelCatalog,
-} from '../../shared/chat.js'
-import type { CredentialInfo, ProtectorAvailability } from '../../shared/credential-store.js'
-import type { ModelProvidersState, ProviderDraft } from '../../shared/model-provider-schema.js'
-import type { FileState } from '../../shared/settings-file.js'
-import type { Settings, SettingsPatch } from '../../shared/settings.js'
-import type { ChromeColors } from '../electron-env'
+} from '../../shared/chat/chat.js'
+import type { CredentialInfo } from '../../shared/credentials/credentials.js'
+import type { ChromeColors, CredentialStatus, ElectronApi } from '../../shared/ipc/ipc-api.js'
+import type {
+  ModelProvidersState,
+  ProviderDraft,
+} from '../../shared/providers/model-provider-schema.js'
+import type { FileState, Settings, SettingsPatch } from '../../shared/settings/settings-schema.js'
 import { ipcRenderer, contextBridge, type IpcRendererEvent } from 'electron'
-
-type CredentialStatus = {
-  availability: ProtectorAvailability
-  entries: CredentialInfo[]
-}
 
 // Allowlist for the renderer: exposing `ipcRenderer` itself would hand it every ipcMain channel
 const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
@@ -24,7 +24,9 @@ const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
   return () => ipcRenderer.off(channel, listener)
 }
 
-contextBridge.exposeInMainWorld('electronAPI', {
+// The annotation is the contract: a channel that changes shape has to change here and in
+// shared/ipc/ipc-api.ts at the same time.
+const api: ElectronApi = {
   setChromeColors: (colors: ChromeColors) => ipcRenderer.send('window:set-chrome-colors', colors),
   cli: {
     status: () => ipcRenderer.invoke('cli:status') as Promise<boolean>,
@@ -44,8 +46,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('credentials:set', credentialId, apiKey) as Promise<CredentialInfo>,
     delete: (credentialId: string) =>
       ipcRenderer.invoke('credentials:delete', credentialId) as Promise<boolean>,
-    verify: (credentialId: string) =>
-      ipcRenderer.invoke('credentials:verify', credentialId) as Promise<boolean>,
   },
   models: {
     get: () => ipcRenderer.invoke('models:get') as Promise<ModelProvidersState>,
@@ -57,126 +57,40 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   chat: {
     list: () => ipcRenderer.invoke('chat:list') as Promise<ChatSessionSummary[]>,
+    containers: () => ipcRenderer.invoke('chat:containers') as Promise<ChatContainer[]>,
+    addContainer: (kind: 'folder' | 'workspace') =>
+      ipcRenderer.invoke('chat:addContainer', kind) as Promise<ChatContainer | null>,
+    removeContainer: (id: string) =>
+      ipcRenderer.invoke('chat:removeContainer', id) as Promise<void>,
     catalog: () => ipcRenderer.invoke('chat:catalog') as Promise<ModelCatalog>,
-    create: (model: ChatModelRef) =>
-      ipcRenderer.invoke('chat:create', model) as Promise<ChatSessionState>,
     get: (id: string) => ipcRenderer.invoke('chat:get', id) as Promise<ChatSessionState | null>,
+    markRead: (id: string) => ipcRenderer.invoke('chat:markRead', id) as Promise<void>,
+    setActive: (id: string | null) => ipcRenderer.send('chat:setActive', id),
+    draft: (id: string) => ipcRenderer.invoke('chat:draft', id) as Promise<ChatDraft | null>,
+    saveDraftModel: (id: string, containerId: string, model: ChatModelRef) =>
+      ipcRenderer.invoke('chat:saveDraftModel', id, containerId, model) as Promise<void>,
+    saveDraftText: (id: string, text: string) =>
+      ipcRenderer.invoke('chat:saveDraftText', id, text) as Promise<void>,
+    start: (
+      id: string,
+      containerId: string,
+      model: ChatModelRef,
+      effort: ChatThinkingLevel,
+      text: string,
+    ) =>
+      ipcRenderer.invoke('chat:start', id, containerId, model, effort, text) as Promise<ChatSessionState>,
     send: (id: string, text: string) =>
       ipcRenderer.invoke('chat:send', id, text) as Promise<ChatSessionState>,
     abort: (id: string) => ipcRenderer.invoke('chat:abort', id) as Promise<boolean>,
     setModel: (id: string, model: ChatModelRef) =>
       ipcRenderer.invoke('chat:setModel', id, model) as Promise<ChatSessionState>,
-    delete: (id: string) => ipcRenderer.invoke('chat:delete', id) as Promise<void>,
+    setEffort: (id: string, effort: ChatThinkingLevel) =>
+      ipcRenderer.invoke('chat:setEffort', id, effort) as Promise<ChatSessionState>,
+    archive: (id: string) => ipcRenderer.invoke('chat:archive', id) as Promise<void>,
+    unarchive: (id: string) => ipcRenderer.invoke('chat:unarchive', id) as Promise<void>,
+    deleteChat: (id: string) => ipcRenderer.invoke('chat:delete', id) as Promise<void>,
     onEvent: (callback: (event: ChatEvent) => void) => subscribe('chat:event', callback),
   },
-})
-
-function domReady(condition: DocumentReadyState[] = ['complete', 'interactive']) {
-  if (condition.includes(document.readyState)) {
-    return Promise.resolve()
-  }
-  return new Promise<void>((resolve) => {
-    const onReadyStateChange = () => {
-      if (condition.includes(document.readyState)) {
-        document.removeEventListener('readystatechange', onReadyStateChange)
-        resolve()
-      }
-    }
-    document.addEventListener('readystatechange', onReadyStateChange)
-  })
 }
 
-const safeDOM = {
-  append(parent: HTMLElement, child: HTMLElement) {
-    if (!parent.contains(child)) {
-      return parent.appendChild(child)
-    }
-  },
-  remove(parent: HTMLElement, child: HTMLElement) {
-    if (parent.contains(child)) {
-      return parent.removeChild(child)
-    }
-  },
-}
-
-function installLoadingOverlay() {
-  const duration = 200
-  const className = `__app-loading__dots2`
-  const styleContent = `
-@keyframes dots2 {
-  0% { content: '⣾'; }
-  12.5% { content: '⣽'; }
-  25% { content: '⣻'; }
-  37.5% { content: '⢿'; }
-  50% { content: '⡿'; }
-  62.5% { content: '⣟'; }
-  75% { content: '⣯'; }
-  87.5% { content: '⣷'; }
-  100% { content: '⣾'; }
-}
-.${className}::before {
-  content: '⣾';
-  animation: dots2 640ms step-end infinite;
-}
-.__loading-dots {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100dvw;
-  height: 100dvh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  backdrop-filter: blur(4px);
-  transition: opacity ${duration}ms ease;
-}
-    `
-  const styles = document.createElement('style')
-  const overlay = document.createElement('div')
-
-  styles.id = 'loading_dots'
-  styles.innerHTML = styleContent
-  overlay.className = '__loading-dots'
-  overlay.innerHTML = `<div aria-hidden="true" class="${className}"></div>`
-
-  let removing = false
-  let detachTimer: ReturnType<typeof setTimeout> | undefined
-  let fallbackTimer: ReturnType<typeof setTimeout> | undefined
-
-  const detach = () => {
-    clearTimeout(detachTimer)
-    safeDOM.remove(document.head, styles)
-    safeDOM.remove(document.body, overlay)
-  }
-
-  const removeLoading = () => {
-    if (removing) {
-      return
-    }
-
-    removing = true
-    clearTimeout(fallbackTimer)
-    window.removeEventListener('message', onLoadingMessage)
-    overlay.style.opacity = '0'
-    overlay.addEventListener('transitionend', detach, { once: true })
-    detachTimer = setTimeout(detach, duration + 50)
-  }
-
-  const onLoadingMessage = (event: MessageEvent<{ payload?: string } | null>) => {
-    if (event.data?.payload === 'removeLoading') {
-      removeLoading()
-    }
-  }
-
-  void domReady().then(() => {
-    if (!removing) {
-      safeDOM.append(document.head, styles)
-      safeDOM.append(document.body, overlay)
-    }
-  })
-
-  window.addEventListener('message', onLoadingMessage)
-  fallbackTimer = setTimeout(removeLoading, 4999)
-}
-
-installLoadingOverlay()
+contextBridge.exposeInMainWorld('electronAPI', api)

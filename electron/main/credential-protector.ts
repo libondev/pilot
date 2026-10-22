@@ -1,5 +1,5 @@
-import type { SecretProtector } from '../../shared/credential-crypto.js'
-import type { ProtectorAvailability } from '../../shared/credential-store.js'
+import type { SecretProtector } from '../../shared/credentials/credential-crypto.js'
+import type { ProtectorAvailability } from '../../shared/credentials/credential-store.js'
 import { safeStorage } from 'electron'
 import process from 'node:process'
 

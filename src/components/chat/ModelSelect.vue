@@ -1,15 +1,10 @@
 <script setup lang="ts">
-import type { ChatModelRef } from '../../../shared/chat.js'
+import type { ChatModelRef } from '../../../shared/chat/chat.js'
 import { computed } from 'vue'
-import { chatModelOptions, parseModelValue } from '../../composables/use-chat.js'
-
-defineOptions({
-  name: 'ModelSelect',
-})
+import { chatModelOptions, modelValueOf, parseModelValue } from '../../composables/use-chat.js'
 
 const props = defineProps<{
   modelValue: ChatModelRef | null
-  disabled?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -18,9 +13,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-const current = computed(() =>
-  props.modelValue ? JSON.stringify([props.modelValue.providerId, props.modelValue.modelId]) : null,
-)
+const current = computed(() => modelValueOf(props.modelValue) || null)
 
 const change = (value: unknown) => {
   const model = parseModelValue(value)
@@ -33,11 +26,17 @@ const change = (value: unknown) => {
 
 <template>
   <PSelect
-    class="w-full"
+    class="w-max text-gray-900"
+    variant="ghost"
+    :suffix-icon="false"
+    position="top-start"
     :model-value="current"
     :options="chatModelOptions"
-    :disabled="disabled"
     :placeholder="t('chat.model')"
     @update:model-value="change"
-  />
+  >
+    <template #prefix>
+      <ITablerCodeAi class="size-3.5" />
+    </template>
+  </PSelect>
 </template>

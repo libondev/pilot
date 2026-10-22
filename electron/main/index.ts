@@ -1,19 +1,21 @@
-import type { ChromeColors } from '../electron-env'
 import {
   app,
   BrowserWindow,
   Menu,
+  nativeTheme,
   shell,
   ipcMain,
   type BrowserWindowConstructorOptions,
   type WebContents,
 } from 'electron'
-import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { settingsKeys } from '../../shared/settings-keys.js'
-import { readSettings } from '../../shared/settings.js'
+import { isRecord } from '../../shared/core/guards.js'
+import { titleBarHeight, type ChromeColors } from '../../shared/ipc/ipc-api.js'
+import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import { readSettings } from '../../shared/settings/settings.js'
+import { pilotHome } from '../../shared/storage/json-file.js'
 import { registerChatSessions } from './chat-sessions.js'
 import { registerCliInstall } from './cli-install.js'
 import { registerCredentials } from './credentials.js'
@@ -26,20 +28,10 @@ process.env.APP_ROOT = path.join(__dirname, '../..')
 
 // Not userData: the installer owns that directory and wipes it on uninstall, and an update runs the
 // uninstaller on the way through. Pinned here so the CLI, which cannot call app.getPath(), agrees.
-process.env.PILOT_HOME ??= path.join(app.getPath('home'), '.pilot')
+process.env.PILOT_HOME ??= pilotHome(app.getPath('home'))
 
-export const MAIN_DIST = path.join(process.env.APP_ROOT, 'dist-electron')
-export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
-export const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
-
-process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
-  ? path.join(process.env.APP_ROOT, 'public')
-  : RENDERER_DIST
-
-// Disable GPU Acceleration for Windows 7
-if (process.platform === 'win32' && os.release().startsWith('6.1')) {
-  app.disableHardwareAcceleration()
-}
+const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
+const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
 
 // Set application name for Windows 10+ notifications
 if (process.platform === 'win32') {
@@ -89,17 +81,19 @@ app.on('web-contents-created', (_event, contents) => {
   })
 })
 
-const TITLE_BAR_HEIGHT = 40
-
 // The page paints the caption strip itself, so the overlay stays transparent and follows the theme
 const titleBarOverlay = (symbolColor: string) => ({
   color: '#00000000',
   symbolColor,
-  height: TITLE_BAR_HEIGHT,
+  height: titleBarHeight,
 })
 
-// Initial colors, mirroring pxd's light theme; the renderer re-syncs them after it mounts
-const initialChrome: ChromeColors = { backgroundColor: '#f7f7f7', symbolColor: '#171717' }
+// pxd's light and dark background/foreground pairs. The renderer reports the real tokens right after
+// mount, but the window exists before that, so a dark-theme user would otherwise see a light flash.
+const initialChrome = (): ChromeColors =>
+  nativeTheme.shouldUseDarkColors
+    ? { backgroundColor: '#000000', symbolColor: '#ededed' }
+    : { backgroundColor: '#f7f7f7', symbolColor: '#171717' }
 
 const RESTORE_ROUTE_KEY = settingsKeys.startup.restoreRoute
 const LAST_ROUTE_KEY = settingsKeys.startup.lastRoute
@@ -116,21 +110,22 @@ const initialRoute = () => {
 }
 
 async function createWindow() {
+  const chrome = initialChrome()
+
   const options: BrowserWindowConstructorOptions = {
     title: 'Main window',
     titleBarStyle: 'hidden',
     show: false,
     // Windows paints uncovered pixels with this, so it follows the title bar instead of white
-    backgroundColor: initialChrome.backgroundColor,
+    backgroundColor: chrome.backgroundColor,
     minWidth: 375,
     minHeight: 667,
-    // icon: path.join(process.env.VITE_PUBLIC, 'favicon.ico'),
     webPreferences,
   }
 
   // macOS keeps traffic lights under 'hidden'; Windows/Linux need the overlay for any controls
   if (process.platform !== 'darwin') {
-    options.titleBarOverlay = titleBarOverlay(initialChrome.symbolColor)
+    options.titleBarOverlay = titleBarOverlay(chrome.symbolColor)
   }
 
   const mainWindow = new BrowserWindow(options)
@@ -157,9 +152,32 @@ async function createWindow() {
 
 const senderWindow = (sender: WebContents) => BrowserWindow.fromWebContents(sender)
 
+const colorPattern = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i
+
+// `ipcMain.on` has no reply channel, so a bad payload would surface as an uncaught exception in the
+// main process log instead of anywhere the renderer could report it.
+const isChromeColors = (value: unknown): value is ChromeColors => {
+  if (!isRecord(value)) {
+    return false
+  }
+
+  const { backgroundColor, symbolColor } = value
+
+  return (
+    typeof backgroundColor === 'string' &&
+    colorPattern.test(backgroundColor) &&
+    typeof symbolColor === 'string' &&
+    colorPattern.test(symbolColor)
+  )
+}
+
 // The overlay glyphs and the window background are painted outside the renderer, so both follow the
 // app theme only when told to
-ipcMain.on('window:set-chrome-colors', ({ sender }, chrome: ChromeColors) => {
+ipcMain.on('window:set-chrome-colors', ({ sender }, chrome: unknown) => {
+  if (!isChromeColors(chrome)) {
+    return
+  }
+
   const target = senderWindow(sender)
   if (!target) {
     return

@@ -1,6 +1,6 @@
-import type { SettingsPatch } from '../../shared/settings-schema.js'
+import type { SettingsPatch } from '../../shared/settings/settings-schema.js'
 import { z } from 'zod'
-import { settingsKeys } from '../../shared/settings-keys.js'
+import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { SUPPORTED_LOCALES } from '../i18n/locales.js'
 
 /**
@@ -11,16 +11,17 @@ export type SettingDefinition<T> = {
   key: string
   fallback: T
   codec: z.ZodType<T, string>
-  /** Only needed for values Object.is cannot compare, such as arrays. */
-  equals?: (a: T, b: T) => boolean
 }
 
 const define = <T>(
   key: string,
   codec: z.ZodType<T, string>,
   fallback: T,
-  equals?: (a: T, b: T) => boolean,
-): SettingDefinition<T> => ({ key, codec, fallback, equals })
+): SettingDefinition<T> => ({
+  key,
+  codec,
+  fallback,
+})
 
 const localeValues = ['system', ...SUPPORTED_LOCALES] as const
 const restoreRouteValues = ['home', 'last'] as const
@@ -33,10 +34,18 @@ const booleanCodec = z.codec(z.enum(['true', 'false']), z.boolean(), {
   encode: (value) => (value ? 'true' : 'false'),
 })
 
+// Widths are stored as whole pixels, like every other setting a person may edit by hand.
+const pixelCodec = z.codec(z.string().regex(/^\d{1,5}$/), z.number().int().min(0).max(99_999), {
+  decode: (raw) => Number(raw),
+  encode: (value) => String(Math.round(value)),
+})
+
 export const settings = {
   locale: define(settingsKeys.language.locale, z.enum(localeValues), 'system'),
   reduceMotion: define(settingsKeys.appearance.reduceMotion, booleanCodec, false),
   restoreRoute: define(settingsKeys.startup.restoreRoute, z.enum(restoreRouteValues), 'home'),
+  sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
+  sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, booleanCodec, false),
 }
 
 export type SettingName = keyof typeof settings
@@ -83,14 +92,6 @@ export const encodeSetting = <K extends SettingName>(
   return { [definition.key]: encoded.data }
 }
 
-const sameSetting = <K extends SettingName>(
-  name: K,
-  left: SettingsValues,
-  right: SettingsValues,
-): boolean => {
-  const definition = settings[name] as SettingDefinition<SettingValue<K>>
-  return (definition.equals ?? Object.is)(left[name], right[name])
-}
-
+// Every setting decodes to a primitive, so a value comparison is enough
 export const sameSettings = (left: SettingsValues, right: SettingsValues): boolean =>
-  (Object.keys(settings) as SettingName[]).every((name) => sameSetting(name, left, right))
+  (Object.keys(settings) as SettingName[]).every((name) => Object.is(left[name], right[name]))

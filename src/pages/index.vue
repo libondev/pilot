@@ -1,101 +1,94 @@
-<script setup lang="ts">
-import type { ChatModelRef } from '../../shared/chat.js'
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import ModelSelect from '../components/chat/ModelSelect.vue'
-import {
-  availableModels,
-  chatCatalog,
-  chatCatalogLoading,
-  chatError,
-  createChat,
-  initChat,
-} from '../composables/use-chat.js'
-import { errorText } from '../i18n/errors.js'
+<script lang="ts" setup>
+import type { ChatContainer } from '../../shared/chat/chat.js'
+import { useRoute, useRouter } from 'vue-router'
+import ChatView from '../components/chat/ChatView.vue'
+import { chatContainers, openChatContainer } from '../composables/use-chat.js'
 
+const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 
-const selected = ref<ChatModelRef | null>(null)
-const creating = ref(false)
-const error = ref('')
+// The workspace travels in the query instead of its own route: `/` is either the picker or the new
+// conversation, and which one it is has to be visible in the URL so a reload stays where it was.
+const containerId = computed(() =>
+  typeof route.query.container === 'string' ? route.query.container : '',
+)
 
-const pickDefault = () => {
-  if (selected.value) {
-    return
+const nameOf = (container: Pick<ChatContainer, 'kind' | 'name'>) =>
+  container.kind === 'default' ? t('chat.defaultWorkspace') : container.name
+
+const detailOf = (container: ChatContainer) => {
+  if (!container.available) {
+    return t('chat.workspaceMissing')
   }
 
-  const first = availableModels.value[0]
-
-  if (first) {
-    selected.value = { providerId: first.providerId, modelId: first.modelId }
+  if (container.kind === 'default') {
+    return t('chat.defaultWorkspaceHint')
   }
+
+  return container.file ?? container.roots.map((root) => root.name ?? root.path).join(', ')
 }
 
-watch(availableModels, pickDefault, { immediate: true })
-
-onMounted(async () => {
-  await initChat()
-  pickDefault()
-})
-
-const start = async () => {
-  if (!selected.value || creating.value) {
-    return
-  }
-
-  creating.value = true
-  error.value = ''
-
-  try {
-    const id = await createChat(selected.value)
-
-    if (id) {
-      await router.push(`/sessions/${id}`)
-    } else {
-      error.value = t('chat.startFailed')
-    }
-  } finally {
-    creating.value = false
-  }
+const open = (container: Pick<ChatContainer, 'id'>) => {
+  void router.push({ path: '/', query: { container: container.id } })
 }
 
-const modelUnavailable = computed(() => !chatCatalogLoading.value && !availableModels.value.length)
+const add = async (kind: 'folder' | 'workspace') => {
+  const container = await openChatContainer(kind)
+
+  if (container) {
+    open(container)
+  }
+}
 </script>
 
 <template>
-  <section class="min-h-full flex items-center justify-center overflow-y-auto p-6">
-    <div class="w-full max-w-md space-y-4">
-      <div class="space-y-1">
-        <h1 class="text-2xl font-semibold text-foreground">{{ t('chat.welcome') }}</h1>
+  <ChatView v-if="containerId" :container-id="containerId" />
 
-        <p class="text-sm text-foreground-secondary">{{ t('chat.welcomeHint') }}</p>
+  <section v-else class="h-full min-h-0 overflow-y-auto">
+    <div class="mx-auto max-w-xl px-6 py-16">
+      <h1 class="text-lg font-medium text-foreground">{{ t('chat.pickWorkspace') }}</h1>
+      <p class="mt-1 text-sm text-foreground-secondary">{{ t('chat.pickWorkspaceHint') }}</p>
+
+      <div class="my-3 flex items-center gap-2">
+        <PButton variant="ghost" @click="add('folder')">
+          <template #prefix>
+            <ITablerFolderPlus />
+          </template>
+          {{ t('chat.createWorkspace') }}
+        </PButton>
+
+        <PButton variant="ghost" @click="add('workspace')">
+          <template #prefix>
+            <ITablerFileCode />
+          </template>
+          {{ t('chat.importWorkspaceFile') }}
+        </PButton>
       </div>
 
-      <ModelSelect v-model="selected" :disabled="creating" />
+      <div class="space-y-1">
+        <button
+          v-for="container in chatContainers"
+          :key="container.id"
+          type="button"
+          class="w-full flex items-center gap-3 text-foreground-secondary rounded-md border bg-background-100 px-3 py-2.5 text-start hover:bg-background-200 disabled:cursor-not-allowed disabled:opacity-50"
+          :disabled="!container.available"
+          :title="detailOf(container)"
+          @click="open(container)"
+        >
+          <ITablerMessageCircle v-if="container.kind === 'default'" class="shrink-0" />
+          <ITablerFileCode v-else-if="container.kind === 'workspace'" class="shrink-0" />
+          <ITablerFolder v-else-if="container.kind === 'folder'" class="shrink-0" />
+          <ITablerRobot v-else class="shrink-0" />
 
-      <PButton
-        full-width
-        variant="primary"
-        :loading="creating"
-        :disabled="!selected"
-        @click="start"
-      >
-        {{ t('chat.newChat') }}
-      </PButton>
-
-      <PNote v-if="chatCatalog.error" variant="error">{{ errorText(chatCatalog.error) }}</PNote>
-
-      <PNote v-else-if="modelUnavailable" variant="warning">
-        {{ t('chat.noModels') }}
-
-        <template #action>
-          <PLinkButton href="/settings" size="sm">{{ t('chat.configure') }}</PLinkButton>
-        </template>
-      </PNote>
-
-      <PNote v-if="chatError" variant="error">{{ chatError }}</PNote>
-      <PNote v-else-if="error" variant="error">{{ error }}</PNote>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-sm text-foreground">{{ nameOf(container) }}</span>
+            <span class="block truncate text-xs text-foreground-secondary">
+              {{ detailOf(container) }}
+            </span>
+          </span>
+        </button>
+      </div>
     </div>
   </section>
 </template>

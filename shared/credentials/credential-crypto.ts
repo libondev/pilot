@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
-import { assertCredentialId } from './credentials.js'
+import { assertCredentialId, credentialCipher, secretPurpose } from './credentials.js'
 
 /**
  * The platform half of the envelope: safeStorage in the app, a stand-in in tests. Values are opaque
@@ -10,26 +10,14 @@ export type SecretProtector = {
   unprotect: (sealed: string) => string
 }
 
-export type SecretErrorCode = 'corrupt' | 'undecryptable'
-
-export class SecretError extends Error {
-  readonly code: SecretErrorCode
-
-  constructor(code: SecretErrorCode, message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.name = 'SecretError'
-    this.code = code
-  }
-}
-
-const version = 'v1'
-const purpose = 'pilot/credential/v1'
+const version = credentialCipher.version
 const saltLength = 16
 const ivLength = 12
 const tagLength = 16
 const keyLength = 32
 
-const associatedData = (credentialId: string) => Buffer.from(`${purpose}\0${credentialId}`, 'utf8')
+const associatedData = (credentialId: string) =>
+  Buffer.from(`${secretPurpose}\0${credentialId}`, 'utf8')
 
 // The machine id is the second lock. An OS keychain that was migrated to another computer can unwrap
 // the protector layer there, but the AES key below still needs the original machine id.
@@ -86,8 +74,7 @@ export const openSecret = (
   try {
     envelope = protector.unprotect(sealed)
   } catch (error) {
-    throw new SecretError(
-      'undecryptable',
+    throw new Error(
       'The OS keystore could not open this credential. It may have been saved by another user or on another computer.',
       { cause: error },
     )
@@ -104,7 +91,7 @@ export const openSecret = (
     !tagPart ||
     !bodyPart
   ) {
-    throw new SecretError('corrupt', 'The saved credential has a malformed envelope.')
+    throw new Error('The saved credential has a malformed envelope.')
   }
 
   const salt = Buffer.from(saltPart, 'base64url')
@@ -113,7 +100,7 @@ export const openSecret = (
   const body = Buffer.from(bodyPart, 'base64url')
 
   if (salt.length !== saltLength || iv.length !== ivLength || tag.length !== tagLength) {
-    throw new SecretError('corrupt', 'The saved credential has a malformed envelope.')
+    throw new Error('The saved credential has a malformed envelope.')
   }
 
   try {
@@ -123,8 +110,7 @@ export const openSecret = (
 
     return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')
   } catch (error) {
-    throw new SecretError(
-      'undecryptable',
+    throw new Error(
       'This credential cannot be decrypted on this computer. It was probably saved on another computer, or the OS keystore changed; enter the key again.',
       { cause: error },
     )

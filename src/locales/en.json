@@ -3,26 +3,53 @@
     "name": "Pilot"
   },
   "chat": {
-    "welcome": "Start a chat",
-    "welcomeHint": "Pick a model and ask anything. You can change the model later.",
     "newChat": "New chat",
+    "newChatShortcut": "New chat (Ctrl+N)",
     "untitled": "New chat",
     "noSessions": "No conversations yet",
     "empty": "Send a message to start the conversation.",
+    "pickModel": "Pick a model to start the conversation.",
     "placeholder": "Message Pilot…",
     "send": "Send",
     "stop": "Stop",
     "thinking": "Thinking…",
+    "effort": {
+      "label": "Thinking effort",
+      "current": "Thinking effort: {level}",
+      "off": "Off",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High"
+    },
     "model": "Model",
     "loading": "Loading…",
-    "delete": "Delete chat",
-    "deleteTitle": "Delete chat?",
-    "deleteDescription": "This removes the conversation from this computer. This cannot be undone.",
+    "archive": "Archive chat",
+    "unarchive": "Restore chat",
+    "showArchived": "Show archived conversations",
+    "deleteChat": "Delete conversation",
     "cancel": "Cancel",
-    "deleteConfirm": "Delete chat",
+    "workspace": "Workspaces",
+    "defaultWorkspace": "Default workspace",
+    "defaultWorkspaceHint": "Default workspace",
+    "pickWorkspace": "Choose a workspace",
+    "pickWorkspaceHint": "A conversation is filed under a workspace, so Pilot can work inside its paths.",
+    "createWorkspace": "Create workspace",
+    "importWorkspaceFile": "Import workspace file",
+    "newSession": "New conversation",
+    "removeWorkspace": "Remove workspace",
+    "removeWorkspaceHint": "Remove the workspace from the sidebar. Its conversations move to the default workspace and are kept.",
+    "workspaceMissing": "This folder is no longer available. Its conversations are still readable.",
+    "status": {
+      "running": "Running",
+      "done": "Completed, not opened yet",
+      "error": "Finished with an error, not opened yet",
+      "interrupted": "Interrupted by the app closing, not opened yet"
+    },
     "noModels": "No models are configured with an available key.",
     "configure": "Open settings",
-    "startFailed": "Could not start the chat."
+    "interrupted": "This reply was cut off when the app closed unexpectedly. The text above is the last snapshot that was saved.",
+    "tokens": "{count} token | {count} tokens",
+    "duration": "{seconds}s"
   },
   "errors": {
     "chat": {
@@ -46,7 +73,6 @@
       }
     },
     "credentials": {
-      "insecure": "The system keyring is not encrypting secrets, so Pilot will not store the API key.",
       "invalid": "A saved credential is invalid.",
       "missing": "No saved credential was found.",
       "undecryptable": "A saved credential cannot be decrypted on this computer. Enter the key again.",
@@ -101,9 +127,6 @@
     "showSidebar": "Show sidebar",
     "showSidebarShortcut": "Show sidebar (Ctrl+B)"
   },
-  "home": {
-    "hint": "Edit page and save to reload"
-  },
   "settings": {
     "backHome": "Back Home",
     "cli": {
@@ -127,10 +150,7 @@
       "emptyTitle": "No providers configured",
       "loading": "Loading providers…",
       "emptyDescription": "Add a provider to make its models available in Pilot.",
-      "models": "Models",
       "noModels": "No models added yet.",
-      "keySaved": "Key {hint}",
-      "keyless": "No API key required",
       "keyMissing": "No API key saved",
       "keyLost": "The saved key is missing from this computer.",
       "keyUnavailable": "This computer cannot store API keys securely, so key entry is disabled. Provider and model settings still work.",
@@ -158,25 +178,19 @@
         "protocol": "API format",
         "apiKey": "API key",
         "apiKeyPlaceholder": "Paste the API key",
-        "apiKeyKeep": "Leave empty to keep the saved key",
-        "apiKeySaved": "Saved {hint}",
         "removeKey": "Remove saved key",
         "keepKey": "Keep the saved key",
-        "verifyKey": "Verify key",
-        "verifyOk": "The key can be decrypted on this computer.",
         "removeKeyPending": "The saved key will be deleted when you save.",
         "models": "Models",
         "addModel": "Add model",
         "modelId": "Model ID",
         "modelName": "Display name (optional)",
-        "removeModel": "Remove model",
-        "modelDefaultsHint": "Presets also fill the context window and output limit; custom models use 128k / 8k defaults.",
-        "nameRequired": "Enter a provider name.",
-        "baseUrlRequired": "Enter the API base URL.",
-        "baseUrlInvalid": "The API base URL must start with http:// or https://.",
-        "modelRequired": "Add at least one model.",
-        "modelIdRequired": "Every model needs an ID.",
-        "modelDuplicate": "Model IDs must be unique."
+        "contextWindow": "Context window",
+        "maxTokens": "Max output",
+        "reasoning": "Supports thinking",
+        "reasoningHint": "Offers a thinking level in the chat. Keep it off for models that cannot think.",
+        "toggleLimits": "Context and output limits",
+        "removeModel": "Remove model"
       },
       "protocols": {
         "openai": "OpenAI compatible",
