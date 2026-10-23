@@ -12,4 +12,8 @@ export const settingsKeys = {
     restoreRoute: 'startup.restoreRoute',
     lastRoute: 'startup.lastRoute',
   },
+  chat: {
+    defaultModel: 'chat.defaultModel',
+    efforts: 'chat.efforts',
+  },
 } as const

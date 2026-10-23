@@ -1,7 +1,7 @@
 import type { Settings, SettingsPatch } from './settings-schema.js'
 import { patchJsonFile, readJson, dataPath, type JsonChange } from '../storage/json-file.js'
 
-export type { Settings, SettingsPatch } from './settings-schema.js'
+export type { Settings, SettingsPatch, SettingsValue } from './settings-schema.js'
 
 export const settingsFile = () => dataPath('settings.json')
 

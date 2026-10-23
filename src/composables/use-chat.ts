@@ -16,6 +16,7 @@ import {
 import { AppError } from '../../shared/core/app-error.js'
 import { errorText } from '../i18n/errors.js'
 import { plain } from '../ipc/plain.js'
+import { appSettings, setSetting } from './use-app-settings.js'
 
 // The renderer receives message text and metadata only. Keys are resolved in the main process and
 // never cross this API.
@@ -277,6 +278,34 @@ export const setActiveChat = (id: string | null) => api?.chat.setActive(id)
 let openGeneration = 0
 
 /**
+ * The remembered model outlives the provider it names, so one that is no longer configured is dropped
+ * here rather than failing the first message. A model that exists but lost its key still comes back.
+ */
+const rememberedChatModel = (): ChatModelRef | null => {
+  const remembered = parseModelValue(appSettings.value.chatModel)
+
+  return remembered &&
+    catalog.value.models.some(
+      (model) => model.providerId === remembered.providerId && model.modelId === remembered.modelId,
+    )
+    ? remembered
+    : null
+}
+
+/** A model keeps the level it was last given, because its levels are not the other model's levels. */
+const rememberedChatEffort = (model: ChatModelRef | null): ChatThinkingLevel =>
+  (model ? appSettings.value.chatEfforts[modelValueOf(model)] : undefined) ??
+  defaultChatThinkingLevel
+
+const rememberChatEffort = (model: ChatModelRef, effort: ChatThinkingLevel) => {
+  // A new object, so nothing reactive reaches the IPC clone
+  void setSetting('chatEfforts', {
+    ...appSettings.value.chatEfforts,
+    [modelValueOf(model)]: effort,
+  })
+}
+
+/**
  * Opens the empty conversation the index page shows. It lives only in the renderer: nothing is
  * written, and the session is created by its first message, so opening one leaves nothing behind.
  */
@@ -284,6 +313,7 @@ export const openDraft = (containerId: string = defaultChatContainerId) => {
   flushComposerSave()
 
   const now = new Date().toISOString()
+  const model = rememberedChatModel()
 
   openGeneration += 1
   loading.value = false
@@ -298,8 +328,8 @@ export const openDraft = (containerId: string = defaultChatContainerId) => {
       title: '',
       createdAt: now,
       updatedAt: now,
-      model: null,
-      effort: defaultChatThinkingLevel,
+      model,
+      effort: rememberedChatEffort(model),
       messages: [],
     },
     streaming: false,
@@ -348,7 +378,7 @@ export const openChat = async (id: string) => {
           createdAt: draft.createdAt,
           updatedAt: draft.updatedAt,
           model: draft.model,
-          effort: defaultChatThinkingLevel,
+          effort: rememberedChatEffort(draft.model),
           messages: [],
         },
         streaming: false,
@@ -462,11 +492,14 @@ export const setChatEffort = async (effort: ChatThinkingLevel) => {
   try {
     if (activeDraft.value) {
       active.value = { ...state, session: { ...state.session, effort } }
-
-      return
+    } else {
+      active.value = await api.chat.setEffort(state.session.id, effort)
     }
 
-    active.value = await api.chat.setEffort(state.session.id, effort)
+    // Remembered per model, so switching away and back brings this level back
+    if (state.session.model) {
+      rememberChatEffort(state.session.model, effort)
+    }
   } catch (cause) {
     requestError.value = errorText(cause)
   }
@@ -482,14 +515,23 @@ export const setChatModel = async (model: ChatModelRef) => {
   requestError.value = ''
 
   try {
+    const effort = rememberedChatEffort(model)
+
     if (activeDraft.value) {
       // Nothing about a draft is stored: the model is written by the message that starts it
-      active.value = { ...state, session: { ...state.session, model } }
+      active.value = { ...state, session: { ...state.session, model, effort } }
+    } else {
+      active.value = await api.chat.setModel(state.session.id, plain(model))
 
-      return
+      // Moving to a model moves to that model's level too; the session has one effort field, not one
+      // per model, so it has to be written here rather than read at send time
+      if (state.session.effort !== effort) {
+        active.value = await api.chat.setEffort(state.session.id, effort)
+      }
     }
 
-    active.value = await api.chat.setModel(state.session.id, plain(model))
+    // Also recorded from a draft, so the next new conversation starts with the same pick
+    void setSetting('chatModel', modelValueOf(model))
   } catch (cause) {
     requestError.value = errorText(cause)
   }
@@ -547,9 +589,12 @@ export const chatThinkingSupported = computed(() => {
   )
 })
 
-/** The value a select uses for a model. Kept beside its parser so the two cannot drift apart. */
+/**
+ * The value a select and settings.json use for a model. Kept beside its parser so the two cannot
+ * drift apart: provider ids are slugs, so the first slash is the boundary and a model id keeps its own.
+ */
 export const modelValueOf = (model: ChatModelRef | null | undefined) =>
-  model ? JSON.stringify([model.providerId, model.modelId]) : ''
+  model ? `${model.providerId}/${model.modelId}` : ''
 
 type ChatModelOption = { value: string; label: string }
 type ChatModelOptionEntry =
@@ -579,20 +624,9 @@ export const parseModelValue = (value: unknown): ChatModelRef | null => {
     return null
   }
 
-  try {
-    const parsed: unknown = JSON.parse(value)
+  const slash = value.indexOf('/')
 
-    if (
-      Array.isArray(parsed) &&
-      parsed.length === 2 &&
-      typeof parsed[0] === 'string' &&
-      typeof parsed[1] === 'string'
-    ) {
-      return { providerId: parsed[0], modelId: parsed[1] }
-    }
-  } catch {
-    return null
-  }
-
-  return null
+  return slash > 0 && slash < value.length - 1
+    ? { providerId: value.slice(0, slash), modelId: value.slice(slash + 1) }
+    : null
 }

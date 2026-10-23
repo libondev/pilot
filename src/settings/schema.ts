@@ -1,21 +1,27 @@
-import type { SettingsPatch } from '../../shared/settings/settings-schema.js'
+import type { ChatThinkingLevel } from '../../shared/chat/chat.js'
+import type {
+  Settings,
+  SettingsPatch,
+  SettingsValue,
+} from '../../shared/settings/settings-schema.js'
 import { z } from 'zod'
+import { chatThinkingLevels, isChatThinkingLevel } from '../../shared/chat/chat.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { SUPPORTED_LOCALES } from '../i18n/locales.js'
 
 /**
- * A setting is a string in settings.json and a typed value in the app. One codec owns both
+ * A setting is a JSON value in settings.json and a typed value in the app. One codec owns both
  * directions, so adding a setting is one declaration instead of a parse branch and a write branch.
  */
 export type SettingDefinition<T> = {
   key: string
   fallback: T
-  codec: z.ZodType<T, string>
+  codec: z.ZodType<T, SettingsValue>
 }
 
 const define = <T>(
   key: string,
-  codec: z.ZodType<T, string>,
+  codec: z.ZodType<T, SettingsValue>,
   fallback: T,
 ): SettingDefinition<T> => ({
   key,
@@ -28,24 +34,42 @@ const restoreRouteValues = ['home', 'last'] as const
 
 export type RestoreRoute = (typeof restoreRouteValues)[number]
 
-// The file stores "true"/"false"; any other string is rejected and falls back at decode time.
-const booleanCodec = z.codec(z.enum(['true', 'false']), z.boolean(), {
-  decode: (raw) => raw === 'true',
-  encode: (value) => (value ? 'true' : 'false'),
+const pixelCodec = z.codec(z.number(), z.number().int().min(0).max(99_999), {
+  decode: (value) => Math.round(value),
+  encode: (value) => Math.round(value),
 })
 
-// Widths are stored as whole pixels, like every other setting a person may edit by hand.
-const pixelCodec = z.codec(z.string().regex(/^\d{1,5}$/), z.number().int().min(0).max(99_999), {
-  decode: (raw) => Number(raw),
-  encode: (value) => String(Math.round(value)),
-})
+// A level belongs to a model, so the file keeps one entry per model and an entry that no longer
+// makes sense is dropped instead of invalidating the others.
+const chatEffortsCodec = z.codec(
+  z.record(z.string(), z.string()),
+  z.record(z.string(), z.enum(chatThinkingLevels)),
+  {
+    decode: (raw) => {
+      const efforts: Record<string, ChatThinkingLevel> = {}
+
+      for (const [model, level] of Object.entries(raw)) {
+        if (isChatThinkingLevel(level)) {
+          efforts[model] = level
+        }
+      }
+
+      return efforts
+    },
+    // Copied, so an object taken from reactive state never reaches the IPC clone
+    encode: (value) => ({ ...value }),
+  },
+)
 
 export const settings = {
   locale: define(settingsKeys.language.locale, z.enum(localeValues), 'system'),
-  reduceMotion: define(settingsKeys.appearance.reduceMotion, booleanCodec, false),
+  reduceMotion: define(settingsKeys.appearance.reduceMotion, z.boolean(), false),
   restoreRoute: define(settingsKeys.startup.restoreRoute, z.enum(restoreRouteValues), 'home'),
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
-  sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, booleanCodec, false),
+  sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
+  // `providerId/modelId`, the key a model is remembered under; provider ids never contain a slash
+  chatModel: define(settingsKeys.chat.defaultModel, z.string(), ''),
+  chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),
 }
 
 export type SettingName = keyof typeof settings
@@ -57,10 +81,7 @@ export const defaultSettings = (): SettingsValues =>
     (Object.keys(settings) as SettingName[]).map((name) => [name, settings[name].fallback]),
   ) as SettingsValues
 
-const decodeSetting = <K extends SettingName>(
-  name: K,
-  raw: Record<string, string>,
-): SettingValue<K> => {
+const decodeSetting = <K extends SettingName>(name: K, raw: Settings): SettingValue<K> => {
   const definition = settings[name] as SettingDefinition<SettingValue<K>>
   const stored = raw[definition.key]
 
@@ -73,7 +94,7 @@ const decodeSetting = <K extends SettingName>(
   return decoded.success ? decoded.data : definition.fallback
 }
 
-export const decodeSettings = (raw: Record<string, string>): SettingsValues =>
+export const decodeSettings = (raw: Settings): SettingsValues =>
   Object.fromEntries(
     (Object.keys(settings) as SettingName[]).map((name) => [name, decodeSetting(name, raw)]),
   ) as SettingsValues
@@ -92,6 +113,8 @@ export const encodeSetting = <K extends SettingName>(
   return { [definition.key]: encoded.data }
 }
 
-// Every setting decodes to a primitive, so a value comparison is enough
+// A setting may hold an object, so equality is by serialized value rather than by reference
 export const sameSettings = (left: SettingsValues, right: SettingsValues): boolean =>
-  (Object.keys(settings) as SettingName[]).every((name) => Object.is(left[name], right[name]))
+  (Object.keys(settings) as SettingName[]).every(
+    (name) => JSON.stringify(left[name]) === JSON.stringify(right[name]),
+  )

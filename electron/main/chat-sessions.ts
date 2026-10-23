@@ -57,6 +57,7 @@ import { CredentialError } from '../../shared/credentials/credential-store.js'
 import { readModelProviders } from '../../shared/providers/model-providers.js'
 import {
   createModelRuntime,
+  defaultContextWindow,
   findProviderModel,
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
@@ -835,6 +836,7 @@ const catalog = (): ModelCatalog => {
           modelId: model.id,
           modelName: model.name ?? model.id,
           reasoning: model.reasoning === true,
+          contextWindow: model.contextWindow ?? defaultContextWindow,
           available:
             provider.auth === 'none' ||
             (provider.credential !== undefined && credentialIds.has(provider.credential)),

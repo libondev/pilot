@@ -49,6 +49,7 @@
     "configure": "打开设置",
     "interrupted": "这条回复因应用意外关闭而中断，以上是最后一次保存的快照内容。",
     "tokens": "{count} tokens",
+    "contextUsage": "{used} / {limit} tokens ({percent}%)",
     "duration": "{seconds} 秒"
   },
   "errors": {

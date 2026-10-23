@@ -49,6 +49,7 @@
     "configure": "Open settings",
     "interrupted": "This reply was cut off when the app closed unexpectedly. The text above is the last snapshot that was saved.",
     "tokens": "{count} token | {count} tokens",
+    "contextUsage": "{used} / {limit} tokens ({percent}%)",
     "duration": "{seconds}s"
   },
   "errors": {

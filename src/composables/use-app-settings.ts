@@ -1,3 +1,4 @@
+import type { FileState, Settings } from '../../shared/settings/settings-schema.js'
 import type { AppLocale } from '../i18n/locales.js'
 import type { Router } from 'vue-router'
 import { computed, readonly, ref } from 'vue'
@@ -94,7 +95,7 @@ const applyEffects = () => {
   applyEffectiveLocale()
 }
 
-const apply = (next: { value: Record<string, string>; error: string | null }) => {
+const apply = (next: FileState<Settings>) => {
   const parsed = decodeSettings(next.value)
   error.value = next.error ? errorText(next.error) : ''
 

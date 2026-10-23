@@ -55,7 +55,7 @@ export const chatThinkingLevels = ['off', 'low', 'medium', 'high'] as const
 
 export type ChatThinkingLevel = (typeof chatThinkingLevels)[number]
 
-export const defaultChatThinkingLevel: ChatThinkingLevel = 'off'
+export const defaultChatThinkingLevel: ChatThinkingLevel = 'medium'
 
 export const isChatThinkingLevel = (value: unknown): value is ChatThinkingLevel =>
   typeof value === 'string' && (chatThinkingLevels as readonly string[]).includes(value)
@@ -181,6 +181,8 @@ export type ModelChoice = {
   /** Declared in the provider settings; without it the chat hides the thinking level. */
   reasoning: boolean
   available: boolean
+  /** Already defaulted in the main process, so the chat can report usage against it. */
+  contextWindow: number
 }
 
 export type ModelCatalog = {

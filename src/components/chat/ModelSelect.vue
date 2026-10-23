@@ -26,7 +26,7 @@ const change = (value: unknown) => {
 
 <template>
   <PSelect
-    class="w-max text-gray-900"
+    shape="rounded"
     variant="ghost"
     :suffix-icon="false"
     position="top-start"

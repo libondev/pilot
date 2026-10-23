@@ -103,7 +103,12 @@ const initialRoute = () => {
     const settings = readSettings()
     const route = settings[RESTORE_ROUTE_KEY] === 'last' ? settings[LAST_ROUTE_KEY] : undefined
 
-    return route?.startsWith('/') && !route.startsWith('//') && route.length <= 2048 ? route : '/'
+    return typeof route === 'string' &&
+      route.startsWith('/') &&
+      !route.startsWith('//') &&
+      route.length <= 2048
+      ? route
+      : '/'
   } catch {
     return '/'
   }

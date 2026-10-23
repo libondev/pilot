@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ChatModelRef } from '../../../shared/chat/chat.js'
+import { useHotkey } from '@tanstack/vue-hotkeys'
 import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { chatThinkingLevels, isChatThinkingLevel } from '../../../shared/chat/chat.js'
@@ -16,8 +17,10 @@ import {
   chatLoading,
   chatPartial,
   chatParts,
+  chatSessions,
   chatStreaming,
   chatThinkingSupported,
+  modelValueOf,
   openChat,
   openDraft,
   sendChat,
@@ -32,7 +35,33 @@ import ModelSelect from './ModelSelect.vue'
 const props = defineProps<{ sessionId?: string; containerId?: string }>()
 
 const router = useRouter()
-const { t } = useI18n()
+const { t, n } = useI18n()
+
+// A session page carries no container, and the open conversation outlives navigation, so the
+// container comes from the list unless the open conversation is the one on screen.
+const currentContainerId = computed(() => {
+  if (props.containerId) {
+    return props.containerId
+  }
+
+  const listed = chatSessions.value.find((entry) => entry.id === props.sessionId)
+  const open = activeChat.value?.session
+
+  return listed?.containerId ?? (open && open.id === props.sessionId ? open.containerId : '')
+})
+
+// Wraps through the workspace, so Ctrl+W never lands back on the conversation it left
+const switchConversation = () => {
+  const siblings = chatSessions.value.filter(
+    (entry) => entry.containerId === currentContainerId.value,
+  )
+  const index = siblings.findIndex((entry) => entry.id === props.sessionId)
+  const next = siblings[(index + 1) % siblings.length]
+
+  void router.push(next && next.id !== props.sessionId ? `/sessions/${next.id}` : '/')
+}
+
+useHotkey('Mod+W', switchConversation, { preventDefault: true })
 
 const currentModel = computed<ChatModelRef | null>(() => activeChat.value?.session.model ?? null)
 // Without an id the page is the empty conversation, which exists only until its first message
@@ -41,6 +70,15 @@ const modelUnavailable = computed(() => !chatCatalogLoading.value && !availableM
 const emptyHint = computed(() =>
   !currentModel.value && !modelUnavailable.value ? t('chat.pickModel') : t('chat.empty'),
 )
+
+// The streamed reply has no message row yet, so it rides as a synthetic last item: the virtual list then owns every bubble, and its growth keeps the view pinned to the bottom.
+const streamingItem = { id: '__streaming__', kind: 'streaming' as const }
+
+const chatItems = computed(() => {
+  const messages = activeChat.value?.session.messages ?? []
+
+  return chatStreaming.value ? [...messages, streamingItem] : messages
+})
 
 // A draft has no title yet, so the header names the workspace it is about to be filed under.
 const container = computed(() =>
@@ -87,9 +125,65 @@ const effortOptions = computed(() =>
   chatThinkingLevels.map((level) => ({ label: t(`chat.effort.${level}`), value: level })),
 )
 const effortLabel = computed(() => t(`chat.effort.${chatEffort.value}`))
+// The slider holds the level it was given, so another model's level only shows after a remount
+const effortSliderKey = computed(
+  () => `${activeChat.value?.session.id}:${modelValueOf(currentModel.value)}`,
+)
 
 // One decimal, so a fast reply does not read as "0s"
 const durationText = (ms: number) => t('chat.duration', { seconds: (ms / 1000).toFixed(1) })
+
+// The window the request is measured against, already defaulted in the main process.
+const contextLimit = computed(() => {
+  const ref = currentModel.value
+
+  if (!ref) {
+    return 0
+  }
+
+  const choice = chatCatalog.value.models.find(
+    (entry) => entry.providerId === ref.providerId && entry.modelId === ref.modelId,
+  )
+
+  return choice?.contextWindow ?? 0
+})
+
+// What the model last saw plus what it answered, which is the context the next turn starts from.
+const lastUsage = computed(() => {
+  const messages = activeChat.value?.session.messages ?? []
+
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const usage = messages[index]?.usage
+
+    if (usage) {
+      return usage
+    }
+  }
+
+  return null
+})
+
+const contextUsed = computed(() => lastUsage.value?.totalTokens ?? 0)
+
+const contextPercent = computed(() =>
+  contextLimit.value > 0 ? (contextUsed.value / contextLimit.value) * 100 : 0,
+)
+
+const contextText = computed(() =>
+  t('chat.contextUsage', {
+    used: n(contextUsed.value),
+    limit: n(contextLimit.value),
+    percent: contextPercent.value.toFixed(1),
+  }),
+)
+
+// pxd's own scale runs red at 0 and green at 60, which reads backwards for a budget being spent.
+const contextGaugeColors = {
+  0: 'var(--color-gray-1000)',
+  70: 'var(--color-amber-600)',
+  80: 'var(--color-red-600)',
+  90: 'var(--color-red-900)',
+}
 
 // The slider keeps the level it is showing; the stored one is only the starting point, and a save
 // is what the button reads back.
@@ -132,7 +226,7 @@ const stop = () => {
 </script>
 
 <template>
-  <section class="h-full min-h-0 flex flex-col">
+  <section class="relative h-full min-h-0 flex flex-col">
     <header class="flex shrink-0 items-center gap-2 border-b py-2 px-4">
       <h1
         class="min-w-0 flex-1 flex items-center min-h-8 truncate text-sm font-medium text-foreground"
@@ -141,76 +235,81 @@ const stop = () => {
       </h1>
     </header>
 
-    <PBubbleGroup class="flex-1 min-h-0 p-2">
-      <PNote v-if="isDraft && chatCatalog.error" variant="error">
-        {{ errorText(chatCatalog.error) }}
-      </PNote>
+    <PNote v-if="isDraft && chatCatalog.error" variant="error" class="mx-2 mt-2">
+      {{ errorText(chatCatalog.error) }}
+    </PNote>
 
-      <PNote v-else-if="isDraft && modelUnavailable" variant="warning">
-        {{ t('chat.noModels') }}
+    <PNote v-else-if="isDraft && modelUnavailable" variant="warning" class="mx-2 mt-2">
+      {{ t('chat.noModels') }}
 
-        <template #action>
-          <PLinkButton href="/settings">{{ t('chat.configure') }}</PLinkButton>
-        </template>
-      </PNote>
+      <template #action>
+        <PLinkButton href="/settings">{{ t('chat.configure') }}</PLinkButton>
+      </template>
+    </PNote>
 
-      <PNote v-if="chatError" variant="error">{{ chatError }}</PNote>
+    <PNote v-if="chatError" variant="error" class="mx-2 mt-2">{{ chatError }}</PNote>
 
-      <PBubble
-        v-for="message in activeChat?.session.messages ?? []"
-        :key="message.id"
-        :role="message.role"
-        :variant="message.role === 'user' ? 'default' : 'ghost'"
-      >
-        <ChatParts
-          v-if="message.role === 'assistant'"
-          :parts="message.parts"
-          :content="message.content"
-        />
-        <template v-else>{{ message.content }}</template>
+    <p
+      v-if="!chatLoading && activeChat && !activeChat.session.messages.length && !chatStreaming"
+      class="px-4 py-2 text-sm text-foreground-secondary"
+    >
+      {{ emptyHint }}
+    </p>
 
-        <PNote v-if="message.interrupted" variant="warning" class="mt-2">
-          {{ t('chat.interrupted') }}
-        </PNote>
+    <PBubbleGroup
+      class="flex-1 min-h-0 p-2"
+      :items="chatItems"
+      data-key="id"
+      :item-size="96"
+      :over-scan="3"
+    >
+      <template #item="{ item }">
+        <PBubble
+          v-if="item.kind !== 'streaming'"
+          :role="item.role"
+          :variant="item.role === 'user' ? 'default' : 'ghost'"
+        >
+          <ChatParts
+            v-if="item.role === 'assistant'"
+            :parts="item.parts"
+            :content="item.content"
+          />
+          <template v-else>{{ item.content }}</template>
 
-        <PNote v-else-if="message.error" variant="error" class="mt-2">
-          {{ errorText(message.error) }}
-        </PNote>
+          <PNote v-if="item.interrupted" variant="warning" class="mt-2">
+            {{ t('chat.interrupted') }}
+          </PNote>
 
-        <template v-if="message.usage || message.durationMs" #footer>
-          <div class="flex items-center text-[11px] gap-2 text-foreground-secondary ps-2.5 -mbs-1">
-            <span v-if="message.usage">
-              {{
-                $t('chat.tokens', { count: message.usage.totalTokens }, message.usage.totalTokens)
-              }}
-            </span>
+          <PNote v-else-if="item.error" variant="error" class="mt-2">
+            {{ errorText(item.error) }}
+          </PNote>
 
-            <template v-if="message.durationMs">
-              <span>·</span>
-              <span>{{ durationText(message.durationMs) }}</span>
-            </template>
-          </div>
-        </template>
-      </PBubble>
+          <template v-if="item.usage || item.durationMs" #footer>
+            <div class="flex items-center text-[11px] gap-2 text-foreground-secondary ps-2.5 -mbs-1">
+              <span v-if="item.usage">
+                {{
+                  $t('chat.tokens', { count: item.usage.totalTokens }, item.usage.totalTokens)
+                }}
+              </span>
 
-      <PBubble v-if="chatStreaming" role="assistant" variant="ghost">
-        <ChatParts v-if="chatParts.length" :parts="chatParts" :content="chatPartial" streaming />
-        <PShimmerText
-          v-else
-          :text="t('chat.thinking')"
-          class="text-foreground-secondary"
-          variant="tonic"
-        />
-      </PBubble>
+              <template v-if="item.durationMs">
+                <span>·</span>
+                <span>{{ durationText(item.durationMs) }}</span>
+              </template>
+            </div>
+          </template>
+        </PBubble>
 
-      <p
-        v-if="!chatLoading && activeChat && !activeChat.session.messages.length && !chatStreaming"
-        class="text-sm text-foreground-secondary"
-      >
-        {{ emptyHint }}
-      </p>
-
-      <p v-if="chatLoading" class="text-sm text-foreground-secondary">{{ t('chat.loading') }}</p>
+        <PBubble v-else role="assistant" variant="ghost">
+          <ChatParts v-if="chatParts.length" :parts="chatParts" :content="chatPartial" streaming />
+          <PShimmerText
+            v-else
+            :text="t('chat.thinking')"
+            class="text-foreground-secondary"
+            variant="tonic"
+          />
+        </PBubble>
+      </template>
     </PBubbleGroup>
 
     <div class="shrink-0 p-2">
@@ -238,7 +337,11 @@ const stop = () => {
             :fill-trigger-width="false"
             content-class="w-56 rounded-xl border bg-background-100 p-4 shadow-lg"
           >
-            <PButton variant="ghost" :aria-label="t('chat.effort.current', { level: effortLabel })">
+            <PButton
+              shape="rounded"
+              variant="ghost"
+              :aria-label="t('chat.effort.current', { level: effortLabel })"
+            >
               <template #prefix>
                 <ITablerBrain class="size-3.5" />
               </template>
@@ -251,13 +354,17 @@ const stop = () => {
               </div>
 
               <PEffortSlider
-                :key="activeChat?.session.id"
-                :default-value="chatEffort"
+                :key="effortSliderKey"
                 :options="effortOptions"
+                :default-value="chatEffort"
                 @change="changeEffort"
               />
             </template>
           </PPopover>
+
+          <PTooltip v-if="contextLimit" :content="contextText">
+            <PGauge :model-value="contextPercent" size="xs" :colors="contextGaugeColors" />
+          </PTooltip>
 
           <div class="flex-1" />
 
@@ -276,5 +383,19 @@ const stop = () => {
         </div>
       </div>
     </div>
+
+    <PLoadingMask v-if="chatLoading" :text="t('chat.loading')" />
   </section>
 </template>
+
+<style>
+.pxd-stick-to-bottom--content {
+  --bubble-group-max-width: 960px;
+  max-width: var(--bubble-group-max-width);
+  margin-inline: auto;
+}
+
+.pxd-bubble .pxd-bubble--wrapper {
+  max-width: calc(var(--bubble-group-max-width) - 160px);
+}
+</style>

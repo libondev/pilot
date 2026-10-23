@@ -1,5 +1,14 @@
+import type { SettingsValue } from '../../shared/settings/settings.js'
 import type { Command } from 'commander'
 import { readSettings, settingsFile, updateSettings } from '../../shared/settings/settings.js'
+
+const parseValue = (raw: string): SettingsValue => {
+  try {
+    return JSON.parse(raw) as SettingsValue
+  } catch {
+    return raw
+  }
+}
 
 export const registerSettingsCommands = (program: Command) => {
   const settings = program.command('settings').description('Read or write settings.json')
@@ -9,7 +18,7 @@ export const registerSettingsCommands = (program: Command) => {
     .description('Print every key=value pair')
     .action(() => {
       for (const [key, value] of Object.entries(readSettings())) {
-        console.log(`${key}=${value}`)
+        console.log(`${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`)
       }
     })
 
@@ -18,7 +27,11 @@ export const registerSettingsCommands = (program: Command) => {
     .argument('<key>', 'key to read')
     .description('Print the value of one key')
     .action((key: string) => {
-      console.log(readSettings()[key] ?? '')
+      const value = readSettings()[key]
+
+      console.log(
+        typeof value === 'string' || value === undefined ? (value ?? '') : JSON.stringify(value),
+      )
     })
 
   settings
@@ -26,9 +39,11 @@ export const registerSettingsCommands = (program: Command) => {
     .argument('<key>', 'key to write')
     .argument('<value>', 'value to store')
     .description('Store a value')
-    .action((key: string, value: string) => {
+    .action((key: string, raw: string) => {
+      const value = parseValue(raw)
+
       updateSettings({ [key]: value })
-      console.log(`${key}=${value}`)
+      console.log(`${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`)
     })
 
   settings

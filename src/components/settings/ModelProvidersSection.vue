@@ -108,7 +108,7 @@ onMounted(() => {
 
     <div v-else-if="modelProviders.length" class="space-y-2">
       <PCard v-for="provider in modelProviders" :key="provider.id">
-        <div class="space-y-2">
+        <div class="flex flex-col gap-2">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
@@ -116,9 +116,9 @@ onMounted(() => {
                   {{ provider.name }}
                 </span>
 
-                <span class="rounded-md border px-1.5 py-0.5 text-xs text-foreground-secondary">
+                <PBadge>
                   {{ protocolLabel(provider.protocol) }}
-                </span>
+                </PBadge>
               </div>
 
               <div class="mt-1 break-all text-xs text-foreground-secondary">
@@ -154,34 +154,21 @@ onMounted(() => {
 
           <p
             v-if="keyWarning(provider)"
-            class="flex items-center gap-1.5 text-xs text-foreground-secondary"
+            class="flex items-center gap-1 text-xs text-foreground-secondary"
           >
             <ITablerKey class="size-3.5 shrink-0" />
             {{ keyWarning(provider) }}
           </p>
 
-          <div class="space-y-1.5">
-            <div v-if="provider.models.length" class="flex flex-wrap gap-1.5">
-              <span
-                v-for="model in provider.models"
-                :key="model.id"
-                class="rounded-md border px-2 py-1 text-xs text-gray-900"
-              >
-                {{ model.name || model.id }}
-
-                <span
-                  v-if="model.name && model.name !== model.id"
-                  class="text-foreground-secondary"
-                >
-                  · {{ model.id }}
-                </span>
-              </span>
-            </div>
-
-            <p v-else class="text-xs text-foreground-secondary">
-              {{ t('settings.providers.noModels') }}
-            </p>
+          <div v-if="provider.models.length" class="flex flex-wrap gap-1.5">
+            <PBadge v-for="model in provider.models" :key="model.id">
+              {{ model.name || model.id }}
+            </PBadge>
           </div>
+
+          <p v-else class="text-xs text-foreground-secondary">
+            {{ t('settings.providers.noModels') }}
+          </p>
         </div>
       </PCard>
     </div>

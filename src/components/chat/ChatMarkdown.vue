@@ -17,6 +17,7 @@ const ProsePre = defineComponent({
     const [, attrs] = fence.__node as MarkdownNode
 
     return h(PCodeBlock, {
+      class: 'my-2',
       copyBtn: 'hidden',
       code: nodeText(fence.__node),
       language: typeof attrs?.language === 'string' ? attrs.language : undefined,
@@ -65,12 +66,6 @@ onUnmounted(() => {
 </template>
 
 <style lang="postcss">
-.chat-markdown.markdown-body {
-  background: transparent;
-  font-family: inherit;
-  font-size: inherit;
-}
-
 .chat-markdown .comark-content {
   white-space: normal;
   word-break: normal;
@@ -80,15 +75,59 @@ onUnmounted(() => {
 .prose {
   line-height: 1.75;
 
+  b,
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
   strong {
     font-weight: 500;
   }
 
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    margin-block-start: 1em;
+  }
+
+  h1 {
+    font-size: 1.5rem;
+  }
+
+  h2 {
+    font-size: 1.25rem;
+  }
+
+  h3 {
+    font-size: 1.125rem;
+  }
+
+  h4 {
+    font-size: 1.05rem;
+  }
+
+  a {
+    color: var(--color-blue-900);
+    text-decoration: underline;
+  }
+
   code:not(pre code) {
     padding: 2px 4px;
+    vertical-align: 1px;
+    margin-inline-start: 2px;
     background: var(--color-gray-100);
     border: 1px solid var(--color-border);
-    border-radius: 4px;
+    border-radius: var(--radius-md);
+  }
+
+  blockquote {
+    padding-inline-start: 16px;
+    border-inline-start: 3px solid var(--color-gray-300);
   }
 
   pre {
@@ -97,7 +136,7 @@ onUnmounted(() => {
 
   ul,
   ol {
-    margin-block: 10px;
+    margin-block: 4px;
     padding-inline-start: 22px;
     list-style-position: outside;
   }
@@ -112,6 +151,10 @@ onUnmounted(() => {
 
   li::marker {
     color: var(--color-gray-600);
+  }
+
+  li {
+    margin-block-end: 2px;
   }
 
   table {
@@ -130,13 +173,17 @@ onUnmounted(() => {
 
     th,
     :not(tr:last-child) td {
-      border-bottom: 1px solid var(--color-border);
+      border-block-end: 1px solid var(--color-border);
     }
 
     th + th,
     td + td {
-      border-left: 1px solid var(--color-border);
+      border-inline-start: 1px solid var(--color-border);
     }
+  }
+
+  .task-list-item > input {
+    vertical-align: -2px;
   }
 }
 </style>

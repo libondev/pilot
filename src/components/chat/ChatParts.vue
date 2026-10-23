@@ -15,7 +15,6 @@ type ToolPart = Extract<ChatPart, { type: 'tool' }>
 const shown = computed<readonly ChatPart[]>(() =>
   props.parts?.length ? props.parts : [{ id: 'content', type: 'text', text: props.content }],
 )
-console.info('📦ChatParts.vue:15/(shown):\n', shown)
 
 // Only the trailing part can still be growing, and only while the run is in flight
 const liveId = computed(() => (props.streaming ? (shown.value.at(-1)?.id ?? '') : ''))
@@ -33,13 +32,14 @@ const statusOf = (part: ToolPart) => {
 <template>
   <div class="flex flex-col gap-2">
     <template v-for="part in shown" :key="part.id">
-      <PReasoning v-if="part.type === 'thinking'" :streaming="part.id === liveId">
+      <PReasoning v-if="part.type === 'thinking'" variant="simple" :streaming="part.id === liveId">
         <div class="whitespace-pre-wrap">{{ part.text }}</div>
       </PReasoning>
 
       <PToolCall
         v-else-if="part.type === 'tool'"
         :expand="part.id === liveId"
+        variant="simple"
         :name="part.name"
         :status="statusOf(part)"
         :input="part.input"

@@ -18,6 +18,9 @@ import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generati
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
 
+/** What a model without a declared window is measured against, in the chat and in the request. */
+export const defaultContextWindow = 128_000
+
 export type ProviderKeyResolver = (provider: ModelProvider) => string | undefined
 
 export const providerStreams = (protocol: ModelProviderProtocol): ProviderStreams => {
@@ -50,7 +53,7 @@ const toPiModel = (
   input: ['text'] as ModelInputModality[],
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   reasoning: thinking && Boolean(model.reasoning),
-  contextWindow: model.contextWindow ?? 128_000,
+  contextWindow: model.contextWindow ?? defaultContextWindow,
   maxTokens: model.maxTokens ?? 8_192,
 })
 

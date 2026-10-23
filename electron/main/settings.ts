@@ -1,4 +1,8 @@
-import type { Settings, SettingsPatch } from '../../shared/settings/settings.js'
+import type {
+  Settings,
+  SettingsPatch,
+  SettingsValue,
+} from '../../shared/settings/settings.js'
 import { ipcMain } from 'electron'
 import { isRecord } from '../../shared/core/guards.js'
 import { readSettings, settingsFile, updateSettings } from '../../shared/settings/settings.js'
@@ -6,7 +10,30 @@ import { broadcastToWindows } from './broadcast.js'
 import { createFileStore } from './file-store.js'
 
 // Everything crossing IPC is treated as unknown, including a patch from our own renderer: a value
-// that is not a string would be written to settings.json as `[object Object]`.
+// settings.json cannot hold would be written in a form the next read cannot parse.
+const asSettingValue = (value: unknown, key: string): SettingsValue => {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return value
+  }
+
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((entry) => asSettingValue(entry, key))
+  }
+
+  if (isRecord(value)) {
+    // Rebuilt here, so no prototype from the renderer survives into the file
+    return Object.fromEntries(
+      Object.entries(value).map(([name, entry]) => [name, asSettingValue(entry, key)]),
+    )
+  }
+
+  throw new Error(`settings:update received a value for "${key}" that settings.json cannot hold.`)
+}
+
 const parsePatch = (value: unknown): SettingsPatch => {
   if (!isRecord(value)) {
     throw new Error('settings:update expects an object of key/value pairs.')
@@ -19,11 +46,7 @@ const parsePatch = (value: unknown): SettingsPatch => {
       throw new Error(`settings:update received an invalid key: "${key}".`)
     }
 
-    if (entry !== null && typeof entry !== 'string') {
-      throw new Error(`settings:update received a non-string value for "${key}".`)
-    }
-
-    patch[key] = entry
+    patch[key] = asSettingValue(entry, key)
   }
 
   return patch
