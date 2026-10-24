@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import type {
-  ModelDefinition,
+  ModelProvider,
   ProviderDraft,
   ProviderThinkingParams,
   ThinkingParamLevel,
 } from '../../../shared/providers/model-provider-schema.js'
-import type { ProviderSource } from '../../settings/provider-drafts.js'
+import type { DeepReadonly } from 'vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { isRecord } from '../../../shared/core/guards.js'
 import {
@@ -22,7 +22,6 @@ import {
   useKeyringMessage,
 } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
-import { fallbackModelLimits, lookupModelLimits } from '../../settings/model-limits.js'
 import { useProtocolLabel } from '../../settings/protocol-labels.js'
 import {
   authLabelKey,
@@ -33,8 +32,9 @@ import {
 } from '../../settings/provider-drafts.js'
 import { providerPresets } from '../../settings/provider-presets.js'
 import { useThinkingSwitchOptions } from '../../settings/thinking-params.js'
+import ProviderModelRows from './ProviderModelRows.vue'
 
-const props = defineProps<{ provider: ProviderSource | null }>()
+const props = defineProps<{ provider: DeepReadonly<ModelProvider> | null }>()
 const open = defineModel<boolean>({ required: true })
 
 const { t } = useI18n()
@@ -48,9 +48,8 @@ const removeKey = ref(false)
 const saving = ref(false)
 const error = ref('')
 
-// Which rows have their limits open. Collapsed is the default because most models need no change,
-// and the catalog has already filled in a sane pair by the time the row is opened.
-const expanded = reactive(new Set<ModelDefinition>())
+// The rows editor owns the model list and its catalog prefill; save drains its lookup queue first.
+const modelRows = ref<InstanceType<typeof ProviderModelRows> | null>(null)
 
 const existingCredential = computed(() =>
   props.provider ? credentialOf(props.provider) : undefined,
@@ -119,7 +118,6 @@ const reset = () => {
   presetId.value = 'custom'
   removeKey.value = false
   error.value = ''
-  expanded.clear()
   quickSwitch.value = ''
   syncThinkingParamsText(draft.value.thinkingParams)
 }
@@ -200,85 +198,6 @@ const applyPreset = (value: unknown) => {
   syncThinkingParamsText(draft.value.thinkingParams)
 }
 
-const addModel = () => {
-  draft.value.models.push({ id: '', name: '' })
-}
-
-const removeModel = (index: number) => {
-  if (draft.value.models.length > 1) {
-    const [removed] = draft.value.models.splice(index, 1)
-
-    if (removed) {
-      expanded.delete(removed)
-    }
-  }
-}
-
-const toggleLimits = (model: ModelDefinition) => {
-  if (expanded.has(model)) {
-    expanded.delete(model)
-  } else {
-    expanded.add(model)
-  }
-}
-
-// Numbers the user typed are theirs to keep. A row is open to being refilled while it has no limits
-// at all, or while the ones it shows are the ones the last lookup wrote.
-const catalogOwned = new WeakMap<ModelDefinition, true>()
-
-const canPrefill = (model: ModelDefinition) =>
-  catalogOwned.has(model) || (model.contextWindow === undefined && model.maxTokens === undefined)
-
-/**
- * Fills a model's limits once its id is committed. The catalog is the source of truth when it knows
- * the id; a model it has never seen gets the form's fallback instead of an empty field.
- */
-const fillLimits = async (model: ModelDefinition) => {
-  const id = model.id.trim()
-
-  if (!id || !canPrefill(model)) {
-    return
-  }
-
-  const limits =
-    (await lookupModelLimits(id, { providerId: presetId.value, baseUrl: draft.value.baseUrl })) ??
-    fallbackModelLimits
-
-  // The id may have moved on, or the user may have typed a limit, while the catalog was loading.
-  if (model.id.trim() !== id || !canPrefill(model)) {
-    return
-  }
-
-  model.contextWindow = limits.context
-  model.maxTokens = limits.output
-  catalogOwned.set(model, true)
-}
-
-// Lookups queue up and saving waits for the queue, so a form typed in and saved in one motion still
-// carries the limits: the click that submits blurs the id field, which starts the lookup first.
-let pendingPrefill = Promise.resolve()
-
-const prefillLimits = (model: ModelDefinition) => {
-  pendingPrefill = pendingPrefill.then(() => fillLimits(model))
-}
-
-// The presets mark the models they know; this is the only way to mark a custom one, and the chat
-// reads it to decide whether to offer a thinking level at all.
-const setReasoning = (model: ModelDefinition, value: unknown) => {
-  model.reasoning = Boolean(value)
-}
-
-// `null` is what an emptied number field reports; the parser only understands absent or a count.
-const setLimit = (
-  model: ModelDefinition,
-  field: 'contextWindow' | 'maxTokens',
-  value: number | null | undefined,
-) => {
-  catalogOwned.delete(model)
-  model[field] =
-    typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : undefined
-}
-
 // One control, two states: the row reads as a removal until it is pressed, then offers the way back,
 // which is why the pending text and the label are the only things that change.
 const toggleSavedKey = () => {
@@ -328,7 +247,7 @@ const save = async () => {
   error.value = ''
 
   try {
-    await pendingPrefill
+    await modelRows.value?.flushPrefill()
 
     const thinkingParams = thinkingParamsOfForm()
 
@@ -500,113 +419,12 @@ const save = async () => {
         <p v-if="keyringMessage" class="text-xs text-foreground-secondary">{{ keyringMessage }}</p>
       </div>
 
-      <div class="space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-medium text-foreground">
-            {{ t('settings.providers.form.models') }}
-          </span>
-
-          <PButton variant="ghost" @click="addModel">
-            {{ t('settings.providers.form.addModel') }}
-          </PButton>
-        </div>
-
-        <!-- A row is the model itself: id, name and the way to remove it. Its limits stay folded
-             away, behind the arrow, because the catalog usually has them right already. -->
-        <div v-for="(model, index) in draft.models" :key="index" class="space-y-1.5">
-          <div class="flex items-center gap-2">
-            <PButton
-              icon
-              variant="ghost"
-              :aria-label="t('settings.providers.form.toggleLimits')"
-              :aria-expanded="expanded.has(model)"
-              :title="t('settings.providers.form.toggleLimits')"
-              @click="toggleLimits(model)"
-            >
-              <ITablerChevronRight
-                class="motion-safe:transition-transform"
-                :class="expanded.has(model) ? 'rotate-90' : ''"
-              />
-            </PButton>
-
-            <div class="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
-              <PInput
-                v-model="model.id"
-                :placeholder="t('settings.providers.form.modelId')"
-                :aria-label="t('settings.providers.form.modelId')"
-                @change="prefillLimits(model)"
-              />
-
-              <PInput
-                v-model="model.name"
-                :placeholder="t('settings.providers.form.modelName')"
-                :aria-label="t('settings.providers.form.modelName')"
-              />
-            </div>
-
-            <PButton
-              icon
-              variant="ghost"
-              :disabled="draft.models.length === 1"
-              :aria-label="t('settings.providers.form.removeModel')"
-              :title="t('settings.providers.form.removeModel')"
-              @click="removeModel(index)"
-            >
-              <ITablerTrash />
-            </PButton>
-          </div>
-
-          <!-- The panel sits under the row and lines up with the fields above it, so it reads as
-               part of the same model rather than as another list. -->
-          <div v-if="expanded.has(model)" class="grid gap-2 pt-1 sm:grid-cols-2 sm:ps-10">
-            <label class="block">
-              <span class="mb-1 block text-xs text-foreground-secondary">
-                {{ t('settings.providers.form.contextWindow') }}
-              </span>
-
-              <PNumberInput
-                :model-value="model.contextWindow ?? null"
-                :min="1"
-                :controls="false"
-                thousands
-                @update:model-value="setLimit(model, 'contextWindow', $event)"
-              />
-            </label>
-
-            <label class="block">
-              <span class="mb-1 block text-xs text-foreground-secondary">
-                {{ t('settings.providers.form.maxTokens') }}
-              </span>
-
-              <PNumberInput
-                :model-value="model.maxTokens ?? null"
-                :min="1"
-                :controls="false"
-                thousands
-                @update:model-value="setLimit(model, 'maxTokens', $event)"
-              />
-            </label>
-
-            <div class="flex items-center justify-between gap-2 sm:col-span-2">
-              <div class="min-w-0">
-                <span class="block text-xs text-foreground-secondary">
-                  {{ t('settings.providers.form.reasoning') }}
-                </span>
-
-                <span class="block text-xs text-foreground-secondary">
-                  {{ t('settings.providers.form.reasoningHint') }}
-                </span>
-              </div>
-
-              <PToggle
-                :model-value="model.reasoning ?? false"
-                :aria-label="t('settings.providers.form.reasoning')"
-                @change="setReasoning(model, $event)"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
+      <ProviderModelRows
+        ref="modelRows"
+        v-model="draft.models"
+        :provider-id="presetId"
+        :base-url="draft.baseUrl"
+      />
 
       <PNote v-if="error" variant="error">{{ error }}</PNote>
     </div>

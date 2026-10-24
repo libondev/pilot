@@ -29,6 +29,8 @@
     "unarchive": "恢复对话",
     "showArchived": "显示已归档的对话",
     "deleteChat": "删除对话",
+    "deleteChatDescription": "将永久删除该对话及其全部消息，且无法恢复。",
+    "tocLabel": "跳转到提问",
     "cancel": "取消",
     "workspace": "工作区",
     "defaultWorkspace": "默认工作区",
@@ -58,6 +60,7 @@
       "systemPrompt": "系统提示词",
       "tools": "工具定义",
       "messages": "会话消息",
+      "prompt": "提示词",
       "output": "输出",
       "total": "合计"
     },

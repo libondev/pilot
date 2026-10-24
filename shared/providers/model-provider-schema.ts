@@ -1,5 +1,8 @@
 // Types and validation shared by the renderer and the main process. Keep this file free of Node
 // imports: the renderer bundles it, and it has no Node runtime to resolve them against.
+import type { ChatThinkingLevel } from '../chat/chat.js'
+import { chatThinkingLevels } from '../chat/chat.js'
+
 export const providerProtocols = [
   'openai-completions',
   'openai-responses',
@@ -22,20 +25,31 @@ export const defaultProviderAuth: ModelProviderAuth = 'api-key'
  * endpoint. pi merges them into the body last, so they also override named fields: an endpoint
  * whose docs say `thinking: {"type": "disabled"}` gets exactly that as the `off` entry.
  */
-export const thinkingParamLevels = ['off', 'low', 'medium', 'high'] as const
+/**
+ * The levels a thinking configuration can name. One scale for the whole app: a session's effort and
+ * a provider's per-level request parameters are indexed by the same four values, so the list is
+ * declared once (in shared/chat/chat.ts) and reused here.
+ */
+export const thinkingParamLevels = chatThinkingLevels
 
-export type ThinkingParamLevel = (typeof thinkingParamLevels)[number]
+export type ThinkingParamLevel = ChatThinkingLevel
 
 export type ProviderThinkingParams = Partial<Record<ThinkingParamLevel, Record<string, unknown>>>
+
+/** What a model without a declared window is measured against, in the chat and in the request. */
+export const defaultModelContextWindow = 128_000
+
+/** What a model without a declared output budget may produce per reply. */
+export const defaultModelMaxTokens = 8_192
 
 export type ModelDefinition = {
   /** Model id sent to the provider, for example "deepseek-chat". */
   id: string
   /** Optional label for the UI; the id is shown when this is absent. */
   name?: string
-  /** Context budget used by the agent; defaults to 128k when unset. */
+  /** Context budget used by the agent; defaults to `defaultModelContextWindow` when unset. */
   contextWindow?: number
-  /** Maximum output tokens; defaults to 8k when unset. */
+  /** Maximum output tokens; defaults to `defaultModelMaxTokens` when unset. */
   maxTokens?: number
   /** Whether the model can think at all: the chat only offers a thinking level when it is set. */
   reasoning?: boolean

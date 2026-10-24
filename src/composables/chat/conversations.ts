@@ -1,185 +1,28 @@
-import type {
-  ChatContainer,
-  ChatEvent,
-  ChatModelRef,
-  ChatPart,
-  ChatSessionState,
-  ChatSessionSummary,
-  ChatThinkingLevel,
-  ModelCatalog,
-} from '../../shared/chat/chat.js'
-import { computed, readonly, ref } from 'vue'
-import { defaultChatContainerId, defaultChatThinkingLevel } from '../../shared/chat/chat.js'
-import { AppError } from '../../shared/core/app-error.js'
-import { errorText } from '../i18n/errors.js'
-import { plain } from '../ipc/plain.js'
-import { appSettings, setSetting } from './use-app-settings.js'
+import type { ChatModelRef, ChatThinkingLevel } from '../../../shared/chat/chat.js'
+import { defaultChatContainerId, defaultChatThinkingLevel } from '../../../shared/chat/chat.js'
+import { AppError } from '../../../shared/core/app-error.js'
+import { errorText } from '../../i18n/errors.js'
+import { electronApi as api } from '../../ipc/electron-api.js'
+import { plain } from '../../ipc/plain.js'
+import { appSettings, setSetting } from '../use-app-settings.js'
+import { availableModels, modelValueOf, parseModelValue, refreshChatCatalog } from './catalog.js'
+import { composer, flushComposerSave, setComposer, takePendingSave } from './composer.js'
+import {
+  active,
+  activeDraft,
+  containers,
+  handleEvent,
+  loading,
+  refreshChatState,
+  requestError,
+} from './state.js'
 
-// The renderer receives message text and metadata only. Keys are resolved in the main process and
-// never cross this API.
-const api = window.electronAPI as Window['electronAPI'] | undefined
-
-const sessions = ref<ChatSessionSummary[]>([])
-const containers = ref<ChatContainer[]>([])
-// One source for the open conversation: `streaming`, `partial` and the run error are fields of this
-// state, so a delta and a state event cannot leave two copies of the same fact disagreeing.
-const active = ref<ChatSessionState | null>(null)
-// A draft is a conversation with no stored session yet: `active` holds a synthesised state and this
-// flag decides whether the first message creates the session or appends to one.
-const activeDraft = ref(false)
-// The unsent text of the open conversation, kept per conversation id in the main process.
-const composer = ref('')
-// A failure of the call itself (transport, IPC) rather than of the run; the run reports its own error
-// inside `active`.
-const requestError = ref('')
-const catalog = ref<ModelCatalog>({ models: [], error: null })
-const loading = ref(false)
-const catalogLoading = ref(false)
-
-/** The sidebar's main list. Archived conversations are exported separately, not dropped. */
-export const chatSessions = computed(() => sessions.value.filter((session) => !session.archived))
-export const archivedChatSessions = computed(() =>
-  sessions.value.filter((session) => session.archived),
-)
-export const chatContainers = computed<readonly ChatContainer[]>(() => containers.value)
-export const activeChat = readonly(active)
-export const chatPartial = computed(() => active.value?.partial ?? '')
-export const chatParts = computed<readonly ChatPart[]>(() => active.value?.parts ?? [])
-export const chatEffort = computed<ChatThinkingLevel>(
-  () => active.value?.session.effort ?? defaultChatThinkingLevel,
-)
-export const chatStreaming = computed(() => active.value?.streaming ?? false)
-export const chatError = computed(() =>
-  active.value?.error ? errorText(active.value.error) : requestError.value,
-)
-export const chatCatalog = readonly(catalog)
-export const chatLoading = readonly(loading)
-export const chatCatalogLoading = readonly(catalogLoading)
-
-// --- unsent text ---------------------------------------------------------------------------------
-// One debounce for the whole app: only one conversation is open at a time, and the id is captured
-// when the text is queued so a pending save can never land on the conversation the user just
-// switched to.
-const draftSaveDelayMs = 400
-
-let pendingSave: { id: string; text: string } | undefined
-let saveTimer: ReturnType<typeof setTimeout> | undefined
-
-/** Drops the queued save and hands it back, so the caller decides whether it still lands. */
-const takePendingSave = () => {
-  if (saveTimer !== undefined) {
-    clearTimeout(saveTimer)
-    saveTimer = undefined
-  }
-
-  const save = pendingSave
-  pendingSave = undefined
-
-  return save
-}
-
-const flushComposerSave = () => {
-  const save = takePendingSave()
-
-  if (!save || !api) {
-    return
-  }
-
-  // A failed save is not worth interrupting typing for: the text is still in the box, and the next
-  // keystroke queues another attempt.
-  void api.chat.saveDraftText(save.id, save.text).catch(() => undefined)
-}
-
-const setComposer = (text: string) => {
-  composer.value = text
-  const state = active.value
-
-  // A draft without a model has no row yet, so there is nothing to save the text against
-  if (!state || (activeDraft.value && !state.session.model)) {
-    return
-  }
-
-  const id = state.session.id
-  pendingSave = { id, text }
-
-  if (saveTimer !== undefined) {
-    clearTimeout(saveTimer)
-  }
-
-  saveTimer = setTimeout(flushComposerSave, draftSaveDelayMs)
-}
-
-/** Two-way binding for the message box: reading gives the open conversation's unsent text. */
-export const chatComposer = computed({
-  get: () => composer.value,
-  set: setComposer,
-})
-
-// The run's parts arrive one by one; a part that is already there is replaced, which is what lets a
-// finished thinking block or tool result land on the card the stream created.
-const withPart = (state: ChatSessionState, part: ChatPart): ChatSessionState => ({
-  ...state,
-  parts: state.parts.some((entry) => entry.id === part.id)
-    ? state.parts.map((entry) => (entry.id === part.id ? part : entry))
-    : [...state.parts, part],
-})
-
-const handleEvent = (event: ChatEvent) => {
-  if (event.type === 'sessions') {
-    sessions.value = event.sessions
-    return
-  }
-
-  if (event.type === 'containers') {
-    containers.value = event.containers
-    return
-  }
-
-  if (event.type === 'state') {
-    const shown = active.value?.session.id === event.state.session.id
-    // The run of the conversation on screen just ended: the view that rendered the reply is the one
-    // report that cannot be stale, so it clears the mark the main process may have missed.
-    const ended = shown && active.value?.streaming === true && !event.state.streaming
-
-    if (shown) {
-      active.value = event.state
-    }
-
-    if (ended) {
-      void api?.chat.markRead(event.state.session.id).catch(() => undefined)
-    }
-
-    return
-  }
-
-  const state = active.value
-
-  if (!state || state.session.id !== event.sessionId) {
-    return
-  }
-
-  if (event.type === 'part') {
-    active.value = withPart(state, event.part)
-    return
-  }
-
-  // A delta carries one chunk, so it is appended rather than replacing the accumulated text. The
-  // next state event re-sends the authoritative run, so a chunk that arrives out of order is
-  // corrected instead of corrupting the bubble.
-  if (event.type === 'delta') {
-    active.value = {
-      ...state,
-      parts: state.parts.map((part) =>
-        part.id === event.partId && part.type !== 'tool'
-          ? { ...part, text: part.text + event.delta }
-          : part,
-      ),
-      partial: state.parts.some((part) => part.id === event.partId && part.type === 'text')
-        ? state.partial + event.delta
-        : state.partial,
-    }
-  }
-}
+/**
+ * Everything the user does to a conversation: opening one, sending to it, changing its model and
+ * effort, archiving and deleting — plus the container actions the sidebar and the picker offer.
+ * Reads and writes the state in state.ts; the composer's unsent text is flushed or restored at the
+ * moments a conversation is left or entered.
+ */
 
 let subscribed = false
 
@@ -194,23 +37,14 @@ const subscribe = () => {
   api.models.onChange(() => void refreshChatCatalog())
 }
 
-const refreshChatState = async () => {
-  if (!api) {
-    return
-  }
-
-  try {
-    const [nextSessions, nextContainers] = await Promise.all([
-      api.chat.list(),
-      api.chat.containers(),
-    ])
-
-    sessions.value = nextSessions
-    containers.value = nextContainers
-  } catch (cause) {
-    requestError.value = errorText(cause)
-  }
+/** Runs once, before the app mounts, so every page reads the same lists and one subscription. */
+export const initChat = async () => {
+  subscribe()
+  await Promise.all([refreshChatState(), refreshChatCatalog()])
 }
+
+/** Reports which conversation is on screen; a reply that finishes while it is open counts as read. */
+export const setActiveChat = (id: string | null) => api?.chat.setActive(id)
 
 /** Opens the native picker; resolves to null when the user cancels. */
 export const openChatContainer = async (kind: 'folder' | 'workspace') => {
@@ -269,31 +103,6 @@ export const renameChatSession = async (id: string, title: string) => {
   }
 }
 
-const refreshChatCatalog = async () => {
-  if (!api) {
-    return
-  }
-
-  catalogLoading.value = true
-
-  try {
-    catalog.value = await api.chat.catalog()
-  } catch (cause) {
-    catalog.value = { models: [], error: errorText(cause) }
-  } finally {
-    catalogLoading.value = false
-  }
-}
-
-/** Runs once, before the app mounts, so every page reads the same lists and one subscription. */
-export const initChat = async () => {
-  subscribe()
-  await Promise.all([refreshChatState(), refreshChatCatalog()])
-}
-
-/** Reports which conversation is on screen; a reply that finishes while it is open counts as read. */
-export const setActiveChat = (id: string | null) => api?.chat.setActive(id)
-
 // Opening is asynchronous, so a slow reply may arrive after the user has already switched away. The
 // newest open wins: a late reply must not replace the conversation the user is actually looking at.
 let openGeneration = 0
@@ -306,7 +115,7 @@ const rememberedChatModel = (): ChatModelRef | null => {
   const remembered = parseModelValue(appSettings.value.chatModel)
 
   return remembered &&
-    catalog.value.models.some(
+    availableModels.value.some(
       (model) => model.providerId === remembered.providerId && model.modelId === remembered.modelId,
     )
     ? remembered
@@ -590,63 +399,4 @@ export const deleteChat = async (id: string) => {
   } catch (cause) {
     requestError.value = errorText(cause)
   }
-}
-
-export const availableModels = computed(() =>
-  catalog.value.models.filter((model) => model.available),
-)
-
-/** Only a model the provider settings mark as thinking-capable gets the effort slider. */
-export const chatThinkingSupported = computed(() => {
-  const ref = active.value?.session.model
-
-  return Boolean(
-    ref &&
-    catalog.value.models.some(
-      (model) =>
-        model.providerId === ref.providerId && model.modelId === ref.modelId && model.reasoning,
-    ),
-  )
-})
-
-/**
- * The value a select and settings.json use for a model. Kept beside its parser so the two cannot
- * drift apart: provider ids are slugs, so the first slash is the boundary and a model id keeps its own.
- */
-export const modelValueOf = (model: ChatModelRef | null | undefined) =>
-  model ? `${model.providerId}/${model.modelId}` : ''
-
-type ChatModelOption = { value: string; label: string }
-type ChatModelOptionEntry =
-  | ChatModelOption
-  | { type: 'group'; label: string; options: ChatModelOption[] }
-
-/** One `group` entry per provider: the select renders these as list-group headers. */
-export const chatModelOptions = computed<ChatModelOptionEntry[]>(() => {
-  const groups = new Map<string, { type: 'group'; label: string; options: ChatModelOption[] }>()
-
-  for (const model of availableModels.value) {
-    const option = { value: modelValueOf(model), label: model.modelName }
-    const group = groups.get(model.providerId)
-
-    if (group) {
-      group.options.push(option)
-    } else {
-      groups.set(model.providerId, { type: 'group', label: model.providerName, options: [option] })
-    }
-  }
-
-  return [...groups.values()]
-})
-
-export const parseModelValue = (value: unknown): ChatModelRef | null => {
-  if (typeof value !== 'string') {
-    return null
-  }
-
-  const slash = value.indexOf('/')
-
-  return slash > 0 && slash < value.length - 1
-    ? { providerId: value.slice(0, slash), modelId: value.slice(slash + 1) }
-    : null
 }

@@ -1,7 +1,7 @@
 import { createApp } from 'vue'
 import App from './App.vue'
+import { initChat } from './composables/chat/conversations.js'
 import { initAppSettings, trackLastRoute } from './composables/use-app-settings.js'
-import { initChat } from './composables/use-chat.js'
 import { i18n } from './i18n/index.js'
 import { router } from './router'
 import './styles/global.css'

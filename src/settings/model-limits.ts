@@ -3,9 +3,20 @@ import type {
   ModelCatalogLimits,
   ModelCatalogProvider,
 } from '../../shared/providers/model-catalog.js'
+import {
+  defaultModelContextWindow,
+  defaultModelMaxTokens,
+} from '../../shared/providers/model-provider-schema.js'
 
-/** What the form offers when the catalog has never heard of the id the user typed. */
-export const fallbackModelLimits = { context: 262_144, output: 131_072 }
+/**
+ * What the form offers when the catalog has never heard of the id the user typed. Deliberately the
+ * same pair a saved model without limits gets at request time, so prefilling a field never changes
+ * what leaving it empty would have done.
+ */
+export const fallbackModelLimits = {
+  context: defaultModelContextWindow,
+  output: defaultModelMaxTokens,
+}
 
 export type ModelLimits = { context: number; output: number }
 

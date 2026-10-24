@@ -2,7 +2,9 @@
 import type { ChatContainer } from '../../shared/chat/chat.js'
 import { useRoute, useRouter } from 'vue-router'
 import ChatView from '../components/chat/ChatView.vue'
-import { chatContainers, openChatContainer } from '../composables/use-chat.js'
+import { openChatContainer } from '../composables/chat/conversations.js'
+import { chatContainers } from '../composables/chat/state.js'
+import { useContainerName } from '../composables/layout/use-sidebar-tree.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,8 +16,7 @@ const containerId = computed(() =>
   typeof route.query.container === 'string' ? route.query.container : '',
 )
 
-const nameOf = (container: Pick<ChatContainer, 'kind' | 'name'>) =>
-  container.kind === 'default' ? t('chat.defaultWorkspace') : container.name
+const nameOf = useContainerName()
 
 const detailOf = (container: ChatContainer) => {
   if (!container.available) {

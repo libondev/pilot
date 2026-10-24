@@ -53,6 +53,10 @@ export const thinkingSwitchPresets: readonly ThinkingSwitchPreset[] = [
   },
 ]
 
+/** The request-body parameters of one switch, or undefined when the id names no preset. */
+export const thinkingSwitchParams = (id: string): ProviderThinkingParams | undefined =>
+  thinkingSwitchPresets.find((preset) => preset.id === id)?.params
+
 /**
  * Endpoints pi cannot recognize but whose switch is known. An explicit `thinkingParams` on the
  * provider always wins; this only fills the gap so the common providers work with no setup.
@@ -67,7 +71,7 @@ export const detectThinkingParams = (baseUrl: string): ProviderThinkingParams | 
 
   for (const endpoint of detectedEndpoints) {
     if (url.includes(endpoint.includes)) {
-      return thinkingSwitchPresets.find((preset) => preset.id === endpoint.preset)?.params
+      return thinkingSwitchParams(endpoint.preset)
     }
   }
 

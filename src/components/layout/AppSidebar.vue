@@ -1,6 +1,15 @@
 <script lang="ts" setup>
 import type { ChatSessionStatus } from '../../../shared/chat/chat.js'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import {
+  deleteChat,
+  openChatContainer,
+  removeChatContainer,
+  renameChatContainer,
+  renameChatSession,
+} from '../../composables/chat/conversations.js'
+import { chatSessions } from '../../composables/chat/state.js'
+import { useInlineRename } from '../../composables/layout/use-inline-rename.js'
 import {
   containerOf,
   containerValue,
@@ -8,13 +17,6 @@ import {
   sessionValue,
   useSidebarTree,
 } from '../../composables/layout/use-sidebar-tree.js'
-import {
-  chatSessions,
-  openChatContainer,
-  removeChatContainer,
-  renameChatContainer,
-  renameChatSession,
-} from '../../composables/use-chat.js'
 import SidebarNodeSuffix from './SidebarNodeSuffix.vue'
 
 const { t } = useI18n()
@@ -96,59 +98,47 @@ const addContainer = async (kind: 'folder' | 'workspace') => {
 }
 
 // The one confirmation popover covers every row, so the row under it is tracked here rather than
-// inside the row: `confirm` carries no target of its own.
-const removing = ref('')
+// inside the row: `confirm` carries no target of its own. Workspaces and sessions share the
+// popover, so the copy switches on which kind of row the click came from.
+type RemovingTarget = { kind: 'workspace' | 'session'; id: string }
 
-const confirmRemove = () => {
-  const id = removing.value
-  removing.value = ''
-  void removeChatContainer(id)
-}
+const removing = ref<RemovingTarget | null>(null)
 
-// The rename box replaces one row's label, so the row it belongs to is tracked the same way the
-// remove popover's row is.
-const renaming = ref('')
-const renameText = ref('')
-const renameInput = shallowRef<HTMLInputElement | null>(null)
+const confirmRemove = async () => {
+  const target = removing.value
+  removing.value = null
 
-const beginRename = (value: string) => {
-  renaming.value = value
-  renameText.value = containerOf(value)?.name ?? sessionOf(value)?.title ?? ''
-}
-
-watch(
-  () => renaming.value,
-  async (value) => {
-    if (!value) {
-      return
-    }
-
-    await nextTick()
-    renameInput.value?.focus()
-    renameInput.value?.select()
-  },
-)
-
-const commitRename = () => {
-  const value = renaming.value
-
-  renaming.value = ''
-
-  const next = renameText.value.trim()
-  const container = containerOf(value)
-  const session = sessionOf(value)
-
-  // An empty or unchanged name closes the box without a call
-  if (!next || (container && next === container.name) || (session && next === session.title)) {
+  if (!target) {
     return
   }
 
-  if (container) {
-    void renameChatContainer(container.id, next)
-  } else if (session) {
-    void renameChatSession(session.id, next)
+  if (target.kind === 'workspace') {
+    void removeChatContainer(target.id)
+    return
+  }
+
+  await deleteChat(target.id)
+
+  // The window may still be showing the conversation that just went away
+  if (activeId.value === target.id) {
+    void router.push('/')
   }
 }
+
+// The rename box replaces one row's label; the tree owns what a row is called and how a rename lands.
+const { renaming, renameText, renameInput, beginRename, commitRename } = useInlineRename({
+  nameOf: (value) => containerOf(value)?.name ?? sessionOf(value)?.title ?? '',
+  commit: (value, next) => {
+    const container = containerOf(value)
+    const session = sessionOf(value)
+
+    if (container) {
+      void renameChatContainer(container.id, next)
+    } else if (session) {
+      void renameChatSession(session.id, next)
+    }
+  },
+})
 </script>
 
 <template>
@@ -204,16 +194,22 @@ const commitRename = () => {
 
     <PScrollable class="flex-1 min-h-0" content-class="p-2" fader-direction="vertical">
       <PConfirmPopover
-        trigger-selector="[data-remove-workspace]"
+        trigger-selector="[data-remove-workspace], [data-remove-session]"
         class="w-full"
-        :title="t('chat.removeWorkspace')"
-        :description="t('chat.removeWorkspaceHint')"
-        :confirm-text="t('chat.removeWorkspace')"
+        :title="removing?.kind === 'session' ? t('chat.deleteChat') : t('chat.removeWorkspace')"
+        :description="
+          removing?.kind === 'session'
+            ? t('chat.deleteChatDescription')
+            : t('chat.removeWorkspaceHint')
+        "
+        :confirm-text="
+          removing?.kind === 'session' ? t('chat.deleteChat') : t('chat.removeWorkspace')
+        "
         :cancel-text="t('chat.cancel')"
         confirm-variant="error"
         position="bottom-end"
         @confirm="confirmRemove"
-        @cancel="removing = ''"
+        @cancel="removing = null"
       >
         <PTree
           v-model:expanded-keys="expandedKeys"
@@ -266,7 +262,8 @@ const commitRename = () => {
             <SidebarNodeSuffix
               :node="node"
               :archived-view="showArchived"
-              @remove-workspace="removing = $event"
+              @remove-workspace="removing = { kind: 'workspace', id: $event }"
+              @remove-session="removing = { kind: 'session', id: $event }"
               @rename="beginRename"
             />
           </template>

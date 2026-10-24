@@ -1,34 +1,29 @@
 <script lang="ts" setup>
-import type { ChatContainer, ChatSessionSummary } from '../../../shared/chat/chat.js'
-// import type { TreeOption } from 'pxd/components/tree'
+import type { ChatContainer } from '../../../shared/chat/chat.js'
 import { computed } from 'vue'
-import { containerOf, sessionOf } from '../../composables/layout/use-sidebar-tree.js'
-import { deleteChat, setChatArchived } from '../../composables/use-chat.js'
+import { setChatArchived } from '../../composables/chat/conversations.js'
+import {
+  containerOf,
+  sessionOf,
+  type SidebarNode,
+} from '../../composables/layout/use-sidebar-tree.js'
 
 const props = defineProps<{
-  node: any
+  node: SidebarNode
   archivedView: boolean
 }>()
 
 const emit = defineEmits<{
   'remove-workspace': [id: string]
+  'remove-session': [id: string]
   rename: [value: string]
 }>()
 
 const { t } = useI18n()
-const route = useRoute()
 const router = useRouter()
 
 const session = computed(() => sessionOf(props.node.value))
 const container = computed(() => containerOf(props.node.value))
-
-const removeSession = async (target: ChatSessionSummary) => {
-  await deleteChat(target.id)
-
-  if ((route.params as Record<string, unknown>).id === target.id) {
-    void router.push('/')
-  }
-}
 
 const newSession = (target: Pick<ChatContainer, 'id'>) => {
   void router.push({ path: '/', query: { container: target.id } })
@@ -62,9 +57,10 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
         size="xxs"
         variant="ghost"
         class="text-red-900 hover:bg-gray-alpha-200"
+        data-remove-session
         :aria-label="t('chat.deleteChat')"
         :title="t('chat.deleteChat')"
-        @click.stop="removeSession(session)"
+        @click.stop="emit('remove-session', session.id)"
       >
         <ITablerTrash />
       </PButton>

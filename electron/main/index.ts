@@ -12,6 +12,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isRecord } from '../../shared/core/guards.js'
+import { ipcChannels } from '../../shared/ipc/channels.js'
 import { titleBarHeight, type ChromeColors } from '../../shared/ipc/ipc-api.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettings } from '../../shared/settings/settings.js'
@@ -178,7 +179,7 @@ const isChromeColors = (value: unknown): value is ChromeColors => {
 
 // The overlay glyphs and the window background are painted outside the renderer, so both follow the
 // app theme only when told to
-ipcMain.on('window:set-chrome-colors', ({ sender }, chrome: unknown) => {
+ipcMain.on(ipcChannels.window.setChromeColors, ({ sender }, chrome: unknown) => {
   if (!isChromeColors(chrome)) {
     return
   }

@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { dataDir } from '../storage/json-file.js'
-import { defaultChatContainerId } from './chat.js'
+import { chatThinkingLevels, defaultChatContainerId } from './chat.js'
 import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
 
 /**
@@ -17,6 +17,11 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  */
 
 const schemaVersion = 12
+
+// SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
+// list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
+// construction rather than by two hand-kept copies.
+const effortCheckValues = chatThinkingLevels.map((level) => `'${level}'`).join(', ')
 
 const schema = `
 create table if not exists containers (
@@ -48,7 +53,7 @@ create table if not exists sessions (
   provider_id text    not null,
   model_id    text    not null,
   effort      text    not null default 'off'
-                      check (effort in ('off', 'low', 'medium', 'high'))
+                      check (effort in (${effortCheckValues}))
 ) strict;
 
 create table if not exists messages (
@@ -133,7 +138,7 @@ const addedColumns = [
   {
     table: 'sessions',
     column: 'effort',
-    definition: `text not null default 'off' check (effort in ('off', 'low', 'medium', 'high'))`,
+    definition: `text not null default 'off' check (effort in (${effortCheckValues}))`,
   },
   // Null on every reply written before the duration was recorded.
   { table: 'messages', column: 'duration_ms', definition: 'integer' },

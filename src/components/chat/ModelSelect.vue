@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ChatModelRef } from '../../../shared/chat/chat.js'
 import { computed } from 'vue'
-import { chatModelOptions, modelValueOf, parseModelValue } from '../../composables/use-chat.js'
+import { chatModelOptions, modelValueOf, parseModelValue } from '../../composables/chat/catalog.js'
 
 const props = defineProps<{
   modelValue: ChatModelRef | null

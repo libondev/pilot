@@ -5,5 +5,5 @@ const route = useRoute('/sessions/[id]')
 </script>
 
 <template>
-  <ChatView :session-id="route.params.id" />
+  <ChatView :session-id="String(route.params.id)" />
 </template>

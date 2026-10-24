@@ -64,8 +64,8 @@ catalogs:
       specifier: ^3.15.0
       version: 3.15.0
     pxd:
-      specifier: ^0.1.5
-      version: 0.1.5
+      specifier: ^0.1.6
+      version: 0.1.6
     tailwindcss:
       specifier: ^4.3.3
       version: 4.3.3
@@ -160,7 +160,7 @@ importers:
         version: 3.15.0
       pxd:
         specifier: 'catalog:'
-        version: 0.1.5(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3))(yaml@2.9.1))(@vue/compiler-sfc@3.5.44)(vue@3.5.44(typescript@6.0.3)))(vue@3.5.44(typescript@6.0.3))
+        version: 0.1.6(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3))(yaml@2.9.1))(@vue/compiler-sfc@3.5.44)(vue@3.5.44(typescript@6.0.3)))(vue@3.5.44(typescript@6.0.3))
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -1301,8 +1301,8 @@ packages:
   '@tanstack/store@0.11.2':
     resolution: {integrity: sha512-sJ4mjol8uQsHV0gOJzzjwXfh2Fwm+Sz0+8deqiTm4jGbMdjzNSW+xZCFm0kUa870uhd8yi+DpKnZb5Kc4apa0Q==}
 
-  '@tanstack/virtual-core@3.19.6':
-    resolution: {integrity: sha512-CsTW892z23gy7IyxYTTorVu1uZWB+0N349rSMgKz4rFLPpLza7F7TpcCKeI5iUAwYQCt8QUlOU67J+KXCxtpGw==}
+  '@tanstack/virtual-core@3.19.7':
+    resolution: {integrity: sha512-gxy5SvH0mFRJ0YujtrflB/1HAu9Wn1KGvL0bjZfQkYVVMsIpQiwcf1mR06/ViN4NjllUb4HNCjqE9FGwgTvMCQ==}
 
   '@tanstack/vue-hotkeys@0.15.0':
     resolution: {integrity: sha512-tLQQra6DSufIC0oF9OJA8qvIUhi85vl0YWkk67Gno5U/ViXVb4S2J7FrIiGctvkX/gCoGW5SIs+p0ORXr3Elhw==}
@@ -1999,9 +1999,9 @@ packages:
   clone-response@1.0.3:
     resolution: {integrity: sha512-ROoL94jJH2dUVML2Y/5PEDNaSHgeOdSDicUyS7izcF63G6sTc/FTjLub4b8Il9S8S0beOfYt0TaA5qvFK+w0wA==}
 
-  cn@0.4.0:
-    resolution: {integrity: sha512-qOAeUhPwPzBxx6jaeQdo646XIKliKHc2j1ZF7Ngb1o0pJZKH5gq8FkA0aVdUdPFUDXNXyUCXpCtoJISo6dhizg==}
-    engines: {node: '>=20'}
+  cn@0.5.0:
+    resolution: {integrity: sha512-JGEixZEpfFXm1P5uXwvEobOFLlHwIWi5v4tjd1ZwfiYmcEilkuD2l+054rvJcYCR1B+uVThHeUbgmNz1FwuxuA==}
+    engines: {node: '>=22'}
     hasBin: true
 
   color-convert@2.0.1:
@@ -3186,8 +3186,8 @@ packages:
     resolution: {integrity: sha512-BbubeCEyTuQjVMakvJQ/Sxbc93F2pwmbsxONT/ZRrwU7Ua38d8unYTwXpTVLAKJ4BDuH9IGztCjQcd/N/39Dvg==}
     engines: {node: '>=16.0.0'}
 
-  pxd@0.1.5:
-    resolution: {integrity: sha512-uEBwcVo0ojHtf/GbpDG/VSq0ztHP7ZAuDVRK1Ufwi6qMs4LVU13xF8aJLC0VV3knlLMC03mUDqHGVsxLx34+LQ==}
+  pxd@0.1.6:
+    resolution: {integrity: sha512-mOov7nYln8xGnFQb4tHNlOTPuoI5YsX47q87rmOm4SZNBMe/E9j0C0K2tZJS1ixSlUIR9uFVtKXmMiLJFhlIBw==}
     peerDependencies:
       vue: '>=2.7.0 <3.0.0 || >=3.2.0'
       vue-router: '>=3.5.0'
@@ -4909,7 +4909,7 @@ snapshots:
 
   '@tanstack/store@0.11.2': {}
 
-  '@tanstack/virtual-core@3.19.6': {}
+  '@tanstack/virtual-core@3.19.7': {}
 
   '@tanstack/vue-hotkeys@0.15.0(vue@3.5.44(typescript@6.0.3))':
     dependencies:
@@ -5581,7 +5581,7 @@ snapshots:
     dependencies:
       mimic-response: 1.0.1
 
-  cn@0.4.0: {}
+  cn@0.5.0: {}
 
   color-convert@2.0.1:
     dependencies:
@@ -6804,13 +6804,13 @@ snapshots:
 
   pvutils@1.2.0: {}
 
-  pxd@0.1.5(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3))(yaml@2.9.1))(@vue/compiler-sfc@3.5.44)(vue@3.5.44(typescript@6.0.3)))(vue@3.5.44(typescript@6.0.3)):
+  pxd@0.1.6(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3))(yaml@2.9.1))(@vue/compiler-sfc@3.5.44)(vue@3.5.44(typescript@6.0.3)))(vue@3.5.44(typescript@6.0.3)):
     dependencies:
       '@chenglou/pretext': 0.0.9
       '@floating-ui/dom': 1.8.0
       '@gdsicon/vue': 1.0.9(vue@3.5.44(typescript@6.0.3))
-      '@tanstack/virtual-core': 3.19.6
-      cn: 0.4.0
+      '@tanstack/virtual-core': 3.19.7
+      cn: 0.5.0
       dayjs: 1.11.23
       focus-trap: 8.2.3
       microlighter: 2.2.0

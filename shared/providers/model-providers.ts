@@ -15,25 +15,6 @@ import {
   thinkingParamLevelValues,
 } from './model-provider-schema.js'
 
-export type {
-  ModelDefinition,
-  ModelProvider,
-  ModelProviderAuth,
-  ModelProviderConfig,
-  ModelProviderProtocol,
-  ModelProvidersState,
-  ProviderDraft,
-} from './model-provider-schema.js'
-export {
-  defaultProviderAuth,
-  defaultProviderProtocol,
-  isModelProviderAuth,
-  isModelProviderProtocol,
-  thinkingParamLevels,
-  providerAuthValues,
-  providerProtocols,
-} from './model-provider-schema.js'
-
 // Provider configuration is public: names, endpoints and model ids are meant to be edited, synced
 // and shared. The key referenced by `credential` lives in secrets.json and never appears here.
 const modelProvidersFileName = 'models.json'

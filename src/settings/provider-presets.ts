@@ -2,6 +2,7 @@ import type {
   ModelDefinition,
   ProviderDraft,
 } from '../../shared/providers/model-provider-schema.js'
+import { thinkingSwitchParams } from '../../shared/providers/thinking-params.js'
 
 /**
  * Starting points for the add form. A preset is a provider without the fields the user supplies
@@ -119,13 +120,9 @@ export const providerPresets: ProviderPreset[] = [
     baseUrl: 'https://token-plan-cn.xiaomimimo.com/v1',
     protocol: 'openai-completions',
     auth: 'api-key',
-    // The endpoint is not one pi recognizes; its thinking.type switch is filled in per level
-    thinkingParams: {
-      off: { thinking: { type: 'disabled' } },
-      low: { thinking: { type: 'enabled' } },
-      medium: { thinking: { type: 'enabled' } },
-      high: { thinking: { type: 'enabled' } },
-    },
+    // The endpoint is not one pi recognizes; its thinking.type switch is filled in per level, by the
+    // same preset the endpoint detection would choose.
+    thinkingParams: thinkingSwitchParams('thinking-type'),
     models: [
       model('mimo-v2.6-pro', 'MiMo v2.6 Pro', {
         contextWindow: 1_048_576,

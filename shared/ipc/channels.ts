@@ -1,0 +1,56 @@
+/**
+ * The one place an IPC channel name is written. The preload calls these names and the main process
+ * registers handlers under them, so a name that exists on one side only — a typo, a rename applied
+ * to one file — fails the typecheck here instead of failing silently at runtime, where an invoke
+ * with no handler just never settles.
+ */
+export const ipcChannels = {
+  window: {
+    setChromeColors: 'window:set-chrome-colors',
+  },
+  cli: {
+    status: 'cli:status',
+    install: 'cli:install',
+    uninstall: 'cli:uninstall',
+  },
+  settings: {
+    get: 'settings:get',
+    update: 'settings:update',
+    changed: 'settings:changed',
+  },
+  credentials: {
+    status: 'credentials:status',
+    set: 'credentials:set',
+    delete: 'credentials:delete',
+  },
+  models: {
+    get: 'models:get',
+    save: 'models:save',
+    delete: 'models:delete',
+    changed: 'models:changed',
+  },
+  chat: {
+    list: 'chat:list',
+    containers: 'chat:containers',
+    addContainer: 'chat:addContainer',
+    removeContainer: 'chat:removeContainer',
+    renameContainer: 'chat:renameContainer',
+    catalog: 'chat:catalog',
+    get: 'chat:get',
+    markRead: 'chat:markRead',
+    setActive: 'chat:setActive',
+    draft: 'chat:draft',
+    saveDraftModel: 'chat:saveDraftModel',
+    saveDraftText: 'chat:saveDraftText',
+    start: 'chat:start',
+    send: 'chat:send',
+    abort: 'chat:abort',
+    setModel: 'chat:setModel',
+    setEffort: 'chat:setEffort',
+    renameSession: 'chat:renameSession',
+    archive: 'chat:archive',
+    unarchive: 'chat:unarchive',
+    deleteChat: 'chat:delete',
+    event: 'chat:event',
+  },
+} as const

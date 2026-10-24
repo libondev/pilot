@@ -3,7 +3,8 @@ import { useSidebar } from '../composables/layout/use-sidebar.js'
 
 type Sidebar = ReturnType<typeof useSidebar>
 
-// Symbol.for 走全局注册表：本模块被热更新重新求值后仍是同一枚 symbol，否则 provide 和 inject 会各拿一份新的。
+// Symbol.for registers globally: after a hot update re-evaluates this module, provide and inject
+// still resolve to the same symbol instead of each getting a fresh one.
 const SIDEBAR = Symbol.for('fe.layout.sidebar') as InjectionKey<Sidebar>
 
 // There is one sidebar per window: the header owns it and the layout that shows it reads the same

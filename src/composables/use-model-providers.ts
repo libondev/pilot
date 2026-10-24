@@ -7,11 +7,11 @@ import type {
 import { computed, readonly, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorText } from '../i18n/errors.js'
+import { electronApi as api } from '../ipc/electron-api.js'
 import { plain } from '../ipc/plain.js'
 
 // The renderer only ever sees provider metadata and key hints. There is deliberately no IPC channel
 // that returns a decrypted key, so keeping this state in memory is safe.
-const api = window.electronAPI as Window['electronAPI'] | undefined
 
 const providers = ref<ModelProvider[]>([])
 const credentials = ref<Record<string, CredentialInfo>>({})

@@ -18,10 +18,8 @@ import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messag
 import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generative-ai.lazy'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
+import { defaultModelContextWindow, defaultModelMaxTokens } from './model-provider-schema.js'
 import { detectThinkingParams } from './thinking-params.js'
-
-/** What a model without a declared window is measured against, in the chat and in the request. */
-export const defaultContextWindow = 128_000
 
 export type ProviderKeyResolver = (provider: ModelProvider) => string | undefined
 
@@ -57,8 +55,8 @@ const toPiModel = (
   input: ['text'] as ModelInputModality[],
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   reasoning: Boolean(model.reasoning),
-  contextWindow: model.contextWindow ?? defaultContextWindow,
-  maxTokens: model.maxTokens ?? 8_192,
+  contextWindow: model.contextWindow ?? defaultModelContextWindow,
+  maxTokens: model.maxTokens ?? defaultModelMaxTokens,
   // pi merges the level's object into the request body only when that level is requested, so
   // `off` entries are the one thing that can reach an endpoint pi does not recognize
   ...(thinkingParams ? { samplingParamsByThinkingLevel: thinkingParams } : {}),

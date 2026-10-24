@@ -3,18 +3,22 @@ import { useHotkey } from '@tanstack/vue-hotkeys'
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { titleBarHeight } from '../../../shared/ipc/ipc-api.js'
-import { activeChat } from '../../composables/use-chat.js'
+import { activeChat } from '../../composables/chat/state.js'
+import { useSidebarContext } from '../../contexts/sidebar.js'
+import { electronApi } from '../../ipc/electron-api.js'
 
 defineProps<{
   title: string
   hasSidebar: boolean
-  sidebarVisible: boolean
 }>()
-
-const emit = defineEmits<{ toggleSidebar: [] }>()
 
 const route = useRoute()
 const router = useRouter()
+
+// The sidebar state is provided once in App and injected here: the header owns the toggle, and the
+// layout that shows the sidebar reads the same instance.
+const { collapsed, toggleSidebar } = useSidebarContext()
+const sidebarVisible = computed(() => !collapsed.value)
 
 const routeId = computed(() => {
   const id = (route.params as Record<string, unknown>).id
@@ -40,9 +44,8 @@ const newChatPath = computed(() =>
 
 useHotkey('Mod+N', () => void router.push(newChatPath.value))
 
-// Absent when the page is opened outside Electron, for example in a plain browser against the dev
-// server, where there is no preload to expose it
-const controls = window.electronAPI as Window['electronAPI'] | undefined
+// The page paints the caption strip itself, so the tokens it reads are reported to the main process,
+// which paints the native overlay and the window background outside the renderer.
 const canvas = document.createElement('canvas').getContext('2d')
 
 const toHex = (cssColor: string) => {
@@ -55,12 +58,12 @@ const toHex = (cssColor: string) => {
 }
 
 const syncChromeColors = () => {
-  if (!controls) {
+  if (!electronApi) {
     return
   }
 
   const tokens = getComputedStyle(document.documentElement)
-  controls.setChromeColors({
+  electronApi.setChromeColors({
     backgroundColor: toHex(tokens.getPropertyValue('--color-background-200')),
     symbolColor: toHex(tokens.getPropertyValue('--color-foreground')),
   })
@@ -91,7 +94,7 @@ onBeforeUnmount(() => observer?.disconnect())
       :class="{ 'pointer-events-none opacity-50': !hasSidebar }"
       :aria-label="sidebarVisible ? $t('header.hideSidebar') : $t('header.showSidebar')"
       :title="sidebarVisible ? $t('header.hideSidebarShortcut') : $t('header.showSidebarShortcut')"
-      @click="emit('toggleSidebar')"
+      @click="toggleSidebar()"
     >
       <ITablerLayoutSidebarFilled v-if="sidebarVisible" />
       <ITablerLayoutSidebar v-else />

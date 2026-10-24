@@ -29,6 +29,8 @@
     "unarchive": "Restore chat",
     "showArchived": "Show archived conversations",
     "deleteChat": "Delete conversation",
+    "deleteChatDescription": "This permanently deletes the conversation and all of its messages. This cannot be undone.",
+    "tocLabel": "Jump to a question",
     "cancel": "Cancel",
     "workspace": "Workspaces",
     "defaultWorkspace": "Default workspace",
@@ -58,6 +60,7 @@
       "systemPrompt": "System prompt",
       "tools": "Tool schemas",
       "messages": "Messages",
+      "prompt": "Prompt",
       "output": "Output",
       "total": "Total"
     },

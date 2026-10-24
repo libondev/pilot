@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import type { ModelProvider } from '../../../shared/providers/model-provider-schema.js'
-import type { ProviderSource } from '../../settings/provider-drafts.js'
 import type { DeepReadonly } from 'vue'
 import { onMounted, ref } from 'vue'
-import { useConfirmDelete } from '../../composables/use-confirm-delete.js'
 import {
   credentialOf,
   deleteModelProvider,
@@ -13,8 +11,8 @@ import {
   refreshModelProviders,
   useKeyringMessage,
 } from '../../composables/use-model-providers.js'
+import { errorText } from '../../i18n/errors.js'
 import { useProtocolLabel } from '../../settings/protocol-labels.js'
-import ConfirmDeleteModal from '../common/ConfirmDeleteModal.vue'
 import ProviderEditorModal from './ProviderEditorModal.vue'
 
 type ProviderView = DeepReadonly<ModelProvider>
@@ -24,7 +22,7 @@ const { t } = useI18n()
 const protocolLabel = useProtocolLabel()
 
 const editorOpen = ref(false)
-const editing = ref<ProviderSource | null>(null)
+const editing = ref<ProviderView | null>(null)
 
 const keyringMessage = useKeyringMessage()
 
@@ -53,14 +51,28 @@ const openEdit = (provider: ProviderView) => {
   editorOpen.value = true
 }
 
-const {
-  open: deleteOpen,
-  target: deleteTarget,
-  deleting,
-  error: deleteError,
-  ask: askDelete,
-  confirm: confirmDelete,
-} = useConfirmDelete<ProviderView>((provider) => deleteModelProvider(provider.id))
+// The one confirmation popover covers every card, so the card under it is tracked here: `confirm`
+// carries no target of its own, and the trash button reports the provider on its way to opening it.
+const removing = ref<ProviderView | null>(null)
+const deleteError = ref('')
+
+const confirmRemove = async () => {
+  const provider = removing.value
+  removing.value = null
+
+  if (!provider) {
+    return
+  }
+
+  deleteError.value = ''
+
+  try {
+    await deleteModelProvider(provider.id)
+  } catch (cause) {
+    // The popover has closed by now, so the reason shows where the section's other errors live
+    deleteError.value = errorText(cause)
+  }
+}
 
 onMounted(() => {
   void refreshModelProviders()
@@ -85,6 +97,8 @@ onMounted(() => {
 
     <PNote v-if="modelProvidersError" variant="error">{{ modelProvidersError }}</PNote>
 
+    <PNote v-if="deleteError" variant="error">{{ deleteError }}</PNote>
+
     <PNote v-if="keyringMessage" variant="warning">{{ keyringMessage }}</PNote>
 
     <p
@@ -106,8 +120,19 @@ onMounted(() => {
       <PButton @click="openCreate">{{ t('settings.providers.add') }}</PButton>
     </PEmptyState>
 
-    <div v-else-if="modelProviders.length" class="space-y-2">
-      <PCard v-for="provider in modelProviders" :key="provider.id">
+    <PConfirmPopover
+      v-else-if="modelProviders.length"
+      trigger-selector="[data-remove-provider]"
+      class="w-full"
+      :title="t('settings.providers.deleteTitle')"
+      :description="t('settings.providers.deleteDescription', { name: removing?.name ?? '' })"
+      :confirm-text="t('settings.providers.deleteConfirm')"
+      :cancel-text="t('settings.providers.cancel')"
+      confirm-variant="error"
+      position="bottom-end"
+      @confirm="confirmRemove"
+    >
+      <PCard v-for="provider in modelProviders" :key="provider.id" class="w-full">
         <div class="flex flex-col gap-2">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
@@ -143,9 +168,10 @@ onMounted(() => {
                 size="xs"
                 variant="ghost"
                 class="text-red-900"
+                data-remove-provider
                 :title="t('settings.providers.delete')"
                 :aria-label="t('settings.providers.delete')"
-                @click="askDelete(provider)"
+                @click="removing = provider"
               >
                 <ITablerTrash />
               </PButton>
@@ -171,19 +197,8 @@ onMounted(() => {
           </p>
         </div>
       </PCard>
-    </div>
+    </PConfirmPopover>
 
     <ProviderEditorModal v-model="editorOpen" :provider="editing" />
-
-    <ConfirmDeleteModal
-      v-model="deleteOpen"
-      :title="t('settings.providers.deleteTitle')"
-      :description="t('settings.providers.deleteDescription', { name: deleteTarget?.name ?? '' })"
-      :confirm-label="t('settings.providers.deleteConfirm')"
-      :cancel-label="t('settings.providers.cancel')"
-      :busy="deleting"
-      :error="deleteError"
-      @confirm="confirmDelete"
-    />
   </section>
 </template>

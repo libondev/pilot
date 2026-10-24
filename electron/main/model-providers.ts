@@ -4,6 +4,7 @@ import type {
 } from '../../shared/providers/model-provider-schema.js'
 import { ipcMain } from 'electron'
 import { AppError } from '../../shared/core/app-error.js'
+import { ipcChannels } from '../../shared/ipc/channels.js'
 import {
   createProviderId,
   deleteModelProvider,
@@ -52,16 +53,16 @@ export const registerModelProviders = () => {
   const models = createFileStore(modelProvidersFile(), readModelProviders, [])
   store = models
 
-  ipcMain.handle('models:get', snapshot)
+  ipcMain.handle(ipcChannels.models.get, snapshot)
 
   models.subscribe((state) =>
-    broadcastToWindows('models:changed', {
+    broadcastToWindows(ipcChannels.models.changed, {
       providers: state.value,
       error: state.error,
     } satisfies ModelProvidersState),
   )
 
-  ipcMain.handle('models:save', (_event, value: unknown) =>
+  ipcMain.handle(ipcChannels.models.save, (_event, value: unknown) =>
     withCredentialError(() => {
       const draft = parseProviderDraft(value)
       const providers = readModelProviders()
@@ -125,7 +126,7 @@ export const registerModelProviders = () => {
     }),
   )
 
-  ipcMain.handle('models:delete', (_event, value: unknown) =>
+  ipcMain.handle(ipcChannels.models.delete, (_event, value: unknown) =>
     withCredentialError(() => {
       const id = typeof value === 'string' ? value : ''
       const providers = readModelProviders()

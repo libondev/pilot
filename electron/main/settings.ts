@@ -1,10 +1,7 @@
-import type {
-  Settings,
-  SettingsPatch,
-  SettingsValue,
-} from '../../shared/settings/settings.js'
+import type { Settings, SettingsPatch, SettingsValue } from '../../shared/settings/settings.js'
 import { ipcMain } from 'electron'
 import { isRecord } from '../../shared/core/guards.js'
+import { ipcChannels } from '../../shared/ipc/channels.js'
 import { readSettings, settingsFile, updateSettings } from '../../shared/settings/settings.js'
 import { broadcastToWindows } from './broadcast.js'
 import { createFileStore } from './file-store.js'
@@ -55,13 +52,13 @@ const parsePatch = (value: unknown): SettingsPatch => {
 export const registerSettings = () => {
   const settings = createFileStore<Settings>(settingsFile(), readSettings, {})
 
-  ipcMain.handle('settings:get', settings.get)
-  ipcMain.handle('settings:update', (_event, patch: unknown) => {
+  ipcMain.handle(ipcChannels.settings.get, settings.get)
+  ipcMain.handle(ipcChannels.settings.update, (_event, patch: unknown) => {
     updateSettings(parsePatch(patch))
     // Reload eagerly instead of waiting for the watcher, which could silently miss the event; the
     // duplicate that causes is dropped by the content check
     settings.reload()
   })
 
-  settings.subscribe((state) => broadcastToWindows('settings:changed', state))
+  settings.subscribe((state) => broadcastToWindows(ipcChannels.settings.changed, state))
 }

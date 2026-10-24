@@ -1,31 +1,16 @@
 import type {
   ModelDefinition,
+  ModelProvider,
   ModelProviderAuth,
-  ModelProviderProtocol,
-  ProviderThinkingParams,
   ProviderDraft,
 } from '../../shared/providers/model-provider-schema.js'
 import type { ProviderPreset } from './provider-presets.js'
+import type { DeepReadonly } from 'vue'
 import {
   defaultProviderAuth,
   defaultProviderProtocol,
   providerAuthValues,
 } from '../../shared/providers/model-provider-schema.js'
-
-/**
- * A provider as the views see it. The renderer receives readonly copies, and every view only reads
- * them, so the drafts are derived from this shape instead of from `ModelProvider` itself.
- */
-export type ProviderSource = {
-  readonly id: string
-  readonly name: string
-  readonly baseUrl: string
-  readonly protocol: ModelProviderProtocol
-  readonly auth: ModelProviderAuth
-  readonly thinkingParams?: ProviderThinkingParams
-  readonly credential?: string
-  readonly models: readonly Readonly<ModelDefinition>[]
-}
 
 /**
  * Every draft the UI can show starts here, so a new `ProviderDraft` field is added in one place
@@ -42,7 +27,7 @@ export const emptyDraft = (): ProviderDraft => ({
   apiKey: '',
 })
 
-export const draftFromProvider = (provider: ProviderSource): ProviderDraft => ({
+export const draftFromProvider = (provider: DeepReadonly<ModelProvider>): ProviderDraft => ({
   id: provider.id,
   name: provider.name,
   baseUrl: provider.baseUrl,

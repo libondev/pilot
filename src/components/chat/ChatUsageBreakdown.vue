@@ -1,36 +1,37 @@
 <script setup lang="ts">
 import type { ChatUsage } from '../../../shared/chat/chat.js'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-defineProps<{ usage: ChatUsage }>()
+const props = defineProps<{
+  usage: ChatUsage
+  total?: number
+}>()
 
-const { n } = useI18n()
+const { t } = useI18n()
+
+const data = computed(() => {
+  const context = props.usage.context
+  const prompt = context
+    ? [
+        { name: t('chat.context.systemPrompt'), tokens: context.systemPrompt },
+        { name: t('chat.context.tools'), tokens: context.tools },
+        { name: t('chat.context.messages'), tokens: context.messages },
+      ]
+    : [
+        {
+          name: t('chat.context.prompt'),
+          tokens: props.usage.input + props.usage.cacheRead + props.usage.cacheWrite,
+        },
+      ]
+
+  // Zero-token segments only add noise to the legend.
+  return [...prompt, { name: t('chat.context.output'), tokens: props.usage.output }].filter(
+    (segment) => segment.tokens > 0,
+  )
+})
 </script>
 
 <template>
-  <div class="flex min-w-40 flex-col gap-1 text-xs">
-    <template v-if="usage.context">
-      <!-- The split of the prompt is estimated for its fixed parts and measured for the rest -->
-      <div class="flex justify-between gap-6">
-        <span class="opacity-70">{{ $t('chat.context.systemPrompt') }}</span>
-        <span>≈ {{ n(usage.context.systemPrompt, 'tokens') }}</span>
-      </div>
-      <div class="flex justify-between gap-6">
-        <span class="opacity-70">{{ $t('chat.context.tools') }}</span>
-        <span>≈ {{ n(usage.context.tools, 'tokens') }}</span>
-      </div>
-      <div class="flex justify-between gap-6">
-        <span class="opacity-70">{{ $t('chat.context.messages') }}</span>
-        <span>{{ n(usage.context.messages, 'tokens') }}</span>
-      </div>
-    </template>
-    <div class="flex justify-between gap-6">
-      <span class="opacity-70">{{ $t('chat.context.output') }}</span>
-      <span>{{ n(usage.output, 'tokens') }}</span>
-    </div>
-    <div class="flex justify-between gap-6 border-t pt-1">
-      <span>{{ $t('chat.context.total') }}</span>
-      <span>{{ n(usage.totalTokens, 'tokens') }}</span>
-    </div>
-  </div>
+  <PContextUsage :total="total ?? usage.totalTokens" :data="data" size="sm" class="min-w-40" />
 </template>

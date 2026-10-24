@@ -1,9 +1,6 @@
 import { onMounted, readonly, ref } from 'vue'
 import { errorText } from '../i18n/errors.js'
-
-// Absent when the page is opened outside Electron, for example in a plain browser against the dev
-// server, where there is no preload to expose it
-const api = window.electronAPI as Window['electronAPI'] | undefined
+import { electronApi as api } from '../ipc/electron-api.js'
 
 /**
  * Install state for the CLI. The page owns the row layout; this owns only the async work.

@@ -6,6 +6,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 import { AppError } from '../../shared/core/app-error.js'
+import { ipcChannels } from '../../shared/ipc/channels.js'
 import { dataDir } from '../../shared/storage/json-file.js'
 
 const run = promisify(execFile)
@@ -149,7 +150,7 @@ const uninstall = async () => {
 }
 
 export const registerCliInstall = () => {
-  ipcMain.handle('cli:status', () => existsSync(shimFile()))
-  ipcMain.handle('cli:install', install)
-  ipcMain.handle('cli:uninstall', uninstall)
+  ipcMain.handle(ipcChannels.cli.status, () => existsSync(shimFile()))
+  ipcMain.handle(ipcChannels.cli.install, install)
+  ipcMain.handle(ipcChannels.cli.uninstall, uninstall)
 }

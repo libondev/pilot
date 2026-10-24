@@ -1,42 +1,38 @@
 <script setup lang="ts">
 import type { ChatModelRef } from '../../../shared/chat/chat.js'
+import type { ChatTocEntry } from '../../composables/chat/chat-toc.js'
 import { useHotkey } from '@tanstack/vue-hotkeys'
-import { computed, onMounted, onUnmounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { chatThinkingLevels, isChatThinkingLevel } from '../../../shared/chat/chat.js'
+import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
 import {
-  abortChat,
+  openChat,
+  openDraft,
+  sendChat,
+  setActiveChat,
+} from '../../composables/chat/conversations.js'
+import {
   activeChat,
-  availableModels,
-  chatCatalog,
-  chatCatalogLoading,
-  chatComposer,
   chatContainers,
-  chatEffort,
   chatError,
   chatLoading,
   chatPartial,
   chatParts,
   chatSessions,
   chatStreaming,
-  chatThinkingSupported,
-  modelValueOf,
-  openChat,
-  openDraft,
-  sendChat,
-  setActiveChat,
-  setChatEffort,
-  setChatModel,
-} from '../../composables/use-chat.js'
+} from '../../composables/chat/state.js'
+import { useChatToc } from '../../composables/chat/use-chat-toc.js'
+import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { errorText } from '../../i18n/errors.js'
+import ChatComposer from './ChatComposer.vue'
 import ChatParts from './ChatParts.vue'
+import ChatTocRail from './ChatTocRail.vue'
 import ChatUsageBreakdown from './ChatUsageBreakdown.vue'
-import ModelSelect from './ModelSelect.vue'
 
 const props = defineProps<{ sessionId?: string; containerId?: string }>()
 
 const router = useRouter()
-const { t, n } = useI18n()
+const { t } = useI18n()
 
 // A session page carries no container, and the open conversation outlives navigation, so the
 // container comes from the list unless the open conversation is the one on screen.
@@ -81,18 +77,44 @@ const chatItems = computed(() => {
   return chatStreaming.value ? [...messages, streamingItem] : messages
 })
 
+// --- conversation outline rail --------------------------------------------------------------------
+// The rail's entries come from the session data (every question, not just the rendered ones); the
+// spy and the jump live in use-chat-toc.ts, following pxd's useScrollspy.
+
+// The group's root element is the list's scroll container, so the probe line and the jump land on
+// it directly.
+const group = ref<{ $el: HTMLElement } | null>(null)
+const scroller = computed<HTMLElement | null>(() => group.value?.$el ?? null)
+// The list's own size estimate, so a far target can be approached before its row renders.
+const tocItemSize = 96
+
+const tocEntries = computed<ChatTocEntry[]>(() => {
+  const entries: ChatTocEntry[] = []
+
+  chatItems.value.forEach((item, index) => {
+    if (!('kind' in item) && item.role === 'user') {
+      entries.push({ id: item.id, label: item.content, index })
+    }
+  })
+
+  return entries
+})
+
+const { activeId: activeTocId, scrollToMessage } = useChatToc({
+  scroller,
+  entries: tocEntries,
+  itemSize: tocItemSize,
+})
+
 // A draft has no title yet, so the header names the workspace it is about to be filed under.
 const container = computed(() =>
   chatContainers.value.find((entry) => entry.id === props.containerId),
 )
+const containerName = useContainerName()
 const title = computed(() => {
   const name = container.value
 
-  return (
-    activeChat.value?.session.title ||
-    (name ? (name.kind === 'default' ? t('chat.defaultWorkspace') : name.name) : '') ||
-    t('chat.untitled')
-  )
+  return activeChat.value?.session.title || (name ? containerName(name) : '') || t('chat.untitled')
 })
 
 const open = (id: string | undefined) => {
@@ -118,97 +140,10 @@ onMounted(() => open(props.sessionId))
 onUnmounted(() => setActiveChat(null))
 watch([() => props.sessionId, () => props.containerId], ([id]) => open(id))
 
-const changeModel = (model: ChatModelRef) => {
-  void setChatModel(model)
-}
-
-const effortOptions = computed(() =>
-  chatThinkingLevels.map((level) => ({ label: t(`chat.effort.${level}`), value: level })),
-)
-const effortLabel = computed(() => t(`chat.effort.${chatEffort.value}`))
-// The slider holds the level it was given, so another model's level only shows after a remount
-const effortSliderKey = computed(
-  () => `${activeChat.value?.session.id}:${modelValueOf(currentModel.value)}`,
-)
-
 // One decimal, so a fast reply does not read as "0s"
 const durationText = (ms: number) => t('chat.duration', { seconds: (ms / 1000).toFixed(1) })
 
-// The window the request is measured against, already defaulted in the main process.
-const contextLimit = computed(() => {
-  const ref = currentModel.value
-
-  if (!ref) {
-    return 0
-  }
-
-  const choice = chatCatalog.value.models.find(
-    (entry) => entry.providerId === ref.providerId && entry.modelId === ref.modelId,
-  )
-
-  return choice?.contextWindow ?? 0
-})
-
-// What the model last saw plus what it answered, which is the context the next turn starts from.
-const lastUsage = computed(() => {
-  const messages = activeChat.value?.session.messages ?? []
-
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const usage = messages[index]?.usage
-
-    if (usage) {
-      return usage
-    }
-  }
-
-  return null
-})
-
-const contextUsed = computed(() => lastUsage.value?.totalTokens ?? 0)
-
-const contextPercent = computed(() =>
-  contextLimit.value > 0 ? (contextUsed.value / contextLimit.value) * 100 : 0,
-)
-
-const contextText = computed(() =>
-  t('chat.contextUsage', {
-    used: n(contextUsed.value, 'tokens'),
-    limit: n(contextLimit.value, 'tokens'),
-    percent: contextPercent.value.toFixed(1),
-  }),
-)
-
-// pxd's own scale runs red at 0 and green at 60, which reads backwards for a budget being spent.
-const contextGaugeColors = {
-  0: 'var(--color-gray-1000)',
-  70: 'var(--color-amber-600)',
-  80: 'var(--color-red-600)',
-  90: 'var(--color-red-900)',
-}
-
-const effortSliderColors = {
-  0: 'var(--color-gray-500)',
-  1: 'var(--color-blue-600)',
-  2: 'var(--color-amber-700)',
-  3: 'var(--color-red-800)',
-  4: 'linear-gradient(90deg, var(--color-blue-600), var(--color-amber-700), var(--color-red-800))',
-}
-
-// The slider keeps the level it is showing; the stored one is only the starting point, and a save
-// is what the button reads back.
-const changeEffort = (value: string | number) => {
-  if (isChatThinkingLevel(value)) {
-    void setChatEffort(value)
-  }
-}
-
-const submit = async () => {
-  const text = chatComposer.value.trim()
-
-  if (!text || !currentModel.value || chatStreaming.value) {
-    return
-  }
-
+const send = async (text: string) => {
   // sendChat clears the box itself, as soon as the message is on its way
   const id = await sendChat(text)
 
@@ -216,21 +151,6 @@ const submit = async () => {
   if (id && isDraft.value) {
     await router.push(`/sessions/${id}`)
   }
-}
-
-const onKeydown = (event: KeyboardEvent) => {
-  if (event.isComposing) {
-    return
-  }
-
-  if (event.key === 'Enter' && !event.shiftKey) {
-    event.preventDefault()
-    void submit()
-  }
-}
-
-const stop = () => {
-  void abortChat()
 }
 </script>
 
@@ -266,8 +186,9 @@ const stop = () => {
     </p>
 
     <PBubbleGroup
-      class="flex-1 min-h-0 px-2 pbs-2 pbe-30"
-      :data="[...chatItems]"
+      ref="group"
+      class="min-h-0 flex-1 px-4 pbs-4"
+      :data="chatItems"
       data-key="id"
       :item-size="96"
       :over-scan="3"
@@ -275,6 +196,7 @@ const stop = () => {
       <template #item="{ item }">
         <PBubble
           v-if="item.kind !== 'streaming'"
+          :data-chat-toc="item.role === 'user' ? item.id : undefined"
           :role="item.role"
           :variant="item.role === 'user' ? 'default' : 'ghost'"
         >
@@ -329,87 +251,14 @@ const stop = () => {
       </template>
     </PBubbleGroup>
 
-    <div class="shrink-0 p-2">
-      <div
-        class="border flex max-w-[980px] mx-auto flex-col bg-background-200 rounded-xl p-1 gap-1"
-      >
-        <textarea
-          v-model="chatComposer"
-          rows="3"
-          :placeholder="t('chat.placeholder')"
-          class="min-h-10 w-full flex-1 resize-none rounded-lg border bg-background-100 p-2 text-sm text-foreground outline-none placeholder:text-foreground-secondary focus:border-primary"
-          @keydown="onKeydown"
-        />
+    <ChatTocRail
+      v-if="tocEntries.length > 1"
+      :items="tocEntries"
+      :active-id="activeTocId"
+      @select="scrollToMessage"
+    />
 
-        <div class="flex items-center gap-1">
-          <ModelSelect
-            :disabled="chatStreaming"
-            :model-value="currentModel"
-            @update:model-value="changeModel"
-          />
-
-          <PPopover
-            v-if="chatThinkingSupported"
-            trigger="click"
-            position="top"
-            :disabled="chatStreaming"
-            :fill-trigger-width="false"
-            content-class="w-56 rounded-xl border bg-background-100 p-4 shadow-lg"
-          >
-            <PButton
-              shape="rounded"
-              variant="ghost"
-              :aria-label="t('chat.effort.current', { level: effortLabel })"
-            >
-              <template #prefix>
-                <ITablerBrain class="size-3.5" />
-              </template>
-              {{ effortLabel }}
-            </PButton>
-
-            <template #content>
-              <div class="mb-2 text-xs text-foreground-secondary">
-                {{ t('chat.effort.label') }}
-              </div>
-
-              <PEffortSlider
-                :key="effortSliderKey"
-                :colors="effortSliderColors"
-                :options="effortOptions"
-                :default-value="chatEffort"
-                @change="changeEffort"
-              />
-            </template>
-          </PPopover>
-
-          <PTooltip v-if="contextLimit">
-            <PGauge :model-value="contextPercent" size="xs" :colors="contextGaugeColors" />
-
-            <template #content>
-              <div class="text-xs">
-                <div>{{ contextText }}</div>
-                <ChatUsageBreakdown v-if="lastUsage" :usage="lastUsage" class="mt-1" />
-              </div>
-            </template>
-          </PTooltip>
-
-          <div class="flex-1" />
-
-          <PButton v-if="chatStreaming" variant="error" @click="stop">
-            {{ t('chat.stop') }}
-          </PButton>
-
-          <PButton
-            v-else
-            variant="primary"
-            :disabled="!chatComposer.trim() || !currentModel"
-            @click="submit"
-          >
-            {{ t('chat.send') }}
-          </PButton>
-        </div>
-      </div>
-    </div>
+    <ChatComposer @send="send" />
 
     <PLoadingMask v-if="chatLoading" :text="t('chat.loading')" />
   </section>

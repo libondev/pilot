@@ -6,6 +6,7 @@ import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { errorText } from '../i18n/errors.js'
 import { applyLocale } from '../i18n/index.js'
 import { resolveLocale } from '../i18n/locales.js'
+import { electronApi as api } from '../ipc/electron-api.js'
 import {
   decodeSettings,
   defaultSettings,
@@ -19,10 +20,6 @@ import {
 // The renderer owns the values; the main process only reads startup.restoreRoute and startup.lastRoute
 // at launch. Keys are flat "module.name" strings, so the CLI can set them too.
 const ROUTE_SAVE_DELAY = 300
-
-// Absent when the page is opened outside Electron, for example in a plain browser against the dev
-// server, where there is no preload to expose it
-const api = window.electronAPI as Window['electronAPI'] | undefined
 
 const state = ref<SettingsValues>(defaultSettings())
 const error = ref('')

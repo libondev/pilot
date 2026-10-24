@@ -16,6 +16,7 @@ import type {
 } from '../../shared/providers/model-provider-schema.js'
 import type { FileState, Settings, SettingsPatch } from '../../shared/settings/settings-schema.js'
 import { ipcRenderer, contextBridge, type IpcRendererEvent } from 'electron'
+import { ipcChannels } from '../../shared/ipc/channels.js'
 
 // Allowlist for the renderer: exposing `ipcRenderer` itself would hand it every ipcMain channel
 const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
@@ -25,54 +26,64 @@ const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
 }
 
 // The annotation is the contract: a channel that changes shape has to change here and in
-// shared/ipc/ipc-api.ts at the same time.
+// shared/ipc/ipc-api.ts at the same time. The names come from shared/ipc/channels.ts, so the two
+// ends of every channel agree by construction.
 const api: ElectronApi = {
-  setChromeColors: (colors: ChromeColors) => ipcRenderer.send('window:set-chrome-colors', colors),
+  setChromeColors: (colors: ChromeColors) =>
+    ipcRenderer.send(ipcChannels.window.setChromeColors, colors),
   cli: {
-    status: () => ipcRenderer.invoke('cli:status') as Promise<boolean>,
-    install: () => ipcRenderer.invoke('cli:install') as Promise<void>,
-    uninstall: () => ipcRenderer.invoke('cli:uninstall') as Promise<void>,
+    status: () => ipcRenderer.invoke(ipcChannels.cli.status) as Promise<boolean>,
+    install: () => ipcRenderer.invoke(ipcChannels.cli.install) as Promise<void>,
+    uninstall: () => ipcRenderer.invoke(ipcChannels.cli.uninstall) as Promise<void>,
   },
   settings: {
-    get: () => ipcRenderer.invoke('settings:get') as Promise<FileState<Settings>>,
+    get: () => ipcRenderer.invoke(ipcChannels.settings.get) as Promise<FileState<Settings>>,
     // Only ever a patch; sending the whole document would overwrite the CLI's concurrent change
-    update: (patch: SettingsPatch) => ipcRenderer.invoke('settings:update', patch) as Promise<void>,
+    update: (patch: SettingsPatch) =>
+      ipcRenderer.invoke(ipcChannels.settings.update, patch) as Promise<void>,
     onChange: (callback: (state: FileState<Settings>) => void) =>
-      subscribe('settings:changed', callback),
+      subscribe(ipcChannels.settings.changed, callback),
   },
   credentials: {
-    status: () => ipcRenderer.invoke('credentials:status') as Promise<CredentialStatus>,
+    status: () => ipcRenderer.invoke(ipcChannels.credentials.status) as Promise<CredentialStatus>,
     set: (credentialId: string, apiKey: string) =>
-      ipcRenderer.invoke('credentials:set', credentialId, apiKey) as Promise<CredentialInfo>,
+      ipcRenderer.invoke(
+        ipcChannels.credentials.set,
+        credentialId,
+        apiKey,
+      ) as Promise<CredentialInfo>,
     delete: (credentialId: string) =>
-      ipcRenderer.invoke('credentials:delete', credentialId) as Promise<boolean>,
+      ipcRenderer.invoke(ipcChannels.credentials.delete, credentialId) as Promise<boolean>,
   },
   models: {
-    get: () => ipcRenderer.invoke('models:get') as Promise<ModelProvidersState>,
+    get: () => ipcRenderer.invoke(ipcChannels.models.get) as Promise<ModelProvidersState>,
     save: (draft: ProviderDraft) =>
-      ipcRenderer.invoke('models:save', draft) as Promise<ModelProvidersState>,
-    delete: (id: string) => ipcRenderer.invoke('models:delete', id) as Promise<ModelProvidersState>,
+      ipcRenderer.invoke(ipcChannels.models.save, draft) as Promise<ModelProvidersState>,
+    delete: (id: string) =>
+      ipcRenderer.invoke(ipcChannels.models.delete, id) as Promise<ModelProvidersState>,
     onChange: (callback: (state: ModelProvidersState) => void) =>
-      subscribe('models:changed', callback),
+      subscribe(ipcChannels.models.changed, callback),
   },
   chat: {
-    list: () => ipcRenderer.invoke('chat:list') as Promise<ChatSessionSummary[]>,
-    containers: () => ipcRenderer.invoke('chat:containers') as Promise<ChatContainer[]>,
+    list: () => ipcRenderer.invoke(ipcChannels.chat.list) as Promise<ChatSessionSummary[]>,
+    containers: () => ipcRenderer.invoke(ipcChannels.chat.containers) as Promise<ChatContainer[]>,
     addContainer: (kind: 'folder' | 'workspace') =>
-      ipcRenderer.invoke('chat:addContainer', kind) as Promise<ChatContainer | null>,
+      ipcRenderer.invoke(ipcChannels.chat.addContainer, kind) as Promise<ChatContainer | null>,
     removeContainer: (id: string) =>
-      ipcRenderer.invoke('chat:removeContainer', id) as Promise<void>,
+      ipcRenderer.invoke(ipcChannels.chat.removeContainer, id) as Promise<void>,
     renameContainer: (id: string, name: string) =>
-      ipcRenderer.invoke('chat:renameContainer', id, name) as Promise<ChatContainer>,
-    catalog: () => ipcRenderer.invoke('chat:catalog') as Promise<ModelCatalog>,
-    get: (id: string) => ipcRenderer.invoke('chat:get', id) as Promise<ChatSessionState | null>,
-    markRead: (id: string) => ipcRenderer.invoke('chat:markRead', id) as Promise<void>,
-    setActive: (id: string | null) => ipcRenderer.send('chat:setActive', id),
-    draft: (id: string) => ipcRenderer.invoke('chat:draft', id) as Promise<ChatDraft | null>,
+      ipcRenderer.invoke(ipcChannels.chat.renameContainer, id, name) as Promise<ChatContainer>,
+    catalog: () => ipcRenderer.invoke(ipcChannels.chat.catalog) as Promise<ModelCatalog>,
+    get: (id: string) =>
+      ipcRenderer.invoke(ipcChannels.chat.get, id) as Promise<ChatSessionState | null>,
+    markRead: (id: string) => ipcRenderer.invoke(ipcChannels.chat.markRead, id) as Promise<void>,
+    setActive: (id: string | null) => ipcRenderer.send(ipcChannels.chat.setActive, id),
+    draft: (id: string) =>
+      ipcRenderer.invoke(ipcChannels.chat.draft, id) as Promise<ChatDraft | null>,
     saveDraftModel: (id: string, containerId: string, model: ChatModelRef) =>
-      ipcRenderer.invoke('chat:saveDraftModel', id, containerId, model) as Promise<void>,
+      ipcRenderer.invoke(ipcChannels.chat.saveDraftModel, id, containerId, model) as Promise<void>,
     saveDraftText: (id: string, text: string) =>
-      ipcRenderer.invoke('chat:saveDraftText', id, text) as Promise<void>,
+      ipcRenderer.invoke(ipcChannels.chat.saveDraftText, id, text) as Promise<void>,
     start: (
       id: string,
       containerId: string,
@@ -81,7 +92,7 @@ const api: ElectronApi = {
       text: string,
     ) =>
       ipcRenderer.invoke(
-        'chat:start',
+        ipcChannels.chat.start,
         id,
         containerId,
         model,
@@ -89,18 +100,19 @@ const api: ElectronApi = {
         text,
       ) as Promise<ChatSessionState>,
     send: (id: string, text: string) =>
-      ipcRenderer.invoke('chat:send', id, text) as Promise<ChatSessionState>,
-    abort: (id: string) => ipcRenderer.invoke('chat:abort', id) as Promise<boolean>,
+      ipcRenderer.invoke(ipcChannels.chat.send, id, text) as Promise<ChatSessionState>,
+    abort: (id: string) => ipcRenderer.invoke(ipcChannels.chat.abort, id) as Promise<boolean>,
     setModel: (id: string, model: ChatModelRef) =>
-      ipcRenderer.invoke('chat:setModel', id, model) as Promise<ChatSessionState>,
+      ipcRenderer.invoke(ipcChannels.chat.setModel, id, model) as Promise<ChatSessionState>,
     setEffort: (id: string, effort: ChatThinkingLevel) =>
-      ipcRenderer.invoke('chat:setEffort', id, effort) as Promise<ChatSessionState>,
+      ipcRenderer.invoke(ipcChannels.chat.setEffort, id, effort) as Promise<ChatSessionState>,
     renameSession: (id: string, title: string) =>
-      ipcRenderer.invoke('chat:renameSession', id, title) as Promise<void>,
-    archive: (id: string) => ipcRenderer.invoke('chat:archive', id) as Promise<void>,
-    unarchive: (id: string) => ipcRenderer.invoke('chat:unarchive', id) as Promise<void>,
-    deleteChat: (id: string) => ipcRenderer.invoke('chat:delete', id) as Promise<void>,
-    onEvent: (callback: (event: ChatEvent) => void) => subscribe('chat:event', callback),
+      ipcRenderer.invoke(ipcChannels.chat.renameSession, id, title) as Promise<void>,
+    archive: (id: string) => ipcRenderer.invoke(ipcChannels.chat.archive, id) as Promise<void>,
+    unarchive: (id: string) => ipcRenderer.invoke(ipcChannels.chat.unarchive, id) as Promise<void>,
+    deleteChat: (id: string) =>
+      ipcRenderer.invoke(ipcChannels.chat.deleteChat, id) as Promise<void>,
+    onEvent: (callback: (event: ChatEvent) => void) => subscribe(ipcChannels.chat.event, callback),
   },
 }
 

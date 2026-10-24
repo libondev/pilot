@@ -7,6 +7,7 @@ import {
 } from '../../shared/credentials/credential-store.js'
 import { secretsFileName } from '../../shared/credentials/credentials.js'
 import { machineId } from '../../shared/credentials/device-id.js'
+import { ipcChannels } from '../../shared/ipc/channels.js'
 import { dataPath } from '../../shared/storage/json-file.js'
 import { osProtector, protectorAvailability } from './credential-protector.js'
 
@@ -41,20 +42,20 @@ export const withCredentialError = <T>(run: () => T): T => {
 // The renderer may list, replace and remove secrets, but there is deliberately no channel that
 // returns a decrypted key: that value only travels from this store to the provider client.
 export const registerCredentials = () => {
-  ipcMain.handle('credentials:status', (): CredentialStatus =>
+  ipcMain.handle(ipcChannels.credentials.status, (): CredentialStatus =>
     withCredentialError(() => ({
       availability: credentialStore.availability(),
       entries: credentialStore.list(),
     })),
   )
 
-  ipcMain.handle('credentials:set', (_event, credentialId: unknown, apiKey: unknown) =>
+  ipcMain.handle(ipcChannels.credentials.set, (_event, credentialId: unknown, apiKey: unknown) =>
     withCredentialError(() =>
       credentialStore.set(requireText(credentialId, 'credentialId'), requireText(apiKey, 'apiKey')),
     ),
   )
 
-  ipcMain.handle('credentials:delete', (_event, credentialId: unknown) =>
+  ipcMain.handle(ipcChannels.credentials.delete, (_event, credentialId: unknown) =>
     withCredentialError(() => credentialStore.delete(requireText(credentialId, 'credentialId'))),
   )
 }

@@ -4,6 +4,9 @@
     "moduleResolution": "bundler",
     "moduleDetection": "force",
     "verbatimModuleSyntax": true,
+    // The main process holds the parsers, the crypto and the migrations — the code where silent
+    // corruption costs the most — so it is checked at least as strictly as the renderer.
+    "strict": true,
     "types": ["node"],
     "skipLibCheck": true,
     "resolveJsonModule": true,
