@@ -58,6 +58,8 @@ export type ElectronApi = {
     addContainer: (kind: 'folder' | 'workspace') => Promise<ChatContainer | null>
     /** Removes the container only: its conversations move to the built-in one. */
     removeContainer: (id: string) => Promise<void>
+    /** Renames the container in place. The built-in default one keeps its localized name. */
+    renameContainer: (id: string, name: string) => Promise<ChatContainer>
     catalog: () => Promise<ModelCatalog>
     get: (id: string) => Promise<ChatSessionState | null>
     /** Clears the conversation's unread mark, which is what the sidebar's dot shows. */
@@ -89,6 +91,8 @@ export type ElectronApi = {
     setModel: (id: string, model: ChatModelRef) => Promise<ChatSessionState>
     /** How hard the model thinks on the next request; `off` never asks. */
     setEffort: (id: string, effort: ChatThinkingLevel) => Promise<ChatSessionState>
+    /** Sets the conversation's title, replacing the one derived from its first message. */
+    renameSession: (id: string, title: string) => Promise<void>
     /** Hides a conversation without deleting it; its messages stay stored. */
     archive: (id: string) => Promise<void>
     unarchive: (id: string) => Promise<void>

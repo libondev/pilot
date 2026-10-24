@@ -36,6 +36,8 @@
     "createWorkspace": "创建工作区",
     "importWorkspaceFile": "导入工作区文件",
     "newSession": "新建对话",
+    "renameChat": "重命名对话",
+    "renameWorkspace": "重命名工作区",
     "removeWorkspace": "移除工作区",
     "removeWorkspaceHint": "从侧边栏移除该工作区，其中的对话会移到「默认工作区」并保留。",
     "workspaceMissing": "这个文件夹已不存在，其中的对话仍可读取。",

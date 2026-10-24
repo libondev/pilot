@@ -1,9 +1,5 @@
 <script lang="ts" setup>
-import type {
-  ChatContainer,
-  ChatSessionStatus,
-  ChatSessionSummary,
-} from '../../../shared/chat/chat.js'
+import type { ChatContainer, ChatSessionSummary } from '../../../shared/chat/chat.js'
 import { computed } from 'vue'
 import { containerOf, sessionOf } from '../../composables/layout/use-sidebar-tree.js'
 import { deleteChat, setChatArchived } from '../../composables/use-chat.js'
@@ -15,6 +11,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'remove-workspace': [id: string]
+  rename: [value: string]
 }>()
 
 const { t } = useI18n()
@@ -23,16 +20,6 @@ const router = useRouter()
 
 const session = computed(() => sessionOf(props.node.value))
 const container = computed(() => containerOf(props.node.value))
-
-// `read` maps to no class, so the dot renders nothing while no reply is waiting for the user. The
-// weights differ per hue because the palette does not ship every step.
-const statusDot: Record<ChatSessionStatus, string> = {
-  running: 'bg-blue-600',
-  done: 'bg-green-600',
-  error: 'bg-red-600',
-  interrupted: 'bg-amber-600',
-  read: '',
-}
 
 const removeSession = async (target: ChatSessionSummary) => {
   await deleteChat(target.id)
@@ -50,19 +37,25 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
 <template>
   <span class="flex shrink-0 items-center gap-1">
     <template v-if="session">
-      <span
-        v-if="statusDot[session.status]"
-        class="size-1.5 shrink-0 rounded-full"
-        :class="statusDot[session.status]"
-        :title="t(`chat.status.${session.status}`)"
-      />
-
       <PTimeAgo
         :value="session.updatedAt"
         class="text-xs pe-0.5 text-foreground-secondary text-trim-both group-hover:hidden"
       />
 
       <div class="hidden group-hover:block group-focus-within:flex">
+        <PButton
+          v-if="!session.draft"
+          icon
+          size="xxs"
+          variant="ghost"
+          class="hover:bg-gray-alpha-200"
+          :aria-label="t('chat.renameChat')"
+          :title="t('chat.renameChat')"
+          @click.stop="emit('rename', String(node.value))"
+        >
+          <ITablerPencil />
+        </PButton>
+
         <PButton
           v-if="session.archived"
           icon
@@ -102,6 +95,19 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
         @click.stop="newSession(container)"
       >
         <ITablerPlusFilled />
+      </PButton>
+
+      <PButton
+        v-if="container.kind !== 'default'"
+        icon
+        size="xxs"
+        variant="ghost"
+        class="hover:bg-gray-alpha-200 hidden group-hover:flex"
+        :aria-label="t('chat.renameWorkspace')"
+        :title="t('chat.renameWorkspace')"
+        @click.stop="emit('rename', String(node.value))"
+      >
+        <ITablerPencil />
       </PButton>
 
       <PButton

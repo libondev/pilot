@@ -299,6 +299,36 @@ export const removeChatContainer = (id: string) =>
     db.prepare(`delete from containers where id = ? and kind <> 'default'`).run(containerId)
   })
 
+/**
+ * Renames the container. The built-in default one is shown under a localized name rather than its
+ * stored one, so it is left as it is for the same reason it cannot be removed.
+ */
+export const renameChatContainer = (id: string, name: string): ChatContainer => {
+  const db = chatDatabase()
+  const containerId = assertContainerId(id)
+  const read = () => {
+    const row = db
+      .prepare(`select ${containerColumns} from containers where id = ?`)
+      .get(containerId) as ContainerRow | undefined
+
+    if (!row) {
+      throw new Error('Unknown chat container.')
+    }
+
+    return containerOf(row)
+  }
+
+  if (containerId !== defaultChatContainerId) {
+    db.prepare('update containers set name = ?, updated_at = ? where id = ?').run(
+      name,
+      new Date().toISOString(),
+      containerId,
+    )
+  }
+
+  return read()
+}
+
 const draftOf = (row: DraftRow | undefined): ChatDraft | undefined => {
   if (!row) {
     return undefined
@@ -447,6 +477,19 @@ export const updateSessionEffort = (id: string, effort: ChatThinkingLevel) => {
   chatDatabase()
     .prepare('update sessions set effort = ? where id = ?')
     .run(effort, assertSessionId(id))
+}
+
+/** A rename is not a message either: the conversation keeps its place in the list. */
+export const renameChatSession = (id: string, title: string): ChatSession => {
+  const session = readChatSession(id)
+
+  if (!session) {
+    throw new Error('Unknown chat session.')
+  }
+
+  chatDatabase().prepare('update sessions set title = ? where id = ?').run(title, session.id)
+
+  return { ...session, title }
 }
 
 export const deleteChatSession = (id: string) => {

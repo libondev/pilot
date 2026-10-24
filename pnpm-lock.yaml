@@ -64,8 +64,8 @@ catalogs:
       specifier: ^3.15.0
       version: 3.15.0
     pxd:
-      specifier: ^0.1.4
-      version: 0.1.4
+      specifier: ^0.1.5
+      version: 0.1.5
     tailwindcss:
       specifier: ^4.3.3
       version: 4.3.3
@@ -160,7 +160,7 @@ importers:
         version: 3.15.0
       pxd:
         specifier: 'catalog:'
-        version: 0.1.4(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3))(yaml@2.9.1))(@vue/compiler-sfc@3.5.44)(vue@3.5.44(typescript@6.0.3)))(vue@3.5.44(typescript@6.0.3))
+        version: 0.1.5(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3))(yaml@2.9.1))(@vue/compiler-sfc@3.5.44)(vue@3.5.44(typescript@6.0.3)))(vue@3.5.44(typescript@6.0.3))
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -3186,8 +3186,8 @@ packages:
     resolution: {integrity: sha512-BbubeCEyTuQjVMakvJQ/Sxbc93F2pwmbsxONT/ZRrwU7Ua38d8unYTwXpTVLAKJ4BDuH9IGztCjQcd/N/39Dvg==}
     engines: {node: '>=16.0.0'}
 
-  pxd@0.1.4:
-    resolution: {integrity: sha512-d+WKO0RIB8EIFrVs1/1ksbPpDlpiT8VQ6+DXX/otBV2doajd2X383wZYvgMCm/IRmVkP9BgiDtxoEi79LjsONA==}
+  pxd@0.1.5:
+    resolution: {integrity: sha512-uEBwcVo0ojHtf/GbpDG/VSq0ztHP7ZAuDVRK1Ufwi6qMs4LVU13xF8aJLC0VV3knlLMC03mUDqHGVsxLx34+LQ==}
     peerDependencies:
       vue: '>=2.7.0 <3.0.0 || >=3.2.0'
       vue-router: '>=3.5.0'
@@ -6804,7 +6804,7 @@ snapshots:
 
   pvutils@1.2.0: {}
 
-  pxd@0.1.4(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3))(yaml@2.9.1))(@vue/compiler-sfc@3.5.44)(vue@3.5.44(typescript@6.0.3)))(vue@3.5.44(typescript@6.0.3)):
+  pxd@0.1.5(vue-router@5.4.0(@voidzero-dev/vite-plus-core@1.1.0(@types/node@24.19.2)(@volar/typescript@2.4.28)(@vue/language-core@3.3.13)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.13(typescript@6.0.3))(yaml@2.9.1))(@vue/compiler-sfc@3.5.44)(vue@3.5.44(typescript@6.0.3)))(vue@3.5.44(typescript@6.0.3)):
     dependencies:
       '@chenglou/pretext': 0.0.9
       '@floating-ui/dom': 1.8.0

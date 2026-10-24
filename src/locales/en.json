@@ -36,6 +36,8 @@
     "createWorkspace": "Create workspace",
     "importWorkspaceFile": "Import workspace file",
     "newSession": "New conversation",
+    "renameChat": "Rename conversation",
+    "renameWorkspace": "Rename workspace",
     "removeWorkspace": "Remove workspace",
     "removeWorkspaceHint": "Remove the workspace from the sidebar. Its conversations move to the default workspace and are kept.",
     "workspaceMissing": "This folder is no longer available. Its conversations are still readable.",

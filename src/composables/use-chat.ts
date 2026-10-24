@@ -9,10 +9,7 @@ import type {
   ModelCatalog,
 } from '../../shared/chat/chat.js'
 import { computed, readonly, ref } from 'vue'
-import {
-  defaultChatContainerId,
-  defaultChatThinkingLevel,
-} from '../../shared/chat/chat.js'
+import { defaultChatContainerId, defaultChatThinkingLevel } from '../../shared/chat/chat.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { errorText } from '../i18n/errors.js'
 import { plain } from '../ipc/plain.js'
@@ -248,6 +245,30 @@ export const removeChatContainer = async (id: string) => {
   }
 }
 
+export const renameChatContainer = async (id: string, name: string) => {
+  if (!api) {
+    return
+  }
+
+  try {
+    await api.chat.renameContainer(id, name)
+  } catch (cause) {
+    requestError.value = errorText(cause)
+  }
+}
+
+export const renameChatSession = async (id: string, title: string) => {
+  if (!api) {
+    return
+  }
+
+  try {
+    await api.chat.renameSession(id, title)
+  } catch (cause) {
+    requestError.value = errorText(cause)
+  }
+}
+
 const refreshChatCatalog = async () => {
   if (!api) {
     return
@@ -451,7 +472,8 @@ export const sendChat = async (text: string) => {
       (current.parts.length > snapshot.parts.length ||
         current.partial.length > snapshot.partial.length)
 
-    active.value = ahead && current ? { ...snapshot, partial: current.partial, parts: current.parts } : snapshot
+    active.value =
+      ahead && current ? { ...snapshot, partial: current.partial, parts: current.parts } : snapshot
 
     return snapshot.session.id
   } catch (cause) {
@@ -580,12 +602,10 @@ export const chatThinkingSupported = computed(() => {
 
   return Boolean(
     ref &&
-      catalog.value.models.some(
-        (model) =>
-          model.providerId === ref.providerId &&
-          model.modelId === ref.modelId &&
-          model.reasoning,
-      ),
+    catalog.value.models.some(
+      (model) =>
+        model.providerId === ref.providerId && model.modelId === ref.modelId && model.reasoning,
+    ),
   )
 })
 

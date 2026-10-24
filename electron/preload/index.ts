@@ -62,6 +62,8 @@ const api: ElectronApi = {
       ipcRenderer.invoke('chat:addContainer', kind) as Promise<ChatContainer | null>,
     removeContainer: (id: string) =>
       ipcRenderer.invoke('chat:removeContainer', id) as Promise<void>,
+    renameContainer: (id: string, name: string) =>
+      ipcRenderer.invoke('chat:renameContainer', id, name) as Promise<ChatContainer>,
     catalog: () => ipcRenderer.invoke('chat:catalog') as Promise<ModelCatalog>,
     get: (id: string) => ipcRenderer.invoke('chat:get', id) as Promise<ChatSessionState | null>,
     markRead: (id: string) => ipcRenderer.invoke('chat:markRead', id) as Promise<void>,
@@ -78,7 +80,14 @@ const api: ElectronApi = {
       effort: ChatThinkingLevel,
       text: string,
     ) =>
-      ipcRenderer.invoke('chat:start', id, containerId, model, effort, text) as Promise<ChatSessionState>,
+      ipcRenderer.invoke(
+        'chat:start',
+        id,
+        containerId,
+        model,
+        effort,
+        text,
+      ) as Promise<ChatSessionState>,
     send: (id: string, text: string) =>
       ipcRenderer.invoke('chat:send', id, text) as Promise<ChatSessionState>,
     abort: (id: string) => ipcRenderer.invoke('chat:abort', id) as Promise<boolean>,
@@ -86,6 +95,8 @@ const api: ElectronApi = {
       ipcRenderer.invoke('chat:setModel', id, model) as Promise<ChatSessionState>,
     setEffort: (id: string, effort: ChatThinkingLevel) =>
       ipcRenderer.invoke('chat:setEffort', id, effort) as Promise<ChatSessionState>,
+    renameSession: (id: string, title: string) =>
+      ipcRenderer.invoke('chat:renameSession', id, title) as Promise<void>,
     archive: (id: string) => ipcRenderer.invoke('chat:archive', id) as Promise<void>,
     unarchive: (id: string) => ipcRenderer.invoke('chat:unarchive', id) as Promise<void>,
     deleteChat: (id: string) => ipcRenderer.invoke('chat:delete', id) as Promise<void>,

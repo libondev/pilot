@@ -1,12 +1,20 @@
 <script lang="ts" setup>
+import type { ChatSessionStatus } from '../../../shared/chat/chat.js'
 import { computed, ref, watch } from 'vue'
 import {
   containerOf,
   containerValue,
+  sessionOf,
   sessionValue,
   useSidebarTree,
 } from '../../composables/layout/use-sidebar-tree.js'
-import { chatSessions, openChatContainer, removeChatContainer } from '../../composables/use-chat.js'
+import {
+  chatSessions,
+  openChatContainer,
+  removeChatContainer,
+  renameChatContainer,
+  renameChatSession,
+} from '../../composables/use-chat.js'
 import SidebarNodeSuffix from './SidebarNodeSuffix.vue'
 
 const { t } = useI18n()
@@ -14,6 +22,18 @@ const route = useRoute()
 const router = useRouter()
 
 const { showArchived, tree } = useSidebarTree()
+
+// `read` maps to no class, so the dot renders nothing while no reply is waiting for the user. The
+// weights differ per hue because the palette does not ship every step.
+const statusDot: Record<ChatSessionStatus, string> = {
+  running: 'bg-blue-600',
+  done: 'bg-green-600',
+  error: 'bg-red-600',
+  interrupted: 'bg-amber-600',
+  read: '',
+}
+
+const sessionStatus = (value: unknown): ChatSessionStatus => sessionOf(value)?.status ?? 'read'
 
 const activeId = computed(() => {
   const id = (route.params as Record<string, unknown>).id
@@ -83,6 +103,37 @@ const confirmRemove = () => {
   const id = removing.value
   removing.value = ''
   void removeChatContainer(id)
+}
+
+// The rename box replaces one row's label, so the row it belongs to is tracked the same way the
+// remove popover's row is.
+const renaming = ref('')
+const renameText = ref('')
+
+const beginRename = (value: string) => {
+  renaming.value = value
+  renameText.value = containerOf(value)?.name ?? sessionOf(value)?.title ?? ''
+}
+
+const commitRename = () => {
+  const value = renaming.value
+
+  renaming.value = ''
+
+  const next = renameText.value.trim()
+  const container = containerOf(value)
+  const session = sessionOf(value)
+
+  // An empty or unchanged name closes the box without a call
+  if (!next || (container && next === container.name) || (session && next === session.title)) {
+    return
+  }
+
+  if (container) {
+    void renameChatContainer(container.id, next)
+  } else if (session) {
+    void renameChatSession(session.id, next)
+  }
 }
 </script>
 
@@ -162,15 +213,36 @@ const confirmRemove = () => {
           class="bg-background-200!"
           @update:model-value="onSelect"
         >
-          <template #node-icon="{ depth, expanded }">
+          <template #node-icon="{ node, depth, expanded }">
             <template v-if="!depth">
               <ITablerFolderOpen v-if="expanded" />
               <ITablerFolder v-else />
             </template>
+
+            <span
+              v-else-if="statusDot[sessionStatus(node.value)]"
+              class="size-1.5 shrink-0 rounded-full"
+              :class="statusDot[sessionStatus(node.value)]"
+              :title="t(`chat.status.${sessionStatus(node.value)}`)"
+            />
           </template>
 
           <template #node-content="{ node }">
+            <PInput
+              v-if="renaming && node.value === renaming"
+              v-model="renameText"
+              size="sm"
+              autofocus
+              select-on-focus
+              :clear-on-press-escape="false"
+              class="pe-1"
+              @click.stop
+              @keydown.stop.escape="renaming = ''"
+              @change="commitRename"
+              @blur="renaming = ''"
+            />
             <PScrollText
+              v-else
               class="text-sm"
               :text="node.label"
               :class="{ 'opacity-50': missingWorkspace(node.value) }"
@@ -183,6 +255,7 @@ const confirmRemove = () => {
               :node="node"
               :archived-view="showArchived"
               @remove-workspace="removing = $event"
+              @rename="beginRename"
             />
           </template>
 

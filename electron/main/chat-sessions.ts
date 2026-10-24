@@ -42,6 +42,8 @@ import {
   readChatSession,
   recoverInterruptedRuns,
   removeChatContainer,
+  renameChatContainer,
+  renameChatSession,
   saveDraftModel,
   saveDraftText,
   startSession,
@@ -237,6 +239,14 @@ const asContainerId = (value: unknown) => {
   }
 
   return value
+}
+
+const asText = (value: unknown, field: string) => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new AppError('chat.invalid', { message: field })
+  }
+
+  return value.trim()
 }
 
 const pickContainer = async (kind: unknown): Promise<ChatContainer | null> => {
@@ -887,6 +897,20 @@ export const registerChatSessions = () => {
     broadcastSessions()
   })
 
+  ipcMain.handle('chat:renameContainer', (_event, value: unknown, name: unknown) => {
+    let container: ChatContainer
+
+    try {
+      container = renameChatContainer(asContainerId(value), asText(name, 'container name'))
+    } catch (error) {
+      throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+    }
+
+    broadcastContainers()
+
+    return container
+  })
+
   ipcMain.handle('chat:get', (_event, value: unknown) => {
     const session = readSession(asId(value))
 
@@ -964,6 +988,21 @@ export const registerChatSessions = () => {
   ipcMain.handle('chat:setModel', (_event, value: unknown, ref: unknown) =>
     setModel(asId(value), asModelRef(ref)),
   )
+
+  ipcMain.handle('chat:renameSession', (_event, value: unknown, title: unknown) => {
+    let session: ChatSession
+
+    try {
+      session = renameChatSession(asId(value), asText(title, 'session title'))
+    } catch (error) {
+      throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+    }
+
+    broadcastSessions()
+    // The window that has the renamed conversation on screen reads the title from its state, not
+    // from the list
+    emitState(session)
+  })
 
   ipcMain.handle('chat:archive', (_event, value: unknown) => {
     const id = asId(value)
