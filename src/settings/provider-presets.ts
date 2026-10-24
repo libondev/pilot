@@ -114,6 +114,32 @@ export const providerPresets: ProviderPreset[] = [
     ],
   },
   {
+    id: 'mimo',
+    name: 'Xiaomi MiMo',
+    baseUrl: 'https://token-plan-cn.xiaomimimo.com/v1',
+    protocol: 'openai-completions',
+    auth: 'api-key',
+    // The endpoint is not one pi recognizes; its thinking.type switch is filled in per level
+    thinkingParams: {
+      off: { thinking: { type: 'disabled' } },
+      low: { thinking: { type: 'enabled' } },
+      medium: { thinking: { type: 'enabled' } },
+      high: { thinking: { type: 'enabled' } },
+    },
+    models: [
+      model('mimo-v2.6-pro', 'MiMo v2.6 Pro', {
+        contextWindow: 1_048_576,
+        maxTokens: 131_072,
+        reasoning: true,
+      }),
+      model('mimo-v2.6-flash', 'MiMo v2.6 Flash', {
+        contextWindow: 1_048_576,
+        maxTokens: 131_072,
+        reasoning: true,
+      }),
+    ],
+  },
+  {
     id: 'ollama',
     name: 'Ollama',
     baseUrl: 'http://localhost:11434/v1',

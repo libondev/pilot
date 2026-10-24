@@ -60,6 +60,17 @@ export const defaultChatThinkingLevel: ChatThinkingLevel = 'medium'
 export const isChatThinkingLevel = (value: unknown): value is ChatThinkingLevel =>
   typeof value === 'string' && (chatThinkingLevels as readonly string[]).includes(value)
 
+/**
+ * Where the prompt tokens went. `systemPrompt` and `tools` are estimates of the fixed part every
+ * request pays; `messages` is the measured prompt minus them, so the three add up to the exact
+ * number of prompt tokens the provider reported.
+ */
+export type ChatUsageContext = {
+  systemPrompt: number
+  tools: number
+  messages: number
+}
+
 export type ChatUsage = {
   input: number
   output: number
@@ -67,12 +78,19 @@ export type ChatUsage = {
   cacheRead: number
   cacheWrite: number
   totalTokens: number
+  /** Absent on replies that measured no prompt, and on rows stored before the split was tracked. */
+  context?: ChatUsageContext
 }
 
 /** One run can hold several of these in order: a reply may think, answer, call a tool and answer again. */
 export type ChatPart =
   | { id: string; type: 'text'; text: string }
-  | { id: string; type: 'thinking'; text: string }
+  | {
+      id: string
+      type: 'thinking'
+      text: string
+      durationMs?: number
+    }
   | {
       /** The provider's tool call id, which is what a replayed transcript must name. */
       id: string
@@ -83,6 +101,8 @@ export type ChatPart =
       /** Absent while the call is still running. */
       output?: string
       isError?: boolean
+      /** How long the tool took to run; absent while it runs and for parts stored before this was tracked. */
+      durationMs?: number
     }
 
 export type ChatMessage = {
@@ -207,8 +227,15 @@ const isPart = (value: unknown): value is ChatPart => {
     return false
   }
 
-  if (value.type === 'text' || value.type === 'thinking') {
+  if (value.type === 'text') {
     return typeof value.text === 'string'
+  }
+
+  if (value.type === 'thinking') {
+    return (
+      typeof value.text === 'string' &&
+      (value.durationMs === undefined || typeof value.durationMs === 'number')
+    )
   }
 
   return (
@@ -216,7 +243,8 @@ const isPart = (value: unknown): value is ChatPart => {
     typeof value.name === 'string' &&
     typeof value.input === 'string' &&
     (value.output === undefined || typeof value.output === 'string') &&
-    (value.isError === undefined || typeof value.isError === 'boolean')
+    (value.isError === undefined || typeof value.isError === 'boolean') &&
+    (value.durationMs === undefined || typeof value.durationMs === 'number')
   )
 }
 
@@ -230,6 +258,37 @@ export const parseChatParts = (value: unknown): ChatPart[] | undefined => {
     const parsed: unknown = JSON.parse(value)
 
     return Array.isArray(parsed) ? parsed.filter(isPart) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Stored context splits are JSON, so a hand-edited or truncated value is dropped, not shown. */
+export const parseChatUsageContext = (value: unknown): ChatUsageContext | undefined => {
+  if (typeof value !== 'string' || !value) {
+    return undefined
+  }
+
+  const isCount = (entry: unknown): entry is number =>
+    typeof entry === 'number' && Number.isFinite(entry) && entry >= 0
+
+  try {
+    const parsed: unknown = JSON.parse(value)
+
+    if (
+      isRecord(parsed) &&
+      isCount(parsed.systemPrompt) &&
+      isCount(parsed.tools) &&
+      isCount(parsed.messages)
+    ) {
+      return {
+        systemPrompt: parsed.systemPrompt,
+        tools: parsed.tools,
+        messages: parsed.messages,
+      }
+    }
+
+    return undefined
   } catch {
     return undefined
   }

@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import type { ChatSessionStatus } from '../../../shared/chat/chat.js'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import {
   containerOf,
   containerValue,
@@ -109,11 +109,25 @@ const confirmRemove = () => {
 // remove popover's row is.
 const renaming = ref('')
 const renameText = ref('')
+const renameInput = shallowRef<HTMLInputElement | null>(null)
 
 const beginRename = (value: string) => {
   renaming.value = value
   renameText.value = containerOf(value)?.name ?? sessionOf(value)?.title ?? ''
 }
+
+watch(
+  () => renaming.value,
+  async (value) => {
+    if (!value) {
+      return
+    }
+
+    await nextTick()
+    renameInput.value?.focus()
+    renameInput.value?.select()
+  },
+)
 
 const commitRename = () => {
   const value = renaming.value
@@ -228,14 +242,12 @@ const commitRename = () => {
           </template>
 
           <template #node-content="{ node }">
-            <PInput
+            <input
               v-if="renaming && node.value === renaming"
+              ref="renameInput"
               v-model="renameText"
-              size="sm"
-              autofocus
-              select-on-focus
-              :clear-on-press-escape="false"
-              class="pe-1"
+              spellcheck="false"
+              class="appearance-none outline-none"
               @click.stop
               @keydown.stop.escape="renaming = ''"
               @change="commitRename"

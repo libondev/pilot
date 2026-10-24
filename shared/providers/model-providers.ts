@@ -3,12 +3,17 @@ import type {
   ModelProvider,
   ModelProviderConfig,
   ProviderDraft,
+  ProviderThinkingParams,
 } from './model-provider-schema.js'
 import { AppError } from '../core/app-error.js'
 import { isRecord } from '../core/guards.js'
 import { isCredentialId } from '../credentials/credentials.js'
 import { patchJsonFile, readJson, dataPath } from '../storage/json-file.js'
-import { isModelProviderAuth, isModelProviderProtocol } from './model-provider-schema.js'
+import {
+  isModelProviderAuth,
+  isModelProviderProtocol,
+  thinkingParamLevelValues,
+} from './model-provider-schema.js'
 
 export type {
   ModelDefinition,
@@ -24,6 +29,7 @@ export {
   defaultProviderProtocol,
   isModelProviderAuth,
   isModelProviderProtocol,
+  thinkingParamLevels,
   providerAuthValues,
   providerProtocols,
 } from './model-provider-schema.js'
@@ -102,6 +108,31 @@ const parseModels = (value: unknown): ModelDefinition[] => {
   return models
 }
 
+/** Levels map to JSON objects; anything else cannot be merged into a request body. */
+const parseThinkingParams = (value: unknown): ProviderThinkingParams | undefined => {
+  if (value === undefined) {
+    return undefined
+  }
+
+  if (!isRecord(value)) {
+    throw new AppError('models.provider.thinkingParamsInvalid')
+  }
+
+  const params: ProviderThinkingParams = {}
+
+  for (const [level, entry] of Object.entries(value)) {
+    if (!thinkingParamLevelValues.includes(level) || !isRecord(entry)) {
+      throw new AppError('models.provider.thinkingParamsInvalid', { level })
+    }
+
+    if (Object.keys(entry).length > 0) {
+      params[level as keyof ProviderThinkingParams] = entry
+    }
+  }
+
+  return Object.keys(params).length > 0 ? params : undefined
+}
+
 const parseProvider = (value: unknown): ModelProviderConfig => {
   if (!isRecord(value)) {
     throw new AppError('models.provider.notObject')
@@ -133,6 +164,14 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
     throw new AppError('models.provider.authUnknown', { auth: describe(auth) })
   }
 
+  if (value.thinkingFormat !== undefined) {
+    throw new AppError('models.provider.thinkingFormatRemoved', {
+      thinkingFormat: describe(value.thinkingFormat),
+    })
+  }
+
+  const thinkingParams = parseThinkingParams(value.thinkingParams)
+
   const candidate = value.credential
   let credential: string | undefined
 
@@ -150,6 +189,7 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
     protocol,
     auth,
     models: parseModels(value.models),
+    ...(thinkingParams ? { thinkingParams } : {}),
     ...(credential ? { credential } : {}),
   }
 }

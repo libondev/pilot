@@ -23,6 +23,7 @@ import {
   defaultChatThinkingLevel,
   isChatThinkingLevel,
   parseChatParts,
+  parseChatUsageContext,
 } from './chat.js'
 import { parseWorkspaceRoots, readWorkspaceRoots } from './workspace-file.js'
 
@@ -80,6 +81,7 @@ type MessageRow = {
   cache_read_tokens: number | null
   cache_write_tokens: number | null
   total_tokens: number | null
+  context_breakdown: string | null
   duration_ms: number | null
 }
 
@@ -124,12 +126,15 @@ const usageOf = (row: MessageRow): ChatUsage | undefined => {
     return undefined
   }
 
+  const context = parseChatUsageContext(row.context_breakdown)
+
   return {
     input: row.input_tokens ?? 0,
     output: row.output_tokens ?? 0,
     cacheRead: row.cache_read_tokens ?? 0,
     cacheWrite: row.cache_write_tokens ?? 0,
     totalTokens: row.total_tokens ?? 0,
+    ...(context ? { context } : {}),
   }
 }
 
@@ -367,9 +372,9 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     `insert into messages
        (id, session_id, seq, role, content, parts, created_at, error, interrupted,
         input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens,
-        duration_ms)
+        context_breakdown, duration_ms)
      values (?, ?, (select coalesce(max(seq), 0) + 1 from messages where session_id = ?),
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.sessionId,
@@ -385,6 +390,7 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     message.usage?.cacheRead ?? null,
     message.usage?.cacheWrite ?? null,
     message.usage?.totalTokens ?? null,
+    message.usage?.context ? JSON.stringify(message.usage.context) : null,
     message.durationMs ?? null,
   )
 }
@@ -406,7 +412,7 @@ export const readChatSession = (id: string): ChatSession | undefined => {
     .prepare(
       `select id, role, content, parts, created_at, error, interrupted,
               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-              total_tokens, duration_ms
+              total_tokens, context_breakdown, duration_ms
          from messages where session_id = ? order by seq`,
     )
     .all(id) as MessageRow[]

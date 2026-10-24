@@ -30,6 +30,7 @@ import {
 } from '../../composables/use-chat.js'
 import { errorText } from '../../i18n/errors.js'
 import ChatParts from './ChatParts.vue'
+import ChatUsageBreakdown from './ChatUsageBreakdown.vue'
 import ModelSelect from './ModelSelect.vue'
 
 const props = defineProps<{ sessionId?: string; containerId?: string }>()
@@ -171,8 +172,8 @@ const contextPercent = computed(() =>
 
 const contextText = computed(() =>
   t('chat.contextUsage', {
-    used: n(contextUsed.value),
-    limit: n(contextLimit.value),
+    used: n(contextUsed.value, 'tokens'),
+    limit: n(contextLimit.value, 'tokens'),
     percent: contextPercent.value.toFixed(1),
   }),
 )
@@ -183,6 +184,14 @@ const contextGaugeColors = {
   70: 'var(--color-amber-600)',
   80: 'var(--color-red-600)',
   90: 'var(--color-red-900)',
+}
+
+const effortSliderColors = {
+  0: 'var(--color-gray-500)',
+  1: 'var(--color-blue-600)',
+  2: 'var(--color-amber-700)',
+  3: 'var(--color-red-800)',
+  4: 'linear-gradient(90deg, var(--color-blue-600), var(--color-amber-700), var(--color-red-800))',
 }
 
 // The slider keeps the level it is showing; the stored one is only the starting point, and a save
@@ -257,8 +266,8 @@ const stop = () => {
     </p>
 
     <PBubbleGroup
-      class="flex-1 min-h-0 p-2"
-      :items="chatItems"
+      class="flex-1 min-h-0 px-2 pbs-2 pbe-30"
+      :data="[...chatItems]"
       data-key="id"
       :item-size="96"
       :over-scan="3"
@@ -269,11 +278,7 @@ const stop = () => {
           :role="item.role"
           :variant="item.role === 'user' ? 'default' : 'ghost'"
         >
-          <ChatParts
-            v-if="item.role === 'assistant'"
-            :parts="item.parts"
-            :content="item.content"
-          />
+          <ChatParts v-if="item.role === 'assistant'" :parts="item.parts" :content="item.content" />
           <template v-else>{{ item.content }}</template>
 
           <PNote v-if="item.interrupted" variant="warning" class="mt-2">
@@ -285,12 +290,24 @@ const stop = () => {
           </PNote>
 
           <template v-if="item.usage || item.durationMs" #footer>
-            <div class="flex items-center text-[11px] gap-2 text-foreground-secondary ps-2.5 -mbs-1">
-              <span v-if="item.usage">
-                {{
-                  $t('chat.tokens', { count: item.usage.totalTokens }, item.usage.totalTokens)
-                }}
-              </span>
+            <div
+              class="flex items-center text-[11px] gap-2 text-foreground-secondary ps-2.5 -mbs-1"
+            >
+              <PTooltip v-if="item.usage">
+                <span>
+                  {{
+                    $t(
+                      'chat.tokens',
+                      { count: $n(item.usage.totalTokens, 'tokens') },
+                      item.usage.totalTokens,
+                    )
+                  }}
+                </span>
+
+                <template #content>
+                  <ChatUsageBreakdown :usage="item.usage" />
+                </template>
+              </PTooltip>
 
               <template v-if="item.durationMs">
                 <span>·</span>
@@ -305,7 +322,7 @@ const stop = () => {
           <PShimmerText
             v-else
             :text="t('chat.thinking')"
-            class="text-foreground-secondary"
+            class="text-foreground-secondary leading-relaxed"
             variant="tonic"
           />
         </PBubble>
@@ -313,7 +330,9 @@ const stop = () => {
     </PBubbleGroup>
 
     <div class="shrink-0 p-2">
-      <div class="border flex flex-col bg-background-200 rounded-xl p-1 gap-1">
+      <div
+        class="border flex max-w-[980px] mx-auto flex-col bg-background-200 rounded-xl p-1 gap-1"
+      >
         <textarea
           v-model="chatComposer"
           rows="3"
@@ -332,7 +351,7 @@ const stop = () => {
           <PPopover
             v-if="chatThinkingSupported"
             trigger="click"
-            position="top-start"
+            position="top"
             :disabled="chatStreaming"
             :fill-trigger-width="false"
             content-class="w-56 rounded-xl border bg-background-100 p-4 shadow-lg"
@@ -355,6 +374,7 @@ const stop = () => {
 
               <PEffortSlider
                 :key="effortSliderKey"
+                :colors="effortSliderColors"
                 :options="effortOptions"
                 :default-value="chatEffort"
                 @change="changeEffort"
@@ -362,8 +382,15 @@ const stop = () => {
             </template>
           </PPopover>
 
-          <PTooltip v-if="contextLimit" :content="contextText">
+          <PTooltip v-if="contextLimit">
             <PGauge :model-value="contextPercent" size="xs" :colors="contextGaugeColors" />
+
+            <template #content>
+              <div class="text-xs">
+                <div>{{ contextText }}</div>
+                <ChatUsageBreakdown v-if="lastUsage" :usage="lastUsage" class="mt-1" />
+              </div>
+            </template>
           </PTooltip>
 
           <div class="flex-1" />

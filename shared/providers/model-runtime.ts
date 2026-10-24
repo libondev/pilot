@@ -3,6 +3,7 @@ import type {
   ModelDefinition,
   ModelProvider,
   ModelProviderProtocol,
+  ProviderThinkingParams,
 } from './model-provider-schema.js'
 import type {
   Api,
@@ -17,6 +18,7 @@ import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messag
 import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generative-ai.lazy'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
+import { detectThinkingParams } from './thinking-params.js'
 
 /** What a model without a declared window is measured against, in the chat and in the request. */
 export const defaultContextWindow = 128_000
@@ -37,13 +39,15 @@ export const providerStreams = (protocol: ModelProviderProtocol): ProviderStream
 }
 
 /**
- * Values pi-ai needs that the settings form does not ask for. Thinking needs both sides to agree:
- * the model declares the capability, the chat asks for a level above `off`.
+ * Values pi-ai needs that the settings form does not ask for. `reasoning` must mirror the model's
+ * declared capability regardless of what a run asks for: pi only sends the provider's explicit
+ * disable flag for a model that declares reasoning, and providers whose thinking is on by default
+ * think anyway without it.
  */
 const toPiModel = (
   provider: ModelProvider,
   model: ModelDefinition,
-  thinking: boolean,
+  thinkingParams: ProviderThinkingParams | undefined,
 ): Model<Api> => ({
   id: model.id,
   name: model.name ?? model.id,
@@ -52,10 +56,19 @@ const toPiModel = (
   baseUrl: provider.baseUrl,
   input: ['text'] as ModelInputModality[],
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  reasoning: thinking && Boolean(model.reasoning),
+  reasoning: Boolean(model.reasoning),
   contextWindow: model.contextWindow ?? defaultContextWindow,
   maxTokens: model.maxTokens ?? 8_192,
+  // pi merges the level's object into the request body only when that level is requested, so
+  // `off` entries are the one thing that can reach an endpoint pi does not recognize
+  ...(thinkingParams ? { samplingParamsByThinkingLevel: thinkingParams } : {}),
 })
+
+/** Explicit settings win; otherwise a known endpoint is detected, otherwise pi guesses alone. */
+const thinkingParamsOf = (provider: ModelProvider): ProviderThinkingParams | undefined =>
+  provider.protocol === 'openai-completions'
+    ? (provider.thinkingParams ?? detectThinkingParams(provider.baseUrl))
+    : undefined
 
 const providerAuth = (provider: ModelProvider, resolveKey: ProviderKeyResolver): ProviderAuth => ({
   apiKey: {
@@ -77,8 +90,6 @@ const providerAuth = (provider: ModelProvider, resolveKey: ProviderKeyResolver):
 export const createModelRuntime = (
   providers: ModelProvider[],
   resolveKey: ProviderKeyResolver,
-  /** Whether the chat asked for a level above `off`; the model still has to declare the capability. */
-  thinking: boolean,
 ): Models => {
   const models = createModels()
 
@@ -87,13 +98,15 @@ export const createModelRuntime = (
       continue
     }
 
+    const thinkingParams = thinkingParamsOf(provider)
+
     models.setProvider(
       createProvider({
         id: provider.id,
         name: provider.name,
         baseUrl: provider.baseUrl,
         auth: providerAuth(provider, resolveKey),
-        models: provider.models.map((model) => toPiModel(provider, model, thinking)),
+        models: provider.models.map((model) => toPiModel(provider, model, thinkingParams)),
         api: providerStreams(provider.protocol),
       }),
     )

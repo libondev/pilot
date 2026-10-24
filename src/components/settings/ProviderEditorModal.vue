@@ -2,14 +2,19 @@
 import type {
   ModelDefinition,
   ProviderDraft,
+  ProviderThinkingParams,
+  ThinkingParamLevel,
 } from '../../../shared/providers/model-provider-schema.js'
 import type { ProviderSource } from '../../settings/provider-drafts.js'
 import { computed, reactive, ref, watch } from 'vue'
+import { isRecord } from '../../../shared/core/guards.js'
 import {
   isModelProviderAuth,
   isModelProviderProtocol,
   providerProtocols,
+  thinkingParamLevels,
 } from '../../../shared/providers/model-provider-schema.js'
+import { thinkingSwitchPresets } from '../../../shared/providers/thinking-params.js'
 import {
   credentialAvailability,
   credentialOf,
@@ -27,6 +32,7 @@ import {
   emptyDraft,
 } from '../../settings/provider-drafts.js'
 import { providerPresets } from '../../settings/provider-presets.js'
+import { useThinkingSwitchOptions } from '../../settings/thinking-params.js'
 
 const props = defineProps<{ provider: ProviderSource | null }>()
 const open = defineModel<boolean>({ required: true })
@@ -34,6 +40,7 @@ const open = defineModel<boolean>({ required: true })
 const { t } = useI18n()
 
 const protocolLabel = useProtocolLabel()
+const thinkingSwitchOptions = useThinkingSwitchOptions()
 
 const draft = ref<ProviderDraft>(emptyDraft())
 const presetId = ref('custom')
@@ -76,6 +83,26 @@ const protocolOptions = computed(() =>
   providerProtocols.map((value) => ({ value, label: protocolLabel(value) })),
 )
 
+// Locale-independent on purpose: it is the JSON shape itself, which the catalogs cannot hold —
+// vue-i18n reads raw braces as placeholder syntax
+const thinkingParamsPlaceholder = '{"thinking":{"type":"disabled"}}'
+
+// JSON strings while editing; they are parsed into `thinkingParams` only when the draft is saved
+const thinkingParamsText = reactive<Record<ThinkingParamLevel, string>>({
+  off: '',
+  low: '',
+  medium: '',
+  high: '',
+})
+
+const quickSwitch = ref('')
+
+const syncThinkingParamsText = (params: ProviderThinkingParams | undefined) => {
+  for (const level of thinkingParamLevels) {
+    thinkingParamsText[level] = params?.[level] ? JSON.stringify(params[level]) : ''
+  }
+}
+
 const authOptions = computed(() =>
   authValues.map((value) => ({ value, label: t(authLabelKey(value)) })),
 )
@@ -93,6 +120,8 @@ const reset = () => {
   removeKey.value = false
   error.value = ''
   expanded.clear()
+  quickSwitch.value = ''
+  syncThinkingParamsText(draft.value.thinkingParams)
 }
 
 watch(
@@ -108,7 +137,27 @@ watch(
 const changeProtocol = (value: unknown) => {
   if (isModelProviderProtocol(value)) {
     draft.value.protocol = value
+
+    // Only the OpenAI-compatible protocol takes thinking parameters; stale ones must not persist
+    if (value !== 'openai-completions') {
+      draft.value.thinkingParams = undefined
+      quickSwitch.value = ''
+      syncThinkingParamsText(undefined)
+    }
   }
+}
+
+// The select is an action, not a state: picking a switch fills the four fields, Clear empties them
+const applyThinkingSwitch = (value: unknown) => {
+  quickSwitch.value = typeof value === 'string' ? value : ''
+
+  if (quickSwitch.value === '') {
+    syncThinkingParamsText(undefined)
+    return
+  }
+
+  const preset = thinkingSwitchPresets.find((entry) => entry.id === quickSwitch.value)
+  syncThinkingParamsText(preset?.params)
 }
 
 const changeAuth = (value: unknown) => {
@@ -134,6 +183,8 @@ const applyPreset = (value: unknown) => {
   if (value === 'custom') {
     draft.value = emptyDraft()
     removeKey.value = false
+    quickSwitch.value = ''
+    syncThinkingParamsText(undefined)
     return
   }
 
@@ -145,6 +196,8 @@ const applyPreset = (value: unknown) => {
 
   draft.value = draftFromPreset(preset)
   removeKey.value = false
+  quickSwitch.value = ''
+  syncThinkingParamsText(draft.value.thinkingParams)
 }
 
 const addModel = () => {
@@ -236,6 +289,38 @@ const toggleSavedKey = () => {
   }
 }
 
+// Null means a field does not parse; the caller already put the message in `error`
+const thinkingParamsOfForm = (): ProviderThinkingParams | null => {
+  const params: ProviderThinkingParams = {}
+
+  for (const level of thinkingParamLevels) {
+    const text = thinkingParamsText[level].trim()
+
+    if (!text) {
+      continue
+    }
+
+    let parsed: unknown
+
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      parsed = undefined
+    }
+
+    if (!isRecord(parsed) || Object.keys(parsed).length === 0) {
+      error.value = t('settings.providers.form.thinkingParamsInvalid', {
+        level: t(`chat.effort.${level}`),
+      })
+      return null
+    }
+
+    params[level] = parsed
+  }
+
+  return params
+}
+
 // The main process owns the rules (shared/providers/model-providers.ts) and rejects with a coded error, which
 // errorText translates, so the form does not repeat the checks.
 const save = async () => {
@@ -245,12 +330,19 @@ const save = async () => {
   try {
     await pendingPrefill
 
+    const thinkingParams = thinkingParamsOfForm()
+
+    if (thinkingParams === null) {
+      return
+    }
+
     await saveModelProvider({
       ...(props.provider ? { id: props.provider.id } : {}),
       name: draft.value.name,
       baseUrl: draft.value.baseUrl,
       protocol: draft.value.protocol,
       auth: draft.value.auth,
+      ...(Object.keys(thinkingParams).length > 0 ? { thinkingParams } : {}),
       models: draft.value.models,
       ...(draft.value.auth === 'api-key' && !removeKey.value && draft.value.apiKey
         ? { apiKey: draft.value.apiKey }
@@ -331,6 +423,37 @@ const save = async () => {
           @update:model-value="changeProtocol"
         />
       </label>
+
+      <div v-if="draft.protocol === 'openai-completions'">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-foreground">
+            {{ t('settings.providers.form.thinkingParams') }}
+          </span>
+
+          <PSelect
+            class="w-60"
+            :model-value="quickSwitch"
+            :options="thinkingSwitchOptions"
+            @update:model-value="applyThinkingSwitch"
+          />
+        </div>
+
+        <p class="mt-1 text-xs text-foreground-secondary">
+          {{ t('settings.providers.form.thinkingParamsHint') }}
+        </p>
+
+        <div class="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
+          <template v-for="level in thinkingParamLevels" :key="level">
+            <span class="text-xs text-foreground-secondary">{{ t(`chat.effort.${level}`) }}</span>
+
+            <PInput
+              v-model="thinkingParamsText[level]"
+              :placeholder="level === 'off' ? thinkingParamsPlaceholder : ''"
+              autocomplete="off"
+            />
+          </template>
+        </div>
+      </div>
 
       <label class="block">
         <span class="mb-1.5 block text-xs font-medium text-foreground">

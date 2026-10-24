@@ -2,6 +2,7 @@ import type {
   ModelDefinition,
   ModelProviderAuth,
   ModelProviderProtocol,
+  ProviderThinkingParams,
   ProviderDraft,
 } from '../../shared/providers/model-provider-schema.js'
 import type { ProviderPreset } from './provider-presets.js'
@@ -21,6 +22,7 @@ export type ProviderSource = {
   readonly baseUrl: string
   readonly protocol: ModelProviderProtocol
   readonly auth: ModelProviderAuth
+  readonly thinkingParams?: ProviderThinkingParams
   readonly credential?: string
   readonly models: readonly Readonly<ModelDefinition>[]
 }
@@ -46,6 +48,7 @@ export const draftFromProvider = (provider: ProviderSource): ProviderDraft => ({
   baseUrl: provider.baseUrl,
   protocol: provider.protocol,
   auth: provider.auth,
+  ...(provider.thinkingParams ? { thinkingParams: provider.thinkingParams } : {}),
   models: provider.models.map((model) => ({ ...model })),
   apiKey: '',
 })
@@ -55,6 +58,7 @@ export const draftFromPreset = (preset: ProviderPreset): ProviderDraft => ({
   baseUrl: preset.baseUrl,
   protocol: preset.protocol,
   auth: preset.auth,
+  ...(preset.thinkingParams ? { thinkingParams: preset.thinkingParams } : {}),
   models: preset.models.map((model) => ({ ...model })),
   apiKey: '',
 })

@@ -54,7 +54,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="chat-markdown markdown-body prose">
+  <div class="chat-markdown markdown-body prose leading-relaxed">
     <Suspense>
       <Markdown :value="shown" :streaming="streaming" :components="components" />
 
@@ -73,8 +73,6 @@ onUnmounted(() => {
 }
 
 .prose {
-  line-height: 1.75;
-
   b,
   h1,
   h2,

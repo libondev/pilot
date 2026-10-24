@@ -17,6 +17,17 @@ export type ModelProviderAuth = (typeof providerAuthValues)[number]
 
 export const defaultProviderAuth: ModelProviderAuth = 'api-key'
 
+/**
+ * Arbitrary request-body parameters injected per thinking level on an `openai-completions`
+ * endpoint. pi merges them into the body last, so they also override named fields: an endpoint
+ * whose docs say `thinking: {"type": "disabled"}` gets exactly that as the `off` entry.
+ */
+export const thinkingParamLevels = ['off', 'low', 'medium', 'high'] as const
+
+export type ThinkingParamLevel = (typeof thinkingParamLevels)[number]
+
+export type ProviderThinkingParams = Partial<Record<ThinkingParamLevel, Record<string, unknown>>>
+
 export type ModelDefinition = {
   /** Model id sent to the provider, for example "deepseek-chat". */
   id: string
@@ -36,6 +47,12 @@ export type ModelProviderConfig = {
   protocol: ModelProviderProtocol
   /** `none` is for keyless local servers such as Ollama and LM Studio. */
   auth: ModelProviderAuth
+  /**
+   * Parameters injected into the request body for each thinking level; only read for the
+   * `openai-completions` protocol. Unset falls back to endpoint auto-detection in
+   * shared/providers/thinking-params.ts.
+   */
+  thinkingParams?: ProviderThinkingParams
   /**
    * Name of the entry in secrets.json. Absent until a key has been saved, and never inferred from
    * `id`: the field is the only thing that says where the key lives.
@@ -58,6 +75,7 @@ export type ProviderDraft = {
   baseUrl: string
   protocol: ModelProviderProtocol
   auth: ModelProviderAuth
+  thinkingParams?: ProviderThinkingParams
   models: ModelDefinition[]
   /** A new key to store; blank keeps the existing one. */
   apiKey?: string
@@ -70,3 +88,6 @@ export const isModelProviderProtocol = (value: unknown): value is ModelProviderP
 
 export const isModelProviderAuth = (value: unknown): value is ModelProviderAuth =>
   typeof value === 'string' && (providerAuthValues as readonly string[]).includes(value)
+
+/** Valid levels as a mutable string list, for validating parsed `thinkingParams` objects. */
+export const thinkingParamLevelValues = thinkingParamLevels as readonly string[]

@@ -16,7 +16,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 11
+const schemaVersion = 12
 
 const schema = `
 create table if not exists containers (
@@ -66,6 +66,7 @@ create table if not exists messages (
   cache_read_tokens  integer,
   cache_write_tokens integer,
   total_tokens       integer,
+  context_breakdown  text,
   duration_ms        integer,
   unique (session_id, seq)
 ) strict;
@@ -138,6 +139,8 @@ const addedColumns = [
   { table: 'messages', column: 'duration_ms', definition: 'integer' },
   { table: 'messages', column: 'cache_read_tokens', definition: 'integer' },
   { table: 'messages', column: 'cache_write_tokens', definition: 'integer' },
+  // Null on every reply written before the prompt was split into its parts.
+  { table: 'messages', column: 'context_breakdown', definition: 'text' },
 ]
 
 const missingColumns = (db: DatabaseSync) =>

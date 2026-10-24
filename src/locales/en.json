@@ -13,6 +13,8 @@
     "send": "Send",
     "stop": "Stop",
     "thinking": "Thinking…",
+    "thought": "Thought",
+    "thoughtFor": "Thought for {duration}",
     "effort": {
       "label": "Thinking effort",
       "current": "Thinking effort: {level}",
@@ -52,6 +54,13 @@
     "interrupted": "This reply was cut off when the app closed unexpectedly. The text above is the last snapshot that was saved.",
     "tokens": "{count} token | {count} tokens",
     "contextUsage": "{used} / {limit} tokens ({percent}%)",
+    "context": {
+      "systemPrompt": "System prompt",
+      "tools": "Tool schemas",
+      "messages": "Messages",
+      "output": "Output",
+      "total": "Total"
+    },
     "duration": "{seconds}s"
   },
   "errors": {
@@ -120,7 +129,9 @@
         "nameRequired": "Every provider needs a name.",
         "notFound": "No provider with id \"{id}\" is configured.",
         "notObject": "Each provider must be a JSON object.",
-        "protocolUnknown": "Unknown provider protocol: {protocol}."
+        "protocolUnknown": "Unknown provider protocol: {protocol}.",
+        "thinkingFormatRemoved": "The \"thinkingFormat\" field was replaced by \"thinkingParams\".",
+        "thinkingParamsInvalid": "Thinking parameters must map \"off\", \"low\", \"medium\" or \"high\" to a JSON object."
       }
     }
   },
@@ -179,6 +190,9 @@
         "baseUrl": "API base URL",
         "baseUrlPlaceholder": "https://api.deepseek.com/v1",
         "protocol": "API format",
+        "thinkingParams": "Thinking parameters",
+        "thinkingParamsHint": "Merged into the request body per thinking level; leave empty to rely on auto-detection. Copy the switch from the endpoint's docs — the off-level box shows an example.",
+        "thinkingParamsInvalid": "The {level} thinking parameter is not a valid JSON object.",
         "apiKey": "API key",
         "apiKeyPlaceholder": "Paste the API key",
         "removeKey": "Remove saved key",
@@ -200,6 +214,13 @@
         "openaiResponses": "OpenAI Responses",
         "anthropic": "Anthropic",
         "google": "Google Gemini"
+      },
+      "thinkingSwitches": {
+        "clear": "Clear",
+        "thinkingType": "thinking.type (DeepSeek / MiMo / GLM)",
+        "enableThinking": "enable_thinking (Qwen / DashScope)",
+        "qwenChatTemplate": "chat_template_kwargs (vLLM / SGLang Qwen)",
+        "reasoningEffort": "reasoning_effort"
       }
     },
     "startup": {

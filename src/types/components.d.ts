@@ -15,6 +15,7 @@ declare module 'vue' {
     AppSidebar: typeof import('./../components/layout/AppSidebar.vue')['default']
     ChatMarkdown: typeof import('./../components/chat/ChatMarkdown.vue')['default']
     ChatParts: typeof import('./../components/chat/ChatParts.vue')['default']
+    ChatUsageBreakdown: typeof import('./../components/chat/ChatUsageBreakdown.vue')['default']
     ChatView: typeof import('./../components/chat/ChatView.vue')['default']
     ConfirmDeleteModal: typeof import('./../components/common/ConfirmDeleteModal.vue')['default']
     ITablerArchive: typeof import('~icons/tabler/archive')['default']

@@ -22,6 +22,7 @@ import type {
   ToolResultMessage,
 } from '@earendil-works/pi-ai'
 import type { OpenDialogOptions } from 'electron'
+import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { createCodingTools, createReadOnlyTools } from '@earendil-works/pi-coding-agent'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
@@ -108,7 +109,7 @@ const broadcastContainers = () => {
 }
 
 const stateOf = (session: ChatSession): ChatSessionState => ({
-  session,
+  session: withHistoricalBreakdown(session),
   streaming: running.has(session.id),
   partial: partials.get(session.id) ?? '',
   parts: partialParts.get(session.id) ?? [],
@@ -404,6 +405,83 @@ const usageOf = (message: AssistantMessage): ChatUsage => ({
   totalTokens: message.usage.totalTokens,
 })
 
+/** Only the fields a provider serialises reach the wire; the tool objects also carry executable code. */
+const estimateToolsTokens = (tools: { name: string; description: string; parameters: unknown }[]) =>
+  estimateTextTokens(
+    JSON.stringify(
+      tools.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      })),
+    ),
+  )
+
+/**
+ * Splits the measured prompt into its fixed part (estimated) and the conversation itself (the
+ * remainder), so the parts add up to the exact prompt the provider reported. pi-ai's adapters keep
+ * `input`, `cacheRead` and `cacheWrite` disjoint, so their sum is the whole prompt: system prompt,
+ * tool schemas and messages together.
+ */
+const withContextBreakdown = (
+  usage: ChatUsage | undefined,
+  fixed: { systemPrompt: number; tools: number } | undefined,
+): ChatUsage | undefined => {
+  if (!usage || !fixed) {
+    return usage
+  }
+
+  const prompt = usage.input + usage.cacheRead + usage.cacheWrite
+
+  if (prompt <= 0) {
+    return usage
+  }
+
+  return {
+    ...usage,
+    context: {
+      systemPrompt: fixed.systemPrompt,
+      tools: fixed.tools,
+      messages: Math.max(0, prompt - fixed.systemPrompt - fixed.tools),
+    },
+  }
+}
+
+// The fixed part is a pure function of the working directory, so it is computed once per directory.
+const fixedPromptCache = new Map<string, { systemPrompt: number; tools: number }>()
+
+const fixedPromptTokensFor = (cwd: string) => {
+  let fixed = fixedPromptCache.get(cwd)
+
+  if (!fixed) {
+    fixed = {
+      systemPrompt: estimateTextTokens(systemPrompt(cwd)),
+      tools: estimateToolsTokens(toolsOf(cwd)),
+    }
+    fixedPromptCache.set(cwd, fixed)
+  }
+
+  return fixed
+}
+
+/**
+ * Replies stored before the split was tracked never learned their breakdown, but their measured
+ * usage survives: estimating the same fixed parts again on read fills the history in without
+ * re-running it. A reply that already carries one keeps what its own run recorded.
+ */
+const withHistoricalBreakdown = (session: ChatSession): ChatSession => {
+  const fixed = fixedPromptTokensFor(workingDirOf(session))
+
+  return {
+    ...session,
+    messages: session.messages.map((message) =>
+      message.usage && !message.usage.context
+        ? { ...message, usage: withContextBreakdown(message.usage, fixed) }
+        : message,
+    ),
+  }
+}
+
 const runFailure = (detail?: string) =>
   new AppError('chat.runFailed', {
     message: redactSecrets(detail?.trim() || 'Unknown provider error'),
@@ -457,6 +535,8 @@ const run = async (
 ) => {
   const id = session.id
   let final: AssistantMessage | undefined
+  // The fixed part of the prompt, estimated once where the tools and the prompt text are built
+  let fixedPromptTokens: { systemPrompt: number; tools: number } | undefined
   let detail: string | undefined
   let text = ''
   let pending = ''
@@ -522,7 +602,7 @@ const run = async (
     const resolveKey: ProviderKeyResolver = (entry) =>
       entry.credential ? credentialStore.get(entry.credential) : undefined
     const effort = session.effort
-    const models = createModelRuntime(providers, resolveKey, effort !== 'off')
+    const models = createModelRuntime(providers, resolveKey)
     const model = models.getModel(provider.id, session.model.modelId)
 
     if (!model) {
@@ -531,6 +611,7 @@ const run = async (
 
     const cwd = workingDirOf(session)
     const tools = toolsOf(cwd)
+    fixedPromptTokens = fixedPromptTokensFor(cwd)
     const byName = new Map(tools.map((tool) => [tool.name, tool]))
     const messages = toPiMessages(session, provider)
     // Without a level the adapters never ask for thinking, even on a model that supports it
@@ -549,15 +630,33 @@ const run = async (
       const calls: ToolCall[] = []
       let current: AssistantMessage | undefined
       let thinking: ChatPart | undefined
+      let thinkingStartedAt = 0
+      let thinkingLastDeltaAt = 0
+
+      // OpenAI-compatible adapters only emit `thinking_end` when the whole response ends, so the
+      // clock stops at the last thinking delta and the first non-thinking event closes it instead.
+      const closeThinking = () => {
+        if (!thinking || thinking.type !== 'thinking' || thinking.durationMs !== undefined) {
+          return
+        }
+
+        thinking.durationMs = Math.round(
+          (thinkingLastDeltaAt || performance.now()) - thinkingStartedAt,
+        )
+        emit(thinking)
+      }
 
       for await (const event of stream) {
         if (event.type === 'text_delta') {
+          closeThinking()
           appendText(event.delta)
           continue
         }
 
         if (event.type === 'thinking_start') {
           thinking = { id: `p${partSeq++}`, type: 'thinking', text: '' }
+          thinkingStartedAt = performance.now()
+          thinkingLastDeltaAt = 0
           parts.push(thinking)
           emit(thinking)
           continue
@@ -565,6 +664,7 @@ const run = async (
 
         if (event.type === 'thinking_delta') {
           if (thinking) {
+            thinkingLastDeltaAt = performance.now()
             appendThinking(event.delta, thinking)
           }
 
@@ -574,6 +674,7 @@ const run = async (
         if (event.type === 'thinking_end') {
           if (thinking && thinking.type === 'thinking') {
             thinking.text = event.content
+            closeThinking()
             emit(thinking)
           }
 
@@ -582,6 +683,7 @@ const run = async (
         }
 
         if (event.type === 'toolcall_end') {
+          closeThinking()
           const part: ChatPart = {
             id: event.toolCall.id,
             type: 'tool',
@@ -623,11 +725,13 @@ const run = async (
         const tool = byName.get(call.name)
         let output: string
         let isError: boolean
+        let durationMs: number | undefined
 
         if (!tool) {
           output = `Unknown tool: ${call.name}`
           isError = true
         } else {
+          const startedAt = performance.now()
           try {
             const result = await tool.execute(call.id, call.arguments, controller.signal)
             output = toolOutputOf(result)
@@ -636,11 +740,13 @@ const run = async (
             output = messageOf(error)
             isError = true
           }
+          durationMs = Math.round(performance.now() - startedAt)
         }
 
         if (part?.type === 'tool') {
           part.output = output
           part.isError = isError
+          part.durationMs = durationMs
           emit(part)
         }
 
@@ -651,6 +757,7 @@ const run = async (
           content: [{ type: 'text', text: output }],
           isError,
           timestamp: Date.now(),
+          durationMs,
         })
       }
     }
@@ -676,7 +783,7 @@ const run = async (
     parts.push({ id: `p${partSeq++}`, type: 'text', text: content })
   }
 
-  const usage = final ? usageOf(final) : undefined
+  const usage = withContextBreakdown(final ? usageOf(final) : undefined, fixedPromptTokens)
   const durationMs = final?.durationMs
 
   try {

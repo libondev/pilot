@@ -9,6 +9,8 @@ import { DEFAULT_LOCALE, type AppLocale } from './locales.js'
 //
 // The messages are pre-compiled at build time by @intlify/unplugin-vue-i18n (see vite.config.ts), so
 // nothing compiles messages at runtime and the app needs no 'unsafe-eval' in its CSP.
+// Token counts read better compact than as full digits: `n(value, 'tokens')` renders 45231 as
+// "45.2K" in English and "4.5万" in Chinese, following each locale's own scaling unit.
 export const i18n = createI18n({
   legacy: false,
   globalInjection: true,
@@ -17,6 +19,14 @@ export const i18n = createI18n({
   messages: {
     en,
     'zh-CN': zhCN,
+  },
+  numberFormats: {
+    en: {
+      tokens: { notation: 'compact', maximumFractionDigits: 1 },
+    },
+    'zh-CN': {
+      tokens: { notation: 'compact', maximumFractionDigits: 1 },
+    },
   },
 })
 

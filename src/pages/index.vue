@@ -46,11 +46,11 @@ const add = async (kind: 'folder' | 'workspace') => {
   <ChatView v-if="containerId" :container-id="containerId" />
 
   <section v-else class="h-full min-h-0 overflow-y-auto">
-    <div class="mx-auto max-w-xl px-6 py-16">
+    <div class="mx-auto max-w-2xl px-6 py-16">
       <h1 class="text-lg font-medium text-foreground">{{ t('chat.pickWorkspace') }}</h1>
       <p class="mt-1 text-sm text-foreground-secondary">{{ t('chat.pickWorkspaceHint') }}</p>
 
-      <div class="my-3 flex items-center gap-2">
+      <div class="my-3 flex items-center gap-2 -ml-2.5">
         <PButton variant="ghost" @click="add('folder')">
           <template #prefix>
             <ITablerFolderPlus />
@@ -66,7 +66,7 @@ const add = async (kind: 'folder' | 'workspace') => {
         </PButton>
       </div>
 
-      <div class="space-y-1">
+      <div class="flex flex-col gap-1.5">
         <button
           v-for="container in chatContainers"
           :key="container.id"
