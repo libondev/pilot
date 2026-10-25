@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ChatModelRef } from '../../../shared/chat/chat.js'
-import type { ChatTocEntry } from '../../composables/chat/chat-toc.js'
+import type { TocItem, VirtualListScrollSource } from 'pxd'
 import { useHotkey } from '@tanstack/vue-hotkeys'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -21,13 +21,18 @@ import {
   chatSessions,
   chatStreaming,
 } from '../../composables/chat/state.js'
-import { useChatToc } from '../../composables/chat/use-chat-toc.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { errorText } from '../../i18n/errors.js'
 import ChatComposer from './ChatComposer.vue'
 import ChatParts from './ChatParts.vue'
 import ChatTocRail from './ChatTocRail.vue'
 import ChatUsageBreakdown from './ChatUsageBreakdown.vue'
+
+interface ChatTocEntry {
+  id: string
+  label: string
+  index: number
+}
 
 const props = defineProps<{ sessionId?: string; containerId?: string }>()
 
@@ -78,15 +83,10 @@ const chatItems = computed(() => {
 })
 
 // --- conversation outline rail --------------------------------------------------------------------
-// The rail's entries come from the session data (every question, not just the rendered ones); the
-// spy and the jump live in use-chat-toc.ts, following pxd's useScrollspy.
+// The rail's entries come from the session data (every question, not just the rendered ones); PToc's
+// data mode tracks and jumps through the group's `scrollSource`, so nothing scans the DOM.
 
-// The group's root element is the list's scroll container, so the probe line and the jump land on
-// it directly.
-const group = ref<{ $el: HTMLElement } | null>(null)
-const scroller = computed<HTMLElement | null>(() => group.value?.$el ?? null)
-// The list's own size estimate, so a far target can be approached before its row renders.
-const tocItemSize = 96
+const group = ref<{ scrollSource: VirtualListScrollSource } | null>(null)
 
 const tocEntries = computed<ChatTocEntry[]>(() => {
   const entries: ChatTocEntry[] = []
@@ -100,10 +100,36 @@ const tocEntries = computed<ChatTocEntry[]>(() => {
   return entries
 })
 
-const { activeId: activeTocId, scrollToMessage } = useChatToc({
-  scroller,
-  entries: tocEntries,
-  itemSize: tocItemSize,
+const tocData = computed<TocItem[]>(() =>
+  tocEntries.value.map((entry) => ({ id: entry.id, label: entry.label, level: 1 })),
+)
+
+// The outline lists only the questions, so its row indexes are remapped onto the list's.
+const scrollSource = computed<VirtualListScrollSource | null>(() => {
+  const source = group.value?.scrollSource
+
+  if (!source) {
+    return null
+  }
+
+  const indexes = tocEntries.value.map((entry) => entry.index)
+
+  return {
+    getOffsetForIndex: (index) => {
+      const itemIndex = indexes[index]
+
+      return itemIndex === undefined ? undefined : source.getOffsetForIndex(itemIndex)
+    },
+    getScrollOffset: () => source.getScrollOffset(),
+    getMaxScrollOffset: () => source.getMaxScrollOffset(),
+    scrollToIndex: (index, options) => {
+      const itemIndex = indexes[index]
+
+      if (itemIndex !== undefined) {
+        source.scrollToIndex(itemIndex, options)
+      }
+    },
+  }
 })
 
 // A draft has no title yet, so the header names the workspace it is about to be filed under.
@@ -190,13 +216,13 @@ const send = async (text: string) => {
       class="min-h-0 flex-1 px-4 pbs-4"
       :data="chatItems"
       data-key="id"
+      virtual
       :item-size="96"
       :over-scan="3"
     >
       <template #item="{ item }">
         <PBubble
           v-if="item.kind !== 'streaming'"
-          :data-chat-toc="item.role === 'user' ? item.id : undefined"
           :role="item.role"
           :variant="item.role === 'user' ? 'default' : 'ghost'"
         >
@@ -251,12 +277,7 @@ const send = async (text: string) => {
       </template>
     </PBubbleGroup>
 
-    <ChatTocRail
-      v-if="tocEntries.length > 1"
-      :items="tocEntries"
-      :active-id="activeTocId"
-      @select="scrollToMessage"
-    />
+    <ChatTocRail v-if="tocEntries.length > 1" :data="tocData" :source="scrollSource" />
 
     <ChatComposer @send="send" />
 
