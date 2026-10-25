@@ -17,11 +17,11 @@
     "thoughtFor": "已思考 {duration}",
     "effort": {
       "label": "思考强度",
-      "current": "当前思考强度：{level}",
       "off": "关",
       "low": "低",
       "medium": "中",
-      "high": "高"
+      "high": "高",
+      "max": "最大"
     },
     "model": "模型",
     "loading": "加载中…",
@@ -121,8 +121,10 @@
         "contextWindowInvalid": "上下文窗口必须是正数。",
         "idDuplicate": "模型 ID \"{id}\" 重复。",
         "idRequired": "每个模型都需要一个非空 ID。",
+        "maxEffortInvalid": "Max 档标记必须是 true 或 false。",
         "maxTokensInvalid": "最大输出必须是正数。",
-        "reasoningInvalid": "推理标记必须是 true 或 false。"
+        "reasoningInvalid": "推理标记必须是 true 或 false。",
+        "thinkingLevelsInvalid": "思考档位必须是 低/中/高/最大 的列表。"
       },
       "provider": {
         "authUnknown": "未知的服务商认证方式：{auth}。",
@@ -134,7 +136,7 @@
         "notObject": "每个服务商必须是一个 JSON 对象。",
         "protocolUnknown": "未知的服务商接口格式：{protocol}。",
         "thinkingFormatRemoved": "\"thinkingFormat\" 字段已被 \"thinkingParams\" 取代。",
-        "thinkingParamsInvalid": "思考参数必须把 关闭/低/中/高 映射到 JSON 对象。"
+        "thinkingParamsInvalid": "思考参数必须把 关闭/低/中/高/最大 映射到 JSON 对象。"
       }
     }
   },
@@ -147,16 +149,23 @@
   "settings": {
     "backHome": "返回首页",
     "cli": {
+      "description": "在终端里使用 pilot 命令。",
       "installed": "安装成功",
       "label": "启用 CLI"
     },
     "language": {
+      "description": "选择应用界面的显示语言。",
       "label": "语言",
       "system": "跟随系统"
     },
     "motion": {
+      "description": "关闭界面动画与过渡效果。",
       "label": "减少动态效果",
       "locked": "系统已设置为减少动态效果，因此这里的动画已关闭，该开关也已锁定。系统偏好反映的是无障碍需求，应用会一直遵循它，直到你在系统设置中关闭。"
+    },
+    "nav": {
+      "basics": "基础设置",
+      "models": "模型"
     },
     "providers": {
       "title": "模型服务",
@@ -193,8 +202,8 @@
         "baseUrl": "API 基础地址",
         "baseUrlPlaceholder": "https://api.deepseek.com/v1",
         "protocol": "接口格式",
-        "thinkingParams": "思考参数",
-        "thinkingParamsHint": "按思考等级合并进请求体；留空则使用自动识别。从服务商文档照抄开关参数，“关闭”一栏的占位符是一个示例。",
+        "thinkingSwitch": "思考开关",
+        "thinkingSwitchHint": "把每个思考档位映射到端点期望的请求参数。自动识别覆盖已知端点；选择开关即填入对应映射；无法识别的端点用自定义 JSON 按档位手填。",
         "thinkingParamsInvalid": "{level}档的思考参数不是有效的 JSON 对象。",
         "apiKey": "API 密钥",
         "apiKeyPlaceholder": "粘贴 API 密钥",
@@ -207,8 +216,8 @@
         "modelName": "显示名称（可选）",
         "contextWindow": "上下文窗口",
         "maxTokens": "最大输出",
-        "reasoning": "支持思考",
-        "reasoningHint": "在聊天里提供思考强度。不能思考的模型请保持关闭。",
+        "thinkingLevels": "思考档位",
+        "thinkingLevelsHint": "该模型在聊天里提供的思考档位。不能思考的模型全部不勾；Max 仅对支持的端点开启。",
         "toggleLimits": "上下文与输出上限",
         "removeModel": "移除模型"
       },
@@ -219,17 +228,33 @@
         "google": "Google Gemini"
       },
       "thinkingSwitches": {
-        "clear": "清空",
+        "auto": "自动识别",
+        "custom": "自定义 JSON",
         "thinkingType": "thinking.type（DeepSeek / MiMo / GLM）",
         "enableThinking": "enable_thinking（Qwen / 百炼）",
         "qwenChatTemplate": "chat_template_kwargs（vLLM / SGLang Qwen）",
         "reasoningEffort": "reasoning_effort"
       }
     },
+    "sections": {
+      "appearance": {
+        "description": "语言、缩放与动态效果。",
+        "title": "外观"
+      },
+      "general": {
+        "description": "CLI、启动等基础行为。",
+        "title": "常规"
+      }
+    },
     "startup": {
+      "description": "启动 Pilot 时打开哪个页面。",
       "homePage": "首页",
       "label": "启动时",
       "lastPage": "上次的页面"
+    },
+    "zoom": {
+      "description": "调整整个界面的显示大小。",
+      "label": "界面缩放"
     }
   },
   "sidebar": {

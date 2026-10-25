@@ -11,6 +11,7 @@ import {
 const props = defineProps<{
   node: SidebarNode
   archivedView: boolean
+  confirming: boolean
 }>()
 
 const emit = defineEmits<{
@@ -34,10 +35,14 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
   <template v-if="session">
     <PTimeAgo
       :value="session.updatedAt"
-      class="text-xs pe-0.5 text-foreground-secondary text-trim-both group-hover:hidden"
+      class="text-xs pe-1 text-foreground-secondary text-trim-both"
+      :class="confirming ? 'hidden' : 'group-hover:hidden'"
     />
 
-    <div class="hidden shrink-0 items-center group-hover:flex gap-0.5 group-focus-within:flex">
+    <div
+      class="shrink-0 items-center gap-0.5"
+      :class="confirming ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'"
+    >
       <PButton
         v-if="!session.draft"
         icon
@@ -81,7 +86,10 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
   </template>
 
   <template v-else-if="container && !archivedView">
-    <div class="hidden shrink-0 items-center group-hover:flex gap-0.5 group-focus-within:flex">
+    <div
+      class="shrink-0 items-center gap-0.5"
+      :class="confirming ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'"
+    >
       <PButton
         icon
         size="xxs"

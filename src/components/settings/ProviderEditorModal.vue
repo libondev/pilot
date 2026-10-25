@@ -31,7 +31,7 @@ import {
   emptyDraft,
 } from '../../settings/provider-drafts.js'
 import { providerPresets } from '../../settings/provider-presets.js'
-import { useThinkingSwitchOptions } from '../../settings/thinking-params.js'
+import { thinkingSwitchIdOf, useThinkingSwitchOptions } from '../../settings/thinking-params.js'
 import ProviderModelRows from './ProviderModelRows.vue'
 
 const props = defineProps<{ provider: DeepReadonly<ModelProvider> | null }>()
@@ -92,9 +92,40 @@ const thinkingParamsText = reactive<Record<ThinkingParamLevel, string>>({
   low: '',
   medium: '',
   high: '',
+  max: '',
 })
 
-const quickSwitch = ref('')
+// Picking "custom" has to keep the grid open even while the fields still equal a preset, so the
+// selection is the derived match unless the user is editing the JSON by hand.
+const customEditing = ref(false)
+
+const thinkingSwitchSelection = computed(() => {
+  if (customEditing.value) {
+    return 'custom'
+  }
+
+  const params: ProviderThinkingParams = {}
+
+  for (const level of thinkingParamLevels) {
+    const text = thinkingParamsText[level].trim()
+
+    if (!text) {
+      continue
+    }
+
+    try {
+      const parsed: unknown = JSON.parse(text)
+
+      if (isRecord(parsed)) {
+        params[level] = parsed
+      }
+    } catch {
+      // A half-typed value cannot match a preset; the JSON error surfaces again on save
+    }
+  }
+
+  return thinkingSwitchIdOf(params)
+})
 
 const syncThinkingParamsText = (params: ProviderThinkingParams | undefined) => {
   for (const level of thinkingParamLevels) {
@@ -118,7 +149,7 @@ const reset = () => {
   presetId.value = 'custom'
   removeKey.value = false
   error.value = ''
-  quickSwitch.value = ''
+  customEditing.value = false
   syncThinkingParamsText(draft.value.thinkingParams)
 }
 
@@ -139,23 +170,38 @@ const changeProtocol = (value: unknown) => {
     // Only the OpenAI-compatible protocol takes thinking parameters; stale ones must not persist
     if (value !== 'openai-completions') {
       draft.value.thinkingParams = undefined
-      quickSwitch.value = ''
+      customEditing.value = false
       syncThinkingParamsText(undefined)
     }
   }
 }
 
-// The select is an action, not a state: picking a switch fills the four fields, Clear empties them
-const applyThinkingSwitch = (value: unknown) => {
-  quickSwitch.value = typeof value === 'string' ? value : ''
+// The select is the form's state, derived from the fields: a switch fills its per-level parameters,
+// auto-detect empties them, and custom opens the fields for hand-editing as they are
+const changeThinkingSwitch = (value: unknown) => {
+  if (typeof value !== 'string') {
+    return
+  }
 
-  if (quickSwitch.value === '') {
+  if (value === 'auto') {
+    customEditing.value = false
     syncThinkingParamsText(undefined)
     return
   }
 
-  const preset = thinkingSwitchPresets.find((entry) => entry.id === quickSwitch.value)
-  syncThinkingParamsText(preset?.params)
+  if (value === 'custom') {
+    customEditing.value = true
+    return
+  }
+
+  const preset = thinkingSwitchPresets.find((entry) => entry.id === value)
+
+  if (!preset) {
+    return
+  }
+
+  customEditing.value = false
+  syncThinkingParamsText(preset.params)
 }
 
 const changeAuth = (value: unknown) => {
@@ -181,7 +227,7 @@ const applyPreset = (value: unknown) => {
   if (value === 'custom') {
     draft.value = emptyDraft()
     removeKey.value = false
-    quickSwitch.value = ''
+    customEditing.value = false
     syncThinkingParamsText(undefined)
     return
   }
@@ -194,7 +240,7 @@ const applyPreset = (value: unknown) => {
 
   draft.value = draftFromPreset(preset)
   removeKey.value = false
-  quickSwitch.value = ''
+  customEditing.value = false
   syncThinkingParamsText(draft.value.thinkingParams)
 }
 
@@ -343,37 +389,6 @@ const save = async () => {
         />
       </label>
 
-      <div v-if="draft.protocol === 'openai-completions'">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-medium text-foreground">
-            {{ t('settings.providers.form.thinkingParams') }}
-          </span>
-
-          <PSelect
-            class="w-60"
-            :model-value="quickSwitch"
-            :options="thinkingSwitchOptions"
-            @update:model-value="applyThinkingSwitch"
-          />
-        </div>
-
-        <p class="mt-1 text-xs text-foreground-secondary">
-          {{ t('settings.providers.form.thinkingParamsHint') }}
-        </p>
-
-        <div class="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
-          <template v-for="level in thinkingParamLevels" :key="level">
-            <span class="text-xs text-foreground-secondary">{{ t(`chat.effort.${level}`) }}</span>
-
-            <PInput
-              v-model="thinkingParamsText[level]"
-              :placeholder="level === 'off' ? thinkingParamsPlaceholder : ''"
-              autocomplete="off"
-            />
-          </template>
-        </div>
-      </div>
-
       <label class="block">
         <span class="mb-1.5 block text-xs font-medium text-foreground">
           {{ t('settings.providers.form.auth') }}
@@ -425,6 +440,40 @@ const save = async () => {
         :provider-id="presetId"
         :base-url="draft.baseUrl"
       />
+
+      <div v-if="draft.protocol === 'openai-completions'">
+        <label class="block">
+          <span class="mb-1.5 block text-xs font-medium text-foreground">
+            {{ t('settings.providers.form.thinkingSwitch') }}
+          </span>
+
+          <PSelect
+            class="w-full"
+            :model-value="thinkingSwitchSelection"
+            :options="thinkingSwitchOptions"
+            @update:model-value="changeThinkingSwitch"
+          />
+
+          <span class="mt-1 block text-xs text-foreground-secondary">
+            {{ t('settings.providers.form.thinkingSwitchHint') }}
+          </span>
+        </label>
+
+        <div
+          v-if="thinkingSwitchSelection === 'custom'"
+          class="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2"
+        >
+          <template v-for="level in thinkingParamLevels" :key="level">
+            <span class="text-xs text-foreground-secondary">{{ t(`chat.effort.${level}`) }}</span>
+
+            <PInput
+              v-model="thinkingParamsText[level]"
+              :placeholder="level === 'off' ? thinkingParamsPlaceholder : ''"
+              autocomplete="off"
+            />
+          </template>
+        </div>
+      </div>
 
       <PNote v-if="error" variant="error">{{ error }}</PNote>
     </div>

@@ -50,8 +50,12 @@ export type ChatContainer = {
 
 export type ChatRole = 'user' | 'assistant'
 
-/** How hard the model is asked to think; `off` never asks at all, which is what every model accepts. */
-export const chatThinkingLevels = ['off', 'low', 'medium', 'high'] as const
+/**
+ * How hard the model is asked to think; `off` never asks at all, which is what every model accepts.
+ * `max` is the tier past `high`, and the chat only offers it for models whose settings declare it —
+ * an endpoint that cannot express it gets `high` instead.
+ */
+export const chatThinkingLevels = ['off', 'low', 'medium', 'high', 'max'] as const
 
 export type ChatThinkingLevel = (typeof chatThinkingLevels)[number]
 
@@ -59,6 +63,33 @@ export const defaultChatThinkingLevel: ChatThinkingLevel = 'medium'
 
 export const isChatThinkingLevel = (value: unknown): value is ChatThinkingLevel =>
   typeof value === 'string' && (chatThinkingLevels as readonly string[]).includes(value)
+
+/**
+ * The tiers a model can declare in its settings, `off` aside: every model accepts `off`, so it is
+ * the baseline of the chat's effort slider rather than a choice. An empty declaration is a model
+ * that cannot think.
+ */
+export const modelThinkingLevels: readonly ChatThinkingLevel[] = chatThinkingLevels.filter(
+  (level) => level !== 'off',
+)
+
+/** The level actually used when a stored one is not on a model's list: the nearest at-or-above it, else the ceiling. */
+export const clampThinkingLevel = (
+  level: ChatThinkingLevel,
+  levels: readonly ChatThinkingLevel[],
+): ChatThinkingLevel => {
+  if (levels.includes(level)) {
+    return level
+  }
+
+  const rank = chatThinkingLevels.indexOf(level)
+
+  return (
+    levels.find((candidate) => chatThinkingLevels.indexOf(candidate) >= rank) ??
+    levels[levels.length - 1] ??
+    'off'
+  )
+}
 
 /**
  * Where the prompt tokens went. `systemPrompt` and `tools` are estimates of the fixed part every
@@ -198,8 +229,11 @@ export type ModelChoice = {
   providerName: string
   modelId: string
   modelName: string
-  /** Declared in the provider settings; without it the chat hides the thinking level. */
-  reasoning: boolean
+  /**
+   * The thinking tiers the model offers in the chat, `off` aside and in scale order. Empty when the
+   * model cannot think, which hides the effort slider entirely.
+   */
+  thinkingLevels: readonly ChatThinkingLevel[]
   available: boolean
   /** Already defaulted in the main process, so the chat can report usage against it. */
   contextWindow: number

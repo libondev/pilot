@@ -37,6 +37,28 @@ export const providerStreams = (protocol: ModelProviderProtocol): ProviderStream
 }
 
 /**
+ * The wire value the Max thinking tier maps to, per protocol. Anthropic's adaptive-thinking models
+ * take `max` effort directly and the Responses API tops out at `xhigh`; chat-completions endpoints
+ * keep `high` on the wire, because the per-level parameters merge last and a dialect's `max` entry
+ * (for example `{"reasoning_effort":"xhigh"}`) overrides it. Google has no level past `high`, so no
+ * map entry: pi clamps a stray `max` back down instead of sending a value the endpoint rejects.
+ */
+const maxThinkingLevel = (
+  protocol: ModelProviderProtocol,
+): 'high' | 'max' | 'xhigh' | undefined => {
+  switch (protocol) {
+    case 'anthropic-messages':
+      return 'max'
+    case 'openai-completions':
+      return 'high'
+    case 'openai-responses':
+      return 'xhigh'
+    case 'google-generative-ai':
+      return undefined
+  }
+}
+
+/**
  * Values pi-ai needs that the settings form does not ask for. `reasoning` must mirror the model's
  * declared capability regardless of what a run asks for: pi only sends the provider's explicit
  * disable flag for a model that declares reasoning, and providers whose thinking is on by default
@@ -46,21 +68,30 @@ const toPiModel = (
   provider: ModelProvider,
   model: ModelDefinition,
   thinkingParams: ProviderThinkingParams | undefined,
-): Model<Api> => ({
-  id: model.id,
-  name: model.name ?? model.id,
-  api: provider.protocol,
-  provider: provider.id,
-  baseUrl: provider.baseUrl,
-  input: ['text'] as ModelInputModality[],
-  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  reasoning: Boolean(model.reasoning),
-  contextWindow: model.contextWindow ?? defaultModelContextWindow,
-  maxTokens: model.maxTokens ?? defaultModelMaxTokens,
-  // pi merges the level's object into the request body only when that level is requested, so
-  // `off` entries are the one thing that can reach an endpoint pi does not recognize
-  ...(thinkingParams ? { samplingParamsByThinkingLevel: thinkingParams } : {}),
-})
+): Model<Api> => {
+  const thinkingLevels = model.thinkingLevels ?? []
+
+  // Without a map entry pi treats `max` as unsupported and clamps it to `high`, which is exactly
+  // what a model without the tier should get — including a session that still carries the level.
+  const wireMax = thinkingLevels.includes('max') ? maxThinkingLevel(provider.protocol) : undefined
+
+  return {
+    id: model.id,
+    name: model.name ?? model.id,
+    api: provider.protocol,
+    provider: provider.id,
+    baseUrl: provider.baseUrl,
+    input: ['text'] as ModelInputModality[],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    reasoning: thinkingLevels.length > 0,
+    contextWindow: model.contextWindow ?? defaultModelContextWindow,
+    maxTokens: model.maxTokens ?? defaultModelMaxTokens,
+    // pi merges the level's object into the request body only when that level is requested, so
+    // `off` entries are the one thing that can reach an endpoint pi does not recognize
+    ...(thinkingParams ? { samplingParamsByThinkingLevel: thinkingParams } : {}),
+    ...(wireMax ? { thinkingLevelMap: { max: wireMax } } : {}),
+  }
+}
 
 /** Explicit settings win; otherwise a known endpoint is detected, otherwise pi guesses alone. */
 const thinkingParamsOf = (provider: ModelProvider): ProviderThinkingParams | undefined =>

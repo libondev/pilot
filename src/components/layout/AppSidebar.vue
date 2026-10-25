@@ -104,6 +104,18 @@ type RemovingTarget = { kind: 'workspace' | 'session'; id: string }
 
 const removing = ref<RemovingTarget | null>(null)
 
+const confirmOpen = ref(false)
+
+const confirmingValue = computed(() => {
+  if (!confirmOpen.value || !removing.value) {
+    return ''
+  }
+
+  return removing.value.kind === 'session'
+    ? sessionValue(removing.value.id)
+    : containerValue(removing.value.id)
+})
+
 const confirmRemove = async () => {
   const target = removing.value
   removing.value = null
@@ -156,7 +168,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
 
       <PButton
         icon
-        size="xs"
+        size="xxs"
         variant="ghost"
         class="text-gray-900"
         :title="t('chat.createWorkspace')"
@@ -168,7 +180,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
 
       <PButton
         icon
-        size="xs"
+        size="xxs"
         variant="ghost"
         class="text-gray-900"
         :title="t('chat.importWorkspaceFile')"
@@ -210,6 +222,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
         position="bottom-end"
         @confirm="confirmRemove"
         @cancel="removing = null"
+        @update:model-value="confirmOpen = $event"
       >
         <PTree
           v-model:expanded-keys="expandedKeys"
@@ -262,6 +275,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
             <SidebarNodeSuffix
               :node="node"
               :archived-view="showArchived"
+              :confirming="node.value === confirmingValue"
               @remove-workspace="removing = { kind: 'workspace', id: $event }"
               @remove-session="removing = { kind: 'session', id: $event }"
               @rename="beginRename"

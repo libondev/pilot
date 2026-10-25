@@ -4,7 +4,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{
-  usage: Readonly<ChatUsage | null>
+  usage?: Readonly<ChatUsage>
   total?: number
   contextText?: string
   contextPercent?: number

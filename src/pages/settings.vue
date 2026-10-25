@@ -1,132 +1,105 @@
 <script setup lang="ts">
+import type { Component } from 'vue'
 import ChevronLeftIcon from '@gdsicon/vue/chevron-left'
+import AdjustmentsHorizontalIcon from '~icons/tabler/adjustments-horizontal'
+import PaletteIcon from '~icons/tabler/palette'
+import ServerIcon from '~icons/tabler/server'
+import AppearanceSection from '../components/settings/AppearanceSection.vue'
+import GeneralSection from '../components/settings/GeneralSection.vue'
 import ModelProvidersSection from '../components/settings/ModelProvidersSection.vue'
-import SettingRow from '../components/settings/SettingRow.vue'
-import {
-  appSettings,
-  appSettingsError,
-  effectiveReduceMotion,
-  setSetting,
-  systemReduceMotion,
-} from '../composables/use-app-settings.js'
-import { useCliInstaller } from '../composables/use-cli-installer.js'
-import { LOCALE_LABELS, SUPPORTED_LOCALES, isLocalePreference } from '../i18n/locales.js'
+import { appSettingsError } from '../composables/use-app-settings.js'
 
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
 
-const {
-  installed: cliInstalled,
-  busy: cliBusy,
-  error: cliError,
-  toggle: toggleCli,
-} = useCliInstaller()
+type SectionId = 'general' | 'appearance' | 'providers'
 
-const changeReduceMotion = (value: unknown) => {
-  // The OS preference cannot be overridden here; the switch is disabled whenever it is on
-  if (systemReduceMotion.value) {
-    return
-  }
+const SECTION_IDS: SectionId[] = ['general', 'appearance', 'providers']
 
-  void setSetting('reduceMotion', Boolean(value))
+const sectionFromQuery = (value: unknown): SectionId =>
+  SECTION_IDS.includes(value as SectionId) ? (value as SectionId) : 'general'
+
+const active = ref<SectionId>(sectionFromQuery(route.query.section))
+
+// The section lives in the query, so a reload (or a link to /settings?section=...) lands in place
+watch(active, (value) => {
+  void router.replace({ query: { ...route.query, section: value } })
+})
+
+watch(
+  () => route.query.section,
+  (value) => {
+    active.value = sectionFromQuery(value)
+  },
+)
+
+const sectionViews: Record<SectionId, Component> = {
+  general: GeneralSection,
+  appearance: AppearanceSection,
+  providers: ModelProvidersSection,
 }
 
-const changeRestoreRoute = (value: unknown) => {
-  if (value === 'last' || value === 'home') {
-    void setSetting('restoreRoute', value)
-  }
+const sectionIcons: Record<SectionId, Component> = {
+  general: AdjustmentsHorizontalIcon,
+  appearance: PaletteIcon,
+  providers: ServerIcon,
 }
 
-const changeLocale = (value: unknown) => {
-  if (isLocalePreference(value)) {
-    void setSetting('locale', value)
-  }
-}
+const iconFor = (value: unknown) => sectionIcons[sectionFromQuery(value)]
+
+const navOptions = computed(() => [
+  {
+    type: 'group' as const,
+    label: t('settings.nav.basics'),
+    options: [
+      { value: 'general', label: t('settings.sections.general.title') },
+      { value: 'appearance', label: t('settings.sections.appearance.title') },
+    ],
+  },
+  {
+    type: 'group' as const,
+    label: t('settings.nav.models'),
+    options: [{ value: 'providers', label: t('settings.providers.title') }],
+  },
+])
 </script>
 
 <template>
-  <section class="flex-1 min-h-0 py-2 px-5 w-full overflow-y-auto">
-    <div class="max-w-xl h-full space-y-4">
-      <PLinkButton href="/" variant="ghost" class="-ms-3">
-        <template #prefix>
-          <ChevronLeftIcon />
+  <section class="flex size-full min-h-0 w-full">
+    <aside class="flex w-60 shrink-0 flex-col bg-background-200">
+      <div class="border-b p-2">
+        <PLinkButton href="/" variant="ghost" class="-mx-2">
+          <template #prefix>
+            <ChevronLeftIcon />
+          </template>
+
+          {{ t('settings.backHome') }}
+        </PLinkButton>
+      </div>
+
+      <PList
+        v-model="active"
+        :options="navOptions"
+        class="min-h-0 flex-1 bg-background-200!"
+        item-class="pe-2! data-[checked=true]:bg-gray-alpha-100 [&_.pxd-list-item--checked]:hidden"
+      >
+        <template #item="{ item }">
+          <span class="flex min-w-0 items-center gap-2">
+            <component :is="iconFor(item.value)" class="size-4 shrink-0" />
+
+            <span class="truncate text-sm">{{ item.label }}</span>
+          </span>
         </template>
+      </PList>
+    </aside>
 
-        {{ t('settings.backHome') }}
-      </PLinkButton>
+    <div class="min-h-0 flex-1 overflow-y-auto">
+      <div class="mx-auto w-full max-w-3xl space-y-6 px-6 py-6">
+        <component :is="sectionViews[active]" />
 
-      <SettingRow :label="t('settings.cli.label')">
-        <template #default="{ labelId }">
-          <PToggle
-            :model-value="cliInstalled"
-            :loading="cliBusy"
-            :aria-labelledby="labelId"
-            @change="toggleCli"
-          />
-        </template>
-
-        <template v-if="cliError" #note>
-          <PNote variant="error" :text="cliError" />
-        </template>
-
-        <template v-else-if="cliInstalled" #note>
-          <PNote variant="success" :text="t('settings.cli.installed')" />
-        </template>
-      </SettingRow>
-
-      <SettingRow :label="t('settings.motion.label')">
-        <template #default="{ labelId }">
-          <PToggle
-            :model-value="effectiveReduceMotion"
-            :disabled="systemReduceMotion"
-            :aria-labelledby="labelId"
-            @change="changeReduceMotion"
-          />
-        </template>
-
-        <template v-if="systemReduceMotion" #note>
-          <PNote>{{ t('settings.motion.locked') }}</PNote>
-        </template>
-      </SettingRow>
-
-      <SettingRow :label="t('settings.startup.label')">
-        <template #default="{ labelId }">
-          <PToggleButtonGroup
-            size="xs"
-            :multiple="false"
-            :aria-labelledby="labelId"
-            :model-value="appSettings.restoreRoute"
-            @update:model-value="changeRestoreRoute"
-          >
-            <PToggleButton :label="t('settings.startup.lastPage')" value="last" />
-            <PToggleButton :label="t('settings.startup.homePage')" value="home" />
-          </PToggleButtonGroup>
-        </template>
-      </SettingRow>
-
-      <SettingRow :label="t('settings.language.label')">
-        <template #default="{ labelId }">
-          <PToggleButtonGroup
-            size="xs"
-            :multiple="false"
-            :aria-labelledby="labelId"
-            :model-value="appSettings.locale"
-            @update:model-value="changeLocale"
-          >
-            <PToggleButton :label="t('settings.language.system')" value="system" />
-
-            <PToggleButton
-              v-for="locale in SUPPORTED_LOCALES"
-              :key="locale"
-              :label="LOCALE_LABELS[locale]"
-              :value="locale"
-            />
-          </PToggleButtonGroup>
-        </template>
-      </SettingRow>
-
-      <ModelProvidersSection />
-
-      <PNote v-if="appSettingsError" variant="error" :text="appSettingsError" />
+        <PNote v-if="appSettingsError" variant="error" :text="appSettingsError" />
+      </div>
     </div>
   </section>
 </template>

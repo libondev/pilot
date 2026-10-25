@@ -1,4 +1,4 @@
-import type { ChatModelRef, ModelCatalog } from '../../../shared/chat/chat.js'
+import type { ChatModelRef, ChatThinkingLevel, ModelCatalog } from '../../../shared/chat/chat.js'
 import { computed, readonly, ref } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -20,18 +20,25 @@ export const availableModels = computed(() =>
   catalog.value.models.filter((model) => model.available),
 )
 
-/** Only a model the provider settings mark as thinking-capable gets the effort slider. */
-export const chatThinkingSupported = computed(() => {
-  const ref = active.value?.session.model
+/**
+ * The effort levels a model offers, `off` included: the slider's option list. Empty for a model
+ * that declared no tiers, which hides the slider entirely.
+ */
+export const modelEffortLevelsOf = (model: ChatModelRef | null | undefined) => {
+  const found =
+    model &&
+    catalog.value.models.find(
+      (entry) => entry.providerId === model.providerId && entry.modelId === model.modelId,
+    )
+  const tiers = found?.thinkingLevels ?? []
 
-  return Boolean(
-    ref &&
-    catalog.value.models.some(
-      (model) =>
-        model.providerId === ref.providerId && model.modelId === ref.modelId && model.reasoning,
-    ),
-  )
-})
+  return tiers.length > 0 ? (['off', ...tiers] as const) : []
+}
+
+/** The effort levels of the open conversation's model — this is the list the effort slider renders. */
+export const chatEffortLevels = computed<readonly ChatThinkingLevel[]>(() =>
+  modelEffortLevelsOf(active.value?.session.model),
+)
 
 export const refreshChatCatalog = async () => {
   if (!api) {

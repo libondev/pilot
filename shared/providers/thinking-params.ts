@@ -13,12 +13,14 @@ export type ThinkingSwitchPreset = {
 export const thinkingSwitchPresets: readonly ThinkingSwitchPreset[] = [
   {
     // DeepSeek, Xiaomi MiMo, Z.ai GLM: {"thinking": {"type": "enabled" | "disabled"}}
+    // The switch is binary, so every level past `off` sends the same body.
     id: 'thinking-type',
     params: {
       off: { thinking: { type: 'disabled' } },
       low: { thinking: { type: 'enabled' } },
       medium: { thinking: { type: 'enabled' } },
       high: { thinking: { type: 'enabled' } },
+      max: { thinking: { type: 'enabled' } },
     },
   },
   {
@@ -29,6 +31,7 @@ export const thinkingSwitchPresets: readonly ThinkingSwitchPreset[] = [
       low: { enable_thinking: true },
       medium: { enable_thinking: true },
       high: { enable_thinking: true },
+      max: { enable_thinking: true },
     },
   },
   {
@@ -39,16 +42,19 @@ export const thinkingSwitchPresets: readonly ThinkingSwitchPreset[] = [
       low: { chat_template_kwargs: { enable_thinking: true } },
       medium: { chat_template_kwargs: { enable_thinking: true } },
       high: { chat_template_kwargs: { enable_thinking: true } },
+      max: { chat_template_kwargs: { enable_thinking: true } },
     },
   },
   {
-    // Generic reasoning_effort, where the server accepts "none"
+    // Generic reasoning_effort. `max` maps to the largest value OpenAI's APIs accept; endpoints
+    // that reject `xhigh` fail visibly, which the model's maxEffort flag is there to prevent.
     id: 'reasoning-effort',
     params: {
       off: { reasoning_effort: 'none' },
       low: { reasoning_effort: 'low' },
       medium: { reasoning_effort: 'medium' },
       high: { reasoning_effort: 'high' },
+      max: { reasoning_effort: 'xhigh' },
     },
   },
 ]
@@ -63,6 +69,7 @@ export const thinkingSwitchParams = (id: string): ProviderThinkingParams | undef
  */
 const detectedEndpoints: readonly { includes: string; preset: string }[] = [
   { includes: 'xiaomimimo.com', preset: 'thinking-type' },
+  { includes: 'api.deepseek.com', preset: 'thinking-type' },
   { includes: 'dashscope.aliyuncs.com', preset: 'enable-thinking' },
 ]
 

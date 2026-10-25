@@ -1,11 +1,21 @@
 import type { ChatModelRef, ChatThinkingLevel } from '../../../shared/chat/chat.js'
-import { defaultChatContainerId, defaultChatThinkingLevel } from '../../../shared/chat/chat.js'
+import {
+  clampThinkingLevel,
+  defaultChatContainerId,
+  defaultChatThinkingLevel,
+} from '../../../shared/chat/chat.js'
 import { AppError } from '../../../shared/core/app-error.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { plain } from '../../ipc/plain.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
-import { availableModels, modelValueOf, parseModelValue, refreshChatCatalog } from './catalog.js'
+import {
+  availableModels,
+  modelEffortLevelsOf,
+  modelValueOf,
+  parseModelValue,
+  refreshChatCatalog,
+} from './catalog.js'
 import { composer, flushComposerSave, setComposer, takePendingSave } from './composer.js'
 import {
   active,
@@ -122,10 +132,17 @@ const rememberedChatModel = (): ChatModelRef | null => {
     : null
 }
 
-/** A model keeps the level it was last given, because its levels are not the other model's levels. */
+/**
+ * A model keeps the level it was last given, because its levels are not the other model's levels.
+ * A level the model no longer offers falls to the nearest one it does, so a curated-away tier
+ * cannot come back through the memory.
+ */
 const rememberedChatEffort = (model: ChatModelRef | null): ChatThinkingLevel =>
-  (model ? appSettings.value.chatEfforts[modelValueOf(model)] : undefined) ??
-  defaultChatThinkingLevel
+  clampThinkingLevel(
+    (model ? appSettings.value.chatEfforts[modelValueOf(model)] : undefined) ??
+      defaultChatThinkingLevel,
+    modelEffortLevelsOf(model),
+  )
 
 const rememberChatEffort = (model: ChatModelRef, effort: ChatThinkingLevel) => {
   // A new object, so nothing reactive reaches the IPC clone

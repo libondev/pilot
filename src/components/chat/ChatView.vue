@@ -212,7 +212,7 @@ const send = async (text: string) => {
 
     <PBubbleGroup
       ref="group"
-      class="min-h-0 flex-1 px-4 pbs-4"
+      class="min-h-0 flex-1 px-4 py-4"
       :data="chatItems"
       data-key="id"
       virtual

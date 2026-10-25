@@ -4,6 +4,7 @@ export const settingsKeys = {
     reduceMotion: 'appearance.reduceMotion',
     sidebarWidth: 'appearance.sidebarWidth',
     sidebarCollapsed: 'appearance.sidebarCollapsed',
+    zoom: 'appearance.zoom',
   },
   language: {
     locale: 'language.locale',

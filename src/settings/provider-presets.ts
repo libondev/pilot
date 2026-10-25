@@ -1,3 +1,4 @@
+import type { ChatThinkingLevel } from '../../shared/chat/chat.js'
 import type {
   ModelDefinition,
   ProviderDraft,
@@ -14,7 +15,11 @@ export type ProviderPreset = Omit<ProviderDraft, 'apiKey' | 'id'> & { id: string
 const model = (
   id: string,
   name: string,
-  options: { contextWindow?: number; maxTokens?: number; reasoning?: boolean } = {},
+  options: {
+    contextWindow?: number
+    maxTokens?: number
+    thinkingLevels?: ChatThinkingLevel[]
+  } = {},
 ): ModelDefinition => ({
   id,
   name,
@@ -34,7 +39,7 @@ export const providerPresets: ProviderPreset[] = [
       model('o4-mini', 'o4-mini', {
         contextWindow: 200_000,
         maxTokens: 100_000,
-        reasoning: true,
+        thinkingLevels: ['low', 'medium', 'high'],
       }),
     ],
   },
@@ -48,12 +53,12 @@ export const providerPresets: ProviderPreset[] = [
       model('claude-sonnet-4-5', 'Claude Sonnet 4.5', {
         contextWindow: 200_000,
         maxTokens: 64_000,
-        reasoning: true,
+        thinkingLevels: ['low', 'medium', 'high'],
       }),
       model('claude-opus-4-1', 'Claude Opus 4.1', {
         contextWindow: 200_000,
         maxTokens: 32_000,
-        reasoning: true,
+        thinkingLevels: ['low', 'medium', 'high'],
       }),
       model('claude-3-5-haiku-latest', 'Claude 3.5 Haiku', {
         contextWindow: 200_000,
@@ -71,7 +76,7 @@ export const providerPresets: ProviderPreset[] = [
       model('gemini-2.5-pro', 'Gemini 2.5 Pro', {
         contextWindow: 1_048_576,
         maxTokens: 65_536,
-        reasoning: true,
+        thinkingLevels: ['low', 'medium', 'high'],
       }),
       model('gemini-2.5-flash', 'Gemini 2.5 Flash', {
         contextWindow: 1_048_576,
@@ -90,7 +95,7 @@ export const providerPresets: ProviderPreset[] = [
       model('deepseek-reasoner', 'DeepSeek Reasoner', {
         contextWindow: 128_000,
         maxTokens: 64_000,
-        reasoning: true,
+        thinkingLevels: ['low', 'medium', 'high'],
       }),
     ],
   },
@@ -105,12 +110,12 @@ export const providerPresets: ProviderPreset[] = [
       model('anthropic/claude-sonnet-4.5', 'Claude Sonnet 4.5', {
         contextWindow: 200_000,
         maxTokens: 64_000,
-        reasoning: true,
+        thinkingLevels: ['low', 'medium', 'high'],
       }),
       model('google/gemini-2.5-pro', 'Gemini 2.5 Pro', {
         contextWindow: 1_048_576,
         maxTokens: 65_536,
-        reasoning: true,
+        thinkingLevels: ['low', 'medium', 'high'],
       }),
     ],
   },
@@ -127,12 +132,12 @@ export const providerPresets: ProviderPreset[] = [
       model('mimo-v2.6-pro', 'MiMo v2.6 Pro', {
         contextWindow: 1_048_576,
         maxTokens: 131_072,
-        reasoning: true,
+        thinkingLevels: ['low', 'medium', 'high'],
       }),
       model('mimo-v2.6-flash', 'MiMo v2.6 Flash', {
         contextWindow: 1_048_576,
         maxTokens: 131_072,
-        reasoning: true,
+        thinkingLevels: ['low', 'medium', 'high'],
       }),
     ],
   },

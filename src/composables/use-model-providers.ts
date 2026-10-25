@@ -75,7 +75,7 @@ const refreshStatus = async () => {
   try {
     applyStatus(await api.credentials.status())
   } catch (cause) {
-    error.value = errorText(cause)
+    console.warn('[providers] credential status read failed:', cause)
   }
 }
 
@@ -96,12 +96,12 @@ export const refreshModelProviders = async () => {
   }
 
   subscribeChanges()
+  error.value = ''
   loading.value = true
 
   try {
-    const [models, status] = await Promise.all([api.models.get(), api.credentials.status()])
+    const [models] = await Promise.all([api.models.get(), refreshStatus()])
     apply(models)
-    applyStatus(status)
   } catch (cause) {
     error.value = errorText(cause)
   } finally {

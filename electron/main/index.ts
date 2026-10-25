@@ -47,6 +47,7 @@ if (!app.requestSingleInstanceLock()) {
 Menu.setApplicationMenu(null)
 
 let win: BrowserWindow | null = null
+
 const preload = path.join(__dirname, '../preload/index.mjs')
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
 

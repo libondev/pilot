@@ -1,3 +1,4 @@
+import type { ChatThinkingLevel } from '../chat/chat.js'
 import type {
   ModelDefinition,
   ModelProvider,
@@ -5,6 +6,7 @@ import type {
   ProviderDraft,
   ProviderThinkingParams,
 } from './model-provider-schema.js'
+import { isChatThinkingLevel, modelThinkingLevels } from '../chat/chat.js'
 import { AppError } from '../core/app-error.js'
 import { isRecord } from '../core/guards.js'
 import { isCredentialId } from '../credentials/credentials.js'
@@ -57,8 +59,36 @@ const parseModel = (value: unknown): ModelDefinition => {
   )
   const maxTokens = parsePositiveInteger(value.maxTokens, 'models.model.maxTokensInvalid')
 
+  // Legacy booleans become the levels they imply, so pre-scale configurations keep working; an
+  // explicit `thinkingLevels` list wins when both are present.
   if (value.reasoning !== undefined && typeof value.reasoning !== 'boolean') {
     throw new AppError('models.model.reasoningInvalid')
+  }
+
+  if (value.maxEffort !== undefined && typeof value.maxEffort !== 'boolean') {
+    throw new AppError('models.model.maxEffortInvalid')
+  }
+
+  const levels: ChatThinkingLevel[] = []
+
+  if (Array.isArray(value.thinkingLevels)) {
+    for (const entry of value.thinkingLevels) {
+      if (!isChatThinkingLevel(entry) || entry === 'off') {
+        throw new AppError('models.model.thinkingLevelsInvalid', { level: describe(entry) })
+      }
+
+      if (!levels.includes(entry)) {
+        levels.push(entry)
+      }
+    }
+
+    levels.sort((a, b) => modelThinkingLevels.indexOf(a) - modelThinkingLevels.indexOf(b))
+  } else if (value.reasoning === true) {
+    for (const level of modelThinkingLevels) {
+      if (level !== 'max' || value.maxEffort === true) {
+        levels.push(level)
+      }
+    }
   }
 
   return {
@@ -66,7 +96,7 @@ const parseModel = (value: unknown): ModelDefinition => {
     ...(name ? { name } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
-    ...(value.reasoning !== undefined ? { reasoning: value.reasoning } : {}),
+    ...(levels.length > 0 ? { thinkingLevels: levels } : {}),
   }
 }
 

@@ -17,11 +17,11 @@
     "thoughtFor": "Thought for {duration}",
     "effort": {
       "label": "Thinking effort",
-      "current": "Thinking effort: {level}",
       "off": "Off",
       "low": "Low",
       "medium": "Medium",
-      "high": "High"
+      "high": "High",
+      "max": "Max"
     },
     "model": "Model",
     "loading": "Loading…",
@@ -121,8 +121,10 @@
         "contextWindowInvalid": "Context window must be a positive number.",
         "idDuplicate": "The model id \"{id}\" appears twice.",
         "idRequired": "Every model needs a non-empty id.",
+        "maxEffortInvalid": "Max effort must be true or false.",
         "maxTokensInvalid": "Maximum output must be a positive number.",
-        "reasoningInvalid": "Reasoning must be true or false."
+        "reasoningInvalid": "Reasoning must be true or false.",
+        "thinkingLevelsInvalid": "Thinking levels must be a list of \"low\", \"medium\", \"high\" or \"max\"."
       },
       "provider": {
         "authUnknown": "Unknown provider authentication: {auth}.",
@@ -134,7 +136,7 @@
         "notObject": "Each provider must be a JSON object.",
         "protocolUnknown": "Unknown provider protocol: {protocol}.",
         "thinkingFormatRemoved": "The \"thinkingFormat\" field was replaced by \"thinkingParams\".",
-        "thinkingParamsInvalid": "Thinking parameters must map \"off\", \"low\", \"medium\" or \"high\" to a JSON object."
+        "thinkingParamsInvalid": "Thinking parameters must map \"off\", \"low\", \"medium\", \"high\" or \"max\" to a JSON object."
       }
     }
   },
@@ -147,16 +149,23 @@
   "settings": {
     "backHome": "Back Home",
     "cli": {
+      "description": "Use the pilot command in your terminal.",
       "installed": "Installation succeeded",
       "label": "Enable CLI"
     },
     "language": {
+      "description": "Choose the display language of the interface.",
       "label": "Language",
       "system": "System"
     },
     "motion": {
+      "description": "Turn off interface animations and transitions.",
       "label": "Reduce motion",
       "locked": "Your system is set to reduce motion, so animations are off here and this switch is locked. The system preference reflects an accessibility need, so the app follows it until you turn it off in your system settings."
+    },
+    "nav": {
+      "basics": "Basics",
+      "models": "Models"
     },
     "providers": {
       "title": "Model providers",
@@ -193,8 +202,8 @@
         "baseUrl": "API base URL",
         "baseUrlPlaceholder": "https://api.deepseek.com/v1",
         "protocol": "API format",
-        "thinkingParams": "Thinking parameters",
-        "thinkingParamsHint": "Merged into the request body per thinking level; leave empty to rely on auto-detection. Copy the switch from the endpoint's docs — the off-level box shows an example.",
+        "thinkingSwitch": "Thinking switch",
+        "thinkingSwitchHint": "Maps each thinking level to the parameters the endpoint expects. Auto-detect covers the known endpoints; a switch fills in its mapping, and custom JSON exposes one field per level for anything else.",
         "thinkingParamsInvalid": "The {level} thinking parameter is not a valid JSON object.",
         "apiKey": "API key",
         "apiKeyPlaceholder": "Paste the API key",
@@ -207,8 +216,8 @@
         "modelName": "Display name (optional)",
         "contextWindow": "Context window",
         "maxTokens": "Max output",
-        "reasoning": "Supports thinking",
-        "reasoningHint": "Offers a thinking level in the chat. Keep it off for models that cannot think.",
+        "thinkingLevels": "Thinking levels",
+        "thinkingLevelsHint": "The effort stops the chat offers for this model. Leave all unchecked for a model that cannot think; Max only where the endpoint accepts it.",
         "toggleLimits": "Context and output limits",
         "removeModel": "Remove model"
       },
@@ -219,17 +228,33 @@
         "google": "Google Gemini"
       },
       "thinkingSwitches": {
-        "clear": "Clear",
+        "auto": "Auto-detect",
+        "custom": "Custom JSON",
         "thinkingType": "thinking.type (DeepSeek / MiMo / GLM)",
         "enableThinking": "enable_thinking (Qwen / DashScope)",
         "qwenChatTemplate": "chat_template_kwargs (vLLM / SGLang Qwen)",
         "reasoningEffort": "reasoning_effort"
       }
     },
+    "sections": {
+      "appearance": {
+        "description": "Language, zoom and motion.",
+        "title": "Appearance"
+      },
+      "general": {
+        "description": "The CLI, startup and other core behavior.",
+        "title": "General"
+      }
+    },
     "startup": {
+      "description": "Which page Pilot opens on launch.",
       "homePage": "Home page",
       "label": "On startup",
       "lastPage": "Last page"
+    },
+    "zoom": {
+      "description": "Adjust the overall size of the interface.",
+      "label": "Interface zoom"
     }
   },
   "sidebar": {

@@ -130,7 +130,7 @@ onBeforeUnmount(() => observer?.disconnect())
 
 <style>
 .app-header {
-  padding-inline-start: calc(env(titlebar-area-x, 5rem) + 0.3175rem);
+  padding-inline-start: calc(env(titlebar-area-x, 5rem) + 0.25rem);
   padding-inline-end: calc(
     100% - env(titlebar-area-x, 5rem) - env(titlebar-area-width, calc(100% - 5rem)) + 0.25rem
   );

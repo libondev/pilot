@@ -7,6 +7,7 @@ import type {
 import { z } from 'zod'
 import { chatThinkingLevels, isChatThinkingLevel } from '../../shared/chat/chat.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import { zoomPercents } from '../../shared/settings/zoom.js'
 import { SUPPORTED_LOCALES } from '../i18n/locales.js'
 
 /**
@@ -67,6 +68,7 @@ export const settings = {
   restoreRoute: define(settingsKeys.startup.restoreRoute, z.enum(restoreRouteValues), 'home'),
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
   sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
+  zoom: define(settingsKeys.appearance.zoom, z.literal(zoomPercents), 100),
   // `providerId/modelId`, the key a model is remembered under; provider ids never contain a slash
   chatModel: define(settingsKeys.chat.defaultModel, z.string(), ''),
   chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),

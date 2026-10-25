@@ -230,7 +230,7 @@ const catalog = (): ModelCatalog => {
           providerName: provider.name,
           modelId: model.id,
           modelName: model.name ?? model.id,
-          reasoning: model.reasoning === true,
+          thinkingLevels: model.thinkingLevels ?? [],
           contextWindow: model.contextWindow ?? defaultModelContextWindow,
           available:
             provider.auth === 'none' ||

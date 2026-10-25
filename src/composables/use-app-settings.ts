@@ -1,4 +1,5 @@
 import type { FileState, Settings } from '../../shared/settings/settings-schema.js'
+import type { ZoomPercent } from '../../shared/settings/zoom.js'
 import type { AppLocale } from '../i18n/locales.js'
 import type { Router } from 'vue-router'
 import { computed, readonly, ref } from 'vue'
@@ -16,6 +17,7 @@ import {
   type SettingValue,
   type SettingsValues,
 } from '../settings/schema.js'
+import { preventDefault } from '../utils/events.js'
 
 // The renderer owns the values; the main process only reads startup.restoreRoute and startup.lastRoute
 // at launch. Keys are flat "module.name" strings, so the CLI can set them too.
@@ -86,10 +88,44 @@ const applyEffectiveLocale = () => {
 
 applyEffectiveLocale()
 
+// The content zooms through CSS instead of webContents, so the caption strip above it — the header
+// the app paints and the native button bar — keeps its natural size at every level. App.vue reads the
+// variable; removing it falls back to the unzoomed layout.
+let appliedZoom: ZoomPercent | undefined
+
+const applyZoom = () => {
+  const zoom = state.value.zoom
+
+  if (appliedZoom === zoom) {
+    return
+  }
+
+  appliedZoom = zoom
+  const root = document.documentElement
+
+  if (zoom === 100) {
+    root.style.removeProperty('--app-zoom')
+    return
+  }
+
+  root.style.setProperty('--app-zoom', String(zoom / 100))
+}
+
+document.addEventListener(
+  'wheel',
+  (event) => {
+    if (event.ctrlKey) {
+      preventDefault(event)
+    }
+  },
+  { passive: false },
+)
+
 // One place so a new setting with a side effect does not have to remember every caller
 const applyEffects = () => {
   applyReduceMotion()
   applyEffectiveLocale()
+  applyZoom()
 }
 
 const apply = (next: FileState<Settings>) => {

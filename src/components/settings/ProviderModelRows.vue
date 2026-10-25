@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import type { ChatThinkingLevel } from '../../../shared/chat/chat.js'
 import type { ModelDefinition } from '../../../shared/providers/model-provider-schema.js'
-import { reactive, watch } from 'vue'
+import { computed, reactive, watch } from 'vue'
+import { isChatThinkingLevel, modelThinkingLevels } from '../../../shared/chat/chat.js'
 import { fallbackModelLimits, lookupModelLimits } from '../../settings/model-limits.js'
 
 const props = defineProps<{
@@ -93,11 +95,25 @@ const flushPrefill = () => pendingPrefill
 
 defineExpose({ flushPrefill })
 
-// The presets mark the models they know; this is the only way to mark a custom one, and the chat
-// reads it to decide whether to offer a thinking level at all.
-const setReasoning = (model: ModelDefinition, value: unknown) => {
-  model.reasoning = Boolean(value)
+// The tiers the chat offers for this model, checked as a group: unchecked everywhere is a model
+// that cannot think. The group reports the checked values; order and validity come from the scale,
+// so a stored list is always canonical.
+const setThinkingLevels = (model: ModelDefinition, value: unknown) => {
+  const checked = Array.isArray(value) ? value.filter(isChatThinkingLevel) : []
+  const levels = modelThinkingLevels.filter((level) => checked.includes(level))
+
+  model.thinkingLevels = levels.length > 0 ? levels : undefined
 }
+
+/** The group's model-value must be a mutable array; the stored list is readonly. */
+const checkedLevels = (model: ModelDefinition): string[] => [...(model.thinkingLevels ?? [])]
+
+const thinkingLevelOptions = computed(() =>
+  modelThinkingLevels.map((level: ChatThinkingLevel) => ({
+    value: level,
+    label: t(`chat.effort.${level}`),
+  })),
+)
 
 // `null` is what an emptied number field reports; the parser only understands absent or a count.
 const setLimit = (
@@ -168,16 +184,14 @@ const setLimit = (
         </PButton>
       </div>
 
-      <!-- The panel sits under the row and lines up with the fields above it, so it reads as
-           part of the same model rather than as another list. -->
-      <div v-if="expanded.has(model)" class="grid gap-2 pt-1 sm:grid-cols-2 sm:ps-10">
+      <div v-if="expanded.has(model)" class="grid gap-2 pt-1 sm:grid-cols-2 sm:ps-10 sm:pe-10">
         <label class="block">
           <span class="mb-1 block text-xs text-foreground-secondary">
             {{ t('settings.providers.form.contextWindow') }}
           </span>
 
           <PNumberInput
-            :model-value="model.contextWindow ?? null"
+            :model-value="model.contextWindow"
             :min="1"
             :controls="false"
             thousands
@@ -191,7 +205,7 @@ const setLimit = (
           </span>
 
           <PNumberInput
-            :model-value="model.maxTokens ?? null"
+            :model-value="model.maxTokens"
             :min="1"
             :controls="false"
             thousands
@@ -199,22 +213,23 @@ const setLimit = (
           />
         </label>
 
-        <div class="flex items-center justify-between gap-2 sm:col-span-2">
-          <div class="min-w-0">
-            <span class="block text-xs text-foreground-secondary">
-              {{ t('settings.providers.form.reasoning') }}
-            </span>
+        <div class="sm:col-span-2">
+          <span class="mb-1.5 block text-xs text-foreground-secondary">
+            {{ t('settings.providers.form.thinkingLevels') }}
+          </span>
 
-            <span class="block text-xs text-foreground-secondary">
-              {{ t('settings.providers.form.reasoningHint') }}
-            </span>
-          </div>
-
-          <PToggle
-            :model-value="model.reasoning ?? false"
-            :aria-label="t('settings.providers.form.reasoning')"
-            @change="setReasoning(model, $event)"
+          <PToggleButtonGroup
+            size="xs"
+            multiple
+            :model-value="checkedLevels(model)"
+            :options="thinkingLevelOptions"
+            :aria-label="t('settings.providers.form.thinkingLevels')"
+            @update:model-value="setThinkingLevels(model, $event)"
           />
+
+          <span class="mt-1 block text-xs text-foreground-secondary">
+            {{ t('settings.providers.form.thinkingLevelsHint') }}
+          </span>
         </div>
       </div>
     </div>

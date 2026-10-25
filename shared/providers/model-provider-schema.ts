@@ -51,8 +51,13 @@ export type ModelDefinition = {
   contextWindow?: number
   /** Maximum output tokens; defaults to `defaultModelMaxTokens` when unset. */
   maxTokens?: number
-  /** Whether the model can think at all: the chat only offers a thinking level when it is set. */
-  reasoning?: boolean
+  /**
+   * The thinking tiers the model offers in the chat, `off` aside and in scale order. Absent or
+   * empty is a model that cannot think: the chat hides the effort slider entirely. `max` is the
+   * tier past `high` (Anthropic's `max` effort, OpenAI's `xhigh`) — an endpoint that cannot
+   * express it gets `high` instead. Readonly because the list is replaced, never edited in place.
+   */
+  thinkingLevels?: readonly ChatThinkingLevel[]
 }
 
 export type ModelProviderConfig = {

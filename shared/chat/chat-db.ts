@@ -16,12 +16,39 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 12
+const schemaVersion = 13
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
 // construction rather than by two hand-kept copies.
 const effortCheckValues = chatThinkingLevels.map((level) => `'${level}'`).join(', ')
+
+// The sessions table body is declared once and used twice: the schema creates the table from it,
+// and the effort-constraint rebuild below recreates the table from the same text, so the two copies
+// cannot drift. `container_id` sits here rather than only in `addedColumns` so a rebuilt table has
+// it from the start; the ALTER entry below stays for databases created before it existed.
+const sessionsBody = `
+  id          text    primary key,
+  version     integer not null,
+  title       text    not null,
+  created_at  text    not null,
+  updated_at  text    not null,
+  archived_at text,
+  -- The last run's outcome, or 'read' once the user has seen it. A run in flight is memory state,
+  -- so 'running' is deliberately not a value here.
+  status      text    not null default 'read'
+                      check (status in ('done', 'error', 'interrupted', 'read')),
+  provider_id text    not null,
+  model_id    text    not null,
+  effort      text    not null default 'off'
+                      check (effort in (${effortCheckValues})),
+  container_id text
+`
+
+// The copy statement names columns explicitly: an `insert ... select *` breaks once a column lands
+// mid-table in the schema but sits at the end of an older database that got it via ALTER.
+const sessionsColumns =
+  'id, version, title, created_at, updated_at, archived_at, status, provider_id, model_id, effort, container_id'
 
 const schema = `
 create table if not exists containers (
@@ -39,22 +66,7 @@ create table if not exists containers (
 create unique index if not exists containers_by_file on containers (file) where file is not null;
 create unique index if not exists containers_by_folder on containers (roots) where kind = 'folder';
 
-create table if not exists sessions (
-  id          text    primary key,
-  version     integer not null,
-  title       text    not null,
-  created_at  text    not null,
-  updated_at  text    not null,
-  archived_at text,
-  -- The last run's outcome, or 'read' once the user has seen it. A run in flight is memory state,
-  -- so 'running' is deliberately not a value here.
-  status      text    not null default 'read'
-                      check (status in ('done', 'error', 'interrupted', 'read')),
-  provider_id text    not null,
-  model_id    text    not null,
-  effort      text    not null default 'off'
-                      check (effort in (${effortCheckValues}))
-) strict;
+create table if not exists sessions (${sessionsBody}) strict;
 
 create table if not exists messages (
   id                 text    primary key,
@@ -155,6 +167,44 @@ const missingColumns = (db: DatabaseSync) =>
     return !columns.some((info) => info.name === column)
   })
 
+// The effort CHECK is baked in when the table is created: `create table if not exists` never
+// refreshes it, and the column already existing means no ALTER runs, so a level added to
+// chatThinkingLevels stays invisible to every database created before it and inserting the new
+// level fails the constraint. The table is rebuilt instead — runs after `migrate`, so every column
+// exists on both sides of the copy. Foreign keys are dropped for the rebuild because a DROP TABLE
+// with them enabled runs an implicit delete whose cascade would take messages and runs with it.
+const rebuildSessionsForEffort = (db: DatabaseSync) => {
+  const row = db
+    .prepare("select sql from sqlite_master where type = 'table' and name = 'sessions'")
+    .get() as { sql?: string } | undefined
+
+  if (!row?.sql || row.sql.includes(`check (effort in (${effortCheckValues}))`)) {
+    return
+  }
+
+  db.exec('pragma foreign_keys = off')
+
+  try {
+    db.exec('begin immediate')
+
+    try {
+      db.exec(`create table sessions_new (${sessionsBody}) strict`)
+      db.prepare(
+        `insert into sessions_new (${sessionsColumns}) select ${sessionsColumns} from sessions`,
+      ).run()
+      db.exec('drop table sessions')
+      db.exec('alter table sessions_new rename to sessions')
+      db.exec('commit')
+    } catch (error) {
+      db.exec('rollback')
+
+      throw error
+    }
+  } finally {
+    db.exec('pragma foreign_keys = on')
+  }
+}
+
 // v5 stores each root as `{ path, name }` instead of a bare path: a workspace file can label its
 // folders, and the label has to survive the import. Folders are canonicalised here too, so a
 // workspace created before that rule existed is not duplicated by importing it again. Idempotent.
@@ -253,6 +303,7 @@ const connect = (file: string) => {
   db.exec('pragma busy_timeout = 5000')
 
   migrate(db)
+  rebuildSessionsForEffort(db)
 
   return db
 }

@@ -3,6 +3,7 @@ import { useId } from 'vue'
 
 defineProps<{
   label: string
+  description?: string
 }>()
 
 // The row is a labelled group, and the control can reuse the same id for its accessible name.
@@ -10,11 +11,19 @@ const labelId = useId()
 </script>
 
 <template>
-  <div class="space-y-1" role="group" :aria-labelledby="labelId">
+  <div class="space-y-1.5 p-4" role="group" :aria-labelledby="labelId">
     <div class="flex items-center justify-between gap-3">
-      <span :id="labelId" class="text-sm text-foreground">{{ label }}</span>
+      <div class="min-w-0">
+        <span :id="labelId" class="block text-sm text-foreground">{{ label }}</span>
 
-      <slot :labelId="labelId" />
+        <p v-if="description" class="mt-0.5 text-xs text-foreground-secondary">
+          {{ description }}
+        </p>
+      </div>
+
+      <div class="shrink-0">
+        <slot :labelId="labelId" />
+      </div>
     </div>
 
     <slot name="note" />

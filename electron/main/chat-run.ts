@@ -28,6 +28,7 @@ import {
   markSessionRead,
   readChatSession,
 } from '../../shared/chat/chat-store.js'
+import { clampThinkingLevel } from '../../shared/chat/chat.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { redactSecrets } from '../../shared/core/redact.js'
@@ -451,7 +452,11 @@ const run = async (
   try {
     const resolveKey: ProviderKeyResolver = (entry) =>
       entry.credential ? credentialStore.get(entry.credential) : undefined
-    const effort = session.effort
+    // A session can carry a level its model no longer offers; the request follows the curated list,
+    // so the wire value stays what the effort slider is showing
+    const declaredLevels =
+      provider.models.find((entry) => entry.id === session.model.modelId)?.thinkingLevels ?? []
+    const effort = clampThinkingLevel(session.effort, ['off', ...declaredLevels])
     const models = createModelRuntime(providers, resolveKey)
     const model = models.getModel(provider.id, session.model.modelId)
 
