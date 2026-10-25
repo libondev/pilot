@@ -26,7 +26,6 @@ import { errorText } from '../../i18n/errors.js'
 import ChatComposer from './ChatComposer.vue'
 import ChatParts from './ChatParts.vue'
 import ChatTocRail from './ChatTocRail.vue'
-import ChatUsageBreakdown from './ChatUsageBreakdown.vue'
 
 interface ChatTocEntry {
   id: string
@@ -241,21 +240,15 @@ const send = async (text: string) => {
             <div
               class="flex items-center text-[11px] gap-2 text-foreground-secondary ps-2.5 -mbs-1"
             >
-              <PTooltip v-if="item.usage">
-                <span>
-                  {{
-                    $t(
-                      'chat.tokens',
-                      { count: $n(item.usage.totalTokens, 'tokens') },
-                      item.usage.totalTokens,
-                    )
-                  }}
-                </span>
-
-                <template #content>
-                  <ChatUsageBreakdown :usage="item.usage" />
-                </template>
-              </PTooltip>
+              <span>
+                {{
+                  $t(
+                    'chat.tokens',
+                    { count: $n(item.usage.totalTokens, 'tokens') },
+                    item.usage.totalTokens,
+                  )
+                }}
+              </span>
 
               <template v-if="item.durationMs">
                 <span>·</span>

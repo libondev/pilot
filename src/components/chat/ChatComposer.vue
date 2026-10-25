@@ -71,14 +71,6 @@ const contextText = computed(() =>
   }),
 )
 
-// pxd's own scale runs red at 0 and green at 60, which reads backwards for a budget being spent.
-const contextGaugeColors = {
-  0: 'var(--color-gray-1000)',
-  70: 'var(--color-amber-600)',
-  80: 'var(--color-red-600)',
-  90: 'var(--color-red-900)',
-}
-
 const effortSliderColors = {
   0: 'var(--color-gray-500)',
   1: 'var(--color-blue-600)',
@@ -177,21 +169,12 @@ const stop = () => {
           </template>
         </PPopover>
 
-        <PTooltip v-if="contextLimit">
-          <PGauge :model-value="contextPercent" size="xs" :colors="contextGaugeColors" />
-
-          <template #content>
-            <div class="text-xs">
-              <div>{{ contextText }}</div>
-              <ChatUsageBreakdown
-                v-if="lastUsage"
-                :usage="lastUsage"
-                :total="contextLimit"
-                class="mt-1"
-              />
-            </div>
-          </template>
-        </PTooltip>
+        <ChatUsageBreakdown
+          :usage="lastUsage"
+          :total="contextLimit"
+          :contextText="contextText"
+          :context-percent="contextPercent"
+        />
 
         <div class="flex-1" />
 
