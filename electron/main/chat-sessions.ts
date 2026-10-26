@@ -104,8 +104,14 @@ const assertModel = (ref: ChatModelRef) => {
     throw new AppError('chat.modelMissing', { model: ref.modelId })
   }
 
+  // A disabled provider keeps its configuration but must not answer: the select hides its models, and
+  // this is what a conversation that already points at one is told when it tries to send.
+  if (found.provider.disabled === true) {
+    throw new AppError('chat.providerDisabled', { provider: found.provider.name })
+  }
+
   if (found.provider.auth === 'api-key') {
-    const credentialId = found.provider.credential
+    const { credentialId } = found.provider
 
     // No `credential` means no key was ever saved for this provider; there is no other name to try.
     if (!credentialId) {
@@ -252,19 +258,23 @@ const catalog = (): ModelCatalog => {
     const credentialIds = new Set(entries.map((entry) => entry.id))
 
     return {
-      models: providers.flatMap((provider) =>
-        provider.models.map((model) => ({
-          providerId: provider.id,
-          providerName: provider.name,
-          modelId: model.id,
-          modelName: model.name ?? model.id,
-          thinkingLevels: model.thinkingLevels ?? [],
-          contextWindow: model.contextWindow ?? defaultModelContextWindow,
-          available:
-            provider.auth === 'none' ||
-            (provider.credential !== undefined && credentialIds.has(provider.credential)),
-        })),
-      ),
+      // A disabled provider contributes no models at all: the select groups by provider, so an empty
+      // switch already leaves no header behind
+      models: providers
+        .filter((provider) => provider.disabled !== true)
+        .flatMap((provider) =>
+          provider.models.map((model) => ({
+            providerId: provider.id,
+            providerName: provider.name,
+            modelId: model.id,
+            modelName: model.name ?? model.id,
+            thinkingLevels: model.thinkingLevels ?? [],
+            contextWindow: model.contextWindow ?? defaultModelContextWindow,
+            available:
+              provider.auth === 'none' ||
+              (provider.credentialId !== undefined && credentialIds.has(provider.credentialId)),
+          })),
+        ),
       error: null,
     }
   } catch (error) {
@@ -442,7 +452,7 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.draft, (_event, value: unknown) => {
     try {
-      return readChatDraft(asId(value)) ?? null
+      return readChatDraft(asId(value))
     } catch (error) {
       throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
     }

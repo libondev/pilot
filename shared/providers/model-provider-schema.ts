@@ -52,9 +52,10 @@ export type ModelDefinition = {
   /** Maximum output tokens; defaults to `defaultModelMaxTokens` when unset. */
   maxTokens?: number
   /**
-   * The thinking tiers the model offers in the chat, `off` aside and in scale order. Absent or
-   * empty is a model that cannot think: the chat hides the effort slider entirely. `max` is the
-   * tier past `high` (Anthropic's `max` effort, OpenAI's `xhigh`) — an endpoint that cannot
+   * The thinking stops the model offers in the chat, in scale order. `off` ahead of the tiers means
+   * the endpoint accepts being switched off, which is what puts that stop in the chat's effort
+   * slider. Absent or empty is a model that cannot think: the chat hides the slider entirely. `max`
+   * is the tier past `high` (Anthropic's `max` effort, OpenAI's `xhigh`) — an endpoint that cannot
    * express it gets `high` instead. Readonly because the list is replaced, never edited in place.
    */
   thinkingLevels?: readonly ChatThinkingLevel[]
@@ -74,9 +75,16 @@ export type ModelProviderConfig = {
   thinkingParams?: ProviderThinkingParams
   /**
    * Name of the entry in secrets.json. Absent until a key has been saved, and never inferred from
-   * `id`: the field is the only thing that says where the key lives.
+   * `id`: the field is the only thing that says where the key lives. It is an entry name, not the
+   * key itself — the secret never leaves secrets.json.
    */
-  credential?: string
+  credentialId?: string
+  /**
+   * Set to `true` to park a provider without deleting it. Absent is the normal state and means the
+   * provider is on, so nothing has to be written to create an enabled one. A disabled provider keeps
+   * its configuration but contributes no models to the chat and refuses new requests.
+   */
+  disabled?: boolean
   models: ModelDefinition[]
 }
 
@@ -95,6 +103,8 @@ export type ProviderDraft = {
   protocol: ModelProviderProtocol
   auth: ModelProviderAuth
   thinkingParams?: ProviderThinkingParams
+  /** Copied from the edited provider so an edit does not switch a disabled provider back on. */
+  disabled?: boolean
   models: ModelDefinition[]
   /** A new key to store; blank keeps the existing one. */
   apiKey?: string

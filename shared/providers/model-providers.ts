@@ -18,8 +18,8 @@ import {
 } from './model-provider-schema.js'
 
 // Provider configuration is public: names, endpoints and model ids are meant to be edited, synced
-// and shared. The key referenced by `credential` lives in secrets.json and never appears here.
-const modelProvidersFileName = 'models.json'
+// and shared. The key referenced by `credentialId` lives in secrets.json and never appears here.
+const modelProvidersFileName = 'providers.json'
 
 export type ModelProvidersFile = {
   version: 1
@@ -73,7 +73,9 @@ const parseModel = (value: unknown): ModelDefinition => {
 
   if (Array.isArray(value.thinkingLevels)) {
     for (const entry of value.thinkingLevels) {
-      if (!isChatThinkingLevel(entry) || entry === 'off') {
+      // `off` is a stop of its own: a list that carries it says the endpoint accepts being
+      // switched off, which is what puts that stop in the chat's effort slider
+      if (!isChatThinkingLevel(entry)) {
         throw new AppError('models.model.thinkingLevelsInvalid', { level: describe(entry) })
       }
 
@@ -84,8 +86,10 @@ const parseModel = (value: unknown): ModelDefinition => {
 
     levels.sort((a, b) => modelThinkingLevels.indexOf(a) - modelThinkingLevels.indexOf(b))
   } else if (value.reasoning === true) {
+    // The legacy boolean says "can think" without saying whether it can be switched off, so it
+    // declares no `off` stop
     for (const level of modelThinkingLevels) {
-      if (level !== 'max' || value.maxEffort === true) {
+      if (level !== 'off' && (level !== 'max' || value.maxEffort === true)) {
         levels.push(level)
       }
     }
@@ -183,15 +187,19 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
 
   const thinkingParams = parseThinkingParams(value.thinkingParams)
 
-  const candidate = value.credential
-  let credential: string | undefined
+  if (value.disabled !== undefined && typeof value.disabled !== 'boolean') {
+    throw new AppError('models.provider.disabledInvalid')
+  }
+
+  const candidate = value.credentialId
+  let credentialId: string | undefined
 
   if (candidate !== undefined) {
     if (!isCredentialId(candidate)) {
       throw new AppError('models.provider.credentialInvalid')
     }
 
-    credential = candidate
+    credentialId = candidate
   }
 
   return {
@@ -201,7 +209,9 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
     auth,
     models: parseModels(value.models),
     ...(thinkingParams ? { thinkingParams } : {}),
-    ...(credential ? { credential } : {}),
+    ...(credentialId ? { credentialId } : {}),
+    // Only `true` is stored: enabling a provider removes the field instead of writing `false`
+    ...(value.disabled === true ? { disabled: true } : {}),
   }
 }
 
@@ -255,6 +265,16 @@ export const saveModelProvider = (provider: ModelProvider) => {
   ])
 }
 
+/**
+ * Flips one provider without touching the rest of its configuration: the editor's key handling and
+ * the form's draft never take part, so a switch cannot fail on a field the user did not edit.
+ */
+export const setModelProviderDisabled = (provider: ModelProvider, disabled: boolean) => {
+  const { disabled: _stored, ...rest } = provider
+
+  saveModelProvider(disabled ? { ...rest, disabled: true } : rest)
+}
+
 export const deleteModelProvider = (id: string) => {
   patchJsonFile(modelProvidersFile(), [[['providers', id], undefined]])
 }
@@ -291,9 +311,13 @@ export const parseProviderDraft = (value: unknown): ProviderDraft => {
     throw new AppError('models.draft.keyForbidden')
   }
 
+  // The entry a key lives under is the main process's business: a draft never carries it, so editing
+  // a form cannot move a stored key to a different entry
+  const { credentialId: _ignored, ...draftConfig } = config
+
   return {
     ...(id ? { id } : {}),
-    ...config,
+    ...draftConfig,
     ...(apiKey ? { apiKey } : {}),
     ...(removeApiKey ? { removeApiKey: true } : {}),
   }

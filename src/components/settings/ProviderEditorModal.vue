@@ -14,7 +14,8 @@ import {
   providerProtocols,
   thinkingParamLevels,
 } from '../../../shared/providers/model-provider-schema.js'
-import { thinkingSwitchPresets } from '../../../shared/providers/thinking-params.js'
+import { presetCatalogProviders } from '../../../shared/providers/preset-catalog.js'
+import { thinkingFormatPresets } from '../../../shared/providers/thinking-params.js'
 import {
   credentialAvailability,
   credentialOf,
@@ -30,8 +31,8 @@ import {
   draftFromProvider,
   emptyDraft,
 } from '../../settings/provider-drafts.js'
-import { providerPresets } from '../../settings/provider-presets.js'
-import { thinkingSwitchIdOf, useThinkingSwitchOptions } from '../../settings/thinking-params.js'
+import { loadProviderPreset, providerPresets } from '../../settings/provider-presets.js'
+import { thinkingFormatIdOf, useThinkingFormatOptions } from '../../settings/thinking-params.js'
 import ProviderModelRows from './ProviderModelRows.vue'
 
 const props = defineProps<{ provider: DeepReadonly<ModelProvider> | null }>()
@@ -40,7 +41,7 @@ const open = defineModel<boolean>({ required: true })
 const { t } = useI18n()
 
 const protocolLabel = useProtocolLabel()
-const thinkingSwitchOptions = useThinkingSwitchOptions()
+const thinkingFormatOptions = useThinkingFormatOptions()
 
 const draft = ref<ProviderDraft>(emptyDraft())
 const presetId = ref('custom')
@@ -57,7 +58,7 @@ const existingCredential = computed(() =>
 const keyLost = computed(
   () =>
     props.provider?.auth === 'api-key' &&
-    Boolean(props.provider.credential) &&
+    Boolean(props.provider.credentialId) &&
     !existingCredential.value,
 )
 
@@ -99,7 +100,7 @@ const thinkingParamsText = reactive<Record<ThinkingParamLevel, string>>({
 // selection is the derived match unless the user is editing the JSON by hand.
 const customEditing = ref(false)
 
-const thinkingSwitchSelection = computed(() => {
+const thinkingFormatSelection = computed(() => {
   if (customEditing.value) {
     return 'custom'
   }
@@ -124,7 +125,7 @@ const thinkingSwitchSelection = computed(() => {
     }
   }
 
-  return thinkingSwitchIdOf(params)
+  return thinkingFormatIdOf(params)
 })
 
 const syncThinkingParamsText = (params: ProviderThinkingParams | undefined) => {
@@ -141,6 +142,10 @@ const presetOptions = computed(() => [
   { value: 'custom', label: t('settings.providers.form.presetCustom') },
   ...providerPresets.map((preset) => ({ value: preset.id, label: preset.name })),
 ])
+
+// The limits lookup prefers the provider it is named by, so a preset whose form id differs from its
+// catalog provider hands the catalog one on; anything else looks itself up, or by host
+const catalogHint = computed(() => presetCatalogProviders[presetId.value] ?? presetId.value)
 
 const keyringMessage = useKeyringMessage()
 
@@ -178,7 +183,7 @@ const changeProtocol = (value: unknown) => {
 
 // The select is the form's state, derived from the fields: a switch fills its per-level parameters,
 // auto-detect empties them, and custom opens the fields for hand-editing as they are
-const changeThinkingSwitch = (value: unknown) => {
+const changeThinkingFormat = (value: unknown) => {
   if (typeof value !== 'string') {
     return
   }
@@ -194,7 +199,7 @@ const changeThinkingSwitch = (value: unknown) => {
     return
   }
 
-  const preset = thinkingSwitchPresets.find((entry) => entry.id === value)
+  const preset = thinkingFormatPresets.find((entry) => entry.id === value)
 
   if (!preset) {
     return
@@ -217,7 +222,7 @@ const changeAuth = (value: unknown) => {
   }
 }
 
-const applyPreset = (value: unknown) => {
+const applyPreset = async (value: unknown) => {
   if (typeof value !== 'string') {
     return
   }
@@ -232,9 +237,9 @@ const applyPreset = (value: unknown) => {
     return
   }
 
-  const preset = providerPresets.find((entry) => entry.id === value)
+  const preset = await loadProviderPreset(value)
 
-  if (!preset) {
+  if (!preset || presetId.value !== value) {
     return
   }
 
@@ -308,6 +313,7 @@ const save = async () => {
       protocol: draft.value.protocol,
       auth: draft.value.auth,
       ...(Object.keys(thinkingParams).length > 0 ? { thinkingParams } : {}),
+      ...(draft.value.disabled === true ? { disabled: true } : {}),
       models: draft.value.models,
       ...(draft.value.auth === 'api-key' && !removeKey.value && draft.value.apiKey
         ? { apiKey: draft.value.apiKey }
@@ -346,10 +352,6 @@ const save = async () => {
           :options="presetOptions"
           @update:model-value="applyPreset"
         />
-
-        <span class="mt-1 block text-xs text-foreground-secondary">
-          {{ t('settings.providers.form.presetHint') }}
-        </span>
       </label>
 
       <label class="block">
@@ -407,7 +409,7 @@ const save = async () => {
       </p>
 
       <div v-else class="space-y-1.5">
-        <div class="flex items-start justify-between gap-2">
+        <div class="flex items-center justify-between gap-2">
           <span class="text-xs font-medium text-foreground">
             {{ t('settings.providers.form.apiKey') }}
           </span>
@@ -417,7 +419,7 @@ const save = async () => {
               {{ t('settings.providers.keyLost') }}
             </span>
 
-            <PButton v-if="existingCredential" variant="ghost" @click="toggleSavedKey">
+            <PButton v-if="existingCredential" variant="ghost" size="xxs" @click="toggleSavedKey">
               {{ savedKeyAction }}
             </PButton>
           </div>
@@ -437,30 +439,30 @@ const save = async () => {
       <ProviderModelRows
         ref="modelRows"
         v-model="draft.models"
-        :provider-id="presetId"
+        :provider-id="catalogHint"
         :base-url="draft.baseUrl"
       />
 
       <div v-if="draft.protocol === 'openai-completions'">
         <label class="block">
           <span class="mb-1.5 block text-xs font-medium text-foreground">
-            {{ t('settings.providers.form.thinkingSwitch') }}
+            {{ t('settings.providers.form.thinkingFormat') }}
           </span>
 
           <PSelect
             class="w-full"
-            :model-value="thinkingSwitchSelection"
-            :options="thinkingSwitchOptions"
-            @update:model-value="changeThinkingSwitch"
+            :model-value="thinkingFormatSelection"
+            :options="thinkingFormatOptions"
+            @update:model-value="changeThinkingFormat"
           />
 
           <span class="mt-1 block text-xs text-foreground-secondary">
-            {{ t('settings.providers.form.thinkingSwitchHint') }}
+            {{ t('settings.providers.form.thinkingFormatHint') }}
           </span>
         </label>
 
         <div
-          v-if="thinkingSwitchSelection === 'custom'"
+          v-if="thinkingFormatSelection === 'custom'"
           class="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2"
         >
           <template v-for="level in thinkingParamLevels" :key="level">

@@ -21,8 +21,9 @@ export const availableModels = computed(() =>
 )
 
 /**
- * The effort levels a model offers, `off` included: the slider's option list. Empty for a model
- * that declared no tiers, which hides the slider entirely.
+ * The effort stops a model offers: the slider's option list, exactly what the model declares, `off`
+ * included only when the model says it can be switched off. Empty for a model that declared nothing,
+ * which hides the slider entirely.
  */
 export const modelEffortLevelsOf = (model: ChatModelRef | null | undefined) => {
   const found =
@@ -30,9 +31,8 @@ export const modelEffortLevelsOf = (model: ChatModelRef | null | undefined) => {
     catalog.value.models.find(
       (entry) => entry.providerId === model.providerId && entry.modelId === model.modelId,
     )
-  const tiers = found?.thinkingLevels ?? []
 
-  return tiers.length > 0 ? (['off', ...tiers] as const) : []
+  return [...(found?.thinkingLevels ?? [])]
 }
 
 /** The effort levels of the open conversation's model — this is the list the effort slider renders. */

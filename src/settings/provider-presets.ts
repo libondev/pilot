@@ -1,9 +1,8 @@
-import type { ChatThinkingLevel } from '../../shared/chat/chat.js'
 import type {
   ModelDefinition,
   ProviderDraft,
 } from '../../shared/providers/model-provider-schema.js'
-import { thinkingSwitchParams } from '../../shared/providers/thinking-params.js'
+import { thinkingFormatParams } from '../../shared/providers/thinking-params.js'
 
 /**
  * Starting points for the add form. A preset is a provider without the fields the user supplies
@@ -12,36 +11,21 @@ import { thinkingSwitchParams } from '../../shared/providers/thinking-params.js'
  */
 export type ProviderPreset = Omit<ProviderDraft, 'apiKey' | 'id'> & { id: string }
 
-const model = (
-  id: string,
-  name: string,
-  options: {
-    contextWindow?: number
-    maxTokens?: number
-    thinkingLevels?: ChatThinkingLevel[]
-  } = {},
-): ModelDefinition => ({
-  id,
-  name,
-  ...options,
-})
+/** A preset before its models are attached: only the service's own properties are written by hand. */
+type ProviderPresetTemplate = Omit<ProviderPreset, 'models'> & { models?: ModelDefinition[] }
 
-export const providerPresets: ProviderPreset[] = [
+/**
+ * The model list is absent from every entry a catalog can describe. It is read from the installed
+ * `@opencode-ai/models` snapshot instead (shared/providers/preset-catalog.ts), so a preset names the
+ * models the vendor serves today rather than the ones it served when this file was last touched.
+ */
+export const providerPresets: ProviderPresetTemplate[] = [
   {
     id: 'openai',
     name: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
     protocol: 'openai-responses',
     auth: 'api-key',
-    models: [
-      model('gpt-4.1', 'GPT-4.1', { contextWindow: 1_047_576, maxTokens: 32_768 }),
-      model('gpt-4o', 'GPT-4o', { contextWindow: 128_000, maxTokens: 16_384 }),
-      model('o4-mini', 'o4-mini', {
-        contextWindow: 200_000,
-        maxTokens: 100_000,
-        thinkingLevels: ['low', 'medium', 'high'],
-      }),
-    ],
   },
   {
     id: 'anthropic',
@@ -49,22 +33,6 @@ export const providerPresets: ProviderPreset[] = [
     baseUrl: 'https://api.anthropic.com',
     protocol: 'anthropic-messages',
     auth: 'api-key',
-    models: [
-      model('claude-sonnet-4-5', 'Claude Sonnet 4.5', {
-        contextWindow: 200_000,
-        maxTokens: 64_000,
-        thinkingLevels: ['low', 'medium', 'high'],
-      }),
-      model('claude-opus-4-1', 'Claude Opus 4.1', {
-        contextWindow: 200_000,
-        maxTokens: 32_000,
-        thinkingLevels: ['low', 'medium', 'high'],
-      }),
-      model('claude-3-5-haiku-latest', 'Claude 3.5 Haiku', {
-        contextWindow: 200_000,
-        maxTokens: 8_192,
-      }),
-    ],
   },
   {
     id: 'google',
@@ -72,17 +40,6 @@ export const providerPresets: ProviderPreset[] = [
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     protocol: 'google-generative-ai',
     auth: 'api-key',
-    models: [
-      model('gemini-2.5-pro', 'Gemini 2.5 Pro', {
-        contextWindow: 1_048_576,
-        maxTokens: 65_536,
-        thinkingLevels: ['low', 'medium', 'high'],
-      }),
-      model('gemini-2.5-flash', 'Gemini 2.5 Flash', {
-        contextWindow: 1_048_576,
-        maxTokens: 65_536,
-      }),
-    ],
   },
   {
     id: 'deepseek',
@@ -90,14 +47,6 @@ export const providerPresets: ProviderPreset[] = [
     baseUrl: 'https://api.deepseek.com/v1',
     protocol: 'openai-completions',
     auth: 'api-key',
-    models: [
-      model('deepseek-chat', 'DeepSeek Chat', { contextWindow: 128_000, maxTokens: 8_192 }),
-      model('deepseek-reasoner', 'DeepSeek Reasoner', {
-        contextWindow: 128_000,
-        maxTokens: 64_000,
-        thinkingLevels: ['low', 'medium', 'high'],
-      }),
-    ],
   },
   {
     id: 'openrouter',
@@ -105,19 +54,6 @@ export const providerPresets: ProviderPreset[] = [
     baseUrl: 'https://openrouter.ai/api/v1',
     protocol: 'openai-completions',
     auth: 'api-key',
-    models: [
-      model('openai/gpt-4.1', 'GPT-4.1', { contextWindow: 1_047_576, maxTokens: 32_768 }),
-      model('anthropic/claude-sonnet-4.5', 'Claude Sonnet 4.5', {
-        contextWindow: 200_000,
-        maxTokens: 64_000,
-        thinkingLevels: ['low', 'medium', 'high'],
-      }),
-      model('google/gemini-2.5-pro', 'Gemini 2.5 Pro', {
-        contextWindow: 1_048_576,
-        maxTokens: 65_536,
-        thinkingLevels: ['low', 'medium', 'high'],
-      }),
-    ],
   },
   {
     id: 'mimo',
@@ -127,19 +63,7 @@ export const providerPresets: ProviderPreset[] = [
     auth: 'api-key',
     // The endpoint is not one pi recognizes; its thinking.type switch is filled in per level, by the
     // same preset the endpoint detection would choose.
-    thinkingParams: thinkingSwitchParams('thinking-type'),
-    models: [
-      model('mimo-v2.6-pro', 'MiMo v2.6 Pro', {
-        contextWindow: 1_048_576,
-        maxTokens: 131_072,
-        thinkingLevels: ['low', 'medium', 'high'],
-      }),
-      model('mimo-v2.6-flash', 'MiMo v2.6 Flash', {
-        contextWindow: 1_048_576,
-        maxTokens: 131_072,
-        thinkingLevels: ['low', 'medium', 'high'],
-      }),
-    ],
+    thinkingParams: thinkingFormatParams('thinking'),
   },
   {
     id: 'ollama',
@@ -147,10 +71,8 @@ export const providerPresets: ProviderPreset[] = [
     baseUrl: 'http://localhost:11434/v1',
     protocol: 'openai-completions',
     auth: 'none',
-    models: [
-      model('llama3.2', 'Llama 3.2', { contextWindow: 128_000, maxTokens: 8_192 }),
-      model('qwen3', 'Qwen 3', { contextWindow: 32_768, maxTokens: 8_192 }),
-    ],
+    // A local server serves whatever its user pulled, so no catalog knows the ids; one is typed in
+    models: [],
   },
   {
     id: 'lmstudio',
@@ -158,6 +80,30 @@ export const providerPresets: ProviderPreset[] = [
     baseUrl: 'http://localhost:1234/v1',
     protocol: 'openai-completions',
     auth: 'none',
-    models: [model('local-model', 'Local model', { contextWindow: 32_768, maxTokens: 8_192 })],
+    // Same as Ollama: the ids the catalog lists for LM Studio are not what a given install serves
+    models: [],
   },
 ]
+
+let presets: Promise<Record<string, ModelDefinition[]>> | undefined
+
+/** The generated lists, loaded once: the catalog is its own chunk, needed only after a selection. */
+const presetModels = async () => {
+  presets ??= import('virtual:model-catalog').then((module) => module.presets)
+
+  return presets
+}
+
+/**
+ * The preset with its model list attached. Undefined for an id this build does not ship, which is
+ * also what a template string the form passes through looks like.
+ */
+export const loadProviderPreset = async (id: string): Promise<ProviderPreset | undefined> => {
+  const template = providerPresets.find((entry) => entry.id === id)
+
+  if (!template) {
+    return undefined
+  }
+
+  return { ...template, models: template.models ?? (await presetModels())[id] ?? [] }
+}

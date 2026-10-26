@@ -1,3 +1,4 @@
+import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
 import type { Settings } from '../../../shared/settings/settings-schema.js'
 import type { ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import type { DeferredTool, ToolHost, ToolModule, Toolset } from './types.js'
@@ -6,7 +7,8 @@ import { isRecord } from '../../../shared/core/guards.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { readSettings } from '../../../shared/settings/settings.js'
-import { createLoadToolsModule } from './load-tools.js'
+import { createLoadToolsModule, loadToolsName } from './load-tools.js'
+import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
 
 export type { DeferredTool, Toolset, ToolHost } from './types.js'
@@ -76,6 +78,13 @@ export const forgetLoadedTools = (sessionId: string) => {
 export type ResolveOptions = {
   sessionId: string
   /**
+   * The declarations this conversation sent on its first turn, `loadTools` included when it had one.
+   * Present from the second turn on: the set is then rebuilt from this list instead of the current
+   * settings, because a request prefix that changes — one tool turned on or off — makes the provider
+   * drop everything it had cached. A new conversation is what applies a toggle.
+   */
+  frozen?: readonly string[]
+  /**
    * Called with the tools a load just made available. The run declares them on its next request;
    * without this the model would hold names it cannot call.
    */
@@ -89,19 +98,28 @@ export type ResolveOptions = {
 export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset => {
   const { toggles, lazy } = readToolSettings()
   const active = toolModules.filter((module) => isEnabled(module, toggles))
+  const frozen = options.frozen
+  const byName = new Map(toolModules.map((module) => [module.name, module]))
   const previouslyLoaded = lazy ? loadedBySession.get(options.sessionId) : undefined
 
   const isDeclared = (module: ToolModule) =>
     !lazy || module.core === true || previouslyLoaded?.has(module.name) === true
 
-  const declared = active.filter(isDeclared)
+  // A frozen list is the whole answer, disabled tools included: they stay declared so the prefix is
+  // unchanged, and `disabled` is what refuses the call when the model asks for one anyway.
+  const declared =
+    frozen?.flatMap((name) => {
+      const module = byName.get(name)
+
+      return module ? [module] : []
+    }) ?? active.filter(isDeclared)
+  const declaredNames = new Set(declared.map((module) => module.name))
   // Built once, so the index and the load that follows share the same object
   const pending = new Map(
     active
-      .filter((module) => !isDeclared(module))
+      .filter((module) => !declaredNames.has(module.name))
       .map((module) => [module.name, module.create(host)] as const),
   )
-  const declaredNames = new Set(declared.map((module) => module.name))
   // Mutable for the whole run: a second load must not forget what the first one added
   const loadedNames = new Set(previouslyLoaded)
 
@@ -142,8 +160,11 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
       description: summaryOf(tool.description),
     }))
   const tools = declared.map((module) => module.create(host))
+  // A frozen conversation keeps `loadTools` exactly where it was: it is the last declaration on the
+  // first turn, so its presence is decided by that list rather than by what is left to load.
+  const withLoadTools = frozen ? frozen.includes(loadToolsName) : pending.size > 0
 
-  if (pending.size) {
+  if (withLoadTools) {
     tools.push(
       createLoadToolsModule({
         load,
@@ -167,8 +188,9 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
 }
 
 /** A host for the callers that only need declarations: nothing may ask or notify through it. */
-const declarationHost = (cwd: string): ToolHost => ({
-  cwd,
+const declarationHost = (roots: readonly NamedRoot[]): ToolHost => ({
+  cwd: roots[0]?.path ?? process.cwd(),
+  resolvePath: createPathResolver(roots),
   notify: () => undefined,
   ask: () => {
     throw new Error('A tool declaration cannot ask the user anything.')
@@ -181,8 +203,11 @@ const declarationHost = (cwd: string): ToolHost => ({
  * tool is pure, so this measures exactly what the next run of that tool set would send — including
  * whatever the conversation had already loaded.
  */
-export const declaredTools = (cwd: string, sessionId: string): Toolset =>
-  resolveTools(declarationHost(cwd), { sessionId })
+export const declaredTools = (
+  roots: readonly NamedRoot[],
+  sessionId: string,
+  frozen?: readonly string[],
+): Toolset => resolveTools(declarationHost(roots), { sessionId, frozen })
 
 /** The settings page's list: every registered tool with the state the toggles give it. */
 export const toolCatalog = (): ToolInfo[] => {

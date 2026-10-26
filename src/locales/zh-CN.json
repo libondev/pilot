@@ -7,8 +7,8 @@
     "newChatShortcut": "新建对话 (Ctrl+N)",
     "untitled": "新对话",
     "noSessions": "还没有对话",
-    "empty": "发送一条消息开始对话。",
-    "pickModel": "选择一个模型开始对话。",
+    "empty": "发送一条消息开始对话",
+    "pickModel": "选择一个模型开始对话",
     "placeholder": "给 Pilot 发消息…",
     "send": "发送",
     "stop": "停止",
@@ -29,33 +29,34 @@
     "unarchive": "恢复对话",
     "showArchived": "显示已归档的对话",
     "deleteChat": "删除对话",
-    "deleteChatDescription": "将永久删除该对话及其全部消息，且无法恢复。",
+    "deleteChatDescription": "将永久删除该对话及其全部消息，且无法恢复",
     "tocLabel": "跳转到提问",
     "cancel": "取消",
     "workspace": "工作区",
     "defaultWorkspace": "默认工作区",
     "defaultWorkspaceHint": "默认工作区",
     "pickWorkspace": "选择工作区",
-    "pickWorkspaceHint": "对话会挂在工作区下，Pilot 之后可以在它的路径里工作。",
+    "pickWorkspaceHint": "对话会挂在工作区下，Pilot 之后可以在它的路径里工作",
     "createWorkspace": "创建工作区",
     "importWorkspaceFile": "导入工作区文件",
     "newSession": "新建对话",
     "renameChat": "重命名对话",
     "renameWorkspace": "重命名工作区",
     "removeWorkspace": "移除工作区",
-    "removeWorkspaceHint": "从侧边栏移除该工作区，其中的对话会移到「默认工作区」并保留。",
-    "workspaceMissing": "这个文件夹已不存在，其中的对话仍可读取。",
+    "removeWorkspaceHint": "从侧边栏移除该工作区，其中的对话会移到「默认工作区」并保留",
+    "workspaceMissing": "这个文件夹已不存在，其中的对话仍可读取",
     "status": {
       "running": "运行中",
       "done": "已完成，尚未查看",
       "error": "运行失败，尚未查看",
       "interrupted": "因应用关闭而中断，尚未查看"
     },
-    "noModels": "还没有配置可用密钥的模型。",
+    "noModels": "还没有配置可用密钥的模型",
     "configure": "打开设置",
-    "interrupted": "这条回复因应用意外关闭而中断，以上是最后一次保存的快照内容。",
+    "interrupted": "这条回复因应用意外关闭而中断，以上是最后一次保存的快照内容",
     "tokens": "{count} tokens",
     "contextUsage": "{used} / {limit} tokens ({percent}%)",
+    "cacheHitRate": "缓存命中率 {percent}%",
     "context": {
       "systemPrompt": "系统提示词",
       "tools": "工具定义",
@@ -74,75 +75,78 @@
   },
   "errors": {
     "chat": {
-      "aborted": "请求已停止。",
-      "busy": "这个对话仍在运行，请先停止再重试。",
-      "invalid": "请求无效。",
-      "keyMissing": "还没有为 {provider} 保存 API 密钥。",
-      "keyUnreadable": "{provider} 的密钥无法在这台电脑上解密，请重新输入。",
-      "modelMissing": "选中的模型已不存在，请重新选择。",
-      "notFound": "这个对话不存在。",
+      "aborted": "请求已停止",
+      "busy": "这个对话仍在运行，请先停止再重试",
+      "invalid": "请求无效",
+      "keyMissing": "还没有为 {provider} 保存 API 密钥",
+      "keyUnreadable": "{provider} 的密钥无法在这台电脑上解密，请重新输入",
+      "modelMissing": "选中的模型已不存在，请重新选择",
+      "notFound": "这个对话不存在",
+      "providerDisabled": "服务商 {provider} 已禁用。请在设置中启用后再使用它的模型",
       "runFailed": "请求失败：{message}"
     },
     "cli": {
       "entry": {
-        "missing": "找不到命令行工具入口：{entry}。请重新安装应用。",
-        "missingDev": "找不到命令行工具入口：{entry}。请先运行 `vp pack` 生成 cli-dist，然后重试。"
+        "missing": "找不到命令行工具入口：{entry}。请重新安装应用",
+        "missingDev": "找不到命令行工具入口：{entry}。请先运行 `vp pack` 生成 cli-dist，然后重试"
       },
       "path": {
-        "osascript": "更新 PATH 时 osascript 执行失败（退出码 {code}）。",
-        "powershell": "更新用户 PATH 时 PowerShell 执行失败（退出码 {code}）。"
+        "osascript": "更新 PATH 时 osascript 执行失败（退出码 {code}）",
+        "powershell": "更新用户 PATH 时 PowerShell 执行失败（退出码 {code}）"
       }
     },
     "credentials": {
-      "invalid": "保存的凭据无效。",
-      "missing": "找不到已保存的凭据。",
-      "undecryptable": "已保存的凭据无法在这台电脑上解密，请重新输入密钥。",
-      "unavailable": "系统密钥环不可用，Pilot 无法保存 API 密钥。请解锁或安装密钥环后重试。",
-      "unsupported": "已保存的凭据使用了不受支持的加密方案。"
+      "invalid": "保存的凭据无效",
+      "missing": "找不到已保存的凭据",
+      "undecryptable": "已保存的凭据无法在这台电脑上解密，请重新输入密钥",
+      "unavailable": "系统密钥环不可用，Pilot 无法保存 API 密钥。请解锁或安装密钥环后重试",
+      "unsupported": "已保存的凭据使用了不受支持的加密方案"
     },
     "file": {
-      "invalidJson": "{file} 在第 {line} 行第 {column} 列不是有效的 JSON（{reason}）。请修正后重试。",
-      "permissionsFailed": "无法将 {file} 限制为仅所有者可访问（{code}）。",
-      "replaceFailed": "无法替换 {file}（{code}）。可能有其他程序正在占用它。",
-      "unreadable": "无法读取 {file}（{code}）。"
+      "contended": "{file} 在编辑期间一直被其他程序修改，本次修改未生效，请重试",
+      "invalidJson": "{file} 在第 {line} 行第 {column} 列不是有效的 JSON（{reason}）。请修正后重试",
+      "permissionsFailed": "无法将 {file} 限制为仅所有者可访问（{code}）",
+      "replaceFailed": "无法替换 {file}（{code}）。可能有其他程序正在占用它",
+      "unreadable": "无法读取 {file}（{code}）"
     },
     "models": {
       "draft": {
-        "idInvalid": "服务商 ID 无效。",
-        "keyConflict": "不能同时替换和移除密钥。",
-        "keyForbidden": "无需密钥的服务商不能保存 API 密钥。",
-        "modelsRequired": "一个服务商至少需要一个模型。",
-        "notObject": "服务商表单没有提交对象。"
+        "idInvalid": "服务商 ID 无效",
+        "keyConflict": "不能同时替换和移除密钥",
+        "keyForbidden": "无需密钥的服务商不能保存 API 密钥",
+        "modelsRequired": "一个服务商至少需要一个模型",
+        "notObject": "服务商表单没有提交对象"
       },
       "file": {
-        "notObject": "models.json 必须是一个 JSON 对象。",
-        "providerIdInvalid": "models.json 包含无效的服务商 ID：\"{id}\"。",
-        "providersMissing": "models.json 必须包含 \"providers\" 对象。",
-        "unsupportedVersion": "models.json 由不受支持的 Pilot 版本写入。"
+        "notObject": "providers.json 必须是一个 JSON 对象",
+        "providerIdInvalid": "providers.json 包含无效的服务商 ID：\"{id}\"",
+        "providersMissing": "providers.json 必须包含 \"providers\" 对象",
+        "unsupportedVersion": "providers.json 由不受支持的 Pilot 版本写入"
       },
       "list": {
-        "notArray": "\"models\" 必须是数组。"
+        "notArray": "\"models\" 必须是数组"
       },
       "model": {
-        "contextWindowInvalid": "上下文窗口必须是正数。",
-        "idDuplicate": "模型 ID \"{id}\" 重复。",
-        "idRequired": "每个模型都需要一个非空 ID。",
-        "maxEffortInvalid": "Max 档标记必须是 true 或 false。",
-        "maxTokensInvalid": "最大输出必须是正数。",
-        "reasoningInvalid": "推理标记必须是 true 或 false。",
-        "thinkingLevelsInvalid": "思考档位必须是 低/中/高/最大 的列表。"
+        "contextWindowInvalid": "上下文窗口必须是正数",
+        "idDuplicate": "模型 ID \"{id}\" 重复",
+        "idRequired": "每个模型都需要一个非空 ID",
+        "maxEffortInvalid": "Max 档标记必须是 true 或 false",
+        "maxTokensInvalid": "最大输出必须是正数",
+        "reasoningInvalid": "推理标记必须是 true 或 false",
+        "thinkingLevelsInvalid": "思考档位必须是 关闭/低/中/高/最大 的列表"
       },
       "provider": {
-        "authUnknown": "未知的服务商认证方式：{auth}。",
-        "baseUrlRequired": "每个服务商都需要一个基础地址。",
-        "baseUrlScheme": "基础地址 \"{url}\" 必须以 http:// 或 https:// 开头。",
-        "credentialInvalid": "服务商密钥必须是一个有效的凭据 ID。",
-        "nameRequired": "每个服务商都需要一个名称。",
-        "notFound": "没有配置 ID 为 \"{id}\" 的服务商。",
-        "notObject": "每个服务商必须是一个 JSON 对象。",
-        "protocolUnknown": "未知的服务商接口格式：{protocol}。",
-        "thinkingFormatRemoved": "\"thinkingFormat\" 字段已被 \"thinkingParams\" 取代。",
-        "thinkingParamsInvalid": "思考参数必须把 关闭/低/中/高/最大 映射到 JSON 对象。"
+        "authUnknown": "未知的服务商认证方式：{auth}",
+        "baseUrlRequired": "每个服务商都需要一个基础地址",
+        "baseUrlScheme": "基础地址 \"{url}\" 必须以 http:// 或 https:// 开头",
+        "credentialInvalid": "服务商密钥必须是一个有效的凭据 ID",
+        "disabledInvalid": "\"disabled\" 字段必须是 true 或 false",
+        "nameRequired": "每个服务商都需要一个名称",
+        "notFound": "没有配置 ID 为 \"{id}\" 的服务商",
+        "notObject": "每个服务商必须是一个 JSON 对象",
+        "protocolUnknown": "未知的服务商接口格式：{protocol}",
+        "thinkingFormatRemoved": "\"thinkingFormat\" 字段已被 \"thinkingParams\" 取代",
+        "thinkingParamsInvalid": "思考参数必须把 关闭/低/中/高/最大 映射到 JSON 对象"
       }
     }
   },
@@ -155,75 +159,85 @@
   "settings": {
     "backHome": "返回首页",
     "cli": {
-      "description": "在终端里使用 pilot 命令。",
+      "description": "在终端里使用 pilot 命令",
       "installed": "安装成功",
       "label": "启用 CLI"
     },
+    "instructions": {
+      "add": "添加文件",
+      "empty": "还没有指令文件。添加一个 markdown 文件，让助手长期遵循其中的规则",
+      "missing": "文件不存在或无法读取，不会加入提示词",
+      "remove": "移除文件",
+      "reveal": "打开文件所在目录",
+      "tokens": "≈ {count} tokens",
+      "workspaceHint": "每个工作区根目录下的 AGENTS.md 会自动生效，不在这里列出；共享的 ~/.agents/AGENTS.md 存在时会自动加入这个列表。新开的对话使用当前指令，已经打开的对话沿用创建时的指令"
+    },
     "language": {
-      "description": "选择应用界面的显示语言。",
+      "description": "选择应用界面的显示语言",
       "label": "语言",
       "system": "跟随系统"
     },
     "motion": {
-      "description": "关闭界面动画与过渡效果。",
+      "description": "关闭界面动画与过渡效果",
       "label": "减少动态效果",
-      "locked": "系统已设置为减少动态效果，因此这里的动画已关闭，该开关也已锁定。系统偏好反映的是无障碍需求，应用会一直遵循它，直到你在系统设置中关闭。"
+      "locked": "系统已设置为减少动态效果，因此这里的动画已关闭，该开关也已锁定。系统偏好反映的是无障碍需求，应用会一直遵循它，直到你在系统设置中关闭"
     },
     "nav": {
-      "basics": "基础设置",
-      "models": "模型"
+      "agent": "智能体",
+      "basics": "基础设置"
     },
     "providers": {
-      "title": "模型服务",
-      "description": "连接你想使用的服务商和模型。API 密钥会加密保存在本机。",
+      "title": "模型",
+      "description": "连接你想使用的服务商和模型。API 密钥会加密保存在本机",
       "add": "添加服务商",
       "edit": "编辑服务商",
       "delete": "删除服务商",
       "emptyTitle": "还没有配置服务商",
       "loading": "正在加载服务商…",
-      "emptyDescription": "添加一个服务商后，它的模型就可以在 Pilot 中使用。",
-      "noModels": "还没有添加模型。",
+      "emptyDescription": "添加一个服务商后，它的模型就可以在 Pilot 中使用",
+      "noModels": "还没有添加模型",
+      "enable": "启用该服务商",
+      "disabled": "已禁用",
       "keyMissing": "未保存 API 密钥",
-      "keyLost": "已保存的密钥在这台电脑上找不到了。",
-      "keyUnavailable": "这台电脑无法安全保存 API 密钥，因此密钥输入已禁用；服务商和模型配置仍然可用。",
-      "keyUnavailableInsecure": "系统密钥环没有真正加密，因此密钥输入已禁用。请解锁或安装密钥环后重启 Pilot。",
+      "keyLost": "本机保存的密钥已丢失",
+      "keyUnavailable": "这台电脑无法安全保存 API 密钥，因此密钥输入已禁用；服务商和模型配置仍然可用",
+      "keyUnavailableInsecure": "系统密钥环没有真正加密，因此密钥输入已禁用。请解锁或安装密钥环后重启 Pilot",
       "deleteTitle": "删除服务商？",
-      "deleteDescription": "这会删除 {name}、它的模型以及为它保存的 API 密钥，且无法撤销。",
+      "deleteDescription": "这会删除 {name}、它的模型以及为它保存的 API 密钥，且无法撤销",
       "deleteConfirm": "删除服务商",
       "cancel": "取消",
       "save": "保存",
       "addTitle": "添加服务商",
       "editTitle": "编辑服务商",
       "form": {
-        "subtitle": "连接 OpenAI 兼容、Anthropic 或 Google 接口。",
+        "subtitle": "连接 OpenAI 兼容、Anthropic 或 Google 接口",
         "preset": "从预设开始",
         "presetCustom": "自定义",
-        "presetHint": "预设会填入地址和常用模型，所有字段仍可修改。",
         "auth": "认证方式",
         "authApiKey": "API 密钥",
         "authNone": "无需密钥（本地）",
-        "keylessHint": "Ollama 等本地服务通常不需要密钥。",
+        "keylessHint": "Ollama 等本地服务通常不需要密钥",
         "name": "名称",
         "namePlaceholder": "DeepSeek",
         "baseUrl": "API 基础地址",
         "baseUrlPlaceholder": "https://api.deepseek.com/v1",
         "protocol": "接口格式",
-        "thinkingSwitch": "思考开关",
-        "thinkingSwitchHint": "把每个思考档位映射到端点期望的请求参数。自动识别覆盖已知端点；选择开关即填入对应映射；无法识别的端点用自定义 JSON 按档位手填。",
-        "thinkingParamsInvalid": "{level}档的思考参数不是有效的 JSON 对象。",
+        "thinkingFormat": "思考参数格式",
+        "thinkingFormatHint": "把每个思考档位映射到端点期望的请求参数。自动识别覆盖已知端点；选择一种格式即填入对应映射；无法识别的端点用自定义 JSON 按档位手填",
+        "thinkingParamsInvalid": "{level}档的思考参数不是有效的 JSON 对象",
         "apiKey": "API 密钥",
         "apiKeyPlaceholder": "粘贴 API 密钥",
         "removeKey": "移除已保存的密钥",
         "keepKey": "保留已保存的密钥",
-        "removeKeyPending": "保存后将删除已保存的密钥。",
+        "removeKeyPending": "保存后将删除已保存的密钥",
         "models": "模型",
         "addModel": "添加模型",
         "modelId": "模型 ID",
         "modelName": "显示名称（可选）",
         "contextWindow": "上下文窗口",
         "maxTokens": "最大输出",
+        "thinking": "支持思考",
         "thinkingLevels": "思考档位",
-        "thinkingLevelsHint": "该模型在聊天里提供的思考档位。不能思考的模型全部不勾；Max 仅对支持的端点开启。",
         "toggleLimits": "上下文与输出上限",
         "removeModel": "移除模型"
       },
@@ -233,7 +247,7 @@
         "anthropic": "Anthropic",
         "google": "Google Gemini"
       },
-      "thinkingSwitches": {
+      "thinkingFormats": {
         "auto": "自动识别",
         "custom": "自定义 JSON",
         "thinkingType": "thinking.type（DeepSeek / MiMo / GLM）",
@@ -244,20 +258,24 @@
     },
     "sections": {
       "appearance": {
-        "description": "语言、缩放与动态效果。",
+        "description": "语言、缩放与动态效果",
         "title": "外观"
       },
       "general": {
-        "description": "CLI、启动等基础行为。",
+        "description": "CLI、启动等基础行为",
         "title": "常规"
       },
+      "instructions": {
+        "description": "会被加入每个对话提示词的 markdown 文件",
+        "title": "指令"
+      },
       "tools": {
-        "description": "选择助手在这台电脑上可以使用什么，改动从下一条消息开始生效。",
+        "description": "选择助手在这台电脑上可以使用什么。改动从新开的对话开始生效；关闭某个工具时，已打开的对话也会立即停止使用它",
         "title": "工具"
       }
     },
     "startup": {
-      "description": "启动 Pilot 时打开哪个页面。",
+      "description": "启动 Pilot 时打开哪个页面",
       "homePage": "首页",
       "label": "启动时",
       "lastPage": "上次的页面"
@@ -268,12 +286,12 @@
         "workspace": "文件与命令"
       },
       "lazy": {
-        "description": "每条消息只带核心工具，助手需要时再加载其余工具。能省下提示词 token，代价是每个工具多一步。",
+        "description": "每个对话只带核心工具，助手需要时再加载其余工具。能省下提示词 token，代价是每个工具多一步。从新开的对话开始生效",
         "label": "按需加载工具"
       }
     },
     "zoom": {
-      "description": "调整系统整体界面的显示大小。",
+      "description": "调整系统整体界面的显示大小",
       "label": "界面缩放"
     }
   },
@@ -282,39 +300,39 @@
   },
   "tools": {
     "askUser": {
-      "description": "需要做决定时暂停并显示一份问卷。",
+      "description": "需要做决定时暂停并显示一份问卷",
       "label": "询问用户"
     },
     "bash": {
-      "description": "在工作区内执行 shell 命令。",
+      "description": "在工作区内执行 shell 命令",
       "label": "执行命令"
     },
     "edit": {
-      "description": "替换已读取文件中的文本。",
+      "description": "替换已读取文件中的文本",
       "label": "编辑文件"
     },
     "find": {
-      "description": "在工作区内按文件名定位文件。",
+      "description": "在工作区内按文件名定位文件",
       "label": "查找文件"
     },
     "grep": {
-      "description": "按模式搜索文件内容。",
+      "description": "按模式搜索文件内容",
       "label": "搜索内容"
     },
     "ls": {
-      "description": "显示某个目录下的条目。",
+      "description": "显示某个目录下的条目",
       "label": "列出目录"
     },
     "read": {
-      "description": "打开文件，可指定行范围。",
+      "description": "打开文件，可指定行范围",
       "label": "读取文件"
     },
     "todoList": {
-      "description": "展示当前任务的执行计划，并实时更新各步骤状态。",
+      "description": "展示当前任务的执行计划，并实时更新各步骤状态",
       "label": "跟踪执行计划"
     },
     "write": {
-      "description": "新建文件，或覆盖文件的全部内容。",
+      "description": "新建文件，或覆盖文件的全部内容",
       "label": "写入文件"
     }
   }

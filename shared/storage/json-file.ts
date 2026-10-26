@@ -28,7 +28,7 @@ export type JsonChange = [path: JSONPath, value: unknown]
 // through an update. Also derivable without Electron, which is how the CLI agrees on the same path.
 export const pilotHome = (home: string) => path.join(home, '.config', 'pilot')
 
-/** The app data directory every module writes into: settings.json, models.json, secrets.json, sessions.db. */
+/** The app data directory every module writes into: settings.json, providers.json, secrets.json, sessions.db. */
 export const dataDir = () => process.env.PILOT_HOME ?? pilotHome(homedir())
 
 export const dataPath = (name: string) => path.join(dataDir(), name)
@@ -160,9 +160,14 @@ export const patchJsonFile = (file: string, changes: JsonChange[]) => {
       )
     }
 
-    // Another process wrote in between: reading again is cheaper than losing its change, and the
-    // last attempt writes anyway so a writer that keeps touching the file cannot block this one
-    if (attempt < PATCH_ATTEMPTS && !sameSignature(start, signatureOf(file))) {
+    if (!sameSignature(start, signatureOf(file))) {
+      // Another process wrote in between: reading again is cheaper than losing its change, but a
+      // writer that keeps touching the file must not win by attrition, so the last attempt refuses
+      // instead of writing over it
+      if (attempt === PATCH_ATTEMPTS) {
+        throw new AppError('file.contended', { file })
+      }
+
       continue
     }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChatAnswers, ChatModelRef } from '../../../shared/chat/chat.js'
+import type { ChatAnswers } from '../../../shared/chat/chat.js'
 import type { TocItem, VirtualListScrollSource } from 'pxd'
 import { useHotkey } from '@tanstack/vue-hotkeys'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -67,7 +67,6 @@ const switchConversation = () => {
 
 useHotkey('Mod+W', switchConversation, { preventDefault: true })
 
-const currentModel = computed<ChatModelRef | null>(() => activeChat.value?.session.model ?? null)
 // Without an id the page is the empty conversation, which exists only until its first message
 const isDraft = computed(() => !props.sessionId)
 const modelUnavailable = computed(() => !chatCatalogLoading.value && !availableModels.value.length)
@@ -161,16 +160,15 @@ const open = (id: string | undefined) => {
   void openChat(id)
 }
 
-onMounted(() => open(props.sessionId))
-onUnmounted(() => setActiveChat(null))
-watch([() => props.sessionId, () => props.containerId], ([id]) => open(id))
-
-// One decimal, so a fast reply does not read as "0s"
 const durationText = (ms: number) => t('chat.duration', { seconds: (ms / 1000).toFixed(1) })
 
-// An assistant row is stored only when its run finishes, so `createdAt` is already the moment the
-// reply was complete.
-const completedText = (iso: string) => d(iso, 'messageTime')
+const completedText = (iso: string) => {
+  const at = new Date(iso)
+  const format =
+    at.getFullYear() === new Date().getFullYear() ? 'messageTimeThisYear' : 'messageTime'
+
+  return d(at, format)
+}
 
 // --- plan panel ---------------------------------------------------------------------------------
 // A plan with nothing left in it is chrome above the composer. The panel is hidden rather than
@@ -249,9 +247,8 @@ const watchSkipAll = () => {
   skipWatcher.observe(panel, { childList: true, subtree: true })
 }
 
-// The panel only exists while a question waits, so the observer follows the question, not the page
 watch(
-  () => chatQuestionnaire.value?.requestId ?? null,
+  () => chatQuestionnaire.value?.requestId,
   (requestId) => {
     if (requestId) {
       watchSkipAll()
@@ -262,18 +259,27 @@ watch(
   { flush: 'post' },
 )
 
-// A conversation can open straight into a pending question, and then nothing changes to react to
+watch(
+  () => [props.sessionId, props.containerId],
+  ([id]) => open(id),
+)
+
 onMounted(() => {
+  open(props.sessionId)
+
   if (chatQuestionnaire.value) {
     watchSkipAll()
   }
 })
 
-onUnmounted(() => skipWatcher?.disconnect())
+onUnmounted(() => {
+  setActiveChat(null)
+  skipWatcher?.disconnect()
+})
 </script>
 
 <template>
-  <section class="relative h-full min-h-0 flex flex-col" style="--container-max-width: 960px">
+  <section class="relative h-full min-h-0 flex flex-col">
     <header class="flex shrink-0 items-center gap-2 border-b py-2 px-4">
       <h1
         class="min-w-0 flex-1 flex items-center min-h-8 truncate text-sm font-medium text-foreground"
@@ -298,7 +304,7 @@ onUnmounted(() => skipWatcher?.disconnect())
 
     <PBubbleGroup
       ref="group"
-      class="min-h-0 flex-1 px-4 py-4"
+      class="min-h-0 flex-1 ps-7 pe-4 py-4"
       :data="chatItems"
       data-key="id"
       virtual
@@ -349,15 +355,15 @@ onUnmounted(() => skipWatcher?.disconnect())
           <ChatParts v-if="chatParts.length" :parts="chatParts" :content="chatPartial" streaming />
           <PShimmerText
             v-else
+            variant="tonic"
             :text="t('chat.thinking')"
             class="text-foreground-secondary"
-            variant="tonic"
           />
         </PBubble>
       </template>
     </PBubbleGroup>
 
-    <!-- <ChatTocRail v-if="tocEntries.length > 1" :data="tocData" :source="scrollSource" /> -->
+    <ChatTocRail v-if="tocEntries.length > 1" :data="tocData" :source="scrollSource" />
 
     <div class="max-w-[980px] flex flex-col px-2 pbe-2 gap-2 mx-auto w-full">
       <section
@@ -388,11 +394,8 @@ onUnmounted(() => skipWatcher?.disconnect())
 
 <style>
 .pxd-stick-to-bottom--content {
+  --container-max-width: 960px;
   max-width: var(--container-max-width);
   margin-inline: auto;
-}
-
-.pxd-bubble .pxd-bubble--wrapper {
-  max-width: calc(var(--container-max-width) - 120px);
 }
 </style>

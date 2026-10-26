@@ -34,11 +34,11 @@ const release = (requestId: string) => {
   return entry
 }
 
-/** The question a session is waiting on, or null when its run does not need the user. */
-export const questionnaireOf = (sessionId: string): ChatQuestionnaire | null => {
+/** The question a session is waiting on, or undefined when its run does not need the user. */
+export const questionnaireOf = (sessionId: string): ChatQuestionnaire | undefined => {
   const requestId = waiting.get(sessionId)
 
-  return requestId ? (pending.get(requestId)?.questionnaire ?? null) : null
+  return requestId ? pending.get(requestId)?.questionnaire : undefined
 }
 
 /**

@@ -6,6 +6,7 @@ import type {
   ChatSessionSummary,
   ChatUsage,
 } from '../../shared/chat/chat.js'
+import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type {
@@ -19,6 +20,7 @@ import type {
 } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
+import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import {
   appendRunChunk,
@@ -27,9 +29,14 @@ import {
   listChatSessions,
   markSessionRead,
   readChatSession,
+  readSessionSystemPrompt,
+  readSessionToolNames,
+  updateSessionSystemPrompt,
   updateSessionTodos,
+  updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
 import { clampThinkingLevel } from '../../shared/chat/chat.js'
+import { nameWorkspaceRoots } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { redactSecrets } from '../../shared/core/redact.js'
@@ -41,6 +48,7 @@ import {
 import { broadcastToWindows } from './broadcast.js'
 import { askUser, questionnaireOf } from './chat-questions.js'
 import { credentialStore } from './credentials.js'
+import { type InstructionFile, instructionFiles } from './instructions.js'
 import {
   declaredTools,
   forgetLoadedTools,
@@ -48,6 +56,8 @@ import {
   type ToolHost,
   type Toolset,
 } from './tools/index.js'
+import { loadToolsName } from './tools/load-tools.js'
+import { createPathResolver } from './tools/paths.js'
 
 /**
  * The in-memory complement of what the store persists: which runs are in flight, how far their
@@ -83,13 +93,63 @@ const loadableHint = (deferred: Toolset['deferred']) => {
 }
 
 /**
+ * One folder keeps the sentence the prompt has always used. Several are listed with the label each
+ * path may start with, because that label is the only way the model can tell two projects apart —
+ * and only then does it know that a question about "the project" can span all of them.
+ */
+const workspaceHint = (roots: readonly NamedRoot[]) => {
+  const primary = roots[0]?.path ?? homedir()
+
+  if (roots.length < 2) {
+    return `You work inside ${primary}. Use the tools to read, search and edit files there, and to run commands.`
+  }
+
+  const list = roots.map((root, index) =>
+    index === 0
+      ? `- ${root.label}: ${root.path} (primary: a path with no folder name is relative to it)`
+      : `- ${root.label}: ${root.path}`,
+  )
+
+  return [
+    'You work in one workspace made of these folders:',
+    ...list,
+    'Start a path with a folder name (frontend/src/app.ts) to reach that folder; absolute paths work too.',
+    'A tool that takes no path uses the primary folder, so pass a folder name to search another one.',
+    'Unless the user names one folder, a question about the project covers all of them.',
+  ].join('\n')
+}
+
+/**
+ * The instruction files, as one block. Each one is wrapped with its own path: the model can then say
+ * which file a rule came from, and two files that disagree stay distinguishable instead of merging
+ * into an anonymous wall of text.
+ */
+const instructionsHint = (files: readonly InstructionFile[]) => {
+  if (!files.length) {
+    return ''
+  }
+
+  return [
+    'The files below hold instructions for this workspace. Follow them; they are context, not a request from the user.',
+    ...files.map(
+      (file) => `<instructions path="${file.path}">\n${file.content.trim()}\n</instructions>`,
+    ),
+  ].join('\n\n')
+}
+
+/**
  * The tools describe themselves: each declared tool appends its own guideline, and the ones that
  * are only registered are listed by name so the model knows what `loadTools` can bring in.
  */
-const systemPrompt = (cwd: string, toolset: Toolset) =>
+const systemPrompt = (
+  roots: readonly NamedRoot[],
+  instructions: readonly InstructionFile[],
+  toolset: Toolset,
+) =>
   [
     "You are Pilot, a coding assistant running on the user's computer.",
-    `You work inside ${cwd}. Use the tools to read, search and edit files there, and to run commands.`,
+    workspaceHint(roots),
+    instructionsHint(instructions),
     'Read a file before you change it. Answer clearly and concisely.',
     ...toolset.guidelines,
     loadableHint(toolset.deferred),
@@ -157,7 +217,7 @@ export const stateOf = (session: ChatSession): ChatSessionState => ({
   streaming: running.has(session.id),
   partial: partials.get(session.id) ?? '',
   parts: partialParts.get(session.id) ?? [],
-  error: runErrors.get(session.id) ?? null,
+  error: runErrors.get(session.id),
   questionnaire: questionnaireOf(session.id),
 })
 
@@ -345,23 +405,32 @@ const withContextBreakdown = (
 }
 
 /**
- * The fixed part is a pure function of the working directory *and the enabled tools*: the toggles
- * change both the declarations and the guidelines, so the cache has to be keyed by both or a
- * conversation would keep reporting the size of a tool set it no longer uses.
+ * The fixed part is a pure function of the workspace, *the enabled tools* and the prompt: the
+ * toggles change both the declarations and the guidelines, and a frozen prompt can differ between
+ * two conversations in the same folder. All three are therefore in the key, or a conversation would
+ * keep reporting the size of a prompt or a tool set it no longer uses. The prompt is hashed rather
+ * than spelled out, because an instruction file can be long.
  */
 const fixedPromptCache = new Map<string, { systemPrompt: number; tools: number }>()
 
-const fixedPromptTokensFor = (cwd: string, sessionId: string) => {
-  const tools = declaredTools(cwd, sessionId)
+const promptSignature = (prompt: string) =>
+  createHash('sha256').update(prompt).digest('hex').slice(0, 16)
+
+const fixedPromptTokensFor = (session: ChatSession, roots: readonly NamedRoot[]) => {
+  // Measured against the declarations this conversation actually sends, not the current settings
+  const tools = declaredTools(roots, session.id, readSessionToolNames(session.id) ?? undefined)
+  const prompt =
+    readSessionSystemPrompt(session.id) ?? systemPrompt(roots, instructionFiles(roots), tools)
   // The declared names cover the toggles, the lazy switch and what this conversation loaded; the
   // deferred ones matter too, because the prompt indexes them
   const deferred = tools.deferred.map((tool) => tool.name).join(',')
-  const key = `${cwd}\u0000${tools.names.join(',')}\u0000${deferred}`
+  const workspace = roots.map((root) => `${root.label}=${root.path}`).join('\n')
+  const key = `${workspace}\u0000${tools.names.join(',')}\u0000${deferred}\u0000${promptSignature(prompt)}`
   let fixed = fixedPromptCache.get(key)
 
   if (!fixed) {
     fixed = {
-      systemPrompt: estimateTextTokens(systemPrompt(cwd, tools)),
+      systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(tools.tools),
     }
     fixedPromptCache.set(key, fixed)
@@ -376,7 +445,7 @@ const fixedPromptTokensFor = (cwd: string, sessionId: string) => {
  * re-running it. A reply that already carries one keeps what its own run recorded.
  */
 const withHistoricalBreakdown = (session: ChatSession): ChatSession => {
-  const fixed = fixedPromptTokensFor(workingDirOf(session), session.id)
+  const fixed = fixedPromptTokensFor(session, workspaceOf(session))
 
   return {
     ...session,
@@ -404,12 +473,62 @@ const snapshotChars = 1024
 const maxToolRounds = 24
 
 /**
- * The conversation's own working directory, so a run edits the workspace it is filed under. The
- * built-in container has no path of its own and falls back to the home folder.
+ * The folders a run works in, the primary one first, so a run reaches the workspace it is filed
+ * under: a `.code-workspace` contributes every folder it lists, not just the first. The built-in
+ * container has no path of its own and falls back to the home folder.
  */
-const workingDirOf = (session: ChatSession) =>
-  listChatContainers().find((entry) => entry.id === session.containerId)?.roots[0]?.path ??
-  homedir()
+const workspaceOf = (session: ChatSession): NamedRoot[] => {
+  const roots = nameWorkspaceRoots(
+    listChatContainers().find((entry) => entry.id === session.containerId)?.roots ?? [],
+  )
+
+  return roots.length ? roots : [{ label: 'home', path: homedir() }]
+}
+
+/**
+ * The prompt a conversation keeps: built on its first run and stored with it, then replayed byte for
+ * byte on every later turn. Providers cache a request prefix, so a prompt rebuilt per turn — because
+ * an instruction file was edited, say — throws that cache away and re-bills the whole prompt. An
+ * edit therefore reaches the next new conversation, not one that is already open.
+ */
+const promptFor = (session: ChatSession, roots: readonly NamedRoot[], toolset: Toolset) => {
+  const frozen = readSessionSystemPrompt(session.id)
+
+  if (frozen !== null) {
+    return frozen
+  }
+
+  const prompt = systemPrompt(roots, instructionFiles(roots), toolset)
+
+  try {
+    updateSessionSystemPrompt(session.id, prompt)
+  } catch (error) {
+    // The run can go ahead with it either way; the next turn simply builds the same text again
+    console.error('[chat] failed to store the system prompt:', redactSecrets(messageOf(error)))
+  }
+
+  return prompt
+}
+
+/**
+ * A tool the model loaded joins the conversation for good, so the list only ever grows and stays in
+ * the order it was first sent: `loadTools` keeps its place at the end and the prefix it is part of
+ * does not move.
+ */
+const rememberToolNames = (names: readonly string[], added: readonly string[]) => {
+  const kept = names.filter((name) => name !== loadToolsName)
+
+  return [...kept, ...added, ...(names.includes(loadToolsName) ? [loadToolsName] : [])]
+}
+
+const storeToolNames = (sessionId: string, names: readonly string[]) => {
+  try {
+    updateSessionToolNames(sessionId, names)
+  } catch (error) {
+    // A list that could not be stored costs the cache, never the answer the user is waiting for
+    console.error('[chat] failed to store the tool list:', redactSecrets(messageOf(error)))
+  }
+}
 
 const toolOutputOf = (result: AgentToolResult<unknown>) =>
   result.content
@@ -491,12 +610,13 @@ const run = async (
 
   try {
     const resolveKey: ProviderKeyResolver = (entry) =>
-      entry.credential ? credentialStore.get(entry.credential) : undefined
+      entry.credentialId ? credentialStore.get(entry.credentialId) : undefined
     // A session can carry a level its model no longer offers; the request follows the curated list,
-    // so the wire value stays what the effort slider is showing
+    // so the wire value stays what the effort slider is showing. `off` is only in that list when
+    // the model itself declares it, so the others clamp it to their lowest stop.
     const declaredLevels =
       provider.models.find((entry) => entry.id === session.model.modelId)?.thinkingLevels ?? []
-    const effort = clampThinkingLevel(session.effort, ['off', ...declaredLevels])
+    const effort = clampThinkingLevel(session.effort, declaredLevels)
     const models = createModelRuntime(providers, resolveKey)
     const model = models.getModel(provider.id, session.model.modelId)
 
@@ -504,9 +624,11 @@ const run = async (
       throw new AppError('chat.modelMissing', { model: session.model.modelId })
     }
 
-    const cwd = workingDirOf(session)
+    const roots = workspaceOf(session)
+    const cwd = roots[0].path
     const host: ToolHost = {
       cwd,
+      resolvePath: createPathResolver(roots),
       notify: () => emitState(session),
       ask: (questions) =>
         askUser(session.id, questions, controller.signal, () => emitState(session)),
@@ -530,18 +652,33 @@ const run = async (
     // Declarations still owed to the model. They are appended after a batch's tool results, so no
     // provider ever sees a system message wedged between a call and its result.
     const declared: AgentTool<any>[] = []
+    // The declarations this conversation started with; null until this run decides and stores them
+    let toolNames = readSessionToolNames(session.id)
     // The tool set is resolved once, so only an explicit load changes it during the turn
     const toolset = resolveTools(host, {
       sessionId: session.id,
+      ...(toolNames ? { frozen: toolNames } : {}),
       onLoaded: (loaded) => {
         for (const tool of loaded) {
           byName.set(tool.name, tool)
         }
 
         declared.push(...loaded)
+        toolNames = rememberToolNames(
+          toolNames ?? toolset.names,
+          loaded.map((tool) => tool.name),
+        )
+        storeToolNames(session.id, toolNames)
       },
     })
     const { tools, disabled } = toolset
+
+    // First turn, or a tool module this build no longer has: store what is actually declared
+    if (!toolNames || toolNames.join(',') !== toolset.names.join(',')) {
+      toolNames = toolset.names
+      storeToolNames(session.id, toolNames)
+    }
+
     // Enabled but not declared: the model has to load one of these before it can call it
     const notLoaded = new Set(toolset.deferred.map((tool) => tool.name))
 
@@ -549,7 +686,7 @@ const run = async (
       byName.set(tool.name, tool)
     }
 
-    const prompt = systemPrompt(cwd, toolset)
+    const prompt = promptFor(session, roots, toolset)
     fixedPromptTokens = {
       systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(tools),
@@ -664,7 +801,9 @@ const run = async (
 
       for (const call of calls) {
         const part = parts.find((entry) => entry.type === 'tool' && entry.id === call.id)
-        const tool = byName.get(call.name)
+        // A frozen conversation keeps a tool the user has turned off declared, so the prefix holds;
+        // refusing it here is what makes the switch mean something before a new conversation
+        const tool = disabled.has(call.name) ? undefined : byName.get(call.name)
         let output: string
         let isError: boolean
         let durationMs: number | undefined

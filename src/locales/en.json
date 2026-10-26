@@ -56,6 +56,7 @@
     "interrupted": "This reply was cut off when the app closed unexpectedly. The text above is the last snapshot that was saved.",
     "tokens": "{count} token | {count} tokens",
     "contextUsage": "{used} / {limit} tokens ({percent}%)",
+    "cacheHitRate": "Cache hit rate: {percent}%",
     "context": {
       "systemPrompt": "System prompt",
       "tools": "Tool schemas",
@@ -81,6 +82,7 @@
       "keyUnreadable": "The key for {provider} cannot be decrypted on this computer. Enter it again.",
       "modelMissing": "The selected model no longer exists. Pick another model.",
       "notFound": "This conversation does not exist.",
+      "providerDisabled": "The provider {provider} is disabled. Enable it in settings to use its models.",
       "runFailed": "Request failed: {message}"
     },
     "cli": {
@@ -101,6 +103,7 @@
       "unsupported": "A saved credential uses an unsupported scheme."
     },
     "file": {
+      "contended": "{file} kept changing while it was being edited, so the change was not applied. Try again.",
       "invalidJson": "{file} is not valid JSON at line {line}, column {column} ({reason}). Fix it and try again.",
       "permissionsFailed": "{file} could not be restricted to owner-only permissions ({code}).",
       "replaceFailed": "{file} could not be replaced ({code}). Another program may have it open.",
@@ -115,10 +118,10 @@
         "notObject": "The provider form did not send an object."
       },
       "file": {
-        "notObject": "models.json must contain a JSON object.",
-        "providerIdInvalid": "models.json contains an invalid provider id: \"{id}\".",
-        "providersMissing": "models.json must have a \"providers\" object.",
-        "unsupportedVersion": "models.json was written by an unsupported version of Pilot."
+        "notObject": "providers.json must contain a JSON object.",
+        "providerIdInvalid": "providers.json contains an invalid provider id: \"{id}\".",
+        "providersMissing": "providers.json must have a \"providers\" object.",
+        "unsupportedVersion": "providers.json was written by an unsupported version of Pilot."
       },
       "list": {
         "notArray": "\"models\" must be an array."
@@ -130,13 +133,14 @@
         "maxEffortInvalid": "Max effort must be true or false.",
         "maxTokensInvalid": "Maximum output must be a positive number.",
         "reasoningInvalid": "Reasoning must be true or false.",
-        "thinkingLevelsInvalid": "Thinking levels must be a list of \"low\", \"medium\", \"high\" or \"max\"."
+        "thinkingLevelsInvalid": "Thinking levels must be a list of \"off\", \"low\", \"medium\", \"high\" or \"max\"."
       },
       "provider": {
         "authUnknown": "Unknown provider authentication: {auth}.",
         "baseUrlRequired": "Every provider needs a base URL.",
         "baseUrlScheme": "The base URL \"{url}\" must start with http:// or https://.",
         "credentialInvalid": "A provider credential must be a valid credential id.",
+        "disabledInvalid": "The \"disabled\" field must be true or false.",
         "nameRequired": "Every provider needs a name.",
         "notFound": "No provider with id \"{id}\" is configured.",
         "notObject": "Each provider must be a JSON object.",
@@ -159,6 +163,15 @@
       "installed": "Installation succeeded",
       "label": "Enable CLI"
     },
+    "instructions": {
+      "add": "Add file",
+      "empty": "No instruction files yet. Add a markdown file to give the assistant standing rules.",
+      "missing": "This file is missing or unreadable, so it is not added to the prompt.",
+      "remove": "Remove file",
+      "reveal": "Show in folder",
+      "tokens": "≈ {count} token | ≈ {count} tokens",
+      "workspaceHint": "Every workspace root's own AGENTS.md is used automatically and is not listed here. The shared ~/.agents/AGENTS.md is added to this list when it exists. A new conversation picks up the current instructions; one that is already open keeps the instructions it started with."
+    },
     "language": {
       "description": "Choose the display language of the interface.",
       "label": "Language",
@@ -170,11 +183,11 @@
       "locked": "Your system is set to reduce motion, so animations are off here and this switch is locked. The system preference reflects an accessibility need, so the app follows it until you turn it off in your system settings."
     },
     "nav": {
-      "basics": "Basics",
-      "models": "Models"
+      "agent": "Agent",
+      "basics": "Basics"
     },
     "providers": {
-      "title": "Model providers",
+      "title": "Models",
       "description": "Connect the providers and models you want to use. API keys are encrypted and never leave this computer.",
       "add": "Add provider",
       "edit": "Edit provider",
@@ -183,6 +196,8 @@
       "loading": "Loading providers…",
       "emptyDescription": "Add a provider to make its models available in Pilot.",
       "noModels": "No models added yet.",
+      "enable": "Enable this provider",
+      "disabled": "Disabled",
       "keyMissing": "No API key saved",
       "keyLost": "The saved key is missing from this computer.",
       "keyUnavailable": "This computer cannot store API keys securely, so key entry is disabled. Provider and model settings still work.",
@@ -198,7 +213,6 @@
         "subtitle": "Point Pilot at an OpenAI-compatible, Anthropic or Google endpoint.",
         "preset": "Start from a preset",
         "presetCustom": "Custom",
-        "presetHint": "Presets fill the endpoint and common models; every field stays editable.",
         "auth": "Authentication",
         "authApiKey": "API key",
         "authNone": "No key (local)",
@@ -208,8 +222,8 @@
         "baseUrl": "API base URL",
         "baseUrlPlaceholder": "https://api.deepseek.com/v1",
         "protocol": "API format",
-        "thinkingSwitch": "Thinking switch",
-        "thinkingSwitchHint": "Maps each thinking level to the parameters the endpoint expects. Auto-detect covers the known endpoints; a switch fills in its mapping, and custom JSON exposes one field per level for anything else.",
+        "thinkingFormat": "Thinking parameter format",
+        "thinkingFormatHint": "Maps each thinking level to the parameters the endpoint expects. Auto-detect covers the known endpoints; picking a format fills in its mapping, and custom JSON exposes one field per level for anything else.",
         "thinkingParamsInvalid": "The {level} thinking parameter is not a valid JSON object.",
         "apiKey": "API key",
         "apiKeyPlaceholder": "Paste the API key",
@@ -222,8 +236,8 @@
         "modelName": "Display name (optional)",
         "contextWindow": "Context window",
         "maxTokens": "Max output",
+        "thinking": "Supports thinking",
         "thinkingLevels": "Thinking levels",
-        "thinkingLevelsHint": "The effort stops the chat offers for this model. Leave all unchecked for a model that cannot think; Max only where the endpoint accepts it.",
         "toggleLimits": "Context and output limits",
         "removeModel": "Remove model"
       },
@@ -233,7 +247,7 @@
         "anthropic": "Anthropic",
         "google": "Google Gemini"
       },
-      "thinkingSwitches": {
+      "thinkingFormats": {
         "auto": "Auto-detect",
         "custom": "Custom JSON",
         "thinkingType": "thinking.type (DeepSeek / MiMo / GLM)",
@@ -251,8 +265,12 @@
         "description": "The CLI, startup and other core behavior.",
         "title": "General"
       },
+      "instructions": {
+        "description": "Markdown files added to the prompt of every conversation.",
+        "title": "Instructions"
+      },
       "tools": {
-        "description": "What the assistant may use on this computer. Changes apply to the next message.",
+        "description": "What the assistant may use on this computer. A new conversation picks up changes, and turning a tool off also stops it in conversations that are already open.",
         "title": "Tools"
       }
     },
@@ -268,7 +286,7 @@
         "workspace": "Files and commands"
       },
       "lazy": {
-        "description": "Start each message with the core tools and let the assistant load the rest when it needs them. Saves prompt tokens, at the cost of one extra step per tool.",
+        "description": "Start each conversation with the core tools and let the assistant load the rest when it needs them. Saves prompt tokens, at the cost of one extra step per tool. Applies from a new conversation.",
         "label": "Load tools on demand"
       }
     },

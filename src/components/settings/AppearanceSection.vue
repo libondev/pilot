@@ -41,7 +41,7 @@ const changeZoom = (value: unknown) => {
     :title="t('settings.sections.appearance.title')"
     :description="t('settings.sections.appearance.description')"
   >
-    <div class="divide-y rounded-xl border bg-background-100">
+    <div class="divide-y rounded-lg border bg-background-100">
       <SettingRow
         :label="t('settings.motion.label')"
         :description="t('settings.motion.description')"

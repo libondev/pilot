@@ -29,8 +29,8 @@ export const modelProvidersLoading = readonly(loading)
  * The saved key metadata for a provider. `credential` is the entry name; a provider without one has
  * no key yet, which is different from a key whose entry has gone missing.
  */
-export const credentialOf = (provider: { credential?: string }) =>
-  provider.credential ? providerCredentials.value[provider.credential] : undefined
+export const credentialOf = (provider: { credentialId?: string }) =>
+  provider.credentialId ? providerCredentials.value[provider.credentialId] : undefined
 
 /**
  * The provider list and the editor show the same warning when the keyring cannot hold a secret, so
@@ -118,6 +118,14 @@ export const saveModelProvider = async (draft: ProviderDraft) => {
   // form keeps its draft in a `ref`, and a proxy cannot be structure-cloned.
   apply(await api.models.save(plain(draft)))
   await refreshStatus()
+}
+
+export const setProviderDisabled = async (id: string, disabled: boolean) => {
+  if (!api) {
+    return
+  }
+
+  apply(await api.models.setDisabled(id, disabled))
 }
 
 export const deleteModelProvider = async (id: string) => {

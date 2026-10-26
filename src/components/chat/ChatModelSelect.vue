@@ -12,7 +12,7 @@ import { setChatEffort } from '../../composables/chat/conversations.js'
 import { activeChat, chatEffort } from '../../composables/chat/state.js'
 
 const props = defineProps<{
-  modelValue: ChatModelRef | null
+  modelValue: ChatModelRef | null | undefined
 }>()
 
 const emit = defineEmits<{
@@ -26,19 +26,14 @@ const current = computed(() => modelValueOf(props.modelValue) || null)
 const effortOptions = computed(() =>
   chatEffortLevels.value.map((level) => ({ label: t(`chat.effort.${level}`), value: level })),
 )
-// A level the model no longer offers (a remembered tier the user curated away) must not show in
-// the label or start the slider, so both read the clamped level; the session keeps its stored one.
 const effectiveEffort = computed<ChatThinkingLevel>(() =>
   clampThinkingLevel(chatEffort.value, chatEffortLevels.value),
 )
-const effortLabel = computed(() => t(`chat.effort.${effectiveEffort.value}`))
-// The slider holds the level it was given, so another chat's or model's level only shows after a
-// remount.
+
 const effortSliderKey = computed(
   () => `${activeChat.value?.session.id}:${modelValueOf(props.modelValue)}`,
 )
 
-// Colors follow the level, not the stop index, so a curated list keeps its meanings
 const effortColors: Record<ChatThinkingLevel, string> = {
   off: 'var(--color-gray-500)',
   low: 'var(--color-blue-600)',
@@ -83,9 +78,9 @@ const change = (value: unknown) => {
     <template #suffix>
       <span
         v-if="chatEffortLevels.length"
-        class="flex items-center gap-1 text-foreground-secondary"
+        class="flex items-center gap-1 text-foreground-secondary capitalize"
       >
-        {{ effortLabel }}
+        {{ effectiveEffort }}
       </span>
     </template>
 

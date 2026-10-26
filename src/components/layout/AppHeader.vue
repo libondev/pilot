@@ -44,6 +44,15 @@ const newChatPath = computed(() =>
 
 useHotkey('Mod+N', () => void router.push(newChatPath.value))
 
+// The platform convention for preferences, and the header's gear is the same destination; the page
+// keeps its own section, so a plain /settings lands where the user left off. Already there: nothing
+// to navigate, and pushing would only add a history entry behind the current one.
+useHotkey('Mod+,', () => {
+  if (route.path !== '/settings') {
+    void router.push('/settings')
+  }
+})
+
 // The page paints the caption strip itself, so the tokens it reads are reported to the main process,
 // which paints the native overlay and the window background outside the renderer.
 const canvas = document.createElement('canvas').getContext('2d')

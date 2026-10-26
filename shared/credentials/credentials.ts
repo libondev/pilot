@@ -1,4 +1,4 @@
-// Secrets are kept apart from settings.json and models.json on purpose: a model definition is meant
+// Secrets are kept apart from settings.json and providers.json on purpose: a model definition is meant
 // to be read, edited and synced, while a key is bound to one OS installation and must never leave it.
 
 import { isRecord } from '../core/guards.js'
@@ -49,7 +49,7 @@ export type ProtectorAvailability =
   | { available: true }
   | { available: false; reason: 'missing' | 'insecure' }
 
-// A credential id is also a JSON key and a reference from models.json, so keep it to characters that
+// A credential id is also a JSON key and a reference from providers.json, so keep it to characters that
 // cannot be mistaken for a path segment. __proto__ already fails the leading-character rule.
 const credentialIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const reservedIds = new Set(['constructor', 'prototype'])

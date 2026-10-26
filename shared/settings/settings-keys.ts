@@ -26,4 +26,9 @@ export const settingsKeys = {
     // Off by default: every enabled tool is declared, exactly as before lazy loading existed
     lazy: 'tools.lazy',
   },
+  instructions: {
+    // Instruction files the user added, each with its own switch; the workspace roots' own file is
+    // discovered rather than listed, so it never appears here.
+    files: 'instructions.files',
+  },
 } as const

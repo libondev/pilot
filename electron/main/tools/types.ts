@@ -1,5 +1,6 @@
 import type { ChatAnswers, ChatQuestion, ChatTodo } from '../../../shared/chat/chat.js'
 import type { ToolGroup } from '../../../shared/tools/tool-catalog.js'
+import type { ResolvedPath } from './paths.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 
 /**
@@ -13,8 +14,16 @@ import type { AgentTool } from '@earendil-works/pi-agent-core'
 
 /** What a tool may use from the run it belongs to. Injected, never imported. */
 export type ToolHost = {
-  /** The run's working directory; a file tool gets it here instead of from a global. */
+  /**
+   * The primary folder: what a tool is built with, and where a command runs when it names no folder.
+   * A file tool gets it here instead of from a global.
+   */
   cwd: string
+  /**
+   * Resolves a path the model sent: a leading folder label picks one of the workspace's folders, and
+   * the rest is relative to it. Without it a tool could only ever reach the primary folder.
+   */
+  resolvePath: (path: string) => ResolvedPath
   /** Pushes the session state the renderer reads (an open questionnaire, for example). */
   notify: () => void
   /** Blocks the run until the user answers; rejects when the run is stopped. */

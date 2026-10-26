@@ -11,6 +11,7 @@ import type {
 } from '../chat/chat.js'
 import type { CredentialInfo, ProtectorAvailability } from '../credentials/credentials.js'
 import type { ModelProvidersState, ProviderDraft } from '../providers/model-provider-schema.js'
+import type { InstructionFileInfo } from '../settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../settings/settings-schema.js'
 import type { ToolInfo } from '../tools/tool-catalog.js'
 
@@ -46,6 +47,14 @@ export type ElectronApi = {
     /** Every registered tool with the state the user's toggles give it. */
     list: () => Promise<ToolInfo[]>
   }
+  instructions: {
+    /** Opens the native picker. Empty when the user cancels; paths come back canonical. */
+    pick: () => Promise<string[]>
+    /** Size, token estimate and availability of the listed files, in the order they were asked for. */
+    inspect: (paths: string[]) => Promise<InstructionFileInfo[]>
+    /** Shows the file selected in the OS file manager. */
+    reveal: (path: string) => Promise<void>
+  }
   credentials: {
     status: () => Promise<CredentialStatus>
     set: (credentialId: string, apiKey: string) => Promise<CredentialInfo>
@@ -54,6 +63,8 @@ export type ElectronApi = {
   models: {
     get: () => Promise<ModelProvidersState>
     save: (draft: ProviderDraft) => Promise<ModelProvidersState>
+    /** Switches one provider off (or back on) without writing the rest of its configuration again. */
+    setDisabled: (id: string, disabled: boolean) => Promise<ModelProvidersState>
     delete: (id: string) => Promise<ModelProvidersState>
     onChange: (callback: (state: ModelProvidersState) => void) => () => void
   }
@@ -75,8 +86,8 @@ export type ElectronApi = {
      * whether a reply that finishes while it is on screen still counts as unread.
      */
     setActive: (id: string | null) => void
-    /** The draft conversation or unsent text stored under `id`, or null when there is neither. */
-    draft: (id: string) => Promise<ChatDraft | null>
+    /** The draft conversation or unsent text stored under `id`, or undefined when there is neither. */
+    draft: (id: string) => Promise<ChatDraft | undefined>
     /** Creates the draft conversation, or records a different model for one that already exists. */
     saveDraftModel: (id: string, containerId: string, model: ChatModelRef) => Promise<void>
     saveDraftText: (id: string, text: string) => Promise<void>

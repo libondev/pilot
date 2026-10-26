@@ -77,7 +77,7 @@ const toggleLazy = (value: unknown) => {
   >
     <PNote v-if="error" variant="error" :text="error" />
 
-    <div class="rounded-xl border bg-background-100">
+    <div class="rounded-lg border bg-background-100">
       <SettingRow
         :label="t('settings.tools.lazy.label')"
         :description="t('settings.tools.lazy.description')"
@@ -97,7 +97,7 @@ const toggleLazy = (value: unknown) => {
         {{ t(`settings.tools.groups.${entry.group}`) }}
       </h3>
 
-      <div class="divide-y rounded-xl border bg-background-100">
+      <div class="divide-y rounded-lg border bg-background-100">
         <SettingRow
           v-for="row in entry.tools"
           :key="row.name"

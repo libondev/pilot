@@ -16,7 +16,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 14
+const schemaVersion = 16
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
@@ -44,13 +44,20 @@ const sessionsBody = `
                       check (effort in (${effortCheckValues})),
   container_id text,
   -- The todoList tool's plan, as JSON; null on every conversation that never had one.
-  todos       text
+  todos       text,
+  -- The system prompt this conversation started with, frozen so every turn sends the same prefix.
+  -- Providers cache that prefix, and a prompt rebuilt per turn throws the cache away. Null until the
+  -- first run stores one, and on conversations started before that was recorded.
+  system_prompt text,
+  -- The same for the tool declarations, as a JSON array in the order they were sent. A load appends
+  -- to it; a toggle only reaches a new conversation.
+  tool_names text
 `
 
 // The copy statement names columns explicitly: an `insert ... select *` breaks once a column lands
 // mid-table in the schema but sits at the end of an older database that got it via ALTER.
 const sessionsColumns =
-  'id, version, title, created_at, updated_at, archived_at, status, provider_id, model_id, effort, container_id, todos'
+  'id, version, title, created_at, updated_at, archived_at, status, provider_id, model_id, effort, container_id, todos, system_prompt, tool_names'
 
 const schema = `
 create table if not exists containers (
@@ -162,6 +169,10 @@ const addedColumns = [
   { table: 'messages', column: 'context_breakdown', definition: 'text' },
   // Null on every conversation written before the todoList tool existed: no plan to show.
   { table: 'sessions', column: 'todos', definition: 'text' },
+  // Null on every conversation that started before the prompt was frozen: its next turn stores one.
+  { table: 'sessions', column: 'system_prompt', definition: 'text' },
+  // The same for the tool declarations, stored as a JSON array of names.
+  { table: 'sessions', column: 'tool_names', definition: 'text' },
 ]
 
 const missingColumns = (db: DatabaseSync) =>

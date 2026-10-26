@@ -21,6 +21,11 @@ export const ipcChannels = {
   tools: {
     list: 'tools:list',
   },
+  instructions: {
+    pick: 'instructions:pick',
+    inspect: 'instructions:inspect',
+    reveal: 'instructions:reveal',
+  },
   credentials: {
     status: 'credentials:status',
     set: 'credentials:set',
@@ -29,6 +34,7 @@ export const ipcChannels = {
   models: {
     get: 'models:get',
     save: 'models:save',
+    setDisabled: 'models:setDisabled',
     delete: 'models:delete',
     changed: 'models:changed',
   },

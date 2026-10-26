@@ -9,6 +9,7 @@ import {
   modelProvidersError,
   modelProvidersLoading,
   refreshModelProviders,
+  setProviderDisabled,
   useKeyringMessage,
 } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
@@ -28,7 +29,7 @@ const editing = ref<ProviderView | null>(null)
 const keyringMessage = useKeyringMessage()
 
 const keyLost = (provider: ProviderView) =>
-  provider.auth === 'api-key' && Boolean(provider.credential) && !credentialOf(provider)
+  provider.auth === 'api-key' && Boolean(provider.credentialId) && !credentialOf(provider)
 
 /**
  * A card only mentions the key when it cannot be used. Which key is stored is the editor's business -
@@ -52,10 +53,33 @@ const openEdit = (provider: ProviderView) => {
   editorOpen.value = true
 }
 
+/**
+ * A provider carries `disabled: true` once it is switched off; the field being absent is the normal
+ * state. Flipping it goes through its own channel, so the rest of the configuration is left as it was.
+ */
+const isDisabled = (provider: ProviderView) => provider.disabled === true
+
+// The section's own failures: deleting and switching both report here rather than beside the card.
+const actionError = ref('')
+
+const toggle = async (provider: ProviderView, value: unknown) => {
+  if (typeof value !== 'boolean') {
+    return
+  }
+
+  actionError.value = ''
+
+  try {
+    // The switch reports the state it moved to, which is the inverse of the stored flag
+    await setProviderDisabled(provider.id, !value)
+  } catch (cause) {
+    actionError.value = errorText(cause)
+  }
+}
+
 // The one confirmation popover covers every card, so the card under it is tracked here: `confirm`
 // carries no target of its own, and the trash button reports the provider on its way to opening it.
 const removing = ref<ProviderView | null>(null)
-const deleteError = ref('')
 
 const confirmRemove = async () => {
   const provider = removing.value
@@ -65,13 +89,13 @@ const confirmRemove = async () => {
     return
   }
 
-  deleteError.value = ''
+  actionError.value = ''
 
   try {
     await deleteModelProvider(provider.id)
   } catch (cause) {
     // The popover has closed by now, so the reason shows where the section's other errors live
-    deleteError.value = errorText(cause)
+    actionError.value = errorText(cause)
   }
 }
 
@@ -94,7 +118,7 @@ onMounted(() => {
     <div class="space-y-3">
       <PNote v-if="modelProvidersError" variant="error">{{ modelProvidersError }}</PNote>
 
-      <PNote v-if="deleteError" variant="error">{{ deleteError }}</PNote>
+      <PNote v-if="actionError" variant="error">{{ actionError }}</PNote>
 
       <PNote v-if="keyringMessage" variant="warning">{{ keyringMessage }}</PNote>
 
@@ -129,16 +153,24 @@ onMounted(() => {
         position="bottom-end"
         @confirm="confirmRemove"
       >
-        <PCard v-for="provider in modelProviders" :key="provider.id" class="w-full">
-          <div class="flex flex-col gap-2">
+        <div class="divide-y w-full rounded-lg border bg-background-100">
+          <div
+            v-for="provider in modelProviders"
+            :key="provider.id"
+            class="flex flex-col gap-2 p-3"
+          >
             <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0">
+              <div class="min-w-0" :class="isDisabled(provider) ? 'opacity-60' : ''">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="truncate text-sm font-medium text-foreground">
                     {{ provider.name }}
                   </span>
 
                   <PBadge>{{ protocolLabel(provider.protocol) }}</PBadge>
+
+                  <PBadge v-if="isDisabled(provider)">
+                    {{ t('settings.providers.disabled') }}
+                  </PBadge>
                 </div>
 
                 <div class="mt-1 break-all text-xs text-foreground-secondary">
@@ -147,6 +179,14 @@ onMounted(() => {
               </div>
 
               <div class="flex shrink-0 items-center gap-1">
+                <PToggle
+                  size="sm"
+                  class="mr-1"
+                  :model-value="!isDisabled(provider)"
+                  :aria-label="t('settings.providers.enable')"
+                  @change="toggle(provider, $event)"
+                />
+
                 <PButton
                   icon
                   size="xs"
@@ -191,7 +231,7 @@ onMounted(() => {
               {{ t('settings.providers.noModels') }}
             </p>
           </div>
-        </PCard>
+        </div>
       </PConfirmPopover>
     </div>
 

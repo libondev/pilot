@@ -44,17 +44,41 @@ const data = computed(() => {
     (segment) => segment.tokens > 0,
   )
 })
+
+const cacheHitRate = computed(() => {
+  const usage = props.usage
+
+  if (!usage) {
+    return undefined
+  }
+
+  const prompt = usage.input + usage.cacheRead + usage.cacheWrite
+
+  return prompt > 0 ? ((usage.cacheRead / prompt) * 100).toFixed(1) : undefined
+})
 </script>
 
 <template>
-  <PPopover content-class="p-2 bg-background-100 shadow-border-menu rounded-xl text-xs">
+  <PPopover
+    position="top"
+    content-class="p-2 bg-background-100 shadow-border-menu rounded-xl text-xs"
+  >
     <PButton variant="ghost" icon>
       <PGauge :model-value="contextPercent" size="xs" :colors="contextGaugeColors" />
     </PButton>
 
     <template v-if="total" #content>
-      <div class="text-xs mbe-1">{{ contextText }}</div>
-      <PContextUsage size="sm" class="min-w-40" :total="total ?? usage?.totalTokens" :data="data" />
+      <div class="text-xs">{{ contextText }}</div>
+      <div v-if="cacheHitRate" class="text-xs mbs-0.5 text-foreground-secondary">
+        {{ t('chat.cacheHitRate', { percent: cacheHitRate }) }}
+      </div>
+
+      <PContextUsage
+        size="sm"
+        class="min-w-40 mbs-1"
+        :data="data"
+        :total="total ?? usage?.totalTokens"
+      />
     </template>
   </PPopover>
 </template>

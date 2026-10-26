@@ -28,7 +28,6 @@ export const i18n = createI18n({
       tokens: { notation: 'compact', maximumFractionDigits: 1 },
     },
   },
-  // A message's timestamp carries the date too, so an old conversation still reads unambiguous
   datetimeFormats: {
     en: {
       messageTime: {
@@ -38,10 +37,23 @@ export const i18n = createI18n({
         hour: 'numeric',
         minute: '2-digit',
       },
+      messageTimeThisYear: {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      },
     },
     'zh-CN': {
       messageTime: {
         year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      },
+      messageTimeThisYear: {
         month: 'numeric',
         day: 'numeric',
         hour: '2-digit',

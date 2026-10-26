@@ -499,6 +499,56 @@ export const updateSessionTodos = (id: string, todos: readonly ChatTodo[]) => {
     .run(todos.length ? JSON.stringify(todos) : null, assertSessionId(id))
 }
 
+/**
+ * The prompt this conversation was started with. Null for one that never ran, which is what lets the
+ * next run build and store it; every later turn reads it back instead of rebuilding.
+ */
+export const readSessionSystemPrompt = (id: string): string | null => {
+  const row = chatDatabase()
+    .prepare('select system_prompt from sessions where id = ?')
+    .get(assertSessionId(id)) as { system_prompt: string | null } | undefined
+
+  return row?.system_prompt ?? null
+}
+
+/** Stored once, on the first run. Like the model and the plan, it does not make the row newer. */
+export const updateSessionSystemPrompt = (id: string, prompt: string) => {
+  chatDatabase()
+    .prepare('update sessions set system_prompt = ? where id = ?')
+    .run(prompt, assertSessionId(id))
+}
+
+/**
+ * The tool declarations this conversation was started with, in order. Null for one that never ran,
+ * which is what lets the next run decide them; every later turn replays the same list so the request
+ * prefix never changes. A conversation that only ever wrote something unreadable reads as null too.
+ */
+export const readSessionToolNames = (id: string): string[] | null => {
+  const row = chatDatabase()
+    .prepare('select tool_names from sessions where id = ?')
+    .get(assertSessionId(id)) as { tool_names: string | null } | undefined
+
+  if (!row?.tool_names) {
+    return null
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(row.tool_names)
+
+    return Array.isArray(parsed)
+      ? parsed.filter((name): name is string => typeof name === 'string')
+      : null
+  } catch {
+    return null
+  }
+}
+
+export const updateSessionToolNames = (id: string, names: readonly string[]) => {
+  chatDatabase()
+    .prepare('update sessions set tool_names = ? where id = ?')
+    .run(JSON.stringify(names), assertSessionId(id))
+}
+
 /** A rename is not a message either: the conversation keeps its place in the list. */
 export const renameChatSession = (id: string, title: string): ChatSession => {
   const session = readChatSession(id)

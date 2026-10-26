@@ -51,9 +51,9 @@ export type ChatContainer = {
 export type ChatRole = 'user' | 'assistant'
 
 /**
- * How hard the model is asked to think; `off` never asks at all, which is what every model accepts.
- * `max` is the tier past `high`, and the chat only offers it for models whose settings declare it —
- * an endpoint that cannot express it gets `high` instead.
+ * How hard the model is asked to think; `off` never asks at all, and is offered only for a model whose
+ * settings say it can be switched off. `max` is the tier past `high`, and the chat only offers it for
+ * models whose settings declare it — an endpoint that cannot express it gets `high` instead.
  */
 export const chatThinkingLevels = ['off', 'low', 'medium', 'high', 'max'] as const
 
@@ -65,13 +65,11 @@ export const isChatThinkingLevel = (value: unknown): value is ChatThinkingLevel 
   typeof value === 'string' && (chatThinkingLevels as readonly string[]).includes(value)
 
 /**
- * The tiers a model can declare in its settings, `off` aside: every model accepts `off`, so it is
- * the baseline of the chat's effort slider rather than a choice. An empty declaration is a model
- * that cannot think.
+ * The stops a model can declare in its settings, `off` included: `off` is what says the endpoint
+ * accepts being switched off at all, and the tiers after it are how hard the model is asked to
+ * think. An empty declaration is a model that cannot think.
  */
-export const modelThinkingLevels: readonly ChatThinkingLevel[] = chatThinkingLevels.filter(
-  (level) => level !== 'off',
-)
+export const modelThinkingLevels: readonly ChatThinkingLevel[] = chatThinkingLevels
 
 /** The level actually used when a stored one is not on a model's list: the nearest at-or-above it, else the ceiling. */
 export const clampThinkingLevel = (
@@ -271,13 +269,14 @@ export type ChatSessionState = {
   partial: string
   /** Everything the run has produced so far, in order; empty until it starts and when it settles. */
   parts: ChatPart[]
-  /** Run-level failure, already coded for the renderer's error translator. */
-  error: string | null
+  /** Run-level failure, already coded for the renderer's error translator; absent while it is fine. */
+  error?: string
   /**
-   * The question the run is waiting on, or null. It lives in the state rather than in its own event,
-   * so a window that reloads mid-question still finds the form the run is blocked on.
+   * The question the run is waiting on; absent when it does not need the user. It lives in the state
+   * rather than in its own event, so a window that reloads mid-question still finds the form the run
+   * is blocked on.
    */
-  questionnaire: ChatQuestionnaire | null
+  questionnaire?: ChatQuestionnaire
 }
 
 export type ModelChoice = {
@@ -286,8 +285,8 @@ export type ModelChoice = {
   modelId: string
   modelName: string
   /**
-   * The thinking tiers the model offers in the chat, `off` aside and in scale order. Empty when the
-   * model cannot think, which hides the effort slider entirely.
+   * The thinking stops the model offers in the chat, in scale order, `off` included when the model
+   * accepts being switched off. Empty when the model cannot think, which hides the effort slider.
    */
   thinkingLevels: readonly ChatThinkingLevel[]
   available: boolean

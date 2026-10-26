@@ -7,8 +7,8 @@ import { chatCatalog } from '../../composables/chat/catalog.js'
 import { chatComposer } from '../../composables/chat/composer.js'
 import { abortChat, setChatModel } from '../../composables/chat/conversations.js'
 import { activeChat, chatStreaming } from '../../composables/chat/state.js'
-import ChatUsageBreakdown from './ChatUsageBreakdown.vue'
-import ModelSelect from './ModelSelect.vue'
+import ChatContextUsage from './ChatContextUsage.vue'
+import ChatModelSelect from './ChatModelSelect.vue'
 
 /** The composer is the input surface of the open conversation: the message box, the model picker
  * (which carries the effort slider) and the context gauge. Sending is emitted, so the page owns
@@ -17,7 +17,7 @@ const emit = defineEmits<{ send: [text: string] }>()
 
 const { t, n } = useI18n()
 
-const currentModel = computed<ChatModelRef | null>(() => activeChat.value?.session.model ?? null)
+const currentModel = computed(() => activeChat.value?.session.model)
 
 // The window the request is measured against, already defaulted in the main process.
 const contextLimit = computed(() => {
@@ -116,9 +116,9 @@ const stop = () => {
     />
 
     <div class="flex items-center gap-1">
-      <ModelSelect :model-value="currentModel" @update:model-value="changeModel" />
+      <ChatModelSelect :model-value="currentModel" @update:model-value="changeModel" />
 
-      <ChatUsageBreakdown
+      <ChatContextUsage
         :usage="lastUsage"
         :total="contextLimit"
         :contextText="contextText"

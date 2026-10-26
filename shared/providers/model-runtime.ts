@@ -12,6 +12,7 @@ import type {
   Models,
   ProviderAuth,
   ProviderStreams,
+  ThinkingLevelMap,
 } from '@earendil-works/pi-ai'
 import { createModels, createProvider } from '@earendil-works/pi-ai'
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy'
@@ -70,10 +71,19 @@ const toPiModel = (
   thinkingParams: ProviderThinkingParams | undefined,
 ): Model<Api> => {
   const thinkingLevels = model.thinkingLevels ?? []
+  const reasoning = thinkingLevels.length > 0
 
   // Without a map entry pi treats `max` as unsupported and clamps it to `high`, which is exactly
   // what a model without the tier should get — including a session that still carries the level.
   const wireMax = thinkingLevels.includes('max') ? maxThinkingLevel(provider.protocol) : undefined
+
+  // `null` is pi's own spelling of "this level is unsupported", and `off` is one of its levels: a
+  // model whose declaration carries no `off` is registered with `off: null`, so pi refuses to send
+  // a disable flag even for a request that still asks for it.
+  const thinkingLevelMap: ThinkingLevelMap = {
+    ...(wireMax ? { max: wireMax } : {}),
+    ...(reasoning && !thinkingLevels.includes('off') ? { off: null } : {}),
+  }
 
   return {
     id: model.id,
@@ -83,13 +93,13 @@ const toPiModel = (
     baseUrl: provider.baseUrl,
     input: ['text'] as ModelInputModality[],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    reasoning: thinkingLevels.length > 0,
+    reasoning,
     contextWindow: model.contextWindow ?? defaultModelContextWindow,
     maxTokens: model.maxTokens ?? defaultModelMaxTokens,
     // pi merges the level's object into the request body only when that level is requested, so
     // `off` entries are the one thing that can reach an endpoint pi does not recognize
     ...(thinkingParams ? { samplingParamsByThinkingLevel: thinkingParams } : {}),
-    ...(wireMax ? { thinkingLevelMap: { max: wireMax } } : {}),
+    ...(Object.keys(thinkingLevelMap).length > 0 ? { thinkingLevelMap } : {}),
   }
 }
 
@@ -123,7 +133,8 @@ export const createModelRuntime = (
   const models = createModels()
 
   for (const provider of providers) {
-    if (provider.models.length === 0) {
+    // A switched-off provider is not registered at all, so nothing can reach its endpoint
+    if (provider.disabled === true || provider.models.length === 0) {
       continue
     }
 

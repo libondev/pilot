@@ -35,8 +35,8 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
   <template v-if="session">
     <PTimeAgo
       :value="session.updatedAt"
-      class="text-xs pe-1 text-foreground-secondary text-trim-both"
       :class="confirming ? 'hidden' : 'group-hover:hidden'"
+      class="text-xs pe-1 text-foreground-secondary text-trim-both"
     />
 
     <div
@@ -96,7 +96,7 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
           size="xxs"
           variant="ghost"
           data-remove-workspace
-          class="hover:bg-gray-alpha-200 text-red-900"
+          class="text-red-900 hover:bg-gray-alpha-200"
           :aria-label="t('chat.removeWorkspace')"
           :title="t('chat.removeWorkspace')"
           @click.stop="emit('remove-workspace', container.id)"

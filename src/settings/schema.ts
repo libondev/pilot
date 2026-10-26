@@ -6,6 +6,7 @@ import type {
 } from '../../shared/settings/settings-schema.js'
 import { z } from 'zod'
 import { chatThinkingLevels, isChatThinkingLevel } from '../../shared/chat/chat.js'
+import { instructionFilesCodec } from '../../shared/settings/instructions.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { zoomPercents } from '../../shared/settings/zoom.js'
 import { SUPPORTED_LOCALES } from '../i18n/locales.js'
@@ -78,6 +79,8 @@ export const settings = {
   toolToggles: define(settingsKeys.tools.toggles, z.record(z.string(), z.boolean()), {}),
   // Off: every enabled tool is declared, which is the cheapest thing to reason about
   lazyTools: define(settingsKeys.tools.lazy, z.boolean(), false),
+  // Files the user added to the prompt; a workspace root's own AGENTS.md is found, not listed
+  instructionFiles: define(settingsKeys.instructions.files, instructionFilesCodec, []),
 }
 
 export type SettingName = keyof typeof settings

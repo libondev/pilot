@@ -20,6 +20,7 @@ import { pilotHome } from '../../shared/storage/json-file.js'
 import { registerChatSessions } from './chat-sessions.js'
 import { registerCliInstall } from './cli-install.js'
 import { registerCredentials } from './credentials.js'
+import { registerInstructions } from './instructions.js'
 import { registerModelProviders } from './model-providers.js'
 import { registerSettings } from './settings.js'
 import { registerTools } from './tools/index.js'
@@ -204,6 +205,7 @@ void app.whenReady().then(() => {
   registerCredentials()
   registerModelProviders()
   registerTools()
+  registerInstructions()
   registerChatSessions()
   return createWindow()
 })

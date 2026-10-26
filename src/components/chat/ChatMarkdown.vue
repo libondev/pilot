@@ -54,7 +54,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="chat-markdown markdown-body prose">
+  <div class="chat-markdown markdown-body prose leading-relaxed">
     <Suspense>
       <Markdown :value="shown" :streaming="streaming" :components="components" />
 
@@ -116,7 +116,7 @@ onUnmounted(() => {
   }
 
   code:not(pre code) {
-    padding: 0.125rem 0.25rem;
+    padding: 1px 0.25rem;
     margin-inline-start: 0.125rem;
     background: var(--color-gray-100);
     border: 1px solid var(--color-border);

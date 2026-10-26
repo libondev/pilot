@@ -183,8 +183,6 @@ export const openDraft = (containerId: string = defaultChatContainerId) => {
     streaming: false,
     partial: '',
     parts: [],
-    error: null,
-    questionnaire: null,
   }
   composer.value = ''
 }
@@ -234,8 +232,6 @@ export const openChat = async (id: string) => {
         streaming: false,
         partial: '',
         parts: [],
-        error: null,
-        questionnaire: null,
       }
       activeDraft.value = true
     } else {
@@ -262,7 +258,7 @@ export const openChat = async (id: string) => {
 /** Returns the id of the conversation the message went to, or null when nothing was sent. */
 export const sendChat = async (text: string) => {
   const state = active.value
-  const model = state?.session.model ?? null
+  const model = state?.session.model
 
   // A run cannot start without a model, so a draft needs one picked before its first message
   if (!api || !state || !model || state.streaming || !text.trim()) {
@@ -282,8 +278,9 @@ export const sendChat = async (text: string) => {
     streaming: true,
     partial: '',
     parts: [],
-    error: null,
-    questionnaire: null,
+    // A new message clears the previous run's failure and the question it may have been blocked on
+    error: undefined,
+    questionnaire: undefined,
   }
 
   try {

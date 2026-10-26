@@ -1,5 +1,6 @@
+import type { ResolvedPath } from './paths.js'
 import type { ToolModule } from './types.js'
-import type { AgentTool } from '@earendil-works/pi-agent-core'
+import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import {
   createBashTool,
   createEditTool,
@@ -31,11 +32,71 @@ const definitions: BuiltinDefinition[] = [
   { name: 'ls', create: createLsTool },
 ]
 
+/**
+ * The note goes after the tool's own output rather than before it: `read` numbers lines, so anything
+ * prepended would shift every number the model then uses to place an edit.
+ */
+const withNote = (result: AgentToolResult<any>, note: string) => {
+  const content = [...result.content]
+  const last = content.at(-1)
+
+  if (last?.type === 'text') {
+    content[content.length - 1] = { ...last, text: `${last.text}\n\n${note}` }
+  } else {
+    content.push({ type: 'text', text: note })
+  }
+
+  return { ...result, content }
+}
+
+/**
+ * A tool that takes a `path` resolves it against the single directory it was built with, which for a
+ * workspace is only the primary folder. The path is therefore made absolute here, before the tool
+ * sees it; whatever a tool leaves out still falls back to its own directory. When the model did not
+ * name a folder, the result says which one it landed in, so a bare path in a multi-folder workspace
+ * cannot be read into the wrong project without the model noticing.
+ *
+ * The schema decides, so a tool with no path argument (`bash`) is left exactly as pi built it.
+ */
+const withResolvedPath = (
+  tool: AgentTool<any>,
+  resolvePath: (path: string) => ResolvedPath,
+): AgentTool<any> => {
+  const properties = (tool.parameters as { properties?: Record<string, unknown> })?.properties
+
+  if (!properties || !('path' in properties)) {
+    return tool
+  }
+
+  const execute = tool.execute
+
+  return {
+    ...tool,
+    execute: async (toolCallId, params, signal, onUpdate) => {
+      const args = params as { path?: unknown }
+
+      if (typeof args.path !== 'string') {
+        return execute(toolCallId, params, signal, onUpdate)
+      }
+
+      const resolved = resolvePath(args.path)
+      const result = await execute(
+        toolCallId,
+        { ...(args as Record<string, unknown>), path: resolved.path } as typeof params,
+        signal,
+        onUpdate,
+      )
+
+      return resolved.note ? withNote(result, resolved.note) : result
+    },
+  }
+}
+
 // Core: pi's file tools are few and almost always useful, so lazy loading should not defer them
 export const builtinModules: ToolModule[] = definitions.map((definition) => ({
   name: definition.name,
   group: 'workspace',
   locked: definition.locked === true,
   core: true,
-  create: (host) => definition.create(host.cwd),
+  create: (host) => withResolvedPath(definition.create(host.cwd), host.resolvePath),
 }))

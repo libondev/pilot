@@ -1,0 +1,41 @@
+import type { WorkspaceRoot } from './chat.js'
+import { basename } from 'node:path'
+
+/**
+ * A root as the model sees it: the label the prompt lists it under, and the path it stands for. The
+ * label is what a path may start with (`frontend/src/app.ts`), so it is what makes several folders
+ * addressable without the model having to know an absolute path for each.
+ */
+export type NamedRoot = {
+  label: string
+  path: string
+}
+
+/** The label a workspace file gave the folder, else the folder's own name. */
+const labelOf = (root: WorkspaceRoot) => root.name?.trim() || basename(root.path) || root.path
+
+/**
+ * Labels as the prompt lists them. A workspace file can name two roots alike, and two folders can
+ * share a basename, so a repeated label gets a number: a prefix that matches two folders resolves to
+ * neither of them on purpose.
+ */
+export const nameWorkspaceRoots = (roots: readonly WorkspaceRoot[]): NamedRoot[] => {
+  const taken = new Set<string>()
+  const named: NamedRoot[] = []
+
+  for (const root of roots) {
+    const label = labelOf(root)
+    let unique = label
+    let suffix = 2
+
+    while (taken.has(unique.toLowerCase())) {
+      unique = `${label}-${suffix}`
+      suffix += 1
+    }
+
+    taken.add(unique.toLowerCase())
+    named.push({ label: unique, path: root.path })
+  }
+
+  return named
+}

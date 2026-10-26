@@ -4,6 +4,7 @@ import type { Component } from 'vue'
 import ChevronLeftIcon from '@gdsicon/vue/chevron-left'
 import AppearanceSection from '../components/settings/AppearanceSection.vue'
 import GeneralSection from '../components/settings/GeneralSection.vue'
+import InstructionsSection from '../components/settings/InstructionsSection.vue'
 import ModelProvidersSection from '../components/settings/ModelProvidersSection.vue'
 import ToolsSection from '../components/settings/ToolsSection.vue'
 import { appSettings, appSettingsError, setSetting } from '../composables/use-app-settings.js'
@@ -50,6 +51,7 @@ const sectionViews: Record<SettingsSection, Component> = {
   general: GeneralSection,
   appearance: AppearanceSection,
   tools: ToolsSection,
+  instructions: InstructionsSection,
   providers: ModelProvidersSection,
 }
 
@@ -60,13 +62,16 @@ const navOptions = computed(() => [
     options: [
       { value: 'general', label: t('settings.sections.general.title') },
       { value: 'appearance', label: t('settings.sections.appearance.title') },
-      { value: 'tools', label: t('settings.sections.tools.title') },
     ],
   },
   {
     type: 'group' as const,
-    label: t('settings.nav.models'),
-    options: [{ value: 'providers', label: t('settings.providers.title') }],
+    label: t('settings.nav.agent'),
+    options: [
+      { value: 'tools', label: t('settings.sections.tools.title') },
+      { value: 'instructions', label: t('settings.sections.instructions.title') },
+      { value: 'providers', label: t('settings.providers.title') },
+    ],
   },
 ])
 </script>

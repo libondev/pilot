@@ -95,9 +95,17 @@ const flushPrefill = () => pendingPrefill
 
 defineExpose({ flushPrefill })
 
-// The tiers the chat offers for this model, checked as a group: unchecked everywhere is a model
-// that cannot think. The group reports the checked values; order and validity come from the scale,
-// so a stored list is always canonical.
+// Whether the model thinks at all is the switch; the group beside it is the stops the chat offers,
+// `off` included when the endpoint can be told to stop. Everything unchecked is a model that cannot
+// think, which is what hides the chat's effort slider entirely.
+const thinks = (model: ModelDefinition) => (model.thinkingLevels?.length ?? 0) > 0
+
+const setThinks = (model: ModelDefinition, value: unknown) => {
+  model.thinkingLevels = value === true ? ['off', 'low', 'medium', 'high'] : undefined
+}
+
+// The group reports the checked values; order and validity come from the scale, so a stored list is
+// always canonical. Unchecked everywhere is the switch being off, not a model that thinks at nothing.
 const setThinkingLevels = (model: ModelDefinition, value: unknown) => {
   const checked = Array.isArray(value) ? value.filter(isChatThinkingLevel) : []
   const levels = modelThinkingLevels.filter((level) => checked.includes(level))
@@ -175,6 +183,7 @@ const setLimit = (
         <PButton
           icon
           variant="ghost"
+          class="text-red-900"
           :disabled="models.length === 1"
           :aria-label="t('settings.providers.form.removeModel')"
           :title="t('settings.providers.form.removeModel')"
@@ -214,22 +223,29 @@ const setLimit = (
         </label>
 
         <div class="sm:col-span-2">
-          <span class="mb-1.5 block text-xs text-foreground-secondary">
-            {{ t('settings.providers.form.thinkingLevels') }}
-          </span>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex shrink-0 items-center gap-2">
+              <PToggle
+                :model-value="thinks(model)"
+                :aria-label="t('settings.providers.form.thinking')"
+                @change="setThinks(model, $event)"
+              />
 
-          <PToggleButtonGroup
-            size="xs"
-            multiple
-            :model-value="checkedLevels(model)"
-            :options="thinkingLevelOptions"
-            :aria-label="t('settings.providers.form.thinkingLevels')"
-            @update:model-value="setThinkingLevels(model, $event)"
-          />
+              <span class="text-xs font-medium text-foreground">
+                {{ t('settings.providers.form.thinking') }}
+              </span>
+            </div>
 
-          <span class="mt-1 block text-xs text-foreground-secondary">
-            {{ t('settings.providers.form.thinkingLevelsHint') }}
-          </span>
+            <PToggleButtonGroup
+              size="xs"
+              multiple
+              :disabled="!thinks(model)"
+              :model-value="checkedLevels(model)"
+              :options="thinkingLevelOptions"
+              :aria-label="t('settings.providers.form.thinkingLevels')"
+              @update:model-value="setThinkingLevels(model, $event)"
+            />
+          </div>
         </div>
       </div>
     </div>

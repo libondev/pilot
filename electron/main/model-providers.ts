@@ -12,6 +12,7 @@ import {
   parseProviderDraft,
   readModelProviders,
   saveModelProvider,
+  setModelProviderDisabled,
 } from '../../shared/providers/model-providers.js'
 import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialError } from './credentials.js'
@@ -47,7 +48,7 @@ const reservedIds = () => {
 // entry away from the others; only the last user removes it.
 const sharedByOthers = (providers: ModelProvider[], key: string | undefined, exceptId: string) =>
   key !== undefined &&
-  providers.some((provider) => provider.id !== exceptId && provider.credential === key)
+  providers.some((provider) => provider.id !== exceptId && provider.credentialId === key)
 
 export const registerModelProviders = () => {
   const models = createFileStore(modelProvidersFile(), readModelProviders, [])
@@ -82,23 +83,23 @@ export const registerModelProviders = () => {
       const previous = byId.get(id)
       // An existing provider keeps writing to the entry it names; a key saved for the first time
       // gets its own entry, named after the provider.
-      const credentialId = previous?.credential ?? id
-      let credential = previous?.credential
+      const credentialId = previous?.credentialId ?? id
+      let storedCredentialId = previous?.credentialId
       let createdKey = false
 
       if (draft.auth === 'none' || draft.removeApiKey) {
         // Switching to a keyless provider, or removing the key, owns no secret any more
-        if (!sharedByOthers(providers, previous?.credential, id)) {
-          if (previous?.credential) {
-            credentialStore.delete(previous.credential)
+        if (!sharedByOthers(providers, previous?.credentialId, id)) {
+          if (previous?.credentialId) {
+            credentialStore.delete(previous.credentialId)
           }
         }
 
-        credential = undefined
+        storedCredentialId = undefined
       } else if (draft.apiKey) {
         createdKey = !credentialStore.has(credentialId)
         credentialStore.set(credentialId, draft.apiKey)
-        credential = credentialId
+        storedCredentialId = credentialId
       }
 
       try {
@@ -109,7 +110,9 @@ export const registerModelProviders = () => {
           protocol: draft.protocol,
           auth: draft.auth,
           models: draft.models,
-          ...(credential ? { credential } : {}),
+          ...(storedCredentialId ? { credentialId: storedCredentialId } : {}),
+          // Only a disabled provider carries the field, so an enabled one writes nothing
+          ...(draft.disabled === true ? { disabled: true } : {}),
         })
       } catch (error) {
         // Only roll back a key this call introduced; an existing key may already be a replacement.
@@ -126,6 +129,26 @@ export const registerModelProviders = () => {
     }),
   )
 
+  // A switch of its own instead of a full save: the settings list toggles a provider without opening
+  // the editor, and sending the whole draft would rewrite fields the user never saw.
+  ipcMain.handle(ipcChannels.models.setDisabled, (_event, id: unknown, disabled: unknown) => {
+    const providerId = typeof id === 'string' ? id : ''
+    const provider = readModelProviders().find((entry) => entry.id === providerId)
+
+    if (!provider) {
+      throw new AppError('models.provider.notFound', { id: providerId })
+    }
+
+    if (typeof disabled !== 'boolean') {
+      throw new AppError('models.provider.disabledInvalid')
+    }
+
+    setModelProviderDisabled(provider, disabled)
+    models.reload()
+
+    return snapshot()
+  })
+
   ipcMain.handle(ipcChannels.models.delete, (_event, value: unknown) =>
     withCredentialError(() => {
       const id = typeof value === 'string' ? value : ''
@@ -138,7 +161,7 @@ export const registerModelProviders = () => {
 
       // The secret goes first: if that fails both sides stay intact and the delete can be retried.
       // A shared entry survives while another provider still names it.
-      const credentialId = provider.credential
+      const credentialId = provider.credentialId
 
       if (credentialId && !sharedByOthers(providers, credentialId, id)) {
         credentialStore.delete(credentialId)

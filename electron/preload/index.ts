@@ -15,6 +15,7 @@ import type {
   ModelProvidersState,
   ProviderDraft,
 } from '../../shared/providers/model-provider-schema.js'
+import type { InstructionFileInfo } from '../../shared/settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../../shared/settings/settings-schema.js'
 import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
 import { ipcRenderer, contextBridge, type IpcRendererEvent } from 'electron'
@@ -49,6 +50,13 @@ const api: ElectronApi = {
   tools: {
     list: () => ipcRenderer.invoke(ipcChannels.tools.list) as Promise<ToolInfo[]>,
   },
+  instructions: {
+    pick: () => ipcRenderer.invoke(ipcChannels.instructions.pick) as Promise<string[]>,
+    inspect: (paths: string[]) =>
+      ipcRenderer.invoke(ipcChannels.instructions.inspect, paths) as Promise<InstructionFileInfo[]>,
+    reveal: (path: string) =>
+      ipcRenderer.invoke(ipcChannels.instructions.reveal, path) as Promise<void>,
+  },
   credentials: {
     status: () => ipcRenderer.invoke(ipcChannels.credentials.status) as Promise<CredentialStatus>,
     set: (credentialId: string, apiKey: string) =>
@@ -64,6 +72,12 @@ const api: ElectronApi = {
     get: () => ipcRenderer.invoke(ipcChannels.models.get) as Promise<ModelProvidersState>,
     save: (draft: ProviderDraft) =>
       ipcRenderer.invoke(ipcChannels.models.save, draft) as Promise<ModelProvidersState>,
+    setDisabled: (id: string, disabled: boolean) =>
+      ipcRenderer.invoke(
+        ipcChannels.models.setDisabled,
+        id,
+        disabled,
+      ) as Promise<ModelProvidersState>,
     delete: (id: string) =>
       ipcRenderer.invoke(ipcChannels.models.delete, id) as Promise<ModelProvidersState>,
     onChange: (callback: (state: ModelProvidersState) => void) =>
@@ -84,7 +98,7 @@ const api: ElectronApi = {
     markRead: (id: string) => ipcRenderer.invoke(ipcChannels.chat.markRead, id) as Promise<void>,
     setActive: (id: string | null) => ipcRenderer.send(ipcChannels.chat.setActive, id),
     draft: (id: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.draft, id) as Promise<ChatDraft | null>,
+      ipcRenderer.invoke(ipcChannels.chat.draft, id) as Promise<ChatDraft | undefined>,
     saveDraftModel: (id: string, containerId: string, model: ChatModelRef) =>
       ipcRenderer.invoke(ipcChannels.chat.saveDraftModel, id, containerId, model) as Promise<void>,
     saveDraftText: (id: string, text: string) =>

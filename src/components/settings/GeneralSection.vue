@@ -25,7 +25,7 @@ const changeRestoreRoute = (value: unknown) => {
     :title="t('settings.sections.general.title')"
     :description="t('settings.sections.general.description')"
   >
-    <div class="divide-y rounded-xl border bg-background-100">
+    <div class="divide-y rounded-lg border bg-background-100">
       <SettingRow :label="t('settings.cli.label')" :description="t('settings.cli.description')">
         <template #default="{ labelId }">
           <PToggle

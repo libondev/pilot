@@ -37,6 +37,9 @@ type ModelLimitsIndex = {
 
 let index: Promise<ModelLimitsIndex> | undefined
 
+/** Identity of a limits pair, for tallying the entries that publish the same figures. */
+const limitsKey = (limits: ModelCatalogLimits) => `${limits.context ?? ''}|${limits.output ?? ''}`
+
 const tally = (tallies: Map<string, Map<string, number>>, outer: string, inner: string) => {
   const counts = tallies.get(outer) ?? new Map<string, number>()
   counts.set(inner, (counts.get(inner) ?? 0) + 1)
@@ -72,7 +75,7 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
 
   for (const provider of Object.values(catalog.providers)) {
     for (const [id, limits] of Object.entries(provider.models)) {
-      const key = `${limits[0]}|${limits[1]}`
+      const key = limitsKey(limits)
 
       published.set(key, limits)
       tally(votes, id, key)
@@ -190,9 +193,9 @@ export const lookupModelLimits = async (
     return undefined
   }
 
-  // A zero means the catalog has no figure for that side, which is a gap rather than a limit.
+  // A missing figure is a gap in the catalog rather than a limit, so it falls back
   return {
-    context: limits[0] > 0 ? limits[0] : fallbackModelLimits.context,
-    output: limits[1] > 0 ? limits[1] : fallbackModelLimits.output,
+    context: limits.context ?? fallbackModelLimits.context,
+    output: limits.output ?? fallbackModelLimits.output,
   }
 }
