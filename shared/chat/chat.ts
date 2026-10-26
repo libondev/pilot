@@ -113,6 +113,38 @@ export type ChatUsage = {
   context?: ChatUsageContext
 }
 
+/**
+ * One question a run asks the user. The shape is pxd's `QuestionnaireQuestion`, so the renderer
+ * hands it to the component untouched: the component keys its answers by `header`, and so does the
+ * tool result the model reads.
+ */
+export type ChatQuestion = {
+  header: string
+  question: string
+  multiSelect: boolean
+  allowFreeformInput: boolean
+  options: { label: string; description: string }[]
+}
+
+/** One answer as the component reports it: what was picked, what was typed, or that it was skipped. */
+export type ChatAnswer = {
+  selected: string[]
+  freeText: string | null
+  skipped: boolean
+}
+
+/** Answers keyed by the question's `header`. */
+export type ChatAnswers = Record<string, ChatAnswer>
+
+/**
+ * The questionnaire a run is blocked on. `requestId` names the answer's recipient, so a submit from
+ * a form that is no longer on screen cannot finish a question the model has already moved past.
+ */
+export type ChatQuestionnaire = {
+  requestId: string
+  questions: ChatQuestion[]
+}
+
 /** One run can hold several of these in order: a reply may think, answer, call a tool and answer again. */
 export type ChatPart =
   | { id: string; type: 'text'; text: string }
@@ -156,6 +188,20 @@ export type ChatMessage = {
   interrupted?: boolean
 }
 
+export const chatTodoStatuses = ['pending', 'in_progress', 'completed', 'canceled'] as const
+
+export type ChatTodoStatus = (typeof chatTodoStatuses)[number]
+
+/**
+ * One step of the plan a conversation is working through. The shape is pxd's `TodoOption` without
+ * its interaction fields, so the renderer hands the list to `PTodoList` untouched.
+ */
+export type ChatTodo = {
+  content: string
+  description: string
+  status: ChatTodoStatus
+}
+
 export type ChatSession = {
   version: 1
   id: string
@@ -167,6 +213,11 @@ export type ChatSession = {
   /** Per conversation, because it changes the cost and latency of every request it is used for. */
   effort: ChatThinkingLevel
   messages: ChatMessage[]
+  /**
+   * The plan the todoList tool maintains. It is kept on the session rather than in the run, so a
+   * conversation reopened after an interruption still shows what the model had left to do.
+   */
+  todos: ChatTodo[]
 }
 
 /**
@@ -222,6 +273,11 @@ export type ChatSessionState = {
   parts: ChatPart[]
   /** Run-level failure, already coded for the renderer's error translator. */
   error: string | null
+  /**
+   * The question the run is waiting on, or null. It lives in the state rather than in its own event,
+   * so a window that reloads mid-question still finds the form the run is blocked on.
+   */
+  questionnaire: ChatQuestionnaire | null
 }
 
 export type ModelChoice = {
@@ -294,6 +350,39 @@ export const parseChatParts = (value: unknown): ChatPart[] | undefined => {
     return Array.isArray(parsed) ? parsed.filter(isPart) : undefined
   } catch {
     return undefined
+  }
+}
+
+const isChatTodoStatus = (value: unknown): value is ChatTodoStatus =>
+  typeof value === 'string' && (chatTodoStatuses as readonly string[]).includes(value)
+
+/** A stored plan is JSON too, and a value written by a newer build may carry more fields. */
+const parseChatTodo = (value: unknown): ChatTodo | undefined => {
+  if (!isRecord(value) || typeof value.content !== 'string' || !isChatTodoStatus(value.status)) {
+    return undefined
+  }
+
+  return {
+    content: value.content,
+    description: typeof value.description === 'string' ? value.description : '',
+    status: value.status,
+  }
+}
+
+/** An unreadable plan reads as "no plan": the panel hides instead of the conversation failing. */
+export const parseChatTodos = (value: unknown): ChatTodo[] => {
+  if (typeof value !== 'string' || !value) {
+    return []
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(value)
+
+    return Array.isArray(parsed)
+      ? parsed.map(parseChatTodo).filter((todo) => todo !== undefined)
+      : []
+  } catch {
+    return []
   }
 }
 

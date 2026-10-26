@@ -20,6 +20,11 @@ const shown = computed<readonly ChatPart[]>(() =>
   props.parts?.length ? props.parts : [{ id: 'content', type: 'text', text: props.content }],
 )
 
+// A step this fast rounds to "0.1s" and says nothing, so its duration is left out of the header
+const MIN_DURATION_MS = 1000
+
+const hasNotableDuration = (ms?: number) => !isNil(ms) && ms >= MIN_DURATION_MS
+
 // One decimal, so a fast step does not read as "0s"
 const durationText = (ms?: number) => {
   if (isNil(ms)) {
@@ -30,22 +35,24 @@ const durationText = (ms?: number) => {
 }
 
 // PToolCall shows nothing but the name in its header, so the duration rides along in that string
-const nameOf = (part: ToolPart) =>
-  part.durationMs === undefined ? part.name : `${part.name} · ${durationText(part.durationMs)}`
+const toolNameOf = (part: ToolPart) =>
+  hasNotableDuration(part.durationMs)
+    ? `${part.name} · ${durationText(part.durationMs)}`
+    : part.name
 
 // Only the trailing part can still be growing, and only while the run is in flight
 const liveId = computed(() => (props.streaming ? (shown.value.at(-1)?.id ?? '') : ''))
 
 // The header is title-only, so the part's state is spelled out there: in flight, done with a
-// known duration, and done without one (parts persisted before durations were recorded).
+// duration worth reading, and done without one (too fast, or persisted before it was recorded).
 const titleOf = (part: ThinkingPart) => {
   if (part.id === liveId.value) {
     return t('chat.thinking')
   }
 
-  return isNil(part.durationMs)
-    ? t('chat.thought')
-    : t('chat.thoughtFor', { duration: durationText(part.durationMs) })
+  return hasNotableDuration(part.durationMs)
+    ? t('chat.thoughtFor', { duration: durationText(part.durationMs) })
+    : t('chat.thought')
 }
 
 // The call is emitted before it runs, so a part without output is the one in flight
@@ -59,12 +66,13 @@ const statusOf = (part: ToolPart) => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-2">
+  <div class="flex flex-col gap-1">
     <template v-for="part in shown" :key="part.id">
       <PReasoning
         v-if="part.type === 'thinking'"
         variant="simple"
         :title="titleOf(part)"
+        :expand="part.id === liveId"
         :streaming="part.id === liveId"
       >
         <div class="whitespace-pre-wrap">{{ part.text }}</div>
@@ -72,12 +80,12 @@ const statusOf = (part: ToolPart) => {
 
       <PToolCall
         v-else-if="part.type === 'tool'"
-        :expand="part.id === liveId"
         variant="simple"
-        :name="nameOf(part)"
+        :title="toolNameOf(part)"
         :status="statusOf(part)"
         :input="part.input"
         :output="part.output"
+        :expand="false"
       />
 
       <ChatMarkdown v-else :value="part.text" :streaming="part.id === liveId" />

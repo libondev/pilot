@@ -1,4 +1,5 @@
 import type {
+  ChatAnswers,
   ChatContainer,
   ChatDraft,
   ChatEvent,
@@ -11,6 +12,7 @@ import type {
 import type { CredentialInfo, ProtectorAvailability } from '../credentials/credentials.js'
 import type { ModelProvidersState, ProviderDraft } from '../providers/model-provider-schema.js'
 import type { FileState, Settings, SettingsPatch } from '../settings/settings-schema.js'
+import type { ToolInfo } from '../tools/tool-catalog.js'
 
 /** Colours painted outside the renderer: the caption strip glyphs and the window background. */
 export type ChromeColors = { backgroundColor: string; symbolColor: string }
@@ -39,6 +41,10 @@ export type ElectronApi = {
     get: () => Promise<FileState<Settings>>
     update: (patch: SettingsPatch) => Promise<void>
     onChange: (callback: (state: FileState<Settings>) => void) => () => void
+  }
+  tools: {
+    /** Every registered tool with the state the user's toggles give it. */
+    list: () => Promise<ToolInfo[]>
   }
   credentials: {
     status: () => Promise<CredentialStatus>
@@ -88,6 +94,11 @@ export type ElectronApi = {
      */
     send: (id: string, text: string) => Promise<ChatSessionState>
     abort: (id: string) => Promise<boolean>
+    /**
+     * Hands the user's answers to the `askUser` call that is waiting for them. A question that is no
+     * longer pending (the run was stopped) is answered with false.
+     */
+    answerQuestion: (requestId: string, answers: ChatAnswers) => Promise<boolean>
     setModel: (id: string, model: ChatModelRef) => Promise<ChatSessionState>
     /** How hard the model thinks on the next request; `off` never asks. */
     setEffort: (id: string, effort: ChatThinkingLevel) => Promise<ChatSessionState>

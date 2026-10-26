@@ -18,6 +18,9 @@ export const ipcChannels = {
     update: 'settings:update',
     changed: 'settings:changed',
   },
+  tools: {
+    list: 'tools:list',
+  },
   credentials: {
     status: 'credentials:status',
     set: 'credentials:set',
@@ -45,6 +48,7 @@ export const ipcChannels = {
     start: 'chat:start',
     send: 'chat:send',
     abort: 'chat:abort',
+    answerQuestion: 'chat:answerQuestion',
     setModel: 'chat:setModel',
     setEffort: 'chat:setEffort',
     renameSession: 'chat:renameSession',

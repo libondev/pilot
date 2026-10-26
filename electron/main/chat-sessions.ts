@@ -1,4 +1,6 @@
 import type {
+  ChatAnswer,
+  ChatAnswers,
   ChatContainer,
   ChatModelRef,
   ChatSession,
@@ -41,6 +43,7 @@ import { ipcChannels } from '../../shared/ipc/channels.js'
 import { defaultModelContextWindow } from '../../shared/providers/model-provider-schema.js'
 import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
+import { answerQuestion } from './chat-questions.js'
 import {
   abortRun,
   beginTurn,
@@ -171,6 +174,31 @@ const asPrompt = (value: unknown) => {
   return value.trim()
 }
 
+/** Answers come from the questionnaire's own component state, so only their shape is checked. */
+const asAnswer = (value: unknown): ChatAnswer => {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.selected) ||
+    !value.selected.every((entry) => typeof entry === 'string') ||
+    !(value.freeText === null || typeof value.freeText === 'string') ||
+    typeof value.skipped !== 'boolean'
+  ) {
+    throw new AppError('chat.invalid', { message: 'answers' })
+  }
+
+  return { selected: value.selected, freeText: value.freeText, skipped: value.skipped }
+}
+
+const asAnswers = (value: unknown): ChatAnswers => {
+  if (!isRecord(value)) {
+    throw new AppError('chat.invalid', { message: 'answers' })
+  }
+
+  return Object.fromEntries(
+    Object.entries(value).map(([header, answer]) => [header, asAnswer(answer)]),
+  )
+}
+
 const pickContainer = async (kind: unknown): Promise<ChatContainer | null> => {
   if (kind !== 'folder' && kind !== 'workspace') {
     throw new AppError('chat.invalid', { message: 'container kind' })
@@ -251,8 +279,7 @@ const send = (id: string, text: unknown): ChatSessionState => {
     throw new AppError('chat.busy')
   }
 
-  const session = load(id)
-  const { providers, provider } = assertModel(session.model)
+  const { providers, provider } = assertModel(load(id).model)
   const runId = randomUUID()
 
   try {
@@ -263,7 +290,7 @@ const send = (id: string, text: unknown): ChatSessionState => {
     throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
   }
 
-  return beginTurn(session, runId, providers, provider)
+  return beginTurn(load(id), runId, providers, provider)
 }
 
 /**
@@ -463,6 +490,11 @@ export const registerChatSessions = () => {
   )
 
   ipcMain.handle(ipcChannels.chat.abort, (_event, value: unknown) => abortRun(asId(value)))
+
+  // The run pushes the state the form came from, so answering only has to hand the answers over
+  ipcMain.handle(ipcChannels.chat.answerQuestion, (_event, requestId: unknown, answers: unknown) =>
+    answerQuestion(asId(requestId), asAnswers(answers)),
+  )
 
   ipcMain.handle(ipcChannels.chat.setModel, (_event, value: unknown, ref: unknown) =>
     setModel(asId(value), asModelRef(ref)),

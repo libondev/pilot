@@ -1,0 +1,201 @@
+import type { Settings } from '../../../shared/settings/settings-schema.js'
+import type { ToolInfo } from '../../../shared/tools/tool-catalog.js'
+import type { DeferredTool, ToolHost, ToolModule, Toolset } from './types.js'
+import { ipcMain } from 'electron'
+import { isRecord } from '../../../shared/core/guards.js'
+import { ipcChannels } from '../../../shared/ipc/channels.js'
+import { settingsKeys } from '../../../shared/settings/settings-keys.js'
+import { readSettings } from '../../../shared/settings/settings.js'
+import { createLoadToolsModule } from './load-tools.js'
+import { toolModules } from './registry.js'
+
+export type { DeferredTool, Toolset, ToolHost } from './types.js'
+
+/**
+ * The only surface the run engine and the IPC layer see: a tool set resolved for one host, and the
+ * catalog the settings page lists. Implementations stay behind registry.ts and its modules.
+ */
+
+type ToolToggles = Record<string, boolean>
+
+type ToolSettings = {
+  toggles: ToolToggles
+  /** Declare only the core tools and let the model load the rest on demand. */
+  lazy: boolean
+}
+
+/** An unreadable or hand-edited settings file falls back to the defaults, never to an error. */
+const readToolSettings = (): ToolSettings => {
+  let raw: Settings = {}
+
+  try {
+    raw = readSettings()
+  } catch {
+    raw = {}
+  }
+
+  const stored = raw[settingsKeys.tools.toggles]
+
+  return {
+    toggles: isRecord(stored)
+      ? (Object.fromEntries(
+          Object.entries(stored).filter(([, value]) => typeof value === 'boolean'),
+        ) as ToolToggles)
+      : {},
+    lazy: raw[settingsKeys.tools.lazy] === true,
+  }
+}
+
+/**
+ * A locked tool ignores the override, so a hand-edited or CLI-written settings file cannot disable
+ * something the app needs. An absent override otherwise keeps the module's default, which is what
+ * makes adding a tool need no migration.
+ */
+const isEnabled = (module: ToolModule, toggles: ToolToggles) =>
+  module.locked === true || (toggles[module.name] ?? module.defaultEnabled ?? true)
+
+/** The index lists names, so one sentence per tool is enough; the schema arrives on load. */
+const summaryOf = (description: string) => {
+  const end = description.indexOf('. ')
+
+  return end === -1 ? description : description.slice(0, end + 1)
+}
+
+/**
+ * Tools a conversation loaded earlier, so a load survives the turns of that conversation instead of
+ * being redone before every message. Memory only: a restart starts each conversation from the core
+ * set again, and the model simply loads what it needs when it gets there.
+ */
+const loadedBySession = new Map<string, Set<string>>()
+
+/** Drops what a deleted conversation loaded; called with the run it belonged to. */
+export const forgetLoadedTools = (sessionId: string) => {
+  loadedBySession.delete(sessionId)
+}
+
+export type ResolveOptions = {
+  sessionId: string
+  /**
+   * Called with the tools a load just made available. The run declares them on its next request;
+   * without this the model would hold names it cannot call.
+   */
+  onLoaded?: (tools: Toolset['tools']) => void
+}
+
+/**
+ * This run's tools. The settings file is read once per call, so a toggle or the lazy switch changes
+ * the next message and nothing mid-turn.
+ */
+export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset => {
+  const { toggles, lazy } = readToolSettings()
+  const active = toolModules.filter((module) => isEnabled(module, toggles))
+  const previouslyLoaded = lazy ? loadedBySession.get(options.sessionId) : undefined
+
+  const isDeclared = (module: ToolModule) =>
+    !lazy || module.core === true || previouslyLoaded?.has(module.name) === true
+
+  const declared = active.filter(isDeclared)
+  // Built once, so the index and the load that follows share the same object
+  const pending = new Map(
+    active
+      .filter((module) => !isDeclared(module))
+      .map((module) => [module.name, module.create(host)] as const),
+  )
+  const declaredNames = new Set(declared.map((module) => module.name))
+  // Mutable for the whole run: a second load must not forget what the first one added
+  const loadedNames = new Set(previouslyLoaded)
+
+  const load = (names: readonly string[]) => {
+    const added: Toolset['tools'] = []
+    const already: string[] = []
+    const unknown: string[] = []
+
+    for (const name of names) {
+      const tool = pending.get(name)
+
+      if (!tool) {
+        if (declaredNames.has(name) || loadedNames.has(name)) {
+          already.push(name)
+        } else {
+          unknown.push(name)
+        }
+
+        continue
+      }
+
+      pending.delete(name)
+      loadedNames.add(name)
+      added.push(tool)
+    }
+
+    if (added.length) {
+      loadedBySession.set(options.sessionId, loadedNames)
+      options.onLoaded?.(added)
+    }
+
+    return { added, already, unknown }
+  }
+
+  const catalog = (): DeferredTool[] =>
+    [...pending.values()].map((tool) => ({
+      name: tool.name,
+      description: summaryOf(tool.description),
+    }))
+  const tools = declared.map((module) => module.create(host))
+
+  if (pending.size) {
+    tools.push(
+      createLoadToolsModule({
+        load,
+        // Read live, so a query after a load does not offer what is already there
+        catalog,
+        known: () => [...declaredNames, ...loadedNames, ...pending.keys()],
+      }).create(host),
+    )
+  }
+
+  return {
+    tools,
+    // A snapshot: the prompt is built once per run and must not describe later loads
+    deferred: catalog(),
+    guidelines: declared.flatMap((module) => (module.guideline ? [module.guideline] : [])),
+    names: tools.map((tool) => tool.name),
+    disabled: new Set(
+      toolModules.filter((module) => !isEnabled(module, toggles)).map((module) => module.name),
+    ),
+  }
+}
+
+/** A host for the callers that only need declarations: nothing may ask or notify through it. */
+const declarationHost = (cwd: string): ToolHost => ({
+  cwd,
+  notify: () => undefined,
+  ask: () => {
+    throw new Error('A tool declaration cannot ask the user anything.')
+  },
+  setTodos: () => undefined,
+})
+
+/**
+ * The declarations alone, for the token estimate of a conversation that is not running. Building a
+ * tool is pure, so this measures exactly what the next run of that tool set would send — including
+ * whatever the conversation had already loaded.
+ */
+export const declaredTools = (cwd: string, sessionId: string): Toolset =>
+  resolveTools(declarationHost(cwd), { sessionId })
+
+/** The settings page's list: every registered tool with the state the toggles give it. */
+export const toolCatalog = (): ToolInfo[] => {
+  const { toggles } = readToolSettings()
+
+  return toolModules.map((module) => ({
+    name: module.name,
+    group: module.group,
+    enabled: isEnabled(module, toggles),
+    locked: module.locked === true,
+  }))
+}
+
+export const registerTools = () => {
+  ipcMain.handle(ipcChannels.tools.list, () => toolCatalog())
+}

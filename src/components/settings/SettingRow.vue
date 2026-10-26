@@ -12,7 +12,7 @@ const labelId = useId()
 
 <template>
   <div class="space-y-1.5 p-4" role="group" :aria-labelledby="labelId">
-    <div class="flex items-center justify-between gap-3">
+    <div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between md:gap-3">
       <div class="min-w-0">
         <span :id="labelId" class="block text-sm text-foreground">{{ label }}</span>
 
@@ -21,7 +21,7 @@ const labelId = useId()
         </p>
       </div>
 
-      <div class="shrink-0">
+      <div class="min-w-0 md:shrink-0">
         <slot :labelId="labelId" />
       </div>
     </div>

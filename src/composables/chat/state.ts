@@ -39,6 +39,10 @@ export const chatContainers = computed<readonly ChatContainer[]>(() => container
 export const activeChat = readonly(active)
 export const chatPartial = computed(() => active.value?.partial ?? '')
 export const chatParts = computed<readonly ChatPart[]>(() => active.value?.parts ?? [])
+/** The question the open run is blocked on, or null; the form is shown whenever it is set. */
+export const chatQuestionnaire = computed(() => active.value?.questionnaire ?? null)
+/** The plan the todoList tool maintains; the panel is shown while it holds anything. */
+export const chatTodos = computed(() => active.value?.session.todos ?? [])
 export const chatEffort = computed<ChatThinkingLevel>(
   () => active.value?.session.effort ?? defaultChatThinkingLevel,
 )

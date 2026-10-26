@@ -90,6 +90,33 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
       class="shrink-0 items-center gap-0.5"
       :class="confirming ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'"
     >
+      <template v-if="container.kind !== 'default'">
+        <PButton
+          icon
+          size="xxs"
+          variant="ghost"
+          data-remove-workspace
+          class="hover:bg-gray-alpha-200 text-red-900"
+          :aria-label="t('chat.removeWorkspace')"
+          :title="t('chat.removeWorkspace')"
+          @click.stop="emit('remove-workspace', container.id)"
+        >
+          <ITablerTrash />
+        </PButton>
+
+        <PButton
+          icon
+          size="xxs"
+          variant="ghost"
+          class="hover:bg-gray-alpha-200"
+          :aria-label="t('chat.renameWorkspace')"
+          :title="t('chat.renameWorkspace')"
+          @click.stop="emit('rename', String(node.value))"
+        >
+          <ITablerPencil />
+        </PButton>
+      </template>
+
       <PButton
         icon
         size="xxs"
@@ -100,33 +127,6 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
         @click.stop="newSession(container)"
       >
         <ITablerPlusFilled />
-      </PButton>
-
-      <PButton
-        v-if="container.kind !== 'default'"
-        icon
-        size="xxs"
-        variant="ghost"
-        class="hover:bg-gray-alpha-200"
-        :aria-label="t('chat.renameWorkspace')"
-        :title="t('chat.renameWorkspace')"
-        @click.stop="emit('rename', String(node.value))"
-      >
-        <ITablerPencil />
-      </PButton>
-
-      <PButton
-        v-if="container.kind !== 'default'"
-        icon
-        size="xxs"
-        variant="ghost"
-        data-remove-workspace
-        class="hover:bg-gray-alpha-200 text-red-900"
-        :aria-label="t('chat.removeWorkspace')"
-        :title="t('chat.removeWorkspace')"
-        @click.stop="emit('remove-workspace', container.id)"
-      >
-        <ITablerTrash />
       </PButton>
     </div>
   </template>

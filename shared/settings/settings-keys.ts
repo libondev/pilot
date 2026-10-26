@@ -9,6 +9,9 @@ export const settingsKeys = {
   language: {
     locale: 'language.locale',
   },
+  settings: {
+    section: 'settings.section',
+  },
   startup: {
     restoreRoute: 'startup.restoreRoute',
     lastRoute: 'startup.lastRoute',
@@ -16,5 +19,11 @@ export const settingsKeys = {
   chat: {
     defaultModel: 'chat.defaultModel',
     efforts: 'chat.efforts',
+  },
+  tools: {
+    // Only the overrides are stored: a tool whose id is absent keeps its own default
+    toggles: 'tools.toggles',
+    // Off by default: every enabled tool is declared, exactly as before lazy loading existed
+    lazy: 'tools.lazy',
   },
 } as const

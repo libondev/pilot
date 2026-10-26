@@ -64,7 +64,13 @@
       "output": "输出",
       "total": "合计"
     },
-    "duration": "{seconds} 秒"
+    "duration": "{seconds} 秒",
+    "questionnaire": {
+      "title": "Pilot 想确认一下"
+    },
+    "todos": {
+      "title": "执行计划"
+    }
   },
   "errors": {
     "chat": {
@@ -244,6 +250,10 @@
       "general": {
         "description": "CLI、启动等基础行为。",
         "title": "常规"
+      },
+      "tools": {
+        "description": "选择助手在这台电脑上可以使用什么，改动从下一条消息开始生效。",
+        "title": "工具"
       }
     },
     "startup": {
@@ -252,12 +262,60 @@
       "label": "启动时",
       "lastPage": "上次的页面"
     },
+    "tools": {
+      "groups": {
+        "chat": "对话",
+        "workspace": "文件与命令"
+      },
+      "lazy": {
+        "description": "每条消息只带核心工具，助手需要时再加载其余工具。能省下提示词 token，代价是每个工具多一步。",
+        "label": "按需加载工具"
+      }
+    },
     "zoom": {
-      "description": "调整整个界面的显示大小。",
+      "description": "调整系统整体界面的显示大小。",
       "label": "界面缩放"
     }
   },
   "sidebar": {
     "settings": "设置"
+  },
+  "tools": {
+    "askUser": {
+      "description": "需要做决定时暂停并显示一份问卷。",
+      "label": "询问用户"
+    },
+    "bash": {
+      "description": "在工作区内执行 shell 命令。",
+      "label": "执行命令"
+    },
+    "edit": {
+      "description": "替换已读取文件中的文本。",
+      "label": "编辑文件"
+    },
+    "find": {
+      "description": "在工作区内按文件名定位文件。",
+      "label": "查找文件"
+    },
+    "grep": {
+      "description": "按模式搜索文件内容。",
+      "label": "搜索内容"
+    },
+    "ls": {
+      "description": "显示某个目录下的条目。",
+      "label": "列出目录"
+    },
+    "read": {
+      "description": "打开文件，可指定行范围。",
+      "label": "读取文件"
+    },
+    "todoList": {
+      "description": "展示当前任务的执行计划，并实时更新各步骤状态。",
+      "label": "跟踪执行计划"
+    },
+    "write": {
+      "description": "新建文件，或覆盖文件的全部内容。",
+      "label": "写入文件"
+    }
   }
 }

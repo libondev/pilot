@@ -22,6 +22,7 @@ import { registerCliInstall } from './cli-install.js'
 import { registerCredentials } from './credentials.js'
 import { registerModelProviders } from './model-providers.js'
 import { registerSettings } from './settings.js'
+import { registerTools } from './tools/index.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -202,6 +203,7 @@ void app.whenReady().then(() => {
   registerSettings()
   registerCredentials()
   registerModelProviders()
+  registerTools()
   registerChatSessions()
   return createWindow()
 })

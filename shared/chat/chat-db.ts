@@ -16,7 +16,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 13
+const schemaVersion = 14
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
@@ -42,13 +42,15 @@ const sessionsBody = `
   model_id    text    not null,
   effort      text    not null default 'off'
                       check (effort in (${effortCheckValues})),
-  container_id text
+  container_id text,
+  -- The todoList tool's plan, as JSON; null on every conversation that never had one.
+  todos       text
 `
 
 // The copy statement names columns explicitly: an `insert ... select *` breaks once a column lands
 // mid-table in the schema but sits at the end of an older database that got it via ALTER.
 const sessionsColumns =
-  'id, version, title, created_at, updated_at, archived_at, status, provider_id, model_id, effort, container_id'
+  'id, version, title, created_at, updated_at, archived_at, status, provider_id, model_id, effort, container_id, todos'
 
 const schema = `
 create table if not exists containers (
@@ -158,6 +160,8 @@ const addedColumns = [
   { table: 'messages', column: 'cache_write_tokens', definition: 'integer' },
   // Null on every reply written before the prompt was split into its parts.
   { table: 'messages', column: 'context_breakdown', definition: 'text' },
+  // Null on every conversation written before the todoList tool existed: no plan to show.
+  { table: 'sessions', column: 'todos', definition: 'text' },
 ]
 
 const missingColumns = (db: DatabaseSync) =>

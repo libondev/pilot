@@ -27,6 +27,8 @@ const changeLocale = (value: unknown) => {
   }
 }
 
+const zoomOptions = zoomPercents.map((percent) => ({ label: `${percent}%`, value: percent }))
+
 const changeZoom = (value: unknown) => {
   if (isZoomPercent(value)) {
     void setSetting('zoom', value)
@@ -84,20 +86,13 @@ const changeZoom = (value: unknown) => {
 
       <SettingRow :label="t('settings.zoom.label')" :description="t('settings.zoom.description')">
         <template #default="{ labelId }">
-          <PToggleButtonGroup
-            size="xs"
-            :multiple="false"
+          <PSelect
+            class="min-w-24"
             :aria-labelledby="labelId"
             :model-value="appSettings.zoom"
+            :options="zoomOptions"
             @update:model-value="changeZoom"
-          >
-            <PToggleButton
-              v-for="percent in zoomPercents"
-              :key="percent"
-              :label="`${percent}%`"
-              :value="percent"
-            />
-          </PToggleButtonGroup>
+          />
         </template>
       </SettingRow>
     </div>

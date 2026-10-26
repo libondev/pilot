@@ -1,0 +1,63 @@
+import type { ChatAnswers, ChatQuestion, ChatTodo } from '../../../shared/chat/chat.js'
+import type { ToolGroup } from '../../../shared/tools/tool-catalog.js'
+import type { AgentTool } from '@earendil-works/pi-agent-core'
+
+/**
+ * A tool is a self-contained module: its schema, its description and its execution live in one
+ * file, and the only thing it may use from the run is this host. Nothing here imports the run
+ * engine, which is what keeps adding a tool from touching chat-run.ts.
+ *
+ * Tools of our own are written with `defineTool` (zod schema in, parsed arguments out); pi's own
+ * tools are already pi tool objects, so builtins.ts only wraps them.
+ */
+
+/** What a tool may use from the run it belongs to. Injected, never imported. */
+export type ToolHost = {
+  /** The run's working directory; a file tool gets it here instead of from a global. */
+  cwd: string
+  /** Pushes the session state the renderer reads (an open questionnaire, for example). */
+  notify: () => void
+  /** Blocks the run until the user answers; rejects when the run is stopped. */
+  ask: (questions: ChatQuestion[]) => Promise<ChatAnswers>
+  /** Replaces the conversation's plan, stores it and pushes the new state to the renderer. */
+  setTodos: (todos: ChatTodo[]) => void
+}
+
+export type ToolModule = {
+  /** The pi tool name, which is also the id the toggle is stored under. */
+  name: string
+  group: ToolGroup
+  /** Off until the user turns it on; for tools that cost money or reach outside the machine. */
+  defaultEnabled?: boolean
+  /** The app cannot work without it, so the toggle renders locked. */
+  locked?: boolean
+  /**
+   * Declared from the start even while lazy loading is on. Everything else waits for `loadTools`,
+   * so the default is "loadable on demand" rather than "always in the prompt".
+   */
+  core?: boolean
+  /** One sentence appended to the system prompt while the tool is enabled. */
+  guideline?: string
+  create: (host: ToolHost) => AgentTool<any>
+}
+
+/** A tool the model can load but has not been given yet: index entry plus the tool it builds. */
+export type DeferredTool = {
+  name: string
+  /** One line derived from the tool's own description, for the index in the system prompt. */
+  description: string
+}
+
+/** One run's tools, already filtered by the user's toggles. */
+export type Toolset = {
+  /** Declared when the run starts: the core tools, whatever was loaded earlier, and `loadTools`. */
+  tools: AgentTool<any>[]
+  /** Enabled but not declared; the system prompt lists them so the model knows what to load. */
+  deferred: DeferredTool[]
+  /** System-prompt additions of the declared tools, in registry order. */
+  guidelines: string[]
+  /** Declared names, in declaration order; the token estimate is cached under them. */
+  names: string[]
+  /** Registered but turned off, so a call to one can say why it failed. */
+  disabled: ReadonlySet<string>
+}

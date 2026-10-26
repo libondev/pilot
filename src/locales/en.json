@@ -64,7 +64,13 @@
       "output": "Output",
       "total": "Total"
     },
-    "duration": "{seconds}s"
+    "duration": "{seconds}s",
+    "questionnaire": {
+      "title": "Pilot has a question"
+    },
+    "todos": {
+      "title": "Plan"
+    }
   },
   "errors": {
     "chat": {
@@ -244,6 +250,10 @@
       "general": {
         "description": "The CLI, startup and other core behavior.",
         "title": "General"
+      },
+      "tools": {
+        "description": "What the assistant may use on this computer. Changes apply to the next message.",
+        "title": "Tools"
       }
     },
     "startup": {
@@ -252,6 +262,16 @@
       "label": "On startup",
       "lastPage": "Last page"
     },
+    "tools": {
+      "groups": {
+        "chat": "Conversation",
+        "workspace": "Files and commands"
+      },
+      "lazy": {
+        "description": "Start each message with the core tools and let the assistant load the rest when it needs them. Saves prompt tokens, at the cost of one extra step per tool.",
+        "label": "Load tools on demand"
+      }
+    },
     "zoom": {
       "description": "Adjust the overall size of the interface.",
       "label": "Interface zoom"
@@ -259,5 +279,43 @@
   },
   "sidebar": {
     "settings": "Settings"
+  },
+  "tools": {
+    "askUser": {
+      "description": "Pause and show a form when a decision is needed.",
+      "label": "Ask questions"
+    },
+    "bash": {
+      "description": "Execute shell commands inside the workspace.",
+      "label": "Run commands"
+    },
+    "edit": {
+      "description": "Replace text in a file the assistant has read.",
+      "label": "Edit files"
+    },
+    "find": {
+      "description": "Locate files by name inside the workspace.",
+      "label": "Find files"
+    },
+    "grep": {
+      "description": "Search file contents for a pattern.",
+      "label": "Search content"
+    },
+    "ls": {
+      "description": "Show the entries of a directory.",
+      "label": "List folders"
+    },
+    "read": {
+      "description": "Open a file, optionally a range of lines.",
+      "label": "Read files"
+    },
+    "todoList": {
+      "description": "Show the plan for the task and keep its steps up to date.",
+      "label": "Track a plan"
+    },
+    "write": {
+      "description": "Create a file or replace all of its content.",
+      "label": "Write files"
+    }
   }
 }

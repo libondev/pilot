@@ -327,11 +327,11 @@ const save = async () => {
 <template>
   <PModal
     v-model="open"
+    closeable
+    width="36rem"
     :title="provider ? t('settings.providers.editTitle') : t('settings.providers.addTitle')"
     :subtitle="t('settings.providers.form.subtitle')"
-    width="36rem"
-    closeable
-    :close-on-click-overlay="!saving"
+    :close-on-click-overlay="false"
     :close-on-press-escape="!saving"
   >
     <div class="space-y-4">

@@ -1,4 +1,4 @@
-import type { ChatModelRef, ChatThinkingLevel } from '../../../shared/chat/chat.js'
+import type { ChatAnswers, ChatModelRef, ChatThinkingLevel } from '../../../shared/chat/chat.js'
 import {
   clampThinkingLevel,
   defaultChatContainerId,
@@ -178,11 +178,13 @@ export const openDraft = (containerId: string = defaultChatContainerId) => {
       model,
       effort: rememberedChatEffort(model),
       messages: [],
+      todos: [],
     },
     streaming: false,
     partial: '',
     parts: [],
     error: null,
+    questionnaire: null,
   }
   composer.value = ''
 }
@@ -227,11 +229,13 @@ export const openChat = async (id: string) => {
           model: draft.model,
           effort: rememberedChatEffort(draft.model),
           messages: [],
+          todos: [],
         },
         streaming: false,
         partial: '',
         parts: [],
         error: null,
+        questionnaire: null,
       }
       activeDraft.value = true
     } else {
@@ -273,7 +277,14 @@ export const sendChat = async (text: string) => {
   composer.value = ''
   takePendingSave()
   void api.chat.saveDraftText(state.session.id, '').catch(() => undefined)
-  active.value = { ...state, streaming: true, partial: '', parts: [], error: null }
+  active.value = {
+    ...state,
+    streaming: true,
+    partial: '',
+    parts: [],
+    error: null,
+    questionnaire: null,
+  }
 
   try {
     const snapshot = wasDraft
@@ -310,6 +321,23 @@ export const sendChat = async (text: string) => {
     setComposer(text)
 
     return null
+  }
+}
+
+/**
+ * Hands the answers to the `askUser` call the run is blocked on. The main process pushes the state
+ * that reopens the form, so the caller only needs to clear it when the question is already gone.
+ */
+export const answerChatQuestion = async (requestId: string, answers: ChatAnswers) => {
+  if (!api) {
+    return
+  }
+
+  try {
+    await api.chat.answerQuestion(requestId, plain(answers))
+    requestError.value = ''
+  } catch (cause) {
+    requestError.value = errorText(cause)
   }
 }
 

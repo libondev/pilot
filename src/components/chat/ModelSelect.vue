@@ -50,8 +50,6 @@ const effortSliderColors = computed(() =>
   Object.fromEntries(chatEffortLevels.value.map((level, index) => [index, effortColors[level]])),
 )
 
-// The slider keeps the level it is showing; the stored one is only the starting point, and a save
-// is what the request reads back.
 const changeEffort = (value: string | number) => {
   if (isChatThinkingLevel(value)) {
     void setChatEffort(value)
@@ -101,6 +99,7 @@ const change = (value: unknown) => {
           :key="effortSliderKey"
           :colors="effortSliderColors"
           :options="effortOptions"
+          :particles="effectiveEffort === 'max'"
           :default-value="effectiveEffort"
           @change="changeEffort"
         />

@@ -54,7 +54,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="chat-markdown markdown-body prose leading-relaxed">
+  <div class="chat-markdown markdown-body prose">
     <Suspense>
       <Markdown :value="shown" :streaming="streaming" :components="components" />
 
@@ -90,7 +90,8 @@ onUnmounted(() => {
   h4,
   h5,
   h6 {
-    margin-block-start: 1em;
+    margin-block-start: 0.75em;
+    margin-block-end: 0.25em;
   }
 
   h1 {
@@ -115,17 +116,17 @@ onUnmounted(() => {
   }
 
   code:not(pre code) {
-    padding: 2px 4px;
-    vertical-align: 1px;
-    margin-inline-start: 2px;
+    padding: 0.125rem 0.25rem;
+    margin-inline-start: 0.125rem;
     background: var(--color-gray-100);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
+    font-size: 0.75rem;
   }
 
   blockquote {
-    padding-inline-start: 16px;
-    border-inline-start: 3px solid var(--color-gray-300);
+    padding-inline-start: 1rem;
+    border-inline-start: 0.25rem solid var(--color-gray-300);
   }
 
   pre {
@@ -134,8 +135,8 @@ onUnmounted(() => {
 
   ul,
   ol {
-    margin-block: 4px;
-    padding-inline-start: 22px;
+    margin-block: 0.25rem;
+    padding-inline-start: 1.375rem;
     list-style-position: outside;
   }
 
@@ -152,11 +153,11 @@ onUnmounted(() => {
   }
 
   li {
-    margin-block-end: 2px;
+    margin-block-end: 0.125rem;
   }
 
   table {
-    margin-block: 10px;
+    margin-block: 0.75rem;
     border: 1px solid var(--color-border);
 
     th {
@@ -166,7 +167,7 @@ onUnmounted(() => {
 
     th,
     td {
-      padding: 10px;
+      padding: 0.625rem;
     }
 
     th,
@@ -181,7 +182,7 @@ onUnmounted(() => {
   }
 
   .task-list-item > input {
-    vertical-align: -2px;
+    vertical-align: -0.125rem;
   }
 }
 </style>

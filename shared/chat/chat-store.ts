@@ -9,6 +9,7 @@ import type {
   ChatSession,
   ChatSessionSummary,
   ChatThinkingLevel,
+  ChatTodo,
   ChatUsage,
   StoredChatSessionStatus,
   WorkspaceRoot,
@@ -23,6 +24,7 @@ import {
   defaultChatThinkingLevel,
   isChatThinkingLevel,
   parseChatParts,
+  parseChatTodos,
   parseChatUsageContext,
 } from './chat.js'
 import { parseWorkspaceRoots, readWorkspaceRoots } from './workspace-file.js'
@@ -44,6 +46,7 @@ type SessionRow = {
   provider_id: string
   model_id: string
   effort: string
+  todos: string | null
 }
 
 type SummaryRow = SessionRow & { draft: number; archived_at: string | null; status: string }
@@ -399,7 +402,7 @@ export const readChatSession = (id: string): ChatSession | undefined => {
   const db = chatDatabase()
   const row = db
     .prepare(
-      `select id, container_id, title, created_at, updated_at, provider_id, model_id, effort
+      `select id, container_id, title, created_at, updated_at, provider_id, model_id, effort, todos
          from sessions where id = ?`,
     )
     .get(assertSessionId(id)) as SessionRow | undefined
@@ -427,6 +430,7 @@ export const readChatSession = (id: string): ChatSession | undefined => {
     model: { providerId: row.provider_id, modelId: row.model_id },
     effort: effortOf(row.effort),
     messages: messages.map(messageOf),
+    todos: parseChatTodos(row.todos),
   }
 }
 
@@ -483,6 +487,16 @@ export const updateSessionEffort = (id: string, effort: ChatThinkingLevel) => {
   chatDatabase()
     .prepare('update sessions set effort = ? where id = ?')
     .run(effort, assertSessionId(id))
+}
+
+/**
+ * The todoList tool's plan, replaced whole on every call. Like the model and the effort, it is not a
+ * message: writing it leaves the conversation's place in the list alone.
+ */
+export const updateSessionTodos = (id: string, todos: readonly ChatTodo[]) => {
+  chatDatabase()
+    .prepare('update sessions set todos = ? where id = ?')
+    .run(todos.length ? JSON.stringify(todos) : null, assertSessionId(id))
 }
 
 /** A rename is not a message either: the conversation keeps its place in the list. */

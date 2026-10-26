@@ -47,14 +47,26 @@ export const useSidebar = () => {
     }
   }
 
-  // settings.json is the source of truth, so a change made outside this window — `pilot settings
-  // set` on the CLI, a future second window — reaches the sidebar instead of being ignored. The
-  // writes back are no-ops while the values agree, which is also what keeps this from looping with
-  // the debounced persist below.
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+
+  watch(
+    () => [sizes.value, collapsed.value],
+    () => {
+      if (sizes.value[0] > 0) {
+        width.value = Math.round(sizes.value[0])
+      }
+
+      clearTimeout(saveTimer)
+      saveTimer = setTimeout(persist, SAVE_DELAY)
+    },
+  )
+
   watch(
     () => [appSettings.value.sidebarWidth, appSettings.value.sidebarCollapsed] as const,
-    ([storedWidth, storedCollapsed]) => {
-      if (storedWidth > 0 && storedWidth !== width.value) {
+    ([storedWidth, storedCollapsed], previous) => {
+      const widthChanged = storedWidth > 0 && storedWidth !== previous[0]
+
+      if (widthChanged) {
         width.value = fitWidth(storedWidth)
       }
 
@@ -62,24 +74,11 @@ export const useSidebar = () => {
         collapsed.value = storedCollapsed
         // A fold is a zero leading size; an expand restores the last real width
         sizes.value = [storedCollapsed ? 0 : width.value, 0]
-      } else if (!storedCollapsed && width.value !== sizes.value[0]) {
+      } else if (widthChanged && width.value !== sizes.value[0]) {
         sizes.value = [width.value, 0]
       }
     },
   )
-
-  let saveTimer: ReturnType<typeof setTimeout> | undefined
-
-  // A fold arrives as a zero leading size, so `width` keeps the last real width for the next expand
-  // and for settings.json
-  watch([sizes, collapsed], () => {
-    if (sizes.value[0] > 0) {
-      width.value = sizes.value[0]
-    }
-
-    clearTimeout(saveTimer)
-    saveTimer = setTimeout(persist, SAVE_DELAY)
-  })
 
   onScopeDispose(() => {
     cachedOff(window, 'resize', syncViewport)

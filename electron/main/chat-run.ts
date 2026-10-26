@@ -7,7 +7,7 @@ import type {
   ChatUsage,
 } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
-import type { AgentToolResult } from '@earendil-works/pi-agent-core'
+import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type {
   AssistantMessage,
   Context,
@@ -18,7 +18,7 @@ import type {
   ToolResultMessage,
 } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
-import { createCodingTools, createReadOnlyTools } from '@earendil-works/pi-coding-agent'
+import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { homedir } from 'node:os'
 import {
   appendRunChunk,
@@ -27,6 +27,7 @@ import {
   listChatSessions,
   markSessionRead,
   readChatSession,
+  updateSessionTodos,
 } from '../../shared/chat/chat-store.js'
 import { clampThinkingLevel } from '../../shared/chat/chat.js'
 import { AppError } from '../../shared/core/app-error.js'
@@ -38,7 +39,15 @@ import {
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
 import { broadcastToWindows } from './broadcast.js'
+import { askUser, questionnaireOf } from './chat-questions.js'
 import { credentialStore } from './credentials.js'
+import {
+  declaredTools,
+  forgetLoadedTools,
+  resolveTools,
+  type ToolHost,
+  type Toolset,
+} from './tools/index.js'
 
 /**
  * The in-memory complement of what the store persists: which runs are in flight, how far their
@@ -46,12 +55,47 @@ import { credentialStore } from './credentials.js'
  * it is the only writer of this state — while the IPC surface stays in chat-sessions.ts.
  */
 
-const systemPrompt = (cwd: string) =>
+/**
+ * The prompt index is the zero-round-trip way to discover a tool, so it is worth its tokens — but
+ * only up to a point: past the cap the list would cost more than the schemas it spares, so the rest
+ * is reachable through `loadTools` instead.
+ */
+const deferredIndexLimit = 12
+
+const loadableHint = (deferred: Toolset['deferred']) => {
+  if (!deferred.length) {
+    return ''
+  }
+
+  const listed = deferred
+    .slice(0, deferredIndexLimit)
+    .map((tool) => `${tool.name} (${tool.description})`)
+    .join('; ')
+  const rest = deferred.length - deferredIndexLimit
+
+  return [
+    `These tools are available but not loaded yet: ${listed}.`,
+    rest > 0 ? `${rest} more can be loaded; call loadTools without names to list them.` : '',
+    'Call loadTools with their names to use them.',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+/**
+ * The tools describe themselves: each declared tool appends its own guideline, and the ones that
+ * are only registered are listed by name so the model knows what `loadTools` can bring in.
+ */
+const systemPrompt = (cwd: string, toolset: Toolset) =>
   [
     "You are Pilot, a coding assistant running on the user's computer.",
     `You work inside ${cwd}. Use the tools to read, search and edit files there, and to run commands.`,
     'Read a file before you change it. Answer clearly and concisely.',
-  ].join(' ')
+    ...toolset.guidelines,
+    loadableHint(toolset.deferred),
+  ]
+    .filter(Boolean)
+    .join(' ')
 
 const running = new Map<string, AbortController>()
 const partials = new Map<string, string>()
@@ -79,6 +123,7 @@ export const dropRun = (id: string) => {
   running.delete(id)
   partials.delete(id)
   runErrors.delete(id)
+  forgetLoadedTools(id)
 }
 
 const broadcast = (event: ChatEvent) => broadcastToWindows(ipcChannels.chat.event, event)
@@ -113,6 +158,7 @@ export const stateOf = (session: ChatSession): ChatSessionState => ({
   partial: partials.get(session.id) ?? '',
   parts: partialParts.get(session.id) ?? [],
   error: runErrors.get(session.id) ?? null,
+  questionnaire: questionnaireOf(session.id),
 })
 
 export const emitState = (session: ChatSession) => {
@@ -298,18 +344,27 @@ const withContextBreakdown = (
   }
 }
 
-// The fixed part is a pure function of the working directory, so it is computed once per directory.
+/**
+ * The fixed part is a pure function of the working directory *and the enabled tools*: the toggles
+ * change both the declarations and the guidelines, so the cache has to be keyed by both or a
+ * conversation would keep reporting the size of a tool set it no longer uses.
+ */
 const fixedPromptCache = new Map<string, { systemPrompt: number; tools: number }>()
 
-const fixedPromptTokensFor = (cwd: string) => {
-  let fixed = fixedPromptCache.get(cwd)
+const fixedPromptTokensFor = (cwd: string, sessionId: string) => {
+  const tools = declaredTools(cwd, sessionId)
+  // The declared names cover the toggles, the lazy switch and what this conversation loaded; the
+  // deferred ones matter too, because the prompt indexes them
+  const deferred = tools.deferred.map((tool) => tool.name).join(',')
+  const key = `${cwd}\u0000${tools.names.join(',')}\u0000${deferred}`
+  let fixed = fixedPromptCache.get(key)
 
   if (!fixed) {
     fixed = {
-      systemPrompt: estimateTextTokens(systemPrompt(cwd)),
-      tools: estimateToolsTokens(toolsOf(cwd)),
+      systemPrompt: estimateTextTokens(systemPrompt(cwd, tools)),
+      tools: estimateToolsTokens(tools.tools),
     }
-    fixedPromptCache.set(cwd, fixed)
+    fixedPromptCache.set(key, fixed)
   }
 
   return fixed
@@ -321,7 +376,7 @@ const fixedPromptTokensFor = (cwd: string) => {
  * re-running it. A reply that already carries one keeps what its own run recorded.
  */
 const withHistoricalBreakdown = (session: ChatSession): ChatSession => {
-  const fixed = fixedPromptTokensFor(workingDirOf(session))
+  const fixed = fixedPromptTokensFor(workingDirOf(session), session.id)
 
   return {
     ...session,
@@ -355,21 +410,6 @@ const maxToolRounds = 24
 const workingDirOf = (session: ChatSession) =>
   listChatContainers().find((entry) => entry.id === session.containerId)?.roots[0]?.path ??
   homedir()
-
-// `read` is in both lists; the coding set also brings bash, edit and write.
-const toolsOf = (cwd: string) => {
-  const seen = new Set<string>()
-
-  return [...createCodingTools(cwd), ...createReadOnlyTools(cwd)].filter((tool) => {
-    if (seen.has(tool.name)) {
-      return false
-    }
-
-    seen.add(tool.name)
-
-    return true
-  })
-}
 
 const toolOutputOf = (result: AgentToolResult<unknown>) =>
   result.content
@@ -465,19 +505,66 @@ const run = async (
     }
 
     const cwd = workingDirOf(session)
-    const tools = toolsOf(cwd)
-    fixedPromptTokens = fixedPromptTokensFor(cwd)
-    const byName = new Map(tools.map((tool) => [tool.name, tool]))
+    const host: ToolHost = {
+      cwd,
+      notify: () => emitState(session),
+      ask: (questions) =>
+        askUser(session.id, questions, controller.signal, () => emitState(session)),
+      setTodos: (todos) => {
+        // The run's own object is what `emitState` renders, and the write is what survives a restart
+        session.todos = todos
+
+        try {
+          updateSessionTodos(session.id, todos)
+        } catch (writeError) {
+          // A list the user can still see beats a failed tool call: the write only matters later
+          console.error('[chat] failed to store the plan:', redactSecrets(messageOf(writeError)))
+        }
+
+        emitState(session)
+      },
+    }
     const messages = toPiMessages(session, provider)
-    // Without a level the adapters never ask for thinking, even on a model that supports it
+    // Executable calls, which grows when the model loads a tool mid-turn
+    const byName = new Map<string, AgentTool<any>>()
+    // Declarations still owed to the model. They are appended after a batch's tool results, so no
+    // provider ever sees a system message wedged between a call and its result.
+    const declared: AgentTool<any>[] = []
+    // The tool set is resolved once, so only an explicit load changes it during the turn
+    const toolset = resolveTools(host, {
+      sessionId: session.id,
+      onLoaded: (loaded) => {
+        for (const tool of loaded) {
+          byName.set(tool.name, tool)
+        }
+
+        declared.push(...loaded)
+      },
+    })
+    const { tools, disabled } = toolset
+    // Enabled but not declared: the model has to load one of these before it can call it
+    const notLoaded = new Set(toolset.deferred.map((tool) => tool.name))
+
+    for (const tool of tools) {
+      byName.set(tool.name, tool)
+    }
+
+    const prompt = systemPrompt(cwd, toolset)
+    fixedPromptTokens = {
+      systemPrompt: estimateTextTokens(prompt),
+      tools: estimateToolsTokens(tools),
+    }
+    // Without a level the adapters never ask for thinking, even on a model that supports it;
+    // the session id lets providers that support session-aware caching reuse the prompt
     const options = {
       signal: controller.signal,
+      sessionId: session.id,
       ...(effort === 'off' ? {} : { reasoning: effort }),
     }
 
     for (let round = 0; round <= maxToolRounds; round += 1) {
       const context: Context = {
-        systemPrompt: systemPrompt(cwd),
+        systemPrompt: prompt,
         messages,
         tools,
       }
@@ -583,7 +670,12 @@ const run = async (
         let durationMs: number | undefined
 
         if (!tool) {
-          output = `Unknown tool: ${call.name}`
+          // Neither of these is a typo, so say which one it is instead of inviting a retry
+          output = disabled.has(call.name)
+            ? `The user disabled the "${call.name}" tool, so it cannot be used in this conversation.`
+            : notLoaded.has(call.name)
+              ? `The "${call.name}" tool is available but not loaded yet; call loadTools with its name first.`
+              : `Unknown tool: ${call.name}`
           isError = true
         } else {
           const startedAt = performance.now()
@@ -613,6 +705,18 @@ const run = async (
           isError,
           timestamp: Date.now(),
           durationMs,
+        })
+      }
+
+      // A load made tools callable during this batch; the model learns about them before the next
+      // request. Providers that accept system messages mid-conversation keep the prefix they
+      // already cached, the rest get the declarations folded into the leading prompt.
+      if (declared.length) {
+        messages.push({
+          role: 'system',
+          content: '',
+          toolsAdded: declared.splice(0).map((tool) => toToolDeclaration(tool)),
+          timestamp: Date.now(),
         })
       }
     }

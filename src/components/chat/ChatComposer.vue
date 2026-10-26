@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { ChatModelRef } from '../../../shared/chat/chat.js'
+import PaperAirplaneIcon from '@gdsicon/vue/paper-airplane'
+import PauseCircleIcon from '@gdsicon/vue/pause-circle'
 import { computed } from 'vue'
 import { chatCatalog } from '../../composables/chat/catalog.js'
 import { chatComposer } from '../../composables/chat/composer.js'
@@ -61,6 +63,18 @@ const contextText = computed(() =>
   }),
 )
 
+const sendBtnDisabled = computed(() => {
+  if (!currentModel.value) {
+    return true
+  }
+
+  if (chatStreaming.value) {
+    return false
+  }
+
+  return !chatComposer.value.trim()
+})
+
 const changeModel = (model: ChatModelRef) => {
   void setChatModel(model)
 }
@@ -92,45 +106,38 @@ const stop = () => {
 </script>
 
 <template>
-  <div class="shrink-0 p-2">
-    <div class="border flex max-w-[980px] mx-auto flex-col bg-background-200 rounded-xl p-1 gap-1">
-      <textarea
-        v-model="chatComposer"
-        rows="3"
-        :placeholder="t('chat.placeholder')"
-        class="min-h-10 w-full flex-1 resize-none rounded-lg border bg-background-100 p-2 text-sm text-foreground outline-none placeholder:text-foreground-secondary focus:border-primary"
-        @keydown="onKeydown"
+  <div class="border flex flex-col bg-background-200 rounded-xl p-1 gap-1">
+    <textarea
+      v-model="chatComposer"
+      rows="3"
+      :placeholder="t('chat.placeholder')"
+      class="min-h-10 w-full flex-1 resize-none rounded-lg border bg-background-100 p-2 text-sm text-foreground outline-none placeholder:text-foreground-secondary focus:border-primary"
+      @keydown="onKeydown"
+    />
+
+    <div class="flex items-center gap-1">
+      <ModelSelect :model-value="currentModel" @update:model-value="changeModel" />
+
+      <ChatUsageBreakdown
+        :usage="lastUsage"
+        :total="contextLimit"
+        :contextText="contextText"
+        :context-percent="contextPercent"
       />
 
-      <div class="flex items-center gap-1">
-        <ModelSelect
-          :disabled="chatStreaming"
-          :model-value="currentModel"
-          @update:model-value="changeModel"
-        />
+      <div class="flex-1" />
 
-        <ChatUsageBreakdown
-          :usage="lastUsage"
-          :total="contextLimit"
-          :contextText="contextText"
-          :context-percent="contextPercent"
-        />
-
-        <div class="flex-1" />
-
-        <PButton v-if="chatStreaming" variant="error" @click="stop">
-          {{ t('chat.stop') }}
-        </PButton>
-
-        <PButton
-          v-else
-          variant="primary"
-          :disabled="!chatComposer.trim() || !currentModel"
-          @click="submit"
-        >
-          {{ t('chat.send') }}
-        </PButton>
-      </div>
+      <PButton
+        icon
+        variant="ghost"
+        :class="{ 'text-red-900': chatStreaming }"
+        :title="chatStreaming ? t('chat.stop') : t('chat.send')"
+        :disabled="sendBtnDisabled"
+        @click="submit"
+      >
+        <PauseCircleIcon v-if="chatStreaming" />
+        <PaperAirplaneIcon v-else />
+      </PButton>
     </div>
   </div>
 </template>

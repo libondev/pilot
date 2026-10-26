@@ -28,6 +28,28 @@ export const i18n = createI18n({
       tokens: { notation: 'compact', maximumFractionDigits: 1 },
     },
   },
+  // A message's timestamp carries the date too, so an old conversation still reads unambiguous
+  datetimeFormats: {
+    en: {
+      messageTime: {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      },
+    },
+    'zh-CN': {
+      messageTime: {
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      },
+    },
+  },
 })
 
 // The active locale and the document language are the same fact, so they change together

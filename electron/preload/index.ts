@@ -1,4 +1,5 @@
 import type {
+  ChatAnswers,
   ChatContainer,
   ChatDraft,
   ChatEvent,
@@ -15,6 +16,7 @@ import type {
   ProviderDraft,
 } from '../../shared/providers/model-provider-schema.js'
 import type { FileState, Settings, SettingsPatch } from '../../shared/settings/settings-schema.js'
+import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
 import { ipcRenderer, contextBridge, type IpcRendererEvent } from 'electron'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 
@@ -43,6 +45,9 @@ const api: ElectronApi = {
       ipcRenderer.invoke(ipcChannels.settings.update, patch) as Promise<void>,
     onChange: (callback: (state: FileState<Settings>) => void) =>
       subscribe(ipcChannels.settings.changed, callback),
+  },
+  tools: {
+    list: () => ipcRenderer.invoke(ipcChannels.tools.list) as Promise<ToolInfo[]>,
   },
   credentials: {
     status: () => ipcRenderer.invoke(ipcChannels.credentials.status) as Promise<CredentialStatus>,
@@ -102,6 +107,8 @@ const api: ElectronApi = {
     send: (id: string, text: string) =>
       ipcRenderer.invoke(ipcChannels.chat.send, id, text) as Promise<ChatSessionState>,
     abort: (id: string) => ipcRenderer.invoke(ipcChannels.chat.abort, id) as Promise<boolean>,
+    answerQuestion: (requestId: string, answers: ChatAnswers) =>
+      ipcRenderer.invoke(ipcChannels.chat.answerQuestion, requestId, answers) as Promise<boolean>,
     setModel: (id: string, model: ChatModelRef) =>
       ipcRenderer.invoke(ipcChannels.chat.setModel, id, model) as Promise<ChatSessionState>,
     setEffort: (id: string, effort: ChatThinkingLevel) =>

@@ -9,6 +9,7 @@ import { chatThinkingLevels, isChatThinkingLevel } from '../../shared/chat/chat.
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { zoomPercents } from '../../shared/settings/zoom.js'
 import { SUPPORTED_LOCALES } from '../i18n/locales.js'
+import { settingsSections } from './sections.js'
 
 /**
  * A setting is a JSON value in settings.json and a typed value in the app. One codec owns both
@@ -66,12 +67,17 @@ export const settings = {
   locale: define(settingsKeys.language.locale, z.enum(localeValues), 'system'),
   reduceMotion: define(settingsKeys.appearance.reduceMotion, z.boolean(), false),
   restoreRoute: define(settingsKeys.startup.restoreRoute, z.enum(restoreRouteValues), 'home'),
+  settingsSection: define(settingsKeys.settings.section, z.enum(settingsSections), 'appearance'),
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
   sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
   zoom: define(settingsKeys.appearance.zoom, z.literal(zoomPercents), 100),
   // `providerId/modelId`, the key a model is remembered under; provider ids never contain a slash
   chatModel: define(settingsKeys.chat.defaultModel, z.string(), ''),
   chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),
+  // Only the tools the user changed, so a tool added later keeps its own default
+  toolToggles: define(settingsKeys.tools.toggles, z.record(z.string(), z.boolean()), {}),
+  // Off: every enabled tool is declared, which is the cheapest thing to reason about
+  lazyTools: define(settingsKeys.tools.lazy, z.boolean(), false),
 }
 
 export type SettingName = keyof typeof settings
