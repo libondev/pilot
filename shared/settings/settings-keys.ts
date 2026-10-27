@@ -25,6 +25,11 @@ export const settingsKeys = {
     toggles: 'tools.toggles',
     // Off by default: every enabled tool is declared, exactly as before lazy loading existed
     lazy: 'tools.lazy',
+    // How far one run may go before it pauses and asks whether to keep calling tools
+    maxRounds: 'tools.maxRounds',
+    maxCalls: 'tools.maxCalls',
+    // How many times that question may be answered with "keep going"; 0 never asks
+    maxExtensions: 'tools.maxExtensions',
   },
   instructions: {
     // Instruction files the user added, each with its own switch; the workspace roots' own file is

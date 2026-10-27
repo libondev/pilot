@@ -16,7 +16,7 @@ import {
  * Every draft the UI can show starts here, so a new `ProviderDraft` field is added in one place
  * instead of in the empty form, the edit form and each preset.
  */
-export const emptyModel = (): ModelDefinition => ({ id: '', name: '' })
+const emptyModel = (): ModelDefinition => ({ id: '', name: '' })
 
 export const emptyDraft = (): ProviderDraft => ({
   name: '',

@@ -69,6 +69,3 @@ export const applyLocale = (locale: AppLocale) => {
   i18n.global.locale.value = locale
   document.documentElement.lang = locale
 }
-
-export type { AppLocale, LocalePreference } from './locales.js'
-export { DEFAULT_LOCALE, LOCALE_LABELS, SUPPORTED_LOCALES } from './locales.js'

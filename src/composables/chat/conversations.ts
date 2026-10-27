@@ -1,4 +1,12 @@
-import type { ChatAnswers, ChatModelRef, ChatThinkingLevel } from '../../../shared/chat/chat.js'
+import type {
+  ChatAnswers,
+  ChatCompactionOutcome,
+  ChatContainer,
+  ChatLimitDecision,
+  ChatModelRef,
+  ChatThinkingLevel,
+} from '../../../shared/chat/chat.js'
+import type { ElectronApi } from '../../../shared/ipc/ipc-api.js'
 import {
   clampThinkingLevel,
   defaultChatContainerId,
@@ -16,7 +24,14 @@ import {
   parseModelValue,
   refreshChatCatalog,
 } from './catalog.js'
-import { composer, flushComposerSave, setComposer, takePendingSave } from './composer.js'
+import {
+  composer,
+  composerEdit,
+  dropComposerEdit,
+  flushComposerSave,
+  setComposer,
+  takePendingSave,
+} from './composer.js'
 import {
   active,
   activeDraft,
@@ -34,17 +49,37 @@ import {
  * moments a conversation is left or entered.
  */
 
-let subscribed = false
+// One pair of listeners for the whole app. Releasing before subscribing again is what keeps a second
+// `initChat` from stacking one: both would run, and every delta would be applied twice.
+let releases: (() => void)[] = []
+
+const releaseAll = () => {
+  for (const release of releases) {
+    release()
+  }
+
+  releases = []
+}
 
 const subscribe = () => {
-  if (subscribed || !api) {
+  if (!api) {
     return
   }
 
-  subscribed = true
-  api.chat.onEvent(handleEvent)
-  // A provider edit changes the model list and which of them can think, so re-read the catalog
-  api.models.onChange(() => void refreshChatCatalog())
+  releaseAll()
+
+  releases = [
+    api.chat.onEvent(handleEvent),
+    // A provider edit changes the model list and which of them can think, so re-read the catalog
+    api.models.onChange(() => void refreshChatCatalog()),
+  ]
+}
+
+// A hot reload replaces this module, and `initChat` is not run again: the old listeners have to let
+// go and the new module has to pick them up, or the chat goes quiet until the page is reloaded.
+if (import.meta.hot) {
+  import.meta.hot.dispose(releaseAll)
+  import.meta.hot.accept(() => subscribe())
 }
 
 /** Runs once, before the app mounts, so every page reads the same lists and one subscription. */
@@ -56,15 +91,19 @@ export const initChat = async () => {
 /** Reports which conversation is on screen; a reply that finishes while it is open counts as read. */
 export const setActiveChat = (id: string | null) => api?.chat.setActive(id)
 
-/** Opens the native picker; resolves to null when the user cancels. */
-export const openChatContainer = async (kind: 'folder' | 'workspace') => {
+/** Adds the container an answered request names, then re-reads the list the sidebar renders. */
+const addContainer = async (
+  request: (chat: ElectronApi['chat']) => Promise<ChatContainer | null>,
+) => {
   if (!api) {
     return null
   }
 
   try {
-    const container = await api.chat.addContainer(kind)
+    const container = await request(api.chat)
 
+    // Read back rather than push the reply: a container that already existed comes with the roots,
+    // the file and the icon the store has, which the reply of a fresh insert does not rewrite
     if (container) {
       containers.value = await api.chat.containers()
     }
@@ -76,6 +115,14 @@ export const openChatContainer = async (kind: 'folder' | 'workspace') => {
     return null
   }
 }
+
+/** Opens the native picker; resolves to null when the user cancels. */
+export const openChatContainer = (kind: 'folder' | 'workspace') =>
+  addContainer((chat) => chat.addContainer(kind))
+
+/** Adds the folder or `.code-workspace` file a path names, as when it is dropped on the sidebar. */
+export const openChatContainerAt = (path: string) =>
+  addContainer((chat) => chat.addContainerPath(path))
 
 export const removeChatContainer = async (id: string) => {
   if (!api) {
@@ -158,6 +205,7 @@ const rememberChatEffort = (model: ChatModelRef, effort: ChatThinkingLevel) => {
  */
 export const openDraft = (containerId: string = defaultChatContainerId) => {
   flushComposerSave()
+  dropComposerEdit()
 
   const now = new Date().toISOString()
   const model = rememberedChatModel()
@@ -181,6 +229,7 @@ export const openDraft = (containerId: string = defaultChatContainerId) => {
       todos: [],
     },
     streaming: false,
+    compacting: false,
     partial: '',
     parts: [],
   }
@@ -194,6 +243,7 @@ export const openChat = async (id: string) => {
 
   // Whatever is in the box belongs to the conversation being left
   flushComposerSave()
+  dropComposerEdit()
 
   const generation = (openGeneration += 1)
 
@@ -230,6 +280,7 @@ export const openChat = async (id: string) => {
           todos: [],
         },
         streaming: false,
+        compacting: false,
         partial: '',
         parts: [],
       }
@@ -266,6 +317,25 @@ export const sendChat = async (text: string) => {
   }
 
   requestError.value = ''
+
+  // The box is borrowed by an edit: sending replaces that message instead of appending one, and a
+  // failure keeps both the box and the edit alive
+  if (composerEdit.value) {
+    try {
+      const snapshot = await api.chat.editResend(state.session.id, composerEdit.value.messageId, text)
+
+      composer.value = ''
+      composerEdit.value = undefined
+      active.value = snapshot
+
+      return snapshot.session.id
+    } catch (cause) {
+      requestError.value = errorText(cause)
+
+      return null
+    }
+  }
+
   const wasDraft = activeDraft.value
 
   // The box is cleared as soon as the message is on its way, and the stored copy has to go with it:
@@ -322,6 +392,23 @@ export const sendChat = async (text: string) => {
 }
 
 /**
+ * Both actions cut the conversation back and start a run, so the returned state already describes
+ * the shorter history with a reply in flight; assigning it is all the view needs.
+ */
+export const regenerateChat = async (id: string) => {
+  if (!api) {
+    return
+  }
+
+  try {
+    active.value = await api.chat.regenerate(id)
+    requestError.value = ''
+  } catch (cause) {
+    requestError.value = errorText(cause)
+  }
+}
+
+/**
  * Hands the answers to the `askUser` call the run is blocked on. The main process pushes the state
  * that reopens the form, so the caller only needs to clear it when the question is already gone.
  */
@@ -332,6 +419,41 @@ export const answerChatQuestion = async (requestId: string, answers: ChatAnswers
 
   try {
     await api.chat.answerQuestion(requestId, plain(answers))
+    requestError.value = ''
+  } catch (cause) {
+    requestError.value = errorText(cause)
+  }
+}
+
+/**
+ * Copies a conversation — whole, or up to a message when `untilSeq` is given. Returns the new
+ * conversation's id, so a fork can navigate to it.
+ */
+export const duplicateChat = async (id: string, untilSeq?: number) => {
+  if (!api) {
+    return undefined
+  }
+
+  try {
+    const { id: newId } = await api.chat.duplicate(id, untilSeq)
+    requestError.value = ''
+
+    return newId
+  } catch (cause) {
+    requestError.value = errorText(cause)
+
+    return undefined
+  }
+}
+
+/** Lets a run that reached its tool budget go on, or stops it. */
+export const answerChatLimit = async (requestId: string, decision: ChatLimitDecision) => {
+  if (!api) {
+    return
+  }
+
+  try {
+    await api.chat.answerLimit(requestId, decision)
     requestError.value = ''
   } catch (cause) {
     requestError.value = errorText(cause)
@@ -349,6 +471,29 @@ export const abortChat = async () => {
     await api.chat.abort(state.session.id)
   } catch (cause) {
     requestError.value = errorText(cause)
+  }
+}
+
+/**
+ * Replaces the oldest part of the conversation with a summary. The stored messages stay, so the
+ * history on screen does not change: only the estimate in the context gauge and what the next
+ * request sends do. Resolves to `null` for a conversation that cannot be compacted right now.
+ */
+export const compactChat = async (): Promise<ChatCompactionOutcome | 'failed' | null> => {
+  const state = active.value
+
+  if (!api || !state || activeDraft.value || state.streaming || state.compacting) {
+    return null
+  }
+
+  requestError.value = ''
+
+  try {
+    return await api.chat.compact(state.session.id)
+  } catch (cause) {
+    requestError.value = errorText(cause)
+
+    return 'failed'
   }
 }
 

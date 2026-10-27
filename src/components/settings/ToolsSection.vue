@@ -68,6 +68,24 @@ const toggleLazy = (value: unknown) => {
     void setSetting('lazyTools', value)
   }
 }
+
+const setMaxRounds = (value: unknown) => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    void setSetting('toolMaxRounds', Math.round(value))
+  }
+}
+
+const setMaxCalls = (value: unknown) => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    void setSetting('toolMaxCalls', Math.round(value))
+  }
+}
+
+const setMaxExtensions = (value: unknown) => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    void setSetting('toolMaxExtensions', Math.round(value))
+  }
+}
 </script>
 
 <template>
@@ -77,7 +95,7 @@ const toggleLazy = (value: unknown) => {
   >
     <PNote v-if="error" variant="error" :text="error" />
 
-    <div class="rounded-lg border bg-background-100">
+    <div class="divide-y rounded-lg border bg-background-100">
       <SettingRow
         :label="t('settings.tools.lazy.label')"
         :description="t('settings.tools.lazy.description')"
@@ -87,6 +105,51 @@ const toggleLazy = (value: unknown) => {
             :model-value="appSettings.lazyTools"
             :aria-labelledby="labelId"
             @change="toggleLazy"
+          />
+        </template>
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.tools.maxRounds.label')"
+        :description="t('settings.tools.maxRounds.description')"
+      >
+        <template #default="{ labelId }">
+          <PNumberInput
+            :model-value="appSettings.toolMaxRounds"
+            :min="1"
+            :max="200"
+            class="w-40"
+            :aria-labelledby="labelId"
+            @change="setMaxRounds"
+          />
+        </template>
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.tools.maxCalls.label')"
+        :description="t('settings.tools.maxCalls.description')"
+      >
+        <template #default="{ labelId }">
+          <PNumberInput
+            :model-value="appSettings.toolMaxCalls"
+            :min="1"
+            :max="1000"
+            class="w-40"
+            :aria-labelledby="labelId"
+            @change="setMaxCalls"
+          />
+        </template>
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.tools.maxExtensions.label')"
+        :description="t('settings.tools.maxExtensions.description')"
+      >
+        <template #default="{ labelId }">
+          <PNumberInput
+            :model-value="appSettings.toolMaxExtensions"
+            :min="0"
+            :max="10"
+            class="w-40"
+            :aria-labelledby="labelId"
+            @change="setMaxExtensions"
           />
         </template>
       </SettingRow>
@@ -102,6 +165,7 @@ const toggleLazy = (value: unknown) => {
           v-for="row in entry.tools"
           :key="row.name"
           :label="t(labelKey(row.name))"
+          :label-suffix="`(${row.name})`"
           :description="t(descriptionKey(row.name))"
         >
           <template #default="{ labelId }">

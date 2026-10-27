@@ -44,12 +44,12 @@ const sharedInstructionPath = (home: string) => join(home, '.agents', workspaceI
  * have to find and add it. Only a missing key counts as "never set up": an empty list is a user who
  * removed the row on purpose, and it is not offered again.
  */
-export const seedDefaultInstructionFile = (home = homedir()) => {
+export const seedDefaultInstructionFile = () => {
   if (readSettings()[settingsKeys.instructions.files] !== undefined) {
     return
   }
 
-  const path = canonicalPath(sharedInstructionPath(home))
+  const path = canonicalPath(sharedInstructionPath(homedir()))
 
   // Nothing to offer on a machine that does not keep one: a row that is missing from day one would
   // only be noise
@@ -70,7 +70,7 @@ const readText = (path: string): string | null => {
 }
 
 /** The list as stored. A run only pays for the enabled ones, the settings page for all of them. */
-export const instructionEntries = (): InstructionFileEntry[] =>
+const instructionEntries = (): InstructionFileEntry[] =>
   parseInstructionFiles(readSettings()[settingsKeys.instructions.files])
 
 /**
@@ -121,7 +121,7 @@ export const instructionFiles = (roots: readonly NamedRoot[]): InstructionFile[]
 }
 
 /** What the settings page shows per row, including a file that no longer exists. */
-export const inspectInstructionFiles = (paths: readonly string[]): InstructionFileInfo[] =>
+const inspectInstructionFiles = (paths: readonly string[]): InstructionFileInfo[] =>
   paths.map((path) => {
     const content = readText(path)
 

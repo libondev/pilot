@@ -18,14 +18,6 @@ export const credentialStore = createCredentialStore({
   availability: protectorAvailability,
 })
 
-const requireText = (value: unknown, name: string) => {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new Error(`${name} must be a non-empty string.`)
-  }
-
-  return value
-}
-
 // Credential failures carry a stable code; the renderer translates it instead of showing English.
 export const withCredentialError = <T>(run: () => T): T => {
   try {
@@ -39,23 +31,14 @@ export const withCredentialError = <T>(run: () => T): T => {
   }
 }
 
-// The renderer may list, replace and remove secrets, but there is deliberately no channel that
-// returns a decrypted key: that value only travels from this store to the provider client.
+// The renderer can only read what exists. Keys are written and removed as part of saving a provider
+// (`models.save`), and no channel ever returns a decrypted one: that value only travels from this
+// store to the provider client.
 export const registerCredentials = () => {
   ipcMain.handle(ipcChannels.credentials.status, (): CredentialStatus =>
     withCredentialError(() => ({
       availability: credentialStore.availability(),
       entries: credentialStore.list(),
     })),
-  )
-
-  ipcMain.handle(ipcChannels.credentials.set, (_event, credentialId: unknown, apiKey: unknown) =>
-    withCredentialError(() =>
-      credentialStore.set(requireText(credentialId, 'credentialId'), requireText(apiKey, 'apiKey')),
-    ),
-  )
-
-  ipcMain.handle(ipcChannels.credentials.delete, (_event, credentialId: unknown) =>
-    withCredentialError(() => credentialStore.delete(requireText(credentialId, 'credentialId'))),
   )
 }

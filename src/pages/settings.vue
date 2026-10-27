@@ -101,7 +101,7 @@ const navOptions = computed(() => [
       </PList>
     </aside>
 
-    <div class="min-h-0 flex-1 overflow-y-auto flex flex-col p-6 w-full">
+    <div class="min-h-0 flex-1 overflow-y-auto flex flex-col px-6 pbs-4 pbe-16 w-full">
       <PNote v-if="appSettingsError" variant="error" :text="appSettingsError" />
 
       <div class="max-w-2xl">

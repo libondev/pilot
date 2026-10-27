@@ -2,22 +2,25 @@ import type {
   ChatAnswer,
   ChatAnswers,
   ChatContainer,
+  ChatLimitDecision,
   ChatModelRef,
   ChatSession,
   ChatSessionState,
   ChatThinkingLevel,
-  ModelCatalog,
+  ChatModelCatalog,
 } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { OpenDialogOptions } from 'electron'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 import {
   addChatContainer,
   archiveChatSession,
   beginRun,
   deleteChatSession,
+  duplicateSession,
   listChatContainers,
   markSessionRead,
   pruneChatDrafts,
@@ -27,13 +30,12 @@ import {
   removeChatContainer,
   renameChatContainer,
   renameChatSession,
-  saveDraftModel,
   saveDraftText,
   startSession,
   updateSessionEffort,
   updateSessionModel,
 } from '../../shared/chat/chat-store.js'
-import { isChatThinkingLevel } from '../../shared/chat/chat.js'
+import { isChatThinkingLevel, isWorkspaceFile } from '../../shared/chat/chat.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
@@ -43,15 +45,21 @@ import { ipcChannels } from '../../shared/ipc/channels.js'
 import { defaultModelContextWindow } from '../../shared/providers/model-provider-schema.js'
 import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
+import { answerLimit } from './chat-limits.js'
 import { answerQuestion } from './chat-questions.js'
+import {
+  beginEditRun,
+  beginRegenerateRun,
+} from '../../shared/chat/chat-store.js'
 import {
   abortRun,
   beginTurn,
   broadcastContainers,
   broadcastSessions,
+  compactChatSession,
   dropRun,
   emitState,
-  isRunning,
+  isBusy,
   listSummaries,
   setActiveSession,
   stateOf,
@@ -68,7 +76,7 @@ const readSession = (id: string): ChatSession | undefined => {
   try {
     return readChatSession(id)
   } catch (error) {
-    throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+    throw invalidFrom(error)
   }
 }
 
@@ -148,21 +156,19 @@ const asEffort = (value: unknown): ChatThinkingLevel => {
   return value
 }
 
-const asId = (value: unknown) => {
+/** A store failure is reported as a bad request; its message still has to be scrubbed first. */
+const invalidFrom = (error: unknown) =>
+  new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+
+const asId = (value: unknown, field = 'session id') => {
   if (typeof value !== 'string' || value.length === 0) {
-    throw new AppError('chat.invalid', { message: 'session id' })
+    throw new AppError('chat.invalid', { message: field })
   }
 
   return value
 }
 
-const asContainerId = (value: unknown) => {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new AppError('chat.invalid', { message: 'container id' })
-  }
-
-  return value
-}
+const asContainerId = (value: unknown) => asId(value, 'container id')
 
 const asText = (value: unknown, field: string) => {
   if (typeof value !== 'string' || value.trim().length === 0) {
@@ -205,30 +211,15 @@ const asAnswers = (value: unknown): ChatAnswers => {
   )
 }
 
-const pickContainer = async (kind: unknown): Promise<ChatContainer | null> => {
-  if (kind !== 'folder' && kind !== 'workspace') {
-    throw new AppError('chat.invalid', { message: 'container kind' })
+const asLimitDecision = (value: unknown): ChatLimitDecision => {
+  if (value !== 'continue' && value !== 'stop') {
+    throw new AppError('chat.invalid', { message: 'limit decision' })
   }
 
-  const options: OpenDialogOptions =
-    kind === 'folder'
-      ? { properties: ['openDirectory'] }
-      : {
-          properties: ['openFile'],
-          filters: [{ name: 'Workspace', extensions: ['code-workspace'] }],
-        }
-  const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-  const picked = parent
-    ? await dialog.showOpenDialog(parent, options)
-    : await dialog.showOpenDialog(options)
+  return value
+}
 
-  if (picked.canceled || !picked.filePaths.length) {
-    return null
-  }
-
-  // Canonical before it is stored: the same folder reached through a symlink or a short name must
-  // resolve to the container that already exists rather than create a second one.
-  const target = canonicalPath(picked.filePaths[0])
+const containerFromPath = (kind: 'folder' | 'workspace', target: string): ChatContainer => {
   const container =
     kind === 'folder'
       ? addChatContainer({
@@ -251,7 +242,60 @@ const pickContainer = async (kind: unknown): Promise<ChatContainer | null> => {
   return container
 }
 
-const catalog = (): ModelCatalog => {
+/**
+ * What the path can become, decided by what is on disk rather than by what the drop said: a folder
+ * is a workspace, a `.code-workspace` file is an import, and anything else is not ours.
+ */
+const containerKindOf = (target: string): 'folder' | 'workspace' | null => {
+  try {
+    if (statSync(target).isDirectory()) {
+      return 'folder'
+    }
+  } catch {
+    return null
+  }
+
+  return isWorkspaceFile(target) ? 'workspace' : null
+}
+
+const addContainerByPath = (value: unknown): ChatContainer | null => {
+  if (typeof value !== 'string' || !value) {
+    throw new AppError('chat.invalid', { message: 'container path' })
+  }
+
+  // Canonical before it is stored: the same folder reached through a symlink or a short name must
+  // resolve to the container that already exists rather than create a second one.
+  const target = canonicalPath(value)
+  const kind = containerKindOf(target)
+
+  return kind ? containerFromPath(kind, target) : null
+}
+
+const pickContainer = async (kind: unknown): Promise<ChatContainer | null> => {
+  if (kind !== 'folder' && kind !== 'workspace') {
+    throw new AppError('chat.invalid', { message: 'container kind' })
+  }
+
+  const options: OpenDialogOptions =
+    kind === 'folder'
+      ? { properties: ['openDirectory'] }
+      : {
+          properties: ['openFile'],
+          filters: [{ name: 'Workspace', extensions: ['code-workspace'] }],
+        }
+  const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  const picked = parent
+    ? await dialog.showOpenDialog(parent, options)
+    : await dialog.showOpenDialog(options)
+
+  if (picked.canceled || !picked.filePaths.length) {
+    return null
+  }
+
+  return containerFromPath(kind, canonicalPath(picked.filePaths[0]))
+}
+
+const catalog = (): ChatModelCatalog => {
   try {
     const providers = readModelProviders()
     const entries = withCredentialError(() => credentialStore.list())
@@ -285,7 +329,7 @@ const catalog = (): ModelCatalog => {
 const send = (id: string, text: unknown): ChatSessionState => {
   const body = asPrompt(text)
 
-  if (isRunning(id)) {
+  if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
 
@@ -297,7 +341,7 @@ const send = (id: string, text: unknown): ChatSessionState => {
     // instead of a question with no answer.
     beginRun({ sessionId: id, runId, replyId: randomUUID(), prompt: body })
   } catch (error) {
-    throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+    throw invalidFrom(error)
   }
 
   return beginTurn(load(id), runId, providers, provider)
@@ -316,7 +360,7 @@ const start = (
 ): ChatSessionState => {
   const body = asPrompt(text)
 
-  if (isRunning(id)) {
+  if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
 
@@ -342,14 +386,56 @@ const start = (
       prompt: body,
     })
   } catch (error) {
-    throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+    throw invalidFrom(error)
+  }
+
+  return beginTurn(load(id), runId, providers, provider)
+}
+
+const regenerate = (id: string): ChatSessionState => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const session = load(id)
+  const { providers, provider } = assertModel(session.model)
+  const runId = randomUUID()
+
+  try {
+    beginRegenerateRun({ sessionId: id, runId, replyId: randomUUID() })
+  } catch (error) {
+    throw invalidFrom(error)
+  }
+
+  return beginTurn(load(id), runId, providers, provider)
+}
+
+const editResend = (id: string, messageId: string, text: unknown): ChatSessionState => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const session = load(id)
+  const { providers, provider } = assertModel(session.model)
+  const runId = randomUUID()
+
+  try {
+    beginEditRun({
+      sessionId: id,
+      messageId,
+      runId,
+      replyId: randomUUID(),
+      text: asPrompt(text),
+    })
+  } catch (error) {
+    throw invalidFrom(error)
   }
 
   return beginTurn(load(id), runId, providers, provider)
 }
 
 const setModel = (id: string, ref: ChatModelRef): ChatSessionState => {
-  if (isRunning(id)) {
+  if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
 
@@ -364,7 +450,7 @@ const setModel = (id: string, ref: ChatModelRef): ChatSessionState => {
 }
 
 const setEffort = (id: string, value: unknown): ChatSessionState => {
-  if (isRunning(id)) {
+  if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
 
@@ -403,12 +489,15 @@ export const registerChatSessions = () => {
   ipcMain.handle(ipcChannels.chat.containers, () => listChatContainers())
 
   ipcMain.handle(ipcChannels.chat.addContainer, (_event, kind: unknown) => pickContainer(kind))
+  ipcMain.handle(ipcChannels.chat.addContainerPath, (_event, path: unknown) =>
+    addContainerByPath(path),
+  )
 
   ipcMain.handle(ipcChannels.chat.removeContainer, (_event, value: unknown) => {
     try {
       removeChatContainer(asContainerId(value))
     } catch (error) {
-      throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+      throw invalidFrom(error)
     }
 
     broadcastContainers()
@@ -421,7 +510,7 @@ export const registerChatSessions = () => {
     try {
       container = renameChatContainer(asContainerId(value), asText(name, 'container name'))
     } catch (error) {
-      throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+      throw invalidFrom(error)
     }
 
     broadcastContainers()
@@ -439,33 +528,24 @@ export const registerChatSessions = () => {
     try {
       markSessionRead(asId(value))
     } catch (error) {
-      throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+      throw invalidFrom(error)
     }
 
     broadcastSessions()
   })
 
   // Reported on navigation only, and a lost report is corrected by the next one, so it needs no reply
-  ipcMain.on(ipcChannels.chat.setActive, (_event, value: unknown) => {
-    setActiveSession(typeof value === 'string' ? value : null)
+  ipcMain.on(ipcChannels.chat.setActive, (event, value: unknown) => {
+    setActiveSession(event.sender.id, typeof value === 'string' ? value : null)
   })
 
   ipcMain.handle(ipcChannels.chat.draft, (_event, value: unknown) => {
     try {
       return readChatDraft(asId(value))
     } catch (error) {
-      throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+      throw invalidFrom(error)
     }
   })
-
-  ipcMain.handle(
-    ipcChannels.chat.saveDraftModel,
-    (_event, value: unknown, containerId: unknown, model: unknown) => {
-      saveDraftModel(asId(value), asContainerId(containerId), asModelRef(model))
-      // A draft with a model is a conversation that must appear in the list
-      broadcastSessions()
-    },
-  )
 
   ipcMain.handle(ipcChannels.chat.saveDraftText, (_event, value: unknown, text: unknown) => {
     if (typeof text !== 'string') {
@@ -475,7 +555,7 @@ export const registerChatSessions = () => {
     try {
       saveDraftText(asId(value), text)
     } catch (error) {
-      throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+      throw invalidFrom(error)
     }
   })
 
@@ -495,15 +575,43 @@ export const registerChatSessions = () => {
     send(asId(value), text),
   )
 
+  ipcMain.handle(ipcChannels.chat.regenerate, (_event, value: unknown) => regenerate(asId(value)))
+
+  ipcMain.handle(
+    ipcChannels.chat.editResend,
+    (_event, value: unknown, messageId: unknown, text: unknown) =>
+      editResend(asId(value), asId(messageId, 'message id'), text),
+  )
+
   ipcMain.handle(ipcChannels.chat.setEffort, (_event, value: unknown, effort: unknown) =>
     setEffort(asId(value), effort),
   )
 
   ipcMain.handle(ipcChannels.chat.abort, (_event, value: unknown) => abortRun(asId(value)))
 
+  // The conversation has to be idle, so the summary reads a history nothing is appending to
+  ipcMain.handle(ipcChannels.chat.compact, async (_event, value: unknown) => {
+    const id = asId(value)
+    const session = load(id)
+    const { providers, provider } = assertModel(session.model)
+    const result = await compactChatSession(session, providers, provider)
+
+    // The reason is already in the main-process log; the window only needs to know it failed. A
+    // summary that could not be stored is reported the same way: replaying it once would lose it
+    if (result.status === 'failed' || (result.status === 'compacted' && !result.persisted)) {
+      throw new AppError('chat.compactionFailed')
+    }
+
+    return result.status === 'compacted' ? 'compacted' : 'noop'
+  })
+
   // The run pushes the state the form came from, so answering only has to hand the answers over
   ipcMain.handle(ipcChannels.chat.answerQuestion, (_event, requestId: unknown, answers: unknown) =>
     answerQuestion(asId(requestId), asAnswers(answers)),
+  )
+
+  ipcMain.handle(ipcChannels.chat.answerLimit, (_event, requestId: unknown, decision: unknown) =>
+    answerLimit(asId(requestId), asLimitDecision(decision)),
   )
 
   ipcMain.handle(ipcChannels.chat.setModel, (_event, value: unknown, ref: unknown) =>
@@ -516,13 +624,28 @@ export const registerChatSessions = () => {
     try {
       session = renameChatSession(asId(value), asText(title, 'session title'))
     } catch (error) {
-      throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+      throw invalidFrom(error)
     }
 
     broadcastSessions()
     // The window that has the renamed conversation on screen reads the title from its state, not
     // from the list
     emitState(session)
+  })
+
+  ipcMain.handle(ipcChannels.chat.duplicate, (_event, value: unknown, untilSeq: unknown) => {
+    const newId = randomUUID()
+
+    duplicateSession({
+      sourceId: asId(value),
+      newId,
+      ...(typeof untilSeq === 'number' && Number.isFinite(untilSeq)
+        ? { untilSeq: Math.round(untilSeq) }
+        : {}),
+    })
+    broadcastSessions()
+
+    return { id: newId }
   })
 
   ipcMain.handle(ipcChannels.chat.archive, (_event, value: unknown) => {
@@ -536,7 +659,7 @@ export const registerChatSessions = () => {
         deleteChatSession(id)
       }
     } catch (error) {
-      throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+      throw invalidFrom(error)
     }
 
     broadcastSessions()
@@ -546,7 +669,7 @@ export const registerChatSessions = () => {
     try {
       archiveChatSession(asId(value), false)
     } catch (error) {
-      throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+      throw invalidFrom(error)
     }
 
     broadcastSessions()
@@ -562,7 +685,7 @@ export const registerChatSessions = () => {
     try {
       deleteChatSession(id)
     } catch (error) {
-      throw new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+      throw invalidFrom(error)
     }
 
     broadcastSessions()

@@ -16,7 +16,7 @@ import { settingsSections } from './sections.js'
  * A setting is a JSON value in settings.json and a typed value in the app. One codec owns both
  * directions, so adding a setting is one declaration instead of a parse branch and a write branch.
  */
-export type SettingDefinition<T> = {
+type SettingDefinition<T> = {
   key: string
   fallback: T
   codec: z.ZodType<T, SettingsValue>
@@ -35,12 +35,16 @@ const define = <T>(
 const localeValues = ['system', ...SUPPORTED_LOCALES] as const
 const restoreRouteValues = ['home', 'last'] as const
 
-export type RestoreRoute = (typeof restoreRouteValues)[number]
-
 const pixelCodec = z.codec(z.number(), z.number().int().min(0).max(99_999), {
   decode: (value) => Math.round(value),
   encode: (value) => Math.round(value),
 })
+
+const countCodec = (min: number, max: number) =>
+  z.codec(z.number(), z.number().int().min(min).max(max), {
+    decode: (value) => Math.round(value),
+    encode: (value) => Math.round(value),
+  })
 
 // A level belongs to a model, so the file keeps one entry per model and an entry that no longer
 // makes sense is dropped instead of invalidating the others.
@@ -79,6 +83,11 @@ export const settings = {
   toolToggles: define(settingsKeys.tools.toggles, z.record(z.string(), z.boolean()), {}),
   // Off: every enabled tool is declared, which is the cheapest thing to reason about
   lazyTools: define(settingsKeys.tools.lazy, z.boolean(), false),
+  // A run that reaches either limit pauses and asks instead of stopping on its own
+  toolMaxRounds: define(settingsKeys.tools.maxRounds, countCodec(1, 200), 24),
+  toolMaxCalls: define(settingsKeys.tools.maxCalls, countCodec(1, 1000), 64),
+  // 0 means the run stops at the limit without asking, which is what a hard cap is for
+  toolMaxExtensions: define(settingsKeys.tools.maxExtensions, countCodec(0, 10), 3),
   // Files the user added to the prompt; a workspace root's own AGENTS.md is found, not listed
   instructionFiles: define(settingsKeys.instructions.files, instructionFilesCodec, []),
 }

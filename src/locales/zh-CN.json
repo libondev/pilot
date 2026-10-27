@@ -39,6 +39,7 @@
     "pickWorkspaceHint": "对话会挂在工作区下，Pilot 之后可以在它的路径里工作",
     "createWorkspace": "创建工作区",
     "importWorkspaceFile": "导入工作区文件",
+    "dropWorkspace": "拖入文件夹或 .code-workspace 文件以添加工作区",
     "newSession": "新建对话",
     "renameChat": "重命名对话",
     "renameWorkspace": "重命名工作区",
@@ -56,6 +57,7 @@
     "interrupted": "这条回复因应用意外关闭而中断，以上是最后一次保存的快照内容",
     "tokens": "{count} tokens",
     "contextUsage": "{used} / {limit} tokens ({percent}%)",
+    "contextUsageEstimated": "≈ {used} / {limit} tokens ({percent}%)",
     "cacheHitRate": "缓存命中率 {percent}%",
     "context": {
       "systemPrompt": "系统提示词",
@@ -63,9 +65,30 @@
       "messages": "会话消息",
       "prompt": "提示词",
       "output": "输出",
-      "total": "合计"
+      "total": "合计",
+      "estimated": "这是上次压缩后的估算值，收到下一条回复后会换成实测值。",
+      "compact": "压缩历史",
+      "compacting": "正在压缩…",
+      "compacted": "历史已压缩，原始消息仍保留在对话里。",
+      "compactNoop": "暂时没有可压缩的历史。",
+      "compactFailed": "历史压缩失败，未做任何改动。"
     },
     "duration": "{seconds} 秒",
+    "editMessage": "编辑消息",
+    "fork": "从此处分叉",
+    "copy": "复制回复",
+    "copied": "已复制",
+    "editCancel": "取消",
+    "editingNotice": "正在编辑历史消息，发送将进行替换",
+    "regenerate": "重新生成",
+    "pause": {
+      "title": "继续本次回复？",
+      "rounds": "本次回复已经回到模型 {used} 次，达到了设置中的上限。",
+      "calls": "本次回复已经执行 {used} 次工具调用，上限是 {limit} 次。",
+      "extensions": "剩余续期次数：{left}",
+      "continue": "继续",
+      "stop": "停止"
+    },
     "questionnaire": {
       "title": "Pilot 想确认一下"
     },
@@ -77,13 +100,15 @@
     "chat": {
       "aborted": "请求已停止",
       "busy": "这个对话仍在运行，请先停止再重试",
+      "compactionFailed": "历史压缩失败，未做任何改动",
       "invalid": "请求无效",
       "keyMissing": "还没有为 {provider} 保存 API 密钥",
       "keyUnreadable": "{provider} 的密钥无法在这台电脑上解密，请重新输入",
       "modelMissing": "选中的模型已不存在，请重新选择",
       "notFound": "这个对话不存在",
       "providerDisabled": "服务商 {provider} 已禁用。请在设置中启用后再使用它的模型",
-      "runFailed": "请求失败：{message}"
+      "runFailed": "请求失败：{message}",
+      "toolLimit": "本次回复用尽了工具预算和全部续期，已停止"
     },
     "cli": {
       "entry": {
@@ -141,10 +166,13 @@
         "baseUrlScheme": "基础地址 \"{url}\" 必须以 http:// 或 https:// 开头",
         "credentialInvalid": "服务商密钥必须是一个有效的凭据 ID",
         "disabledInvalid": "\"disabled\" 字段必须是 true 或 false",
+        "keyMissing": "该服务商没有已保存的 API 密钥",
         "nameRequired": "每个服务商都需要一个名称",
         "notFound": "没有配置 ID 为 \"{id}\" 的服务商",
         "notObject": "每个服务商必须是一个 JSON 对象",
         "protocolUnknown": "未知的服务商接口格式：{protocol}",
+        "testFailed": "连接失败：{message}",
+        "testTimeout": "服务商没有在限定时间内响应",
         "thinkingFormatRemoved": "\"thinkingFormat\" 字段已被 \"thinkingParams\" 取代",
         "thinkingParamsInvalid": "思考参数必须把 关闭/低/中/高/最大 映射到 JSON 对象"
       }
@@ -241,6 +269,11 @@
         "toggleLimits": "上下文与输出上限",
         "removeModel": "移除模型"
       },
+      "test": {
+        "label": "测试连通性",
+        "pending": "正在测试…",
+        "success": "连接正常"
+      },
       "protocols": {
         "openai": "OpenAI 兼容",
         "openaiResponses": "OpenAI Responses",
@@ -286,8 +319,20 @@
         "workspace": "文件与命令"
       },
       "lazy": {
-        "description": "每个对话只带核心工具，助手需要时再加载其余工具。能省下提示词 token，代价是每个工具多一步。从新开的对话开始生效",
+        "description": "每个对话只带核心工具，助手需要时再加载其余工具。从新开的对话开始生效",
         "label": "按需加载工具"
+      },
+      "maxCalls": {
+        "description": "一次回复中最多执行多少次工具调用。达到上限会暂停并询问是否继续",
+        "label": "单次回复工具调用数"
+      },
+      "maxExtensions": {
+        "description": "达到工具预算后允许你继续几次，填 0 则到达上限直接停止",
+        "label": "单次回复续期次数"
+      },
+      "maxRounds": {
+        "description": "一次回复中最多在工具调用后再请求模型多少轮，并行的多个调用只算一轮。达到上限会暂停并询问是否继续",
+        "label": "单次回复工具轮数"
       }
     },
     "zoom": {

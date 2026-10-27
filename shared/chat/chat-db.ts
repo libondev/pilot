@@ -16,7 +16,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 16
+const schemaVersion = 19
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
@@ -34,10 +34,11 @@ const sessionsBody = `
   created_at  text    not null,
   updated_at  text    not null,
   archived_at text,
-  -- The last run's outcome, or 'read' once the user has seen it. A run in flight is memory state,
-  -- so 'running' is deliberately not a value here.
-  status      text    not null default 'read'
-                      check (status in ('done', 'error', 'interrupted', 'read')),
+  -- The last run's outcome, null before the first reply. Kept apart from the unread flag: an outcome
+  -- says nothing about whether the reply was seen, and the old single column made "finished with an
+  -- error" and "not opened yet" the same value. A run in flight is memory state, never stored.
+  run_status  text    check (run_status in ('done', 'error', 'interrupted')),
+  unread      integer not null default 0,
   provider_id text    not null,
   model_id    text    not null,
   effort      text    not null default 'off'
@@ -51,13 +52,20 @@ const sessionsBody = `
   system_prompt text,
   -- The same for the tool declarations, as a JSON array in the order they were sent. A load appends
   -- to it; a toggle only reaches a new conversation.
-  tool_names text
+  tool_names text,
+  -- The current compaction point: the summary text, the last message seq it covers, when it was made
+  -- and the context estimate right after it. All four are null on a conversation never compacted, and
+  -- the raw messages stay in the table either way.
+  context_summary          text,
+  context_compacted_seq    integer,
+  context_compacted_at     text,
+  context_estimated_tokens integer
 `
 
 // The copy statement names columns explicitly: an `insert ... select *` breaks once a column lands
 // mid-table in the schema but sits at the end of an older database that got it via ALTER.
 const sessionsColumns =
-  'id, version, title, created_at, updated_at, archived_at, status, provider_id, model_id, effort, container_id, todos, system_prompt, tool_names'
+  'id, version, title, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, todos, system_prompt, tool_names, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens'
 
 const schema = `
 create table if not exists containers (
@@ -117,6 +125,14 @@ create table if not exists run_chunks (
   primary key (run_id, seq)
 ) strict;
 
+-- The last parts snapshot of a run in flight: thinking and tool steps, which the chunks do not carry.
+-- One row per run, replaced on every snapshot, so recovery can show the whole trajectory instead of
+-- a wall of text.
+create table if not exists run_parts (
+  run_id text not null primary key references runs (id) on delete cascade,
+  parts  text not null
+) strict;
+
 -- Two things live here: a conversation that was opened but never sent (provider_id/model_id set),
 -- and the unsent text of any conversation, including a started one (provider_id/model_id null).
 -- Neither is a session, so an abandoned draft can never show up as an empty conversation.
@@ -144,13 +160,15 @@ const databaseFile = () => path.join(dataDir(), 'sessions.db')
 const addedColumns = [
   { table: 'sessions', column: 'archived_at', definition: 'text' },
   { table: 'sessions', column: 'container_id', definition: 'text' },
-  // `alter table` backfills every existing row with the default, which is the migration: a
-  // conversation from before this column existed has no unseen reply to announce.
+  // Split out of the old `status` column, which mixed the outcome with the read mark. Its values are
+  // carried over by `splitRunStatus`; the column itself stays behind, unused, on databases that have
+  // it, and a sessions rebuild drops it.
   {
     table: 'sessions',
-    column: 'status',
-    definition: `text not null default 'read' check (status in ('done', 'error', 'interrupted', 'read'))`,
+    column: 'run_status',
+    definition: `text check (run_status in ('done', 'error', 'interrupted'))`,
   },
+  { table: 'sessions', column: 'unread', definition: 'integer not null default 0' },
   { table: 'drafts', column: 'container_id', definition: 'text' },
   { table: 'containers', column: 'icon', definition: 'text' },
   // Null on every row written before parts existed; those messages render their plain text.
@@ -173,6 +191,11 @@ const addedColumns = [
   { table: 'sessions', column: 'system_prompt', definition: 'text' },
   // The same for the tool declarations, stored as a JSON array of names.
   { table: 'sessions', column: 'tool_names', definition: 'text' },
+  // Null on every conversation that was never compacted: it replays its full history.
+  { table: 'sessions', column: 'context_summary', definition: 'text' },
+  { table: 'sessions', column: 'context_compacted_seq', definition: 'integer' },
+  { table: 'sessions', column: 'context_compacted_at', definition: 'text' },
+  { table: 'sessions', column: 'context_estimated_tokens', definition: 'integer' },
 ]
 
 const missingColumns = (db: DatabaseSync) =>
@@ -257,6 +280,22 @@ const upgradeRoots = (db: DatabaseSync) => {
   }
 }
 
+/**
+ * Carries the old `status` column over to the two that replaced it. Only rows that still look
+ * unmigrated are touched, so a second run cannot wipe a newer outcome; a `read` row carries no
+ * outcome to recover and its flag is already 0.
+ */
+const splitRunStatus = (db: DatabaseSync) => {
+  const columns = db.prepare('pragma table_info(sessions)').all() as { name: string }[]
+
+  if (!columns.some((info) => info.name === 'status')) {
+    return
+  }
+
+  db.exec(`update sessions set run_status = status, unread = 1
+            where status in ('done', 'error', 'interrupted') and run_status is null`)
+}
+
 const migrate = (db: DatabaseSync) => {
   const row = db.prepare('pragma user_version').get() as { user_version?: number } | undefined
   const current = Number(row?.user_version ?? 0)
@@ -285,6 +324,7 @@ const migrate = (db: DatabaseSync) => {
       db.exec(`alter table ${table} add column ${column} ${definition}`)
     }
 
+    splitRunStatus(db)
     upgradeRoots(db)
 
     // Only rows written before containers existed leave these null; every write names one.

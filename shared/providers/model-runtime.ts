@@ -24,7 +24,7 @@ import { detectThinkingParams } from './thinking-params.js'
 
 export type ProviderKeyResolver = (provider: ModelProvider) => string | undefined
 
-export const providerStreams = (protocol: ModelProviderProtocol): ProviderStreams => {
+const providerStreams = (protocol: ModelProviderProtocol): ProviderStreams => {
   switch (protocol) {
     case 'anthropic-messages':
       return anthropicMessagesApi()

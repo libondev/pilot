@@ -39,6 +39,7 @@
     "pickWorkspaceHint": "A conversation is filed under a workspace, so Pilot can work inside its paths.",
     "createWorkspace": "Create workspace",
     "importWorkspaceFile": "Import workspace file",
+    "dropWorkspace": "Drop a folder or .code-workspace file to add a workspace",
     "newSession": "New conversation",
     "renameChat": "Rename conversation",
     "renameWorkspace": "Rename workspace",
@@ -56,6 +57,7 @@
     "interrupted": "This reply was cut off when the app closed unexpectedly. The text above is the last snapshot that was saved.",
     "tokens": "{count} token | {count} tokens",
     "contextUsage": "{used} / {limit} tokens ({percent}%)",
+    "contextUsageEstimated": "≈ {used} / {limit} tokens ({percent}%)",
     "cacheHitRate": "Cache hit rate: {percent}%",
     "context": {
       "systemPrompt": "System prompt",
@@ -63,9 +65,30 @@
       "messages": "Messages",
       "prompt": "Prompt",
       "output": "Output",
-      "total": "Total"
+      "total": "Total",
+      "estimated": "Estimated from the last compaction; the next reply replaces it.",
+      "compact": "Compact history",
+      "compacting": "Compacting…",
+      "compacted": "History compacted. The messages stay in the conversation.",
+      "compactNoop": "Nothing to compact yet.",
+      "compactFailed": "The history could not be compacted. Nothing was changed."
     },
     "duration": "{seconds}s",
+    "editMessage": "Edit message",
+    "fork": "Fork from here",
+    "copy": "Copy reply",
+    "copied": "Copied",
+    "editCancel": "Cancel",
+    "editingNotice": "Editing historical message, sending will be replaced.",
+    "regenerate": "Regenerate",
+    "pause": {
+      "title": "Continue this reply?",
+      "rounds": "This reply has already gone back to the model {used} times, which is the limit in settings.",
+      "calls": "This reply has already run {used} tool calls, against a limit of {limit}.",
+      "extensions": "Extensions left: {left}.",
+      "continue": "Keep going",
+      "stop": "Stop"
+    },
     "questionnaire": {
       "title": "Pilot has a question"
     },
@@ -77,13 +100,15 @@
     "chat": {
       "aborted": "The request was stopped.",
       "busy": "This conversation is still running. Stop it before trying again.",
+      "compactionFailed": "The history could not be compacted. Nothing was changed.",
       "invalid": "The request was invalid.",
       "keyMissing": "No API key is saved for {provider}.",
       "keyUnreadable": "The key for {provider} cannot be decrypted on this computer. Enter it again.",
       "modelMissing": "The selected model no longer exists. Pick another model.",
       "notFound": "This conversation does not exist.",
       "providerDisabled": "The provider {provider} is disabled. Enable it in settings to use its models.",
-      "runFailed": "Request failed: {message}"
+      "runFailed": "Request failed: {message}",
+      "toolLimit": "This reply reached its tool budget and every extension was used. It was stopped."
     },
     "cli": {
       "entry": {
@@ -141,10 +166,13 @@
         "baseUrlScheme": "The base URL \"{url}\" must start with http:// or https://.",
         "credentialInvalid": "A provider credential must be a valid credential id.",
         "disabledInvalid": "The \"disabled\" field must be true or false.",
+        "keyMissing": "This provider has no API key saved.",
         "nameRequired": "Every provider needs a name.",
         "notFound": "No provider with id \"{id}\" is configured.",
         "notObject": "Each provider must be a JSON object.",
         "protocolUnknown": "Unknown provider protocol: {protocol}.",
+        "testFailed": "The connection failed: {message}",
+        "testTimeout": "The provider did not answer in time.",
         "thinkingFormatRemoved": "The \"thinkingFormat\" field was replaced by \"thinkingParams\".",
         "thinkingParamsInvalid": "Thinking parameters must map \"off\", \"low\", \"medium\", \"high\" or \"max\" to a JSON object."
       }
@@ -241,6 +269,11 @@
         "toggleLimits": "Context and output limits",
         "removeModel": "Remove model"
       },
+      "test": {
+        "label": "Test connection",
+        "pending": "Testing…",
+        "success": "Connection works."
+      },
       "protocols": {
         "openai": "OpenAI compatible",
         "openaiResponses": "OpenAI Responses",
@@ -286,8 +319,20 @@
         "workspace": "Files and commands"
       },
       "lazy": {
-        "description": "Start each conversation with the core tools and let the assistant load the rest when it needs them. Saves prompt tokens, at the cost of one extra step per tool. Applies from a new conversation.",
+        "description": "Start each conversation with the core tools and let the assistant load the rest when it needs them. Applies from a new conversation.",
         "label": "Load tools on demand"
+      },
+      "maxCalls": {
+        "description": "How many tool calls one reply may run in total. Reaching it pauses the reply and asks whether to keep going.",
+        "label": "Tool calls per reply"
+      },
+      "maxExtensions": {
+        "description": "How many times you may let a reply go on after it reached its tool budget. 0 stops it at the limit without asking.",
+        "label": "Extensions per reply"
+      },
+      "maxRounds": {
+        "description": "How many times one reply may go back to the model after a tool call; calls made in parallel count as one round. Reaching it pauses the reply and asks whether to keep going.",
+        "label": "Tool rounds per reply"
       }
     },
     "zoom": {

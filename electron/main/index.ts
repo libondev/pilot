@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   Menu,
   nativeTheme,
   shell,
@@ -11,12 +12,14 @@ import {
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { closeChatDatabase } from '../../shared/chat/chat-db.js'
 import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { titleBarHeight, type ChromeColors } from '../../shared/ipc/ipc-api.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettings } from '../../shared/settings/settings.js'
 import { pilotHome } from '../../shared/storage/json-file.js'
+import { setActiveSession } from './chat-run.js'
 import { registerChatSessions } from './chat-sessions.js'
 import { registerCliInstall } from './cli-install.js'
 import { registerCredentials } from './credentials.js'
@@ -143,7 +146,12 @@ async function createWindow() {
   // The renderer reports the real palette right after mount, so hold the window back until then
   mainWindow.once('ready-to-show', () => mainWindow.show())
 
+  // Captured before the window goes: a closed window must not keep a conversation marked as watched
+  const windowId = mainWindow.webContents.id
+
   mainWindow.on('closed', () => {
+    setActiveSession(windowId, null)
+
     if (win === mainWindow) {
       win = null
     }
@@ -205,9 +213,20 @@ void app.whenReady().then(() => {
   registerCredentials()
   registerModelProviders()
   registerTools()
+
+  // The renderer's navigator.clipboard can silently fail in a packaged build, so replies are copied
+  // through the main process, where the write is synchronous and always succeeds
+  ipcMain.handle(ipcChannels.clipboard.writeText, (_event, text: unknown) => {
+    clipboard.writeText(typeof text === 'string' ? text : '')
+  })
   registerInstructions()
   registerChatSessions()
   return createWindow()
+})
+
+// Checkpointed and closed on the way out: the next launch then finds no journal to recover from
+app.on('before-quit', () => {
+  closeChatDatabase()
 })
 
 app.on('window-all-closed', () => {

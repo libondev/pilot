@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 
+// oxlint's type pass does not read SFCs, so it needs this to resolve a `.vue` import at all. vue-tsc
+// resolves the real file first, so the props of a component stay checked across components.
 declare module '*.vue' {
   import type { DefineComponent } from 'vue'
   const component: DefineComponent<{}, {}, any>

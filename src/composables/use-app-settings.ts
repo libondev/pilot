@@ -19,8 +19,8 @@ import {
 } from '../settings/schema.js'
 import { preventDefault } from '../utils/events.js'
 
-// The renderer owns the values; the main process only reads startup.restoreRoute and startup.lastRoute
-// at launch. Keys are flat "module.name" strings, so the CLI can set them too.
+// The renderer owns the values. The main process reads startup.* at launch and the instructions and
+// tools keys when it needs them. Keys are flat "module.name" strings, so the CLI can set them too.
 const ROUTE_SAVE_DELAY = 300
 
 const state = ref<SettingsValues>(defaultSettings())

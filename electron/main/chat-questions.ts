@@ -22,16 +22,16 @@ const waiting = new Map<string, string>()
 const release = (requestId: string) => {
   const entry = pending.get(requestId)
 
-  if (entry) {
-    pending.delete(requestId)
-
-    // A newer question in the same session may have taken the slot over already
-    if (waiting.get(entry.sessionId) === requestId) {
-      waiting.delete(entry.sessionId)
-    }
+  if (!entry) {
+    return
   }
 
-  return entry
+  pending.delete(requestId)
+
+  // A newer question in the same session may have taken the slot over already
+  if (waiting.get(entry.sessionId) === requestId) {
+    waiting.delete(entry.sessionId)
+  }
 }
 
 /** The question a session is waiting on, or undefined when its run does not need the user. */

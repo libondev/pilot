@@ -48,7 +48,7 @@ const invalidArguments = (name: string, error: z.ZodError) =>
       .join('; ')}`,
   )
 
-export type ToolDefinition<TSchema extends z.ZodType> = {
+type ToolDefinition<TSchema extends z.ZodType> = {
   name: string
   label: string
   /** Model-facing summary of what the tool does and when to use it. */

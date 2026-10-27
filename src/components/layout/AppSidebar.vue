@@ -1,9 +1,11 @@
 <script lang="ts" setup>
-import type { ChatSessionStatus } from '../../../shared/chat/chat.js'
+import type { ChatContainer, ChatRunStatus } from '../../../shared/chat/chat.js'
 import { computed, ref, watch } from 'vue'
+import { isWorkspaceFile } from '../../../shared/chat/chat.js'
 import {
   deleteChat,
   openChatContainer,
+  openChatContainerAt,
   removeChatContainer,
   renameChatContainer,
   renameChatSession,
@@ -17,6 +19,7 @@ import {
   sessionValue,
   useSidebarTree,
 } from '../../composables/layout/use-sidebar-tree.js'
+import { electronApi } from '../../ipc/electron-api.js'
 import SidebarNodeSuffix from './SidebarNodeSuffix.vue'
 
 const { t } = useI18n()
@@ -25,17 +28,40 @@ const router = useRouter()
 
 const { showArchived, tree } = useSidebarTree()
 
-// `read` maps to no class, so the dot renders nothing while no reply is waiting for the user. The
-// weights differ per hue because the palette does not ship every step.
-const statusDot: Record<ChatSessionStatus, string> = {
+// The weights differ per hue because the palette does not ship every step. A run in flight wins over
+// the outcome it will report; a reply the user has already opened has no dot at all.
+const statusDot: Record<ChatRunStatus | 'running', string> = {
   running: 'bg-blue-600',
   done: 'bg-green-600',
   error: 'bg-red-600',
   interrupted: 'bg-amber-600',
-  read: '',
 }
 
-const sessionStatus = (value: unknown): ChatSessionStatus => sessionOf(value)?.status ?? 'read'
+const sessionStatus = (value: unknown): ChatRunStatus | 'running' | null => {
+  const session = sessionOf(value)
+
+  if (!session) {
+    return null
+  }
+
+  if (session.running) {
+    return 'running'
+  }
+
+  return session.unread ? session.runStatus : null
+}
+
+const statusClassOf = (value: unknown) => {
+  const status = sessionStatus(value)
+
+  return status ? statusDot[status] : ''
+}
+
+const statusTitleOf = (value: unknown) => {
+  const status = sessionStatus(value)
+
+  return status ? t(`chat.status.${status}`) : ''
+}
 
 const activeId = computed(() => {
   const id = (route.params as Record<string, unknown>).id
@@ -46,6 +72,12 @@ const activeId = computed(() => {
 const expandedKeys = ref<string[]>([])
 const seenRoots = new Set<string>()
 
+const expand = (keys: readonly string[]) => {
+  if (keys.length) {
+    expandedKeys.value = [...new Set([...expandedKeys.value, ...keys])]
+  }
+}
+
 // Only nodes that appeared are opened: a conversation that changes title or starts running must not
 // undo a branch the user collapsed.
 watch(
@@ -54,10 +86,7 @@ watch(
     const fresh = values.filter((value) => !seenRoots.has(value))
 
     values.forEach((value) => seenRoots.add(value))
-
-    if (fresh.length) {
-      expandedKeys.value = [...expandedKeys.value, ...fresh]
-    }
+    expand(fresh)
   },
   { immediate: true },
 )
@@ -70,13 +99,12 @@ watch(
     }
 
     const fresh = new Set(ids.filter((id) => !previous.includes(id)))
-    const opened = chatSessions.value
-      .filter((session) => fresh.has(session.id))
-      .map((session) => containerValue(session.containerId))
 
-    if (opened.length) {
-      expandedKeys.value = [...new Set([...expandedKeys.value, ...opened])]
-    }
+    expand(
+      chatSessions.value
+        .filter((session) => fresh.has(session.id))
+        .map((session) => containerValue(session.containerId)),
+    )
   },
 )
 
@@ -88,12 +116,89 @@ const onSelect = (value: unknown) => {
   }
 }
 
+const revealContainer = (container: ChatContainer) => {
+  expandedKeys.value = [...new Set([...expandedKeys.value, containerValue(container.id)])]
+  void router.push({ path: '/', query: { container: container.id } })
+}
+
 const addContainer = async (kind: 'folder' | 'workspace') => {
   const container = await openChatContainer(kind)
 
   if (container) {
-    expandedKeys.value = [...new Set([...expandedKeys.value, containerValue(container.id)])]
-    void router.push({ path: '/', query: { container: container.id } })
+    revealContainer(container)
+  }
+}
+
+// Drops are taken by the sidebar alone, so nothing else in the window has a drop target. A depth
+// rather than a flag: every child the pointer crosses sends its own enter and leave.
+const dragDepth = ref(0)
+const dragActive = computed(() => dragDepth.value > 0)
+
+const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes('Files') === true
+
+const onDragEnter = (event: DragEvent) => {
+  if (!isFileDrag(event)) {
+    return
+  }
+
+  event.preventDefault()
+  dragDepth.value += 1
+}
+
+const onDragOver = (event: DragEvent) => {
+  if (!isFileDrag(event)) {
+    return
+  }
+
+  // A drop only fires over a target that cancelled the drag
+  event.preventDefault()
+
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'copy'
+  }
+}
+
+const onDragLeave = (event: DragEvent) => {
+  if (isFileDrag(event)) {
+    dragDepth.value = Math.max(0, dragDepth.value - 1)
+  }
+}
+
+// The path decides what a drop becomes, but only a folder or a workspace file is worth handing over:
+// the list may hold dozens of entries, and the main process would refuse the rest one by one.
+const droppedPaths = (event: DragEvent) =>
+  Array.from(event.dataTransfer?.items ?? []).flatMap((item) => {
+    const file = item.kind === 'file' ? item.getAsFile() : null
+
+    if (!file) {
+      return []
+    }
+
+    const path = electronApi?.getPathForFile(file) ?? ''
+    // A folder arrives as an entry with no type; a file has to be named as a workspace
+    const folder = item.webkitGetAsEntry()?.isDirectory === true
+
+    return path && (folder || isWorkspaceFile(file.name)) ? [path] : []
+  })
+
+const onDrop = async (event: DragEvent) => {
+  dragDepth.value = 0
+
+  if (!isFileDrag(event)) {
+    return
+  }
+
+  event.preventDefault()
+
+  let opened: ChatContainer | null = null
+
+  for (const path of droppedPaths(event)) {
+    const container = await openChatContainerAt(path)
+    opened ??= container
+  }
+
+  if (opened) {
+    revealContainer(opened)
   }
 }
 
@@ -154,7 +259,13 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
 </script>
 
 <template>
-  <div class="size-full flex flex-col bg-background-200">
+  <div
+    class="relative size-full flex flex-col bg-background-200"
+    @dragenter="onDragEnter"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
+  >
     <div class="border-b p-2">
       <PLinkButton full-width variant="ghost" :text="t('chat.newChat')" href="/">
         <template #prefix>
@@ -168,7 +279,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
 
       <PButton
         icon
-        size="xxs"
+        size="xs"
         variant="ghost"
         class="text-gray-900"
         :title="t('chat.createWorkspace')"
@@ -180,7 +291,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
 
       <PButton
         icon
-        size="xxs"
+        size="xs"
         variant="ghost"
         class="text-gray-900"
         :title="t('chat.importWorkspaceFile')"
@@ -243,10 +354,10 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
             </template>
 
             <span
-              v-else-if="statusDot[sessionStatus(node.value)]"
+              v-else-if="statusClassOf(node.value)"
               class="size-1.5 shrink-0 rounded-full"
-              :class="statusDot[sessionStatus(node.value)]"
-              :title="t(`chat.status.${sessionStatus(node.value)}`)"
+              :class="statusClassOf(node.value)"
+              :title="statusTitleOf(node.value)"
             />
           </template>
 
@@ -286,5 +397,12 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
         </PTree>
       </PConfirmPopover>
     </PScrollable>
+
+    <div
+      v-if="dragActive"
+      class="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-primary bg-background-200/95 p-3 text-center text-[13px] text-foreground-secondary"
+    >
+      {{ t('chat.dropWorkspace') }}
+    </div>
   </div>
 </template>

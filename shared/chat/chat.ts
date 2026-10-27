@@ -1,8 +1,15 @@
+import { isRecord } from '../core/guards.js'
+
 /**
  * Session ids become database keys and were file names before that, so nothing is looked up before
  * it matches. A UUID also keeps a value from being used as a path.
  */
 export const chatSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/** The extension a workspace is imported from, which is what a dropped file is judged by. */
+const workspaceFileSuffix = /\.code-workspace$/i
+
+export const isWorkspaceFile = (path: string) => workspaceFileSuffix.test(path)
 
 /** One path a container covers. A `.code-workspace` may list several. */
 export type WorkspaceRoot = {
@@ -169,6 +176,11 @@ export type ChatPart =
 export type ChatMessage = {
   id: string
   role: ChatRole
+  /**
+   * Position in the conversation, assigned by the store. The compaction point names one of these, so
+   * the model context is every message above it while the UI keeps reading all of them.
+   */
+  seq: number
   /** Concatenated text parts; the only content of a reply stored before parts existed. */
   content: string
   createdAt: string
@@ -186,7 +198,7 @@ export type ChatMessage = {
   interrupted?: boolean
 }
 
-export const chatTodoStatuses = ['pending', 'in_progress', 'completed', 'canceled'] as const
+const chatTodoStatuses = ['pending', 'in_progress', 'completed', 'canceled'] as const
 
 export type ChatTodoStatus = (typeof chatTodoStatuses)[number]
 
@@ -200,6 +212,23 @@ export type ChatTodo = {
   status: ChatTodoStatus
 }
 
+/**
+ * The conversation's current compaction point. `summary` is stored without its fixed wrapper, which
+ * the context builder adds back, so the bytes the model sees stay identical between requests.
+ */
+export type ChatContextCompaction = {
+  summary: string
+  /** Seq of the last stored message the summary covers. */
+  compactedSeq: number
+  /** When the summary was made; also the timestamp of the synthetic message it becomes. */
+  compactedAt: string
+  /** Estimated tokens of the whole effective context right after compaction. */
+  estimatedTokens: number
+}
+
+/** What a manual compaction did, so the window can tell a real summary from a no-op. */
+export type ChatCompactionOutcome = 'compacted' | 'noop'
+
 export type ChatSession = {
   version: 1
   id: string
@@ -211,6 +240,8 @@ export type ChatSession = {
   /** Per conversation, because it changes the cost and latency of every request it is used for. */
   effort: ChatThinkingLevel
   messages: ChatMessage[]
+  /** Absent until the conversation has been compacted; the raw messages are kept either way. */
+  compaction?: ChatContextCompaction
   /**
    * The plan the todoList tool maintains. It is kept on the session rather than in the run, so a
    * conversation reopened after an interruption still shows what the model had left to do.
@@ -222,10 +253,9 @@ export type ChatSession = {
  * What the sidebar shows for a conversation. `aborted` is absent on purpose: a run the user stopped
  * is one they were watching, so it is stored as `read`.
  */
-export type ChatSessionStatus = 'running' | 'done' | 'error' | 'interrupted' | 'read'
-
-/** What a stored row holds. `running` is memory state, so it never reaches the database. */
-export type StoredChatSessionStatus = Exclude<ChatSessionStatus, 'running'>
+/** How a run ended. The `unread` flag is a separate fact: an outcome says nothing about whether the
+ * reply was seen, and a run in flight is memory state that never reaches the database. */
+export type ChatRunStatus = 'done' | 'error' | 'interrupted'
 
 export type ChatSessionSummary = {
   id: string
@@ -238,11 +268,15 @@ export type ChatSessionSummary = {
   draft: boolean
   /** Hidden from the sidebar's main list, but still stored with all of its messages. */
   archived: boolean
+  /** The last run's outcome; null before the conversation's first reply. */
+  runStatus: ChatRunStatus | null
+  /** A reply the user has not opened yet. */
+  unread: boolean
   /**
-   * The last run's outcome, or `read` once the user has seen it. `running` is read from the main
-   * process's in-flight map on each push, so a crashed process cannot leave a stale "running" behind.
+   * A run is in flight right now. Read from the main process's in-flight map on each push, so a
+   * crashed process cannot leave a stale "running" behind.
    */
-  status: ChatSessionStatus
+  running: boolean
 }
 
 /**
@@ -262,9 +296,26 @@ export type ChatDraft = {
  * The conversation that is open in the renderer. `model` is null while the conversation is still a
  * draft: the model is picked before its first message, and only then does the session exist.
  */
+/** Which budget a run ran out of when it paused to ask whether to keep calling tools. */
+export type ChatLimitReason = 'rounds' | 'calls'
+
+export type ChatLimitDecision = 'continue' | 'stop'
+
+export type ChatLimitPause = {
+  requestId: string
+  reason: ChatLimitReason
+  /** Rounds or calls the run has spent, and the budget it hit. */
+  used: number
+  limit: number
+  /** How many more times the user may extend this run before it stops for good. */
+  extensionsLeft: number
+}
+
 export type ChatSessionState = {
   session: Omit<ChatSession, 'model'> & { model: ChatModelRef | null }
   streaming: boolean
+  /** A compaction request is in flight. Memory only, like `streaming`: it never reaches the database. */
+  compacting: boolean
   /** Assistant text accumulated for the run currently in flight. */
   partial: string
   /** Everything the run has produced so far, in order; empty until it starts and when it settles. */
@@ -277,6 +328,11 @@ export type ChatSessionState = {
    * is blocked on.
    */
   questionnaire?: ChatQuestionnaire
+  /**
+   * The tool budget the run is waiting on an answer for. Same reasoning as `questionnaire`: a window
+   * that reloads while the run is paused must still find the prompt it is blocked on.
+   */
+  pause?: ChatLimitPause
 }
 
 export type ModelChoice = {
@@ -294,7 +350,8 @@ export type ModelChoice = {
   contextWindow: number
 }
 
-export type ModelCatalog = {
+/** Named apart from `shared/providers/model-catalog.ts`, which describes model *limits*, not choices. */
+export type ChatModelCatalog = {
   models: ModelChoice[]
   error: string | null
 }
@@ -307,9 +364,6 @@ export type ChatEvent =
   | { type: 'part'; sessionId: string; part: ChatPart }
   | { type: 'sessions'; sessions: ChatSessionSummary[] }
   | { type: 'containers'; containers: ChatContainer[] }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const isPart = (value: unknown): value is ChatPart => {
   if (!isRecord(value) || typeof value.id !== 'string') {

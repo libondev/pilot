@@ -90,7 +90,7 @@ onUnmounted(() => {
   h4,
   h5,
   h6 {
-    margin-block-start: 0.75em;
+    margin-block-start: 0.5em;
     margin-block-end: 0.25em;
   }
 
@@ -116,7 +116,11 @@ onUnmounted(() => {
   }
 
   code:not(pre code) {
-    padding: 1px 0.25rem;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 0.25rem;
+    line-height: 1rem;
+    vertical-align: 0.125rem;
     margin-inline-start: 0.125rem;
     background: var(--color-gray-100);
     border: 1px solid var(--color-border);

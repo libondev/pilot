@@ -7,11 +7,11 @@ import { isRecord } from '../../../shared/core/guards.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { readSettings } from '../../../shared/settings/settings.js'
-import { createLoadToolsModule, loadToolsName } from './load-tools.js'
 import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
+import { createSearchToolsModule, searchToolsName } from './search-tools.js'
 
-export type { DeferredTool, Toolset, ToolHost } from './types.js'
+export type { Toolset, ToolHost } from './types.js'
 
 /**
  * The only surface the run engine and the IPC layer see: a tool set resolved for one host, and the
@@ -24,7 +24,19 @@ type ToolSettings = {
   toggles: ToolToggles
   /** Declare only the core tools and let the model load the rest on demand. */
   lazy: boolean
+  /** How far one run may go before it pauses and asks the user whether to keep calling tools. */
+  maxRounds: number
+  maxCalls: number
+  /** How many times the user may extend it; 0 stops at the limit without asking. */
+  maxExtensions: number
 }
+
+const defaultMaxCalls = 64
+const defaultMaxRounds = 24
+const defaultMaxExtensions = 3
+
+const countSetting = (value: unknown, fallback: number, min = 1) =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.round(value)) : fallback
 
 /** An unreadable or hand-edited settings file falls back to the defaults, never to an error. */
 const readToolSettings = (): ToolSettings => {
@@ -45,7 +57,17 @@ const readToolSettings = (): ToolSettings => {
         ) as ToolToggles)
       : {},
     lazy: raw[settingsKeys.tools.lazy] === true,
+    maxRounds: countSetting(raw[settingsKeys.tools.maxRounds], defaultMaxRounds),
+    maxCalls: countSetting(raw[settingsKeys.tools.maxCalls], defaultMaxCalls),
+    maxExtensions: countSetting(raw[settingsKeys.tools.maxExtensions], defaultMaxExtensions, 0),
   }
+}
+
+/** Read per run rather than frozen with the prompt: a change applies to the next message. */
+export const toolLimits = () => {
+  const { maxRounds, maxCalls, maxExtensions } = readToolSettings()
+
+  return { maxRounds, maxCalls, maxExtensions }
 }
 
 /**
@@ -75,10 +97,10 @@ export const forgetLoadedTools = (sessionId: string) => {
   loadedBySession.delete(sessionId)
 }
 
-export type ResolveOptions = {
+type ResolveOptions = {
   sessionId: string
   /**
-   * The declarations this conversation sent on its first turn, `loadTools` included when it had one.
+   * The declarations this conversation sent on its first turn, `searchTools` included when it had one.
    * Present from the second turn on: the set is then rebuilt from this list instead of the current
    * settings, because a request prefix that changes — one tool turned on or off — makes the provider
    * drop everything it had cached. A new conversation is what applies a toggle.
@@ -160,13 +182,13 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
       description: summaryOf(tool.description),
     }))
   const tools = declared.map((module) => module.create(host))
-  // A frozen conversation keeps `loadTools` exactly where it was: it is the last declaration on the
-  // first turn, so its presence is decided by that list rather than by what is left to load.
-  const withLoadTools = frozen ? frozen.includes(loadToolsName) : pending.size > 0
+  // A frozen conversation keeps `searchTools` exactly where it was: it is the last declaration on
+  // the first turn, so its presence is decided by that list rather than by what is left to load.
+  const withSearchTools = frozen ? frozen.includes(searchToolsName) : pending.size > 0
 
-  if (withLoadTools) {
+  if (withSearchTools) {
     tools.push(
-      createLoadToolsModule({
+      createSearchToolsModule({
         load,
         // Read live, so a query after a load does not offer what is already there
         catalog,
@@ -210,7 +232,7 @@ export const declaredTools = (
 ): Toolset => resolveTools(declarationHost(roots), { sessionId, frozen })
 
 /** The settings page's list: every registered tool with the state the toggles give it. */
-export const toolCatalog = (): ToolInfo[] => {
+const toolCatalog = (): ToolInfo[] => {
   const { toggles } = readToolSettings()
 
   return toolModules.map((module) => ({

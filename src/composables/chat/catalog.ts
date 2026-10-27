@@ -1,4 +1,8 @@
-import type { ChatModelRef, ChatThinkingLevel, ModelCatalog } from '../../../shared/chat/chat.js'
+import type {
+  ChatModelRef,
+  ChatThinkingLevel,
+  ChatModelCatalog,
+} from '../../../shared/chat/chat.js'
 import { computed, readonly, ref } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -10,7 +14,7 @@ import { active } from './state.js'
  * the provider settings change, so an edit in settings is reflected without a restart.
  */
 
-const catalog = ref<ModelCatalog>({ models: [], error: null })
+const catalog = ref<ChatModelCatalog>({ models: [], error: null })
 const catalogLoading = ref(false)
 
 export const chatCatalog = readonly(catalog)

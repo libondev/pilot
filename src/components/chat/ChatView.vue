@@ -1,31 +1,37 @@
 <script setup lang="ts">
-import type { ChatAnswers } from '../../../shared/chat/chat.js'
+import type { ChatAnswers, ChatLimitDecision } from '../../../shared/chat/chat.js'
 import type { TocItem, VirtualListScrollSource } from 'pxd'
 import { useHotkey } from '@tanstack/vue-hotkeys'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
+import { beginComposerEdit, cancelComposerEdit } from '../../composables/chat/composer.js'
 import {
+  answerChatLimit,
   answerChatQuestion,
+  duplicateChat,
   openChat,
   openDraft,
+  regenerateChat,
   sendChat,
   setActiveChat,
 } from '../../composables/chat/conversations.js'
 import {
   activeChat,
   chatContainers,
-  chatError,
   chatLoading,
   chatPartial,
   chatParts,
+  chatPause,
   chatQuestionnaire,
   chatSessions,
   chatStreaming,
   chatTodos,
+  requestError,
 } from '../../composables/chat/state.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { errorText } from '../../i18n/errors.js'
+import { electronApi as api } from '../../ipc/electron-api.js'
 import ChatComposer from './ChatComposer.vue'
 import ChatParts from './ChatParts.vue'
 import ChatTocRail from './ChatTocRail.vue'
@@ -130,9 +136,10 @@ const scrollSource = computed<VirtualListScrollSource | null>(() => {
   }
 })
 
-// A draft has no title yet, so the header names the workspace it is about to be filed under.
+// A draft has no title yet, so the header names the workspace it is about to be filed under. Reading
+// it from the resolved id rather than the prop keeps that working on a session page too.
 const container = computed(() =>
-  chatContainers.value.find((entry) => entry.id === props.containerId),
+  chatContainers.value.find((entry) => entry.id === currentContainerId.value),
 )
 const containerName = useContainerName()
 const title = computed(() => {
@@ -193,8 +200,6 @@ const send = async (text: string) => {
 // rather than racing the first one into the main process.
 
 const answering = ref(false)
-const questionPanel = ref<HTMLElement | null>(null)
-let skipWatcher: MutationObserver | undefined
 
 const answer = async (answers: ChatAnswers) => {
   const pending = chatQuestionnaire.value
@@ -212,52 +217,104 @@ const answer = async (answers: ChatAnswers) => {
   }
 }
 
-const skippedAnswers = (): ChatAnswers =>
-  Object.fromEntries(
-    (chatQuestionnaire.value?.questions ?? []).map((question) => [
-      question.header,
-      { selected: [], freeText: null, skipped: true },
-    ]),
-  )
+// --- regenerate and edit -------------------------------------------------------------------------
 
-/**
- * The X in the component's header skips every question but only changes the component's own state:
- * it never emits `submit`, so the run would wait forever. The placeholder it renders instead is the
- * only signal it gives, so that is what we watch — an unanswered question reaches the model as
- * skipped. A `submit` on skip-all upstream would make this unnecessary.
- */
-const watchSkipAll = () => {
-  skipWatcher?.disconnect()
+// Only the last reply can be regenerated and only a prompt edited: both cut the conversation, and a
+// reply in flight would be cut by a run the main process is still holding.
+const lastReplyId = computed(() => {
+  if (chatStreaming.value) {
+    return undefined
+  }
 
-  const panel = questionPanel.value
+  const last = chatItems.value.at(-1)
 
-  if (!panel) {
+  return last && !('kind' in last) && last.role === 'assistant' ? last.id : undefined
+})
+
+const lastPromptId = computed(() => {
+  if (chatStreaming.value) {
+    return undefined
+  }
+
+  for (let index = chatItems.value.length - 1; index >= 0; index -= 1) {
+    const item = chatItems.value[index]
+
+    if (!('kind' in item) && item.role === 'user') {
+      return item.id
+    }
+  }
+
+  return undefined
+})
+
+const regenerating = ref(false)
+
+const regenerate = (messageId: string) => {
+  const sessionId = activeChat.value?.session.id
+
+  if (!sessionId || regenerating.value || messageId !== lastReplyId.value) {
     return
   }
 
-  skipWatcher = new MutationObserver(() => {
-    if (!panel.querySelector('.pxd-questionnaire--skipped')) {
-      return
-    }
-
-    skipWatcher?.disconnect()
-    void answer(skippedAnswers())
+  regenerating.value = true
+  void regenerateChat(sessionId).finally(() => {
+    regenerating.value = false
   })
-
-  skipWatcher.observe(panel, { childList: true, subtree: true })
 }
 
-watch(
-  () => chatQuestionnaire.value?.requestId,
-  (requestId) => {
-    if (requestId) {
-      watchSkipAll()
-    } else {
-      skipWatcher?.disconnect()
-    }
-  },
-  { flush: 'post' },
-)
+// Replies are copied through the main process: the renderer's navigator.clipboard can silently fail
+// in a packaged build, which is exactly what "the copy button does nothing" was
+const copiedId = ref<string | undefined>()
+let copiedTimer: ReturnType<typeof setTimeout> | undefined
+
+const copyReply = async (item: { id: string; content: string }) => {
+  await api?.clipboard.writeText(item.content)
+  copiedId.value = item.id
+  clearTimeout(copiedTimer)
+  copiedTimer = setTimeout(() => {
+    copiedId.value = undefined
+  }, 1500)
+}
+
+// A fork copies the conversation up to this message and opens the copy; the original stays as it is
+const forkingSeq = ref<number | undefined>()
+
+const fork = async (seq: number) => {
+  const sessionId = activeChat.value?.session.id
+
+  if (!sessionId || forkingSeq.value !== undefined) {
+    return
+  }
+
+  forkingSeq.value = seq
+  const newId = await duplicateChat(sessionId, seq)
+  forkingSeq.value = undefined
+
+  if (newId) {
+    await router.push(`/sessions/${newId}`)
+  }
+}
+
+// --- tool budget ---------------------------------------------------------------------------------
+
+// The run is waiting on this answer, so a second click is dropped here instead of racing the first
+const limitAnswering = ref(false)
+
+const answerLimit = async (decision: ChatLimitDecision) => {
+  const pending = chatPause.value
+
+  if (!pending || limitAnswering.value) {
+    return
+  }
+
+  limitAnswering.value = true
+
+  try {
+    await answerChatLimit(pending.requestId, decision)
+  } finally {
+    limitAnswering.value = false
+  }
+}
 
 watch(
   () => [props.sessionId, props.containerId],
@@ -266,15 +323,10 @@ watch(
 
 onMounted(() => {
   open(props.sessionId)
-
-  if (chatQuestionnaire.value) {
-    watchSkipAll()
-  }
 })
 
 onUnmounted(() => {
   setActiveChat(null)
-  skipWatcher?.disconnect()
 })
 </script>
 
@@ -300,36 +352,82 @@ onUnmounted(() => {
       </template>
     </PNote>
 
-    <PNote v-if="chatError" variant="error" class="mx-2 mt-2">{{ chatError }}</PNote>
+    <PNote v-if="requestError" variant="error" class="mx-2 mt-2">{{ requestError }}</PNote>
 
     <PBubbleGroup
       ref="group"
-      class="min-h-0 flex-1 ps-7 pe-4 py-4"
-      :data="chatItems"
-      data-key="id"
       virtual
-      :item-size="96"
+      class="min-h-0 flex-1 ps-7 pe-4 py-4 scrollbar-gutter-stable"
+      data-key="id"
       :over-scan="3"
+      :item-size="96"
+      :data="chatItems"
     >
       <template #item="{ item }">
-        <PBubble
-          v-if="item.kind !== 'streaming'"
-          :role="item.role"
-          :variant="item.role === 'user' ? 'default' : 'ghost'"
-        >
+        <PBubble v-if="item.kind === 'streaming'" role="assistant" variant="ghost">
+          <ChatParts v-if="chatParts.length" :parts="chatParts" :content="chatPartial" streaming />
+          <PShimmerText
+            v-else
+            variant="tonic"
+            :text="t('chat.thinking')"
+            class="text-foreground-secondary"
+          />
+        </PBubble>
+
+        <PBubble v-else :role="item.role" :variant="item.role === 'user' ? 'default' : 'ghost'">
           <ChatParts v-if="item.role === 'assistant'" :parts="item.parts" :content="item.content" />
+
           <template v-else>{{ item.content }}</template>
 
-          <PNote v-if="item.interrupted" variant="warning" class="mt-2">
+          <PNote v-if="item.interrupted" variant="warning">
             {{ t('chat.interrupted') }}
           </PNote>
 
-          <PNote v-else-if="item.error" variant="error" class="mt-2">
+          <PNote v-else-if="item.error" variant="error">
             {{ errorText(item.error) }}
           </PNote>
 
           <template v-if="item.role === 'assistant'" #footer>
-            <div class="flex items-center text-xs gap-2 text-foreground-secondary -mbs-1 ps-2">
+            <div
+              class="flex items-center text-xs gap-1 text-foreground-secondary ps-2.5 empty:hidden"
+            >
+              <PButton
+                v-if="!item.error"
+                icon
+                size="xxs"
+                variant="ghost"
+                class="text-gray-900"
+                :title="copiedId === item.id ? t('chat.copied') : t('chat.copy')"
+                @click="copyReply(item)"
+              >
+                <ITablerCheck v-if="copiedId === item.id" class="text-green-700" />
+                <ITablerCopy v-else />
+              </PButton>
+
+              <PButton
+                v-if="lastReplyId === item.id"
+                icon
+                size="xxs"
+                variant="ghost"
+                :disabled="regenerating"
+                :title="t('chat.regenerate')"
+                @click="regenerate(item.id)"
+              >
+                <ITablerRefresh class="size-3.5 text-gray-900" />
+              </PButton>
+
+              <PButton
+                v-if="!item.error"
+                icon
+                size="xxs"
+                variant="ghost"
+                :disabled="forkingSeq !== undefined"
+                :title="t('chat.fork')"
+                @click="fork(item.seq)"
+              >
+                <ITablerGitFork class="text-gray-900" />
+              </PButton>
+
               <span v-if="item.usage">
                 {{
                   $t(
@@ -341,24 +439,29 @@ onUnmounted(() => {
               </span>
 
               <template v-if="item.durationMs">
-                <span class="first:hidden">·</span>
+                <span class="first:hidden mx-1">·</span>
                 <span>{{ durationText(item.durationMs) }}</span>
               </template>
 
-              <span class="first:hidden">·</span>
+              <span class="first:hidden mx-1">·</span>
               <span>{{ completedText(item.createdAt) }}</span>
             </div>
           </template>
-        </PBubble>
 
-        <PBubble v-else role="assistant" variant="ghost">
-          <ChatParts v-if="chatParts.length" :parts="chatParts" :content="chatPartial" streaming />
-          <PShimmerText
-            v-else
-            variant="tonic"
-            :text="t('chat.thinking')"
-            class="text-foreground-secondary"
-          />
+          <template v-else-if="item.role === 'user'" #footer>
+            <div class="flex justify-end items-center gap-0.5">
+              <PButton
+                v-if="lastPromptId === item.id"
+                icon
+                size="xxs"
+                variant="ghost"
+                :title="t('chat.editMessage')"
+                @click="beginComposerEdit(item.id, item.content)"
+              >
+                <ITablerPencil />
+              </PButton>
+            </div>
+          </template>
         </PBubble>
       </template>
     </PBubbleGroup>
@@ -372,12 +475,11 @@ onUnmounted(() => {
         role="region"
         :aria-label="t('chat.todos.title')"
       >
-        <PTodoList readonly size="md" :options="chatTodos" :title="t('chat.todos.title')" />
+        <PTodoList readonly :options="chatTodos" :title="t('chat.todos.title')" />
       </section>
 
       <section
         v-if="chatQuestionnaire"
-        ref="questionPanel"
         class="shrink-0 px-2"
         role="region"
         :aria-label="t('chat.questionnaire.title')"
@@ -385,8 +487,37 @@ onUnmounted(() => {
         <PQuestionnaire :data="chatQuestionnaire.questions" @submit="answer" />
       </section>
 
-      <ChatComposer @send="send" />
+      <ChatComposer @send="send" @cancel-edit="cancelComposerEdit" />
     </div>
+
+    <PModal
+      :model-value="Boolean(chatPause)"
+      :title="t('chat.pause.title')"
+      :subtitle="t('chat.pause.extensions', { left: chatPause?.extensionsLeft })"
+      :closeable="false"
+      :close-on-press-escape="false"
+      :close-on-click-overlay="false"
+      width="420px"
+    >
+      <div v-if="chatPause" class="text-sm">
+        {{
+          t(chatPause.reason === 'calls' ? 'chat.pause.calls' : 'chat.pause.rounds', {
+            used: chatPause.used,
+            limit: chatPause.limit,
+          })
+        }}
+      </div>
+
+      <template #footer>
+        <PButton class="text-red-900" :disabled="limitAnswering" @click="answerLimit('stop')">
+          {{ t('chat.pause.stop') }}
+        </PButton>
+
+        <PButton variant="primary" :disabled="limitAnswering" @click="answerLimit('continue')">
+          {{ t('chat.pause.continue') }}
+        </PButton>
+      </template>
+    </PModal>
 
     <PLoadingMask v-if="chatLoading" :text="t('chat.loading')" />
   </section>
@@ -397,5 +528,13 @@ onUnmounted(() => {
   --container-max-width: 960px;
   max-width: var(--container-max-width);
   margin-inline: auto;
+}
+
+.pxd-bubble--footer {
+  margin-block-start: -0.125rem;
+}
+
+[data-role='assistant'] .pxd-bubble--wrapper {
+  width: 100%;
 }
 </style>

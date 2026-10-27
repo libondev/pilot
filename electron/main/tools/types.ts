@@ -41,7 +41,7 @@ export type ToolModule = {
   /** The app cannot work without it, so the toggle renders locked. */
   locked?: boolean
   /**
-   * Declared from the start even while lazy loading is on. Everything else waits for `loadTools`,
+   * Declared from the start even while lazy loading is on. Everything else waits for `searchTools`,
    * so the default is "loadable on demand" rather than "always in the prompt".
    */
   core?: boolean
@@ -59,7 +59,7 @@ export type DeferredTool = {
 
 /** One run's tools, already filtered by the user's toggles. */
 export type Toolset = {
-  /** Declared when the run starts: the core tools, whatever was loaded earlier, and `loadTools`. */
+  /** Declared when the run starts: the core tools, whatever was loaded earlier, and `searchTools`. */
   tools: AgentTool<any>[]
   /** Enabled but not declared; the system prompt lists them so the model knows what to load. */
   deferred: DeferredTool[]

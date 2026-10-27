@@ -13,11 +13,6 @@ import SettingsSection from './SettingsSection.vue'
 const { t } = useI18n()
 
 const changeReduceMotion = (value: unknown) => {
-  // The OS preference cannot be overridden here; the switch is disabled whenever it is on
-  if (systemReduceMotion.value) {
-    return
-  }
-
   void setSetting('reduceMotion', Boolean(value))
 }
 

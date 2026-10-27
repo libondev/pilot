@@ -1,31 +1,19 @@
 import type { ChatContainer, ChatSessionSummary } from '../../../shared/chat/chat.js'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { archivedChatSessions, chatContainers, chatSessions } from '../chat/state.js'
+import { archivedChatSessions, chatContainers, chatSessions, sessions } from '../chat/state.js'
 
-export type SidebarTreeNode = { value: string; label: string; children?: SidebarTreeNode[] }
+type SidebarTreeNode = { value: string; label: string; children?: SidebarTreeNode[] }
 
-/**
- * The part of a tree slot's node the row views read. pxd does not re-export its own TreeOption type
- * from a public path, so this mirrors the two fields structurally, optional and wide exactly where
- * TreeOption has them, so a slot node assigns without a cast.
- */
-export type SidebarNode = { value?: string | number; label?: string | number | null }
+export type { TreeOption as SidebarNode } from 'pxd'
 
 export const containerValue = (id: string) => `c:${id}`
 export const sessionValue = (id: string) => `s:${id}`
 
 // Values are prefixed because a container and a session share the id space. The indexes live here,
 // not in the composable, so a node row can resolve its own value without building a second copy.
-const sessionIndex = computed(
-  () =>
-    new Map(
-      [...chatSessions.value, ...archivedChatSessions.value].map((session) => [
-        session.id,
-        session,
-      ]),
-    ),
-)
+// Archived rows are in here too: a node of either list has to resolve.
+const sessionIndex = computed(() => new Map(sessions.value.map((session) => [session.id, session])))
 const containerIndex = computed(
   () => new Map(chatContainers.value.map((container) => [container.id, container])),
 )

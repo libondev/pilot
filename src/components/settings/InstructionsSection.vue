@@ -113,6 +113,10 @@ const reveal = (path: string) => void api?.instructions.reveal(path)
       </PButton>
     </template>
 
+    <p class="text-xs text-foreground-secondary">
+      {{ t('settings.instructions.workspaceHint') }}
+    </p>
+
     <PNote v-if="error" variant="error" :text="error" />
 
     <PNote v-if="!entries.length" :text="t('settings.instructions.empty')" />
@@ -166,9 +170,5 @@ const reveal = (path: string) => void api?.instructions.reveal(path)
         </template>
       </SettingRow>
     </div>
-
-    <p class="text-xs text-foreground-secondary">
-      {{ t('settings.instructions.workspaceHint') }}
-    </p>
   </SettingsSection>
 </template>

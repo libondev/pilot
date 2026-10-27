@@ -19,14 +19,14 @@ const availability = ref<ProtectorAvailability>({ available: true })
 const error = ref('')
 const loading = ref(false)
 
+const providerCredentials = readonly(credentials)
 export const modelProviders = readonly(providers)
-export const providerCredentials = readonly(credentials)
 export const credentialAvailability = readonly(availability)
 export const modelProvidersError = readonly(error)
 export const modelProvidersLoading = readonly(loading)
 
 /**
- * The saved key metadata for a provider. `credential` is the entry name; a provider without one has
+ * The saved key metadata for a provider. `credentialId` names the entry; a provider without one has
  * no key yet, which is different from a key whose entry has gone missing.
  */
 export const credentialOf = (provider: { credentialId?: string }) =>
@@ -127,6 +127,8 @@ export const setProviderDisabled = async (id: string, disabled: boolean) => {
 
   apply(await api.models.setDisabled(id, disabled))
 }
+
+export const testModelProvider = (id: string) => api?.models.test(id)
 
 export const deleteModelProvider = async (id: string) => {
   if (!api) {

@@ -35,8 +35,8 @@ const effortSliderKey = computed(
 )
 
 const effortColors: Record<ChatThinkingLevel, string> = {
-  off: 'var(--color-gray-500)',
-  low: 'var(--color-blue-600)',
+  off: 'var(--color-gray-700)',
+  low: 'var(--color-blue-700)',
   medium: 'var(--color-amber-700)',
   high: 'var(--color-red-800)',
   max: 'linear-gradient(90deg, var(--color-blue-600), var(--color-amber-700), var(--color-red-800))',
@@ -65,6 +65,7 @@ const change = (value: unknown) => {
     variant="ghost"
     :suffix-icon="false"
     position="top-start"
+    class="chat-model-select"
     :model-value="current"
     :options="chatModelOptions"
     :fill-trigger-width="false"
@@ -102,3 +103,9 @@ const change = (value: unknown) => {
     </template>
   </PSelect>
 </template>
+
+<style>
+.chat-model-select > .pxd-button {
+  border-end-start-radius: var(--radius-lg);
+}
+</style>

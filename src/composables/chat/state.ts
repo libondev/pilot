@@ -41,15 +41,16 @@ export const chatPartial = computed(() => active.value?.partial ?? '')
 export const chatParts = computed<readonly ChatPart[]>(() => active.value?.parts ?? [])
 /** The question the open run is blocked on; the form is shown whenever it is set. */
 export const chatQuestionnaire = computed(() => active.value?.questionnaire)
+/** The tool budget the open run is paused on; the prompt is shown while it is set. */
+export const chatPause = computed(() => active.value?.pause)
 /** The plan the todoList tool maintains; the panel is shown while it holds anything. */
 export const chatTodos = computed(() => active.value?.session.todos ?? [])
 export const chatEffort = computed<ChatThinkingLevel>(
   () => active.value?.session.effort ?? defaultChatThinkingLevel,
 )
 export const chatStreaming = computed(() => active.value?.streaming ?? false)
-export const chatError = computed(() =>
-  active.value?.error ? errorText(active.value.error) : requestError.value,
-)
+/** A summary is being written for the open conversation; sending waits for it to finish. */
+export const chatCompacting = computed(() => active.value?.compacting ?? false)
 export const chatLoading = readonly(loading)
 
 // The run's parts arrive one by one; a part that is already there is replaced, which is what lets a

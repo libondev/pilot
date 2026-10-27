@@ -10,6 +10,7 @@ import {
   modelProvidersLoading,
   refreshModelProviders,
   setProviderDisabled,
+  testModelProvider,
   useKeyringMessage,
 } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
@@ -76,6 +77,21 @@ const toggle = async (provider: ProviderView, value: unknown) => {
     actionError.value = errorText(cause)
   }
 }
+
+// Each card's hint follows its own probe, so the promise is kept per provider and its state never
+// has to be mirrored anywhere else.
+const probes = ref<Record<string, Promise<void> | undefined>>({})
+
+const probe = (provider: ProviderView) => {
+  probes.value[provider.id] = testModelProvider(provider.id)
+}
+
+const probeText = (status: string, error: unknown) =>
+  status === 'pending'
+    ? t('settings.providers.test.pending')
+    : status === 'error'
+      ? errorText(error)
+      : t('settings.providers.test.success')
 
 // The one confirmation popover covers every card, so the card under it is tracked here: `confirm`
 // carries no target of its own, and the trash button reports the provider on its way to opening it.
@@ -186,6 +202,24 @@ onMounted(() => {
                   :aria-label="t('settings.providers.enable')"
                   @change="toggle(provider, $event)"
                 />
+
+                <PHint :promise="probes[provider.id]" :duration="2000">
+                  <template #default="{ status }">
+                    <PButton
+                      icon
+                      size="xs"
+                      variant="ghost"
+                      :disabled="status === 'pending'"
+                      :title="t('settings.providers.test.label')"
+                      :aria-label="t('settings.providers.test.label')"
+                      @click="probe(provider)"
+                    >
+                      <ITablerPlugConnected />
+                    </PButton>
+                  </template>
+
+                  <template #content="{ status, error }">{{ probeText(status, error) }}</template>
+                </PHint>
 
                 <PButton
                   icon

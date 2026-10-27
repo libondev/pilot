@@ -5,8 +5,6 @@ defineProps<{
   data: TocItem[]
   source: VirtualListScrollSource | null
 }>()
-
-const log = console.log
 </script>
 
 <template>
@@ -16,11 +14,11 @@ const log = console.log
       :offset="48"
       :source="source"
       scroll-behavior="instant"
-      class="chat-toc-rail absolute flex flex-col bg-background-100 px-1 gap-2 left-0 px-1 z-10 top-1/2 -translate-y-1/2 max-h-full w-max"
+      class="chat-toc-rail absolute flex flex-col backdrop-blur-sm rounded-r-lg gap-2 left-1 z-10 top-1/2 -translate-y-1/2 max-h-full w-max"
       :aria-label="$t('chat.tocLabel')"
     >
       <template #item="{ item, active, select }">
-        <div data-toc-rail-item class="py-1 w-6 group" :data-label="item.label" @click="select">
+        <div data-toc-rail-item class="py-1 w-5 group" :data-label="item.label" @click="select">
           <button
             type="button"
             class="relative flex items-center rounded-sm h-1 rounded-full motion-safe:transition-all outline-none self-focus-ring"

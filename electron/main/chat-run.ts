@@ -8,19 +8,12 @@ import type {
 } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
+import type { FixedTokens } from './chat-compaction.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
-import type {
-  AssistantMessage,
-  Context,
-  JsonObject,
-  Message,
-  TextContent,
-  ToolCall,
-  ToolResultMessage,
-} from '@earendil-works/pi-ai'
+import type { AssistantMessage, Context, ToolCall } from '@earendil-works/pi-ai'
+import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
-import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import {
   appendRunChunk,
@@ -31,6 +24,7 @@ import {
   readChatSession,
   readSessionSystemPrompt,
   readSessionToolNames,
+  saveRunParts,
   updateSessionSystemPrompt,
   updateSessionTodos,
   updateSessionToolNames,
@@ -46,18 +40,31 @@ import {
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
 import { broadcastToWindows } from './broadcast.js'
+import { createDeltaBuffer } from './chat-delta.js'
+import {
+  budgetOf,
+  compactContext,
+  contextMessages,
+  estimateContextTokensFromAnchor,
+  pruneToolResults,
+  textOf,
+  toolResultText,
+  type CompactionResult,
+} from './chat-compaction.js'
 import { askUser, questionnaireOf } from './chat-questions.js'
+import { askLimitContinue, limitPauseOf } from './chat-limits.js'
 import { credentialStore } from './credentials.js'
 import { type InstructionFile, instructionFiles } from './instructions.js'
 import {
   declaredTools,
   forgetLoadedTools,
   resolveTools,
+  toolLimits,
   type ToolHost,
   type Toolset,
 } from './tools/index.js'
-import { loadToolsName } from './tools/load-tools.js'
 import { createPathResolver } from './tools/paths.js'
+import { searchToolsName } from './tools/search-tools.js'
 
 /**
  * The in-memory complement of what the store persists: which runs are in flight, how far their
@@ -68,11 +75,11 @@ import { createPathResolver } from './tools/paths.js'
 /**
  * The prompt index is the zero-round-trip way to discover a tool, so it is worth its tokens — but
  * only up to a point: past the cap the list would cost more than the schemas it spares, so the rest
- * is reachable through `loadTools` instead.
+ * is reachable through `searchTools` instead.
  */
 const deferredIndexLimit = 12
 
-const loadableHint = (deferred: Toolset['deferred']) => {
+const searchableHint = (deferred: Toolset['deferred']) => {
   if (!deferred.length) {
     return ''
   }
@@ -85,8 +92,10 @@ const loadableHint = (deferred: Toolset['deferred']) => {
 
   return [
     `These tools are available but not loaded yet: ${listed}.`,
-    rest > 0 ? `${rest} more can be loaded; call loadTools without names to list them.` : '',
-    'Call loadTools with their names to use them.',
+    rest > 0 ? `${rest} more are not listed here.` : '',
+    'When you are not sure whether a tool exists, search its name or description with `searchTools.query`.',
+    'Load what you need by exact name with `searchTools.tools`, and call a loaded tool directly from then on instead of searching for it again.',
+    'A search that matches nothing is not a dead end: call `searchTools` with no arguments to see the whole set, or try other English words.',
   ]
     .filter(Boolean)
     .join(' ')
@@ -139,7 +148,7 @@ const instructionsHint = (files: readonly InstructionFile[]) => {
 
 /**
  * The tools describe themselves: each declared tool appends its own guideline, and the ones that
- * are only registered are listed by name so the model knows what `loadTools` can bring in.
+ * are only registered are listed by name so the model knows what `searchTools` can bring in.
  */
 const systemPrompt = (
   roots: readonly NamedRoot[],
@@ -152,7 +161,7 @@ const systemPrompt = (
     instructionsHint(instructions),
     'Read a file before you change it. Answer clearly and concisely.',
     ...toolset.guidelines,
-    loadableHint(toolset.deferred),
+    searchableHint(toolset.deferred),
   ]
     .filter(Boolean)
     .join(' ')
@@ -161,18 +170,38 @@ const running = new Map<string, AbortController>()
 const partials = new Map<string, string>()
 const partialParts = new Map<string, ChatPart[]>()
 const runErrors = new Map<string, string>()
-// The conversation a window is showing. Only needed to tell a reply the user watched from one they
-// did not, and the app has a single window, so one value is enough.
-let activeSessionId: string | null = null
+// Compaction is memory state, like `running`: it never reaches the database status column. The
+// controller is what a deleted conversation aborts.
+const compacting = new Map<string, AbortController>()
+// Which conversation each window is showing, keyed by webContents id. Only needed to tell a reply the
+// user watched from one they did not; a window that closed drops its entry.
+const viewing = new Map<number, string>()
 
-export const setActiveSession = (id: string | null) => {
-  activeSessionId = id
+export const setActiveSession = (windowId: number, sessionId: string | null) => {
+  if (sessionId) {
+    viewing.set(windowId, sessionId)
+  } else {
+    viewing.delete(windowId)
+  }
 }
 
-export const isRunning = (id: string) => running.has(id)
+const isBeingViewed = (sessionId: string) => [...viewing.values()].includes(sessionId)
 
-/** Aborts the run in flight, or reports that there was none. */
-export const abortRun = (id: string) => Boolean(running.get(id)?.abort())
+/** Anything that changes the conversation waits for both: sending and compacting exclude each other. */
+export const isBusy = (id: string) => running.has(id) || compacting.has(id)
+
+/** Aborts the run in flight, or reports that there was none. `abort()` itself returns nothing. */
+export const abortRun = (id: string) => {
+  const controller = running.get(id)
+
+  if (!controller) {
+    return false
+  }
+
+  controller.abort()
+
+  return true
+}
 
 /**
  * Detaches a deleted conversation: the stream is stopped first, so a run that keeps writing into a
@@ -181,6 +210,8 @@ export const abortRun = (id: string) => Boolean(running.get(id)?.abort())
 export const dropRun = (id: string) => {
   running.get(id)?.abort()
   running.delete(id)
+  compacting.get(id)?.abort()
+  compacting.delete(id)
   partials.delete(id)
   runErrors.delete(id)
   forgetLoadedTools(id)
@@ -191,10 +222,7 @@ const broadcast = (event: ChatEvent) => broadcastToWindows(ipcChannels.chat.even
 // `running` is a lease held in memory, so the list the sidebar reads has to be assembled here rather
 // than in the store: a run left behind in another container must still show as busy.
 export const listSummaries = (): ChatSessionSummary[] =>
-  listChatSessions().map((session): ChatSessionSummary => ({
-    ...session,
-    status: running.has(session.id) ? 'running' : session.status,
-  }))
+  listChatSessions().map((session) => ({ ...session, running: running.has(session.id) }))
 
 export const broadcastSessions = () => {
   try {
@@ -213,12 +241,14 @@ export const broadcastContainers = () => {
 }
 
 export const stateOf = (session: ChatSession): ChatSessionState => ({
-  session: withHistoricalBreakdown(session),
+  session,
   streaming: running.has(session.id),
+  compacting: compacting.has(session.id),
   partial: partials.get(session.id) ?? '',
   parts: partialParts.get(session.id) ?? [],
   error: runErrors.get(session.id),
   questionnaire: questionnaireOf(session.id),
+  pause: limitPauseOf(session.id),
 })
 
 export const emitState = (session: ChatSession) => {
@@ -238,10 +268,10 @@ const settle = (session: ChatSession, error: string | undefined) => {
   partials.delete(session.id)
   partialParts.delete(session.id)
 
-  // A reply that lands in the conversation the user has open is already read. Focus is not part of
+  // A reply that lands in a conversation some window has open is already read. Focus is not part of
   // the test: DevTools or another window can hold it while the conversation is still in plain sight.
   // Writing it here rather than waiting for the renderer keeps the sidebar from flashing the dot.
-  if (activeSessionId === session.id) {
+  if (isBeingViewed(session.id)) {
     try {
       markSessionRead(session.id)
     } catch (writeError) {
@@ -251,107 +281,6 @@ const settle = (session: ChatSession, error: string | undefined) => {
 
   emitState(session)
   broadcastSessions()
-}
-
-const zeroUsage = () => ({
-  input: 0,
-  output: 0,
-  cacheRead: 0,
-  cacheWrite: 0,
-  totalTokens: 0,
-  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-})
-
-const toolArguments = (input: string): JsonObject => {
-  try {
-    const parsed: unknown = JSON.parse(input)
-
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as JsonObject)
-      : {}
-  } catch {
-    return {}
-  }
-}
-
-/**
- * Tool calls are replayed with their results, otherwise the model would see its own calls as
- * unanswered and repeat them. Thinking is dropped: without the provider's signature it is either
- * rejected (Anthropic) or billed again for nothing.
- */
-const toPiMessages = (session: ChatSession, provider: ModelProvider): Message[] => {
-  const messages: Message[] = []
-
-  for (const message of session.messages) {
-    const timestamp = Date.parse(message.createdAt) || Date.now()
-
-    if (message.role === 'user') {
-      messages.push({ role: 'user', content: message.content, timestamp })
-      continue
-    }
-
-    if (message.error || message.interrupted || !message.content) {
-      continue
-    }
-
-    const content: (TextContent | ToolCall)[] = []
-    const results: ToolResultMessage[] = []
-
-    for (const part of message.parts ?? []) {
-      if (part.type === 'text' && part.text) {
-        content.push({ type: 'text', text: part.text })
-        continue
-      }
-
-      // A call whose tool never returned has no result to replay and would only confuse the model
-      if (part.type === 'tool' && part.output !== undefined) {
-        content.push({
-          type: 'toolCall',
-          id: part.id,
-          name: part.name,
-          arguments: toolArguments(part.input),
-        })
-        results.push({
-          role: 'toolResult',
-          toolCallId: part.id,
-          toolName: part.name,
-          content: [{ type: 'text', text: part.output }],
-          isError: part.isError === true,
-          timestamp,
-        })
-      }
-    }
-
-    if (!content.length) {
-      content.push({ type: 'text', text: message.content })
-    }
-
-    messages.push({
-      role: 'assistant',
-      content,
-      api: provider.protocol,
-      provider: provider.id,
-      model: session.model.modelId,
-      usage: zeroUsage(),
-      stopReason: results.length ? 'toolUse' : 'stop',
-      timestamp,
-    })
-    messages.push(...results)
-  }
-
-  return messages
-}
-
-const textOf = (message: AssistantMessage) => {
-  let text = ''
-
-  for (const block of message.content) {
-    if (block.type === 'text') {
-      text += block.text
-    }
-  }
-
-  return text
 }
 
 const usageOf = (message: AssistantMessage): ChatUsage => ({
@@ -404,59 +333,6 @@ const withContextBreakdown = (
   }
 }
 
-/**
- * The fixed part is a pure function of the workspace, *the enabled tools* and the prompt: the
- * toggles change both the declarations and the guidelines, and a frozen prompt can differ between
- * two conversations in the same folder. All three are therefore in the key, or a conversation would
- * keep reporting the size of a prompt or a tool set it no longer uses. The prompt is hashed rather
- * than spelled out, because an instruction file can be long.
- */
-const fixedPromptCache = new Map<string, { systemPrompt: number; tools: number }>()
-
-const promptSignature = (prompt: string) =>
-  createHash('sha256').update(prompt).digest('hex').slice(0, 16)
-
-const fixedPromptTokensFor = (session: ChatSession, roots: readonly NamedRoot[]) => {
-  // Measured against the declarations this conversation actually sends, not the current settings
-  const tools = declaredTools(roots, session.id, readSessionToolNames(session.id) ?? undefined)
-  const prompt =
-    readSessionSystemPrompt(session.id) ?? systemPrompt(roots, instructionFiles(roots), tools)
-  // The declared names cover the toggles, the lazy switch and what this conversation loaded; the
-  // deferred ones matter too, because the prompt indexes them
-  const deferred = tools.deferred.map((tool) => tool.name).join(',')
-  const workspace = roots.map((root) => `${root.label}=${root.path}`).join('\n')
-  const key = `${workspace}\u0000${tools.names.join(',')}\u0000${deferred}\u0000${promptSignature(prompt)}`
-  let fixed = fixedPromptCache.get(key)
-
-  if (!fixed) {
-    fixed = {
-      systemPrompt: estimateTextTokens(prompt),
-      tools: estimateToolsTokens(tools.tools),
-    }
-    fixedPromptCache.set(key, fixed)
-  }
-
-  return fixed
-}
-
-/**
- * Replies stored before the split was tracked never learned their breakdown, but their measured
- * usage survives: estimating the same fixed parts again on read fills the history in without
- * re-running it. A reply that already carries one keeps what its own run recorded.
- */
-const withHistoricalBreakdown = (session: ChatSession): ChatSession => {
-  const fixed = fixedPromptTokensFor(session, workspaceOf(session))
-
-  return {
-    ...session,
-    messages: session.messages.map((message) =>
-      message.usage && !message.usage.context
-        ? { ...message, usage: withContextBreakdown(message.usage, fixed) }
-        : message,
-    ),
-  }
-}
-
 const runFailure = (detail?: string) =>
   new AppError('chat.runFailed', {
     message: redactSecrets(detail?.trim() || 'Unknown provider error'),
@@ -469,9 +345,6 @@ const aborted = () => new AppError('chat.aborted').message
 const snapshotIntervalMs = 500
 const snapshotChars = 1024
 
-/** A model that keeps calling tools must not keep the turn open forever. */
-const maxToolRounds = 24
-
 /**
  * The folders a run works in, the primary one first, so a run reaches the workspace it is filed
  * under: a `.code-workspace` contributes every folder it lists, not just the first. The built-in
@@ -483,6 +356,24 @@ const workspaceOf = (session: ChatSession): NamedRoot[] => {
   )
 
   return roots.length ? roots : [{ label: 'home', path: homedir() }]
+}
+
+/**
+ * The provider's entry for the model a conversation uses, with a runtime that resolves its key from
+ * the credential store. Sending and compacting both need the pair, and a model the provider no
+ * longer lists fails the same way in both.
+ */
+const openModel = (session: ChatSession, providers: ModelProvider[], provider: ModelProvider) => {
+  const resolveKey: ProviderKeyResolver = (entry) =>
+    entry.credentialId ? credentialStore.get(entry.credentialId) : undefined
+  const models = createModelRuntime(providers, resolveKey)
+  const model = models.getModel(provider.id, session.model.modelId)
+
+  if (!model) {
+    throw new AppError('chat.modelMissing', { model: session.model.modelId })
+  }
+
+  return { models, model }
 }
 
 /**
@@ -512,13 +403,13 @@ const promptFor = (session: ChatSession, roots: readonly NamedRoot[], toolset: T
 
 /**
  * A tool the model loaded joins the conversation for good, so the list only ever grows and stays in
- * the order it was first sent: `loadTools` keeps its place at the end and the prefix it is part of
+ * the order it was first sent: `searchTools` keeps its place at the end and the prefix it is part of
  * does not move.
  */
 const rememberToolNames = (names: readonly string[], added: readonly string[]) => {
-  const kept = names.filter((name) => name !== loadToolsName)
+  const kept = names.filter((name) => name !== searchToolsName)
 
-  return [...kept, ...added, ...(names.includes(loadToolsName) ? [loadToolsName] : [])]
+  return [...kept, ...added, ...(names.includes(searchToolsName) ? [searchToolsName] : [])]
 }
 
 const storeToolNames = (sessionId: string, names: readonly string[]) => {
@@ -548,6 +439,8 @@ const run = async (
   // The fixed part of the prompt, estimated once where the tools and the prompt text are built
   let fixedPromptTokens: { systemPrompt: number; tools: number } | undefined
   let detail: string | undefined
+  // Set when a budget stopped the run: the reply itself is intact, so this is the error it reports
+  let limitStop: string | undefined
   let text = ''
   let pending = ''
   let lastSnapshot = Date.now()
@@ -556,8 +449,41 @@ const run = async (
   const parts = partialParts.get(id) ?? []
   partialParts.set(id, parts)
 
+  const deltas = createDeltaBuffer((partId, delta) =>
+    broadcast({ type: 'delta', sessionId: id, partId, delta }),
+  )
+  const flushDelta = deltas.flush
+
+  // The whole run as parts, replaced on a structural change: the text journal cannot describe a tool
+  // step or a thinking block, and recovery is what reads this back. Growing text is throttled
+  // separately — every snapshot is the whole run, so following the 500ms text flush would rewrite
+  // every tool output several times a second.
+  const partsSnapshotIntervalMs = 2000
+  let lastPartsSnapshot = 0
+
+  const snapshotParts = (structural = false) => {
+    const now = Date.now()
+
+    if (!structural && now - lastPartsSnapshot < partsSnapshotIntervalMs) {
+      return
+    }
+
+    lastPartsSnapshot = now
+
+    try {
+      saveRunParts(runId, parts)
+    } catch (error) {
+      // Same rule as the text snapshot: losing it only weakens crash recovery
+      console.error('[chat] failed to snapshot the parts:', redactSecrets(messageOf(error)))
+    }
+  }
+
   // The renderer replaces a part by id, so a part that grows or gets its result is sent again whole
-  const emit = (part: ChatPart) => broadcast({ type: 'part', sessionId: id, part: { ...part } })
+  const emit = (part: ChatPart) => {
+    flushDelta()
+    broadcast({ type: 'part', sessionId: id, part: { ...part } })
+    snapshotParts(true)
+  }
 
   // Only the text that arrived since the previous commit is written, so the journal stays
   // append-only and its size is the size of the answer.
@@ -573,6 +499,8 @@ const run = async (
       appendRunChunk(runId, pending)
       pending = ''
       lastSnapshot = Date.now()
+      // The text grew since the last structural change; the parts snapshot has to grow with it
+      snapshotParts()
     } catch (error) {
       // A failed snapshot must not kill an answer the user is already reading: the full text is
       // written when the run finishes, and losing the snapshot only weakens crash recovery.
@@ -596,7 +524,7 @@ const run = async (
     last.text += delta
     snapshot()
     // Only the new chunk crosses IPC: sending the accumulated text would be quadratic in bytes
-    broadcast({ type: 'delta', sessionId: id, partId: last.id, delta })
+    deltas.push(last.id, delta)
   }
 
   const appendThinking = (delta: string, part: ChatPart) => {
@@ -605,24 +533,17 @@ const run = async (
     }
 
     part.text += delta
-    broadcast({ type: 'delta', sessionId: id, partId: part.id, delta })
+    deltas.push(part.id, delta)
   }
 
   try {
-    const resolveKey: ProviderKeyResolver = (entry) =>
-      entry.credentialId ? credentialStore.get(entry.credentialId) : undefined
     // A session can carry a level its model no longer offers; the request follows the curated list,
     // so the wire value stays what the effort slider is showing. `off` is only in that list when
     // the model itself declares it, so the others clamp it to their lowest stop.
     const declaredLevels =
       provider.models.find((entry) => entry.id === session.model.modelId)?.thinkingLevels ?? []
     const effort = clampThinkingLevel(session.effort, declaredLevels)
-    const models = createModelRuntime(providers, resolveKey)
-    const model = models.getModel(provider.id, session.model.modelId)
-
-    if (!model) {
-      throw new AppError('chat.modelMissing', { model: session.model.modelId })
-    }
+    const { models, model } = openModel(session, providers, provider)
 
     const roots = workspaceOf(session)
     const cwd = roots[0].path
@@ -646,7 +567,6 @@ const run = async (
         emitState(session)
       },
     }
-    const messages = toPiMessages(session, provider)
     // Executable calls, which grows when the model loads a tool mid-turn
     const byName = new Map<string, AgentTool<any>>()
     // Declarations still owed to the model. They are appended after a batch's tool results, so no
@@ -687,10 +607,72 @@ const run = async (
     }
 
     const prompt = promptFor(session, roots, toolset)
-    fixedPromptTokens = {
+    const fixed: FixedTokens = {
       systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(tools),
     }
+    fixedPromptTokens = fixed
+
+    const budget = budgetOf(model.contextWindow, model.maxTokens)
+    let messages = contextMessages(session, provider)
+    let estimate = estimateContextTokensFromAnchor(messages, fixed)
+
+    /**
+     * Compaction belongs to the run engine because it changes which messages the request sends. A
+     * successful one is applied to the in-memory session, so the next request replays from the new
+     * point without re-reading the row — and, for the automatic case, without touching the raw
+     * messages the window is showing.
+     */
+    const compact = async (estimateBefore: number) => {
+      // The same in-memory flag a manual compaction holds, so the window shows the state either way
+      compacting.set(id, controller)
+      emitState(session)
+
+      try {
+        const result = await compactContext({
+          session,
+          provider,
+          models,
+          model,
+          systemPrompt: prompt,
+          tools,
+          fixed,
+          budget,
+          signal: controller.signal,
+          estimateBefore,
+          automatic: true,
+        })
+
+        if (result.status === 'compacted') {
+          session.compaction = result.compaction
+          messages = contextMessages(session, provider)
+          estimate = estimateContextTokensFromAnchor(messages, fixed)
+        }
+
+        return result
+      } finally {
+        compacting.delete(id)
+        emitState(session)
+      }
+    }
+
+    // The cheapest room near the window is old tool output: a placeholder costs nothing and the
+    // model can call the tool again, which is cheaper than asking for a summary nobody wanted
+    if (budget.inputBudget > 0 && estimate >= budget.trigger) {
+      const pruned = pruneToolResults(messages)
+
+      if (pruned.saved > 0) {
+        messages = pruned.messages
+        estimate = Math.max(0, estimate - pruned.saved)
+      }
+    }
+
+    // Automatic compaction happens before the first request, never inside a tool round, and never
+    // when the cut could not make room
+    if (budget.inputBudget > 0 && estimate >= budget.trigger) {
+      await compact(estimate)
+    }
+
     // Without a level the adapters never ask for thinking, even on a model that supports it;
     // the session id lets providers that support session-aware caching reuse the prompt
     const options = {
@@ -699,7 +681,70 @@ const run = async (
       ...(effort === 'off' ? {} : { reasoning: effort }),
     }
 
-    for (let round = 0; round <= maxToolRounds; round += 1) {
+    const forModel = (message: AssistantMessage): AssistantMessage =>
+      provider.protocol === 'openai-completions' &&
+      message.content.some((block) => block.type === 'thinking')
+        ? { ...message, content: message.content.filter((block) => block.type !== 'thinking') }
+        : message
+
+    // Read here rather than with the prompt: these are run guards, not part of what the model sees
+    const limits = toolLimits()
+    let maxRounds = limits.maxRounds
+    let maxCalls = limits.maxCalls
+    let callsUsed = 0
+    let extensions = 0
+    let overflowRetried = false
+    let round = 0
+
+    /**
+     * Pauses the run on a spent budget. False means the run ends: the user stopped it, or every
+     * extension is gone. A long task is not a loop, and only the user can tell the two apart, so
+     * both limits ask instead of stopping.
+     */
+    const askBudget = async (reason: 'rounds' | 'calls', used: number, limit: number) => {
+      if (extensions >= limits.maxExtensions) {
+        limitStop = new AppError('chat.toolLimit').message
+
+        return false
+      }
+
+      const decision = await askLimitContinue({
+        sessionId: id,
+        reason,
+        used,
+        limit,
+        extensionsLeft: limits.maxExtensions - extensions,
+        signal: controller.signal,
+        notify: () => emitState(session),
+      })
+
+      if (decision === 'stop') {
+        controller.abort()
+
+        return false
+      }
+
+      extensions += 1
+      maxRounds += limits.maxRounds
+      maxCalls += limits.maxCalls
+
+      return true
+    }
+
+    while (true) {
+      if (round > 0 && (round >= maxRounds || callsUsed >= maxCalls)) {
+        const overCalls = callsUsed >= maxCalls
+        const canGo = await askBudget(
+          overCalls ? 'calls' : 'rounds',
+          overCalls ? callsUsed : round,
+          overCalls ? maxCalls : maxRounds,
+        )
+
+        if (!canGo) {
+          break
+        }
+      }
+
       const context: Context = {
         systemPrompt: prompt,
         messages,
@@ -726,6 +771,11 @@ const run = async (
       }
 
       for await (const event of stream) {
+        // Everything that is not a delta carries text of its own, so the buffer goes out first
+        if (!event.type.endsWith('_delta')) {
+          flushDelta()
+        }
+
         if (event.type === 'text_delta') {
           closeThinking()
           appendText(event.delta)
@@ -790,14 +840,40 @@ const run = async (
         current = await stream.result()
       }
 
-      final = current
-
       // The turn is over as far as the model is concerned unless it asked for tools
       if (current.stopReason !== 'toolUse' || !calls.length || controller.signal.aborted) {
+        // The provider can know about an overflow the local estimate missed. Resending is only safe
+        // while nothing of this attempt reached the window and no tool ran, so nothing is repeated
+        if (
+          !overflowRetried &&
+          !parts.length &&
+          !controller.signal.aborted &&
+          (isContextOverflow(current, model.contextWindow) ||
+            isRecoverableLength(current, model.maxTokens)) &&
+          (await compact(estimate)).status === 'compacted'
+        ) {
+          overflowRetried = true
+          continue
+        }
+
+        final = current
         break
       }
 
-      messages.push(current)
+      final = current
+      messages.push(forModel(current))
+
+      // A call without its result is not a valid transcript, so a batch goes in whole or not at all:
+      // one batch may carry several parallel calls that a per-call budget would have to cut in half
+      if (callsUsed + calls.length > maxCalls) {
+        const canGo = await askBudget('calls', callsUsed, maxCalls)
+
+        if (!canGo) {
+          break
+        }
+      }
+
+      callsUsed += calls.length
 
       for (const call of calls) {
         const part = parts.find((entry) => entry.type === 'tool' && entry.id === call.id)
@@ -813,7 +889,7 @@ const run = async (
           output = disabled.has(call.name)
             ? `The user disabled the "${call.name}" tool, so it cannot be used in this conversation.`
             : notLoaded.has(call.name)
-              ? `The "${call.name}" tool is available but not loaded yet; call loadTools with its name first.`
+              ? `The "${call.name}" tool is available but not loaded yet; load it with searchTools first.`
               : `Unknown tool: ${call.name}`
           isError = true
         } else {
@@ -840,7 +916,7 @@ const run = async (
           role: 'toolResult',
           toolCallId: call.id,
           toolName: call.name,
-          content: [{ type: 'text', text: output }],
+          content: [{ type: 'text', text: toolResultText(call.name, output) }],
           isError,
           timestamp: Date.now(),
           durationMs,
@@ -858,10 +934,16 @@ const run = async (
           timestamp: Date.now(),
         })
       }
+
+      round += 1
     }
   } catch (error) {
     detail = messageOf(error)
   }
+
+  // The last tokens of a run may still be in the buffer: the state broadcast below carries the whole
+  // reply, and a delta landing after it would append text the renderer already has
+  flushDelta()
 
   const wasAborted = controller.signal.aborted || final?.stopReason === 'aborted'
   let error: string | undefined
@@ -870,6 +952,8 @@ const run = async (
     error = aborted()
   } else if (final?.stopReason === 'error') {
     error = runFailure(final.errorMessage ?? detail)
+  } else if (limitStop) {
+    error = limitStop
   } else if (!final) {
     error = runFailure(detail)
   }
@@ -931,4 +1015,59 @@ export const beginTurn = (
   })
 
   return stateOf(session)
+}
+
+/**
+ * Manual compaction: the same work the automatic path does, run on a conversation the user asked to
+ * shrink. `compacting` is held in memory only, so a window that reloads mid-request still reads the
+ * stored status; the state event is what shows the progress.
+ */
+export const compactChatSession = async (
+  session: ChatSession,
+  providers: ModelProvider[],
+  provider: ModelProvider,
+): Promise<CompactionResult> => {
+  const id = session.id
+
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const controller = new AbortController()
+  compacting.set(id, controller)
+  emitState(session)
+
+  try {
+    const { models, model } = openModel(session, providers, provider)
+
+    // Declarations only: a summary request must never execute a tool, so nothing needs a live host
+    const roots = workspaceOf(session)
+    const toolset = declaredTools(roots, session.id, readSessionToolNames(session.id) ?? undefined)
+    // Not stored here: the run that follows builds the same text, and an idle conversation has no
+    // reason to write a prompt it will not send
+    const prompt =
+      readSessionSystemPrompt(session.id) ?? systemPrompt(roots, instructionFiles(roots), toolset)
+    const fixed: FixedTokens = {
+      systemPrompt: estimateTextTokens(prompt),
+      tools: estimateToolsTokens(toolset.tools),
+    }
+
+    return await compactContext({
+      session,
+      provider,
+      models,
+      model,
+      systemPrompt: prompt,
+      tools: toolset.tools,
+      fixed,
+      budget: budgetOf(model.contextWindow, model.maxTokens),
+      signal: controller.signal,
+      estimateBefore: estimateContextTokensFromAnchor(contextMessages(session, provider), fixed),
+      automatic: false,
+    })
+  } finally {
+    compacting.delete(id)
+    // Read back rather than patched: the point may have moved, or the write may have failed
+    emitState(readChatSession(id) ?? session)
+  }
 }
