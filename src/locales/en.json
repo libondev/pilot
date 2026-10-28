@@ -77,7 +77,14 @@
     "editMessage": "Edit message",
     "fork": "Fork from here",
     "copy": "Copy reply",
-    "copied": "Copied",
+    "modeMenu": "Send options",
+    "mode": {
+      "queue": "Queue message",
+      "queueDescription": "Send when the current reply finishes",
+      "interject": "Interject",
+      "interjectDescription": "Stop the current reply and send right away"
+    },
+    "queueRemove": "Remove from queue",
     "editCancel": "Cancel",
     "editingNotice": "Editing historical message, sending will be replaced.",
     "regenerate": "Regenerate",
@@ -98,7 +105,6 @@
   },
   "errors": {
     "chat": {
-      "aborted": "The request was stopped.",
       "busy": "This conversation is still running. Stop it before trying again.",
       "compactionFailed": "The history could not be compacted. Nothing was changed.",
       "invalid": "The request was invalid.",

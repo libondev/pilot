@@ -1,7 +1,6 @@
 import {
   app,
   BrowserWindow,
-  clipboard,
   Menu,
   nativeTheme,
   shell,
@@ -213,12 +212,6 @@ void app.whenReady().then(() => {
   registerCredentials()
   registerModelProviders()
   registerTools()
-
-  // The renderer's navigator.clipboard can silently fail in a packaged build, so replies are copied
-  // through the main process, where the write is synchronous and always succeeds
-  ipcMain.handle(ipcChannels.clipboard.writeText, (_event, text: unknown) => {
-    clipboard.writeText(typeof text === 'string' ? text : '')
-  })
   registerInstructions()
   registerChatSessions()
   return createWindow()

@@ -19,6 +19,7 @@ export const settingsKeys = {
   chat: {
     defaultModel: 'chat.defaultModel',
     efforts: 'chat.efforts',
+    sendMode: 'chat.sendMode',
   },
   tools: {
     // Only the overrides are stored: a tool whose id is absent keeps its own default

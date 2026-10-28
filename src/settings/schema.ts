@@ -79,6 +79,7 @@ export const settings = {
   // `providerId/modelId`, the key a model is remembered under; provider ids never contain a slash
   chatModel: define(settingsKeys.chat.defaultModel, z.string(), ''),
   chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),
+  sendMode: define(settingsKeys.chat.sendMode, z.enum(['queue', 'interject']), 'queue'),
   // Only the tools the user changed, so a tool added later keeps its own default
   toolToggles: define(settingsKeys.tools.toggles, z.record(z.string(), z.boolean()), {}),
   // Off: every enabled tool is declared, which is the cheapest thing to reason about

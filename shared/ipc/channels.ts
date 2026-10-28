@@ -8,9 +8,6 @@ export const ipcChannels = {
   window: {
     setChromeColors: 'window:set-chrome-colors',
   },
-  clipboard: {
-    writeText: 'clipboard:write-text',
-  },
   cli: {
     status: 'cli:status',
     install: 'cli:install',

@@ -40,7 +40,6 @@ import {
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
 import { broadcastToWindows } from './broadcast.js'
-import { createDeltaBuffer } from './chat-delta.js'
 import {
   budgetOf,
   compactContext,
@@ -51,8 +50,9 @@ import {
   toolResultText,
   type CompactionResult,
 } from './chat-compaction.js'
-import { askUser, questionnaireOf } from './chat-questions.js'
+import { createDeltaBuffer } from './chat-delta.js'
 import { askLimitContinue, limitPauseOf } from './chat-limits.js'
+import { askUser, questionnaireOf } from './chat-questions.js'
 import { credentialStore } from './credentials.js'
 import { type InstructionFile, instructionFiles } from './instructions.js'
 import {
@@ -337,8 +337,6 @@ const runFailure = (detail?: string) =>
   new AppError('chat.runFailed', {
     message: redactSecrets(detail?.trim() || 'Unknown provider error'),
   }).message
-
-const aborted = () => new AppError('chat.aborted').message
 
 // A crash costs at most one flush window of the reply. Writing on every token would commit thousands
 // of times per answer; writing less often would lose more than a sentence.
@@ -945,17 +943,30 @@ const run = async (
   // reply, and a delta landing after it would append text the renderer already has
   flushDelta()
 
+  // A tool that was still running when the run died never gets its result. Closing it here keeps the
+  // card from spinning forever, and gives the replay a call with an outcome to pair with — an
+  // unanswered call would be dropped from the transcript entirely.
+  for (const part of parts) {
+    if (part.type === 'tool' && part.output === undefined) {
+      part.output = '[aborted before the tool returned a result]'
+      part.isError = true
+      emit(part)
+    }
+  }
+
   const wasAborted = controller.signal.aborted || final?.stopReason === 'aborted'
   let error: string | undefined
 
-  if (wasAborted) {
-    error = aborted()
-  } else if (final?.stopReason === 'error') {
-    error = runFailure(final.errorMessage ?? detail)
-  } else if (limitStop) {
-    error = limitStop
-  } else if (!final) {
-    error = runFailure(detail)
+  // A stopped run reports no error: the outcome already records the stop, and an error here would
+  // land in the transcript as a failure block and keep an otherwise empty reply alive as a row
+  if (!wasAborted) {
+    if (final?.stopReason === 'error') {
+      error = runFailure(final.errorMessage ?? detail)
+    } else if (limitStop) {
+      error = limitStop
+    } else if (!final) {
+      error = runFailure(detail)
+    }
   }
 
   // Adapters that emit no deltas still put their text in the final message

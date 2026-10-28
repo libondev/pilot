@@ -1,6 +1,7 @@
 import type { ChatModelRef, ChatUsage, ModelChoice } from '../../../shared/chat/chat.js'
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
+import { defaultModelMaxTokens } from '../../../shared/providers/model-provider-schema.js'
 
 /**
  * How full one conversation's context is. A composable rather than module-level computeds: the
@@ -84,5 +85,61 @@ export const useChatContext = (
 
   const percent = computed(() => (limit.value > 0 ? (used.value / limit.value) * 100 : 0))
 
-  return { limit, measured, estimated, used, percent }
+  const maxTokens = computed(() => {
+    const model = toValue(session)?.model
+
+    return model
+      ? (toValue(models).find(
+          (entry) => entry.providerId === model.providerId && entry.modelId === model.modelId,
+        )?.maxTokens ?? defaultModelMaxTokens)
+      : 0
+  })
+
+  // Mirrors the main-process cut plan cheaply: the cut keeps the newest turn plus the fixed prefix
+  // and pays a summary out of summaryBudget, so it only runs when that beats the no-op by
+  // minReduction. Fewer than two complete replies above the point, or a saving under that bar, is a
+  // guaranteed no-op.
+  const compressible = computed(() => {
+    const source = toValue(session)
+    const point = source?.compaction
+
+    if (!source) {
+      return false
+    }
+
+    let latest: ChatUsage | undefined
+    let previous: ChatUsage | undefined
+
+    for (const message of source.messages) {
+      if (!message.usage) {
+        continue
+      }
+
+      if (point && Date.parse(message.createdAt) <= Date.parse(point.compactedAt)) {
+        continue
+      }
+
+      previous = latest
+      latest = message.usage
+    }
+
+    if (!latest || !previous) {
+      return false
+    }
+
+    const reserve = Math.max(1024, Math.round(limit.value * 0.03))
+    const inputBudget = Math.max(0, limit.value - maxTokens.value - reserve)
+    const summaryBudget = Math.max(1024, Math.round(inputBudget * 0.05))
+
+    // estimateBefore - estimateAfter, where estimateAfter = fixed + summaryBudget + newest turn
+    const saving =
+      previous.totalTokens -
+      (latest.context?.systemPrompt ?? 0) -
+      (latest.context?.tools ?? 0) -
+      summaryBudget
+
+    return saving >= inputBudget * 0.1
+  })
+
+  return { limit, measured, estimated, used, percent, compressible }
 }

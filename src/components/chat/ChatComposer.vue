@@ -1,13 +1,22 @@
 <script setup lang="ts">
 import type { ChatModelRef } from '../../../shared/chat/chat.js'
-import PaperAirplaneIcon from '@gdsicon/vue/paper-airplane'
-import PauseCircleIcon from '@gdsicon/vue/pause-circle'
 import { computed } from 'vue'
+import ITablerHourglass from '~icons/tabler/hourglass'
+import ITablerInbox from '~icons/tabler/inbox'
+import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
+import ITablerSend from '~icons/tabler/send'
 import { chatCatalog } from '../../composables/chat/catalog.js'
 import { chatComposer, composerEditing } from '../../composables/chat/composer.js'
 import { abortChat, setChatModel } from '../../composables/chat/conversations.js'
-import { activeChat, chatCompacting, chatStreaming } from '../../composables/chat/state.js'
+import {
+  activeChat,
+  chatCompacting,
+  chatQueue,
+  chatStreaming,
+  removeQueuedMessage,
+} from '../../composables/chat/state.js'
 import { useChatContext } from '../../composables/chat/use-chat-context.js'
+import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import ChatContextUsage from './ChatContextUsage.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
 
@@ -27,44 +36,68 @@ const {
   estimated,
   used: contextUsed,
   percent: contextPercent,
+  compressible: contextCompressible,
 } = useChatContext(
   () => activeChat.value?.session,
   () => chatCatalog.value.models,
 )
 
 const sendBtnDisabled = computed(() => {
-  if (!currentModel.value) {
+  if (!currentModel.value || chatCompacting.value) {
     return true
   }
 
-  // The button is the stop button while a run is in flight, so it has to stay clickable
-  if (chatStreaming.value) {
-    return false
-  }
-
-  if (chatCompacting.value) {
-    return true
-  }
-
+  // While a reply streams the button sends by the chosen mode, which still needs text
   return !chatComposer.value.trim()
 })
 
-const changeModel = (model: ChatModelRef) => {
-  void setChatModel(model)
+const mainButtonProps = computed(() => ({
+  icon: true,
+  class: chatStreaming.value ? 'text-red-900 bg-red-200 hover:bg-red-400' : '',
+  disabled: mainIsStop.value ? false : sendBtnDisabled.value,
+}))
+
+const actionIcon = computed(() =>
+  appSettings.value.sendMode === 'queue' && chatStreaming.value && chatComposer.value.trim()
+    ? ITablerHourglass
+    : ITablerSend,
+)
+
+// Only the two modes are options: stopping lives in the menu's footer slot, where selecting it
+// cannot pollute the controlled model value
+const modeOptions = computed(() => [
+  {
+    label: t('chat.mode.queue'),
+    value: 'queue',
+    description: t('chat.mode.queueDescription'),
+  },
+  {
+    label: t('chat.mode.interject'),
+    value: 'interject',
+    description: t('chat.mode.interjectDescription'),
+  },
+])
+
+const onModeChange = (value: unknown) => {
+  if (value === 'queue' || value === 'interject') {
+    void setSetting('sendMode', value)
+  }
 }
 
 const submit = () => {
-  const text = chatComposer.value.trim()
-
-  if (!text || !currentModel.value || chatStreaming.value || chatCompacting.value) {
+  if (sendBtnDisabled.value) {
     return
   }
 
-  emit('send', text)
+  emit('send', chatComposer.value.trim())
 }
 
-const onAction = () => {
-  if (chatStreaming.value) {
+// While a reply streams and the box is empty, the primary button is Stop; typing turns it back into
+// a send, which goes by the chosen mode
+const mainIsStop = computed(() => chatStreaming.value && !chatComposer.value.trim())
+
+const onMainClick = () => {
+  if (mainIsStop.value) {
     void abortChat()
 
     return
@@ -95,6 +128,28 @@ const onKeydown = (event: KeyboardEvent) => {
 
 <template>
   <div class="border flex flex-col bg-background-200 rounded-xl p-1 gap-1">
+    <div v-if="chatQueue.length" class="flex flex-col gap-1">
+      <div
+        v-for="item in chatQueue"
+        :key="item.id"
+        class="flex items-center gap-1.5 rounded-lg border bg-background-100 ps-2 pe-1 py-1 text-xs"
+      >
+        <ITablerInbox class="shrink-0 text-foreground-secondary" />
+
+        <span class="flex-1 truncate">{{ item.text }}</span>
+
+        <PButton
+          icon
+          size="xxs"
+          variant="ghost"
+          :title="t('chat.queueRemove')"
+          @click="removeQueuedMessage(item.id)"
+        >
+          <ITablerX />
+        </PButton>
+      </div>
+    </div>
+
     <div
       v-if="composerEditing"
       class="flex items-center gap-1 rounded-lg border bg-background-100 ps-2 pe-1 py-1 text-xs text-foreground-secondary"
@@ -121,7 +176,7 @@ const onKeydown = (event: KeyboardEvent) => {
     />
 
     <div class="flex items-center gap-1">
-      <ChatModelSelect :model-value="currentModel" @update:model-value="changeModel" />
+      <ChatModelSelect :model-value="currentModel" @update:model-value="setChatModel" />
 
       <ChatContextUsage
         :usage="measured"
@@ -129,22 +184,21 @@ const onKeydown = (event: KeyboardEvent) => {
         :used="contextUsed"
         :total="contextLimit"
         :percent="contextPercent"
+        :compressible="contextCompressible"
       />
 
       <div class="flex-1" />
 
-      <PButton
-        icon
-        class="rounded-br-lg"
-        :variant="chatStreaming ? 'ghost' : 'primary'"
-        :class="{ 'text-red-900 bg-red-200 hover:bg-red-400': chatStreaming }"
-        :title="chatStreaming ? t('chat.stop') : t('chat.send')"
-        :disabled="sendBtnDisabled"
-        @click="onAction"
+      <PSplitButton
+        position="top-end"
+        :options="modeOptions"
+        :model-value="appSettings.sendMode"
+        :main-button-props="mainButtonProps"
+        @change="onModeChange"
+        @main-click="onMainClick"
       >
-        <PauseCircleIcon v-if="chatStreaming" />
-        <PaperAirplaneIcon v-else />
-      </PButton>
+        <component :is="mainIsStop ? ITablerPlayerStopFilled : actionIcon" />
+      </PSplitButton>
     </div>
   </div>
 </template>

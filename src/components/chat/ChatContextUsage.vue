@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ChatCompactionOutcome, ChatUsage } from '../../../shared/chat/chat.js'
-import { computed, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { compactChat } from '../../composables/chat/conversations.js'
 import { activeDraft, chatCompacting, chatStreaming } from '../../composables/chat/state.js'
@@ -11,6 +11,7 @@ const props = defineProps<{
   used?: number
   total?: number
   percent?: number
+  compressible?: boolean
 }>()
 
 const { t, n } = useI18n()
@@ -64,24 +65,55 @@ const cacheHitRate = computed(() => {
 })
 
 const compaction = shallowRef<Promise<ChatCompactionOutcome | 'failed' | null>>()
+const compactionHint = shallowRef('')
+
+let hideTimer: ReturnType<typeof setTimeout> | undefined
+let promiseToken = 0
 
 const busy = computed(() => activeDraft.value || chatStreaming.value || chatCompacting.value)
 
-const hintText = (status: 'idle' | 'pending' | 'success' | 'error', value: unknown) => {
-  if (status === 'pending') {
-    return t('chat.context.compacting')
-  }
-
-  if (status === 'error' || value === 'failed') {
-    return t('chat.context.compactFailed')
-  }
-
-  return value === 'compacted' ? t('chat.context.compacted') : t('chat.context.compactNoop')
-}
-
-const compact = () => {
+const compactContext = () => {
+  const token = ++promiseToken
+  clearTimeout(hideTimer)
+  compactionHint.value = t('chat.context.compacting')
   compaction.value = compactChat()
+
+  compaction.value.then(
+    (value) => {
+      if (token !== promiseToken) {
+        return
+      }
+
+      compactionHint.value =
+        value === 'failed'
+          ? t('chat.context.compactFailed')
+          : value === 'compacted'
+            ? t('chat.context.compacted')
+            : t('chat.context.compactNoop')
+
+      clearCompactHint()
+    },
+    () => {
+      if (token !== promiseToken) {
+        return
+      }
+
+      compactionHint.value = t('chat.context.compactFailed')
+      clearCompactHint()
+    },
+  )
 }
+
+function clearCompactHint() {
+  hideTimer = setTimeout(() => {
+    compactionHint.value = ''
+  }, 2000)
+}
+
+onBeforeUnmount(() => {
+  clearTimeout(hideTimer)
+  promiseToken++
+})
 </script>
 
 <template>
@@ -113,14 +145,14 @@ const compact = () => {
         :total="total"
       />
 
-      <div class="border-t mbs-2 pbs-2 px-2 -mx-2">
-        <PHint :promise="compaction" :duration="3000" class="w-full">
-          <PButton size="sm" full-width :disabled="busy" @click="compact">
-            {{ t('chat.context.compact') }}
-          </PButton>
+      <div v-if="compressible" class="border-t mbs-2 pbs-2 px-2 -mx-2">
+        <div v-if="compactionHint" class="text-xs mbe-1 text-foreground-secondary">
+          {{ compactionHint }}
+        </div>
 
-          <template #content="{ status, value }">{{ hintText(status, value) }}</template>
-        </PHint>
+        <PButton size="sm" full-width :disabled="busy" @click="compactContext">
+          {{ t('chat.context.compact') }}
+        </PButton>
       </div>
     </template>
   </PPopover>

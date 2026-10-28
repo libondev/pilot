@@ -22,6 +22,8 @@ import { electronApi as api } from '../../ipc/electron-api.js'
 export const sessions = ref<ChatSessionSummary[]>([])
 export const containers = ref<ChatContainer[]>([])
 export const active = ref<ChatSessionState | null>(null)
+/** The conversation a mounted view shows; `active` outlives navigation and cannot say. */
+export const viewing = ref<string | null>(null)
 // A draft is a conversation with no stored session yet: `active` holds a synthesised state and this
 // flag decides whether the first message creates the session or appends to one.
 export const activeDraft = ref(false)
@@ -43,6 +45,16 @@ export const chatParts = computed<readonly ChatPart[]>(() => active.value?.parts
 export const chatQuestionnaire = computed(() => active.value?.questionnaire)
 /** The tool budget the open run is paused on; the prompt is shown while it is set. */
 export const chatPause = computed(() => active.value?.pause)
+
+/**
+ * Texts handed to the send button while a reply is streaming, sent in order when it ends. Volatile on
+ * purpose: the queue only exists to bridge one run, and a closed window has nothing left to queue.
+ */
+export const chatQueue = ref<{ id: string; text: string }[]>([])
+
+export const removeQueuedMessage = (id: string) => {
+  chatQueue.value = chatQueue.value.filter((item) => item.id !== id)
+}
 /** The plan the todoList tool maintains; the panel is shown while it holds anything. */
 export const chatTodos = computed(() => active.value?.session.todos ?? [])
 export const chatEffort = computed<ChatThinkingLevel>(
@@ -74,16 +86,18 @@ export const handleEvent = (event: ChatEvent) => {
   }
 
   if (event.type === 'state') {
-    const shown = active.value?.session.id === event.state.session.id
-    // The run of the conversation on screen just ended: the view that rendered the reply is the one
-    // report that cannot be stale, so it clears the mark the main process may have missed.
-    const ended = shown && active.value?.streaming === true && !event.state.streaming
+    const current = active.value
 
-    if (shown) {
-      active.value = event.state
+    if (!current || current.session.id !== event.state.session.id) {
+      return
     }
 
-    if (ended) {
+    active.value = event.state
+
+    // The run of the conversation on screen just ended: the view that rendered the reply is the one
+    // report that cannot be stale, so it clears the mark the main process may have missed. Judged off
+    // `viewing`, not the cache: a reply that lands while the user is on another page is still unread.
+    if (viewing.value === event.state.session.id && current.streaming && !event.state.streaming) {
       void api?.chat.markRead(event.state.session.id).catch(() => undefined)
     }
 

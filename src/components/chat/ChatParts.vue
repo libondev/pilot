@@ -55,10 +55,9 @@ const titleOf = (part: ThinkingPart) => {
     : t('chat.thought')
 }
 
-// The call is emitted before it runs, so a part without output is the one in flight
 const statusOf = (part: ToolPart) => {
   if (part.output === undefined) {
-    return 'running'
+    return props.streaming ? 'running' : 'error'
   }
 
   return part.isError ? 'error' : 'completed'

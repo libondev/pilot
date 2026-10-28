@@ -35,6 +35,7 @@ import {
   updateSessionEffort,
   updateSessionModel,
 } from '../../shared/chat/chat-store.js'
+import { beginEditRun, beginRegenerateRun } from '../../shared/chat/chat-store.js'
 import { isChatThinkingLevel, isWorkspaceFile } from '../../shared/chat/chat.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
@@ -42,15 +43,14 @@ import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { redactSecrets } from '../../shared/core/redact.js'
 import { CredentialError } from '../../shared/credentials/credential-store.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import { defaultModelContextWindow } from '../../shared/providers/model-provider-schema.js'
+import {
+  defaultModelContextWindow,
+  defaultModelMaxTokens,
+} from '../../shared/providers/model-provider-schema.js'
 import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
 import { answerLimit } from './chat-limits.js'
 import { answerQuestion } from './chat-questions.js'
-import {
-  beginEditRun,
-  beginRegenerateRun,
-} from '../../shared/chat/chat-store.js'
 import {
   abortRun,
   beginTurn,
@@ -314,6 +314,7 @@ const catalog = (): ChatModelCatalog => {
             modelName: model.name ?? model.id,
             thinkingLevels: model.thinkingLevels ?? [],
             contextWindow: model.contextWindow ?? defaultModelContextWindow,
+            maxTokens: model.maxTokens ?? defaultModelMaxTokens,
             available:
               provider.auth === 'none' ||
               (provider.credentialId !== undefined && credentialIds.has(provider.credentialId)),

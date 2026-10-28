@@ -348,6 +348,8 @@ export type ModelChoice = {
   available: boolean
   /** Already defaulted in the main process, so the chat can report usage against it. */
   contextWindow: number
+  /** Already defaulted in the main process, so the chat can size the compaction budget. */
+  maxTokens: number
 }
 
 /** Named apart from `shared/providers/model-catalog.ts`, which describes model *limits*, not choices. */

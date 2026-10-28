@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import type { ChatAnswers, ChatLimitDecision } from '../../../shared/chat/chat.js'
 import type { TocItem, VirtualListScrollSource } from 'pxd'
+import type { BubbleGroup } from 'pxd'
 import { useHotkey } from '@tanstack/vue-hotkeys'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
 import { beginComposerEdit, cancelComposerEdit } from '../../composables/chat/composer.js'
 import {
+  adoptChat,
   answerChatLimit,
   answerChatQuestion,
   duplicateChat,
   openChat,
   openDraft,
   regenerateChat,
+  revalidateChat,
   sendChat,
   setActiveChat,
 } from '../../composables/chat/conversations.js'
@@ -31,7 +34,6 @@ import {
 } from '../../composables/chat/state.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { errorText } from '../../i18n/errors.js'
-import { electronApi as api } from '../../ipc/electron-api.js'
 import ChatComposer from './ChatComposer.vue'
 import ChatParts from './ChatParts.vue'
 import ChatTocRail from './ChatTocRail.vue'
@@ -46,6 +48,8 @@ const props = defineProps<{ sessionId?: string; containerId?: string }>()
 
 const router = useRouter()
 const { t, d } = useI18n()
+
+const bubbleGroupRef = shallowRef<InstanceType<typeof BubbleGroup>>()
 
 // A session page carries no container, and the open conversation outlives navigation, so the
 // container comes from the list unless the open conversation is the one on screen.
@@ -86,12 +90,6 @@ const chatItems = computed(() => {
   return chatStreaming.value ? [...messages, streamingItem] : messages
 })
 
-// --- conversation outline rail --------------------------------------------------------------------
-// The rail's entries come from the session data (every question, not just the rendered ones); PToc's
-// data mode tracks and jumps through the group's `scrollSource`, so nothing scans the DOM.
-
-const group = ref<{ scrollSource: VirtualListScrollSource } | null>(null)
-
 const tocEntries = computed<ChatTocEntry[]>(() => {
   const entries: ChatTocEntry[] = []
 
@@ -110,7 +108,7 @@ const tocData = computed<TocItem[]>(() =>
 
 // The outline lists only the questions, so its row indexes are remapped onto the list's.
 const scrollSource = computed<VirtualListScrollSource | null>(() => {
-  const source = group.value?.scrollSource
+  const source = bubbleGroupRef.value?.scrollSource
 
   if (!source) {
     return null
@@ -159,7 +157,8 @@ const open = (id: string | undefined) => {
   // flash the loading state over the reply. It still has to be reported: the draft page that
   // started it reported no conversation at all.
   if (activeChat.value?.session.id === id) {
-    setActiveChat(id)
+    adoptChat(id)
+    void revalidateChat(id)
 
     return
   }
@@ -262,20 +261,6 @@ const regenerate = (messageId: string) => {
   })
 }
 
-// Replies are copied through the main process: the renderer's navigator.clipboard can silently fail
-// in a packaged build, which is exactly what "the copy button does nothing" was
-const copiedId = ref<string | undefined>()
-let copiedTimer: ReturnType<typeof setTimeout> | undefined
-
-const copyReply = async (item: { id: string; content: string }) => {
-  await api?.clipboard.writeText(item.content)
-  copiedId.value = item.id
-  clearTimeout(copiedTimer)
-  copiedTimer = setTimeout(() => {
-    copiedId.value = undefined
-  }, 1500)
-}
-
 // A fork copies the conversation up to this message and opens the copy; the original stays as it is
 const forkingSeq = ref<number | undefined>()
 
@@ -355,14 +340,13 @@ onUnmounted(() => {
     <PNote v-if="requestError" variant="error" class="mx-2 mt-2">{{ requestError }}</PNote>
 
     <PBubbleGroup
-      ref="group"
+      ref="bubbleGroupRef"
       virtual
       class="min-h-0 flex-1 ps-7 pe-4 py-4 scrollbar-gutter-stable"
       data-key="id"
       :over-scan="3"
       :item-size="96"
       :data="chatItems"
-      pause-on-interact
     >
       <template #item="{ item }">
         <PBubble v-if="item.kind === 'streaming'" role="assistant" variant="ghost">
@@ -380,25 +364,26 @@ onUnmounted(() => {
 
           <template v-else>{{ item.content }}</template>
 
-          <PNote v-if="item.interrupted" variant="warning">
+          <PNote v-if="item.interrupted" variant="warning" class="not-first:mbs-2">
             {{ t('chat.interrupted') }}
           </PNote>
 
-          <PNote v-else-if="item.error" variant="error">
+          <PNote v-else-if="item.error" variant="error" class="not-first:mbs-2">
             {{ errorText(item.error) }}
           </PNote>
 
           <template v-if="item.role === 'assistant'" #footer>
             <div
-              class="flex items-center text-xs gap-1 text-foreground-secondary ps-2.5 empty:hidden opacity-0 group-hover/bubble:opacity-100"
+              class="flex items-center gap-1 text-foreground-secondary ps-2.5 opacity-0 group-hover/bubble:opacity-100"
             >
               <PCopyButton
+                v-if="!item.error"
                 icon
                 size="xxs"
                 variant="ghost"
                 class="text-gray-900"
                 :text="item.content"
-                :title="copiedId === item.id ? t('chat.copied') : t('chat.copy')"
+                :title="t('chat.copy')"
               />
 
               <PButton
@@ -446,11 +431,8 @@ onUnmounted(() => {
           </template>
 
           <template v-else-if="item.role === 'user'" #footer>
-            <div
-              class="flex justify-end gap-1 mbs-0.5 items-center empty:hidden opacity-0 group-hover/bubble:opacity-100"
-            >
+            <div class="flex items-center gap-1 opacity-0 group-hover/bubble:opacity-100">
               <PButton
-                v-if="lastPromptId === item.id"
                 icon
                 size="xxs"
                 variant="ghost"
@@ -460,15 +442,6 @@ onUnmounted(() => {
               >
                 <ITablerPencil />
               </PButton>
-
-              <PCopyButton
-                icon
-                size="xxs"
-                variant="ghost"
-                class="text-gray-900"
-                :text="item.content"
-                :title="copiedId === item.id ? t('chat.copied') : t('chat.copy')"
-              />
             </div>
           </template>
         </PBubble>

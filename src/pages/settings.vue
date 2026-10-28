@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import type { SettingsSection } from '../settings/sections.js'
 import type { Component } from 'vue'
-import ChevronLeftIcon from '@gdsicon/vue/chevron-left'
 import AppearanceSection from '../components/settings/AppearanceSection.vue'
 import GeneralSection from '../components/settings/GeneralSection.vue'
 import InstructionsSection from '../components/settings/InstructionsSection.vue'
 import ModelProvidersSection from '../components/settings/ModelProvidersSection.vue'
 import ToolsSection from '../components/settings/ToolsSection.vue'
 import { appSettings, appSettingsError, setSetting } from '../composables/use-app-settings.js'
+import { useSidebarContext } from '../contexts/sidebar.js'
 import { isSettingsSection } from '../settings/sections.js'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+
+const { sizes, collapsed, minSize, defaultSizes } = useSidebarContext()
 
 const sectionFromQuery = (value: unknown): SettingsSection | undefined =>
   isSettingsSection(value) ? value : undefined
@@ -77,38 +79,49 @@ const navOptions = computed(() => [
 </script>
 
 <template>
-  <section class="flex size-full min-h-0 w-full">
-    <aside class="flex w-60 shrink-0 flex-col bg-background-200 border-r">
-      <div class="border-b p-2">
-        <PLinkButton full-width variant="ghost" :text="t('settings.backHome')" href="/">
-          <template #prefix>
-            <ChevronLeftIcon />
+  <PResizable
+    v-model="sizes"
+    v-model:collapsed="collapsed"
+    :min-size="minSize"
+    :default-value="defaultSizes"
+    unit="px"
+    class="size-full"
+  >
+    <template #leading>
+      <aside class="flex size-full flex-col bg-background-200">
+        <div class="border-b p-2">
+          <PLinkButton full-width variant="ghost" :text="t('settings.backHome')" href="/">
+            <template #prefix>
+              <ITablerCornerUpLeft />
+            </template>
+          </PLinkButton>
+        </div>
+
+        <PList
+          v-model="active"
+          :options="navOptions"
+          class="min-h-0 flex-1 bg-background-200!"
+          item-class="pe-2! data-[checked=true]:bg-gray-alpha-100 [&_.pxd-list-item--checked]:hidden"
+        >
+          <template #item="{ item }">
+            <span class="flex min-w-0 items-center gap-2 truncate text-sm">
+              {{ item.label }}
+            </span>
           </template>
-        </PLinkButton>
+        </PList>
+      </aside>
+    </template>
+
+    <template #trailing>
+      <div class="h-full overflow-y-auto flex flex-col px-6 pbs-4 pbe-16">
+        <PNote v-if="appSettingsError" variant="error" :text="appSettingsError" />
+
+        <div class="max-w-2xl">
+          <component :is="sectionViews[active]" />
+        </div>
       </div>
-
-      <PList
-        v-model="active"
-        :options="navOptions"
-        class="min-h-0 flex-1 bg-background-200!"
-        item-class="pe-2! data-[checked=true]:bg-gray-alpha-100 [&_.pxd-list-item--checked]:hidden"
-      >
-        <template #item="{ item }">
-          <span class="flex min-w-0 items-center gap-2 truncate text-sm">
-            {{ item.label }}
-          </span>
-        </template>
-      </PList>
-    </aside>
-
-    <div class="min-h-0 flex-1 overflow-y-auto flex flex-col px-6 pbs-4 pbe-16 w-full">
-      <PNote v-if="appSettingsError" variant="error" :text="appSettingsError" />
-
-      <div class="max-w-2xl">
-        <component :is="sectionViews[active]" />
-      </div>
-    </div>
-  </section>
+    </template>
+  </PResizable>
 </template>
 
 <route lang="yaml">

@@ -224,17 +224,12 @@ const setLimit = (
 
         <div class="sm:col-span-2">
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="flex shrink-0 items-center gap-2">
-              <PToggle
-                :model-value="thinks(model)"
-                :aria-label="t('settings.providers.form.thinking')"
-                @change="setThinks(model, $event)"
-              />
-
-              <span class="text-xs font-medium text-foreground">
-                {{ t('settings.providers.form.thinking') }}
-              </span>
-            </div>
+            <PToggle
+              :model-value="thinks(model)"
+              :aria-label="t('settings.providers.form.thinking')"
+              :active-label="t('settings.providers.form.thinking')"
+              @change="setThinks(model, $event)"
+            />
 
             <PToggleButtonGroup
               size="xs"

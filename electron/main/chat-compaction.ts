@@ -94,7 +94,10 @@ const piMessagesOf = (
     return [{ role: 'user', content: message.content, timestamp }]
   }
 
-  if (message.error || message.interrupted || !message.content) {
+  // A stopped or failed run is still part of what happened: the prompt before it must not sit
+  // unanswered, so a reply cut mid-sentence replays as what it was. Only a message with nothing at
+  // all — a request that died before producing a byte — has nothing to replay.
+  if (!message.content && !message.parts?.length) {
     return []
   }
 
@@ -138,8 +141,12 @@ const piMessagesOf = (
   // Rows written before parts existed hold their reply in `content` alone
   const kept = rounds.filter((round) => round.content.length)
 
-  if (!kept.length) {
+  if (!kept.length && message.content) {
     kept.push({ content: [{ type: 'text', text: message.content }], results: [] })
+  }
+
+  if (!kept.length) {
+    return []
   }
 
   const last = kept.length - 1
@@ -209,12 +216,50 @@ const summaryMessage = (compaction: ChatContextCompaction): UserMessage => ({
   timestamp: Date.parse(compaction.compactedAt) || 0,
 })
 
+/**
+ * A prompt whose run was stopped before producing a byte has no reply to replay, and two user
+ * messages in a row read to the model like one was never seen — one model answered a "重试" that
+ * had a question sitting unanswered ahead of it. Claude Code writes the same sentinel into its
+ * transcript. The text and timestamp are deterministic, so the prefix stays cacheable.
+ */
+const interruptedSentinel = '[Request interrupted by the user before any answer]'
+
+const repairUnansweredPrompts = (
+  messages: Message[],
+  provider: ModelProvider,
+  modelId: string,
+): Message[] => {
+  const repaired: Message[] = []
+
+  for (const message of messages) {
+    const previous = repaired.at(-1)
+
+    if (message.role === 'user' && previous?.role === 'user') {
+      repaired.push({
+        role: 'assistant',
+        content: [{ type: 'text', text: interruptedSentinel }],
+        api: provider.protocol as Api,
+        provider: provider.id,
+        model: modelId,
+        usage: replayUsage(undefined),
+        stopReason: 'stop',
+        timestamp: previous.timestamp,
+      })
+    }
+
+    repaired.push(message)
+  }
+
+  return repaired
+}
+
 /** The messages a request sends: the compaction summary, then everything above its seq. */
 export const contextMessages = (session: ChatSession, provider: ModelProvider): Message[] => {
   const compaction = session.compaction
   const replay = replayFrom(session, provider, compaction?.compactedSeq ?? 0)
+  const messages = repairUnansweredPrompts(replay.messages, provider, session.model.modelId)
 
-  return compaction ? [summaryMessage(compaction), ...replay.messages] : replay.messages
+  return compaction ? [summaryMessage(compaction), ...messages] : messages
 }
 
 // --- tool output pruning -------------------------------------------------------------------------
@@ -225,7 +270,8 @@ const pruneMinChars = 500
 /** How many of the newest turns keep their tool output in full. */
 const keepToolTurns = 2
 
-const prunedPlaceholder = '[tool output omitted to save context — call the tool again if you need it]'
+const prunedPlaceholder =
+  '[tool output omitted to save context — call the tool again if you need it]'
 
 export type PrunedContext = {
   messages: Message[]

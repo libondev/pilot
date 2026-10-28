@@ -360,7 +360,7 @@ const save = async () => {
         </span>
 
         <PInput
-          v-model="draft.name"
+          v-model.trim="draft.name"
           :placeholder="t('settings.providers.form.namePlaceholder')"
           autofocus
         />
@@ -372,7 +372,7 @@ const save = async () => {
         </span>
 
         <PInput
-          v-model="draft.baseUrl"
+          v-model.trim="draft.baseUrl"
           :placeholder="t('settings.providers.form.baseUrlPlaceholder')"
           autocomplete="off"
         />
@@ -426,7 +426,7 @@ const save = async () => {
         </div>
 
         <PInput
-          v-model="draft.apiKey"
+          v-model.trim="draft.apiKey"
           password
           :disabled="removeKey || !credentialAvailability.available"
           :placeholder="apiKeyPlaceholder"
@@ -469,7 +469,7 @@ const save = async () => {
             <span class="text-xs text-foreground-secondary">{{ t(`chat.effort.${level}`) }}</span>
 
             <PInput
-              v-model="thinkingParamsText[level]"
+              v-model.trim="thinkingParamsText[level]"
               :placeholder="level === 'off' ? thinkingParamsPlaceholder : ''"
               autocomplete="off"
             />

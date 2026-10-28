@@ -18,6 +18,7 @@ import type {
 import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { errorPayload } from '../core/app-error.js'
 import { chatDatabase, transaction } from './chat-db.js'
 import {
   chatSessionIdPattern,
@@ -160,6 +161,10 @@ const usageOf = (row: MessageRow): ChatUsage | undefined => {
 const messageOf = (row: MessageRow): ChatMessage => {
   const usage = usageOf(row)
   const parts = parseChatParts(row.parts)
+  // A run the user stopped (stop button or interject) is not a failure, so `chat.aborted` must not
+  // reach the renderer as a message error
+  const error =
+    row.error && errorPayload(row.error)?.code !== 'chat.aborted' ? row.error : undefined
 
   return {
     id: row.id,
@@ -168,12 +173,17 @@ const messageOf = (row: MessageRow): ChatMessage => {
     content: row.content,
     createdAt: row.created_at,
     ...(parts?.length ? { parts } : {}),
-    ...(row.error ? { error: row.error } : {}),
+    ...(error ? { error } : {}),
     ...(row.interrupted ? { interrupted: true } : {}),
     ...(usage ? { usage } : {}),
     ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
   }
 }
+
+// A row with no text, no parts and no note has nothing to render: a run stopped before its first
+// token used to leave one behind
+const isBlank = (message: ChatMessage) =>
+  !message.content.trim() && !message.parts?.length && !message.error && !message.interrupted
 
 const runStatusOf = (value: string | null): ChatRunStatus | null => {
   if (value === 'done' || value === 'error' || value === 'interrupted') {
@@ -465,7 +475,7 @@ export const readChatSession = (id: string): ChatSession | undefined => {
     updatedAt: row.updated_at,
     model: { providerId: row.provider_id, modelId: row.model_id },
     effort: effortOf(row.effort),
-    messages: messages.map(messageOf),
+    messages: messages.map(messageOf).filter((message) => !isBlank(message)),
     todos: parseChatTodos(row.todos),
     ...(compaction ? { compaction } : {}),
   }
@@ -825,7 +835,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
 
     const untilSeq = input.untilSeq ?? Number.MAX_SAFE_INTEGER
     const now = new Date().toISOString()
-    const title = source.title ? `${source.title} (copy)` : source.title
+    const title = source.title ? `forked · ${source.title}` : source.title
     // A summary covering messages the copy does not own is dropped, the way any cut past it would
     const compacted = source.context_compacted_seq
     const keepCompaction = compacted !== null && compacted <= untilSeq
@@ -889,11 +899,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
     return input.newId
   })
 
-export const beginRegenerateRun = (input: {
-  sessionId: string
-  runId: string
-  replyId: string
-}) =>
+export const beginRegenerateRun = (input: { sessionId: string; runId: string; replyId: string }) =>
   transaction(() => {
     const db = chatDatabase()
     const sessionId = assertSessionId(input.sessionId)
@@ -1021,8 +1027,6 @@ export const saveRunParts = (runId: string, parts: readonly ChatPart[]) => {
 
 export type RunOutcome = 'done' | 'error' | 'aborted'
 
-
-
 export type FinishRunInput = {
   runId: string
   content: string
@@ -1111,10 +1115,7 @@ export const recoverInterruptedRuns = () =>
       // be ahead of the other by one flush window, and text is what a reader can still read.
       const parts = snapshot ? parseChatParts(snapshot.parts) : undefined
       const content =
-        text ||
-        (parts ?? [])
-          .flatMap((part) => (part.type === 'text' ? [part.text] : []))
-          .join('')
+        text || (parts ?? []).flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
       const stored = db.prepare('select 1 from messages where id = ?').get(run.message_id)
       const now = new Date().toISOString()
 

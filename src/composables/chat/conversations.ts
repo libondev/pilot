@@ -7,6 +7,7 @@ import type {
   ChatThinkingLevel,
 } from '../../../shared/chat/chat.js'
 import type { ElectronApi } from '../../../shared/ipc/ipc-api.js'
+import { watch } from 'vue'
 import {
   clampThinkingLevel,
   defaultChatContainerId,
@@ -35,11 +36,14 @@ import {
 import {
   active,
   activeDraft,
+  chatQueue,
+  chatStreaming,
   containers,
   handleEvent,
   loading,
   refreshChatState,
   requestError,
+  viewing,
 } from './state.js'
 
 /**
@@ -89,7 +93,11 @@ export const initChat = async () => {
 }
 
 /** Reports which conversation is on screen; a reply that finishes while it is open counts as read. */
-export const setActiveChat = (id: string | null) => api?.chat.setActive(id)
+export const setActiveChat = (id: string | null) => {
+  viewing.value = id
+
+  api?.chat.setActive(id)
+}
 
 /** Adds the container an answered request names, then re-reads the list the sidebar renders. */
 const addContainer = async (
@@ -199,6 +207,10 @@ const rememberChatEffort = (model: ChatModelRef, effort: ChatThinkingLevel) => {
   })
 }
 
+// A draft is the same conversation across navigation, so its id has to survive the remount as well:
+// the text stored against it is what the box shows again.
+const draftIds = new Map<string, string>()
+
 /**
  * Opens the empty conversation the index page shows. It lives only in the renderer: nothing is
  * written, and the session is created by its first message, so opening one leaves nothing behind.
@@ -207,18 +219,28 @@ export const openDraft = (containerId: string = defaultChatContainerId) => {
   flushComposerSave()
   dropComposerEdit()
 
-  const now = new Date().toISOString()
-  const model = rememberedChatModel()
-
   openGeneration += 1
   loading.value = false
   requestError.value = ''
   activeDraft.value = true
   setActiveChat(null)
+
+  const id = draftIds.get(containerId) ?? crypto.randomUUID()
+
+  draftIds.set(containerId, id)
+
+  // Already this draft: rebuilding it would wipe the box, which still holds its text
+  if (active.value?.session.id === id) {
+    return
+  }
+
+  const now = new Date().toISOString()
+  const model = rememberedChatModel()
+
   active.value = {
     session: {
       version: 1,
-      id: crypto.randomUUID(),
+      id,
       containerId,
       title: '',
       createdAt: now,
@@ -306,13 +328,92 @@ export const openChat = async (id: string) => {
   }
 }
 
+/**
+ * Adopts the conversation already in memory for a route that names it, and invalidates an open
+ * still in flight: the newest route wins even when it needs no load, or a slow earlier reply would
+ * land on it.
+ */
+export const adoptChat = (id: string) => {
+  openGeneration += 1
+  loading.value = false
+  requestError.value = ''
+  setActiveChat(id)
+}
+
+/** Re-reads the conversation already on screen without a loading state; the store may have moved. */
+export const revalidateChat = async (id: string) => {
+  if (!api) {
+    return
+  }
+
+  // An unset result is a failed call, which leaves the cached copy as the best there is
+  const state = await api.chat.get(id).catch(() => undefined)
+  const current = active.value
+
+  // A run in flight is ahead of the store: its partial text is not written yet. A draft has nothing
+  // stored to compare against — its text lives in the box
+  if (
+    !current ||
+    state === undefined ||
+    current.session.id !== id ||
+    current.streaming ||
+    activeDraft.value
+  ) {
+    return
+  }
+
+  if (!state) {
+    active.value = null
+    requestError.value = errorText(new AppError('chat.notFound'))
+
+    return
+  }
+
+  if (state.session.updatedAt !== current.session.updatedAt) {
+    active.value = state
+  }
+}
+
+/** Resolves once the open conversation's run is over (or there was none). */
+const streamingSettled = () =>
+  new Promise<void>((resolve) => {
+    if (!chatStreaming.value) {
+      resolve()
+
+      return
+    }
+
+    const stop = watch(chatStreaming, (streaming) => {
+      if (!streaming) {
+        stop()
+        resolve()
+      }
+    })
+  })
+
 /** Returns the id of the conversation the message went to, or null when nothing was sent. */
-export const sendChat = async (text: string) => {
+export const sendChat = async (text: string): Promise<string | null> => {
   const state = active.value
   const model = state?.session.model
 
   // A run cannot start without a model, so a draft needs one picked before its first message
-  if (!api || !state || !model || state.streaming || !text.trim()) {
+  if (!api || !state || !model || !text.trim()) {
+    return null
+  }
+
+  // While a reply streams the send button acts by the chosen mode: hold the text until the run ends,
+  // or stop the run right away and send as the next message
+  if (state.streaming) {
+    if (appSettings.value.sendMode === 'interject') {
+      await abortChat()
+      await streamingSettled()
+
+      return sendChat(text)
+    }
+
+    chatQueue.value = [...chatQueue.value, { id: crypto.randomUUID(), text: text.trim() }]
+    setComposer('')
+
     return null
   }
 
@@ -322,7 +423,11 @@ export const sendChat = async (text: string) => {
   // failure keeps both the box and the edit alive
   if (composerEdit.value) {
     try {
-      const snapshot = await api.chat.editResend(state.session.id, composerEdit.value.messageId, text)
+      const snapshot = await api.chat.editResend(
+        state.session.id,
+        composerEdit.value.messageId,
+        text,
+      )
 
       composer.value = ''
       composerEdit.value = undefined
@@ -365,6 +470,8 @@ export const sendChat = async (text: string) => {
       : await api.chat.send(state.session.id, text)
 
     activeDraft.value = false
+    // The draft is a stored conversation now: the next empty page needs an id of its own
+    draftIds.delete(state.session.containerId)
 
     const current = active.value
 
@@ -587,3 +694,25 @@ export const deleteChat = async (id: string) => {
     requestError.value = errorText(cause)
   }
 }
+
+// A module-level watcher on purpose: the queue belongs to the app, not to a mounted component, so a
+// run that ends while the user is on another page still sends what was queued. One message per run —
+// the next one waits for its own end, which keeps the transcript in the user's sending order.
+watch(
+  chatStreaming,
+  async (streaming, was) => {
+    if (was && !streaming && chatQueue.value.length) {
+      while (chatQueue.value.length && !chatStreaming.value) {
+        const next = chatQueue.value[0]
+
+        chatQueue.value = chatQueue.value.slice(1)
+
+        // A failed send puts the text back into the box, which is where a queued message belongs
+        if (!(await sendChat(next.text))) {
+          break
+        }
+      }
+    }
+  },
+  { flush: 'post' },
+)

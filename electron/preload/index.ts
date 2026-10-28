@@ -37,10 +37,6 @@ const api: ElectronApi = {
     ipcRenderer.send(ipcChannels.window.setChromeColors, colors),
   // The path has to be read here: the renderer is sandboxed and a `File` carries none it can see
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
-  clipboard: {
-    writeText: (text: string) =>
-      ipcRenderer.invoke(ipcChannels.clipboard.writeText, text) as Promise<void>,
-  },
   cli: {
     status: () => ipcRenderer.invoke(ipcChannels.cli.status) as Promise<boolean>,
     install: () => ipcRenderer.invoke(ipcChannels.cli.install) as Promise<void>,
@@ -123,7 +119,12 @@ const api: ElectronApi = {
     regenerate: (id: string) =>
       ipcRenderer.invoke(ipcChannels.chat.regenerate, id) as Promise<ChatSessionState>,
     editResend: (id: string, messageId: string, text: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.editResend, id, messageId, text) as Promise<ChatSessionState>,
+      ipcRenderer.invoke(
+        ipcChannels.chat.editResend,
+        id,
+        messageId,
+        text,
+      ) as Promise<ChatSessionState>,
     abort: (id: string) => ipcRenderer.invoke(ipcChannels.chat.abort, id) as Promise<boolean>,
     compact: (id: string) =>
       ipcRenderer.invoke(ipcChannels.chat.compact, id) as Promise<ChatCompactionOutcome>,

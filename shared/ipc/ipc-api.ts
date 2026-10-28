@@ -70,11 +70,6 @@ export type ElectronApi = {
     delete: (id: string) => Promise<ModelProvidersState>
     onChange: (callback: (state: ModelProvidersState) => void) => () => void
   }
-  clipboard: {
-    /** Writes text to the system clipboard; a run's reply is copied from here, not from the
-     * renderer, where `navigator.clipboard` can silently fail in a packaged build. */
-    writeText: (text: string) => Promise<void>
-  }
   chat: {
     list: () => Promise<ChatSessionSummary[]>
     containers: () => Promise<ChatContainer[]>
