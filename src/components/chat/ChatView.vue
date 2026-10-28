@@ -390,7 +390,7 @@ onUnmounted(() => {
 
           <template v-if="item.role === 'assistant'" #footer>
             <div
-              class="flex items-center text-xs gap-1 text-foreground-secondary ps-2.5 empty:hidden"
+              class="flex items-center text-xs gap-1 text-foreground-secondary ps-2.5 empty:hidden opacity-0 group-hover/bubble:opacity-100"
             >
               <PCopyButton
                 icon
@@ -446,17 +446,29 @@ onUnmounted(() => {
           </template>
 
           <template v-else-if="item.role === 'user'" #footer>
-            <div class="flex justify-end items-center gap-0.5">
+            <div
+              class="flex justify-end gap-1 mbs-0.5 items-center empty:hidden opacity-0 group-hover/bubble:opacity-100"
+            >
               <PButton
                 v-if="lastPromptId === item.id"
                 icon
                 size="xxs"
                 variant="ghost"
+                class="text-gray-900"
                 :title="t('chat.editMessage')"
                 @click="beginComposerEdit(item.id, item.content)"
               >
                 <ITablerPencil />
               </PButton>
+
+              <PCopyButton
+                icon
+                size="xxs"
+                variant="ghost"
+                class="text-gray-900"
+                :text="item.content"
+                :title="copiedId === item.id ? t('chat.copied') : t('chat.copy')"
+              />
             </div>
           </template>
         </PBubble>

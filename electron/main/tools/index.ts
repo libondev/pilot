@@ -32,7 +32,7 @@ type ToolSettings = {
 }
 
 const defaultMaxCalls = 64
-const defaultMaxRounds = 24
+const defaultMaxRounds = 32
 const defaultMaxExtensions = 3
 
 const countSetting = (value: unknown, fallback: number, min = 1) =>
