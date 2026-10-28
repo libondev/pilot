@@ -113,6 +113,8 @@ export type ElectronApi = {
     regenerate: (id: string) => Promise<ChatSessionState>
     /** Replaces a prompt with new text, cuts everything after it, and runs it again. */
     editResend: (id: string, messageId: string, text: string) => Promise<ChatSessionState>
+    /** Removes a prompt and everything after it; the renderer puts the prompt back into the composer. */
+    rollback: (id: string, messageId: string) => Promise<ChatSessionState>
     abort: (id: string) => Promise<boolean>
     /**
      * Replaces the oldest part of the conversation with a summary, leaving every stored message in

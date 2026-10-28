@@ -125,6 +125,8 @@ const api: ElectronApi = {
         messageId,
         text,
       ) as Promise<ChatSessionState>,
+    rollback: (id: string, messageId: string) =>
+      ipcRenderer.invoke(ipcChannels.chat.rollback, id, messageId) as Promise<ChatSessionState>,
     abort: (id: string) => ipcRenderer.invoke(ipcChannels.chat.abort, id) as Promise<boolean>,
     compact: (id: string) =>
       ipcRenderer.invoke(ipcChannels.chat.compact, id) as Promise<ChatCompactionOutcome>,

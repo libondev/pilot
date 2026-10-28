@@ -54,6 +54,7 @@ export const ipcChannels = {
     send: 'chat:send',
     regenerate: 'chat:regenerate',
     editResend: 'chat:editResend',
+    rollback: 'chat:rollback',
     abort: 'chat:abort',
     compact: 'chat:compact',
     answerQuestion: 'chat:answerQuestion',

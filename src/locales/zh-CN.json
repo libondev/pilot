@@ -76,6 +76,13 @@
     "duration": "{seconds} 秒",
     "editMessage": "编辑消息",
     "fork": "从此处分叉",
+    "rollback": "回滚到此消息",
+    "rollbackConfirm": {
+      "title": "回滚",
+      "description": "这条消息及其之后的所有消息将从会话中移除，消息内容会回到输入框。",
+      "cancel": "取消",
+      "confirm": "回滚"
+    },
     "copy": "复制回复",
     "modeMenu": "发送选项",
     "mode": {

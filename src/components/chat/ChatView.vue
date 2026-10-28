@@ -6,7 +6,12 @@ import { useHotkey } from '@tanstack/vue-hotkeys'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
-import { beginComposerEdit, cancelComposerEdit } from '../../composables/chat/composer.js'
+import {
+  beginComposerEdit,
+  cancelComposerEdit,
+  dropComposerEdit,
+  setComposer,
+} from '../../composables/chat/composer.js'
 import {
   adoptChat,
   answerChatLimit,
@@ -16,6 +21,7 @@ import {
   openDraft,
   regenerateChat,
   revalidateChat,
+  rollbackChat,
   sendChat,
   setActiveChat,
 } from '../../composables/chat/conversations.js'
@@ -235,15 +241,7 @@ const lastPromptId = computed(() => {
     return undefined
   }
 
-  for (let index = chatItems.value.length - 1; index >= 0; index -= 1) {
-    const item = chatItems.value[index]
-
-    if (!('kind' in item) && item.role === 'user') {
-      return item.id
-    }
-  }
-
-  return undefined
+  return chatItems.value.findLast((item) => !('kind' in item) && item.role === 'user')?.id
 })
 
 const regenerating = ref(false)
@@ -280,6 +278,30 @@ const fork = async (seq: number) => {
   }
 }
 
+// Rollback cuts everything after a prompt; the prompt goes back into the box afterwards
+const rollbackTarget = ref<{ id: string; content: string } | undefined>()
+const rollingBack = ref(false)
+
+const applyRollback = async () => {
+  const target = rollbackTarget.value
+  const sessionId = activeChat.value?.session.id
+
+  if (!target || !sessionId || rollingBack.value) {
+    return
+  }
+
+  rollingBack.value = true
+
+  try {
+    await rollbackChat(sessionId, target.id)
+    rollbackTarget.value = undefined
+    dropComposerEdit()
+    setComposer(target.content)
+  } finally {
+    rollingBack.value = false
+  }
+}
+
 // --- tool budget ---------------------------------------------------------------------------------
 
 // The run is waiting on this answer, so a second click is dropped here instead of racing the first
@@ -303,7 +325,11 @@ const answerLimit = async (decision: ChatLimitDecision) => {
 
 watch(
   () => [props.sessionId, props.containerId],
-  ([id]) => open(id),
+  ([id]) => {
+    bubbleGroupRef.value?.forceStickToBottom()
+
+    open(id)
+  },
 )
 
 onMounted(() => {
@@ -431,8 +457,9 @@ onUnmounted(() => {
           </template>
 
           <template v-else-if="item.role === 'user'" #footer>
-            <div class="flex items-center gap-1 opacity-0 group-hover/bubble:opacity-100">
+            <div class="flex min-h-6 items-center gap-1 opacity-0 group-hover/bubble:opacity-100">
               <PButton
+                v-if="lastPromptId === item.id"
                 icon
                 size="xxs"
                 variant="ghost"
@@ -441,6 +468,19 @@ onUnmounted(() => {
                 @click="beginComposerEdit(item.id, item.content)"
               >
                 <ITablerPencil />
+              </PButton>
+
+              <PButton
+                v-if="!chatStreaming"
+                icon
+                size="xxs"
+                variant="ghost"
+                class="text-gray-900"
+                :disabled="rollingBack"
+                :title="t('chat.rollback')"
+                @click="rollbackTarget = { id: item.id, content: item.content }"
+              >
+                <ITablerArrowBackUp />
               </PButton>
             </div>
           </template>
@@ -501,6 +541,26 @@ onUnmounted(() => {
       </template>
     </PModal>
 
+    <PModal
+      width="440px"
+      :model-value="Boolean(rollbackTarget)"
+      :title="t('chat.rollbackConfirm.title')"
+      :subtitle="t('chat.rollbackConfirm.description')"
+      @update:model-value="rollbackTarget = undefined"
+    >
+      <template #footer>
+        <PButton :disabled="rollingBack" @click="rollbackTarget = undefined">
+          {{ t('chat.rollbackConfirm.cancel') }}
+        </PButton>
+
+        <div class="space-x-2">
+          <PButton variant="primary" :disabled="rollingBack" @click="applyRollback">
+            {{ t('chat.rollbackConfirm.confirm') }}
+          </PButton>
+        </div>
+      </template>
+    </PModal>
+
     <PLoadingMask v-if="chatLoading" :text="t('chat.loading')" />
   </section>
 </template>
@@ -510,10 +570,6 @@ onUnmounted(() => {
   --container-max-width: 960px;
   max-width: var(--container-max-width);
   margin-inline: auto;
-}
-
-.pxd-bubble--footer {
-  margin-block-start: -0.125rem;
 }
 
 [data-role='assistant'] .pxd-bubble--wrapper {

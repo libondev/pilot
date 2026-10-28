@@ -25,6 +25,7 @@ declare module 'vue' {
     InstructionsSection: typeof import('./../components/settings/InstructionsSection.vue')['default']
     ITablerArchive: typeof import('~icons/tabler/archive')['default']
     ITablerArchiveOff: typeof import('~icons/tabler/archive-off')['default']
+    ITablerArrowBackUp: typeof import('~icons/tabler/arrow-back-up')['default']
     ITablerCheck: typeof import('~icons/tabler/check')['default']
     ITablerChevronRight: typeof import('~icons/tabler/chevron-right')['default']
     ITablerCirclePlus2: typeof import('~icons/tabler/circle-plus2')['default']

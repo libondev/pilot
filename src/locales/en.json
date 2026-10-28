@@ -76,6 +76,13 @@
     "duration": "{seconds}s",
     "editMessage": "Edit message",
     "fork": "Fork from here",
+    "rollback": "Roll back to here",
+    "rollbackConfirm": {
+      "title": "Roll back",
+      "description": "This prompt and everything after it will be removed and the prompt goes back into the composer.",
+      "cancel": "Cancel",
+      "confirm": "Roll back"
+    },
     "copy": "Copy reply",
     "modeMenu": "Send options",
     "mode": {

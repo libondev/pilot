@@ -35,7 +35,7 @@ import {
   updateSessionEffort,
   updateSessionModel,
 } from '../../shared/chat/chat-store.js'
-import { beginEditRun, beginRegenerateRun } from '../../shared/chat/chat-store.js'
+import { beginEditRun, beginRegenerateRun, rollbackToPrompt } from '../../shared/chat/chat-store.js'
 import { isChatThinkingLevel, isWorkspaceFile } from '../../shared/chat/chat.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
@@ -435,6 +435,24 @@ const editResend = (id: string, messageId: string, text: unknown): ChatSessionSt
   return beginTurn(load(id), runId, providers, provider)
 }
 
+const rollback = (id: string, messageId: string): ChatSessionState => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  try {
+    rollbackToPrompt({ sessionId: id, messageId })
+  } catch (error) {
+    throw invalidFrom(error)
+  }
+
+  const next = load(id)
+  emitState(next)
+  broadcastSessions()
+
+  return stateOf(next)
+}
+
 const setModel = (id: string, ref: ChatModelRef): ChatSessionState => {
   if (isBusy(id)) {
     throw new AppError('chat.busy')
@@ -582,6 +600,10 @@ export const registerChatSessions = () => {
     ipcChannels.chat.editResend,
     (_event, value: unknown, messageId: unknown, text: unknown) =>
       editResend(asId(value), asId(messageId, 'message id'), text),
+  )
+
+  ipcMain.handle(ipcChannels.chat.rollback, (_event, value: unknown, messageId: unknown) =>
+    rollback(asId(value), asId(messageId, 'message id')),
   )
 
   ipcMain.handle(ipcChannels.chat.setEffort, (_event, value: unknown, effort: unknown) =>

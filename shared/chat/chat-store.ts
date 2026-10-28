@@ -949,6 +949,24 @@ export const beginEditRun = (input: {
     openRunLease(db, input)
   })
 
+/** Rollback: removes the prompt and everything after it; the prompt goes back to the composer. */
+export const rollbackToPrompt = (input: { sessionId: string; messageId: string }) =>
+  transaction(() => {
+    const db = chatDatabase()
+    const sessionId = assertSessionId(input.sessionId)
+    const row = db
+      .prepare('select seq, role from messages where id = ? and session_id = ?')
+      .get(input.messageId, sessionId) as { seq: number; role: string } | undefined
+
+    if (!row || row.role !== 'user') {
+      throw new Error('The message to roll back to is not a prompt.')
+    }
+
+    db.prepare('delete from messages where session_id = ? and seq >= ?').run(sessionId, row.seq)
+    touchSession(db, sessionId)
+    dropStaleCompaction(db, sessionId)
+  })
+
 export type StartSessionInput = {
   id: string
   containerId: string

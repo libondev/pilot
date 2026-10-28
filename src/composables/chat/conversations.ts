@@ -515,6 +515,20 @@ export const regenerateChat = async (id: string) => {
   }
 }
 
+/** Removes a prompt and everything after it; the prompt goes back into the composer. */
+export const rollbackChat = async (id: string, messageId: string) => {
+  if (!api) {
+    return
+  }
+
+  try {
+    active.value = await api.chat.rollback(id, messageId)
+    requestError.value = ''
+  } catch (cause) {
+    requestError.value = errorText(cause)
+  }
+}
+
 /**
  * Hands the answers to the `askUser` call the run is blocked on. The main process pushes the state
  * that reopens the form, so the caller only needs to clear it when the question is already gone.
