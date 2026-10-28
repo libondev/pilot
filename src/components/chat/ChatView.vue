@@ -371,7 +371,7 @@ onUnmounted(() => {
       class="min-h-0 flex-1 ps-7 pe-4 py-4 scrollbar-gutter-stable"
       data-key="id"
       :over-scan="3"
-      :item-size="96"
+      :item-size="78"
       :data="chatItems"
     >
       <template #item="{ item }">

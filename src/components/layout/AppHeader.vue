@@ -99,8 +99,6 @@ onBeforeUnmount(() => observer?.disconnect())
     <PButton
       icon
       variant="ghost"
-      class="text-gray-900"
-      :class="{ 'pointer-events-none opacity-50': !hasSidebar }"
       :aria-label="sidebarVisible ? $t('header.hideSidebar') : $t('header.showSidebar')"
       :title="sidebarVisible ? $t('header.hideSidebarShortcut') : $t('header.showSidebarShortcut')"
       @click="toggleSidebar()"
@@ -113,7 +111,6 @@ onBeforeUnmount(() => observer?.disconnect())
       v-if="hasSidebar && !sidebarVisible"
       :href="newChatPath"
       variant="ghost"
-      class="text-gray-900"
       :aria-label="$t('chat.newChat')"
       :title="$t('chat.newChatShortcut')"
       icon
@@ -123,22 +120,23 @@ onBeforeUnmount(() => observer?.disconnect())
 
     <span class="text-sm font-medium truncate ps-0.5 flex-1 text-foreground">{{ title }}</span>
 
-    <PThemeSwitcher icon variant="ghost" class="text-gray-900" />
+    <PThemeSwitcher icon variant="ghost" />
 
-    <PLinkButton
-      href="/settings"
-      variant="ghost"
-      active-class="pointer-events-none opacity-50"
-      inactive-class="text-gray-900"
-      icon
-    >
-      <ITablerSettings />
-    </PLinkButton>
+    <Transition name="pxd-transition--fade-scale" mode="out-in">
+      <PLinkButton v-if="hasSidebar" icon href="/settings" variant="ghost">
+        <ITablerSettings />
+      </PLinkButton>
+
+      <PLinkButton v-else icon href="/" variant="ghost">
+        <ITablerHome />
+      </PLinkButton>
+    </Transition>
   </header>
 </template>
 
 <style>
 .app-header {
+  padding-block: 0.25rem;
   padding-inline-start: calc(env(titlebar-area-x, 5rem) + 0.25rem);
   padding-inline-end: calc(
     100% - env(titlebar-area-x, 5rem) - env(titlebar-area-width, calc(100% - 5rem)) + 0.25rem
