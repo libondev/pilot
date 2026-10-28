@@ -362,6 +362,7 @@ onUnmounted(() => {
       :over-scan="3"
       :item-size="96"
       :data="chatItems"
+      pause-on-interact
     >
       <template #item="{ item }">
         <PBubble v-if="item.kind === 'streaming'" role="assistant" variant="ghost">
@@ -391,18 +392,14 @@ onUnmounted(() => {
             <div
               class="flex items-center text-xs gap-1 text-foreground-secondary ps-2.5 empty:hidden"
             >
-              <PButton
-                v-if="!item.error"
+              <PCopyButton
                 icon
                 size="xxs"
                 variant="ghost"
                 class="text-gray-900"
+                :text="item.content"
                 :title="copiedId === item.id ? t('chat.copied') : t('chat.copy')"
-                @click="copyReply(item)"
-              >
-                <ITablerCheck v-if="copiedId === item.id" class="text-green-700" />
-                <ITablerCopy v-else />
-              </PButton>
+              />
 
               <PButton
                 v-if="lastReplyId === item.id"
@@ -413,7 +410,7 @@ onUnmounted(() => {
                 :title="t('chat.regenerate')"
                 @click="regenerate(item.id)"
               >
-                <ITablerRefresh class="size-3.5 text-gray-900" />
+                <ITablerRefresh class="text-gray-900" />
               </PButton>
 
               <PButton

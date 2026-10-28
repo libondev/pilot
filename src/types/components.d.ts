@@ -58,6 +58,7 @@ declare module 'vue' {
     PConfirmPopover: typeof import('pxd/components/confirm-popover')['default']
     PContextUsage: typeof import('pxd/components/context-usage')['default']
     PCopyButton: typeof import('pxd/components/copy-button')['default']
+    PCopyButtonicon: typeof import('pxd/components/copy-buttonicon')['default']
     PEffortSlider: typeof import('pxd/components/effort-slider')['default']
     PEmptyState: typeof import('pxd/components/empty-state')['default']
     PGauge: typeof import('pxd/components/gauge')['default']
