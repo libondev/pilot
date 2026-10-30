@@ -558,6 +558,16 @@ export const readSessionSystemPrompt = (id: string): string | null => {
   return row?.system_prompt ?? null
 }
 
+/**
+ * Drops the frozen prompt and tool list so the next run rebuilds both from the settings of that
+ * moment. Only legal while the conversation has no run in flight.
+ */
+export const clearSessionFrozenContext = (id: string) => {
+  chatDatabase()
+    .prepare('update sessions set system_prompt = null, tool_names = null where id = ?')
+    .run(assertSessionId(id))
+}
+
 /** Stored once, on the first run. Like the model and the plan, it does not make the row newer. */
 export const updateSessionSystemPrompt = (id: string, prompt: string) => {
   chatDatabase()
@@ -655,9 +665,11 @@ export const readChatDraft = (id: string): ChatDraft | undefined =>
 
 /**
  * The unsent text of one conversation. Clearing it drops the row for a conversation that already
- * exists, while a draft keeps its row: that row is what the sidebar lists.
+ * exists, while a draft keeps its row: that row is what the sidebar lists. The workspace is written
+ * on the insert only: a draft keeps the one it was opened in, and one removed afterwards is stored
+ * under the built-in workspace rather than under an id nothing lists.
  */
-export const saveDraftText = (id: string, text: string) => {
+export const saveDraftText = (id: string, text: string, containerId: string) => {
   const db = chatDatabase()
   const sessionId = assertSessionId(id)
 
@@ -672,7 +684,7 @@ export const saveDraftText = (id: string, text: string) => {
   db.prepare(
     `insert into drafts (id, container_id, text, created_at, updated_at) values (?, ?, ?, ?, ?)
      on conflict (id) do update set text = excluded.text, updated_at = excluded.updated_at`,
-  ).run(sessionId, defaultChatContainerId, text, now, now)
+  ).run(sessionId, liveContainerId(db, containerId), text, now, now)
 }
 
 /**

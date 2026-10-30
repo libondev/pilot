@@ -29,13 +29,21 @@
     "fmt": "vp fmt"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "catalog:",
+    "@codemirror/commands": "catalog:",
+    "@codemirror/lang-json": "catalog:",
+    "@codemirror/lang-markdown": "catalog:",
+    "@codemirror/language": "catalog:",
+    "@codemirror/lint": "catalog:",
+    "@codemirror/search": "catalog:",
+    "@codemirror/state": "catalog:",
+    "@codemirror/view": "catalog:",
     "@comark/vue": "catalog:",
     "@earendil-works/pi-agent-core": "catalog:",
     "@earendil-works/pi-ai": "catalog:",
     "@earendil-works/pi-coding-agent": "catalog:",
-    "@fontsource-variable/inter": "catalog:",
-    "@gdsicon/vue": "catalog:",
     "@iconify-json/tabler": "catalog:",
+    "@lezer/highlight": "catalog:",
     "@opencode-ai/models": "catalog:",
     "@pierre/diffs": "catalog:",
     "@tanstack/vue-hotkeys": "catalog:",
@@ -71,5 +79,5 @@
     "node": "24.19.0",
     "pnpm": "10.15.0"
   },
-  "packageManager": "pnpm@10.15.0"
+  "packageManager": "pnpm@10.34.9"
 }

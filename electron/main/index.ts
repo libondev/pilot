@@ -4,6 +4,7 @@ import {
   Menu,
   nativeTheme,
   shell,
+  Tray,
   ipcMain,
   type BrowserWindowConstructorOptions,
   type WebContents,
@@ -14,18 +15,22 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { closeChatDatabase } from '../../shared/chat/chat-db.js'
 import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import { titleBarHeight, type ChromeColors } from '../../shared/ipc/ipc-api.js'
+import { titleBarHeight, type ChromeColors, type TrayText } from '../../shared/ipc/ipc-api.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettings } from '../../shared/settings/settings.js'
 import { pilotHome } from '../../shared/storage/json-file.js'
 import { setActiveSession } from './chat-run.js'
 import { registerChatSessions } from './chat-sessions.js'
 import { registerCliInstall } from './cli-install.js'
+import { registerCommands } from './commands.js'
 import { registerCredentials } from './credentials.js'
 import { registerInstructions } from './instructions.js'
+import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
 import { registerModelProviders } from './model-providers.js'
 import { registerSettings } from './settings.js'
+import { registerSkills } from './skills.js'
 import { registerTools } from './tools/index.js'
+import { registerWorkspaceFiles } from './workspace-files.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -120,6 +125,83 @@ const initialRoute = () => {
   }
 }
 
+const KEEP_IN_TRAY_KEY = settingsKeys.window.keepInTray
+
+// Read at close time rather than cached, so the switch applies to the next close without a round trip.
+// A key that was never written follows the schema's default of true, so only an explicit false quits.
+const keepsInTray = () => {
+  try {
+    return readSettings()[KEEP_IN_TRAY_KEY] !== false
+  } catch {
+    return true
+  }
+}
+
+// Set on the way out; the window's close handler must not turn a quit back into a hide
+let quitting = false
+let tray: Tray | null = null
+let trayOpening: Promise<void> | null = null
+
+// Overwritten by the renderer as soon as it knows the locale, which is long before a tray can exist
+let trayText: TrayText = { show: app.getName(), quit: 'Quit' }
+
+const trayMenu = () =>
+  Menu.buildFromTemplate([
+    { label: trayText.show, click: () => showWindow() },
+    { type: 'separator' },
+    { label: trayText.quit, click: () => app.quit() },
+  ])
+
+const createTray = async () => {
+  // No icon ships with the app: the executable's own icon is the one the OS already associates with it.
+  // Windows downscales a large source for its notification area, macOS keeps the menu bar's small size.
+  const icon = await app.getFileIcon(process.execPath, {
+    size: process.platform === 'darwin' ? 'small' : 'normal',
+  })
+  const created = new Tray(icon)
+
+  tray = created
+  created.setToolTip(app.getName())
+  created.setContextMenu(trayMenu())
+  created.on('click', () => showWindow())
+}
+
+// A second close while the icon is still resolving awaits the same creation instead of making another
+const openTray = async () => {
+  if (tray) {
+    return
+  }
+
+  try {
+    await (trayOpening ??= createTray())
+  } catch (cause) {
+    trayOpening = null
+    throw cause
+  }
+}
+
+const closeTray = () => {
+  tray?.destroy()
+  tray = null
+  trayOpening = null
+}
+
+const showWindow = () => {
+  closeTray()
+
+  if (!win) {
+    void createWindow()
+    return
+  }
+
+  if (win.isMinimized()) {
+    win.restore()
+  }
+
+  win.show()
+  win.focus()
+}
+
 async function createWindow() {
   const chrome = initialChrome()
 
@@ -147,6 +229,20 @@ async function createWindow() {
 
   // Captured before the window goes: a closed window must not keep a conversation marked as watched
   const windowId = mainWindow.webContents.id
+
+  mainWindow.on('close', (event) => {
+    if (quitting || !keepsInTray()) {
+      return
+    }
+
+    event.preventDefault()
+    mainWindow.hide()
+    // Without an icon the window could never be brought back, so give it back instead of stranding it
+    void openTray().catch(() => showWindow())
+  })
+
+  // In the tray the window shows nothing, so a reply that finishes meanwhile stays unread
+  mainWindow.on('hide', () => setActiveSession(windowId, null))
 
   mainWindow.on('closed', () => {
     setActiveSession(windowId, null)
@@ -206,19 +302,44 @@ ipcMain.on(ipcChannels.window.setChromeColors, ({ sender }, chrome: unknown) => 
   target.setBackgroundColor(chrome.backgroundColor)
 })
 
-void app.whenReady().then(() => {
+const isTrayText = (value: unknown): value is TrayText =>
+  isRecord(value) && typeof value.show === 'string' && typeof value.quit === 'string'
+
+// The tray menu is drawn by the OS, so its text arrives from the renderer in the active language
+ipcMain.on(ipcChannels.window.setTrayText, (_event, text: unknown) => {
+  if (!isTrayText(text)) {
+    return
+  }
+
+  trayText = text
+  tray?.setContextMenu(trayMenu())
+})
+
+void app.whenReady().then(async () => {
   registerCliInstall()
   registerSettings()
   registerCredentials()
   registerModelProviders()
+  registerMcp()
   registerTools()
   registerInstructions()
+  registerSkills()
+  registerCommands()
+  registerWorkspaceFiles()
   registerChatSessions()
-  return createWindow()
+
+  await createWindow()
+
+  // Only once everything built in is up: spawning stdio servers competes for the same event loop, and
+  // a slow or broken server must never delay the window or a tool that ships with the app
+  setTimeout(startMcpServers, 0)
 })
 
 // Checkpointed and closed on the way out: the next launch then finds no journal to recover from
 app.on('before-quit', () => {
+  quitting = true
+  closeTray()
+  void stopMcpServers()
   closeChatDatabase()
 })
 
@@ -228,21 +349,11 @@ app.on('window-all-closed', () => {
   }
 })
 
+// A second launch and the macOS dock both mean "show me the app", which a hidden window has to undo
 app.on('second-instance', () => {
-  if (win) {
-    // Focus on the main window if the user tried to open another
-    if (win.isMinimized()) {
-      win.restore()
-    }
-    win.focus()
-  }
+  showWindow()
 })
 
 app.on('activate', () => {
-  const allWindows = BrowserWindow.getAllWindows()
-  if (allWindows.length) {
-    allWindows[0].focus()
-  } else {
-    void createWindow()
-  }
+  showWindow()
 })

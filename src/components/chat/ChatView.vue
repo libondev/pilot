@@ -3,42 +3,12 @@ import type { ChatAnswers, ChatLimitDecision } from '../../../shared/chat/chat.j
 import type { TocItem, VirtualListScrollSource } from 'pxd'
 import type { BubbleGroup } from 'pxd'
 import { useHotkey } from '@tanstack/vue-hotkeys'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
-import {
-  beginComposerEdit,
-  cancelComposerEdit,
-  dropComposerEdit,
-  setComposer,
-} from '../../composables/chat/composer.js'
-import {
-  adoptChat,
-  answerChatLimit,
-  answerChatQuestion,
-  duplicateChat,
-  openChat,
-  openDraft,
-  regenerateChat,
-  revalidateChat,
-  rollbackChat,
-  sendChat,
-  setActiveChat,
-} from '../../composables/chat/conversations.js'
-import {
-  activeChat,
-  chatContainers,
-  chatLoading,
-  chatPartial,
-  chatParts,
-  chatPause,
-  chatQuestionnaire,
-  chatSessions,
-  chatStreaming,
-  chatTodos,
-  requestError,
-} from '../../composables/chat/state.js'
+import { chatContainers, chatSessions, requestError } from '../../composables/chat/state.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
+import { provideChatSession } from '../../contexts/chat-session.js'
 import { errorText } from '../../i18n/errors.js'
 import ChatComposer from './ChatComposer.vue'
 import ChatParts from './ChatParts.vue'
@@ -50,20 +20,36 @@ interface ChatTocEntry {
   index: number
 }
 
-const props = defineProps<{ sessionId?: string; containerId?: string }>()
+const props = defineProps<{ sessionId?: string }>()
+
+// The conversation this page shows; its children read the same instance through the context. The
+// pieces it renders are taken apart here, so the template reads them like the module state it had.
+const chat = provideChatSession()
+const {
+  chat: activeChat,
+  streaming: chatStreaming,
+  parts: chatParts,
+  partial: chatPartial,
+  approval: chatApproval,
+  pause: chatPause,
+  todos: chatTodos,
+  questionnaire: chatQuestionnaire,
+  loading: chatLoading,
+  error: chatError,
+  draft: isDraft,
+} = chat
+
+// The conversation's own failure first, then one from a list-level action, which has no other place
+const bannerError = computed(() => chatError.value || requestError.value)
 
 const router = useRouter()
 const { t, d } = useI18n()
 
 const bubbleGroupRef = shallowRef<InstanceType<typeof BubbleGroup>>()
 
-// A session page carries no container, and the open conversation outlives navigation, so the
-// container comes from the list unless the open conversation is the one on screen.
+// The sidebar knows every stored conversation; a draft is only in the open instance, which is why
+// the container falls back to it when the list has nothing yet.
 const currentContainerId = computed(() => {
-  if (props.containerId) {
-    return props.containerId
-  }
-
   const listed = chatSessions.value.find((entry) => entry.id === props.sessionId)
   const open = activeChat.value?.session
 
@@ -83,8 +69,6 @@ const switchConversation = () => {
 
 useHotkey('Mod+W', switchConversation, { preventDefault: true })
 
-// Without an id the page is the empty conversation, which exists only until its first message
-const isDraft = computed(() => !props.sessionId)
 const modelUnavailable = computed(() => !chatCatalogLoading.value && !availableModels.value.length)
 
 // The streamed reply has no message row yet, so it rides as a synthetic last item: the virtual list then owns every bubble, and its growth keeps the view pinned to the bottom.
@@ -153,23 +137,22 @@ const title = computed(() => {
 })
 
 const open = (id: string | undefined) => {
+  // Without an id the page has nothing to show: the router sends every new conversation to its draft
   if (!id) {
-    openDraft(props.containerId)
-
     return
   }
 
   // The conversation the first message just started is already open, and reloading it would only
-  // flash the loading state over the reply. It still has to be reported: the draft page that
-  // started it reported no conversation at all.
+  // flash the loading state over the reply. It still has to be reported: the route named it while
+  // the instance was still empty.
   if (activeChat.value?.session.id === id) {
-    adoptChat(id)
-    void revalidateChat(id)
+    chat.adopt(id)
+    void chat.revalidate(id)
 
     return
   }
 
-  void openChat(id)
+  void chat.open(id)
 }
 
 const durationText = (ms: number) => t('chat.duration', { seconds: (ms / 1000).toFixed(1) })
@@ -190,14 +173,9 @@ const planFinished = computed(() =>
   chatTodos.value.every((todo) => todo.status === 'completed' || todo.status === 'canceled'),
 )
 
-const send = async (text: string) => {
-  // sendChat clears the box itself, as soon as the message is on its way
-  const id = await sendChat(text)
-
-  // The first message creates the conversation, so the empty page has to give the URL up
-  if (id && isDraft.value) {
-    await router.push(`/sessions/${id}`)
-  }
+// The URL already names this conversation, so its first message only fills the page it is on
+const send = (text: string) => {
+  void chat.send(text)
 }
 
 // --- askUser form -------------------------------------------------------------------------------
@@ -216,7 +194,7 @@ const answer = async (answers: ChatAnswers) => {
   answering.value = true
 
   try {
-    await answerChatQuestion(pending.requestId, answers)
+    await chat.answerQuestion(pending.requestId, answers)
   } finally {
     answering.value = false
   }
@@ -254,7 +232,7 @@ const regenerate = (messageId: string) => {
   }
 
   regenerating.value = true
-  void regenerateChat(sessionId).finally(() => {
+  void chat.regenerate().finally(() => {
     regenerating.value = false
   })
 }
@@ -270,7 +248,7 @@ const fork = async (seq: number) => {
   }
 
   forkingSeq.value = seq
-  const newId = await duplicateChat(sessionId, seq)
+  const newId = await chat.duplicate(seq)
   forkingSeq.value = undefined
 
   if (newId) {
@@ -293,12 +271,36 @@ const applyRollback = async () => {
   rollingBack.value = true
 
   try {
-    await rollbackChat(sessionId, target.id)
+    await chat.rollback(target.id)
     rollbackTarget.value = undefined
-    dropComposerEdit()
-    setComposer(target.content)
+    chat.dropEdit()
+    chat.setComposer(target.content)
   } finally {
     rollingBack.value = false
+  }
+}
+
+// --- refresh context -----------------------------------------------------------------------------
+// Dropping the frozen prompt and tool list only shifts the rebuild to the next send, so it must
+// not race a run the main process is still holding
+
+const refreshConfirm = ref(false)
+const refreshing = ref(false)
+
+const applyRefresh = async () => {
+  const sessionId = activeChat.value?.session.id
+
+  if (!sessionId || refreshing.value) {
+    return
+  }
+
+  refreshing.value = true
+
+  try {
+    await chat.refreshContext()
+    refreshConfirm.value = false
+  } finally {
+    refreshing.value = false
   }
 }
 
@@ -317,15 +319,15 @@ const answerLimit = async (decision: ChatLimitDecision) => {
   limitAnswering.value = true
 
   try {
-    await answerChatLimit(pending.requestId, decision)
+    await chat.answerLimit(pending.requestId, decision)
   } finally {
     limitAnswering.value = false
   }
 }
 
 watch(
-  () => [props.sessionId, props.containerId],
-  ([id]) => {
+  () => props.sessionId,
+  (id) => {
     bubbleGroupRef.value?.forceStickToBottom()
 
     open(id)
@@ -334,10 +336,6 @@ watch(
 
 onMounted(() => {
   open(props.sessionId)
-})
-
-onUnmounted(() => {
-  setActiveChat(null)
 })
 </script>
 
@@ -349,6 +347,19 @@ onUnmounted(() => {
       >
         {{ title }}
       </h1>
+
+      <PButton
+        v-if="!isDraft"
+        icon
+        size="xs"
+        variant="ghost"
+        class="text-gray-900"
+        :disabled="chatStreaming"
+        :title="t('chat.refreshContext.title')"
+        @click="refreshConfirm = true"
+      >
+        <ITablerReload />
+      </PButton>
     </header>
 
     <PNote v-if="isDraft && chatCatalog.error" variant="error" class="mx-2 mt-2">
@@ -363,7 +374,7 @@ onUnmounted(() => {
       </template>
     </PNote>
 
-    <PNote v-if="requestError" variant="error" class="mx-2 mt-2">{{ requestError }}</PNote>
+    <PNote v-if="bannerError" variant="error" class="mx-2 mt-2">{{ bannerError }}</PNote>
 
     <PBubbleGroup
       ref="bubbleGroupRef"
@@ -376,7 +387,13 @@ onUnmounted(() => {
     >
       <template #item="{ item }">
         <PBubble v-if="item.kind === 'streaming'" role="assistant" variant="ghost">
-          <ChatParts v-if="chatParts.length" :parts="chatParts" :content="chatPartial" streaming />
+          <ChatParts
+            v-if="chatParts.length"
+            :parts="chatParts"
+            :content="chatPartial"
+            :approval="chatApproval"
+            streaming
+          />
           <PShimmerText
             v-else
             variant="tonic"
@@ -399,9 +416,7 @@ onUnmounted(() => {
           </PNote>
 
           <template v-if="item.role === 'assistant'" #footer>
-            <div
-              class="flex items-center gap-1 text-foreground-secondary ps-2.5 opacity-0 group-hover/bubble:opacity-100"
-            >
+            <div class="flex items-center gap-1 text-foreground-secondary ps-1.5 -mbs-2">
               <PCopyButton
                 v-if="!item.error"
                 icon
@@ -436,7 +451,7 @@ onUnmounted(() => {
                 <ITablerGitFork class="text-gray-900" />
               </PButton>
 
-              <span v-if="item.usage">
+              <span v-if="item.usage?.totalTokens">
                 {{
                   $t(
                     'chat.tokens',
@@ -457,32 +472,39 @@ onUnmounted(() => {
           </template>
 
           <template v-else-if="item.role === 'user'" #footer>
-            <div class="flex min-h-6 items-center gap-1 opacity-0 group-hover/bubble:opacity-100">
-              <PButton
-                v-if="lastPromptId === item.id"
-                icon
-                size="xxs"
-                variant="ghost"
-                class="text-gray-900"
-                :title="t('chat.editMessage')"
-                @click="beginComposerEdit(item.id, item.content)"
-              >
-                <ITablerPencil />
-              </PButton>
+            <PButton
+              v-if="!chatStreaming"
+              icon
+              size="xxs"
+              variant="ghost"
+              class="text-gray-900"
+              :disabled="rollingBack"
+              :title="t('chat.rollback')"
+              @click="rollbackTarget = { id: item.id, content: item.content }"
+            >
+              <ITablerArrowBackUp />
+            </PButton>
 
-              <PButton
-                v-if="!chatStreaming"
-                icon
-                size="xxs"
-                variant="ghost"
-                class="text-gray-900"
-                :disabled="rollingBack"
-                :title="t('chat.rollback')"
-                @click="rollbackTarget = { id: item.id, content: item.content }"
-              >
-                <ITablerArrowBackUp />
-              </PButton>
-            </div>
+            <PButton
+              v-if="lastPromptId === item.id"
+              icon
+              size="xxs"
+              variant="ghost"
+              class="text-gray-900"
+              :title="t('chat.editMessage')"
+              @click="chat.beginEdit(item.id, item.content)"
+            >
+              <ITablerPencil />
+            </PButton>
+
+            <PCopyButton
+              icon
+              size="xxs"
+              variant="ghost"
+              class="text-gray-900"
+              :text="item.content"
+              :title="t('chat.copy')"
+            />
           </template>
         </PBubble>
       </template>
@@ -509,7 +531,7 @@ onUnmounted(() => {
         <PQuestionnaire :data="chatQuestionnaire.questions" @submit="answer" />
       </section>
 
-      <ChatComposer @send="send" @cancel-edit="cancelComposerEdit" />
+      <ChatComposer @send="send" @cancel-edit="chat.cancelEdit" />
     </div>
 
     <PModal
@@ -561,6 +583,26 @@ onUnmounted(() => {
       </template>
     </PModal>
 
+    <PModal
+      width="440px"
+      :model-value="refreshConfirm"
+      :title="t('chat.refreshContext.title')"
+      :subtitle="t('chat.refreshContext.description')"
+      @update:model-value="refreshConfirm = false"
+    >
+      <template #footer>
+        <PButton :disabled="refreshing" @click="refreshConfirm = false">
+          {{ t('chat.refreshContext.cancel') }}
+        </PButton>
+
+        <div class="space-x-2">
+          <PButton variant="primary" :disabled="refreshing" @click="applyRefresh">
+            {{ t('chat.refreshContext.confirm') }}
+          </PButton>
+        </div>
+      </template>
+    </PModal>
+
     <PLoadingMask v-if="chatLoading" :text="t('chat.loading')" />
   </section>
 </template>
@@ -572,6 +614,7 @@ onUnmounted(() => {
   margin-inline: auto;
 }
 
+[data-role='assistant'] .pxd-bubble--content,
 [data-role='assistant'] .pxd-bubble--wrapper {
   width: 100%;
 }

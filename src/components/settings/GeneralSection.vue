@@ -18,6 +18,12 @@ const changeRestoreRoute = (value: unknown) => {
     void setSetting('restoreRoute', value)
   }
 }
+
+const changeKeepInTray = (value: unknown) => {
+  if (typeof value === 'boolean') {
+    void setSetting('keepInTray', value)
+  }
+}
 </script>
 
 <template>
@@ -60,6 +66,16 @@ const changeRestoreRoute = (value: unknown) => {
             <PToggleButton :label="t('settings.startup.lastPage')" value="last" />
             <PToggleButton :label="t('settings.startup.homePage')" value="home" />
           </PToggleButtonGroup>
+        </template>
+      </SettingRow>
+
+      <SettingRow :label="t('settings.tray.label')" :description="t('settings.tray.description')">
+        <template #default="{ labelId }">
+          <PToggle
+            :model-value="appSettings.keepInTray"
+            :aria-labelledby="labelId"
+            @change="changeKeepInTray"
+          />
         </template>
       </SettingRow>
     </div>

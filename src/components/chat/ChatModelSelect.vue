@@ -1,15 +1,9 @@
 <script setup lang="ts">
 import type { ChatModelRef, ChatThinkingLevel } from '../../../shared/chat/chat.js'
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { clampThinkingLevel, isChatThinkingLevel } from '../../../shared/chat/chat.js'
-import {
-  chatEffortLevels,
-  chatModelOptions,
-  modelValueOf,
-  parseModelValue,
-} from '../../composables/chat/catalog.js'
-import { setChatEffort } from '../../composables/chat/conversations.js'
-import { activeChat, chatEffort } from '../../composables/chat/state.js'
+import { chatModelOptions, modelValueOf, parseModelValue } from '../../composables/chat/catalog.js'
+import { useChatSessionContext } from '../../contexts/chat-session.js'
 
 const props = defineProps<{
   modelValue: ChatModelRef | null | undefined
@@ -21,14 +15,38 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
+const chat = useChatSessionContext()
+const {
+  chat: activeChat,
+  effort: chatEffort,
+  effortLevels: chatEffortLevels,
+  effortLabels: chatEffortLabels,
+} = chat
+
 const current = computed(() => modelValueOf(props.modelValue) || null)
 
+const effortLabel = (level: ChatThinkingLevel) => chatEffortLabels.value[level] ?? level
+
 const effortOptions = computed(() =>
-  chatEffortLevels.value.map((level) => ({ label: t(`chat.effort.${level}`), value: level })),
+  chatEffortLevels.value.map((level) => ({ label: effortLabel(level), value: level })),
 )
 const effectiveEffort = computed<ChatThinkingLevel>(() =>
   clampThinkingLevel(chatEffort.value, chatEffortLevels.value),
 )
+const effectiveEffortLabel = computed(() => effortLabel(effectiveEffort.value))
+
+// The slider reports each level the pointer passes and commits only on release, so the particles
+// follow this instead of the level the session stores.
+const draggedEffort = ref<ChatThinkingLevel | null>(null)
+
+const setDraggedEffort = (value: string | number) => {
+  draggedEffort.value = isChatThinkingLevel(value) ? value : null
+}
+
+// Once the committed level moves, a leftover drag value would outvote it
+watch(effectiveEffort, () => {
+  draggedEffort.value = null
+})
 
 const effortSliderKey = computed(
   () => `${activeChat.value?.session.id}:${modelValueOf(props.modelValue)}`,
@@ -36,9 +54,11 @@ const effortSliderKey = computed(
 
 const effortColors: Record<ChatThinkingLevel, string> = {
   off: 'var(--color-gray-700)',
-  low: 'var(--color-blue-700)',
-  medium: 'var(--color-amber-700)',
-  high: 'var(--color-red-800)',
+  minimal: 'var(--color-green-600)',
+  low: 'var(--color-teal-700)',
+  medium: 'var(--color-blue-700)',
+  high: 'var(--color-amber-700)',
+  xhigh: 'var(--color-red-800)',
   max: 'linear-gradient(90deg, var(--color-blue-600), var(--color-amber-700), var(--color-red-800))',
 }
 const effortSliderColors = computed(() =>
@@ -47,7 +67,7 @@ const effortSliderColors = computed(() =>
 
 const changeEffort = (value: string | number) => {
   if (isChatThinkingLevel(value)) {
-    void setChatEffort(value)
+    void chat.setEffort(value)
   }
 }
 
@@ -81,7 +101,7 @@ const change = (value: unknown) => {
         v-if="chatEffortLevels.length"
         class="flex items-center gap-1 text-foreground-secondary capitalize"
       >
-        {{ effectiveEffort }}
+        {{ effectiveEffortLabel }}
       </span>
     </template>
 
@@ -93,10 +113,12 @@ const change = (value: unknown) => {
 
         <PEffortSlider
           :key="effortSliderKey"
+          class="capitalize"
           :colors="effortSliderColors"
           :options="effortOptions"
-          :particles="effectiveEffort === 'max'"
+          :particles="(draggedEffort ?? effectiveEffort) === 'max'"
           :default-value="effectiveEffort"
+          @update:model-value="setDraggedEffort"
           @change="changeEffort"
         />
       </div>

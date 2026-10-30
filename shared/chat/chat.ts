@@ -58,11 +58,20 @@ export type ChatContainer = {
 export type ChatRole = 'user' | 'assistant'
 
 /**
- * How hard the model is asked to think; `off` never asks at all, and is offered only for a model whose
- * settings say it can be switched off. `max` is the tier past `high`, and the chat only offers it for
- * models whose settings declare it — an endpoint that cannot express it gets `high` instead.
+ * How hard the model is asked to think, in scale order. `off` is offered only for a model that says
+ * it can be switched off, and every tier above `medium` only for a model that declares it: an
+ * endpoint that cannot express a tier rejects it or ignores it silently. A model that spells a tier
+ * differently renames it with `thinkingLevelAliases` instead of adding one here.
  */
-export const chatThinkingLevels = ['off', 'low', 'medium', 'high', 'max'] as const
+export const chatThinkingLevels = [
+  'off',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
 
 export type ChatThinkingLevel = (typeof chatThinkingLevels)[number]
 
@@ -77,6 +86,12 @@ export const isChatThinkingLevel = (value: unknown): value is ChatThinkingLevel 
  * think. An empty declaration is a model that cannot think.
  */
 export const modelThinkingLevels: readonly ChatThinkingLevel[] = chatThinkingLevels
+
+/**
+ * The name a model gives a stop it declared. A level absent here shows its own id, capitalised by the
+ * view, so a model that only cares about renaming its top tier says nothing about the ones below.
+ */
+export type ChatThinkingLabels = Partial<Record<ChatThinkingLevel, string>>
 
 /** The level actually used when a stored one is not on a model's list: the nearest at-or-above it, else the ceiling. */
 export const clampThinkingLevel = (
@@ -98,11 +113,13 @@ export const clampThinkingLevel = (
 
 /**
  * Where the prompt tokens went. `systemPrompt` and `tools` are estimates of the fixed part every
- * request pays; `messages` is the measured prompt minus them, so the three add up to the exact
- * number of prompt tokens the provider reported.
+ * request pays, and `skills` is the slice of the prompt text that lists the skills — part of
+ * `systemPrompt`'s text, shown on its own. `messages` is the measured prompt minus them, so the four
+ * add up to the exact number of prompt tokens the provider reported.
  */
 export type ChatUsageContext = {
   systemPrompt: number
+  skills: number
   tools: number
   messages: number
 }
@@ -311,6 +328,27 @@ export type ChatLimitPause = {
   extensionsLeft: number
 }
 
+/** Why a tool call is asking before it runs. */
+export type ChatApprovalReason = 'dangerous' | 'outside' | 'default' | 'guarded'
+
+export type ChatApprovalDecision = 'approved' | 'rejected'
+
+/**
+ * One tool call waiting for the user to allow or refuse it. `partId` names the tool part the ask
+ * belongs to, so the card renders in its place. Same reasoning as `pause`: the state carries it, so
+ * a window that reloads while the run is suspended still finds the card it is blocked on.
+ */
+export type ChatApprovalPause = {
+  requestId: string
+  partId: string
+  tool: string
+  /** Command or path lines the card shows. */
+  command: string[]
+  reason: ChatApprovalReason
+  /** An "always" answer can be stored only when the call has a scope a rule can name. */
+  rememberable: boolean
+}
+
 export type ChatSessionState = {
   session: Omit<ChatSession, 'model'> & { model: ChatModelRef | null }
   streaming: boolean
@@ -333,6 +371,8 @@ export type ChatSessionState = {
    * that reloads while the run is paused must still find the prompt it is blocked on.
    */
   pause?: ChatLimitPause
+  /** The tool call the run is holding until the user allows or refuses it. Same carrier as `pause`. */
+  approval?: ChatApprovalPause
 }
 
 export type ModelChoice = {
@@ -345,6 +385,8 @@ export type ModelChoice = {
    * accepts being switched off. Empty when the model cannot think, which hides the effort slider.
    */
   thinkingLevels: readonly ChatThinkingLevel[]
+  /** Names the model gave its own stops; a level absent here reads with its built-in label. */
+  thinkingLevelLabels: ChatThinkingLabels
   available: boolean
   /** Already defaulted in the main process, so the chat can report usage against it. */
   contextWindow: number
@@ -461,6 +503,8 @@ export const parseChatUsageContext = (value: unknown): ChatUsageContext | undefi
     ) {
       return {
         systemPrompt: parsed.systemPrompt,
+        // Rows written before the skills slice existed counted it inside systemPrompt
+        skills: isCount(parsed.skills) ? parsed.skills : 0,
         tools: parsed.tools,
         messages: parsed.messages,
       }

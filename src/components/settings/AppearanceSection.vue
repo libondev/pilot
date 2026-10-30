@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { reactive, watch } from 'vue'
 import { isZoomPercent, zoomPercents } from '../../../shared/settings/zoom.js'
 import {
   appSettings,
@@ -28,6 +29,26 @@ const changeZoom = (value: unknown) => {
   if (isZoomPercent(value)) {
     void setSetting('zoom', value)
   }
+}
+
+// PInput is controlled by model-value, so the typed text needs somewhere to live until it is committed
+const fontDrafts = reactive({
+  uiFont: appSettings.value.uiFont,
+  codeFont: appSettings.value.codeFont,
+})
+
+watch(appSettings, (value) => {
+  fontDrafts.uiFont = value.uiFont
+  fontDrafts.codeFont = value.codeFont
+})
+
+const changeFont = (name: 'uiFont' | 'codeFont', value: unknown) => {
+  if (typeof value !== 'string') {
+    return
+  }
+
+  fontDrafts[name] = value.trim()
+  void setSetting(name, fontDrafts[name])
 }
 </script>
 
@@ -87,6 +108,38 @@ const changeZoom = (value: unknown) => {
             :model-value="appSettings.zoom"
             :options="zoomOptions"
             @update:model-value="changeZoom"
+          />
+        </template>
+      </SettingRow>
+
+      <SettingRow
+        :label="t('settings.fonts.ui.label')"
+        :description="t('settings.fonts.ui.description')"
+      >
+        <template #default="{ labelId }">
+          <PInput
+            v-model="fontDrafts.uiFont"
+            class="w-40"
+            clearable
+            :placeholder="t('settings.fonts.default')"
+            :aria-labelledby="labelId"
+            @change="changeFont('uiFont', $event)"
+          />
+        </template>
+      </SettingRow>
+
+      <SettingRow
+        :label="t('settings.fonts.code.label')"
+        :description="t('settings.fonts.code.description')"
+      >
+        <template #default="{ labelId }">
+          <PInput
+            v-model="fontDrafts.codeFont"
+            class="w-40"
+            clearable
+            :placeholder="t('settings.fonts.default')"
+            :aria-labelledby="labelId"
+            @change="changeFont('codeFont', $event)"
           />
         </template>
       </SettingRow>

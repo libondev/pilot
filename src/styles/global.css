@@ -1,3 +1,20 @@
-@import '@fontsource-variable/inter';
 @import 'tailwindcss';
 @import 'pxd/tw.css';
+
+:root {
+  --font-sans:
+    var(--font-user-sans, system-ui), -apple-system, 'Segoe UI Variable Text', 'Segoe UI', Roboto,
+    'Helvetica Neue', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei',
+    'Noto Sans SC', 'Source Han Sans SC', Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+    'Noto Color Emoji';
+  --font-mono:
+    var(--font-user-mono, 'MonoLisa'), 'Geist Mono', 'JetBrains Mono', 'Input Mono', 'Fira Code',
+    Menlo, Consolas, 'Courier New', ui-monospace, monospace;
+
+  font-family: var(--font-sans);
+}
+
+/* pxd inlines its mono stack into the utility, so the variable alone would not reach it */
+.font-mono {
+  font-family: var(--font-mono);
+}

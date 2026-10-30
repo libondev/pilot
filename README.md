@@ -208,7 +208,7 @@ Without these the installer reuses the app icon.
 - `pnpm dev` — window and taskbar icon
 - `pnpm run build` — inspect `release/<version>/`: the `.exe` and `*-Setup.exe` icons. Windows caches Explorer icons, so check the file properties if it looks stale.
 
-Also worth doing while you are here: `appId` and `productName` in `electron-builder.json` are `com.example.pilot` / `pilot`, the values this template ships with, and both show up in the installer and the app name. The window title is set separately in `electron/main/index.ts`.
+Also worth doing while you are here: `appId` and `productName` in `electron-builder.json` are `com.libondev.pilot` / `pilot`, the values this template ships with, and both show up in the installer and the app name. The window title is set separately in `electron/main/index.ts`.
 
 ## Security Note
 
@@ -244,7 +244,7 @@ Earlier versions of this template also shipped a `renderer: {}` preset in `vite.
 Values this template ships with, and where they surface:
 
 - `package.json` — `name`, `description`, `author`, `repository` and `homepage` already describe pilot; change them if you fork it
-- `electron-builder.json` — `appId` (`com.example.pilot`) and `productName` (`pilot`), both visible in the installer and the app name
+- `electron-builder.json` — `appId` (`com.libondev.pilot`) and `productName` (`pilot`), both visible in the installer and the app name
 - `index.html` — the `<title>`; the in-app header title comes from the `app.name` message in `src/locales/`
 - `LICENSE` — the copyright line (keep the upstream MIT notice above it)
 - `README.md` — this title, and the "Originally based on" line if you fork it elsewhere

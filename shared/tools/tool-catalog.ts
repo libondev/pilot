@@ -4,7 +4,7 @@
  */
 
 /** Where a tool belongs in the settings list. */
-export type ToolGroup = 'workspace' | 'chat'
+export type ToolGroup = 'workspace' | 'chat' | 'mcp'
 
 /** One row of the tool list. `enabled` is the effective state, after the user's overrides. */
 export type ToolInfo = {
@@ -14,4 +14,7 @@ export type ToolInfo = {
   enabled: boolean
   /** The app relies on the tool, so it cannot be turned off. */
   locked: boolean
+  serverId?: string
+  displayName?: string
+  description?: string
 }

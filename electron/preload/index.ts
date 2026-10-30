@@ -1,5 +1,6 @@
 import type {
   ChatAnswers,
+  ChatApprovalDecision,
   ChatCompactionOutcome,
   ChatContainer,
   ChatDraft,
@@ -10,14 +11,27 @@ import type {
   ChatSessionSummary,
   ChatThinkingLevel,
   ChatModelCatalog,
+  WorkspaceRoot,
 } from '../../shared/chat/chat.js'
-import type { ChromeColors, CredentialStatus, ElectronApi } from '../../shared/ipc/ipc-api.js'
+import type { MentionFile } from '../../shared/chat/file-mention.js'
+import type { CommandSourceInfo, CommandTemplate } from '../../shared/commands/commands.js'
+import type {
+  ChromeColors,
+  CredentialStatus,
+  ElectronApi,
+  TrayText,
+} from '../../shared/ipc/ipc-api.js'
+import type { McpServerDraft, McpState } from '../../shared/mcp/mcp-schema.js'
 import type {
   ModelProvidersState,
   ProviderDraft,
 } from '../../shared/providers/model-provider-schema.js'
-import type { InstructionFileInfo } from '../../shared/settings/instructions.js'
+import type {
+  DiscoveredInstructionFile,
+  InstructionFileInfo,
+} from '../../shared/settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../../shared/settings/settings-schema.js'
+import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
 import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
 import { ipcRenderer, contextBridge, webUtils, type IpcRendererEvent } from 'electron'
 import { ipcChannels } from '../../shared/ipc/channels.js'
@@ -35,6 +49,7 @@ const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
 const api: ElectronApi = {
   setChromeColors: (colors: ChromeColors) =>
     ipcRenderer.send(ipcChannels.window.setChromeColors, colors),
+  setTrayText: (text: TrayText) => ipcRenderer.send(ipcChannels.window.setTrayText, text),
   // The path has to be read here: the renderer is sandboxed and a `File` carries none it can see
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   cli: {
@@ -53,12 +68,49 @@ const api: ElectronApi = {
   tools: {
     list: () => ipcRenderer.invoke(ipcChannels.tools.list) as Promise<ToolInfo[]>,
   },
+  mcp: {
+    get: () => ipcRenderer.invoke(ipcChannels.mcp.get) as Promise<McpState>,
+    save: (draft: McpServerDraft) =>
+      ipcRenderer.invoke(ipcChannels.mcp.save, draft) as Promise<McpState>,
+    delete: (id: string) => ipcRenderer.invoke(ipcChannels.mcp.delete, id) as Promise<McpState>,
+    restart: (id: string) => ipcRenderer.invoke(ipcChannels.mcp.restart, id) as Promise<McpState>,
+    authorize: (id: string) =>
+      ipcRenderer.invoke(ipcChannels.mcp.authorize, id) as Promise<McpState>,
+    onChange: (callback: (state: McpState) => void) => subscribe(ipcChannels.mcp.changed, callback),
+  },
   instructions: {
     pick: () => ipcRenderer.invoke(ipcChannels.instructions.pick) as Promise<string[]>,
     inspect: (paths: string[]) =>
       ipcRenderer.invoke(ipcChannels.instructions.inspect, paths) as Promise<InstructionFileInfo[]>,
+    discovered: (roots: string[]) =>
+      ipcRenderer.invoke(ipcChannels.instructions.discovered, roots) as Promise<
+        DiscoveredInstructionFile[]
+      >,
     reveal: (path: string) =>
       ipcRenderer.invoke(ipcChannels.instructions.reveal, path) as Promise<void>,
+  },
+  skills: {
+    pick: () => ipcRenderer.invoke(ipcChannels.skills.pick) as Promise<string[]>,
+    inspect: (paths: string[]) =>
+      ipcRenderer.invoke(ipcChannels.skills.inspect, paths) as Promise<SkillSourceInfo[]>,
+    list: (roots: string[]) =>
+      ipcRenderer.invoke(ipcChannels.skills.list, roots) as Promise<SkillRow[]>,
+    reveal: (path: string) => ipcRenderer.invoke(ipcChannels.skills.reveal, path) as Promise<void>,
+  },
+  commands: {
+    list: (roots: string[]) =>
+      ipcRenderer.invoke(ipcChannels.commands.list, roots) as Promise<CommandTemplate[]>,
+    pick: () => ipcRenderer.invoke(ipcChannels.commands.pick) as Promise<string[]>,
+    inspect: (paths: string[]) =>
+      ipcRenderer.invoke(ipcChannels.commands.inspect, paths) as Promise<CommandSourceInfo[]>,
+    reveal: (path: string) =>
+      ipcRenderer.invoke(ipcChannels.commands.reveal, path) as Promise<void>,
+  },
+  files: {
+    search: (roots: WorkspaceRoot[], query: string) =>
+      ipcRenderer.invoke(ipcChannels.files.search, roots, query) as Promise<MentionFile[]>,
+    used: (roots: WorkspaceRoot[], path: string) =>
+      ipcRenderer.invoke(ipcChannels.files.used, roots, path) as Promise<void>,
   },
   credentials: {
     status: () => ipcRenderer.invoke(ipcChannels.credentials.status) as Promise<CredentialStatus>,
@@ -97,8 +149,8 @@ const api: ElectronApi = {
     setActive: (id: string | null) => ipcRenderer.send(ipcChannels.chat.setActive, id),
     draft: (id: string) =>
       ipcRenderer.invoke(ipcChannels.chat.draft, id) as Promise<ChatDraft | undefined>,
-    saveDraftText: (id: string, text: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.saveDraftText, id, text) as Promise<void>,
+    saveDraftText: (id: string, text: string, containerId: string) =>
+      ipcRenderer.invoke(ipcChannels.chat.saveDraftText, id, text, containerId) as Promise<void>,
     start: (
       id: string,
       containerId: string,
@@ -134,10 +186,19 @@ const api: ElectronApi = {
       ipcRenderer.invoke(ipcChannels.chat.answerQuestion, requestId, answers) as Promise<boolean>,
     answerLimit: (requestId: string, decision: ChatLimitDecision) =>
       ipcRenderer.invoke(ipcChannels.chat.answerLimit, requestId, decision) as Promise<boolean>,
+    answerApproval: (requestId: string, decision: ChatApprovalDecision, remember: boolean) =>
+      ipcRenderer.invoke(
+        ipcChannels.chat.answerApproval,
+        requestId,
+        decision,
+        remember,
+      ) as Promise<boolean>,
     setModel: (id: string, model: ChatModelRef) =>
       ipcRenderer.invoke(ipcChannels.chat.setModel, id, model) as Promise<ChatSessionState>,
     setEffort: (id: string, effort: ChatThinkingLevel) =>
       ipcRenderer.invoke(ipcChannels.chat.setEffort, id, effort) as Promise<ChatSessionState>,
+    refreshContext: (id: string) =>
+      ipcRenderer.invoke(ipcChannels.chat.refreshContext, id) as Promise<void>,
     renameSession: (id: string, title: string) =>
       ipcRenderer.invoke(ipcChannels.chat.renameSession, id, title) as Promise<void>,
     archive: (id: string) => ipcRenderer.invoke(ipcChannels.chat.archive, id) as Promise<void>,

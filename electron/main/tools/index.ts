@@ -9,9 +9,10 @@ import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { readSettings } from '../../../shared/settings/settings.js'
 import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
-import { createSearchToolsModule, searchToolsName } from './search-tools.js'
+import { createToolSearchModule, toolSearchName, type SearchableTool } from './tool-search.js'
 
 export type { Toolset, ToolHost } from './types.js'
+export { whenMcpReady } from '../mcp/manager.js'
 
 /**
  * The only surface the run engine and the IPC layer see: a tool set resolved for one host, and the
@@ -79,10 +80,14 @@ const isEnabled = (module: ToolModule, toggles: ToolToggles) =>
   module.locked === true || (toggles[module.name] ?? module.defaultEnabled ?? true)
 
 /** The index lists names, so one sentence per tool is enough; the schema arrives on load. */
+const summaryLimit = 200
+
 const summaryOf = (description: string) => {
   const end = description.indexOf('. ')
+  // A description with no sentence break would otherwise reach the prompt whole
+  const sentence = end === -1 ? description : description.slice(0, end + 1)
 
-  return end === -1 ? description : description.slice(0, end + 1)
+  return sentence.length > summaryLimit ? `${sentence.slice(0, summaryLimit)}…` : sentence
 }
 
 /**
@@ -100,7 +105,7 @@ export const forgetLoadedTools = (sessionId: string) => {
 type ResolveOptions = {
   sessionId: string
   /**
-   * The declarations this conversation sent on its first turn, `searchTools` included when it had one.
+   * The declarations this conversation sent on its first turn, `tool_search` included when it had one.
    * Present from the second turn on: the set is then rebuilt from this list instead of the current
    * settings, because a request prefix that changes — one tool turned on or off — makes the provider
    * drop everything it had cached. A new conversation is what applies a toggle.
@@ -119,9 +124,11 @@ type ResolveOptions = {
  */
 export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset => {
   const { toggles, lazy } = readToolSettings()
-  const active = toolModules.filter((module) => isEnabled(module, toggles))
+  // Read once: a server that finishes connecting mid-turn must not change this run's declarations
+  const modules = toolModules()
+  const active = modules.filter((module) => isEnabled(module, toggles))
   const frozen = options.frozen
-  const byName = new Map(toolModules.map((module) => [module.name, module]))
+  const byName = new Map(modules.map((module) => [module.name, module]))
   const previouslyLoaded = lazy ? loadedBySession.get(options.sessionId) : undefined
 
   const isDeclared = (module: ToolModule) =>
@@ -182,17 +189,23 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
       description: summaryOf(tool.description),
     }))
   const tools = declared.map((module) => module.create(host))
-  // A frozen conversation keeps `searchTools` exactly where it was: it is the last declaration on
+  // A frozen conversation keeps `tool_search` exactly where it was: it is the last declaration on
   // the first turn, so its presence is decided by that list rather than by what is left to load.
-  const withSearchTools = frozen ? frozen.includes(searchToolsName) : pending.size > 0
+  const withToolSearch = frozen ? frozen.includes(toolSearchName) : pending.size > 0
 
-  if (withSearchTools) {
+  if (withToolSearch) {
     tools.push(
-      createSearchToolsModule({
+      createToolSearchModule({
         load,
+        // The ranker reads the full description and schema; the prompt index keeps its summaries
+        searchable: (): SearchableTool[] =>
+          [...pending.values()].map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.parameters,
+          })),
         // Read live, so a query after a load does not offer what is already there
-        catalog,
-        known: () => [...declaredNames, ...loadedNames, ...pending.keys()],
+        active: () => [...declaredNames, ...loadedNames],
       }).create(host),
     )
   }
@@ -204,7 +217,7 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     guidelines: declared.flatMap((module) => (module.guideline ? [module.guideline] : [])),
     names: tools.map((tool) => tool.name),
     disabled: new Set(
-      toolModules.filter((module) => !isEnabled(module, toggles)).map((module) => module.name),
+      modules.filter((module) => !isEnabled(module, toggles)).map((module) => module.name),
     ),
   }
 }
@@ -235,11 +248,14 @@ export const declaredTools = (
 const toolCatalog = (): ToolInfo[] => {
   const { toggles } = readToolSettings()
 
-  return toolModules.map((module) => ({
+  return toolModules().map((module) => ({
     name: module.name,
     group: module.group,
     enabled: isEnabled(module, toggles),
     locked: module.locked === true,
+    ...(module.serverId ? { serverId: module.serverId } : {}),
+    ...(module.displayName ? { displayName: module.displayName } : {}),
+    ...(module.description ? { description: module.description } : {}),
   }))
 }
 

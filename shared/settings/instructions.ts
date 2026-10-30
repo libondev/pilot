@@ -20,6 +20,20 @@ export type InstructionFileInfo = {
   available: boolean
 }
 
+/** Where a discovered file sits in the workspace chain: a root's own file overrides its ancestors'. */
+export type InstructionTier = 'ancestor' | 'root'
+
+/**
+ * A file the workspace chain picks up on its own, weakest first. It is not in the user's list: it
+ * applies by existing, and the settings page shows it read-only so the list matches the prompt.
+ */
+export type DiscoveredInstructionFile = {
+  path: string
+  name: string
+  tier: InstructionTier
+  available: boolean
+}
+
 /** A root's own instruction file, which needs no entry in the list: it is there, so it applies. */
 export const workspaceInstructionFile = 'AGENTS.md'
 

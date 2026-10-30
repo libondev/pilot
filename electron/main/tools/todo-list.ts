@@ -3,7 +3,7 @@ import * as z from 'zod'
 import { defineTool } from './define.js'
 
 /**
- * The plan tool. Its items mirror pxd's `TodoOption` for the same reason askUser mirrors the
+ * The plan tool. Its items mirror pxd's `TodoOption` for the same reason ask_user mirrors the
  * questionnaire: the renderer binds the stored list to the component untouched.
  *
  * Write semantics, not patch semantics: the model sends the whole list on every call, so a step
@@ -52,7 +52,7 @@ const summaryText = (todos: readonly ChatTodo[]) => {
 }
 
 export const todoListModule = defineTool({
-  name: 'todoList',
+  name: 'todo_list',
   label: 'Update the plan',
   description: [
     'Keep the plan for the current task as a checklist the user watches while you work.',
@@ -63,7 +63,7 @@ export const todoListModule = defineTool({
   ].join(' '),
   group: 'chat',
   guideline:
-    'For work with several steps, keep the plan current with todoList and update each step as you start and finish it.',
+    'For work with several steps, keep the plan current with todo_list and update each step as you start and finish it.',
   schema: todoListSchema,
   execute: async (params, host) => {
     const todos: ChatTodo[] = params.todos.map((todo) => ({

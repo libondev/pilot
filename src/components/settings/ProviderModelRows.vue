@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import type { ChatThinkingLevel } from '../../../shared/chat/chat.js'
-import type { ModelDefinition } from '../../../shared/providers/model-provider-schema.js'
+import type {
+  ModelDefinition,
+  ThinkingLevelAliases,
+} from '../../../shared/providers/model-provider-schema.js'
 import { computed, reactive, watch } from 'vue'
 import { isChatThinkingLevel, modelThinkingLevels } from '../../../shared/chat/chat.js'
 import { fallbackModelLimits, lookupModelLimits } from '../../settings/model-limits.js'
@@ -22,10 +25,17 @@ const { t } = useI18n()
 // and the catalog has already filled in a sane pair by the time the row is opened.
 const expanded = reactive(new Set<ModelDefinition>())
 
+// Renaming a stop, or sending a value the protocol has no name for, is an escape hatch: it stays
+// folded away, because the switch and the level group are what most models need.
+const aliasOpen = reactive(new Set<ModelDefinition>())
+
 // A replaced draft (reset, or another preset) brings fresh rows, so their panels start collapsed.
 watch(
   () => models.value,
-  () => expanded.clear(),
+  () => {
+    expanded.clear()
+    aliasOpen.clear()
+  },
 )
 
 const addModel = () => {
@@ -102,6 +112,26 @@ const thinks = (model: ModelDefinition) => (model.thinkingLevels?.length ?? 0) >
 
 const setThinks = (model: ModelDefinition, value: unknown) => {
   model.thinkingLevels = value === true ? ['off', 'low', 'medium', 'high'] : undefined
+
+  if (value !== true) {
+    model.thinkingLevelAliases = undefined
+  }
+}
+
+/** An alias for a stop the model no longer offers would contradict the level list, and the parser rejects it. */
+const keptAliases = (
+  aliases: ThinkingLevelAliases | undefined,
+  levels: readonly ChatThinkingLevel[],
+): ThinkingLevelAliases | undefined => {
+  if (!aliases) {
+    return undefined
+  }
+
+  const kept = Object.entries(aliases).filter(([level]) =>
+    levels.includes(level as ChatThinkingLevel),
+  )
+
+  return kept.length > 0 ? (Object.fromEntries(kept) as ThinkingLevelAliases) : undefined
 }
 
 // The group reports the checked values; order and validity come from the scale, so a stored list is
@@ -111,16 +141,53 @@ const setThinkingLevels = (model: ModelDefinition, value: unknown) => {
   const levels = modelThinkingLevels.filter((level) => checked.includes(level))
 
   model.thinkingLevels = levels.length > 0 ? levels : undefined
+  model.thinkingLevelAliases = keptAliases(model.thinkingLevelAliases, levels)
+}
+
+const toggleAliases = (model: ModelDefinition) => {
+  if (aliasOpen.has(model)) {
+    aliasOpen.delete(model)
+  } else {
+    aliasOpen.add(model)
+  }
+}
+
+const aliasOf = (model: ModelDefinition, level: ChatThinkingLevel) =>
+  model.thinkingLevelAliases?.[level]
+
+const setAlias = (
+  model: ModelDefinition,
+  level: ChatThinkingLevel,
+  field: 'label' | 'wire',
+  value: string | number,
+) => {
+  // Kept untrimmed while typing: trimming every keystroke would swallow the space in a two-word
+  // label. The parser trims again when the draft is saved.
+  const text = String(value)
+  const aliases = { ...model.thinkingLevelAliases }
+  const alias = { ...aliases[level] }
+
+  if (text.trim()) {
+    alias[field] = text
+  } else {
+    delete alias[field]
+  }
+
+  if (alias.label || alias.wire) {
+    aliases[level] = alias
+  } else {
+    delete aliases[level]
+  }
+
+  model.thinkingLevelAliases =
+    Object.keys(aliases).length > 0 ? (aliases as ThinkingLevelAliases) : undefined
 }
 
 /** The group's model-value must be a mutable array; the stored list is readonly. */
 const checkedLevels = (model: ModelDefinition): string[] => [...(model.thinkingLevels ?? [])]
 
 const thinkingLevelOptions = computed(() =>
-  modelThinkingLevels.map((level: ChatThinkingLevel) => ({
-    value: level,
-    label: t(`chat.effort.${level}`),
-  })),
+  modelThinkingLevels.map((level: ChatThinkingLevel) => ({ value: level, label: level })),
 )
 
 // `null` is what an emptied number field reports; the parser only understands absent or a count.
@@ -222,24 +289,67 @@ const setLimit = (
           />
         </label>
 
-        <div class="sm:col-span-2">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <PToggle
-              :model-value="thinks(model)"
-              :aria-label="t('settings.providers.form.thinking')"
-              :active-label="t('settings.providers.form.thinking')"
-              @change="setThinks(model, $event)"
-            />
+        <div class="flex items-center">
+          <PToggle
+            :model-value="thinks(model)"
+            :aria-label="t('settings.providers.form.thinking')"
+            :active-label="t('settings.providers.form.thinking')"
+            @change="setThinks(model, $event)"
+          />
+        </div>
 
-            <PToggleButtonGroup
-              size="xs"
-              multiple
-              :disabled="!thinks(model)"
-              :model-value="checkedLevels(model)"
-              :options="thinkingLevelOptions"
-              :aria-label="t('settings.providers.form.thinkingLevels')"
-              @update:model-value="setThinkingLevels(model, $event)"
-            />
+        <div v-if="thinks(model)" class="flex items-center">
+          <PButton @click="toggleAliases(model)">
+            {{ t('settings.providers.form.thinkingAlias') }}
+          </PButton>
+        </div>
+
+        <div class="sm:col-span-2">
+          <PToggleButtonGroup
+            size="xs"
+            multiple
+            class="capitalize"
+            :disabled="!thinks(model)"
+            :model-value="checkedLevels(model)"
+            :options="thinkingLevelOptions"
+            :aria-label="t('settings.providers.form.thinkingLevels')"
+            @update:model-value="setThinkingLevels(model, $event)"
+          />
+
+          <div
+            v-if="thinks(model) && aliasOpen.has(model)"
+            class="mt-1.5 grid grid-cols-[auto_1fr_1fr] items-center gap-x-3 gap-y-1.5"
+          >
+            <span />
+
+            <span class="text-xs text-foreground-secondary">
+              {{ t('settings.providers.form.thinkingLabel') }}
+            </span>
+
+            <span class="text-xs text-foreground-secondary">
+              {{ t('settings.providers.form.thinkingWire') }}
+            </span>
+
+            <template v-for="level in model.thinkingLevels" :key="level">
+              <span class="text-xs min-w-12 capitalize text-foreground-secondary">
+                {{ level }}
+              </span>
+
+              <PInput
+                :model-value="aliasOf(model, level)?.label ?? ''"
+                :placeholder="level"
+                class="[&_input::placeholder]:capitalize"
+                autocomplete="off"
+                @update:model-value="setAlias(model, level, 'label', $event)"
+              />
+
+              <PInput
+                :model-value="aliasOf(model, level)?.wire ?? ''"
+                :placeholder="t('settings.providers.form.thinkingWirePlaceholder')"
+                autocomplete="off"
+                @update:model-value="setAlias(model, level, 'wire', $event)"
+              />
+            </template>
           </div>
         </div>
       </div>

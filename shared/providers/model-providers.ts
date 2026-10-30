@@ -5,6 +5,7 @@ import type {
   ModelProviderConfig,
   ProviderDraft,
   ProviderThinkingParams,
+  ThinkingLevelAliases,
 } from './model-provider-schema.js'
 import { isChatThinkingLevel, modelThinkingLevels } from '../chat/chat.js'
 import { AppError } from '../core/app-error.js'
@@ -47,6 +48,41 @@ const parsePositiveInteger = (value: unknown, code: string) => {
   return Math.floor(value)
 }
 
+/**
+ * Aliases are read after the level list, so an entry naming a stop the model does not declare is a
+ * configuration that contradicts itself: the slider would never reach it and the wire value would
+ * never be sent.
+ */
+const parseThinkingLevelAliases = (
+  value: unknown,
+  levels: readonly ChatThinkingLevel[],
+): ThinkingLevelAliases | undefined => {
+  if (value === undefined) {
+    return undefined
+  }
+
+  if (!isRecord(value)) {
+    throw new AppError('models.model.thinkingLevelAliasesInvalid', { level: describe(value) })
+  }
+
+  const aliases: ThinkingLevelAliases = {}
+
+  for (const [level, entry] of Object.entries(value)) {
+    if (!isChatThinkingLevel(level) || !levels.includes(level) || !isRecord(entry)) {
+      throw new AppError('models.model.thinkingLevelAliasesInvalid', { level })
+    }
+
+    const label = typeof entry.label === 'string' ? entry.label.trim() : ''
+    const wire = typeof entry.wire === 'string' ? entry.wire.trim() : ''
+
+    if (label || wire) {
+      aliases[level] = { ...(label ? { label } : {}), ...(wire ? { wire } : {}) }
+    }
+  }
+
+  return Object.keys(aliases).length > 0 ? aliases : undefined
+}
+
 const parseModel = (value: unknown): ModelDefinition => {
   if (!isRecord(value) || !isNonEmptyString(value.id)) {
     throw new AppError('models.model.idRequired')
@@ -87,13 +123,15 @@ const parseModel = (value: unknown): ModelDefinition => {
     levels.sort((a, b) => modelThinkingLevels.indexOf(a) - modelThinkingLevels.indexOf(b))
   } else if (value.reasoning === true) {
     // The legacy boolean says "can think" without saying whether it can be switched off, so it
-    // declares no `off` stop
+    // declares no `off` stop, and it predates the tiers either side of the middle of the scale
     for (const level of modelThinkingLevels) {
-      if (level !== 'off' && (level !== 'max' || value.maxEffort === true)) {
+      if (level !== 'off' && level !== 'minimal' && (level !== 'max' || value.maxEffort === true)) {
         levels.push(level)
       }
     }
   }
+
+  const thinkingLevelAliases = parseThinkingLevelAliases(value.thinkingLevelAliases, levels)
 
   return {
     id: value.id.trim(),
@@ -101,6 +139,7 @@ const parseModel = (value: unknown): ModelDefinition => {
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(levels.length > 0 ? { thinkingLevels: levels } : {}),
+    ...(thinkingLevelAliases ? { thinkingLevelAliases } : {}),
   }
 }
 

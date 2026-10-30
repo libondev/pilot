@@ -36,6 +36,20 @@ export type ThinkingParamLevel = ChatThinkingLevel
 
 export type ProviderThinkingParams = Partial<Record<ThinkingParamLevel, Record<string, unknown>>>
 
+/**
+ * A model's own name and wire value for one stop. The level id stays the one the app orders,
+ * clamps and stores by, so an endpoint that spells its top tier "ultra" renames `max` rather than
+ * adding a tier pi-ai has no level for.
+ */
+export type ThinkingLevelAlias = {
+  /** Label in the effort slider; absent keeps the built-in text. */
+  label?: string
+  /** Value sent for this stop; absent keeps the protocol's default mapping. */
+  wire?: string
+}
+
+export type ThinkingLevelAliases = Partial<Record<ChatThinkingLevel, ThinkingLevelAlias>>
+
 /** What a model without a declared window is measured against, in the chat and in the request. */
 export const defaultModelContextWindow = 128_000
 
@@ -59,6 +73,12 @@ export type ModelDefinition = {
    * express it gets `high` instead. Readonly because the list is replaced, never edited in place.
    */
   thinkingLevels?: readonly ChatThinkingLevel[]
+  /**
+   * Per-stop overrides, keyed by a level the model declared above: the name the slider shows and
+   * the value the request carries. Only the wire value is new capability — pi-ai has no level for
+   * "ultra", so an endpoint that wants it gets it by renaming `max`.
+   */
+  thinkingLevelAliases?: ThinkingLevelAliases
 }
 
 export type ModelProviderConfig = {

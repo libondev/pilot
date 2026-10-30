@@ -35,13 +35,16 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
   <template v-if="session">
     <PTimeAgo
       :value="session.updatedAt"
-      :class="confirming ? 'hidden' : 'group-hover:hidden'"
-      class="text-xs pe-1 text-foreground-secondary text-trim-both"
+      class="text-xs pe-0.5 text-foreground-secondary text-trim-both"
     />
 
     <div
-      class="shrink-0 items-center gap-0.5"
-      :class="confirming ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'"
+      class="shrink-0 flex items-center gap-0.5 p-1 ps-2 absolute right-0 inset-y-0 rounded-r-inherit bg-background-200 before:pointer-events-none before:absolute before:inset-y-0 before:-start-3 before:w-3 before:content-[''] before:bg-linear-to-r before:from-transparent before:to-background-200 motion-safe:transition-opacity"
+      :class="
+        confirming
+          ? 'opacity-100'
+          : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+      "
     >
       <PButton
         v-if="!session.draft"
@@ -87,8 +90,12 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
 
   <template v-else-if="container && !archivedView">
     <div
-      class="shrink-0 items-center gap-0.5"
-      :class="confirming ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'"
+      class="shrink-0 flex items-center gap-0.5 p-1 absolute right-0 inset-y-0 motion-safe:transition-opacity"
+      :class="
+        confirming
+          ? 'opacity-100'
+          : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+      "
     >
       <template v-if="container.kind !== 'default'">
         <PButton

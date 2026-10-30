@@ -3,7 +3,7 @@ import { useHotkey } from '@tanstack/vue-hotkeys'
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { titleBarHeight } from '../../../shared/ipc/ipc-api.js'
-import { activeChat } from '../../composables/chat/state.js'
+import { lastChat } from '../../composables/chat/state.js'
 import { useSidebarContext } from '../../contexts/sidebar.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
@@ -25,8 +25,8 @@ const routeId = computed(() => {
   return typeof id === 'string' ? id : ''
 })
 
-// A session page carries no container, and the open conversation outlives navigation, so only a
-// session the route names may lend its workspace.
+// A session page carries no container, and the conversation last opened outlives the page, so only
+// the workspace of the session the route names may be used.
 const containerId = computed(() => {
   const query = route.query.container
 
@@ -34,8 +34,9 @@ const containerId = computed(() => {
     return query
   }
 
-  const session = activeChat.value?.session
-  return session && session.id === routeId.value ? session.containerId : ''
+  const last = lastChat.value
+
+  return last && last.sessionId === routeId.value ? last.containerId : ''
 })
 
 const newChatPath = computed(() =>

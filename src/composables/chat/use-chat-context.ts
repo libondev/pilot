@@ -43,7 +43,7 @@ const measuredOf = (source: ChatContextSource): ChatUsage | undefined => {
   for (let index = source.messages.length - 1; index >= 0; index -= 1) {
     const message = source.messages[index]
 
-    if (!message?.usage) {
+    if (!message?.usage || message.usage.totalTokens <= 0) {
       continue
     }
 
@@ -111,7 +111,7 @@ export const useChatContext = (
     let previous: ChatUsage | undefined
 
     for (const message of source.messages) {
-      if (!message.usage) {
+      if (!message.usage || message.usage.totalTokens <= 0) {
         continue
       }
 
@@ -135,6 +135,7 @@ export const useChatContext = (
     const saving =
       previous.totalTokens -
       (latest.context?.systemPrompt ?? 0) -
+      (latest.context?.skills ?? 0) -
       (latest.context?.tools ?? 0) -
       summaryBudget
 

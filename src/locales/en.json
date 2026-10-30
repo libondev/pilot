@@ -9,19 +9,13 @@
     "noSessions": "No conversations yet",
     "empty": "Send a message to start the conversation.",
     "pickModel": "Pick a model to start the conversation.",
-    "placeholder": "Message Pilot…",
     "send": "Send",
     "stop": "Stop",
     "thinking": "Thinking…",
     "thought": "Thought",
     "thoughtFor": "Thought for {duration}",
     "effort": {
-      "label": "Thinking effort",
-      "off": "Off",
-      "low": "Low",
-      "medium": "Medium",
-      "high": "High",
-      "max": "Max"
+      "label": "Thinking effort"
     },
     "model": "Model",
     "loading": "Loading…",
@@ -58,9 +52,11 @@
     "tokens": "{count} token | {count} tokens",
     "contextUsage": "{used} / {limit} tokens ({percent}%)",
     "contextUsageEstimated": "≈ {used} / {limit} tokens ({percent}%)",
+    "contextUsageUnknown": "- / {limit} tokens",
     "cacheHitRate": "Cache hit rate: {percent}%",
     "context": {
       "systemPrompt": "System prompt",
+      "skills": "Skills",
       "tools": "Tool schemas",
       "messages": "Messages",
       "prompt": "Prompt",
@@ -83,6 +79,12 @@
       "cancel": "Cancel",
       "confirm": "Roll back"
     },
+    "refreshContext": {
+      "title": "Refresh prompt & tools",
+      "description": "The next message rebuilds this conversation's system prompt and tool set from the current settings. The provider's cached context is discarded and re-billed in full.",
+      "cancel": "Cancel",
+      "confirm": "Refresh"
+    },
     "copy": "Copy reply",
     "modeMenu": "Send options",
     "mode": {
@@ -90,6 +92,29 @@
       "queueDescription": "Send when the current reply finishes",
       "interject": "Interject",
       "interjectDescription": "Stop the current reply and send right away"
+    },
+    "hint": {
+      "commands": "/ for commands",
+      "files": "{'@'} to mention files"
+    },
+    "scope": {
+      "global": "Global",
+      "workspace": "Workspace",
+      "imported": "Imported"
+    },
+    "mention": {
+      "builtin": "Built-in",
+      "commands": "Commands",
+      "search": "Filter…",
+      "skills": "Skills",
+      "noMatch": "Nothing matches."
+    },
+    "builtin": {
+      "commit": "Commit the working tree; the message follows the repository's history, or Conventional Commits",
+      "compact": "Summarise the older part of this conversation",
+      "pull": "Pull the latest changes from the remote",
+      "push": "Push the current branch to its remote",
+      "refresh": "Rebuild the system prompt and tool list"
     },
     "queueRemove": "Remove from queue",
     "editCancel": "Cancel",
@@ -103,11 +128,35 @@
       "continue": "Keep going",
       "stop": "Stop"
     },
+    "approval": {
+      "title": "Run this?",
+      "always": "Always allow",
+      "reasons": {
+        "dangerous": "This command matches a dangerous pattern and always needs confirmation.",
+        "outside": "The target path is outside the workspace folders.",
+        "default": "This action writes files or runs commands, so it asks first.",
+        "guarded": "Every tool call asks first in the current approval mode."
+      }
+    },
     "questionnaire": {
       "title": "Pilot has a question"
     },
     "todos": {
       "title": "Plan"
+    }
+  },
+  "editor": {
+    "search": {
+      "all": "Select all",
+      "byWord": "By word",
+      "close": "Close search",
+      "find": "Find",
+      "matchCase": "Match case",
+      "next": "Next",
+      "previous": "Previous",
+      "regexp": "Regexp",
+      "replace": "Replace",
+      "replaceAll": "Replace all"
     }
   },
   "errors": {
@@ -147,6 +196,38 @@
       "replaceFailed": "{file} could not be replaced ({code}). Another program may have it open.",
       "unreadable": "{file} could not be read ({code})."
     },
+    "mcp": {
+      "connection": {
+        "timeout": "The server did not answer within {ms} ms ({label})."
+      },
+      "draft": {
+        "notObject": "The server settings were invalid."
+      },
+      "file": {
+        "entryInvalid": "The server \"{id}\" is invalid ({reason}).",
+        "notObject": "mcp-servers.json must contain a JSON object.",
+        "serversInvalid": "mcp-servers.json must have an \"mcpServers\" object."
+      },
+      "oauth": {
+        "denied": "Authorization was not completed ({error}).",
+        "onlyHttp": "Only a remote HTTP server can be authorized.",
+        "timeout": "The browser did not come back. Try again."
+      },
+      "server": {
+        "argsInvalid": "Arguments must be a list of strings.",
+        "commandRequired": "A stdio server needs a command.",
+        "disabledInvalid": "The disabled flag must be true or false.",
+        "envInvalid": "The environment value of {key} must be text.",
+        "headersInvalid": "The header value of {key} must be text.",
+        "idInvalid": "The server name must be 1-64 characters without control characters.",
+        "idRequired": "The server needs a name.",
+        "notObject": "A server must be a JSON object.",
+        "transportUnsupported": "Legacy SSE is not supported yet. Use the HTTP endpoint of the server instead.",
+        "typeUnknown": "Unknown transport: {type}.",
+        "urlRequired": "A remote server needs a URL.",
+        "urlScheme": "{url} must start with http:// or https://."
+      }
+    },
     "models": {
       "draft": {
         "idInvalid": "The provider id is not valid.",
@@ -171,7 +252,8 @@
         "maxEffortInvalid": "Max effort must be true or false.",
         "maxTokensInvalid": "Maximum output must be a positive number.",
         "reasoningInvalid": "Reasoning must be true or false.",
-        "thinkingLevelsInvalid": "Thinking levels must be a list of \"off\", \"low\", \"medium\", \"high\" or \"max\"."
+        "thinkingLevelAliasesInvalid": "The \"{level}\" thinking level has no valid custom name or sent value.",
+        "thinkingLevelsInvalid": "Thinking levels must be a list of \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\"."
       },
       "provider": {
         "authUnknown": "Unknown provider authentication: {auth}.",
@@ -187,7 +269,7 @@
         "testFailed": "The connection failed: {message}",
         "testTimeout": "The provider did not answer in time.",
         "thinkingFormatRemoved": "The \"thinkingFormat\" field was replaced by \"thinkingParams\".",
-        "thinkingParamsInvalid": "Thinking parameters must map \"off\", \"low\", \"medium\", \"high\" or \"max\" to a JSON object."
+        "thinkingParamsInvalid": "Thinking parameters must map \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\" to a JSON object."
       }
     }
   },
@@ -204,28 +286,109 @@
       "installed": "Installation succeeded",
       "label": "Enable CLI"
     },
+    "collapse": "Show less",
+    "expand": "Show more",
+    "fonts": {
+      "code": {
+        "description": "Tried first in the editor and code blocks, with the default stack kept behind it for characters it lacks. Family names from this computer, separated by commas. Empty uses the default only.",
+        "label": "Code font"
+      },
+      "default": "Default",
+      "ui": {
+        "description": "Tried first across the interface, with the system stack kept behind it for characters it lacks. Family names from this computer, separated by commas. Empty uses the system font only.",
+        "label": "Interface font"
+      }
+    },
     "instructions": {
       "add": "Add file",
       "empty": "No instruction files yet. Add a markdown file to give the assistant standing rules.",
-      "missing": "This file is missing or unreadable, so it is not added to the prompt.",
+      "missing": "Missing",
+      "disabled": "Disabled",
+      "injection": "Priority {n}",
       "remove": "Remove file",
       "reveal": "Show in folder",
       "tokens": "≈ {count} token | ≈ {count} tokens",
-      "workspaceHint": "Every workspace root's own AGENTS.md is used automatically and is not listed here. The shared ~/.agents/AGENTS.md is added to this list when it exists. A new conversation picks up the current instructions; one that is already open keeps the instructions it started with."
+      "priority": "Injection order — a higher number overrides a lower one",
+      "tier": {
+        "ancestor": "Ancestor directory",
+        "root": "Workspace root"
+      },
+      "workspaceHint": "Each directory on the way up to a workspace root contributes one context file — AGENTS.override.md, then AGENTS.md, then CLAUDE.md, most specific name wins. The shared ~/.agents/AGENTS.md is added to your list when it exists. Files injected later override the rules of the ones before them. A new conversation picks up the current instructions; one that is already open keeps the instructions it started with."
+    },
+    "commands": {
+      "add": "Add commands",
+      "builtin": "Built-in commands",
+      "empty": "No commands yet. Add a markdown file with a description to ~/.agents/prompts or a workspace's .agents/prompts.",
+      "hint": "Sources you import are listed with their switches; below them is every command the composer offers, from imported sources and the automatic ~/.agents/prompts and per-workspace .agents/prompts alike. A workspace's command wins over a global one of the same name. Type / in the composer to insert one; the rest of its line fills the placeholders in its body.",
+      "imported": "Imported sources",
+      "noMatch": "No commands match the search.",
+      "none": "No valid commands found — a source needs .md files with a description.",
+      "remove": "Remove source",
+      "reveal": "Show in folder",
+      "search": "Filter commands by name, description or path",
+      "sourceNames": "1 command | {count} commands"
+    },
+    "skills": {
+      "add": "Add skills",
+      "empty": "No skills yet. Add a skill folder or a single skill file, or put skills into ~/.agents/skills or a workspace's .agents/skills.",
+      "hint": "Sources you import are listed with their switches; below them is every skill the prompt holds, from imported sources and the automatic ~/.agents/skills and per-workspace .agents/skills alike. The model reads a skill's body with the read tool when a task matches it. A new conversation picks up the current skills.",
+      "manual": "Not offered to the model — manual use only",
+      "none": "No valid skills found — a source needs a SKILL.md or .md files with name and description frontmatter.",
+      "remove": "Remove source",
+      "reveal": "Show in folder",
+      "search": "Filter skills by name, description or path",
+      "noMatch": "No skills match the search.",
+      "sourceNames": "1 skill | {count} skills",
+      "sources": "Imported sources"
     },
     "language": {
       "description": "Choose the display language of the interface.",
       "label": "Language",
       "system": "System"
     },
+    "mcp": {
+      "add": "Add server",
+      "authorize": "Authorize",
+      "cancel": "Cancel",
+      "delete": "Remove server",
+      "deleteConfirm": "Remove",
+      "deleteDescription": "Removes {name} and its configuration. Its tools disappear from the assistant.",
+      "deleteTitle": "Remove server",
+      "description": "Servers that add tools to the assistant. Their tools appear on the Tools page once a server is connected.",
+      "edit": "Edit server",
+      "editSubtitle": "Edit the entry as JSON. Its key is the server name and the prefix of its tool names, so renaming the key renames the server.",
+      "editTitle": "Edit MCP server",
+      "emptyDescription": "Add a server to give the assistant tools that are not built in.",
+      "emptyTitle": "No MCP servers",
+      "enable": "Enable server",
+      "paste": {
+        "add": "Add",
+        "empty": "The configuration is empty.",
+        "exists": "A server named {ids} already exists. Pick another key or remove it first.",
+        "format": "Format",
+        "invalidJson": "This is not valid JSON: {message}",
+        "notObject": "The text must be a JSON object with one top-level key per server.",
+        "single": "Editing changes one server at a time. To add another, use Add server.",
+        "subtitle": "One top-level key per server, pasted as is from another client's mcpServers snippet. Existing servers are kept, and a key that names one is rejected.",
+        "title": "Add MCP servers"
+      },
+      "loading": "Loading servers…",
+      "restart": "Reconnect",
+      "save": "Save",
+      "status": {
+        "connecting": "Connecting…",
+        "error": "Failed",
+        "idle": "Not connected",
+        "needsAuth": "Needs authorization",
+        "off": "Disabled",
+        "ready": "Connected · {count} tool | Connected · {count} tools"
+      },
+      "title": "MCP"
+    },
     "motion": {
       "description": "Turn off interface animations and transitions.",
       "label": "Reduce motion",
       "locked": "Your system is set to reduce motion, so animations are off here and this switch is locked. The system preference reflects an accessibility need, so the app follows it until you turn it off in your system settings."
-    },
-    "nav": {
-      "agent": "Agent",
-      "basics": "Basics"
     },
     "providers": {
       "title": "Models",
@@ -266,6 +429,10 @@
         "thinkingFormat": "Thinking parameter format",
         "thinkingFormatHint": "Maps each thinking level to the parameters the endpoint expects. Auto-detect covers the known endpoints; picking a format fills in its mapping, and custom JSON exposes one field per level for anything else.",
         "thinkingParamsInvalid": "The {level} thinking parameter is not a valid JSON object.",
+        "thinkingAlias": "Custom names and sent values",
+        "thinkingLabel": "Label",
+        "thinkingWire": "Sent value",
+        "thinkingWirePlaceholder": "Default",
         "apiKey": "API key",
         "apiKeyPlaceholder": "Paste the API key",
         "removeKey": "Remove saved key",
@@ -302,9 +469,11 @@
         "reasoningEffort": "reasoning_effort"
       }
     },
+    "search": "Search settings…",
+    "searchEmpty": "No settings match your search",
     "sections": {
       "appearance": {
-        "description": "Language, zoom and motion.",
+        "description": "Language, fonts, zoom and motion.",
         "title": "Appearance"
       },
       "general": {
@@ -314,6 +483,18 @@
       "instructions": {
         "description": "Markdown files added to the prompt of every conversation.",
         "title": "Instructions"
+      },
+      "mcp": {
+        "description": "Servers that add tools to the assistant. Their tools appear on the Tools page once a server is connected.",
+        "title": "MCP"
+      },
+      "commands": {
+        "description": "Slash commands the composer expands into a message before it is sent.",
+        "title": "Commands"
+      },
+      "skills": {
+        "description": "Reusable playbooks the assistant loads by itself when a task matches one.",
+        "title": "Skills"
       },
       "tools": {
         "description": "What the assistant may use on this computer. A new conversation picks up changes, and turning a tool off also stops it in conversations that are already open.",
@@ -326,9 +507,14 @@
       "label": "On startup",
       "lastPage": "Last page"
     },
+    "tray": {
+      "description": "Closing the window keeps Pilot running in the tray. Quit from the tray menu to exit.",
+      "label": "Keep running in the tray"
+    },
     "tools": {
       "groups": {
         "chat": "Conversation",
+        "mcp": "MCP",
         "workspace": "Files and commands"
       },
       "lazy": {
@@ -346,6 +532,22 @@
       "maxRounds": {
         "description": "How many times one reply may go back to the model after a tool call; calls made in parallel count as one round. Reaching it pauses the reply and asks whether to keep going.",
         "label": "Tool rounds per reply"
+      },
+      "approval": {
+        "label": "Tool approval",
+        "description": "When a tool call asks before it runs. \"Ask for writing\" guards commands and file changes; \"Allow everything\" never asks; \"Ask for everything\" guards every call.",
+        "modes": {
+          "partial": "Ask for writing",
+          "allow": "Allow everything",
+          "ask": "Ask for everything"
+        }
+      },
+      "approvals": {
+        "title": "Always allowed",
+        "empty": "No standing permissions. Approving a call with \"Always allow\" stores one here.",
+        "entry": "{tool}",
+        "entireTool": "The whole tool",
+        "revoke": "Revoke"
       }
     },
     "zoom": {
@@ -357,7 +559,7 @@
     "settings": "Settings"
   },
   "tools": {
-    "askUser": {
+    "ask_user": {
       "description": "Pause and show a form when a decision is needed.",
       "label": "Ask questions"
     },
@@ -385,7 +587,7 @@
       "description": "Open a file, optionally a range of lines.",
       "label": "Read files"
     },
-    "todoList": {
+    "todo_list": {
       "description": "Show the plan for the task and keep its steps up to date.",
       "label": "Track a plan"
     },
@@ -393,5 +595,9 @@
       "description": "Create a file or replace all of its content.",
       "label": "Write files"
     }
+  },
+  "tray": {
+    "quit": "Quit Pilot",
+    "show": "Show Pilot"
   }
 }

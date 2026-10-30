@@ -2,8 +2,7 @@
 import type { ChatCompactionOutcome, ChatUsage } from '../../../shared/chat/chat.js'
 import { computed, onBeforeUnmount, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { compactChat } from '../../composables/chat/conversations.js'
-import { activeDraft, chatCompacting, chatStreaming } from '../../composables/chat/state.js'
+import { useChatSessionContext } from '../../contexts/chat-session.js'
 
 const props = defineProps<{
   usage?: Readonly<ChatUsage>
@@ -16,6 +15,9 @@ const props = defineProps<{
 
 const { t, n } = useI18n()
 
+const chat = useChatSessionContext()
+const { draft: activeDraft, streaming: chatStreaming, compacting: chatCompacting } = chat
+
 const contextPercent = computed(() => props.percent ?? 0)
 
 // Translated here rather than in the composer: this is the only reader of the sentence, and the
@@ -25,6 +27,11 @@ const contextText = computed(() => {
     used: n(props.used ?? 0, 'tokens'),
     limit: n(props.total ?? 0, 'tokens'),
     percent: contextPercent.value.toFixed(1),
+  }
+
+  // A stopped reply may hold no measurement at all, and 0 would read as an empty context
+  if (!props.usage && !props.estimated) {
+    return t('chat.contextUsageUnknown', values)
   }
 
   return props.estimated ? t('chat.contextUsageEstimated', values) : t('chat.contextUsage', values)
@@ -46,6 +53,7 @@ const data = computed(() => {
 
   return [
     { name: t('chat.context.systemPrompt'), tokens: context.systemPrompt },
+    { name: t('chat.context.skills'), tokens: context.skills },
     { name: t('chat.context.tools'), tokens: context.tools },
     { name: t('chat.context.messages'), tokens: context.messages },
     { name: t('chat.context.output'), tokens: props.usage?.output ?? 0 },
@@ -76,7 +84,7 @@ const compactContext = () => {
   const token = ++promiseToken
   clearTimeout(hideTimer)
   compactionHint.value = t('chat.context.compacting')
-  compaction.value = compactChat()
+  compaction.value = chat.compact()
 
   compaction.value.then(
     (value) => {
@@ -137,20 +145,14 @@ onBeforeUnmount(() => {
         {{ t('chat.context.estimated') }}
       </div>
 
-      <PContextUsage
-        v-if="data.length"
-        size="sm"
-        class="min-w-40 mbs-1"
-        :data="data"
-        :total="total"
-      />
+      <PContextUsage v-if="data.length" class="min-w-40 mbs-1" :data="data" :total="total" />
 
       <div v-if="compressible" class="border-t mbs-2 pbs-2 px-2 -mx-2">
         <div v-if="compactionHint" class="text-xs mbe-1 text-foreground-secondary">
           {{ compactionHint }}
         </div>
 
-        <PButton size="sm" full-width :disabled="busy" @click="compactContext">
+        <PButton full-width :disabled="busy" @click="compactContext">
           {{ t('chat.context.compact') }}
         </PButton>
       </div>

@@ -40,6 +40,7 @@ import {
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
 import { broadcastToWindows } from './broadcast.js'
+import { askApproval, approvalPauseOf, reviewToolCall } from './chat-approval.js'
 import {
   budgetOf,
   compactContext,
@@ -55,16 +56,18 @@ import { askLimitContinue, limitPauseOf } from './chat-limits.js'
 import { askUser, questionnaireOf } from './chat-questions.js'
 import { credentialStore } from './credentials.js'
 import { type InstructionFile, instructionFiles } from './instructions.js'
+import { skillsHint } from './skills.js'
 import {
   declaredTools,
   forgetLoadedTools,
   resolveTools,
   toolLimits,
+  whenMcpReady,
   type ToolHost,
   type Toolset,
 } from './tools/index.js'
 import { createPathResolver } from './tools/paths.js'
-import { searchToolsName } from './tools/search-tools.js'
+import { toolSearchName } from './tools/tool-search.js'
 
 /**
  * The in-memory complement of what the store persists: which runs are in flight, how far their
@@ -75,7 +78,7 @@ import { searchToolsName } from './tools/search-tools.js'
 /**
  * The prompt index is the zero-round-trip way to discover a tool, so it is worth its tokens — but
  * only up to a point: past the cap the list would cost more than the schemas it spares, so the rest
- * is reachable through `searchTools` instead.
+ * is reachable through `tool_search` instead.
  */
 const deferredIndexLimit = 12
 
@@ -93,9 +96,8 @@ const searchableHint = (deferred: Toolset['deferred']) => {
   return [
     `These tools are available but not loaded yet: ${listed}.`,
     rest > 0 ? `${rest} more are not listed here.` : '',
-    'When you are not sure whether a tool exists, search its name or description with `searchTools.query`.',
-    'Load what you need by exact name with `searchTools.tools`, and call a loaded tool directly from then on instead of searching for it again.',
-    'A search that matches nothing is not a dead end: call `searchTools` with no arguments to see the whole set, or try other English words.',
+    'When you are not sure whether a tool exists, search a keyword with `tool_search`; the best matches load automatically and are callable from your next step.',
+    'A search that finds nothing is not a dead end: try other English words.',
   ]
     .filter(Boolean)
     .join(' ')
@@ -148,17 +150,19 @@ const instructionsHint = (files: readonly InstructionFile[]) => {
 
 /**
  * The tools describe themselves: each declared tool appends its own guideline, and the ones that
- * are only registered are listed by name so the model knows what `searchTools` can bring in.
+ * are only registered are listed by name so the model knows what `tool_search` can bring in.
  */
 const systemPrompt = (
   roots: readonly NamedRoot[],
   instructions: readonly InstructionFile[],
+  skills: string,
   toolset: Toolset,
 ) =>
   [
     "You are Pilot, a coding assistant running on the user's computer.",
     workspaceHint(roots),
     instructionsHint(instructions),
+    skills,
     'Read a file before you change it. Answer clearly and concisely.',
     ...toolset.guidelines,
     searchableHint(toolset.deferred),
@@ -249,6 +253,7 @@ export const stateOf = (session: ChatSession): ChatSessionState => ({
   error: runErrors.get(session.id),
   questionnaire: questionnaireOf(session.id),
   pause: limitPauseOf(session.id),
+  approval: approvalPauseOf(session.id),
 })
 
 export const emitState = (session: ChatSession) => {
@@ -303,6 +308,26 @@ const estimateToolsTokens = (tools: { name: string; description: string; paramet
     ),
   )
 
+/** The fixed part of a request. `skills` is a slice of the prompt text, not a fourth block. */
+type PromptSizes = {
+  systemPrompt: number
+  skills: number
+  tools: number
+}
+
+/**
+ * The skills block is part of the prompt text, and a frozen prompt is replayed without rebuilding
+ * it, so the estimate is taken again here for the split. Unreadable sources cost the slice, not the
+ * run.
+ */
+const estimateSkillsTokens = (roots: readonly NamedRoot[]) => {
+  try {
+    return estimateTextTokens(skillsHint(roots))
+  } catch {
+    return 0
+  }
+}
+
 /**
  * Splits the measured prompt into its fixed part (estimated) and the conversation itself (the
  * remainder), so the parts add up to the exact prompt the provider reported. pi-ai's adapters keep
@@ -311,7 +336,7 @@ const estimateToolsTokens = (tools: { name: string; description: string; paramet
  */
 const withContextBreakdown = (
   usage: ChatUsage | undefined,
-  fixed: { systemPrompt: number; tools: number } | undefined,
+  fixed: PromptSizes | undefined,
 ): ChatUsage | undefined => {
   if (!usage || !fixed) {
     return usage
@@ -323,10 +348,13 @@ const withContextBreakdown = (
     return usage
   }
 
+  const skills = Math.min(fixed.skills, fixed.systemPrompt)
+
   return {
     ...usage,
     context: {
-      systemPrompt: fixed.systemPrompt,
+      systemPrompt: fixed.systemPrompt - skills,
+      skills,
       tools: fixed.tools,
       messages: Math.max(0, prompt - fixed.systemPrompt - fixed.tools),
     },
@@ -387,7 +415,7 @@ const promptFor = (session: ChatSession, roots: readonly NamedRoot[], toolset: T
     return frozen
   }
 
-  const prompt = systemPrompt(roots, instructionFiles(roots), toolset)
+  const prompt = systemPrompt(roots, instructionFiles(roots), skillsHint(roots), toolset)
 
   try {
     updateSessionSystemPrompt(session.id, prompt)
@@ -401,13 +429,13 @@ const promptFor = (session: ChatSession, roots: readonly NamedRoot[], toolset: T
 
 /**
  * A tool the model loaded joins the conversation for good, so the list only ever grows and stays in
- * the order it was first sent: `searchTools` keeps its place at the end and the prefix it is part of
+ * the order it was first sent: `tool_search` keeps its place at the end and the prefix it is part of
  * does not move.
  */
 const rememberToolNames = (names: readonly string[], added: readonly string[]) => {
-  const kept = names.filter((name) => name !== searchToolsName)
+  const kept = names.filter((name) => name !== toolSearchName)
 
-  return [...kept, ...added, ...(names.includes(searchToolsName) ? [searchToolsName] : [])]
+  return [...kept, ...added, ...(names.includes(toolSearchName) ? [toolSearchName] : [])]
 }
 
 const storeToolNames = (sessionId: string, names: readonly string[]) => {
@@ -435,7 +463,7 @@ const run = async (
   const id = session.id
   let final: AssistantMessage | undefined
   // The fixed part of the prompt, estimated once where the tools and the prompt text are built
-  let fixedPromptTokens: { systemPrompt: number; tools: number } | undefined
+  let fixedPromptTokens: PromptSizes | undefined
   let detail: string | undefined
   // Set when a budget stopped the run: the reply itself is intact, so this is the error it reports
   let limitStop: string | undefined
@@ -572,6 +600,13 @@ const run = async (
     const declared: AgentTool<any>[] = []
     // The declarations this conversation started with; null until this run decides and stores them
     let toolNames = readSessionToolNames(session.id)
+
+    // This run is about to freeze the list, so a server that is still starting would be missing from
+    // it for the rest of the conversation. Bounded, and only while nothing is frozen yet.
+    if (!toolNames) {
+      await whenMcpReady()
+    }
+
     // The tool set is resolved once, so only an explicit load changes it during the turn
     const toolset = resolveTools(host, {
       sessionId: session.id,
@@ -609,7 +644,7 @@ const run = async (
       systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(tools),
     }
-    fixedPromptTokens = fixed
+    fixedPromptTokens = { ...fixed, skills: estimateSkillsTokens(roots) }
 
     const budget = budgetOf(model.contextWindow, model.maxTokens)
     let messages = contextMessages(session, provider)
@@ -887,15 +922,52 @@ const run = async (
           output = disabled.has(call.name)
             ? `The user disabled the "${call.name}" tool, so it cannot be used in this conversation.`
             : notLoaded.has(call.name)
-              ? `The "${call.name}" tool is available but not loaded yet; load it with searchTools first.`
+              ? `The "${call.name}" tool is available but not loaded yet; search for it with tool_search first.`
               : `Unknown tool: ${call.name}`
           isError = true
         } else {
           const startedAt = performance.now()
           try {
-            const result = await tool.execute(call.id, call.arguments, controller.signal)
-            output = toolOutputOf(result)
-            isError = result.isError === true
+            let allowed = true
+
+            // Read per call, so a mode change or a rule stored by the previous call applies at once
+            const review = reviewToolCall({
+              tool: call.name,
+              args: call.arguments,
+              roots,
+              resolvePath: host.resolvePath,
+            })
+
+            if (review.action === 'deny') {
+              allowed = false
+            } else if (review.action === 'ask') {
+              const decision = await askApproval({
+                sessionId: id,
+                pause: {
+                  partId: call.id,
+                  tool: call.name,
+                  command: review.command,
+                  reason: review.reason,
+                  rememberable: review.scope !== null,
+                },
+                scope: review.scope,
+                signal: controller.signal,
+                notify: () => emitState(session),
+              })
+
+              if (decision === 'rejected') {
+                allowed = false
+              }
+            }
+
+            if (allowed) {
+              const result = await tool.execute(call.id, call.arguments, controller.signal)
+              output = toolOutputOf(result)
+              isError = result.isError === true
+            } else {
+              output = `The user denied permission for the "${call.name}" call, so it did not run. Continue without it, or ask the user how to proceed.`
+              isError = true
+            }
           } catch (error) {
             output = messageOf(error)
             isError = true
@@ -1057,7 +1129,8 @@ export const compactChatSession = async (
     // Not stored here: the run that follows builds the same text, and an idle conversation has no
     // reason to write a prompt it will not send
     const prompt =
-      readSessionSystemPrompt(session.id) ?? systemPrompt(roots, instructionFiles(roots), toolset)
+      readSessionSystemPrompt(session.id) ??
+      systemPrompt(roots, instructionFiles(roots), skillsHint(roots), toolset)
     const fixed: FixedTokens = {
       systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(toolset.tools),

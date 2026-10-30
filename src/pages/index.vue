@@ -1,20 +1,12 @@
 <script lang="ts" setup>
 import type { ChatContainer } from '../../shared/chat/chat.js'
-import { useRoute, useRouter } from 'vue-router'
-import ChatView from '../components/chat/ChatView.vue'
+import { useRouter } from 'vue-router'
 import { openChatContainer } from '../composables/chat/conversations.js'
 import { chatContainers } from '../composables/chat/state.js'
 import { useContainerName } from '../composables/layout/use-sidebar-tree.js'
 
-const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
-
-// The workspace travels in the query instead of its own route: `/` is either the picker or the new
-// conversation, and which one it is has to be visible in the URL so a reload stays where it was.
-const containerId = computed(() =>
-  typeof route.query.container === 'string' ? route.query.container : '',
-)
 
 const nameOf = useContainerName()
 
@@ -44,22 +36,20 @@ const add = async (kind: 'folder' | 'workspace') => {
 </script>
 
 <template>
-  <ChatView v-if="containerId" :container-id="containerId" />
-
-  <section v-else class="h-full min-h-0 overflow-y-auto">
+  <section class="h-full min-h-0 overflow-y-auto">
     <div class="mx-auto max-w-2xl px-6 py-16">
       <h1 class="text-lg font-medium text-foreground">{{ t('chat.pickWorkspace') }}</h1>
       <p class="mt-1 text-sm text-foreground-secondary">{{ t('chat.pickWorkspaceHint') }}</p>
 
       <div class="my-3 flex items-center gap-2 -ml-2.5">
-        <PButton variant="ghost" @click="add('folder')">
+        <PButton variant="ghost" class="text-sm" @click="add('folder')">
           <template #prefix>
             <ITablerFolderPlus />
           </template>
           {{ t('chat.createWorkspace') }}
         </PButton>
 
-        <PButton variant="ghost" @click="add('workspace')">
+        <PButton variant="ghost" class="text-sm" @click="add('workspace')">
           <template #prefix>
             <ITablerFileCode />
           </template>

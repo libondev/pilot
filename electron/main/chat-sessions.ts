@@ -1,15 +1,20 @@
 import type {
   ChatAnswer,
   ChatAnswers,
+  ChatApprovalDecision,
   ChatContainer,
   ChatLimitDecision,
   ChatModelRef,
   ChatSession,
   ChatSessionState,
+  ChatThinkingLabels,
   ChatThinkingLevel,
   ChatModelCatalog,
 } from '../../shared/chat/chat.js'
-import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
+import type {
+  ModelDefinition,
+  ModelProvider,
+} from '../../shared/providers/model-provider-schema.js'
 import type { OpenDialogOptions } from 'electron'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
@@ -31,6 +36,7 @@ import {
   renameChatContainer,
   renameChatSession,
   saveDraftText,
+  clearSessionFrozenContext,
   startSession,
   updateSessionEffort,
   updateSessionModel,
@@ -49,6 +55,7 @@ import {
 } from '../../shared/providers/model-provider-schema.js'
 import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
+import { answerApproval } from './chat-approval.js'
 import { answerLimit } from './chat-limits.js'
 import { answerQuestion } from './chat-questions.js'
 import {
@@ -65,6 +72,7 @@ import {
   stateOf,
 } from './chat-run.js'
 import { credentialStore, withCredentialError } from './credentials.js'
+import { forgetLoadedTools } from './tools/index.js'
 
 /**
  * The IPC surface of the chat: one handler per channel, each validating its input, calling the store
@@ -219,6 +227,14 @@ const asLimitDecision = (value: unknown): ChatLimitDecision => {
   return value
 }
 
+const asApprovalDecision = (value: unknown): ChatApprovalDecision => {
+  if (value !== 'approved' && value !== 'rejected') {
+    throw new AppError('chat.invalid', { message: 'approval decision' })
+  }
+
+  return value
+}
+
 const containerFromPath = (kind: 'folder' | 'workspace', target: string): ChatContainer => {
   const container =
     kind === 'folder'
@@ -295,6 +311,19 @@ const pickContainer = async (kind: unknown): Promise<ChatContainer | null> => {
   return containerFromPath(kind, canonicalPath(picked.filePaths[0]))
 }
 
+/** Only the names travel to the renderer: the wire value is the main process's business. */
+const thinkingLabelsOf = (model: ModelDefinition): ChatThinkingLabels => {
+  const labels: ChatThinkingLabels = {}
+
+  for (const [level, alias] of Object.entries(model.thinkingLevelAliases ?? {})) {
+    if (alias.label) {
+      labels[level as ChatThinkingLevel] = alias.label
+    }
+  }
+
+  return labels
+}
+
 const catalog = (): ChatModelCatalog => {
   try {
     const providers = readModelProviders()
@@ -313,6 +342,7 @@ const catalog = (): ChatModelCatalog => {
             modelId: model.id,
             modelName: model.name ?? model.id,
             thinkingLevels: model.thinkingLevels ?? [],
+            thinkingLevelLabels: thinkingLabelsOf(model),
             contextWindow: model.contextWindow ?? defaultModelContextWindow,
             maxTokens: model.maxTokens ?? defaultModelMaxTokens,
             available:
@@ -409,6 +439,24 @@ const regenerate = (id: string): ChatSessionState => {
   }
 
   return beginTurn(load(id), runId, providers, provider)
+}
+
+/** The conversation keeps its history; only what its next request is built from is dropped. */
+const refreshContext = (id: string) => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  load(id)
+
+  try {
+    clearSessionFrozenContext(id)
+  } catch (error) {
+    throw invalidFrom(error)
+  }
+
+  // The frozen tool list is gone, so what lazy loading remembered no longer matches it
+  forgetLoadedTools(id)
 }
 
 const editResend = (id: string, messageId: string, text: unknown): ChatSessionState => {
@@ -566,17 +614,20 @@ export const registerChatSessions = () => {
     }
   })
 
-  ipcMain.handle(ipcChannels.chat.saveDraftText, (_event, value: unknown, text: unknown) => {
-    if (typeof text !== 'string') {
-      throw new AppError('chat.invalid', { message: 'draft text' })
-    }
+  ipcMain.handle(
+    ipcChannels.chat.saveDraftText,
+    (_event, value: unknown, text: unknown, containerId: unknown) => {
+      if (typeof text !== 'string') {
+        throw new AppError('chat.invalid', { message: 'draft text' })
+      }
 
-    try {
-      saveDraftText(asId(value), text)
-    } catch (error) {
-      throw invalidFrom(error)
-    }
-  })
+      try {
+        saveDraftText(asId(value), text, asContainerId(containerId))
+      } catch (error) {
+        throw invalidFrom(error)
+      }
+    },
+  )
 
   ipcMain.handle(
     ipcChannels.chat.start,
@@ -610,6 +661,10 @@ export const registerChatSessions = () => {
     setEffort(asId(value), effort),
   )
 
+  ipcMain.handle(ipcChannels.chat.refreshContext, (_event, value: unknown) =>
+    refreshContext(asId(value)),
+  )
+
   ipcMain.handle(ipcChannels.chat.abort, (_event, value: unknown) => abortRun(asId(value)))
 
   // The conversation has to be idle, so the summary reads a history nothing is appending to
@@ -635,6 +690,12 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.answerLimit, (_event, requestId: unknown, decision: unknown) =>
     answerLimit(asId(requestId), asLimitDecision(decision)),
+  )
+
+  ipcMain.handle(
+    ipcChannels.chat.answerApproval,
+    (_event, requestId: unknown, decision: unknown, remember: unknown) =>
+      answerApproval(asId(requestId), asApprovalDecision(decision), remember === true),
   )
 
   ipcMain.handle(ipcChannels.chat.setModel, (_event, value: unknown, ref: unknown) =>

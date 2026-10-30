@@ -1,13 +1,18 @@
 {
   "$schema": "./node_modules/app-builder-lib/scheme.json",
-  "appId": "com.example.pilot",
+  "appId": "com.libondev.pilot",
   "asar": true,
   "productName": "pilot",
   "directories": {
     "output": "release/${version}"
   },
   "files": ["dist", "dist-electron"],
-  "extraResources": [{ "from": "cli-dist", "to": "cli" }],
+  "extraResources": [
+    {
+      "from": "cli-dist",
+      "to": "cli"
+    }
+  ],
   "mac": {
     "target": ["dmg"],
     "artifactName": "${productName}-Mac-${version}-Installer.${ext}"

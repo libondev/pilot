@@ -89,6 +89,11 @@ const thinkingLevelsOf = (model: Model): ChatThinkingLevel[] => {
     declared.add('max')
   }
 
+  // Below the middle of the scale, so the middle stops above do not imply it
+  if (values.some((value) => value === 'minimal')) {
+    declared.add('minimal')
+  }
+
   return modelThinkingLevels.filter((level) => declared.has(level))
 }
 

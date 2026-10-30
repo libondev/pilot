@@ -1,4 +1,3 @@
-import GdsiResolver from '@gdsicon/vue/resolver'
 import VueI18n from '@intlify/unplugin-vue-i18n/vite'
 import Tailwindcss from '@tailwindcss/vite'
 import Vue from '@vitejs/plugin-vue'
@@ -105,12 +104,11 @@ export default defineConfig(({ command }) => {
             enabledCollections: ['tabler'],
           }),
           PxdResolver(),
-          GdsiResolver({ prefix: 'IGds' }),
         ],
         dts: 'src/types/components.d.ts',
       }),
       Icons({
-        scale: 1.1,
+        scale: 1,
         compiler: 'vue3',
       }),
       electronSimple({

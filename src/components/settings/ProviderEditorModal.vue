@@ -90,9 +90,11 @@ const thinkingParamsPlaceholder = '{"thinking":{"type":"disabled"}}'
 // JSON strings while editing; they are parsed into `thinkingParams` only when the draft is saved
 const thinkingParamsText = reactive<Record<ThinkingParamLevel, string>>({
   off: '',
+  minimal: '',
   low: '',
   medium: '',
   high: '',
+  xhigh: '',
   max: '',
 })
 
@@ -279,9 +281,7 @@ const thinkingParamsOfForm = (): ProviderThinkingParams | null => {
     }
 
     if (!isRecord(parsed) || Object.keys(parsed).length === 0) {
-      error.value = t('settings.providers.form.thinkingParamsInvalid', {
-        level: t(`chat.effort.${level}`),
-      })
+      error.value = t('settings.providers.form.thinkingParamsInvalid', { level })
       return null
     }
 
@@ -466,7 +466,9 @@ const save = async () => {
           class="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2"
         >
           <template v-for="level in thinkingParamLevels" :key="level">
-            <span class="text-xs text-foreground-secondary">{{ t(`chat.effort.${level}`) }}</span>
+            <span class="text-xs capitalize text-foreground-secondary">
+              {{ level }}
+            </span>
 
             <PInput
               v-model.trim="thinkingParamsText[level]"

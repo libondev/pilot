@@ -19,7 +19,7 @@ import type {
 } from '@earendil-works/pi-ai'
 import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
 import {
-  calculateContextTokens,
+  estimateContextTokens,
   estimateMessageTokens,
   estimateTextTokens,
 } from '@earendil-works/pi-ai/utils/estimate'
@@ -324,64 +324,24 @@ export type FixedTokens = {
 }
 
 /**
- * The prompt-cache-friendly estimate: the newest usage block that still describes the current
- * prefix, plus whatever came after it.
+ * The newest usage block that still describes the current prefix, plus whatever came after it —
+ * pi's estimator. The replay gives only the last round of a run a usage block, so the anchor is
+ * that round's assistant and the trailing messages are exactly what its input did not contain yet;
+ * the double count the first version of this file worked around belonged to the old replay that
+ * glued a run into one assistant message.
  *
- * pi's `estimateContextTokens()` cannot be used as it stands. A run is replayed as one assistant
- * message followed by every tool result of that run, so its own usage — measured on the last request
- * of the run, when those results were already in the prompt — would be counted twice.
- *
- * A tool declaration loaded after the anchor is not added either: the anchor measured the set it was
- * sent with, and the difference is usually a few hundred tokens.
+ * The replayed messages carry neither the system prompt nor the tool declarations, so the fixed
+ * prefix is only added when no usage can vouch for it: an anchor's input already included both.
  */
 export const estimateContextTokensFromAnchor = (
   messages: readonly Message[],
   fixed: FixedTokens,
 ): number => {
-  let anchorIndex = -1
-  let latestPrefixTimestamp = Number.NEGATIVE_INFINITY
+  const estimate = estimateContextTokens(messages)
 
-  for (const [index, message] of messages.entries()) {
-    if (
-      message.role === 'assistant' &&
-      // A newer prefix message — the compaction summary, say — invalidates an older measurement
-      message.timestamp >= latestPrefixTimestamp &&
-      message.stopReason !== 'aborted' &&
-      message.stopReason !== 'error' &&
-      calculateContextTokens(message.usage) > 0
-    ) {
-      anchorIndex = index
-    }
-
-    latestPrefixTimestamp = Math.max(latestPrefixTimestamp, message.timestamp)
-  }
-
-  if (anchorIndex < 0) {
-    return (
-      fixed.systemPrompt +
-      fixed.tools +
-      messages.reduce((total, message) => total + estimateMessageTokens(message), 0)
-    )
-  }
-
-  const anchor = messages[anchorIndex] as AssistantMessage
-  let tokens = calculateContextTokens(anchor.usage)
-  const called = new Set(
-    anchor.content.flatMap((block) => (block.type === 'toolCall' ? [block.id] : [])),
-  )
-
-  for (let index = anchorIndex + 1; index < messages.length; index += 1) {
-    const message = messages[index]
-
-    // What the anchor's own run produced is already inside the number it reported
-    if (message.role === 'toolResult' && called.has(message.toolCallId)) {
-      continue
-    }
-
-    tokens += estimateMessageTokens(message)
-  }
-
-  return tokens
+  return estimate.lastUsageIndex === null
+    ? fixed.systemPrompt + fixed.tools + estimate.tokens
+    : estimate.tokens
 }
 
 // --- budget and cut ------------------------------------------------------------------------------

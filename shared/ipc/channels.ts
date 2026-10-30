@@ -7,6 +7,7 @@
 export const ipcChannels = {
   window: {
     setChromeColors: 'window:set-chrome-colors',
+    setTrayText: 'window:set-tray-text',
   },
   cli: {
     status: 'cli:status',
@@ -21,10 +22,35 @@ export const ipcChannels = {
   tools: {
     list: 'tools:list',
   },
+  mcp: {
+    get: 'mcp:get',
+    save: 'mcp:save',
+    delete: 'mcp:delete',
+    restart: 'mcp:restart',
+    authorize: 'mcp:authorize',
+    changed: 'mcp:changed',
+  },
   instructions: {
     pick: 'instructions:pick',
     inspect: 'instructions:inspect',
+    discovered: 'instructions:discovered',
     reveal: 'instructions:reveal',
+  },
+  skills: {
+    pick: 'skills:pick',
+    inspect: 'skills:inspect',
+    list: 'skills:list',
+    reveal: 'skills:reveal',
+  },
+  commands: {
+    list: 'commands:list',
+    pick: 'commands:pick',
+    inspect: 'commands:inspect',
+    reveal: 'commands:reveal',
+  },
+  files: {
+    search: 'files:search',
+    used: 'files:used',
   },
   credentials: {
     status: 'credentials:status',
@@ -59,8 +85,10 @@ export const ipcChannels = {
     compact: 'chat:compact',
     answerQuestion: 'chat:answerQuestion',
     answerLimit: 'chat:answerLimit',
+    answerApproval: 'chat:answerApproval',
     setModel: 'chat:setModel',
     setEffort: 'chat:setEffort',
+    refreshContext: 'chat:refreshContext',
     renameSession: 'chat:renameSession',
     archive: 'chat:archive',
     duplicate: 'chat:duplicate',

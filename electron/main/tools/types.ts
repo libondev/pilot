@@ -36,12 +36,18 @@ export type ToolModule = {
   /** The pi tool name, which is also the id the toggle is stored under. */
   name: string
   group: ToolGroup
+  /** Set for a tool that came from an MCP server, so the settings list can group by server. */
+  serverId?: string
+  /** What the settings list shows when the name it stores is not what a person should read. */
+  displayName?: string
+  /** One line for the settings list; only the tools no locale catalog knows have one. */
+  description?: string
   /** Off until the user turns it on; for tools that cost money or reach outside the machine. */
   defaultEnabled?: boolean
   /** The app cannot work without it, so the toggle renders locked. */
   locked?: boolean
   /**
-   * Declared from the start even while lazy loading is on. Everything else waits for `searchTools`,
+   * Declared from the start even while lazy loading is on. Everything else waits for `tool_search`,
    * so the default is "loadable on demand" rather than "always in the prompt".
    */
   core?: boolean
@@ -59,7 +65,7 @@ export type DeferredTool = {
 
 /** One run's tools, already filtered by the user's toggles. */
 export type Toolset = {
-  /** Declared when the run starts: the core tools, whatever was loaded earlier, and `searchTools`. */
+  /** Declared when the run starts: the core tools, whatever was loaded earlier, and `tool_search`. */
   tools: AgentTool<any>[]
   /** Enabled but not declared; the system prompt lists them so the model knows what to load. */
   deferred: DeferredTool[]

@@ -16,6 +16,7 @@ import {
 import { errorText } from '../../i18n/errors.js'
 import { useProtocolLabel } from '../../settings/protocol-labels.js'
 import ProviderEditorModal from './ProviderEditorModal.vue'
+import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
 type ProviderView = DeepReadonly<ModelProvider>
@@ -170,101 +171,92 @@ onMounted(() => {
         @confirm="confirmRemove"
       >
         <div class="divide-y w-full rounded-lg border bg-background-100">
-          <div
+          <SettingRow
             v-for="provider in modelProviders"
             :key="provider.id"
-            class="flex flex-col gap-2 p-3"
+            :class="isDisabled(provider) ? 'opacity-60' : ''"
+            :label="provider.name"
+            :description="provider.baseUrl"
           >
-            <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0" :class="isDisabled(provider) ? 'opacity-60' : ''">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="truncate text-sm font-medium text-foreground">
-                    {{ provider.name }}
-                  </span>
+            <template #badge>
+              <PBadge>{{ protocolLabel(provider.protocol) }}</PBadge>
 
-                  <PBadge>{{ protocolLabel(provider.protocol) }}</PBadge>
-
-                  <PBadge v-if="isDisabled(provider)">
-                    {{ t('settings.providers.disabled') }}
-                  </PBadge>
-                </div>
-
-                <div class="mt-1 break-all text-xs text-foreground-secondary">
-                  {{ provider.baseUrl }}
-                </div>
-              </div>
-
-              <div class="flex shrink-0 items-center gap-1">
-                <PToggle
-                  size="sm"
-                  class="mr-1"
-                  :model-value="!isDisabled(provider)"
-                  :aria-label="t('settings.providers.enable')"
-                  @change="toggle(provider, $event)"
-                />
-
-                <PHint :promise="probes[provider.id]" :duration="2000">
-                  <template #default="{ status }">
-                    <PButton
-                      icon
-                      size="xs"
-                      variant="ghost"
-                      :disabled="status === 'pending'"
-                      :title="t('settings.providers.test.label')"
-                      :aria-label="t('settings.providers.test.label')"
-                      @click="probe(provider)"
-                    >
-                      <ITablerPlugConnected />
-                    </PButton>
-                  </template>
-
-                  <template #content="{ status, error }">{{ probeText(status, error) }}</template>
-                </PHint>
-
-                <PButton
-                  icon
-                  size="xs"
-                  variant="ghost"
-                  :title="t('settings.providers.edit')"
-                  :aria-label="t('settings.providers.edit')"
-                  @click="openEdit(provider)"
-                >
-                  <ITablerPencil />
-                </PButton>
-
-                <PButton
-                  icon
-                  size="xs"
-                  variant="ghost"
-                  class="text-red-900"
-                  data-remove-provider
-                  :title="t('settings.providers.delete')"
-                  :aria-label="t('settings.providers.delete')"
-                  @click="removing = provider"
-                >
-                  <ITablerTrash />
-                </PButton>
-              </div>
-            </div>
-
-            <p
-              v-if="keyWarning(provider)"
-              class="flex items-center gap-1 text-xs text-foreground-secondary"
-            >
-              <ITablerKey class="size-3.5 shrink-0" />
-              {{ keyWarning(provider) }}
-            </p>
-
-            <div v-if="provider.models.length" class="flex flex-wrap gap-1.5">
-              <PBadge v-for="model in provider.models" :key="model.id">
-                {{ model.name || model.id }}
+              <PBadge v-if="isDisabled(provider)">
+                {{ t('settings.providers.disabled') }}
               </PBadge>
-            </div>
+            </template>
 
-            <p v-else class="text-xs text-foreground-secondary">
-              {{ t('settings.providers.noModels') }}
-            </p>
-          </div>
+            <template #default>
+              <PToggle
+                class="mr-1"
+                :model-value="!isDisabled(provider)"
+                :aria-label="t('settings.providers.enable')"
+                @change="toggle(provider, $event)"
+              />
+
+              <PHint :promise="probes[provider.id]">
+                <template #default="{ status }">
+                  <PButton
+                    icon
+                    size="xs"
+                    variant="ghost"
+                    :disabled="status === 'pending'"
+                    :title="t('settings.providers.test.label')"
+                    :aria-label="t('settings.providers.test.label')"
+                    @click="probe(provider)"
+                  >
+                    <ITablerPlugConnected />
+                  </PButton>
+                </template>
+
+                <template #content="{ status, error }">{{ probeText(status, error) }}</template>
+              </PHint>
+
+              <PButton
+                icon
+                size="xs"
+                variant="ghost"
+                :title="t('settings.providers.edit')"
+                :aria-label="t('settings.providers.edit')"
+                @click="openEdit(provider)"
+              >
+                <ITablerPencil />
+              </PButton>
+
+              <PButton
+                icon
+                size="xs"
+                variant="ghost"
+                class="text-red-900"
+                data-remove-provider
+                :title="t('settings.providers.delete')"
+                :aria-label="t('settings.providers.delete')"
+                @click="removing = provider"
+              >
+                <ITablerTrash />
+              </PButton>
+            </template>
+
+            <template #note>
+              <p
+                v-if="keyWarning(provider)"
+                class="flex items-center gap-1 text-xs text-foreground-secondary"
+              >
+                <ITablerKey class="size-3.5 shrink-0" />
+                {{ keyWarning(provider) }}
+              </p>
+
+              <div v-if="provider.models.length" class="flex flex-wrap gap-1.5">
+                <PBadge v-for="model in provider.models" :key="model.id">
+                  {{ model.name || model.id }}
+                </PBadge>
+              </div>
+
+              <p v-else class="text-xs text-foreground-secondary">
+                {{ t('settings.providers.noModels') }}
+              </p>
+            </template>
+          </SettingRow>
         </div>
       </PConfirmPopover>
     </div>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Markdown } from '@comark/vue'
-import PCodeBlock from 'pxd/components/code-block'
+import { CodeBlock } from 'pxd/components'
 import { defineComponent, h, onUnmounted, ref, watch } from 'vue'
 
 const props = defineProps<{ value: string; streaming?: boolean }>()
@@ -16,7 +16,7 @@ const ProsePre = defineComponent({
   setup: (fence) => () => {
     const [, attrs] = fence.__node as MarkdownNode
 
-    return h(PCodeBlock, {
+    return h(CodeBlock, {
       class: 'my-2',
       copyBtn: 'hidden',
       code: nodeText(fence.__node),
@@ -26,6 +26,8 @@ const ProsePre = defineComponent({
 })
 
 const components = { pre: ProsePre }
+
+const caret = { class: 'chat-caret' }
 
 // Deltas arrive per token and comark serialises its parses, so parsing every delta would queue work
 // faster than it drains and leave the visible text behind the stream. One parse per frame instead.
@@ -56,7 +58,7 @@ onUnmounted(() => {
 <template>
   <div class="chat-markdown markdown-body prose leading-relaxed">
     <Suspense>
-      <Markdown :value="shown" :streaming="streaming" :components="components" />
+      <Markdown :value="shown" :streaming="streaming" :caret="caret" :components="components" />
 
       <template #fallback>
         <span v-if="streaming" class="whitespace-pre-wrap">{{ shown }}</span>
@@ -66,6 +68,16 @@ onUnmounted(() => {
 </template>
 
 <style lang="postcss">
+.chat-caret {
+  inline-size: 0.125rem;
+  block-size: 1em;
+  vertical-align: -0.125em;
+  border-radius: 999px;
+  background: linear-gradient(to top, transparent, var(--color-background-100)) !important;
+  filter: blur(0.75px)
+    drop-shadow(0 0 0.1875rem color-mix(in srgb, var(--color-background-100) 55%, transparent));
+}
+
 .chat-markdown .comark-content {
   white-space: normal;
   word-break: normal;
@@ -113,6 +125,10 @@ onUnmounted(() => {
   a {
     color: var(--color-blue-900);
     text-decoration: underline;
+  }
+
+  hr {
+    margin-block: 0.5rem;
   }
 
   code:not(pre code) {

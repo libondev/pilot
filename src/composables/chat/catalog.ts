@@ -1,12 +1,7 @@
-import type {
-  ChatModelRef,
-  ChatThinkingLevel,
-  ChatModelCatalog,
-} from '../../../shared/chat/chat.js'
+import type { ChatModelCatalog, ChatModelRef } from '../../../shared/chat/chat.js'
 import { computed, readonly, ref } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
-import { active } from './state.js'
 
 /**
  * The model catalog and everything derived from it: which models a select offers, how a model is
@@ -24,25 +19,24 @@ export const availableModels = computed(() =>
   catalog.value.models.filter((model) => model.available),
 )
 
+const modelChoiceOf = (model: ChatModelRef | null | undefined) =>
+  model &&
+  catalog.value.models.find(
+    (entry) => entry.providerId === model.providerId && entry.modelId === model.modelId,
+  )
+
 /**
  * The effort stops a model offers: the slider's option list, exactly what the model declares, `off`
  * included only when the model says it can be switched off. Empty for a model that declared nothing,
  * which hides the slider entirely.
  */
-export const modelEffortLevelsOf = (model: ChatModelRef | null | undefined) => {
-  const found =
-    model &&
-    catalog.value.models.find(
-      (entry) => entry.providerId === model.providerId && entry.modelId === model.modelId,
-    )
+export const modelEffortLevelsOf = (model: ChatModelRef | null | undefined) => [
+  ...(modelChoiceOf(model)?.thinkingLevels ?? []),
+]
 
-  return [...(found?.thinkingLevels ?? [])]
-}
-
-/** The effort levels of the open conversation's model — this is the list the effort slider renders. */
-export const chatEffortLevels = computed<readonly ChatThinkingLevel[]>(() =>
-  modelEffortLevelsOf(active.value?.session.model),
-)
+/** The names a model gave its stops; a level absent here is labelled with its built-in text. */
+export const modelEffortLabelsOf = (model: ChatModelRef | null | undefined) =>
+  modelChoiceOf(model)?.thinkingLevelLabels ?? {}
 
 export const refreshChatCatalog = async () => {
   if (!api) {

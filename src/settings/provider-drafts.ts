@@ -3,6 +3,7 @@ import type {
   ModelProvider,
   ModelProviderAuth,
   ProviderDraft,
+  ThinkingLevelAliases,
 } from '../../shared/providers/model-provider-schema.js'
 import type { ProviderPreset } from './provider-presets.js'
 import type { DeepReadonly } from 'vue'
@@ -11,6 +12,20 @@ import {
   defaultProviderProtocol,
   providerAuthValues,
 } from '../../shared/providers/model-provider-schema.js'
+
+// The editor writes into these rows, so every nested field a model carries has to be its own copy:
+// spreading the row alone would leave the aliases shared with the saved provider.
+const cloneModel = (model: DeepReadonly<ModelDefinition>): ModelDefinition => ({
+  ...model,
+  ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}),
+  ...(model.thinkingLevelAliases
+    ? {
+        thinkingLevelAliases: Object.fromEntries(
+          Object.entries(model.thinkingLevelAliases).map(([level, alias]) => [level, { ...alias }]),
+        ) as ThinkingLevelAliases,
+      }
+    : {}),
+})
 
 /**
  * Every draft the UI can show starts here, so a new `ProviderDraft` field is added in one place
@@ -36,7 +51,7 @@ export const draftFromProvider = (provider: DeepReadonly<ModelProvider>): Provid
   ...(provider.thinkingParams ? { thinkingParams: provider.thinkingParams } : {}),
   // Carried through the form so saving an edit leaves the switch where the list put it
   ...(provider.disabled === true ? { disabled: true } : {}),
-  models: provider.models.map((model) => ({ ...model })),
+  models: provider.models.map(cloneModel),
   apiKey: '',
 })
 
@@ -46,7 +61,7 @@ export const draftFromPreset = (preset: ProviderPreset): ProviderDraft => ({
   protocol: preset.protocol,
   auth: preset.auth,
   ...(preset.thinkingParams ? { thinkingParams: preset.thinkingParams } : {}),
-  models: preset.models.map((model) => ({ ...model })),
+  models: preset.models.map(cloneModel),
   apiKey: '',
 })
 

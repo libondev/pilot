@@ -267,7 +267,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
     @drop="onDrop"
   >
     <div class="border-b p-2">
-      <PLinkButton full-width variant="ghost" :text="t('chat.newChat')" href="/">
+      <PLinkButton full-width variant="ghost" class="text-sm" :text="t('chat.newChat')" href="/">
         <template #prefix>
           <ITablerPlusFilled />
         </template>
@@ -344,7 +344,6 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
           item-class="group"
           :show-switcher="false"
           :show-checkbox="false"
-          class="bg-background-200!"
           @update:model-value="onSelect"
         >
           <template #node-icon="{ node, depth, expanded }">

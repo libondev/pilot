@@ -2,6 +2,8 @@
 export const settingsKeys = {
   appearance: {
     reduceMotion: 'appearance.reduceMotion',
+    uiFont: 'appearance.uiFont',
+    codeFont: 'appearance.codeFont',
     sidebarWidth: 'appearance.sidebarWidth',
     sidebarCollapsed: 'appearance.sidebarCollapsed',
     zoom: 'appearance.zoom',
@@ -16,10 +18,16 @@ export const settingsKeys = {
     restoreRoute: 'startup.restoreRoute',
     lastRoute: 'startup.lastRoute',
   },
+  window: {
+    // On: the close button hides the window into the tray, so a reply in flight keeps running
+    keepInTray: 'window.keepInTray',
+  },
   chat: {
     defaultModel: 'chat.defaultModel',
     efforts: 'chat.efforts',
     sendMode: 'chat.sendMode',
+    // The empty conversation each workspace is on its way to, so its URL survives a reload
+    drafts: 'chat.drafts',
   },
   tools: {
     // Only the overrides are stored: a tool whose id is absent keeps its own default
@@ -31,10 +39,20 @@ export const settingsKeys = {
     maxCalls: 'tools.maxCalls',
     // How many times that question may be answered with "keep going"; 0 never asks
     maxExtensions: 'tools.maxExtensions',
+    // When a tool call asks before it runs: "partial" guards the writing ones, "allow" lets
+    // everything through, "ask" guards every call
+    approvalMode: 'tools.approvalMode',
+    // The "always" answers, one rule per tool and scope
+    approvals: 'tools.approvals',
   },
   instructions: {
-    // Instruction files the user added, each with its own switch; the workspace roots' own file is
-    // discovered rather than listed, so it never appears here.
     files: 'instructions.files',
+  },
+  skills: {
+    files: 'skills.files',
+  },
+  commands: {
+    files: 'commands.files',
+    toggles: 'commands.toggles',
   },
 } as const

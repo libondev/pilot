@@ -9,19 +9,13 @@
     "noSessions": "还没有对话",
     "empty": "发送一条消息开始对话",
     "pickModel": "选择一个模型开始对话",
-    "placeholder": "给 Pilot 发消息…",
     "send": "发送",
     "stop": "停止",
     "thinking": "思考中…",
     "thought": "思考过程",
     "thoughtFor": "已思考 {duration}",
     "effort": {
-      "label": "思考强度",
-      "off": "关",
-      "low": "低",
-      "medium": "中",
-      "high": "高",
-      "max": "最大"
+      "label": "思考强度"
     },
     "model": "模型",
     "loading": "加载中…",
@@ -58,9 +52,11 @@
     "tokens": "{count} tokens",
     "contextUsage": "{used} / {limit} tokens ({percent}%)",
     "contextUsageEstimated": "≈ {used} / {limit} tokens ({percent}%)",
+    "contextUsageUnknown": "- / {limit} tokens",
     "cacheHitRate": "缓存命中率 {percent}%",
     "context": {
       "systemPrompt": "系统提示词",
+      "skills": "技能",
       "tools": "工具定义",
       "messages": "会话消息",
       "prompt": "提示词",
@@ -83,6 +79,12 @@
       "cancel": "取消",
       "confirm": "回滚"
     },
+    "refreshContext": {
+      "title": "刷新提示词与工具集",
+      "description": "下一条消息将按当前设置重建本会话的系统提示词与工具集，模型侧已缓存的上下文前缀会失效并全量重新计费。",
+      "cancel": "取消",
+      "confirm": "刷新"
+    },
     "copy": "复制回复",
     "modeMenu": "发送选项",
     "mode": {
@@ -90,6 +92,29 @@
       "queueDescription": "当前回复结束后自动发送",
       "interject": "中途接话",
       "interjectDescription": "停止当前回复并立即发送"
+    },
+    "hint": {
+      "commands": "/ 命令",
+      "files": "{'@'} 提及文件"
+    },
+    "scope": {
+      "global": "全局",
+      "workspace": "工作区",
+      "imported": "导入"
+    },
+    "mention": {
+      "builtin": "内建",
+      "commands": "命令",
+      "search": "筛选…",
+      "skills": "技能",
+      "noMatch": "没有匹配项"
+    },
+    "builtin": {
+      "commit": "提交当前改动；不写消息时按仓库历史风格生成，读不到则用约定式提交",
+      "compact": "把较早的对话压缩成摘要",
+      "pull": "拉取远端的最新改动",
+      "push": "推送当前分支到远端",
+      "refresh": "重建系统提示与工具列表"
     },
     "queueRemove": "从队列移除",
     "editCancel": "取消",
@@ -103,11 +128,35 @@
       "continue": "继续",
       "stop": "停止"
     },
+    "approval": {
+      "title": "执行此操作？",
+      "always": "始终允许",
+      "reasons": {
+        "dangerous": "该命令命中了危险命令模式，每次都需要确认",
+        "outside": "目标路径在工作区文件夹之外",
+        "default": "该操作会写入文件或执行命令，执行前需要确认",
+        "guarded": "当前审批模式下每次工具调用都会先询问"
+      }
+    },
     "questionnaire": {
       "title": "Pilot 想确认一下"
     },
     "todos": {
       "title": "执行计划"
+    }
+  },
+  "editor": {
+    "search": {
+      "all": "全选",
+      "byWord": "全词",
+      "close": "关闭搜索",
+      "find": "查找",
+      "matchCase": "区分大小写",
+      "next": "下一个",
+      "previous": "上一个",
+      "regexp": "正则",
+      "replace": "替换",
+      "replaceAll": "全部替换"
     }
   },
   "errors": {
@@ -147,6 +196,38 @@
       "replaceFailed": "无法替换 {file}（{code}）。可能有其他程序正在占用它",
       "unreadable": "无法读取 {file}（{code}）"
     },
+    "mcp": {
+      "connection": {
+        "timeout": "服务在 {ms} 毫秒内没有响应（{label}）"
+      },
+      "draft": {
+        "notObject": "MCP 服务配置无效"
+      },
+      "file": {
+        "entryInvalid": "服务「{id}」配置无效（{reason}）",
+        "notObject": "mcp-servers.json 必须是一个 JSON 对象",
+        "serversInvalid": "mcp-servers.json 需要有 \"mcpServers\" 对象"
+      },
+      "oauth": {
+        "denied": "授权没有完成（{error}）",
+        "onlyHttp": "只有远程 HTTP 服务需要授权",
+        "timeout": "浏览器没有返回结果，请重试"
+      },
+      "server": {
+        "argsInvalid": "参数必须是字符串列表",
+        "commandRequired": "stdio 服务需要提供启动命令",
+        "disabledInvalid": "disabled 只能是 true 或 false",
+        "envInvalid": "环境变量 {key} 的值必须是文本",
+        "headersInvalid": "请求头 {key} 的值必须是文本",
+        "idInvalid": "服务名需要 1-64 个字符，且不能包含控制字符",
+        "idRequired": "服务需要一个名称",
+        "notObject": "每个服务都必须是一个 JSON 对象",
+        "transportUnsupported": "暂不支持旧版 SSE，请改用服务的 HTTP 地址",
+        "typeUnknown": "未知的连接方式：{type}",
+        "urlRequired": "远程服务需要提供 URL",
+        "urlScheme": "{url} 需要以 http:// 或 https:// 开头"
+      }
+    },
     "models": {
       "draft": {
         "idInvalid": "服务商 ID 无效",
@@ -171,7 +252,8 @@
         "maxEffortInvalid": "Max 档标记必须是 true 或 false",
         "maxTokensInvalid": "最大输出必须是正数",
         "reasoningInvalid": "推理标记必须是 true 或 false",
-        "thinkingLevelsInvalid": "思考档位必须是 关闭/低/中/高/最大 的列表"
+        "thinkingLevelAliasesInvalid": "思考档位 \"{level}\" 的自定义名称或发送值无效",
+        "thinkingLevelsInvalid": "思考档位必须是 \"off\"、\"minimal\"、\"low\"、\"medium\"、\"high\"、\"xhigh\" 或 \"max\" 的列表"
       },
       "provider": {
         "authUnknown": "未知的服务商认证方式：{auth}",
@@ -187,7 +269,7 @@
         "testFailed": "连接失败：{message}",
         "testTimeout": "服务商没有在限定时间内响应",
         "thinkingFormatRemoved": "\"thinkingFormat\" 字段已被 \"thinkingParams\" 取代",
-        "thinkingParamsInvalid": "思考参数必须把 关闭/低/中/高/最大 映射到 JSON 对象"
+        "thinkingParamsInvalid": "思考参数必须把 \"off\"、\"minimal\"、\"low\"、\"medium\"、\"high\"、\"xhigh\" 或 \"max\" 映射到 JSON 对象"
       }
     }
   },
@@ -204,28 +286,109 @@
       "installed": "安装成功",
       "label": "启用 CLI"
     },
+    "collapse": "收起",
+    "expand": "展开",
+    "fonts": {
+      "code": {
+        "description": "优先用于代码编辑器与代码块，缺失的字符仍由默认字体补上。填写本机已安装的字体名，多个用逗号分隔。留空则只用默认字体",
+        "label": "代码字体"
+      },
+      "default": "默认",
+      "ui": {
+        "description": "优先用于整个界面，缺失的字符仍由系统字体补上。填写本机已安装的字体名，多个用逗号分隔。留空则只用系统字体",
+        "label": "界面字体"
+      }
+    },
     "instructions": {
       "add": "添加文件",
       "empty": "还没有指令文件。添加一个 markdown 文件，让助手长期遵循其中的规则",
-      "missing": "文件不存在或无法读取，不会加入提示词",
+      "missing": "文件缺失",
+      "disabled": "已停用",
+      "injection": "优先级 {n}",
       "remove": "移除文件",
       "reveal": "打开文件所在目录",
       "tokens": "≈ {count} tokens",
-      "workspaceHint": "每个工作区根目录下的 AGENTS.md 会自动生效，不在这里列出；共享的 ~/.agents/AGENTS.md 存在时会自动加入这个列表。新开的对话使用当前指令，已经打开的对话沿用创建时的指令"
+      "priority": "注入顺序 — 数字大的文件覆盖数字小的",
+      "tier": {
+        "ancestor": "祖先目录",
+        "root": "工作区根目录"
+      },
+      "workspaceHint": "从工作区根目录向上，每一级目录最多贡献一个上下文文件：AGENTS.override.md 优先于 AGENTS.md，再优先于 CLAUDE.md。共享的 ~/.agents/AGENTS.md 存在时会自动加入你的列表。注入越靠后的文件，覆盖越靠前的规则。新开的对话使用当前指令，已经打开的对话沿用创建时的指令"
+    },
+    "commands": {
+      "add": "添加命令",
+      "builtin": "内建命令",
+      "empty": "还没有命令。在 ~/.agents/prompts 或工作区的 .agents/prompts 里放一个带 description 的 markdown 文件即可",
+      "hint": "这里管理你导入的来源及其开关；下方列出输入框能用的全部命令——来自导入来源和自动发现的 ~/.agents/prompts、各工作区 .agents/prompts。同名时工作区的覆盖全局的。输入 / 插入命令，发送前展开成一条消息；同一行里命令之后的内容会填进正文里的占位符。",
+      "imported": "导入来源",
+      "noMatch": "没有匹配的命令",
+      "none": "没有找到有效命令——来源需要带 description 的 .md 文件",
+      "remove": "移除来源",
+      "reveal": "在文件夹中显示",
+      "search": "按名称、描述或路径筛选命令",
+      "sourceNames": "1 条命令 | {count} 条命令"
+    },
+    "skills": {
+      "add": "添加技能",
+      "empty": "还没有技能。添加一个技能文件夹或单个技能文件，或把技能放进 ~/.agents/skills 或工作区的 .agents/skills",
+      "hint": "这里管理你导入的来源及其开关；下方列出提示词中的所有技能——来自导入来源和自动发现的 ~/.agents/skills、各工作区 .agents/skills。任务匹配时，模型会用 read 工具读取技能正文。新开的对话使用当前技能",
+      "manual": "模型不可发现，仅支持手动调用",
+      "none": "未找到有效技能——来源需要包含 SKILL.md，或带 name 与 description frontmatter 的 .md 文件",
+      "remove": "移除来源",
+      "reveal": "打开文件所在目录",
+      "search": "按名称、描述或路径过滤技能",
+      "noMatch": "没有匹配的技能",
+      "sourceNames": "1 个技能 | {count} 个技能",
+      "sources": "导入的来源"
     },
     "language": {
       "description": "选择应用界面的显示语言",
       "label": "语言",
       "system": "跟随系统"
     },
+    "mcp": {
+      "add": "添加服务",
+      "authorize": "授权",
+      "cancel": "取消",
+      "delete": "移除服务",
+      "deleteConfirm": "移除",
+      "deleteDescription": "将移除 {name} 及其配置，它提供的工具也会从助手中消失",
+      "deleteTitle": "移除服务",
+      "description": "为助手补充工具的 MCP 服务。服务连接成功后，它的工具会出现在「工具」页",
+      "edit": "编辑服务",
+      "editSubtitle": "以 JSON 编辑这一条。一级 key 就是服务名，同时作为工具名前缀，改 key 即重命名服务",
+      "editTitle": "编辑 MCP 服务",
+      "emptyDescription": "添加一个服务，让助手用上内置功能之外的工具",
+      "emptyTitle": "还没有 MCP 服务",
+      "enable": "启用服务",
+      "paste": {
+        "add": "添加",
+        "empty": "配置不能为空",
+        "exists": "已存在同名服务：{ids}。请换一个 key，或先移除原服务",
+        "format": "格式化",
+        "invalidJson": "不是有效的 JSON：{message}",
+        "notObject": "内容必须是一个 JSON 对象，每个一级 key 代表一个服务",
+        "single": "编辑一次只能改一个服务，要新增请用「添加服务」",
+        "subtitle": "每个一级 key 就是一个服务，可直接粘贴其他客户端的 mcpServers 片段；现有服务保持不变，重名的 key 会被拒绝",
+        "title": "添加 MCP 服务"
+      },
+      "loading": "正在加载服务…",
+      "restart": "重新连接",
+      "save": "保存",
+      "status": {
+        "connecting": "连接中…",
+        "error": "连接失败",
+        "idle": "未连接",
+        "needsAuth": "需要授权",
+        "off": "已停用",
+        "ready": "已连接 · {count} 个工具"
+      },
+      "title": "MCP"
+    },
     "motion": {
       "description": "关闭界面动画与过渡效果",
       "label": "减少动态效果",
       "locked": "系统已设置为减少动态效果，因此这里的动画已关闭，该开关也已锁定。系统偏好反映的是无障碍需求，应用会一直遵循它，直到你在系统设置中关闭"
-    },
-    "nav": {
-      "agent": "智能体",
-      "basics": "基础设置"
     },
     "providers": {
       "title": "模型",
@@ -265,7 +428,11 @@
         "protocol": "接口格式",
         "thinkingFormat": "思考参数格式",
         "thinkingFormatHint": "把每个思考档位映射到端点期望的请求参数。自动识别覆盖已知端点；选择一种格式即填入对应映射；无法识别的端点用自定义 JSON 按档位手填",
-        "thinkingParamsInvalid": "{level}档的思考参数不是有效的 JSON 对象",
+        "thinkingParamsInvalid": "思考参数 {level} 不是有效的 JSON 对象",
+        "thinkingAlias": "自定义档位名称与发送值",
+        "thinkingLabel": "显示名",
+        "thinkingWire": "发送值",
+        "thinkingWirePlaceholder": "默认",
         "apiKey": "API 密钥",
         "apiKeyPlaceholder": "粘贴 API 密钥",
         "removeKey": "移除已保存的密钥",
@@ -284,7 +451,7 @@
       },
       "test": {
         "label": "测试连通性",
-        "pending": "正在测试…",
+        "pending": "测试中…",
         "success": "连接正常"
       },
       "protocols": {
@@ -302,9 +469,11 @@
         "reasoningEffort": "reasoning_effort"
       }
     },
+    "search": "搜索设置…",
+    "searchEmpty": "没有匹配的设置项",
     "sections": {
       "appearance": {
-        "description": "语言、缩放与动态效果",
+        "description": "语言、字体、缩放与动态效果",
         "title": "外观"
       },
       "general": {
@@ -314,6 +483,18 @@
       "instructions": {
         "description": "会被加入每个对话提示词的 markdown 文件",
         "title": "指令"
+      },
+      "mcp": {
+        "description": "为助手补充工具的 MCP 服务。服务连接成功后，它的工具会出现在「工具」页",
+        "title": "MCP"
+      },
+      "commands": {
+        "description": "输入框里的斜杠命令，发送前会展开成一条消息。",
+        "title": "命令"
+      },
+      "skills": {
+        "description": "可复用的操作手册，任务匹配时助手会自己加载",
+        "title": "技能"
       },
       "tools": {
         "description": "选择助手在这台电脑上可以使用什么。改动从新开的对话开始生效；关闭某个工具时，已打开的对话也会立即停止使用它",
@@ -326,9 +507,14 @@
       "label": "启动时",
       "lastPage": "上次的页面"
     },
+    "tray": {
+      "description": "关闭窗口后 Pilot 继续在托盘里运行，从托盘菜单退出应用",
+      "label": "关闭窗口后在托盘运行"
+    },
     "tools": {
       "groups": {
         "chat": "对话",
+        "mcp": "MCP",
         "workspace": "文件与命令"
       },
       "lazy": {
@@ -346,6 +532,22 @@
       "maxRounds": {
         "description": "一次回复中最多在工具调用后再请求模型多少轮，并行的多个调用只算一轮。达到上限会暂停并询问是否继续",
         "label": "单次回复工具轮数"
+      },
+      "approval": {
+        "label": "工具审批",
+        "description": "工具调用何时先询问再执行。「写入时询问」拦截命令和文件改动；「全部放行」从不询问；「全部询问」拦截每一次调用",
+        "modes": {
+          "partial": "写入时询问",
+          "allow": "全部放行",
+          "ask": "全部询问"
+        }
+      },
+      "approvals": {
+        "title": "已始终允许",
+        "empty": "暂无固定授权。在审批卡上勾选「始终允许」后会展示在这里",
+        "entry": "{tool}",
+        "entireTool": "整个工具",
+        "revoke": "撤销"
       }
     },
     "zoom": {
@@ -357,7 +559,7 @@
     "settings": "设置"
   },
   "tools": {
-    "askUser": {
+    "ask_user": {
       "description": "需要做决定时暂停并显示一份问卷",
       "label": "询问用户"
     },
@@ -385,7 +587,7 @@
       "description": "打开文件，可指定行范围",
       "label": "读取文件"
     },
-    "todoList": {
+    "todo_list": {
       "description": "展示当前任务的执行计划，并实时更新各步骤状态",
       "label": "跟踪执行计划"
     },
@@ -393,5 +595,9 @@
       "description": "新建文件，或覆盖文件的全部内容",
       "label": "写入文件"
     }
+  },
+  "tray": {
+    "quit": "退出 Pilot",
+    "show": "显示 Pilot"
   }
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ApprovalRule } from '../../../shared/settings/approvals.js'
 import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import { computed, onMounted, ref } from 'vue'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
@@ -27,10 +28,44 @@ const grouped = computed(() =>
     .filter((entry) => entry.tools.length > 0),
 )
 
+// MCP tools carry their server, and a server with no tool yet is simply absent: a second grouping
+// level is what keeps two servers' tools apart without inventing a name for each row
+const mcpServers = computed(() => {
+  const byServer = new Map<string, ToolInfo[]>()
+
+  for (const row of rows.value) {
+    if (row.group !== 'mcp' || !row.serverId) {
+      continue
+    }
+
+    byServer.set(row.serverId, [...(byServer.get(row.serverId) ?? []), row])
+  }
+
+  return [...byServer.entries()].map(([serverId, tools]) => ({ serverId, tools }))
+})
+
 const labelKey = (name: string) => `tools.${name}.label`
 const descriptionKey = (name: string) => `tools.${name}.description`
 
-onMounted(async () => {
+// MCP tools arrive with a handshake, and their copy comes from the server, so only the built-in ones
+// are expected in the locale catalogs
+const warnMissingCopy = () => {
+  if (!import.meta.env.DEV) {
+    return
+  }
+
+  for (const row of rows.value) {
+    if (row.group === 'mcp') {
+      continue
+    }
+
+    if (!te(labelKey(row.name)) || !te(descriptionKey(row.name))) {
+      console.warn(`[tools] no i18n copy for "${row.name}": add tools.${row.name} to the locales`)
+    }
+  }
+}
+
+const loadTools = async () => {
   if (!api) {
     return
   }
@@ -43,15 +78,18 @@ onMounted(async () => {
     return
   }
 
-  // A registry cannot know the locale files, so a tool without copy would render as a bare id
-  if (import.meta.env.DEV) {
-    for (const row of rows.value) {
-      if (!te(labelKey(row.name)) || !te(descriptionKey(row.name))) {
-        console.warn(`[tools] no i18n copy for "${row.name}": add tools.${row.name} to the locales`)
-      }
-    }
-  }
+  warnMissingCopy()
+}
+
+// A server that was still connecting when the page opened shows its tools once it is up
+let unsubscribe: (() => void) | undefined
+
+onMounted(() => {
+  void loadTools()
+  unsubscribe = api?.mcp.onChange(() => void loadTools())
 })
+
+onUnmounted(() => unsubscribe?.())
 
 const toggle = (row: ToolInfo, value: unknown) => {
   if (row.locked || typeof value !== 'boolean') {
@@ -85,6 +123,27 @@ const setMaxExtensions = (value: unknown) => {
   if (typeof value === 'number' && Number.isFinite(value)) {
     void setSetting('toolMaxExtensions', Math.round(value))
   }
+}
+
+const approvalModes = ['partial', 'allow', 'ask'] as const
+
+const approvalModeOptions = computed(() =>
+  approvalModes.map((mode) => ({ label: t(`settings.tools.approval.modes.${mode}`), value: mode })),
+)
+
+const setApprovalMode = (value: unknown) => {
+  if (typeof value === 'string' && (approvalModes as readonly string[]).includes(value)) {
+    void setSetting('toolApprovalMode', value as (typeof approvalModes)[number])
+  }
+}
+
+const revoke = (rule: ApprovalRule) => {
+  void setSetting(
+    'toolApprovals',
+    appSettings.value.toolApprovals.filter(
+      (entry) => entry.tool !== rule.tool || entry.arg !== rule.arg,
+    ),
+  )
 }
 </script>
 
@@ -153,6 +212,48 @@ const setMaxExtensions = (value: unknown) => {
           />
         </template>
       </SettingRow>
+      <SettingRow
+        :label="t('settings.tools.approval.label')"
+        :description="t('settings.tools.approval.description')"
+      >
+        <template #default="{ labelId }">
+          <PSelect
+            class="w-40"
+            :model-value="appSettings.toolApprovalMode"
+            :options="approvalModeOptions"
+            :aria-labelledby="labelId"
+            @update:model-value="setApprovalMode"
+          />
+        </template>
+      </SettingRow>
+    </div>
+
+    <div class="space-y-2">
+      <h3 class="text-xs font-medium text-foreground-secondary">
+        {{ t('settings.tools.approvals.title') }}
+      </h3>
+
+      <div
+        v-if="!appSettings.toolApprovals.length"
+        class="rounded-lg border bg-background-100 p-3 text-[13px] text-foreground-secondary"
+      >
+        {{ t('settings.tools.approvals.empty') }}
+      </div>
+
+      <div v-else class="divide-y rounded-lg border bg-background-100">
+        <SettingRow
+          v-for="rule in appSettings.toolApprovals"
+          :key="`${rule.tool}\n${rule.arg}`"
+          :label="t('settings.tools.approvals.entry', { tool: rule.tool })"
+          :description="rule.arg || t('settings.tools.approvals.entireTool')"
+        >
+          <template #default>
+            <PButton class="text-red-900" variant="ghost" @click="revoke(rule)">
+              {{ t('settings.tools.approvals.revoke') }}
+            </PButton>
+          </template>
+        </SettingRow>
+      </div>
     </div>
 
     <div v-for="entry in grouped" :key="entry.group" class="space-y-2">
@@ -166,6 +267,8 @@ const setMaxExtensions = (value: unknown) => {
           :key="row.name"
           :label="t(labelKey(row.name))"
           :label-suffix="`(${row.name})`"
+          :class="row.enabled ? '' : 'opacity-60'"
+          :label-class="row.enabled ? '' : 'line-through'"
           :description="t(descriptionKey(row.name))"
         >
           <template #default="{ labelId }">
@@ -177,6 +280,33 @@ const setMaxExtensions = (value: unknown) => {
             />
           </template>
         </SettingRow>
+      </div>
+    </div>
+
+    <div v-if="mcpServers.length" class="space-y-2">
+      <h3 class="text-xs font-medium text-foreground-secondary">
+        {{ t('settings.tools.groups.mcp') }}
+      </h3>
+
+      <div v-for="entry in mcpServers" :key="entry.serverId" class="space-y-2">
+        <h4 class="text-xs font-medium text-foreground-secondary">{{ entry.serverId }}</h4>
+
+        <div class="divide-y rounded-lg border bg-background-100">
+          <SettingRow
+            v-for="row in entry.tools"
+            :key="row.name"
+            :label="row.displayName ?? row.name"
+            :description="row.description ?? ''"
+          >
+            <template #default="{ labelId }">
+              <PToggle
+                :model-value="row.enabled"
+                :aria-labelledby="labelId"
+                @change="toggle(row, $event)"
+              />
+            </template>
+          </SettingRow>
+        </div>
       </div>
     </div>
   </SettingsSection>

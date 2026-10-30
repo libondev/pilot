@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import type { ChatPart } from '../../../shared/chat/chat.js'
+import type {
+  ChatApprovalDecision,
+  ChatApprovalPause,
+  ChatPart,
+} from '../../../shared/chat/chat.js'
 import { isNil } from 'pxd/utils/is'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useChatSessionContext } from '../../contexts/chat-session.js'
 import ChatMarkdown from './ChatMarkdown.vue'
 
 const props = defineProps<{
@@ -9,12 +14,16 @@ const props = defineProps<{
   /** Plain text of a message stored before parts existed, or of a run that has produced none yet. */
   content: string
   streaming?: boolean
+  /** The ask the run is holding; the card renders in the tool part it names. */
+  approval?: ChatApprovalPause
 }>()
 
 type ToolPart = Extract<ChatPart, { type: 'tool' }>
 type ThinkingPart = Extract<ChatPart, { type: 'thinking' }>
 
 const { t } = useI18n()
+
+const chat = useChatSessionContext()
 
 const shown = computed<readonly ChatPart[]>(() =>
   props.parts?.length ? props.parts : [{ id: 'content', type: 'text', text: props.content }],
@@ -62,6 +71,41 @@ const statusOf = (part: ToolPart) => {
 
   return part.isError ? 'error' : 'completed'
 }
+
+// The card replaces the call it names; once the answer lands, the part carries its output again
+const approvalFor = (part: ChatPart) =>
+  props.streaming &&
+  part.type === 'tool' &&
+  part.output === undefined &&
+  props.approval?.partId === part.id
+    ? props.approval
+    : undefined
+
+// A second click is dropped here instead of racing the answer the first one is still sending
+const answering = ref(false)
+
+const answer = (decision: ChatApprovalDecision, remember: boolean) => {
+  const approval = props.approval
+
+  if (!approval || answering.value) {
+    return
+  }
+
+  answering.value = true
+
+  void chat.answerApproval(approval.requestId, decision, remember).finally(() => {
+    answering.value = false
+  })
+}
+
+// A dismissed card (Escape) is a refusal: the run must not be left waiting on a closed card
+const onDecide = (result: { status: string; remember?: boolean }) => {
+  if (result.status === 'approved') {
+    answer('approved', result.remember === true)
+  } else if (result.status === 'rejected' || result.status === 'dismissed') {
+    answer('rejected', false)
+  }
+}
 </script>
 
 <template>
@@ -71,11 +115,23 @@ const statusOf = (part: ToolPart) => {
         v-if="part.type === 'thinking'"
         variant="simple"
         :title="titleOf(part)"
-        :expand="part.id === liveId"
+        :expand="false"
         :streaming="part.id === liveId"
       >
         <div class="whitespace-pre-wrap">{{ part.text }}</div>
       </PReasoning>
+
+      <PApprovalCard
+        v-else-if="approvalFor(part)"
+        :title="t('chat.approval.title')"
+        :description="t(`chat.approval.reasons.${approval!.reason}`)"
+        :command="approval!.command"
+        :variant="approval!.reason === 'dangerous' ? 'error' : 'warning'"
+        :loading="answering"
+        :rememberable="approval!.rememberable"
+        :remember-label="t('chat.approval.always')"
+        @decide="onDecide"
+      />
 
       <PToolCall
         v-else-if="part.type === 'tool'"

@@ -63,7 +63,7 @@ const answersText = (questions: ChatQuestion[], answers: ChatAnswers) =>
     .join('\n')
 
 export const askUserModule = defineTool({
-  name: 'askUser',
+  name: 'ask_user',
   label: 'Ask the user',
   description: [
     'Ask the user one or more questions and wait for the answers.',
@@ -73,7 +73,7 @@ export const askUserModule = defineTool({
     'The run pauses until the user submits or skips.',
   ].join(' '),
   group: 'chat',
-  guideline: 'When the user has to choose, ask with askUser instead of assuming an answer.',
+  guideline: 'When the user has to choose, ask with ask_user instead of assuming an answer.',
   schema: askUserSchema,
   execute: async (params, host) => {
     const questions = toQuestions(params)

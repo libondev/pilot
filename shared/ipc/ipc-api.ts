@@ -1,5 +1,6 @@
 import type {
   ChatAnswers,
+  ChatApprovalDecision,
   ChatCompactionOutcome,
   ChatContainer,
   ChatDraft,
@@ -10,15 +11,26 @@ import type {
   ChatSessionSummary,
   ChatThinkingLevel,
   ChatModelCatalog,
+  WorkspaceRoot,
 } from '../chat/chat.js'
+import type { MentionFile } from '../chat/file-mention.js'
+import type { CommandSourceInfo, CommandTemplate } from '../commands/commands.js'
 import type { CredentialInfo, ProtectorAvailability } from '../credentials/credentials.js'
+import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
 import type { ModelProvidersState, ProviderDraft } from '../providers/model-provider-schema.js'
-import type { InstructionFileInfo } from '../settings/instructions.js'
+import type { DiscoveredInstructionFile, InstructionFileInfo } from '../settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../settings/settings-schema.js'
+import type { SkillRow, SkillSourceInfo } from '../settings/skills.js'
 import type { ToolInfo } from '../tools/tool-catalog.js'
 
 /** Colours painted outside the renderer: the caption strip glyphs and the window background. */
 export type ChromeColors = { backgroundColor: string; symbolColor: string }
+
+/**
+ * The tray menu is painted by the OS and the main process holds no messages, so the renderer sends its
+ * text in the active language.
+ */
+export type TrayText = { show: string; quit: string }
 
 /** Caption strip height: the native overlay and the page that paints it must agree on it. */
 export const titleBarHeight = 40
@@ -35,6 +47,7 @@ export type CredentialStatus = {
  */
 export type ElectronApi = {
   setChromeColors: (colors: ChromeColors) => void
+  setTrayText: (text: TrayText) => void
   /** The real path of a dropped file: the only thing a drop hands the page is a `File`. */
   getPathForFile: (file: File) => string
   cli: {
@@ -51,13 +64,56 @@ export type ElectronApi = {
     /** Every registered tool with the state the user's toggles give it. */
     list: () => Promise<ToolInfo[]>
   }
+  mcp: {
+    /** Every configured server with its live connection state. */
+    get: () => Promise<McpState>
+    /** Saves a server and (re)connects it. `previousId` renames instead of adding a second entry. */
+    save: (draft: McpServerDraft) => Promise<McpState>
+    delete: (id: string) => Promise<McpState>
+    /** Stops the server process and starts it again from the saved configuration. */
+    restart: (id: string) => Promise<McpState>
+    /** Opens the browser and completes the OAuth flow; resolves once the server is connected. */
+    authorize: (id: string) => Promise<McpState>
+    onChange: (callback: (state: McpState) => void) => () => void
+  }
   instructions: {
     /** Opens the native picker. Empty when the user cancels; paths come back canonical. */
     pick: () => Promise<string[]>
     /** Size, token estimate and availability of the listed files, in the order they were asked for. */
     inspect: (paths: string[]) => Promise<InstructionFileInfo[]>
+    /**
+     * The workspace chain a new conversation picks up on its own, weakest first. Takes the root
+     * paths of the container the page should reflect.
+     */
+    discovered: (roots: string[]) => Promise<DiscoveredInstructionFile[]>
     /** Shows the file selected in the OS file manager. */
     reveal: (path: string) => Promise<void>
+  }
+  skills: {
+    /** Opens the native picker for skill folders and files. Empty when the user cancels. */
+    pick: () => Promise<string[]>
+    /** The skills each imported source holds, or why it holds none, in the order asked for. */
+    inspect: (paths: string[]) => Promise<SkillSourceInfo[]>
+    /** Every skill the prompt holds — imported sources and the default directories alike. */
+    list: (roots: string[]) => Promise<SkillRow[]>
+    /** Shows a source selected in the OS file manager. */
+    reveal: (path: string) => Promise<void>
+  }
+  commands: {
+    /** Every `/` command the workspace chain offers, imported sources included. */
+    list: (roots: string[]) => Promise<CommandTemplate[]>
+    /** Opens the native picker for template folders and files. Empty when the user cancels. */
+    pick: () => Promise<string[]>
+    /** The commands each imported source holds, or why it holds none, in the order asked for. */
+    inspect: (paths: string[]) => Promise<CommandSourceInfo[]>
+    /** Shows a template file selected in the OS file manager. */
+    reveal: (path: string) => Promise<void>
+  }
+  files: {
+    /** Files to mention with `@`, best match first; an empty query browses what was used. */
+    search: (roots: WorkspaceRoot[], query: string) => Promise<MentionFile[]>
+    /** Records that the file was mentioned, which is what lifts it in later searches. */
+    used: (roots: WorkspaceRoot[], path: string) => Promise<void>
   }
   credentials: {
     status: () => Promise<CredentialStatus>
@@ -95,7 +151,7 @@ export type ElectronApi = {
     setActive: (id: string | null) => void
     /** The draft conversation or unsent text stored under `id`, or undefined when there is neither. */
     draft: (id: string) => Promise<ChatDraft | undefined>
-    saveDraftText: (id: string, text: string) => Promise<void>
+    saveDraftText: (id: string, text: string, containerId: string) => Promise<void>
     /** Turns the draft into a conversation and starts its first run, atomically. */
     start: (
       id: string,
@@ -131,9 +187,20 @@ export type ElectronApi = {
      * was answered already, or the run was stopped while the prompt was still on screen.
      */
     answerLimit: (requestId: string, decision: ChatLimitDecision) => Promise<boolean>
+    /**
+     * Allows or refuses the tool call the run is holding. `remember` stores an always-allow rule
+     * for the call's scope. False when the ask is gone: it was answered already, or the run stopped.
+     */
+    answerApproval: (
+      requestId: string,
+      decision: ChatApprovalDecision,
+      remember: boolean,
+    ) => Promise<boolean>
     setModel: (id: string, model: ChatModelRef) => Promise<ChatSessionState>
     /** How hard the model thinks on the next request; `off` never asks. */
     setEffort: (id: string, effort: ChatThinkingLevel) => Promise<ChatSessionState>
+    /** Drops the frozen prompt and tool list; the next run rebuilds both from current settings. */
+    refreshContext: (id: string) => Promise<void>
     /** Sets the conversation's title, replacing the one derived from its first message. */
     renameSession: (id: string, title: string) => Promise<void>
     /** Hides a conversation without deleting it; its messages stay stored. */

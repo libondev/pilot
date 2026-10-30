@@ -85,6 +85,17 @@ const toPiModel = (
     ...(reasoning && !thinkingLevels.includes('off') ? { off: null } : {}),
   }
 
+  // A model's own wire value wins over the protocol default above: this is how a stop the app calls
+  // `max` reaches an endpoint that names the same tier "ultra". Levels outside the declaration are
+  // skipped, which the parser already rejects on the way in.
+  for (const level of thinkingLevels) {
+    const wire = model.thinkingLevelAliases?.[level]?.wire
+
+    if (wire) {
+      thinkingLevelMap[level] = wire
+    }
+  }
+
   return {
     id: model.id,
     name: model.name ?? model.id,

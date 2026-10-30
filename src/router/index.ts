@@ -3,11 +3,24 @@ import { useViewTransition } from 'pxd/composables'
 import { setupLayouts } from 'virtual:generated-layouts'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { handleHotUpdate, routes } from 'vue-router/auto-routes'
+import { draftIdFor } from '../composables/chat/drafts.js'
 import { effectiveReduceMotion } from '../composables/use-app-settings.js'
 
 export const router = createRouter({
   history: createWebHashHistory(),
   routes: setupLayouts(routes),
+})
+
+// A new conversation carries its draft id in the URL from the start, so sending its first message does
+// not change the page: picking a workspace lands on that workspace's draft instead of on `/`.
+router.beforeEach((to) => {
+  const container = to.query.container
+
+  if (to.path === '/' && typeof container === 'string' && container) {
+    return { path: `/sessions/${draftIdFor(container)}` }
+  }
+
+  return true
 })
 
 useViewTransition(router, {

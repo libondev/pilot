@@ -6,8 +6,11 @@ import type {
 } from '../../shared/settings/settings-schema.js'
 import { z } from 'zod'
 import { chatThinkingLevels, isChatThinkingLevel } from '../../shared/chat/chat.js'
+import { commandSourcesCodec } from '../../shared/commands/commands.js'
+import { approvalRulesCodec } from '../../shared/settings/approvals.js'
 import { instructionFilesCodec } from '../../shared/settings/instructions.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import { skillSourcesCodec } from '../../shared/settings/skills.js'
 import { zoomPercents } from '../../shared/settings/zoom.js'
 import { SUPPORTED_LOCALES } from '../i18n/locales.js'
 import { settingsSections } from './sections.js'
@@ -72,14 +75,19 @@ export const settings = {
   locale: define(settingsKeys.language.locale, z.enum(localeValues), 'system'),
   reduceMotion: define(settingsKeys.appearance.reduceMotion, z.boolean(), false),
   restoreRoute: define(settingsKeys.startup.restoreRoute, z.enum(restoreRouteValues), 'home'),
+  keepInTray: define(settingsKeys.window.keepInTray, z.boolean(), true),
   settingsSection: define(settingsKeys.settings.section, z.enum(settingsSections), 'appearance'),
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
   sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
   zoom: define(settingsKeys.appearance.zoom, z.literal(zoomPercents), 100),
+  // A CSS font stack typed by the user; empty keeps the stack global.css falls back to
+  uiFont: define(settingsKeys.appearance.uiFont, z.string().max(200), ''),
+  codeFont: define(settingsKeys.appearance.codeFont, z.string().max(200), ''),
   // `providerId/modelId`, the key a model is remembered under; provider ids never contain a slash
   chatModel: define(settingsKeys.chat.defaultModel, z.string(), ''),
   chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),
   sendMode: define(settingsKeys.chat.sendMode, z.enum(['queue', 'interject']), 'queue'),
+  draftIds: define(settingsKeys.chat.drafts, z.record(z.string(), z.string()), {}),
   // Only the tools the user changed, so a tool added later keeps its own default
   toolToggles: define(settingsKeys.tools.toggles, z.record(z.string(), z.boolean()), {}),
   // Off: every enabled tool is declared, which is the cheapest thing to reason about
@@ -89,8 +97,22 @@ export const settings = {
   toolMaxCalls: define(settingsKeys.tools.maxCalls, countCodec(1, 1000), 64),
   // 0 means the run stops at the limit without asking, which is what a hard cap is for
   toolMaxExtensions: define(settingsKeys.tools.maxExtensions, countCodec(0, 10), 3),
+  // "partial" asks for the writing tools and dangerous commands, "allow" never asks, "ask" always does
+  toolApprovalMode: define(
+    settingsKeys.tools.approvalMode,
+    z.enum(['partial', 'allow', 'ask']),
+    'partial',
+  ),
+  // The "always" answers a run stored; the list is shown and revocable in the tools section
+  toolApprovals: define(settingsKeys.tools.approvals, approvalRulesCodec, []),
   // Files the user added to the prompt; a workspace root's own AGENTS.md is found, not listed
   instructionFiles: define(settingsKeys.instructions.files, instructionFilesCodec, []),
+  // Skill sources the user imported; the default skill directories are found, not listed
+  skillSources: define(settingsKeys.skills.files, skillSourcesCodec, []),
+  // Command sources the user imported; the default prompt directories are found, not listed
+  commandSources: define(settingsKeys.commands.files, commandSourcesCodec, []),
+  // Only the built-in commands the user switched off, so one added later stays available
+  commandToggles: define(settingsKeys.commands.toggles, z.record(z.string(), z.boolean()), {}),
 }
 
 export type SettingName = keyof typeof settings

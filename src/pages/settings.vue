@@ -1,14 +1,21 @@
 <script setup lang="ts">
-import type { SettingsSection } from '../settings/sections.js'
 import type { Component } from 'vue'
 import AppearanceSection from '../components/settings/AppearanceSection.vue'
+import CommandsSection from '../components/settings/CommandsSection.vue'
 import GeneralSection from '../components/settings/GeneralSection.vue'
 import InstructionsSection from '../components/settings/InstructionsSection.vue'
+import McpSection from '../components/settings/McpSection.vue'
 import ModelProvidersSection from '../components/settings/ModelProvidersSection.vue'
+import SkillsSection from '../components/settings/SkillsSection.vue'
 import ToolsSection from '../components/settings/ToolsSection.vue'
 import { appSettings, appSettingsError, setSetting } from '../composables/use-app-settings.js'
 import { useSidebarContext } from '../contexts/sidebar.js'
-import { isSettingsSection } from '../settings/sections.js'
+import {
+  isSettingsSection,
+  sectionOfEntry,
+  settingsSectionEntries,
+  type SettingsSection,
+} from '../settings/sections.js'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -53,29 +60,53 @@ const sectionViews: Record<SettingsSection, Component> = {
   general: GeneralSection,
   appearance: AppearanceSection,
   tools: ToolsSection,
+  mcp: McpSection,
   instructions: InstructionsSection,
+  skills: SkillsSection,
+  commands: CommandsSection,
   providers: ModelProvidersSection,
 }
 
-const navOptions = computed(() => [
-  {
-    type: 'group' as const,
-    label: t('settings.nav.basics'),
-    options: [
-      { value: 'general', label: t('settings.sections.general.title') },
-      { value: 'appearance', label: t('settings.sections.appearance.title') },
-    ],
-  },
-  {
-    type: 'group' as const,
-    label: t('settings.nav.agent'),
-    options: [
-      { value: 'tools', label: t('settings.sections.tools.title') },
-      { value: 'instructions', label: t('settings.sections.instructions.title') },
-      { value: 'providers', label: t('settings.providers.title') },
-    ],
-  },
+interface SettingsNavNode {
+  value: SettingsSection | string
+  label: string
+  children?: { value: string; label: string }[]
+}
+
+const sectionNode = (section: SettingsSection, label: string): SettingsNavNode => {
+  const children = (settingsSectionEntries[section] ?? []).map((key) => ({
+    value: key,
+    label: t(key),
+  }))
+
+  return children.length ? { value: section, label, children } : { value: section, label }
+}
+
+const navNodes = computed<SettingsNavNode[]>(() => [
+  sectionNode('general', t('settings.sections.general.title')),
+  sectionNode('appearance', t('settings.sections.appearance.title')),
+  sectionNode('mcp', t('settings.sections.mcp.title')),
+  sectionNode('tools', t('settings.sections.tools.title')),
+  sectionNode('instructions', t('settings.sections.instructions.title')),
+  sectionNode('skills', t('settings.sections.skills.title')),
+  sectionNode('commands', t('settings.sections.commands.title')),
+  sectionNode('providers', t('settings.providers.title')),
 ])
+
+// A click on the section that is already open emits null, which would leave the page without one;
+// a click on an entry lands on the section that owns it
+const selectSection = (value: unknown) => {
+  if (isSettingsSection(value)) {
+    active.value = value
+    return
+  }
+
+  const section = sectionOfEntry(value)
+
+  if (section) {
+    active.value = section
+  }
+}
 </script>
 
 <template>
@@ -90,25 +121,33 @@ const navOptions = computed(() => [
     <template #leading>
       <aside class="flex size-full flex-col bg-background-200">
         <div class="border-b p-2">
-          <PLinkButton full-width variant="ghost" :text="t('settings.backHome')" href="/">
+          <PLinkButton
+            full-width
+            variant="ghost"
+            class="text-sm"
+            :text="t('settings.backHome')"
+            href="/"
+          >
             <template #prefix>
               <ITablerCornerUpLeft />
             </template>
           </PLinkButton>
         </div>
 
-        <PList
-          v-model="active"
-          :options="navOptions"
-          class="min-h-0 flex-1 bg-background-200!"
-          item-class="pe-2! data-[checked=true]:bg-gray-alpha-100 [&_.pxd-list-item--checked]:hidden"
-        >
-          <template #item="{ item }">
-            <span class="flex min-w-0 items-center gap-2 truncate text-sm">
-              {{ item.label }}
-            </span>
-          </template>
-        </PList>
+        <PScrollable class="flex-1 min-h-0" content-class="p-2" fader-direction="vertical">
+          <PTree
+            :data="navNodes"
+            :model-value="active"
+            :show-switcher="false"
+            :show-checkbox="false"
+            filterable
+            highlight-match
+            :search-placeholder="t('settings.search')"
+            @update:model-value="selectSection"
+          >
+            <template #empty>{{ t('settings.searchEmpty') }}</template>
+          </PTree>
+        </PScrollable>
       </aside>
     </template>
 
