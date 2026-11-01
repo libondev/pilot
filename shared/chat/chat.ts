@@ -1,3 +1,4 @@
+import type { Tool } from '@earendil-works/pi-ai'
 import { isRecord } from '../core/guards.js'
 
 /**
@@ -22,6 +23,26 @@ export type WorkspaceRoot = {
 export type ChatModelRef = {
   providerId: string
   modelId: string
+}
+
+/** One model picked from the catalog, encoded as the string a settings value can carry. */
+export const modelValueOf = (model: ChatModelRef | null | undefined) =>
+  model ? `${model.providerId}/${model.modelId}` : ''
+
+/**
+ * Reads that string back. The provider id is a slug, so the first slash is the boundary and a model
+ * id that carries slashes of its own — "anthropic/claude-sonnet-4.5" — survives the split.
+ */
+export const parseModelValue = (value: unknown): ChatModelRef | null => {
+  if (typeof value !== 'string') {
+    return null
+  }
+
+  const slash = value.indexOf('/')
+
+  return slash > 0 && slash < value.length - 1
+    ? { providerId: value.slice(0, slash), modelId: value.slice(slash + 1) }
+    : null
 }
 
 export type ChatContainerKind = 'default' | 'folder' | 'workspace' | 'agent'
@@ -133,6 +154,11 @@ export type ChatUsage = {
   totalTokens: number
   /** Absent on replies that measured no prompt, and on rows stored before the split was tracked. */
   context?: ChatUsageContext
+  /**
+   * What this reply cost, in US dollars, at the price the model catalog carries. Absent when the
+   * catalog has no price for the model, which a self-hosted or brand-new endpoint often does not.
+   */
+  cost?: number
 }
 
 /**
@@ -188,6 +214,36 @@ export type ChatPart =
       isError?: boolean
       /** How long the tool took to run; absent while it runs and for parts stored before this was tracked. */
       durationMs?: number
+      /**
+       * What the call spent, for a tool that runs a model of its own (the explore sub-agent).
+       * Set on the part so a conversation's cost includes work its context never saw.
+       */
+      usage?: ChatUsage
+    }
+  | {
+      /**
+       * The agent mode this conversation is in, delivered as a system message rather than merged
+       * into the frozen prompt: a switch must not re-bill the prefix. One part per switch, so the
+       * replayed transcript says the same thing the live one did.
+       */
+      id: string
+      type: 'mode'
+      mode: ChatAgentMode
+      /** The mode's name when the switch happened, so the transcript reads right after a rename. */
+      label?: string
+      /** The mode's instructions, carried in the part so a replay is byte-stable even if the mode file changes. */
+      instructions: string
+    }
+  | {
+      /**
+       * Tool declarations the model learned mid-conversation, from a `tool_search` that loaded them.
+       * They travel in the transcript rather than as a wider `tools` list: that list is part of the
+       * cached prefix, so growing it would throw the prefix away on the following turn, and a stored
+       * transcript that names them is what lets a later run send the same bytes instead.
+       */
+      id: string
+      type: 'tools'
+      declarations: Tool[]
     }
 
 export type ChatMessage = {
@@ -243,8 +299,33 @@ export type ChatContextCompaction = {
   estimatedTokens: number
 }
 
-/** What a manual compaction did, so the window can tell a real summary from a no-op. */
-export type ChatCompactionOutcome = 'compacted' | 'noop'
+/**
+ * What a manual compaction did, so the window can tell a real summary from the two ways a no-op
+ * happens: there is nothing above the newest turn to fold away, or a cut existed but the summary
+ * would have cost more than it saved.
+ */
+export type ChatCompactionOutcome = 'compacted' | 'nothing-to-cut' | 'not-worth-cutting'
+
+/**
+ * The agent mode a conversation runs in: `'agent'` (the full-tool default), `'plan'`, `'debug'`, or
+ * the id of a user-defined mode file. A mode is two things at request time: an instructions block
+ * appended to the transcript as a system message (never merged into the frozen prompt, so a switch
+ * costs no cache), and — when the mode defines one — a tool whitelist.
+ */
+export type ChatAgentMode = string
+
+/** One mode as the composer lists it, and as the settings page describes it. */
+export type ChatModeInfo = {
+  id: string
+  label: string
+  description?: string
+  /** True for the built-ins, which have no file behind them and cannot be revealed or edited. */
+  builtin: boolean
+  /** The mode file; absent on a built-in. */
+  file?: string
+  /** The tools the file declares, as written; the run ignores the names Pilot does not have. */
+  tools?: readonly string[]
+}
 
 export type ChatSession = {
   version: 1
@@ -256,6 +337,7 @@ export type ChatSession = {
   model: ChatModelRef
   /** Per conversation, because it changes the cost and latency of every request it is used for. */
   effort: ChatThinkingLevel
+  mode: ChatAgentMode
   messages: ChatMessage[]
   /** Absent until the conversation has been compacted; the raw messages are kept either way. */
   compaction?: ChatContextCompaction
@@ -273,6 +355,13 @@ export type ChatSession = {
 /** How a run ended. The `unread` flag is a separate fact: an outcome says nothing about whether the
  * reply was seen, and a run in flight is memory state that never reaches the database. */
 export type ChatRunStatus = 'done' | 'error' | 'interrupted'
+
+/**
+ * What a run is parked on: an answer only the user can give. It is not an outcome — the run is still
+ * in flight, its lease is held and it resumes when the answer lands — which is why it is reported
+ * beside `running` rather than as a `ChatRunStatus`.
+ */
+export type ChatWaitingKind = 'approval' | 'question' | 'limit'
 
 export type ChatSessionSummary = {
   id: string
@@ -294,6 +383,12 @@ export type ChatSessionSummary = {
    * crashed process cannot leave a stale "running" behind.
    */
   running: boolean
+  /**
+   * The answer the run is holding for. Memory state like `running`, read from the same pause the open
+   * conversation is sent: a conversation the user is not looking at is exactly the one that has to
+   * say it needs them, or it waits for an answer nobody knows is expected.
+   */
+  waiting: ChatWaitingKind | null
 }
 
 /**
@@ -329,7 +424,7 @@ export type ChatLimitPause = {
 }
 
 /** Why a tool call is asking before it runs. */
-export type ChatApprovalReason = 'dangerous' | 'outside' | 'default' | 'guarded'
+export type ChatApprovalReason = 'dangerous' | 'outside' | 'app-config' | 'default' | 'guarded'
 
 export type ChatApprovalDecision = 'approved' | 'rejected'
 
@@ -373,6 +468,32 @@ export type ChatSessionState = {
   pause?: ChatLimitPause
   /** The tool call the run is holding until the user allows or refuses it. Same carrier as `pause`. */
   approval?: ChatApprovalPause
+}
+
+/** What a rollback puts back: the conversation, the files, or both. */
+export type ChatRollbackRestore = 'conversation' | 'code' | 'both'
+
+export type ChatRollbackFile = {
+  path: string
+  action: 'restore' | 'delete'
+  /** The file changed after the turn that snapshotted it, so restoring drops that work too. */
+  conflict: boolean
+}
+
+/** What a rollback would do, read before the dialog opens so it can show the numbers. */
+export type ChatRollbackPreview = {
+  messageId: string
+  /** Messages from this prompt onwards, what "restore conversation" removes. */
+  messages: number
+  files: ChatRollbackFile[]
+}
+
+export type ChatRollbackOutcome = {
+  state: ChatSessionState
+  restored: number
+  deleted: number
+  /** Files the restore could not touch, with the reason shown to the user. */
+  failed: { path: string; reason: string }[]
 }
 
 export type ModelChoice = {
@@ -422,6 +543,15 @@ const isPart = (value: unknown): value is ChatPart => {
     return (
       typeof value.text === 'string' &&
       (value.durationMs === undefined || typeof value.durationMs === 'number')
+    )
+  }
+
+  // A mode switch is what the transcript shows as a divider, so it has to survive being read back
+  if (value.type === 'mode') {
+    return (
+      typeof value.mode === 'string' &&
+      typeof value.instructions === 'string' &&
+      (value.label === undefined || typeof value.label === 'string')
     )
   }
 

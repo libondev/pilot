@@ -15,6 +15,7 @@ import {
   StdioTransport,
   StreamableHttpTransport,
 } from '@earendil-works/pi-mcp'
+import { McpOAuthAuthorizationRequiredError } from '@earendil-works/pi-mcp/oauth'
 import { app, ipcMain } from 'electron'
 import { backoffRetry } from 'pxd/utils/backoff-retry'
 import { AppError } from '../../../shared/core/app-error.js'
@@ -36,12 +37,8 @@ import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { readSettings, updateSettings } from '../../../shared/settings/settings.js'
 import { broadcastToWindows } from '../broadcast.js'
 import { createFileStore } from '../file-store.js'
-import {
-  authorizeServer,
-  McpOAuthAuthorizationRequiredError,
-  NeedsAuthorizationError,
-  silentProvider,
-} from './oauth.js'
+import { logError } from '../log.js'
+import { authorizeServer, NeedsAuthorizationError, silentProvider } from './oauth.js'
 
 /**
  * MCP servers are child processes, so this file owns their lifecycle and nothing else. The tool
@@ -87,7 +84,7 @@ const setState = (id: string, state: ServerState) => {
   broadcastToWindows(ipcChannels.mcp.changed, snapshot())
 }
 
-const snapshot = (): McpState => {
+export const snapshot = (): McpState => {
   let servers: McpServer[] = []
   let error: string | null = null
 
@@ -268,7 +265,7 @@ const forgetToolToggles = (serverId: string) => {
   try {
     updateSettings({ [settingsKeys.tools.toggles]: Object.fromEntries(kept) })
   } catch (error) {
-    console.error('[mcp] failed to drop stale tool toggles:', redactSecrets(messageOf(error)))
+    logError('mcp', 'failed to drop stale tool toggles', error)
   }
 }
 
@@ -470,7 +467,7 @@ export const startMcpServers = () => {
   try {
     servers = readMcpServers()
   } catch (error) {
-    console.error('[mcp] failed to read mcp-servers.json:', redactSecrets(messageOf(error)))
+    logError('mcp', 'failed to read mcp-servers.json', error)
 
     return
   }
@@ -548,6 +545,47 @@ const restart = async (id: string) => {
   return snapshot()
 }
 
+/**
+ * Stores a server and applies it: the file first, then the reconnect, the stale process and the
+ * toggles. The settings page writes through here rather than to the file, because a bare write would
+ * leave three things behind — the baseline the watcher compares against, the process of a renamed
+ * id, and the tool toggles stored under an id that no longer exists.
+ */
+export const applyMcpServer = async (draft: McpServerDraft) => {
+  saveMcpServer(draft)
+  // Before the watcher fires: this write is ours, its connect happens right below
+  rememberConfigs(readMcpServers())
+
+  // Both keys can be live: a rename leaves the old process running under the old id
+  await disconnect(draft.id)
+
+  if (draft.previousId) {
+    await disconnect(draft.previousId)
+    forgetToolToggles(draft.previousId)
+  }
+
+  if (draft.config.disabled !== true) {
+    await connect({ id: draft.id, ...draft.config })
+  } else {
+    states.delete(draft.id)
+  }
+
+  return snapshot()
+}
+
+/** Removes a server, its process, its toggles and its state, whoever asked for the delete. */
+export const removeMcpServer = async (id: string) => {
+  await disconnect(id)
+  deleteMcpServer(id)
+  // Before the watcher fires: this deletion is ours and its cleanup happens right here
+  rememberConfigs(readMcpServers())
+  forgetToolToggles(id)
+  states.delete(id)
+  broadcastToWindows(ipcChannels.mcp.changed, snapshot())
+
+  return snapshot()
+}
+
 export const registerMcp = () => {
   // The file is edited by hand or by another process as often as by this app: the page always shows
   // what is in it, and a change made outside this window connects on its own, like Cursor's does.
@@ -578,43 +616,13 @@ export const registerMcp = () => {
 
   ipcMain.handle(ipcChannels.mcp.get, () => snapshot())
 
-  ipcMain.handle(ipcChannels.mcp.save, async (_event, value: unknown) => {
-    const draft: McpServerDraft = parseMcpServerDraft(value)
+  ipcMain.handle(ipcChannels.mcp.save, (_event, value: unknown) =>
+    applyMcpServer(parseMcpServerDraft(value)),
+  )
 
-    saveMcpServer(draft)
-    // Before the watcher fires: this write is ours, its connect happens right below
-    rememberConfigs(readMcpServers())
-
-    // Both keys can be live: a rename leaves the old process running under the old id
-    await disconnect(draft.id)
-
-    if (draft.previousId) {
-      await disconnect(draft.previousId)
-      forgetToolToggles(draft.previousId)
-    }
-
-    if (draft.config.disabled !== true) {
-      await connect({ id: draft.id, ...draft.config })
-    } else {
-      states.delete(draft.id)
-    }
-
-    return snapshot()
-  })
-
-  ipcMain.handle(ipcChannels.mcp.delete, async (_event, value: unknown) => {
-    const id = typeof value === 'string' ? value : ''
-
-    await disconnect(id)
-    deleteMcpServer(id)
-    // Before the watcher fires: this deletion is ours and its cleanup happens right here
-    rememberConfigs(readMcpServers())
-    forgetToolToggles(id)
-    states.delete(id)
-    broadcastToWindows(ipcChannels.mcp.changed, snapshot())
-
-    return snapshot()
-  })
+  ipcMain.handle(ipcChannels.mcp.delete, (_event, value: unknown) =>
+    removeMcpServer(typeof value === 'string' ? value : ''),
+  )
 
   ipcMain.handle(ipcChannels.mcp.restart, (_event, value: unknown) =>
     restart(typeof value === 'string' ? value : ''),

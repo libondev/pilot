@@ -5,8 +5,13 @@ import type {
   ChatContainer,
   ChatDraft,
   ChatEvent,
+  ChatAgentMode,
   ChatLimitDecision,
+  ChatModeInfo,
   ChatModelRef,
+  ChatRollbackOutcome,
+  ChatRollbackPreview,
+  ChatRollbackRestore,
   ChatSessionState,
   ChatSessionSummary,
   ChatThinkingLevel,
@@ -31,7 +36,7 @@ import type {
   InstructionFileInfo,
 } from '../../shared/settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../../shared/settings/settings-schema.js'
-import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
+import type { SkillRow, SkillSourceInfo, SkillWorkspace } from '../../shared/settings/skills.js'
 import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
 import { ipcRenderer, contextBridge, webUtils, type IpcRendererEvent } from 'electron'
 import { ipcChannels } from '../../shared/ipc/channels.js'
@@ -65,6 +70,11 @@ const api: ElectronApi = {
     onChange: (callback: (state: FileState<Settings>) => void) =>
       subscribe(ipcChannels.settings.changed, callback),
   },
+  log: {
+    error: (message: string, detail?: string) =>
+      ipcRenderer.send(ipcChannels.log.error, message, detail),
+    openFolder: () => ipcRenderer.invoke(ipcChannels.log.openFolder) as Promise<void>,
+  },
   tools: {
     list: () => ipcRenderer.invoke(ipcChannels.tools.list) as Promise<ToolInfo[]>,
   },
@@ -93,8 +103,10 @@ const api: ElectronApi = {
     pick: () => ipcRenderer.invoke(ipcChannels.skills.pick) as Promise<string[]>,
     inspect: (paths: string[]) =>
       ipcRenderer.invoke(ipcChannels.skills.inspect, paths) as Promise<SkillSourceInfo[]>,
-    list: (roots: string[]) =>
-      ipcRenderer.invoke(ipcChannels.skills.list, roots) as Promise<SkillRow[]>,
+    list: (workspaces: SkillWorkspace[]) =>
+      ipcRenderer.invoke(ipcChannels.skills.list, workspaces) as Promise<SkillRow[]>,
+    discoverable: (path: string, discoverable: boolean) =>
+      ipcRenderer.invoke(ipcChannels.skills.discoverable, path, discoverable) as Promise<void>,
     reveal: (path: string) => ipcRenderer.invoke(ipcChannels.skills.reveal, path) as Promise<void>,
   },
   commands: {
@@ -156,6 +168,7 @@ const api: ElectronApi = {
       containerId: string,
       model: ChatModelRef,
       effort: ChatThinkingLevel,
+      mode: ChatAgentMode,
       text: string,
     ) =>
       ipcRenderer.invoke(
@@ -164,6 +177,7 @@ const api: ElectronApi = {
         containerId,
         model,
         effort,
+        mode,
         text,
       ) as Promise<ChatSessionState>,
     send: (id: string, text: string) =>
@@ -177,8 +191,19 @@ const api: ElectronApi = {
         messageId,
         text,
       ) as Promise<ChatSessionState>,
-    rollback: (id: string, messageId: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.rollback, id, messageId) as Promise<ChatSessionState>,
+    rollback: (id: string, messageId: string, restore: ChatRollbackRestore) =>
+      ipcRenderer.invoke(
+        ipcChannels.chat.rollback,
+        id,
+        messageId,
+        restore,
+      ) as Promise<ChatRollbackOutcome>,
+    rollbackPreview: (id: string, messageId: string) =>
+      ipcRenderer.invoke(
+        ipcChannels.chat.rollbackPreview,
+        id,
+        messageId,
+      ) as Promise<ChatRollbackPreview | null>,
     abort: (id: string) => ipcRenderer.invoke(ipcChannels.chat.abort, id) as Promise<boolean>,
     compact: (id: string) =>
       ipcRenderer.invoke(ipcChannels.chat.compact, id) as Promise<ChatCompactionOutcome>,
@@ -197,6 +222,12 @@ const api: ElectronApi = {
       ipcRenderer.invoke(ipcChannels.chat.setModel, id, model) as Promise<ChatSessionState>,
     setEffort: (id: string, effort: ChatThinkingLevel) =>
       ipcRenderer.invoke(ipcChannels.chat.setEffort, id, effort) as Promise<ChatSessionState>,
+    setMode: (id: string, mode: ChatAgentMode) =>
+      ipcRenderer.invoke(ipcChannels.chat.setMode, id, mode) as Promise<ChatSessionState>,
+    modes: () => ipcRenderer.invoke(ipcChannels.chat.modes) as Promise<ChatModeInfo[]>,
+    revealMode: (file: string) =>
+      ipcRenderer.invoke(ipcChannels.chat.revealMode, file) as Promise<void>,
+    openModesFolder: () => ipcRenderer.invoke(ipcChannels.chat.openModesFolder) as Promise<void>,
     refreshContext: (id: string) =>
       ipcRenderer.invoke(ipcChannels.chat.refreshContext, id) as Promise<void>,
     renameSession: (id: string, title: string) =>

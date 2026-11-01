@@ -3,8 +3,8 @@
  * these lives in the main process, so the renderer never imports a tool implementation.
  */
 
-/** Where a tool belongs in the settings list. */
-export type ToolGroup = 'workspace' | 'chat' | 'mcp'
+/** Where a tool belongs in the settings list. `app` is the tool that configures Pilot itself. */
+export type ToolGroup = 'workspace' | 'app' | 'chat' | 'mcp'
 
 /** One row of the tool list. `enabled` is the effective state, after the user's overrides. */
 export type ToolInfo = {

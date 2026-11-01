@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useCliInstaller } from '../../composables/use-cli-installer.js'
+import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
@@ -23,6 +24,10 @@ const changeKeepInTray = (value: unknown) => {
   if (typeof value === 'boolean') {
     void setSetting('keepInTray', value)
   }
+}
+
+const openLogs = () => {
+  void api?.log.openFolder()
 }
 </script>
 
@@ -77,6 +82,10 @@ const changeKeepInTray = (value: unknown) => {
             @change="changeKeepInTray"
           />
         </template>
+      </SettingRow>
+
+      <SettingRow :label="t('settings.log.label')" :description="t('settings.log.description')">
+        <PButton @click="openLogs">{{ t('settings.log.open') }}</PButton>
       </SettingRow>
     </div>
   </SettingsSection>

@@ -1,3 +1,4 @@
+import type { ContextBudget } from '../../shared/chat/chat-budget.js'
 import type {
   ChatContextCompaction,
   ChatMessage,
@@ -13,6 +14,7 @@ import type {
   Message,
   Model,
   Models,
+  Tool,
   ToolResultMessage,
   Usage,
   UserMessage,
@@ -25,7 +27,9 @@ import {
 } from '@earendil-works/pi-ai/utils/estimate'
 import { updateSessionCompaction } from '../../shared/chat/chat-store.js'
 import { messageOf } from '../../shared/core/guards.js'
-import { redactSecrets } from '../../shared/core/redact.js'
+import { toolResultText } from './chat-prune.js'
+import { logError, logInfo } from './log.js'
+import { modeMessageOf } from './mode-marker.js'
 
 /**
  * Everything that turns a stored conversation into the context a request sends, and the one thing
@@ -54,11 +58,6 @@ const replayUsage = (usage: ChatUsage | undefined): Usage => ({
   totalTokens: usage?.totalTokens ?? 0,
   cost: zeroCost(),
 })
-
-export const toolResultText = (name: string, output: string) =>
-  [`[${name} output]`, output, '[/end of tool output — the user has not sent a new message]'].join(
-    '\n',
-  )
 
 const toolArguments = (input: string): JsonObject => {
   try {
@@ -101,14 +100,31 @@ const piMessagesOf = (
     return []
   }
 
-  const rounds: { content: AssistantMessage['content']; results: ToolResultMessage[] }[] = []
+  const rounds: {
+    content: AssistantMessage['content']
+    results: ToolResultMessage[]
+    declarations?: Tool[]
+    mode?: { id: string; instructions: string }
+  }[] = []
   let content: AssistantMessage['content'] = []
   let results: ToolResultMessage[] = []
+  // Declarations and the agent mode ride along with the round they were delivered after, so the
+  // replayed request says what the live one said in the same place — a prefix that matches is a
+  // prefix the provider cached
+  let declarations: Tool[] | undefined
+  let mode: { id: string; instructions: string } | undefined
 
   const closeRound = () => {
-    rounds.push({ content, results })
+    rounds.push({
+      content,
+      results,
+      ...(declarations ? { declarations } : {}),
+      ...(mode ? { mode } : {}),
+    })
     content = []
     results = []
+    declarations = undefined
+    mode = undefined
   }
 
   for (const part of message.parts ?? []) {
@@ -133,13 +149,24 @@ const piMessagesOf = (
         timestamp,
       })
       closeRound()
+      continue
+    }
+
+    if (part.type === 'tools') {
+      declarations = part.declarations
+    }
+
+    if (part.type === 'mode') {
+      mode = { id: part.mode, instructions: part.instructions }
     }
   }
 
   closeRound()
 
   // Rows written before parts existed hold their reply in `content` alone
-  const kept = rounds.filter((round) => round.content.length)
+  const kept = rounds.filter(
+    (round) => round.content.length || round.declarations?.length || round.mode,
+  )
 
   if (!kept.length && message.content) {
     kept.push({ content: [{ type: 'text', text: message.content }], results: [] })
@@ -149,21 +176,39 @@ const piMessagesOf = (
     return []
   }
 
-  const last = kept.length - 1
+  // The last round that has text is the one whose usage describes the prompt: a trailing declarations
+  // round carries none
+  const last = kept.reduce((found, round, index) => (round.content.length ? index : found), -1)
 
   return kept.flatMap((round, index) => [
-    {
-      role: 'assistant' as const,
-      content: round.content,
-      api: provider.protocol as Api,
-      provider: provider.id,
-      model: modelId,
-      // Only the last round's usage describes the prompt as it stood at the end of the run
-      usage: replayUsage(index === last ? message.usage : undefined),
-      stopReason: round.results.length ? ('toolUse' as const) : ('stop' as const),
-      timestamp,
-    },
+    ...(round.content.length
+      ? [
+          {
+            role: 'assistant' as const,
+            content: round.content,
+            api: provider.protocol as Api,
+            provider: provider.id,
+            model: modelId,
+            // Only the last round's usage describes the prompt as it stood at the end of the run
+            usage: replayUsage(index === last ? message.usage : undefined),
+            stopReason: round.results.length ? ('toolUse' as const) : ('stop' as const),
+            timestamp,
+          },
+        ]
+      : []),
     ...round.results,
+    ...(round.declarations
+      ? [{ role: 'system' as const, content: '', toolsAdded: round.declarations, timestamp }]
+      : []),
+    ...(round.mode
+      ? [
+          {
+            role: 'system' as const,
+            content: modeMessageOf(round.mode),
+            timestamp,
+          },
+        ]
+      : []),
   ])
 }
 
@@ -262,62 +307,6 @@ export const contextMessages = (session: ChatSession, provider: ModelProvider): 
   return compaction ? [summaryMessage(compaction), ...messages] : messages
 }
 
-// --- tool output pruning -------------------------------------------------------------------------
-
-/** Outputs shorter than this are not worth a placeholder: the call and its arguments cost more. */
-const pruneMinChars = 500
-
-/** How many of the newest turns keep their tool output in full. */
-const keepToolTurns = 2
-
-const prunedPlaceholder =
-  '[tool output omitted to save context — call the tool again if you need it]'
-
-export type PrunedContext = {
-  messages: Message[]
-  /** What the placeholders took out, by the same estimate the budget uses. */
-  saved: number
-}
-
-/**
- * Replaces the output of tool results from turns older than `keepToolTurns` with a placeholder. The
- * calls stay, so the transcript keeps its shape and the model still knows what it ran; only the bulk
- * goes. Deterministic for a given history, so a provider's cached prefix changes at most once per
- * turn, when a result crosses the window.
- */
-export const pruneToolResults = (
-  messages: readonly Message[],
-  keepTurns = keepToolTurns,
-): PrunedContext => {
-  const starts = messages.flatMap((message, index) => (message.role === 'user' ? [index] : []))
-  const from = starts.length > keepTurns ? starts[starts.length - keepTurns] : 0
-  let saved = 0
-
-  const next = messages.map((message, index) => {
-    if (index >= from || message.role !== 'toolResult') {
-      return message
-    }
-
-    const text = message.content
-      .flatMap((block) => (block.type === 'text' ? [block.text] : []))
-      .join('\n')
-
-    if (text.length < pruneMinChars) {
-      return message
-    }
-
-    const pruned: Message = {
-      ...message,
-      content: [{ type: 'text', text: prunedPlaceholder }],
-    }
-    saved += estimateMessageTokens(message) - estimateMessageTokens(pruned)
-
-    return pruned
-  })
-
-  return { messages: next, saved }
-}
-
 export type FixedTokens = {
   systemPrompt: number
   tools: number
@@ -344,35 +333,7 @@ export const estimateContextTokensFromAnchor = (
     : estimate.tokens
 }
 
-// --- budget and cut ------------------------------------------------------------------------------
-
-type ContextBudget = {
-  contextWindow: number
-  maxTokens: number
-  inputBudget: number
-  summaryBudget: number
-  /** Estimated input at which a run compacts before its first request. */
-  trigger: number
-  /** What the fixed prefix, the summary and the retained messages may add up to after a cut. */
-  target: number
-  /** A cut that does not lower the estimate this much is not worth a summary request. */
-  minReduction: number
-}
-
-export const budgetOf = (contextWindow: number, maxTokens: number): ContextBudget => {
-  const reserve = Math.max(1024, Math.round(contextWindow * 0.03))
-  const inputBudget = Math.max(0, contextWindow - maxTokens - reserve)
-
-  return {
-    contextWindow,
-    maxTokens,
-    inputBudget,
-    summaryBudget: Math.max(1024, Math.round(inputBudget * 0.05)),
-    trigger: Math.round(inputBudget * 0.8),
-    target: Math.round(inputBudget * 0.6),
-    minReduction: Math.round(inputBudget * 0.1),
-  }
-}
+// --- cut -----------------------------------------------------------------------------------------
 
 type CutPlan = {
   /** Last seq the summary would cover. */
@@ -748,17 +709,14 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
   const summary = await runSummary(input, plan)
 
   if ('failed' in summary) {
-    console.info(
-      '[chat] compaction failed',
-      JSON.stringify({
-        sessionId: session.id,
-        manual: !input.automatic,
-        reason: summary.failed,
-        detail: summary.detail ? redactSecrets(summary.detail) : undefined,
-        tokensBefore: input.estimateBefore,
-        durationMs: Math.round(performance.now() - startedAt),
-      }),
-    )
+    logInfo('chat', 'compaction failed', {
+      sessionId: session.id,
+      manual: !input.automatic,
+      reason: summary.failed,
+      detail: summary.detail,
+      tokensBefore: input.estimateBefore,
+      durationMs: Math.round(performance.now() - startedAt),
+    })
 
     return {
       status: 'failed',
@@ -793,28 +751,25 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
   } catch (error) {
     // The messages are untouched either way; a run can still use the summary it just received
     persisted = false
-    console.error('[chat] failed to store the compaction:', redactSecrets(messageOf(error)))
+    logError('chat', 'failed to store the compaction', error)
   }
 
-  console.info(
-    '[chat] compaction',
-    JSON.stringify({
-      sessionId: session.id,
-      manual: !input.automatic,
-      tokensBefore: input.estimateBefore,
-      tokensAfter: next.estimatedTokens,
-      summaryTokens: estimateTextTokens(next.summary),
-      cutSeq: next.compactedSeq,
-      retained: session.messages.filter((message) => message.seq > next.compactedSeq).length,
-      summaryInput: summary.usage?.input,
-      summaryCacheRead: summary.usage?.cacheRead,
-      summaryOutput: summary.usage?.output,
-      summaryTotal: summary.usage?.totalTokens,
-      attempts: summary.attempts,
-      durationMs: Math.round(performance.now() - startedAt),
-      persisted,
-    }),
-  )
+  logInfo('chat', 'compaction', {
+    sessionId: session.id,
+    manual: !input.automatic,
+    tokensBefore: input.estimateBefore,
+    tokensAfter: next.estimatedTokens,
+    summaryTokens: estimateTextTokens(next.summary),
+    cutSeq: next.compactedSeq,
+    retained: session.messages.filter((message) => message.seq > next.compactedSeq).length,
+    summaryInput: summary.usage?.input,
+    summaryCacheRead: summary.usage?.cacheRead,
+    summaryOutput: summary.usage?.output,
+    summaryTotal: summary.usage?.totalTokens,
+    attempts: summary.attempts,
+    durationMs: Math.round(performance.now() - startedAt),
+    persisted,
+  })
 
   return { status: 'compacted', compaction: next, persisted }
 }

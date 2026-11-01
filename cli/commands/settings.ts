@@ -1,4 +1,4 @@
-import type { SettingsValue } from '../../shared/settings/settings.js'
+import type { SettingsValue } from '../../shared/settings/settings-schema.js'
 import type { Command } from 'commander'
 import { readSettings, settingsFile, updateSettings } from '../../shared/settings/settings.js'
 

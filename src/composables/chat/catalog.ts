@@ -1,5 +1,6 @@
 import type { ChatModelCatalog, ChatModelRef } from '../../../shared/chat/chat.js'
 import { computed, readonly, ref } from 'vue'
+import { modelValueOf } from '../../../shared/chat/chat.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 
@@ -58,8 +59,6 @@ export const refreshChatCatalog = async () => {
  * The value a select and settings.json use for a model. Kept beside its parser so the two cannot
  * drift apart: provider ids are slugs, so the first slash is the boundary and a model id keeps its own.
  */
-export const modelValueOf = (model: ChatModelRef | null | undefined) =>
-  model ? `${model.providerId}/${model.modelId}` : ''
 
 type ChatModelOption = { value: string; label: string }
 type ChatModelOptionEntry =
@@ -83,15 +82,3 @@ export const chatModelOptions = computed<ChatModelOptionEntry[]>(() => {
 
   return [...groups.values()]
 })
-
-export const parseModelValue = (value: unknown): ChatModelRef | null => {
-  if (typeof value !== 'string') {
-    return null
-  }
-
-  const slash = value.indexOf('/')
-
-  return slash > 0 && slash < value.length - 1
-    ? { providerId: value.slice(0, slash), modelId: value.slice(slash + 1) }
-    : null
-}

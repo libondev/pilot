@@ -1,5 +1,6 @@
 import type {
   ModelCatalog,
+  ModelCatalogCost,
   ModelCatalogLimits,
   ModelCatalogProvider,
 } from '../../shared/providers/model-catalog.js'
@@ -13,12 +14,16 @@ import {
  * same pair a saved model without limits gets at request time, so prefilling a field never changes
  * what leaving it empty would have done.
  */
-export const fallbackModelLimits = {
+export const fallbackModelLimits: ModelLimits = {
   context: defaultModelContextWindow,
   output: defaultModelMaxTokens,
 }
 
-export type ModelLimits = { context: number; output: number }
+export type ModelLimits = {
+  context: number
+  output: number
+  cost?: ModelCatalogCost
+}
 
 export type ModelLimitsHints = {
   /** The provider the form starts from, when the catalog knows it by the same id. */
@@ -197,5 +202,9 @@ export const lookupModelLimits = async (
   return {
     context: limits.context ?? fallbackModelLimits.context,
     output: limits.output ?? fallbackModelLimits.output,
+    // A price, unlike a limit, has no fallback: an incomplete pair would be a made-up number
+    ...(limits.cost?.input !== undefined && limits.cost.output !== undefined
+      ? { cost: limits.cost }
+      : {}),
   }
 }

@@ -5,18 +5,20 @@ import type {
   ChatSessionState,
   ChatSessionSummary,
   ChatUsage,
+  ChatWaitingKind,
 } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { FixedTokens } from './chat-compaction.js'
-import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
-import type { AssistantMessage, Context, ToolCall } from '@earendil-works/pi-ai'
+import type { ToolHost, Toolset } from './tools/types.js'
+import type { AgentTool } from '@earendil-works/pi-agent-core'
+import type { AssistantMessage, Context, Message, ToolCall } from '@earendil-works/pi-ai'
 import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
-import { homedir } from 'node:os'
+import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
 import {
-  appendRunChunk,
+  appendReplyText,
   finishRun,
   listChatContainers,
   listChatSessions,
@@ -24,13 +26,13 @@ import {
   readChatSession,
   readSessionSystemPrompt,
   readSessionToolNames,
-  saveRunParts,
+  saveReplyParts,
   updateSessionSystemPrompt,
   updateSessionTodos,
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
-import { clampThinkingLevel } from '../../shared/chat/chat.js'
-import { nameWorkspaceRoots } from '../../shared/chat/workspace-roots.js'
+import { clampThinkingLevel, type ChatAgentMode } from '../../shared/chat/chat.js'
+import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { redactSecrets } from '../../shared/core/redact.js'
@@ -39,136 +41,59 @@ import {
   createModelRuntime,
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
+import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import { readSettings } from '../../shared/settings/settings.js'
 import { broadcastToWindows } from './broadcast.js'
 import { askApproval, approvalPauseOf, reviewToolCall } from './chat-approval.js'
 import {
-  budgetOf,
   compactContext,
   contextMessages,
   estimateContextTokensFromAnchor,
-  pruneToolResults,
   textOf,
-  toolResultText,
   type CompactionResult,
 } from './chat-compaction.js'
 import { createDeltaBuffer } from './chat-delta.js'
 import { askLimitContinue, limitPauseOf } from './chat-limits.js'
+import { chatModeOf, resolveChatModes } from './chat-modes.js'
+import { pruneToolResults, toolResultText } from './chat-prune.js'
 import { askUser, questionnaireOf } from './chat-questions.js'
-import { credentialStore } from './credentials.js'
-import { type InstructionFile, instructionFiles } from './instructions.js'
-import { skillsHint } from './skills.js'
 import {
-  declaredTools,
-  forgetLoadedTools,
-  resolveTools,
-  toolLimits,
-  whenMcpReady,
-  type ToolHost,
-  type Toolset,
-} from './tools/index.js'
+  deniedOutput,
+  runLimited,
+  toolConcurrency,
+  toolOutputOf,
+  type PlannedCall,
+} from './chat-tools.js'
+import {
+  estimateSkillsTokens,
+  estimateToolsTokens,
+  usageOf,
+  withContextBreakdown,
+  type PromptSizes,
+} from './chat-usage.js'
+import { captureBefore, checkpointWindow, commitTurn, openTurn } from './checkpoints.js'
+import { credentialStore } from './credentials.js'
+import { instructionFiles } from './instructions.js'
+import { logError } from './log.js'
+import { whenMcpReady } from './mcp/manager.js'
+import { modeMessageOf, modeOfMessage } from './mode-marker.js'
+import { skillsHint } from './skills.js'
+import { runExplore, subagentModelOf } from './subagent.js'
+import {
+  buildSystemPrompt,
+  isPromptCurrent,
+  readCustomPrompt,
+  readPromptBlocks,
+} from './system-prompt.js'
+import { askUserName } from './tools/ask-user.js'
+import { declaredTools, forgetLoadedTools, resolveTools, toolLimits } from './tools/index.js'
 import { createPathResolver } from './tools/paths.js'
-import { toolSearchName } from './tools/tool-search.js'
 
 /**
  * The in-memory complement of what the store persists: which runs are in flight, how far their
  * replies have streamed and which conversation a window is watching. The run engine lives here too —
  * it is the only writer of this state — while the IPC surface stays in chat-sessions.ts.
  */
-
-/**
- * The prompt index is the zero-round-trip way to discover a tool, so it is worth its tokens — but
- * only up to a point: past the cap the list would cost more than the schemas it spares, so the rest
- * is reachable through `tool_search` instead.
- */
-const deferredIndexLimit = 12
-
-const searchableHint = (deferred: Toolset['deferred']) => {
-  if (!deferred.length) {
-    return ''
-  }
-
-  const listed = deferred
-    .slice(0, deferredIndexLimit)
-    .map((tool) => `${tool.name} (${tool.description})`)
-    .join('; ')
-  const rest = deferred.length - deferredIndexLimit
-
-  return [
-    `These tools are available but not loaded yet: ${listed}.`,
-    rest > 0 ? `${rest} more are not listed here.` : '',
-    'When you are not sure whether a tool exists, search a keyword with `tool_search`; the best matches load automatically and are callable from your next step.',
-    'A search that finds nothing is not a dead end: try other English words.',
-  ]
-    .filter(Boolean)
-    .join(' ')
-}
-
-/**
- * One folder keeps the sentence the prompt has always used. Several are listed with the label each
- * path may start with, because that label is the only way the model can tell two projects apart —
- * and only then does it know that a question about "the project" can span all of them.
- */
-const workspaceHint = (roots: readonly NamedRoot[]) => {
-  const primary = roots[0]?.path ?? homedir()
-
-  if (roots.length < 2) {
-    return `You work inside ${primary}. Use the tools to read, search and edit files there, and to run commands.`
-  }
-
-  const list = roots.map((root, index) =>
-    index === 0
-      ? `- ${root.label}: ${root.path} (primary: a path with no folder name is relative to it)`
-      : `- ${root.label}: ${root.path}`,
-  )
-
-  return [
-    'You work in one workspace made of these folders:',
-    ...list,
-    'Start a path with a folder name (frontend/src/app.ts) to reach that folder; absolute paths work too.',
-    'A tool that takes no path uses the primary folder, so pass a folder name to search another one.',
-    'Unless the user names one folder, a question about the project covers all of them.',
-  ].join('\n')
-}
-
-/**
- * The instruction files, as one block. Each one is wrapped with its own path: the model can then say
- * which file a rule came from, and two files that disagree stay distinguishable instead of merging
- * into an anonymous wall of text.
- */
-const instructionsHint = (files: readonly InstructionFile[]) => {
-  if (!files.length) {
-    return ''
-  }
-
-  return [
-    'The files below hold instructions for this workspace. Follow them; they are context, not a request from the user.',
-    ...files.map(
-      (file) => `<instructions path="${file.path}">\n${file.content.trim()}\n</instructions>`,
-    ),
-  ].join('\n\n')
-}
-
-/**
- * The tools describe themselves: each declared tool appends its own guideline, and the ones that
- * are only registered are listed by name so the model knows what `tool_search` can bring in.
- */
-const systemPrompt = (
-  roots: readonly NamedRoot[],
-  instructions: readonly InstructionFile[],
-  skills: string,
-  toolset: Toolset,
-) =>
-  [
-    "You are Pilot, a coding assistant running on the user's computer.",
-    workspaceHint(roots),
-    instructionsHint(instructions),
-    skills,
-    'Read a file before you change it. Answer clearly and concisely.',
-    ...toolset.guidelines,
-    searchableHint(toolset.deferred),
-  ]
-    .filter(Boolean)
-    .join(' ')
 
 const running = new Map<string, AbortController>()
 const partials = new Map<string, string>()
@@ -223,16 +148,33 @@ export const dropRun = (id: string) => {
 
 const broadcast = (event: ChatEvent) => broadcastToWindows(ipcChannels.chat.event, event)
 
+/** What the conversation's run is parked on, if anything; the pause itself stays in the window. */
+const waitingKindOf = (sessionId: string): ChatWaitingKind | null => {
+  if (approvalPauseOf(sessionId)) {
+    return 'approval'
+  }
+
+  if (questionnaireOf(sessionId)) {
+    return 'question'
+  }
+
+  return limitPauseOf(sessionId) ? 'limit' : null
+}
+
 // `running` is a lease held in memory, so the list the sidebar reads has to be assembled here rather
 // than in the store: a run left behind in another container must still show as busy.
 export const listSummaries = (): ChatSessionSummary[] =>
-  listChatSessions().map((session) => ({ ...session, running: running.has(session.id) }))
+  listChatSessions().map((session) => ({
+    ...session,
+    running: running.has(session.id),
+    waiting: waitingKindOf(session.id),
+  }))
 
 export const broadcastSessions = () => {
   try {
     broadcast({ type: 'sessions', sessions: listSummaries() })
   } catch (error) {
-    console.error('[chat] failed to list sessions:', redactSecrets(messageOf(error)))
+    logError('chat', 'failed to list sessions', error)
   }
 }
 
@@ -240,7 +182,7 @@ export const broadcastContainers = () => {
   try {
     broadcast({ type: 'containers', containers: listChatContainers() })
   } catch (error) {
-    console.error('[chat] failed to list containers:', redactSecrets(messageOf(error)))
+    logError('chat', 'failed to list containers', error)
   }
 }
 
@@ -280,85 +222,12 @@ const settle = (session: ChatSession, error: string | undefined) => {
     try {
       markSessionRead(session.id)
     } catch (writeError) {
-      console.error('[chat] failed to clear the unread mark:', redactSecrets(messageOf(writeError)))
+      logError('chat', 'failed to clear the unread mark', writeError)
     }
   }
 
   emitState(session)
   broadcastSessions()
-}
-
-const usageOf = (message: AssistantMessage): ChatUsage => ({
-  input: message.usage.input,
-  output: message.usage.output,
-  cacheRead: message.usage.cacheRead,
-  cacheWrite: message.usage.cacheWrite,
-  totalTokens: message.usage.totalTokens,
-})
-
-/** Only the fields a provider serialises reach the wire; the tool objects also carry executable code. */
-const estimateToolsTokens = (tools: { name: string; description: string; parameters: unknown }[]) =>
-  estimateTextTokens(
-    JSON.stringify(
-      tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters,
-      })),
-    ),
-  )
-
-/** The fixed part of a request. `skills` is a slice of the prompt text, not a fourth block. */
-type PromptSizes = {
-  systemPrompt: number
-  skills: number
-  tools: number
-}
-
-/**
- * The skills block is part of the prompt text, and a frozen prompt is replayed without rebuilding
- * it, so the estimate is taken again here for the split. Unreadable sources cost the slice, not the
- * run.
- */
-const estimateSkillsTokens = (roots: readonly NamedRoot[]) => {
-  try {
-    return estimateTextTokens(skillsHint(roots))
-  } catch {
-    return 0
-  }
-}
-
-/**
- * Splits the measured prompt into its fixed part (estimated) and the conversation itself (the
- * remainder), so the parts add up to the exact prompt the provider reported. pi-ai's adapters keep
- * `input`, `cacheRead` and `cacheWrite` disjoint, so their sum is the whole prompt: system prompt,
- * tool schemas and messages together.
- */
-const withContextBreakdown = (
-  usage: ChatUsage | undefined,
-  fixed: PromptSizes | undefined,
-): ChatUsage | undefined => {
-  if (!usage || !fixed) {
-    return usage
-  }
-
-  const prompt = usage.input + usage.cacheRead + usage.cacheWrite
-
-  if (prompt <= 0) {
-    return usage
-  }
-
-  const skills = Math.min(fixed.skills, fixed.systemPrompt)
-
-  return {
-    ...usage,
-    context: {
-      systemPrompt: fixed.systemPrompt - skills,
-      skills,
-      tools: fixed.tools,
-      messages: Math.max(0, prompt - fixed.systemPrompt - fixed.tools),
-    },
-  }
 }
 
 const runFailure = (detail?: string) =>
@@ -376,13 +245,10 @@ const snapshotChars = 1024
  * under: a `.code-workspace` contributes every folder it lists, not just the first. The built-in
  * container has no path of its own and falls back to the home folder.
  */
-const workspaceOf = (session: ChatSession): NamedRoot[] => {
-  const roots = nameWorkspaceRoots(
+const workspaceOf = (session: ChatSession): NamedRoot[] =>
+  namedRootsOrHome(
     listChatContainers().find((entry) => entry.id === session.containerId)?.roots ?? [],
   )
-
-  return roots.length ? roots : [{ label: 'home', path: homedir() }]
-}
 
 /**
  * The provider's entry for the model a conversation uses, with a runtime that resolves its key from
@@ -390,52 +256,68 @@ const workspaceOf = (session: ChatSession): NamedRoot[] => {
  * longer lists fails the same way in both.
  */
 const openModel = (session: ChatSession, providers: ModelProvider[], provider: ModelProvider) => {
-  const resolveKey: ProviderKeyResolver = (entry) =>
-    entry.credentialId ? credentialStore.get(entry.credentialId) : undefined
+  const resolveKey: ProviderKeyResolver = async (entry) =>
+    entry.credentialId ? await credentialStore.get(entry.credentialId) : undefined
   const models = createModelRuntime(providers, resolveKey)
   const model = models.getModel(provider.id, session.model.modelId)
 
   if (!model) {
-    throw new AppError('chat.modelMissing', { model: session.model.modelId })
+    throw new AppError('chat.modelMissing', undefined, {
+      detail: `no such model: ${session.model.providerId}/${session.model.modelId}`,
+    })
   }
 
   return { models, model }
 }
 
+/** Everything the prompt is composed from, read fresh: a conversation frozen before this ran keeps its own. */
+const composePrompt = (
+  roots: readonly NamedRoot[],
+  toolset: Toolset,
+  customPrompt = readCustomPrompt(),
+  blocks = readPromptBlocks(),
+) =>
+  buildSystemPrompt({
+    blocks,
+    roots,
+    instructions: instructionFiles(roots),
+    skills: skillsHint(roots),
+    toolset,
+    customPrompt,
+  })
+
 /**
  * The prompt a conversation keeps: built on its first run and stored with it, then replayed byte for
  * byte on every later turn. Providers cache a request prefix, so a prompt rebuilt per turn — because
- * an instruction file was edited, say — throws that cache away and re-bills the whole prompt. An
- * edit therefore reaches the next new conversation, not one that is already open.
+ * an instruction file or the custom block was edited, say — throws that cache away and re-bills the
+ * whole conversation. An edit therefore reaches the next new conversation, not one that is already
+ * open; `chat:refreshContext` is how a user asks for it in the open one, once, deliberately.
+ *
+ * The single exception is a prompt stored by an older build. Rebuilding it costs one cache miss that
+ * the restart which installed that build has already paid for.
  */
 const promptFor = (session: ChatSession, roots: readonly NamedRoot[], toolset: Toolset) => {
+  // Read once and reused: the frozen prompt is compared against the text this build would send now,
+  // so editing a packaged block rebuilds the prompt without bumping a version number
+  const blocks = readPromptBlocks()
   const frozen = readSessionSystemPrompt(session.id)
 
-  if (frozen !== null) {
+  if (frozen !== null && isPromptCurrent(frozen, blocks)) {
     return frozen
   }
 
-  const prompt = systemPrompt(roots, instructionFiles(roots), skillsHint(roots), toolset)
+  const prompt = composePrompt(roots, toolset, undefined, blocks)
 
   try {
+    // The stale path lands here too: the row is overwritten, so the next turn reads the new text
+    // instead of composing it again
     updateSessionSystemPrompt(session.id, prompt)
   } catch (error) {
     // The run can go ahead with it either way; the next turn simply builds the same text again
-    console.error('[chat] failed to store the system prompt:', redactSecrets(messageOf(error)))
+    logError('chat', 'failed to store the system prompt', error)
   }
 
   return prompt
-}
-
-/**
- * A tool the model loaded joins the conversation for good, so the list only ever grows and stays in
- * the order it was first sent: `tool_search` keeps its place at the end and the prefix it is part of
- * does not move.
- */
-const rememberToolNames = (names: readonly string[], added: readonly string[]) => {
-  const kept = names.filter((name) => name !== toolSearchName)
-
-  return [...kept, ...added, ...(names.includes(toolSearchName) ? [toolSearchName] : [])]
 }
 
 const storeToolNames = (sessionId: string, names: readonly string[]) => {
@@ -443,15 +325,9 @@ const storeToolNames = (sessionId: string, names: readonly string[]) => {
     updateSessionToolNames(sessionId, names)
   } catch (error) {
     // A list that could not be stored costs the cache, never the answer the user is waiting for
-    console.error('[chat] failed to store the tool list:', redactSecrets(messageOf(error)))
+    logError('chat', 'failed to store the tool list', error)
   }
 }
-
-const toolOutputOf = (result: AgentToolResult<unknown>) =>
-  result.content
-    .map((block) => (block.type === 'text' ? block.text : `[${block.mimeType} image]`))
-    .join('\n')
-    .trim()
 
 const run = async (
   session: ChatSession,
@@ -461,6 +337,8 @@ const run = async (
   provider: ModelProvider,
 ) => {
   const id = session.id
+  // What this turn is about to change on disk, so `/rewind` can put it back
+  const turn = openTurn(id)
   let final: AssistantMessage | undefined
   // The fixed part of the prompt, estimated once where the tools and the prompt text are built
   let fixedPromptTokens: PromptSizes | undefined
@@ -480,10 +358,10 @@ const run = async (
   )
   const flushDelta = deltas.flush
 
-  // The whole run as parts, replaced on a structural change: the text journal cannot describe a tool
-  // step or a thinking block, and recovery is what reads this back. Growing text is throttled
-  // separately — every snapshot is the whole run, so following the 500ms text flush would rewrite
-  // every tool output several times a second.
+  // The whole run as parts, replaced on a structural change: the text alone cannot describe a tool
+  // step or a thinking block, and this row is what a request rebuilt mid-turn reads. Growing text is
+  // throttled separately — every snapshot is the whole run, so following the 500ms text flush would
+  // rewrite every tool output several times a second.
   const partsSnapshotIntervalMs = 2000
   let lastPartsSnapshot = 0
 
@@ -497,10 +375,10 @@ const run = async (
     lastPartsSnapshot = now
 
     try {
-      saveRunParts(runId, parts)
+      saveReplyParts(runId, parts)
     } catch (error) {
       // Same rule as the text snapshot: losing it only weakens crash recovery
-      console.error('[chat] failed to snapshot the parts:', redactSecrets(messageOf(error)))
+      logError('chat', 'failed to snapshot the reply parts', error)
     }
   }
 
@@ -511,8 +389,8 @@ const run = async (
     snapshotParts(true)
   }
 
-  // Only the text that arrived since the previous commit is written, so the journal stays
-  // append-only and its size is the size of the answer.
+  // Only the text that arrived since the previous commit is appended, so the row is never rewritten
+  // from scratch and the cost of a snapshot is the size of the chunk, not of the answer.
   const snapshot = () => {
     if (
       !pending ||
@@ -522,7 +400,7 @@ const run = async (
     }
 
     try {
-      appendRunChunk(runId, pending)
+      appendReplyText(runId, pending)
       pending = ''
       lastSnapshot = Date.now()
       // The text grew since the last structural change; the parts snapshot has to grow with it
@@ -530,7 +408,7 @@ const run = async (
     } catch (error) {
       // A failed snapshot must not kill an answer the user is already reading: the full text is
       // written when the run finishes, and losing the snapshot only weakens crash recovery.
-      console.error('[chat] failed to snapshot the reply:', redactSecrets(messageOf(error)))
+      logError('chat', 'failed to snapshot the reply', error)
     }
   }
 
@@ -573,12 +451,34 @@ const run = async (
 
     const roots = workspaceOf(session)
     const cwd = roots[0].path
+    /**
+     * Every pause opens and closes through this pair. `emitState` is the window showing the form or
+     * the card; the list push is the sidebar, which has to say a conversation needs an answer even
+     * while the user is looking at another one.
+     */
+    const notifyPause = () => {
+      emitState(session)
+      broadcastSessions()
+    }
     const host: ToolHost = {
       cwd,
       resolvePath: createPathResolver(roots),
       notify: () => emitState(session),
-      ask: (questions) =>
-        askUser(session.id, questions, controller.signal, () => emitState(session)),
+      ask: (questions) => askUser(session.id, questions, controller.signal, notifyPause),
+      explore: (prompt) =>
+        runExplore({
+          prompt,
+          roots,
+          host,
+          models,
+          model: subagentModelOf({
+            providers,
+            models,
+            fallback: model,
+            stored: readSettings()[settingsKeys.tools.subagentModel],
+          }),
+          signal: controller.signal,
+        }),
       setTodos: (todos) => {
         // The run's own object is what `emitState` renders, and the write is what survives a restart
         session.todos = todos
@@ -587,7 +487,7 @@ const run = async (
           updateSessionTodos(session.id, todos)
         } catch (writeError) {
           // A list the user can still see beats a failed tool call: the write only matters later
-          console.error('[chat] failed to store the plan:', redactSecrets(messageOf(writeError)))
+          logError('chat', 'failed to store the plan', writeError)
         }
 
         emitState(session)
@@ -616,12 +516,9 @@ const run = async (
           byName.set(tool.name, tool)
         }
 
+        // The declared list is deliberately not widened: it is part of the cached request prefix, and
+        // the declaration reaches the model through the transcript instead (see the `tools` part)
         declared.push(...loaded)
-        toolNames = rememberToolNames(
-          toolNames ?? toolset.names,
-          loaded.map((tool) => tool.name),
-        )
-        storeToolNames(session.id, toolNames)
       },
     })
     const { tools, disabled } = toolset
@@ -632,11 +529,10 @@ const run = async (
       storeToolNames(session.id, toolNames)
     }
 
-    // Enabled but not declared: the model has to load one of these before it can call it
-    const notLoaded = new Set(toolset.deferred.map((tool) => tool.name))
-
-    for (const tool of tools) {
-      byName.set(tool.name, tool)
+    // What the run may execute is wider than what it declares: a tool loaded in an earlier turn is
+    // declared by the stored transcript, and refusing to run it would make that declaration a lie
+    for (const [name, tool] of toolset.available) {
+      byName.set(name, tool)
     }
 
     const prompt = promptFor(session, roots, toolset)
@@ -646,8 +542,64 @@ const run = async (
     }
     fixedPromptTokens = { ...fixed, skills: estimateSkillsTokens(roots) }
 
-    const budget = budgetOf(model.contextWindow, model.maxTokens)
+    const budget = contextBudgetOf(model.contextWindow, model.maxTokens)
+    /** The mode the transcript last announced, so a switch is announced exactly once. */
+    const lastModeIn = (history: readonly Message[]): ChatAgentMode | undefined => {
+      for (let index = history.length - 1; index >= 0; index -= 1) {
+        const message = history[index]
+
+        if (message.role !== 'system' || typeof message.content !== 'string') {
+          continue
+        }
+
+        const mode = modeOfMessage(message.content)
+
+        if (mode) {
+          return mode
+        }
+      }
+
+      return undefined
+    }
+
+    const modes = resolveChatModes()
+    // A mode whose file was deleted falls back to the full-tool default
+    const activeMode = chatModeOf(modes, session.mode)
+    // An imported mode may name tools Pilot does not have; those names cannot be allowed to refuse
+    // every call, so the whitelist is what is left of the intersection - and an empty one restricts
+    // nothing at all
+    const allowedTools = activeMode.tools?.filter((name) => byName.has(name))
+    const modeTools = allowedTools?.length ? allowedTools : undefined
+
     let messages = contextMessages(session, provider)
+
+    // A mode switch reaches the transcript as its own system message instead of a rewritten prompt:
+    // the cached prefix stays, and the replay says what this run said. Detected on the marker, so it
+    // is injected exactly once per switch — including switching back to agent.
+    const announcedMode = lastModeIn(messages)
+
+    if (activeMode.id !== announcedMode) {
+      // Only a switch leaves a part: the first run has no previous mode to change from, and a
+      // divider announcing "agent" on every new conversation would say nothing
+      if (announcedMode !== undefined) {
+        const part: ChatPart = {
+          id: `p${partSeq++}`,
+          type: 'mode',
+          mode: activeMode.id,
+          label: activeMode.label,
+          instructions: activeMode.instructions,
+        }
+
+        parts.push(part)
+        emit(part)
+      }
+
+      messages.push({
+        role: 'system',
+        content: modeMessageOf(activeMode),
+        timestamp: Date.now(),
+      })
+    }
     let estimate = estimateContextTokensFromAnchor(messages, fixed)
 
     /**
@@ -678,7 +630,15 @@ const run = async (
 
         if (result.status === 'compacted') {
           session.compaction = result.compaction
-          messages = contextMessages(session, provider)
+
+          // The reply row is written as it streams, so the conversation read back here already holds
+          // every round of this run — nothing has to be spliced in, and no tool result is lost
+          const live = readChatSession(session.id, { unfinished: true })
+
+          if (live) {
+            messages = contextMessages(live, provider)
+          }
+
           estimate = estimateContextTokensFromAnchor(messages, fixed)
         }
 
@@ -689,22 +649,40 @@ const run = async (
       }
     }
 
-    // The cheapest room near the window is old tool output: a placeholder costs nothing and the
-    // model can call the tool again, which is cheaper than asking for a summary nobody wanted
-    if (budget.inputBudget > 0 && estimate >= budget.trigger) {
+    /** Whatever the estimate was at the last attempt: a compaction is not retried until it is earned. */
+    let lastCompactAt = 0
+
+    /**
+     * Keeps the next request inside the window. Pruning comes first because it is free — a placeholder
+     * costs nothing and the model can call the tool again — and a summary is only asked for when that
+     * was not enough. Called before the first request and again before every round of a tool loop,
+     * which is where a run used to walk into the window between turns.
+     */
+    const makeRoom = async () => {
+      if (budget.inputBudget <= 0 || estimate < budget.trigger) {
+        return
+      }
+
       const pruned = pruneToolResults(messages)
 
       if (pruned.saved > 0) {
         messages = pruned.messages
         estimate = Math.max(0, estimate - pruned.saved)
       }
+
+      // A summary costs a model call of its own, so it repeats only once the history has grown back
+      // past what the previous one was meant to free
+      if (estimate >= budget.trigger && estimate - lastCompactAt >= budget.minReduction) {
+        lastCompactAt = estimate
+
+        // The reply row is rebuilt from after this, so what this run has written has to be in it
+        snapshotParts(true)
+
+        await compact(estimate)
+      }
     }
 
-    // Automatic compaction happens before the first request, never inside a tool round, and never
-    // when the cut could not make room
-    if (budget.inputBudget > 0 && estimate >= budget.trigger) {
-      await compact(estimate)
-    }
+    await makeRoom()
 
     // Without a level the adapters never ask for thinking, even on a model that supports it;
     // the session id lets providers that support session-aware caching reuse the prompt
@@ -748,7 +726,7 @@ const run = async (
         limit,
         extensionsLeft: limits.maxExtensions - extensions,
         signal: controller.signal,
-        notify: () => emitState(session),
+        notify: notifyPause,
       })
 
       if (decision === 'stop') {
@@ -776,6 +754,14 @@ const run = async (
         if (!canGo) {
           break
         }
+      }
+
+      // The estimate is anchored on the last usage the provider reported, which is a round behind by
+      // now: measure what this run has actually appended, and make room before asking again
+      if (round > 0) {
+        estimate = estimateContextTokensFromAnchor(messages, fixed)
+
+        await makeRoom()
       }
 
       const context: Context = {
@@ -875,11 +861,12 @@ const run = async (
 
       // The turn is over as far as the model is concerned unless it asked for tools
       if (current.stopReason !== 'toolUse' || !calls.length || controller.signal.aborted) {
-        // The provider can know about an overflow the local estimate missed. Resending is only safe
-        // while nothing of this attempt reached the window and no tool ran, so nothing is repeated
+        // The provider can know about an overflow the local estimate missed. Resending is safe as
+        // long as the request itself failed: the tools that already ran keep their results in the
+        // tail this run holds, so nothing is executed twice and nothing the user read is taken back.
+        // One retry per run is enough — a second failure means the summary could not make room.
         if (
           !overflowRetried &&
-          !parts.length &&
           !controller.signal.aborted &&
           (isContextOverflow(current, model.contextWindow) ||
             isRecoverableLength(current, model.maxTokens)) &&
@@ -908,101 +895,168 @@ const run = async (
 
       callsUsed += calls.length
 
-      for (const call of calls) {
-        const part = parts.find((entry) => entry.type === 'tool' && entry.id === call.id)
+      /**
+       * One call, cleared but not run: a refusal, a denial or an approval resolves here, in call
+       * order. Approvals stay serial on purpose — one card is answered at a time, and an "always"
+       * answer has to be in force for the calls that follow it in the same batch.
+       */
+      const planCall = async (call: ToolCall): Promise<PlannedCall> => {
+        // A mode whitelist is not a permission: the refusal says why, so the model works within the
+        // mode instead of retrying or asking the user to unlock tools
+        if (modeTools && !modeTools.includes(call.name)) {
+          return {
+            call,
+            output: `The "${activeMode.label}" mode only allows these tools: ${modeTools.join(', ')}. Work within them, or ask the user to switch modes.`,
+            isError: true,
+          }
+        }
+
         // A frozen conversation keeps a tool the user has turned off declared, so the prefix holds;
         // refusing it here is what makes the switch mean something before a new conversation
         const tool = disabled.has(call.name) ? undefined : byName.get(call.name)
-        let output: string
-        let isError: boolean
-        let durationMs: number | undefined
 
         if (!tool) {
-          // Neither of these is a typo, so say which one it is instead of inviting a retry
-          output = disabled.has(call.name)
-            ? `The user disabled the "${call.name}" tool, so it cannot be used in this conversation.`
-            : notLoaded.has(call.name)
-              ? `The "${call.name}" tool is available but not loaded yet; search for it with tool_search first.`
-              : `Unknown tool: ${call.name}`
-          isError = true
-        } else {
-          const startedAt = performance.now()
-          try {
-            let allowed = true
+          // A name we do not have at all is not a typo to retry, so say which case it is
+          return {
+            call,
+            output: disabled.has(call.name)
+              ? `The user disabled the "${call.name}" tool, so it cannot be used in this conversation.`
+              : `Unknown tool: ${call.name}`,
+            isError: true,
+          }
+        }
 
-            // Read per call, so a mode change or a rule stored by the previous call applies at once
-            const review = reviewToolCall({
-              tool: call.name,
-              args: call.arguments,
-              roots,
-              resolvePath: host.resolvePath,
+        try {
+          // Read per call, so a mode change or a rule stored by the previous call applies at once
+          const review = reviewToolCall({
+            tool: call.name,
+            args: call.arguments,
+            roots,
+            resolvePath: host.resolvePath,
+          })
+
+          if (review.action === 'deny') {
+            return { call, tool, output: deniedOutput(call.name), isError: true }
+          }
+
+          if (review.action === 'ask') {
+            const decision = await askApproval({
+              sessionId: id,
+              pause: {
+                partId: call.id,
+                tool: call.name,
+                command: review.command,
+                reason: review.reason,
+                rememberable: review.scope !== null,
+              },
+              scope: review.scope,
+              signal: controller.signal,
+              notify: notifyPause,
             })
 
-            if (review.action === 'deny') {
-              allowed = false
-            } else if (review.action === 'ask') {
-              const decision = await askApproval({
-                sessionId: id,
-                pause: {
-                  partId: call.id,
-                  tool: call.name,
-                  command: review.command,
-                  reason: review.reason,
-                  rememberable: review.scope !== null,
-                },
-                scope: review.scope,
-                signal: controller.signal,
-                notify: () => emitState(session),
-              })
-
-              if (decision === 'rejected') {
-                allowed = false
-              }
+            if (decision === 'rejected') {
+              return { call, tool, output: deniedOutput(call.name), isError: true }
             }
-
-            if (allowed) {
-              const result = await tool.execute(call.id, call.arguments, controller.signal)
-              output = toolOutputOf(result)
-              isError = result.isError === true
-            } else {
-              output = `The user denied permission for the "${call.name}" call, so it did not run. Continue without it, or ask the user how to proceed.`
-              isError = true
-            }
-          } catch (error) {
-            output = messageOf(error)
-            isError = true
           }
-          durationMs = Math.round(performance.now() - startedAt)
+
+          return { call, tool }
+        } catch (error) {
+          return { call, tool, output: messageOf(error), isError: true }
         }
+      }
+
+      const runCall = async (entry: PlannedCall) => {
+        if (!entry.tool || entry.output !== undefined) {
+          return
+        }
+
+        // Only the call itself is timed: an approval waits for the user, and counting that wait
+        // reports a command nobody let run as one that took minutes
+        const startedAt = performance.now()
+
+        try {
+          // Before the call, never after: the earlier content is what a rollback restores
+          captureBefore(turn, entry.call.name, entry.call.arguments, host.resolvePath)
+
+          const result = await entry.tool.execute(
+            entry.call.id,
+            entry.call.arguments,
+            controller.signal,
+          )
+
+          entry.output = toolOutputOf(result)
+          entry.isError = result.isError === true
+
+          // A tool that ran a model of its own reports what that cost, for the conversation's bill
+          entry.usage = (result.details as { usage?: ChatUsage } | undefined)?.usage
+        } catch (error) {
+          // A throwing tool still gets its time recorded, and its message is what the model reads
+          entry.output = messageOf(error)
+          entry.isError = true
+        } finally {
+          entry.durationMs = Math.round(performance.now() - startedAt)
+        }
+      }
+
+      const planned: PlannedCall[] = []
+
+      for (const call of calls) {
+        planned.push(await planCall(call))
+      }
+
+      // A tool that stops to ask the user cannot share the batch: the session has one pause slot, so
+      // two questionnaires at once would overwrite each other
+      const ready = planned.filter((entry) => entry.tool && entry.output === undefined)
+      const asks = (entry: PlannedCall) => entry.call.name === askUserName
+
+      await runLimited(
+        ready.filter((entry) => !asks(entry)),
+        toolConcurrency,
+        runCall,
+      )
+
+      for (const entry of ready.filter(asks)) {
+        await runCall(entry)
+      }
+
+      // Results are recorded in call order, whatever order they finished in: a transcript only reads
+      // back if every call is followed by its own result
+      for (const entry of planned) {
+        const part = parts.find((piece) => piece.type === 'tool' && piece.id === entry.call.id)
+        const output = entry.output ?? ''
 
         if (part?.type === 'tool') {
           part.output = output
-          part.isError = isError
-          part.durationMs = durationMs
+          part.isError = entry.isError
+          part.durationMs = entry.durationMs
+          part.usage = entry.usage
           emit(part)
         }
 
         messages.push({
           role: 'toolResult',
-          toolCallId: call.id,
-          toolName: call.name,
-          content: [{ type: 'text', text: toolResultText(call.name, output) }],
-          isError,
+          toolCallId: entry.call.id,
+          toolName: entry.call.name,
+          content: [{ type: 'text', text: toolResultText(entry.call.name, output) }],
+          isError: entry.isError === true,
           timestamp: Date.now(),
-          durationMs,
+          durationMs: entry.durationMs,
         })
       }
 
-      // A load made tools callable during this batch; the model learns about them before the next
-      // request. Providers that accept system messages mid-conversation keep the prefix they
-      // already cached, the rest get the declarations folded into the leading prompt.
+      // A load made tools callable during this batch. The declaration is delivered to the model as a
+      // system message and kept as a part, so every later run replays the same bytes instead of
+      // rebuilding a wider `tools` list and losing the prefix the provider had cached.
       if (declared.length) {
+        const declarations = declared.splice(0).map((tool) => toToolDeclaration(tool))
+
         messages.push({
           role: 'system',
           content: '',
-          toolsAdded: declared.splice(0).map((tool) => toToolDeclaration(tool)),
+          toolsAdded: declarations,
           timestamp: Date.now(),
         })
+        parts.push({ id: `p${partSeq++}`, type: 'tools', declarations })
       }
 
       round += 1
@@ -1067,6 +1121,14 @@ const run = async (
     error = runFailure(messageOf(writeError))
   }
 
+  // After the reply is closed, and outside its transaction: a failed checkpoint must not fail the
+  // turn, and the files it describes are already on disk either way
+  try {
+    commitTurn(turn, checkpointWindow)
+  } catch (checkpointError) {
+    logError('chat', 'failed to store the checkpoint', checkpointError)
+  }
+
   // The renderer is about to render whatever is stored, so the state is re-read rather than patched
   // together from the objects this function happens to hold.
   settle(readChatSession(id) ?? session, error)
@@ -1128,9 +1190,7 @@ export const compactChatSession = async (
     const toolset = declaredTools(roots, session.id, readSessionToolNames(session.id) ?? undefined)
     // Not stored here: the run that follows builds the same text, and an idle conversation has no
     // reason to write a prompt it will not send
-    const prompt =
-      readSessionSystemPrompt(session.id) ??
-      systemPrompt(roots, instructionFiles(roots), skillsHint(roots), toolset)
+    const prompt = readSessionSystemPrompt(session.id) ?? composePrompt(roots, toolset)
     const fixed: FixedTokens = {
       systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(toolset.tools),
@@ -1144,7 +1204,7 @@ export const compactChatSession = async (
       systemPrompt: prompt,
       tools: toolset.tools,
       fixed,
-      budget: budgetOf(model.contextWindow, model.maxTokens),
+      budget: contextBudgetOf(model.contextWindow, model.maxTokens),
       signal: controller.signal,
       estimateBefore: estimateContextTokensFromAnchor(contextMessages(session, provider), fixed),
       automatic: false,

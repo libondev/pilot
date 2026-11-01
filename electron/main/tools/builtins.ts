@@ -4,7 +4,6 @@ import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import {
   createBashTool,
   createEditTool,
-  createFindTool,
   createGrepTool,
   createLsTool,
   createReadTool,
@@ -28,7 +27,7 @@ const definitions: BuiltinDefinition[] = [
   { name: 'edit', create: createEditTool },
   { name: 'write', create: createWriteTool },
   { name: 'grep', create: createGrepTool },
-  { name: 'find', create: createFindTool },
+  // `find` is ours (tools/find.ts): pi's shells out to `fd`, which it has to download
   { name: 'ls', create: createLsTool },
 ]
 

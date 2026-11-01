@@ -6,7 +6,11 @@
   "directories": {
     "output": "release/${version}"
   },
-  "files": ["dist", "dist-electron"],
+  "files": ["dist", "dist-electron", "resources/builtin"],
+  "asarUnpack": [
+    "**/node_modules/@vscode/ripgrep-*/bin/**",
+    "**/.pnpm/@vscode+ripgrep-*/node_modules/@vscode/ripgrep-*/bin/**"
+  ],
   "extraResources": [
     {
       "from": "cli-dist",

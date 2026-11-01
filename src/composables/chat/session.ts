@@ -1,4 +1,5 @@
 import type {
+  ChatAgentMode,
   ChatAnswers,
   ChatApprovalDecision,
   ChatCompactionOutcome,
@@ -6,6 +7,7 @@ import type {
   ChatLimitDecision,
   ChatModelRef,
   ChatPart,
+  ChatRollbackRestore,
   ChatSessionState,
   ChatSessionSummary,
   ChatThinkingLevel,
@@ -15,19 +17,15 @@ import {
   clampThinkingLevel,
   defaultChatContainerId,
   defaultChatThinkingLevel,
+  modelValueOf,
+  parseModelValue,
 } from '../../../shared/chat/chat.js'
 import { AppError } from '../../../shared/core/app-error.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { plain } from '../../ipc/plain.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
-import {
-  availableModels,
-  modelEffortLabelsOf,
-  modelEffortLevelsOf,
-  modelValueOf,
-  parseModelValue,
-} from './catalog.js'
+import { availableModels, modelEffortLabelsOf, modelEffortLevelsOf } from './catalog.js'
 import { draftContainerOf, forgetDraft } from './drafts.js'
 import { clearRequestError, rememberLastChat } from './state.js'
 
@@ -49,6 +47,9 @@ export type ChatSessionEvent = Extract<ChatEvent, { type: 'state' | 'delta' | 'p
 const instances = new Set<ReturnType<typeof createChatSession>>()
 
 const DRAFT_SAVE_DELAY = 400
+
+/** How long a running conversation may go without an event before the page reads the run back. */
+const STALL_MS = 20_000
 
 /** A part that is already there is replaced, which is what lets a finished block land on its card. */
 const withPart = (state: ChatSessionState, part: ChatPart): ChatSessionState => ({
@@ -109,6 +110,8 @@ const draftState = (
     updatedAt,
     model,
     effort: rememberedChatEffort(model),
+    // Remembered like the model: a new conversation opens in the mode last picked
+    mode: appSettings.value.chatMode,
     messages: [],
     todos: [],
   },
@@ -158,6 +161,67 @@ export const createChatSession = () => {
 
   const fail = (cause: unknown) => {
     error.value = errorText(cause)
+  }
+
+  // --- a silent run -------------------------------------------------------------------------------
+
+  // A run that has gone quiet and a page that stopped hearing one look the same from here, so silence
+  // is read as the second: the state is fetched again, which either ends the page's stream or refills
+  // the parts it never got. A whole window with no event applied is the test, so a model that streams
+  // normally never causes a read.
+  let lastEventAt = 0
+  let stallTimer: ReturnType<typeof setTimeout> | undefined
+
+  const resync = async () => {
+    const current = state.value
+
+    if (!api || !current) {
+      return
+    }
+
+    const next = await api.chat.get(current.session.id).catch(() => undefined)
+
+    // The page may have moved on while the read was in flight, and a reply that landed meanwhile is
+    // newer than a state assembled before it
+    if (!next || state.value?.session.id !== next.session.id) {
+      return
+    }
+
+    state.value = next
+  }
+
+  const disarmWatchdog = () => {
+    if (stallTimer !== undefined) {
+      clearTimeout(stallTimer)
+      stallTimer = undefined
+    }
+  }
+
+  /** Re-arms itself while a run is in flight, so a run that stays quiet costs one read per window. */
+  const armWatchdog = () => {
+    disarmWatchdog()
+    lastEventAt = Date.now()
+
+    if (!streaming.value) {
+      return
+    }
+
+    const tick = () => {
+      stallTimer = undefined
+
+      if (!streaming.value) {
+        return
+      }
+
+      if (Date.now() - lastEventAt >= STALL_MS) {
+        lastEventAt = Date.now()
+        void resync()
+      }
+
+      stallTimer = setTimeout(tick, STALL_MS)
+    }
+
+    stallTimer = setTimeout(tick, STALL_MS)
   }
 
   // --- draft saving -------------------------------------------------------------------------------
@@ -244,6 +308,7 @@ export const createChatSession = () => {
         return
       }
 
+      lastEventAt = Date.now()
       state.value = event.state
 
       // The run of the conversation on screen just ended: the view that rendered the reply is the one
@@ -264,6 +329,8 @@ export const createChatSession = () => {
       return
     }
 
+    lastEventAt = Date.now()
+
     if (event.type === 'part') {
       state.value = withPart(current, event.part)
 
@@ -277,7 +344,7 @@ export const createChatSession = () => {
       state.value = {
         ...current,
         parts: current.parts.map((part) =>
-          part.id === event.partId && part.type !== 'tool'
+          part.id === event.partId && (part.type === 'text' || part.type === 'thinking')
             ? { ...part, text: part.text + event.delta }
             : part,
         ),
@@ -542,6 +609,7 @@ export const createChatSession = () => {
             current.session.containerId,
             plain(model),
             current.session.effort,
+            current.session.mode,
             value,
           )
         : await api.chat.send(current.session.id, value)
@@ -585,7 +653,14 @@ export const createChatSession = () => {
     }
 
     try {
-      await api.chat.abort(current.session.id)
+      if (await api.chat.abort(current.session.id)) {
+        return
+      }
+
+      // Nothing was left to stop, so what is on screen belongs to a run that is already over: its end
+      // never reached this page. Reading the stored state back is the recovery — without it the view
+      // keeps streaming a reply the main process has finished, and every further click repeats this.
+      await resync()
     } catch (cause) {
       fail(cause)
     }
@@ -610,19 +685,43 @@ export const createChatSession = () => {
     }
   }
 
-  /** Removes a prompt and everything after it; the prompt goes back into the composer. */
-  const rollback = async (messageId: string) => {
+  /** What a rollback would cut and restore, for the confirmation dialog. */
+  const previewRollback = async (messageId: string) => {
     const current = state.value
 
     if (!api || !current) {
-      return
+      return null
     }
 
     try {
-      state.value = await api.chat.rollback(current.session.id, messageId)
+      return await api.chat.rollbackPreview(current.session.id, messageId)
+    } catch {
+      // A preview is an explanation, not a prerequisite: the dialog still offers the plain rollback
+      return null
+    }
+  }
+
+  /**
+   * Rewinds to a prompt: the conversation, the files the later turns changed, or both. The prompt
+   * goes back into the composer only when the messages are cut.
+   */
+  const rollback = async (messageId: string, restore: ChatRollbackRestore) => {
+    const current = state.value
+
+    if (!api || !current) {
+      return null
+    }
+
+    try {
+      const outcome = await api.chat.rollback(current.session.id, messageId, restore)
+      state.value = outcome.state
       error.value = ''
+
+      return outcome
     } catch (cause) {
       fail(cause)
+
+      return null
     }
   }
 
@@ -711,6 +810,30 @@ export const createChatSession = () => {
       fail(cause)
 
       return 'failed'
+    }
+  }
+
+  /** The mode is written straight away; the run reads it at its next request. */
+  const setMode = async (mode: ChatAgentMode) => {
+    const current = state.value
+
+    if (!api || !current || current.streaming) {
+      return
+    }
+
+    error.value = ''
+
+    try {
+      if (draft.value) {
+        state.value = { ...current, session: { ...current.session, mode } }
+      } else {
+        state.value = await api.chat.setMode(current.session.id, mode)
+      }
+
+      // Also recorded from a draft, so the next new conversation opens in the same mode
+      void setSetting('chatMode', mode)
+    } catch (cause) {
+      fail(cause)
     }
   }
 
@@ -813,6 +936,20 @@ export const createChatSession = () => {
     { flush: 'sync' },
   )
 
+  // `immediate` because a page can be opened onto a run that is already in flight, which no change
+  // would ever report
+  const stopWatchdog = watch(
+    streaming,
+    (value) => {
+      if (value) {
+        armWatchdog()
+      } else {
+        disarmWatchdog()
+      }
+    },
+    { immediate: true },
+  )
+
   // One message per run — the next one waits for its own end, which keeps the transcript in the
   // user's sending order.
   const stopQueue = watch(
@@ -839,6 +976,8 @@ export const createChatSession = () => {
   const release = () => {
     instances.delete(session)
     stopRemember()
+    stopWatchdog()
+    disarmWatchdog()
     stopQueue()
     document.removeEventListener('visibilitychange', onVisible)
 
@@ -882,6 +1021,7 @@ export const createChatSession = () => {
     send,
     regenerate,
     rollback,
+    previewRollback,
     refreshContext,
     answerQuestion,
     answerLimit,
@@ -889,6 +1029,7 @@ export const createChatSession = () => {
     abort,
     compact,
     setEffort,
+    setMode,
     setModel,
     duplicate,
     beginEdit,

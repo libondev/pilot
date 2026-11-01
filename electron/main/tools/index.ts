@@ -1,18 +1,15 @@
 import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
-import type { Settings } from '../../../shared/settings/settings-schema.js'
 import type { ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import type { DeferredTool, ToolHost, ToolModule, Toolset } from './types.js'
+import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { ipcMain } from 'electron'
 import { isRecord } from '../../../shared/core/guards.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
-import { readSettings } from '../../../shared/settings/settings.js'
+import { readSettingsOr } from '../../../shared/settings/settings.js'
 import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
 import { createToolSearchModule, toolSearchName, type SearchableTool } from './tool-search.js'
-
-export type { Toolset, ToolHost } from './types.js'
-export { whenMcpReady } from '../mcp/manager.js'
 
 /**
  * The only surface the run engine and the IPC layer see: a tool set resolved for one host, and the
@@ -41,14 +38,7 @@ const countSetting = (value: unknown, fallback: number, min = 1) =>
 
 /** An unreadable or hand-edited settings file falls back to the defaults, never to an error. */
 const readToolSettings = (): ToolSettings => {
-  let raw: Settings = {}
-
-  try {
-    raw = readSettings()
-  } catch {
-    raw = {}
-  }
-
+  const raw = readSettingsOr()
   const stored = raw[settingsKeys.tools.toggles]
 
   return {
@@ -116,6 +106,12 @@ type ResolveOptions = {
    * without this the model would hold names it cannot call.
    */
   onLoaded?: (tools: Toolset['tools']) => void
+  /**
+   * Restricts the set to these names, enabled or not. A sub-agent's run builds a tool set of its
+   * own from this, which is how its whitelist stays a property of the run rather than of the
+   * conversation.
+   */
+  only?: readonly string[]
 }
 
 /**
@@ -126,7 +122,9 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
   const { toggles, lazy } = readToolSettings()
   // Read once: a server that finishes connecting mid-turn must not change this run's declarations
   const modules = toolModules()
-  const active = modules.filter((module) => isEnabled(module, toggles))
+  const active = modules.filter(
+    (module) => isEnabled(module, toggles) && (!options.only || options.only.includes(module.name)),
+  )
   const frozen = options.frozen
   const byName = new Map(modules.map((module) => [module.name, module]))
   const previouslyLoaded = lazy ? loadedBySession.get(options.sessionId) : undefined
@@ -210,12 +208,21 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     )
   }
 
+  // Built before any load can take one out of `pending`: a declaration that arrives through the
+  // transcript has to stay executable for the rest of the run
+  const available = new Map<string, AgentTool<any>>(tools.map((tool) => [tool.name, tool]))
+
+  for (const tool of pending.values()) {
+    available.set(tool.name, tool)
+  }
+
   return {
     tools,
     // A snapshot: the prompt is built once per run and must not describe later loads
     deferred: catalog(),
     guidelines: declared.flatMap((module) => (module.guideline ? [module.guideline] : [])),
     names: tools.map((tool) => tool.name),
+    available,
     disabled: new Set(
       modules.filter((module) => !isEnabled(module, toggles)).map((module) => module.name),
     ),

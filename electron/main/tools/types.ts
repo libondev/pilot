@@ -1,4 +1,4 @@
-import type { ChatAnswers, ChatQuestion, ChatTodo } from '../../../shared/chat/chat.js'
+import type { ChatAnswers, ChatQuestion, ChatTodo, ChatUsage } from '../../../shared/chat/chat.js'
 import type { ToolGroup } from '../../../shared/tools/tool-catalog.js'
 import type { ResolvedPath } from './paths.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
@@ -11,6 +11,40 @@ import type { AgentTool } from '@earendil-works/pi-agent-core'
  * Tools of our own are written with `defineTool` (zod schema in, parsed arguments out); pi's own
  * tools are already pi tool objects, so builtins.ts only wraps them.
  */
+
+/**
+ * The tool that changes Pilot's own configuration. Its vocabulary lives here rather than in its own
+ * module because the approval gate has to recognise a config write without importing the tool, its
+ * MCP manager and its file writers just to learn which calls write.
+ */
+export const appConfigName = 'app_config'
+
+/** Every action the tool accepts; the schema is built from this list. */
+export const appConfigActions = [
+  'settings.get',
+  'settings.set',
+  'command.save',
+  'command.delete',
+  'mode.save',
+  'mode.delete',
+  'mcp.list',
+  'mcp.save',
+  'mcp.delete',
+] as const
+
+/**
+ * The actions that change something. Everything else only reads, which is what lets the gate ask
+ * for a config write and let a lookup through. A new action belongs in one of the two lists.
+ */
+export const appConfigWriteActions: ReadonlySet<string> = new Set([
+  'settings.set',
+  'command.save',
+  'command.delete',
+  'mode.save',
+  'mode.delete',
+  'mcp.save',
+  'mcp.delete',
+])
 
 /** What a tool may use from the run it belongs to. Injected, never imported. */
 export type ToolHost = {
@@ -30,6 +64,11 @@ export type ToolHost = {
   ask: (questions: ChatQuestion[]) => Promise<ChatAnswers>
   /** Replaces the conversation's plan, stores it and pushes the new state to the renderer. */
   setTodos: (todos: ChatTodo[]) => void
+  /**
+   * Runs a read-only sub-agent and returns its conclusion. Absent where there is no model to run
+   * one with, which is how the explore tool knows it cannot work here.
+   */
+  explore?: (prompt: string) => Promise<{ text: string; steps: number; usage?: ChatUsage }>
 }
 
 export type ToolModule = {
@@ -73,6 +112,12 @@ export type Toolset = {
   guidelines: string[]
   /** Declared names, in declaration order; the token estimate is cached under them. */
   names: string[]
+  /**
+   * Every enabled tool, declared or not. A load mid-conversation delivers its declaration through
+   * the transcript instead of widening `tools`, so the run still has to be able to execute a name
+   * that the frozen list never held.
+   */
+  available: ReadonlyMap<string, AgentTool<any>>
   /** Registered but turned off, so a call to one can say why it failed. */
   disabled: ReadonlySet<string>
 }

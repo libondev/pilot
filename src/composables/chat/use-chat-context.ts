@@ -1,14 +1,15 @@
 import type { ChatModelRef, ChatUsage, ModelChoice } from '../../../shared/chat/chat.js'
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
-import { defaultModelMaxTokens } from '../../../shared/providers/model-provider-schema.js'
 
 /**
  * How full one conversation's context is. A composable rather than module-level computeds: the
  * numbers belong to a conversation, so each caller derives its own from the session it holds.
  *
  * The window comes from the catalog rather than the session, because a model that lost its provider
- * is still referenced by the session but no longer listed.
+ * is still referenced by the session but no longer listed. Whether a compaction would help is not
+ * here: that plan belongs to the main process, which owns the cut, and guessing it twice is how the
+ * two answers drifted apart.
  */
 
 export type ChatContextUsage = {
@@ -19,6 +20,8 @@ export type ChatContextUsage = {
   estimated: boolean
   used: number
   percent: number
+  /** What the conversation has cost so far, in US dollars; 0 when no reply carried a price. */
+  cost: number
 }
 
 /**
@@ -28,7 +31,14 @@ export type ChatContextUsage = {
  */
 export type ChatContextSource = {
   readonly model: ChatModelRef | null
-  readonly messages: readonly { readonly createdAt: string; readonly usage?: ChatUsage }[]
+  readonly messages: readonly {
+    readonly createdAt: string
+    readonly usage?: ChatUsage
+    readonly parts?: readonly {
+      readonly type: string
+      readonly usage?: ChatUsage
+    }[]
+  }[]
   readonly compaction?: { readonly compactedAt: string; readonly estimatedTokens: number }
 }
 
@@ -85,62 +95,22 @@ export const useChatContext = (
 
   const percent = computed(() => (limit.value > 0 ? (used.value / limit.value) * 100 : 0))
 
-  const maxTokens = computed(() => {
-    const model = toValue(session)?.model
+  // Every reply that carried a price, including the ones above the last cut: the bill is history,
+  // not context, so compaction does not reset it. A sub-agent's work is priced on its tool part,
+  // because its tokens never appear in the conversation's own usage.
+  const cost = computed(
+    () =>
+      toValue(session)?.messages.reduce(
+        (sum, message) =>
+          sum +
+          (message.usage?.cost ?? 0) +
+          (message.parts ?? []).reduce(
+            (partSum, part) => partSum + (part.type === 'tool' ? (part.usage?.cost ?? 0) : 0),
+            0,
+          ),
+        0,
+      ) ?? 0,
+  )
 
-    return model
-      ? (toValue(models).find(
-          (entry) => entry.providerId === model.providerId && entry.modelId === model.modelId,
-        )?.maxTokens ?? defaultModelMaxTokens)
-      : 0
-  })
-
-  // Mirrors the main-process cut plan cheaply: the cut keeps the newest turn plus the fixed prefix
-  // and pays a summary out of summaryBudget, so it only runs when that beats the no-op by
-  // minReduction. Fewer than two complete replies above the point, or a saving under that bar, is a
-  // guaranteed no-op.
-  const compressible = computed(() => {
-    const source = toValue(session)
-    const point = source?.compaction
-
-    if (!source) {
-      return false
-    }
-
-    let latest: ChatUsage | undefined
-    let previous: ChatUsage | undefined
-
-    for (const message of source.messages) {
-      if (!message.usage || message.usage.totalTokens <= 0) {
-        continue
-      }
-
-      if (point && Date.parse(message.createdAt) <= Date.parse(point.compactedAt)) {
-        continue
-      }
-
-      previous = latest
-      latest = message.usage
-    }
-
-    if (!latest || !previous) {
-      return false
-    }
-
-    const reserve = Math.max(1024, Math.round(limit.value * 0.03))
-    const inputBudget = Math.max(0, limit.value - maxTokens.value - reserve)
-    const summaryBudget = Math.max(1024, Math.round(inputBudget * 0.05))
-
-    // estimateBefore - estimateAfter, where estimateAfter = fixed + summaryBudget + newest turn
-    const saving =
-      previous.totalTokens -
-      (latest.context?.systemPrompt ?? 0) -
-      (latest.context?.skills ?? 0) -
-      (latest.context?.tools ?? 0) -
-      summaryBudget
-
-    return saving >= inputBudget * 0.1
-  })
-
-  return { limit, measured, estimated, used, percent, compressible }
+  return { limit, measured, estimated, used, percent, cost }
 }

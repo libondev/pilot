@@ -28,20 +28,26 @@ const router = useRouter()
 
 const { showArchived, tree } = useSidebarTree()
 
-// The weights differ per hue because the palette does not ship every step. A run in flight wins over
-// the outcome it will report; a reply the user has already opened has no dot at all.
-const statusDot: Record<ChatRunStatus | 'running', string> = {
+// The weights differ per hue because the palette does not ship every step. A run parked on an answer
+// wins over a run merely in flight — it is the only one the user has to act on — and a run in flight
+// wins over the outcome it will report; a reply the user has already opened has no dot at all.
+const statusDot: Record<ChatRunStatus | 'running' | 'waiting', string> = {
+  waiting: 'bg-amber-600',
   running: 'bg-blue-600',
   done: 'bg-green-600',
   error: 'bg-red-600',
-  interrupted: 'bg-amber-600',
+  interrupted: 'bg-purple-600',
 }
 
-const sessionStatus = (value: unknown): ChatRunStatus | 'running' | null => {
+const sessionStatus = (value: unknown): ChatRunStatus | 'running' | 'waiting' | null => {
   const session = sessionOf(value)
 
   if (!session) {
     return null
+  }
+
+  if (session.waiting) {
+    return 'waiting'
   }
 
   if (session.running) {
@@ -58,6 +64,17 @@ const statusClassOf = (value: unknown) => {
 }
 
 const statusTitleOf = (value: unknown) => {
+  const session = sessionOf(value)
+
+  if (!session) {
+    return ''
+  }
+
+  // The pause names itself: "waiting for you" alone does not say what for
+  if (session.waiting) {
+    return t(`chat.status.waiting.${session.waiting}`)
+  }
+
   const status = sessionStatus(value)
 
   return status ? t(`chat.status.${status}`) : ''
@@ -267,7 +284,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
     @drop="onDrop"
   >
     <div class="border-b p-2">
-      <PLinkButton full-width variant="ghost" class="text-sm" :text="t('chat.newChat')" href="/">
+      <PLinkButton full-width variant="ghost" :text="t('chat.newChat')" href="/">
         <template #prefix>
           <ITablerPlusFilled />
         </template>

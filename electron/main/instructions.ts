@@ -1,24 +1,22 @@
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type {
   DiscoveredInstructionFile,
-  InstructionFileEntry,
   InstructionFileInfo,
   InstructionTier,
 } from '../../shared/settings/instructions.js'
-import type { OpenDialogOptions } from 'electron'
+import type { PathSourceEntry } from '../../shared/settings/path-source.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { ipcMain, shell } from 'electron'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import {
-  parseInstructionFiles,
-  workspaceInstructionFile,
-} from '../../shared/settings/instructions.js'
+import { workspaceInstructionFile } from '../../shared/settings/instructions.js'
+import { parsePathSources } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readSettings, updateSettings } from '../../shared/settings/settings.js'
+import { readSettingsOr, updateSettings } from '../../shared/settings/settings.js'
+import { pickPaths } from './dialogs.js'
 
 /**
  * Instruction files, gathered for one run: the enabled ones the user added — the machine-wide
@@ -57,7 +55,7 @@ const sharedInstructionPath = (home: string) => join(home, '.agents', workspaceI
  * removed the row on purpose, and it is not offered again.
  */
 export const seedDefaultInstructionFile = () => {
-  if (readSettings()[settingsKeys.instructions.files] !== undefined) {
+  if (readSettingsOr()[settingsKeys.instructions.files] !== undefined) {
     return
   }
 
@@ -240,8 +238,8 @@ const rootChain = (root: string): { path: string; content: string; tier: Instruc
 }
 
 /** The list as stored. A run only pays for the enabled ones, the settings page for all of them. */
-const instructionEntries = (): InstructionFileEntry[] =>
-  parseInstructionFiles(readSettings()[settingsKeys.instructions.files])
+const instructionEntries = (): PathSourceEntry[] =>
+  parsePathSources(readSettingsOr()[settingsKeys.instructions.files])
 
 /**
  * The files a run of this workspace uses, deduplicated by their real path: a file added by hand that
@@ -329,19 +327,11 @@ const inspectInstructionFiles = (paths: readonly string[]): InstructionFileInfo[
     }
   })
 
-const pickInstructionFiles = async (): Promise<string[]> => {
-  const options: OpenDialogOptions = {
+const pickInstructionFiles = () =>
+  pickPaths({
     properties: ['openFile', 'multiSelections'],
     filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'mdx'] }],
-  }
-  const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-  const picked = parent
-    ? await dialog.showOpenDialog(parent, options)
-    : await dialog.showOpenDialog(options)
-
-  // Canonical, so the list holds one spelling per file and adding the same one twice is a no-op
-  return picked.canceled ? [] : picked.filePaths.map(canonicalPath)
-}
+  })
 
 export const registerInstructions = () => {
   // Before the window opens, so the settings page lists the file from its first render

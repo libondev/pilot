@@ -9,10 +9,11 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
-import { parseCommandSources } from '../../shared/commands/commands.js'
 import { messageOf } from '../../shared/core/guards.js'
+import { parsePathSources } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readSettings } from '../../shared/settings/settings.js'
+import { readSettingsOr } from '../../shared/settings/settings.js'
+import { builtinCommandsDir } from './builtin-assets.js'
 
 /**
  * Command discovery: where the `*.md` files live, what they are called, and which source wins. No
@@ -58,7 +59,6 @@ const readTemplate = (filePath: string, scope: CommandScope): CommandTemplate | 
     typeof frontmatter.description === 'string' && frontmatter.description.trim()
       ? frontmatter.description.trim()
       : descriptionOf(body)
-
   return { name, description, content: body, path: filePath, source: scope }
 }
 
@@ -133,16 +133,16 @@ const readSource = (path: string, scope: CommandScope, into: Map<string, Command
 }
 
 const enabledCommandSources = () =>
-  parseCommandSources(readSettings()[settingsKeys.commands.files])
+  parsePathSources(readSettingsOr()[settingsKeys.commands.files])
     .filter((entry) => entry.enabled)
     .map((entry) => canonicalPath(entry.path))
 
 /**
  * Every `/` command the workspace chain offers, by name. A later source replaces an earlier one, so
  * the nearer file wins: a workspace's command beats the global one of the same name, and the
- * primary folder beats another folder's. Imported sources go first, which makes them the weakest —
- * a name the user set up for this workspace always wins over a generic import. Instructions resolve
- * the same way.
+ * primary folder beats another folder's. The commands shipped with the app go first, which makes
+ * them the weakest — their files are the ones a user is meant to override. Instructions resolve the
+ * same way.
  */
 export const commandRows = (
   roots: readonly NamedRoot[],
@@ -151,10 +151,11 @@ export const commandRows = (
 ): CommandTemplate[] => {
   const found = new Map<string, CommandTemplate>()
   const sources: { path: string; scope: CommandScope }[] = [
+    { path: builtinCommandsDir(), scope: 'builtin' },
     ...enabledCommandSources().map((path) => ({ path, scope: 'imported' as const })),
-    { path: join(home, '.agents', 'prompts'), scope: 'global' },
+    { path: join(home, '.agents', 'commands'), scope: 'global' },
     ...[...roots].reverse().map((root) => ({
-      path: join(root.path, '.agents', 'prompts'),
+      path: join(root.path, '.agents', 'commands'),
       scope: 'workspace' as const,
     })),
   ]

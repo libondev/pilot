@@ -1,42 +1,43 @@
 <script setup lang="ts">
-import type {
-  SkillRow,
-  SkillSourceEntry,
-  SkillSourceInfo,
-} from '../../../shared/settings/skills.js'
+import type { SkillRow, SkillSourceInfo, SkillWorkspace } from '../../../shared/settings/skills.js'
 import { computed, onMounted, ref, watch } from 'vue'
-import { containers, lastChat } from '../../composables/chat/state.js'
-import { appSettings, setSetting } from '../../composables/use-app-settings.js'
-import { errorText } from '../../i18n/errors.js'
+import { containers } from '../../composables/chat/state.js'
+import { usePathSources } from '../../composables/settings/use-path-sources.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
 /**
- * Two layers: the sources the user imported (with their switches), and below them every skill the
- * prompt holds — imported and auto-discovered alike — one row each with name, description and path.
+ * Three layers: the sources the user imported (with their switches), then every skill the prompt can
+ * hold, grouped by who sees it — first the ones every workspace reads, then one group per saved
+ * workspace, since a workspace's `.agents/skills` only reaches that workspace.
  */
 
 const { t } = useI18n()
 
-const entries = computed(() => appSettings.value.skillSources)
+const { entries, paths, error, run, add, remove, toggle } = usePathSources(
+  'skillSources',
+  (client) => client.skills.pick(),
+)
+
 const info = ref<Record<string, SkillSourceInfo>>({})
 const rows = ref<SkillRow[]>([])
 const query = ref('')
-const error = ref('')
 
-const paths = computed(() => entries.value.map((entry) => entry.path))
-
-/** The workspace the skill list reflects: the open conversation's, else the first with roots. */
-const rootPaths = computed(() => {
-  const id = lastChat.value?.containerId
-  const container =
-    containers.value.find((entry) => entry.id === id) ??
-    containers.value.find((entry) => entry.kind !== 'default' && entry.roots.length > 0)
-
-  // Spread: container roots come out of reactive state, and the IPC clone rejects proxies
-  return container ? [...container.roots].map((root) => root.path) : []
-})
+/**
+ * Every saved workspace, not just the open one: a folder or a `.code-workspace` contributes each of
+ * its roots, and the default container has no skills of its own to show.
+ */
+const workspaces = computed<SkillWorkspace[]>(() =>
+  containers.value
+    .filter((entry) => entry.kind !== 'default' && entry.roots.length > 0)
+    // Spread: container roots come out of reactive state, and the IPC clone rejects proxies
+    .map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      roots: [...entry.roots].map((root) => root.path),
+    })),
+)
 
 const filteredRows = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -50,73 +51,75 @@ const filteredRows = computed(() => {
   )
 })
 
-const refresh = async () => {
-  if (!api) {
-    return
+type SkillGroup = { key: string; title: string; rows: SkillRow[] }
+
+/**
+ * Rows arrive in the order they are shown — everything every workspace sees first, then one block per
+ * workspace — so grouping only has to keep that order.
+ */
+const groups = computed<SkillGroup[]>(() => {
+  const grouped = new Map<string, SkillGroup>()
+
+  for (const row of filteredRows.value) {
+    const key = row.workspace?.id ?? ''
+    let group = grouped.get(key)
+
+    if (!group) {
+      group = { key, title: row.workspace?.name ?? t('settings.skills.global'), rows: [] }
+      grouped.set(key, group)
+    }
+
+    group.rows.push(row)
   }
 
-  try {
+  return [...grouped.values()]
+})
+
+const refresh = () =>
+  run(async () => {
+    if (!api) {
+      return
+    }
+
     const [sourceRows, skillRows] = await Promise.all([
       api.skills.inspect(paths.value),
-      api.skills.list(rootPaths.value),
+      api.skills.list(workspaces.value),
     ])
 
     info.value = Object.fromEntries(sourceRows.map((row) => [row.path, row]))
     rows.value = skillRows
-  } catch (cause) {
-    error.value = errorText(cause)
-  }
-}
+  })
 
 onMounted(refresh)
 // Adding or removing a source changes what has to be loaded; a switch does too, since it changes
 // which sources are enabled
 watch(() => paths.value.join('\n'), refresh)
 watch(() => entries.value.map((entry) => `${entry.path}:${entry.enabled}`).join('\n'), refresh)
-watch(rootPaths, refresh)
+// A saved workspace is another set of `.agents/skills` to read
+watch(
+  () => workspaces.value.map((entry) => `${entry.id}:${entry.roots.join(',')}`).join('\n'),
+  refresh,
+)
 
-/** Copied field by field: an array held in reactive state carries proxies the IPC clone rejects. */
-const plain = (list: readonly SkillSourceEntry[]) =>
-  list.map((entry) => ({ path: entry.path, enabled: entry.enabled }))
-
-const add = async () => {
-  if (!api) {
+/**
+ * Writes the switch into the skill's frontmatter — the file owns the flag, so it stays true for
+ * every agent that reads it, not just this app.
+ */
+const setDiscoverable = async (path: string, value: unknown) => {
+  if (typeof value !== 'boolean' || !api) {
     return
   }
 
-  try {
-    const picked = await api.skills.pick()
-    const known = new Set(paths.value)
-    const added = picked.filter((path) => !known.has(path))
+  const client = api
+  const failed = await run(() => client.skills.discoverable(path, value))
 
-    if (added.length) {
-      await setSetting('skillSources', [
-        ...plain(entries.value),
-        ...added.map((path) => ({ path, enabled: true })),
-      ])
-    }
-  } catch (cause) {
-    error.value = errorText(cause)
+  // A write that failed left the row as it was, so there is nothing to re-read
+  if (!failed) {
+    await refresh()
   }
 }
 
-const remove = (path: string) =>
-  void setSetting('skillSources', plain(entries.value.filter((entry) => entry.path !== path)))
-
-const toggle = (path: string, value: unknown) => {
-  if (typeof value !== 'boolean') {
-    return
-  }
-
-  void setSetting(
-    'skillSources',
-    plain(
-      entries.value.map((entry) => (entry.path === path ? { ...entry, enabled: value } : entry)),
-    ),
-  )
-}
-
-const nameOf = (entry: SkillSourceEntry) => entry.path.split(/[\\/]/).pop() ?? entry.path
+const nameOf = (path: string) => path.split(/[\\/]/).pop() ?? path
 
 const sourceMetaOf = (path: string) => {
   const row = info.value[path]
@@ -156,7 +159,7 @@ const reveal = (path: string) => {
       <SettingRow
         v-for="entry in entries"
         :key="entry.path"
-        :label="nameOf(entry)"
+        :label="nameOf(entry.path)"
         :description="sourceMetaOf(entry.path)"
       >
         <template #default>
@@ -192,6 +195,8 @@ const reveal = (path: string) => {
       </SettingRow>
     </div>
 
+    <PNote v-if="!entries.length && !rows.length" :text="t('settings.skills.empty')" />
+
     <div v-if="rows.length" class="flex flex-col gap-2">
       <PSearchInput
         v-model="query"
@@ -199,42 +204,45 @@ const reveal = (path: string) => {
         :aria-label="t('settings.skills.search')"
       />
 
-      <div class="divide-y rounded-lg border bg-background-100">
-        <SettingRow
-          v-for="skill in filteredRows"
-          :key="skill.path"
-          :label="skill.name"
-          :description="skill.description"
-        >
-          <template #badge>
-            <PBadge
-              v-if="skill.disableModelInvocation"
-              variant="gray-subtle"
-              :title="t('settings.skills.manual')"
-            >
-              <ITablerHandClick />
-            </PBadge>
-          </template>
-          <template #default>
-            <PButton
-              icon
-              size="xs"
-              variant="ghost"
-              :title="t('settings.skills.reveal')"
-              :aria-label="t('settings.skills.reveal')"
-              @click="reveal(skill.path)"
-            >
-              <ITablerFolderOpen />
-            </PButton>
-          </template>
+      <div v-for="group in groups" :key="group.key" class="flex flex-col gap-2">
+        <h3 class="text-xs font-medium text-foreground-secondary">{{ group.title }}</h3>
 
-          <template #note>
-            <p class="text-xs break-all text-foreground-secondary">{{ skill.path }}</p>
-          </template>
-        </SettingRow>
+        <div class="divide-y rounded-lg border bg-background-100">
+          <SettingRow
+            v-for="skill in group.rows"
+            :key="skill.path"
+            :label="skill.name"
+            :description="skill.description"
+          >
+            <template #default>
+              <PToggle
+                :model-value="!skill.disableModelInvocation"
+                :disabled="skill.readonly"
+                :title="t('settings.skills.discoverable')"
+                :aria-label="t('settings.skills.discoverable')"
+                @change="setDiscoverable(skill.path, $event)"
+              />
 
-        <PNote v-if="!filteredRows.length" :text="t('settings.skills.noMatch')" />
+              <PButton
+                icon
+                size="xs"
+                variant="ghost"
+                :title="t('settings.skills.reveal')"
+                :aria-label="t('settings.skills.reveal')"
+                @click="reveal(skill.path)"
+              >
+                <ITablerFolderOpen />
+              </PButton>
+            </template>
+
+            <template #note>
+              <p class="text-xs break-all text-foreground-secondary">{{ skill.path }}</p>
+            </template>
+          </SettingRow>
+        </div>
       </div>
+
+      <PNote v-if="!filteredRows.length" :text="t('settings.skills.noMatch')" />
     </div>
   </SettingsSection>
 </template>

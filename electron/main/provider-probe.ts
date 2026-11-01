@@ -2,7 +2,7 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { redactSecrets } from '../../shared/core/redact.js'
-import { credentialStore, withCredentialError } from './credentials.js'
+import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 
 /** A test the user is waiting on does not wait forever. */
 const probeTimeoutMs = 10_000
@@ -78,7 +78,7 @@ const failureOf = async (response: Response) => {
 export const probeProvider = async (provider: ModelProvider): Promise<void> => {
   const { credentialId } = provider
   const key = credentialId
-    ? withCredentialError(() => credentialStore.get(credentialId))
+    ? await withCredentialErrorAsync(() => credentialStore.get(credentialId))
     : undefined
 
   if (provider.auth === 'api-key' && !key) {

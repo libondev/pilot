@@ -1,14 +1,13 @@
-import { z } from 'zod'
-
 /**
  * A `/` command: a markdown file whose body becomes the user message. Arguments typed after the name
  * fill the body's bash-style placeholders, so a fixed workflow is one word in the composer.
  *
- * `source` is where the file was found, which is also its precedence: workspace beats global, and an
- * imported source is the weakest. Shown in the dropdown and the settings page, because a precedence
- * nobody can see is a precedence that reads like a bug.
+ * `source` is where the file was found, which is also its precedence: workspace beats global, an
+ * imported source beats a built-in, and the commands shipped with the app are the weakest of all.
+ * Shown in the dropdown and the settings page, because a precedence nobody can see is a precedence
+ * that reads like a bug.
  */
-export type CommandScope = 'global' | 'workspace' | 'imported'
+export type CommandScope = 'global' | 'workspace' | 'imported' | 'builtin'
 
 export type CommandTemplate = {
   name: string
@@ -18,50 +17,12 @@ export type CommandTemplate = {
   source: CommandScope
 }
 
-/** A template source the user imported — a directory of templates or a single file — plus its switch. */
-export type CommandSourceEntry = {
-  path: string
-  enabled: boolean
-}
-
 /** What the settings page needs per row: which commands a source holds, or why it holds none. */
 export type CommandSourceInfo = {
   path: string
   names: string[]
   error?: string
 }
-
-const entrySchema = z.object({ path: z.string().min(1), enabled: z.boolean() })
-
-/** Same rules as the skill list: a broken entry is dropped, a repeated path keeps its first. */
-export const parseCommandSources = (value: unknown): CommandSourceEntry[] => {
-  const entries: CommandSourceEntry[] = []
-
-  if (!Array.isArray(value)) {
-    return entries
-  }
-
-  const seen = new Set<string>()
-
-  for (const item of value) {
-    const parsed = entrySchema.safeParse(item)
-
-    if (!parsed.success || seen.has(parsed.data.path)) {
-      continue
-    }
-
-    seen.add(parsed.data.path)
-    entries.push({ path: parsed.data.path, enabled: parsed.data.enabled })
-  }
-
-  return entries
-}
-
-export const commandSourcesCodec = z.codec(z.array(z.any()), z.array(entrySchema), {
-  decode: (raw) => parseCommandSources(raw),
-  // Copied, so an array read out of reactive state never hands a proxy to the IPC clone
-  encode: (value) => value.map((entry) => ({ path: entry.path, enabled: entry.enabled })),
-})
 
 /** The name a message would invoke, without its slash. */
 export const commandNameOf = (value: string): string => value.replace(/^\/+/, '')

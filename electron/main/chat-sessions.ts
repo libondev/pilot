@@ -5,6 +5,9 @@ import type {
   ChatContainer,
   ChatLimitDecision,
   ChatModelRef,
+  ChatRollbackOutcome,
+  ChatRollbackPreview,
+  ChatRollbackRestore,
   ChatSession,
   ChatSessionState,
   ChatThinkingLabels,
@@ -15,10 +18,9 @@ import type {
   ModelDefinition,
   ModelProvider,
 } from '../../shared/providers/model-provider-schema.js'
-import type { OpenDialogOptions } from 'electron'
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { ipcMain, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { mkdirSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import {
   addChatContainer,
@@ -39,10 +41,13 @@ import {
   clearSessionFrozenContext,
   startSession,
   updateSessionEffort,
+  updateSessionMode,
   updateSessionModel,
+  beginEditRun,
+  beginRegenerateRun,
+  rollbackToPrompt,
 } from '../../shared/chat/chat-store.js'
-import { beginEditRun, beginRegenerateRun, rollbackToPrompt } from '../../shared/chat/chat-store.js'
-import { isChatThinkingLevel, isWorkspaceFile } from '../../shared/chat/chat.js'
+import { isChatThinkingLevel, isWorkspaceFile, type ChatAgentMode } from '../../shared/chat/chat.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
@@ -57,6 +62,7 @@ import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
 import { answerApproval } from './chat-approval.js'
 import { answerLimit } from './chat-limits.js'
+import { chatModeInfoOf, chatModesDir, defaultChatModeId, resolveChatModes } from './chat-modes.js'
 import { answerQuestion } from './chat-questions.js'
 import {
   abortRun,
@@ -71,7 +77,10 @@ import {
   setActiveSession,
   stateOf,
 } from './chat-run.js'
+import { applyRollback, collectSnapshots, planRollback } from './checkpoints.js'
 import { credentialStore, withCredentialError } from './credentials.js'
+import { pickPaths } from './dialogs.js'
+import { logError, logWarn } from './log.js'
 import { forgetLoadedTools } from './tools/index.js'
 
 /**
@@ -84,7 +93,7 @@ const readSession = (id: string): ChatSession | undefined => {
   try {
     return readChatSession(id)
   } catch (error) {
-    throw invalidFrom(error)
+    throw failedFrom(error)
   }
 }
 
@@ -112,12 +121,14 @@ const keyError = (error: unknown, provider: ModelProvider) => {
   return new AppError('chat.keyUnreadable', { provider: provider.name })
 }
 
-const assertModel = (ref: ChatModelRef) => {
+const assertModel = async (ref: ChatModelRef) => {
   const providers = readModelProviders()
   const found = findProviderModel(providers, ref)
 
   if (!found) {
-    throw new AppError('chat.modelMissing', { model: ref.modelId })
+    throw new AppError('chat.modelMissing', undefined, {
+      detail: `no such model: ${ref.providerId}/${ref.modelId}`,
+    })
   }
 
   // A disabled provider keeps its configuration but must not answer: the select hides its models, and
@@ -135,7 +146,7 @@ const assertModel = (ref: ChatModelRef) => {
     }
 
     try {
-      credentialStore.get(credentialId)
+      await credentialStore.get(credentialId)
     } catch (error) {
       throw keyError(error, found.provider)
     }
@@ -150,7 +161,7 @@ const asModelRef = (value: unknown): ChatModelRef => {
     typeof value.providerId !== 'string' ||
     typeof value.modelId !== 'string'
   ) {
-    throw new AppError('chat.invalid', { message: 'model reference' })
+    throw invalidRequest('model reference')
   }
 
   return { providerId: value.providerId, modelId: value.modelId }
@@ -158,29 +169,79 @@ const asModelRef = (value: unknown): ChatModelRef => {
 
 const asEffort = (value: unknown): ChatThinkingLevel => {
   if (!isChatThinkingLevel(value)) {
-    throw new AppError('chat.invalid', { message: 'thinking level' })
+    throw invalidRequest('thinking level')
   }
 
   return value
 }
 
-/** A store failure is reported as a bad request; its message still has to be scrubbed first. */
-const invalidFrom = (error: unknown) =>
-  new AppError('chat.invalid', { message: redactSecrets(messageOf(error)) })
+/**
+ * A mode a conversation may switch to: one the current list holds. The set of ids is open - a mode
+ * is a user file - so "known" means "resolves right now", and a mode whose file was deleted is
+ * refused instead of being stored again.
+ */
+const asMode = (value: unknown): ChatAgentMode => {
+  const id = typeof value === 'string' ? value.trim() : ''
+
+  if (!id || !resolveChatModes().some((mode) => mode.id === id)) {
+    throw invalidRequest('mode')
+  }
+
+  return id
+}
+
+/**
+ * The mode a draft starts in. It may have been remembered from an earlier conversation, so an id
+ * that no longer resolves starts the conversation in the default instead of failing its first
+ * message.
+ */
+const draftModeOf = (value: unknown): ChatAgentMode => {
+  const id = typeof value === 'string' ? value.trim() : ''
+
+  return id && resolveChatModes().some((mode) => mode.id === id) ? id : defaultChatModeId
+}
+
+/**
+ * A request the app could not act on. The detail names the field or value that was wrong, for the
+ * log; the user gets the one sentence the catalog has for the code, because "answers" or
+ * "container kind" is a developer's word for what they already typed.
+ */
+const invalidRequest = (detail: string) => new AppError('chat.invalid', undefined, { detail })
+
+/**
+ * A store or filesystem failure is not a bad request: the caller sent something valid and the app
+ * could not carry it out. The reason goes to the log rather than to the screen — it is
+ * platform-specific English that changes with the machine — while the user gets an action they can
+ * take. A coded error passes through untouched; its detail is the only part worth recording.
+ */
+const failedFrom = (error: unknown) => {
+  if (error instanceof AppError) {
+    if (error.detail) {
+      logWarn('chat', `${error.code}: ${error.detail}`)
+    }
+
+    return error
+  }
+
+  logError('chat', 'request failed', error)
+
+  return new AppError('chat.storeFailed', undefined, {
+    detail: redactSecrets(messageOf(error)),
+    cause: error,
+  })
+}
 
 const asId = (value: unknown, field = 'session id') => {
   if (typeof value !== 'string' || value.length === 0) {
-    throw new AppError('chat.invalid', { message: field })
+    throw invalidRequest(field)
   }
 
   return value
 }
 
-const asContainerId = (value: unknown) => asId(value, 'container id')
-
 const asText = (value: unknown, field: string) => {
   if (typeof value !== 'string' || value.trim().length === 0) {
-    throw new AppError('chat.invalid', { message: field })
+    throw invalidRequest(field)
   }
 
   return value.trim()
@@ -188,7 +249,7 @@ const asText = (value: unknown, field: string) => {
 
 const asPrompt = (value: unknown) => {
   if (typeof value !== 'string' || !value.trim()) {
-    throw new AppError('chat.invalid', { message: 'empty prompt' })
+    throw invalidRequest('empty prompt')
   }
 
   return value.trim()
@@ -203,7 +264,7 @@ const asAnswer = (value: unknown): ChatAnswer => {
     !(value.freeText === null || typeof value.freeText === 'string') ||
     typeof value.skipped !== 'boolean'
   ) {
-    throw new AppError('chat.invalid', { message: 'answers' })
+    throw invalidRequest('answers')
   }
 
   return { selected: value.selected, freeText: value.freeText, skipped: value.skipped }
@@ -211,7 +272,7 @@ const asAnswer = (value: unknown): ChatAnswer => {
 
 const asAnswers = (value: unknown): ChatAnswers => {
   if (!isRecord(value)) {
-    throw new AppError('chat.invalid', { message: 'answers' })
+    throw invalidRequest('answers')
   }
 
   return Object.fromEntries(
@@ -221,7 +282,7 @@ const asAnswers = (value: unknown): ChatAnswers => {
 
 const asLimitDecision = (value: unknown): ChatLimitDecision => {
   if (value !== 'continue' && value !== 'stop') {
-    throw new AppError('chat.invalid', { message: 'limit decision' })
+    throw invalidRequest('limit decision')
   }
 
   return value
@@ -229,7 +290,7 @@ const asLimitDecision = (value: unknown): ChatLimitDecision => {
 
 const asApprovalDecision = (value: unknown): ChatApprovalDecision => {
   if (value !== 'approved' && value !== 'rejected') {
-    throw new AppError('chat.invalid', { message: 'approval decision' })
+    throw invalidRequest('approval decision')
   }
 
   return value
@@ -276,7 +337,7 @@ const containerKindOf = (target: string): 'folder' | 'workspace' | null => {
 
 const addContainerByPath = (value: unknown): ChatContainer | null => {
   if (typeof value !== 'string' || !value) {
-    throw new AppError('chat.invalid', { message: 'container path' })
+    throw invalidRequest('container path')
   }
 
   // Canonical before it is stored: the same folder reached through a symlink or a short name must
@@ -289,26 +350,19 @@ const addContainerByPath = (value: unknown): ChatContainer | null => {
 
 const pickContainer = async (kind: unknown): Promise<ChatContainer | null> => {
   if (kind !== 'folder' && kind !== 'workspace') {
-    throw new AppError('chat.invalid', { message: 'container kind' })
+    throw invalidRequest('container kind')
   }
 
-  const options: OpenDialogOptions =
+  const [picked] = await pickPaths(
     kind === 'folder'
       ? { properties: ['openDirectory'] }
       : {
           properties: ['openFile'],
           filters: [{ name: 'Workspace', extensions: ['code-workspace'] }],
-        }
-  const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-  const picked = parent
-    ? await dialog.showOpenDialog(parent, options)
-    : await dialog.showOpenDialog(options)
+        },
+  )
 
-  if (picked.canceled || !picked.filePaths.length) {
-    return null
-  }
-
-  return containerFromPath(kind, canonicalPath(picked.filePaths[0]))
+  return picked ? containerFromPath(kind, picked) : null
 }
 
 /** Only the names travel to the renderer: the wire value is the main process's business. */
@@ -357,14 +411,14 @@ const catalog = (): ChatModelCatalog => {
   }
 }
 
-const send = (id: string, text: unknown): ChatSessionState => {
+const send = async (id: string, text: unknown): Promise<ChatSessionState> => {
   const body = asPrompt(text)
 
   if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
 
-  const { providers, provider } = assertModel(load(id).model)
+  const { providers, provider } = await assertModel(load(id).model)
   const runId = randomUUID()
 
   try {
@@ -372,7 +426,7 @@ const send = (id: string, text: unknown): ChatSessionState => {
     // instead of a question with no answer.
     beginRun({ sessionId: id, runId, replyId: randomUUID(), prompt: body })
   } catch (error) {
-    throw invalidFrom(error)
+    throw failedFrom(error)
   }
 
   return beginTurn(load(id), runId, providers, provider)
@@ -382,13 +436,14 @@ const send = (id: string, text: unknown): ChatSessionState => {
  * First message of a draft. The session row is created here, in the same transaction as the user
  * message, so an opened-but-unused conversation never exists as a session.
  */
-const start = (
+const start = async (
   id: string,
   containerId: string,
   model: unknown,
   effort: unknown,
+  mode: unknown,
   text: unknown,
-): ChatSessionState => {
+): Promise<ChatSessionState> => {
   const body = asPrompt(text)
 
   if (isBusy(id)) {
@@ -403,7 +458,7 @@ const start = (
 
   const ref = asModelRef(model)
   const level = asEffort(effort)
-  const { providers, provider } = assertModel(ref)
+  const { providers, provider } = await assertModel(ref)
   const runId = randomUUID()
 
   try {
@@ -412,30 +467,31 @@ const start = (
       containerId,
       model: ref,
       effort: level,
+      mode: draftModeOf(mode),
       runId,
       replyId: randomUUID(),
       prompt: body,
     })
   } catch (error) {
-    throw invalidFrom(error)
+    throw failedFrom(error)
   }
 
   return beginTurn(load(id), runId, providers, provider)
 }
 
-const regenerate = (id: string): ChatSessionState => {
+const regenerate = async (id: string): Promise<ChatSessionState> => {
   if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
 
   const session = load(id)
-  const { providers, provider } = assertModel(session.model)
+  const { providers, provider } = await assertModel(session.model)
   const runId = randomUUID()
 
   try {
     beginRegenerateRun({ sessionId: id, runId, replyId: randomUUID() })
   } catch (error) {
-    throw invalidFrom(error)
+    throw failedFrom(error)
   }
 
   return beginTurn(load(id), runId, providers, provider)
@@ -452,20 +508,24 @@ const refreshContext = (id: string) => {
   try {
     clearSessionFrozenContext(id)
   } catch (error) {
-    throw invalidFrom(error)
+    throw failedFrom(error)
   }
 
   // The frozen tool list is gone, so what lazy loading remembered no longer matches it
   forgetLoadedTools(id)
 }
 
-const editResend = (id: string, messageId: string, text: unknown): ChatSessionState => {
+const editResend = async (
+  id: string,
+  messageId: string,
+  text: unknown,
+): Promise<ChatSessionState> => {
   if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
 
   const session = load(id)
-  const { providers, provider } = assertModel(session.model)
+  const { providers, provider } = await assertModel(session.model)
   const runId = randomUUID()
 
   try {
@@ -477,36 +537,75 @@ const editResend = (id: string, messageId: string, text: unknown): ChatSessionSt
       text: asPrompt(text),
     })
   } catch (error) {
-    throw invalidFrom(error)
+    throw failedFrom(error)
   }
 
   return beginTurn(load(id), runId, providers, provider)
 }
 
-const rollback = (id: string, messageId: string): ChatSessionState => {
+/**
+ * Pulls a conversation back to a prompt. The two halves are independent: a user may want the files
+ * back and keep reading the conversation, or cut the messages and leave the disk alone. Files are
+ * restored before the messages are cut, so a failed restore cannot leave a conversation that lost
+ * its messages while the broken work is still on disk.
+ */
+const rollback = (id: string, messageId: string, restore: unknown): ChatRollbackOutcome => {
   if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
 
-  try {
-    rollbackToPrompt({ sessionId: id, messageId })
-  } catch (error) {
-    throw invalidFrom(error)
+  const mode: ChatRollbackRestore =
+    restore === 'code' || restore === 'both' ? restore : 'conversation'
+  const plan = planRollback(id, messageId)
+
+  if (!plan) {
+    throw new AppError('chat.rollbackMissingPrompt')
   }
+
+  const applied =
+    mode === 'conversation' ? { restored: 0, deleted: 0, failed: [] } : applyRollback(plan)
+
+  if (mode !== 'code') {
+    try {
+      rollbackToPrompt({ sessionId: id, messageId })
+    } catch (error) {
+      throw failedFrom(error)
+    }
+  }
+
+  // The cut took the checkpoints with it; their blobs are what the disk can have back right away
+  collectSnapshots()
 
   const next = load(id)
   emitState(next)
   broadcastSessions()
 
-  return stateOf(next)
+  return { state: stateOf(next), ...applied }
 }
 
-const setModel = (id: string, ref: ChatModelRef): ChatSessionState => {
+/** What the confirmation dialog shows: how much a rollback would remove and what it would touch. */
+const rollbackPreview = (id: string, messageId: string): ChatRollbackPreview | null => {
+  const plan = planRollback(id, messageId)
+
+  return plan
+    ? {
+        messageId: plan.messageId,
+        messages: plan.messages,
+        files: plan.files.map((file) => ({
+          path: file.path,
+          action: file.action,
+          conflict: file.conflict,
+        })),
+      }
+    : null
+}
+
+const setModel = async (id: string, ref: ChatModelRef): Promise<ChatSessionState> => {
   if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
 
-  assertModel(ref)
+  await assertModel(ref)
   const session = load(id)
   session.model = ref
   updateSessionModel(id, ref)
@@ -530,6 +629,20 @@ const setEffort = (id: string, value: unknown): ChatSessionState => {
   return stateOf(session)
 }
 
+const setMode = (id: string, value: unknown): ChatSessionState => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const mode = asMode(value)
+  const session = load(id)
+  session.mode = mode
+  updateSessionMode(id, mode)
+  emitState(session)
+
+  return stateOf(session)
+}
+
 export const registerChatSessions = () => {
   // Before any window exists: a lease left open by a process that is no longer running becomes an
   // interrupted reply, so the first list the renderer reads is already the recovered one.
@@ -537,18 +650,18 @@ export const registerChatSessions = () => {
     const recovered = recoverInterruptedRuns()
 
     if (recovered.length) {
-      console.warn(`[chat] recovered ${recovered.length} interrupted run(s).`)
+      logWarn('chat', `recovered ${recovered.length} interrupted run(s)`)
     }
   } catch (error) {
     // A database that cannot be recovered from is still better served by starting the app than by
     // refusing to open; the affected conversation will simply show no reply.
-    console.error('[chat] failed to recover interrupted runs:', redactSecrets(messageOf(error)))
+    logError('chat', 'failed to recover interrupted runs', error)
   }
 
   try {
     pruneChatDrafts()
   } catch (error) {
-    console.error('[chat] failed to prune abandoned drafts:', redactSecrets(messageOf(error)))
+    logError('chat', 'failed to prune abandoned drafts', error)
   }
 
   ipcMain.handle(ipcChannels.chat.catalog, catalog)
@@ -562,9 +675,9 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.removeContainer, (_event, value: unknown) => {
     try {
-      removeChatContainer(asContainerId(value))
+      removeChatContainer(asId(value, 'container id'))
     } catch (error) {
-      throw invalidFrom(error)
+      throw failedFrom(error)
     }
 
     broadcastContainers()
@@ -575,9 +688,9 @@ export const registerChatSessions = () => {
     let container: ChatContainer
 
     try {
-      container = renameChatContainer(asContainerId(value), asText(name, 'container name'))
+      container = renameChatContainer(asId(value, 'container id'), asText(name, 'container name'))
     } catch (error) {
-      throw invalidFrom(error)
+      throw failedFrom(error)
     }
 
     broadcastContainers()
@@ -595,7 +708,7 @@ export const registerChatSessions = () => {
     try {
       markSessionRead(asId(value))
     } catch (error) {
-      throw invalidFrom(error)
+      throw failedFrom(error)
     }
 
     broadcastSessions()
@@ -610,7 +723,7 @@ export const registerChatSessions = () => {
     try {
       return readChatDraft(asId(value))
     } catch (error) {
-      throw invalidFrom(error)
+      throw failedFrom(error)
     }
   })
 
@@ -618,13 +731,13 @@ export const registerChatSessions = () => {
     ipcChannels.chat.saveDraftText,
     (_event, value: unknown, text: unknown, containerId: unknown) => {
       if (typeof text !== 'string') {
-        throw new AppError('chat.invalid', { message: 'draft text' })
+        throw invalidRequest('draft text')
       }
 
       try {
-        saveDraftText(asId(value), text, asContainerId(containerId))
+        saveDraftText(asId(value), text, asId(containerId, 'container id'))
       } catch (error) {
-        throw invalidFrom(error)
+        throw failedFrom(error)
       }
     },
   )
@@ -637,8 +750,9 @@ export const registerChatSessions = () => {
       containerId: unknown,
       model: unknown,
       effort: unknown,
+      mode: unknown,
       text: unknown,
-    ) => start(asId(value), asContainerId(containerId), model, effort, text),
+    ) => start(asId(value), asId(containerId, 'container id'), model, effort, mode, text),
   )
 
   ipcMain.handle(ipcChannels.chat.send, (_event, value: unknown, text: unknown) =>
@@ -653,13 +767,40 @@ export const registerChatSessions = () => {
       editResend(asId(value), asId(messageId, 'message id'), text),
   )
 
-  ipcMain.handle(ipcChannels.chat.rollback, (_event, value: unknown, messageId: unknown) =>
-    rollback(asId(value), asId(messageId, 'message id')),
+  ipcMain.handle(ipcChannels.chat.rollbackPreview, (_event, value: unknown, messageId: unknown) =>
+    rollbackPreview(asId(value), asId(messageId, 'message id')),
+  )
+
+  ipcMain.handle(
+    ipcChannels.chat.rollback,
+    (_event, value: unknown, messageId: unknown, restore: unknown) =>
+      rollback(asId(value), asId(messageId, 'message id'), restore),
   )
 
   ipcMain.handle(ipcChannels.chat.setEffort, (_event, value: unknown, effort: unknown) =>
     setEffort(asId(value), effort),
   )
+
+  ipcMain.handle(ipcChannels.chat.setMode, (_event, value: unknown, mode: unknown) =>
+    setMode(asId(value), mode),
+  )
+
+  ipcMain.handle(ipcChannels.chat.modes, () => chatModeInfoOf(resolveChatModes()))
+
+  // The settings page opens a mode file where it lives; a built-in has no file to show
+  ipcMain.handle(ipcChannels.chat.revealMode, (_event, file: unknown) => {
+    if (typeof file === 'string' && file.length > 0) {
+      shell.showItemInFolder(file)
+    }
+  })
+
+  ipcMain.handle(ipcChannels.chat.openModesFolder, async () => {
+    const folder = chatModesDir()
+
+    // The folder is where a user's first mode goes: opening a missing one would just fail
+    mkdirSync(folder, { recursive: true })
+    await shell.openPath(folder)
+  })
 
   ipcMain.handle(ipcChannels.chat.refreshContext, (_event, value: unknown) =>
     refreshContext(asId(value)),
@@ -671,7 +812,7 @@ export const registerChatSessions = () => {
   ipcMain.handle(ipcChannels.chat.compact, async (_event, value: unknown) => {
     const id = asId(value)
     const session = load(id)
-    const { providers, provider } = assertModel(session.model)
+    const { providers, provider } = await assertModel(session.model)
     const result = await compactChatSession(session, providers, provider)
 
     // The reason is already in the main-process log; the window only needs to know it failed. A
@@ -680,7 +821,13 @@ export const registerChatSessions = () => {
       throw new AppError('chat.compactionFailed')
     }
 
-    return result.status === 'compacted' ? 'compacted' : 'noop'
+    if (result.status === 'compacted') {
+      return 'compacted'
+    }
+
+    return result.status === 'noop' && result.reason === 'no-cut'
+      ? 'nothing-to-cut'
+      : 'not-worth-cutting'
   })
 
   // The run pushes the state the form came from, so answering only has to hand the answers over
@@ -708,7 +855,7 @@ export const registerChatSessions = () => {
     try {
       session = renameChatSession(asId(value), asText(title, 'session title'))
     } catch (error) {
-      throw invalidFrom(error)
+      throw failedFrom(error)
     }
 
     broadcastSessions()
@@ -743,7 +890,7 @@ export const registerChatSessions = () => {
         deleteChatSession(id)
       }
     } catch (error) {
-      throw invalidFrom(error)
+      throw failedFrom(error)
     }
 
     broadcastSessions()
@@ -753,7 +900,7 @@ export const registerChatSessions = () => {
     try {
       archiveChatSession(asId(value), false)
     } catch (error) {
-      throw invalidFrom(error)
+      throw failedFrom(error)
     }
 
     broadcastSessions()
@@ -769,7 +916,7 @@ export const registerChatSessions = () => {
     try {
       deleteChatSession(id)
     } catch (error) {
-      throw invalidFrom(error)
+      throw failedFrom(error)
     }
 
     broadcastSessions()

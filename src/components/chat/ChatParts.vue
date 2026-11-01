@@ -1,9 +1,5 @@
 <script setup lang="ts">
-import type {
-  ChatApprovalDecision,
-  ChatApprovalPause,
-  ChatPart,
-} from '../../../shared/chat/chat.js'
+import type { ChatApprovalDecision, ChatPart } from '../../../shared/chat/chat.js'
 import { isNil } from 'pxd/utils/is'
 import { computed, ref } from 'vue'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
@@ -14,8 +10,6 @@ const props = defineProps<{
   /** Plain text of a message stored before parts existed, or of a run that has produced none yet. */
   content: string
   streaming?: boolean
-  /** The ask the run is holding; the card renders in the tool part it names. */
-  approval?: ChatApprovalPause
 }>()
 
 type ToolPart = Extract<ChatPart, { type: 'tool' }>
@@ -72,28 +66,31 @@ const statusOf = (part: ToolPart) => {
   return part.isError ? 'error' : 'completed'
 }
 
-// The card replaces the call it names; once the answer lands, the part carries its output again
+/** The ask the run is holding; the card renders in the tool part it names. */
+const approval = computed(() => chat.approval.value)
+
+// The card replaces the call it names; once the answer lands, the part carries its output again.
 const approvalFor = (part: ChatPart) =>
   props.streaming &&
   part.type === 'tool' &&
   part.output === undefined &&
-  props.approval?.partId === part.id
-    ? props.approval
+  approval.value?.partId === part.id
+    ? approval.value
     : undefined
 
 // A second click is dropped here instead of racing the answer the first one is still sending
 const answering = ref(false)
 
 const answer = (decision: ChatApprovalDecision, remember: boolean) => {
-  const approval = props.approval
+  const pending = approval.value
 
-  if (!approval || answering.value) {
+  if (!pending || answering.value) {
     return
   }
 
   answering.value = true
 
-  void chat.answerApproval(approval.requestId, decision, remember).finally(() => {
+  void chat.answerApproval(pending.requestId, decision, remember).finally(() => {
     answering.value = false
   })
 }
@@ -121,6 +118,14 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
         <div class="whitespace-pre-wrap">{{ part.text }}</div>
       </PReasoning>
 
+      <div v-else-if="part.type === 'mode'" class="flex justify-center py-1">
+        <span
+          class="rounded-full border bg-background-100 px-2 py-0.5 text-xs text-foreground-secondary"
+        >
+          {{ t('chat.modeSwitched', { mode: part.label ?? part.mode }) }}
+        </span>
+      </div>
+
       <PApprovalCard
         v-else-if="approvalFor(part)"
         :title="t('chat.approval.title')"
@@ -143,7 +148,12 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
         :expand="false"
       />
 
-      <ChatMarkdown v-else :value="part.text" :streaming="part.id === liveId" />
+      <!-- A `tools` part carries declarations, not words: it has no branch, and draws nothing -->
+      <ChatMarkdown
+        v-else-if="part.type === 'text'"
+        :value="part.text"
+        :streaming="part.id === liveId"
+      />
     </template>
   </div>
 </template>

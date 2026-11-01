@@ -7,8 +7,13 @@ import type {
   ChatEvent,
   ChatLimitDecision,
   ChatModelRef,
+  ChatRollbackOutcome,
+  ChatRollbackPreview,
+  ChatRollbackRestore,
   ChatSessionState,
   ChatSessionSummary,
+  ChatAgentMode,
+  ChatModeInfo,
   ChatThinkingLevel,
   ChatModelCatalog,
   WorkspaceRoot,
@@ -20,7 +25,7 @@ import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
 import type { ModelProvidersState, ProviderDraft } from '../providers/model-provider-schema.js'
 import type { DiscoveredInstructionFile, InstructionFileInfo } from '../settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../settings/settings-schema.js'
-import type { SkillRow, SkillSourceInfo } from '../settings/skills.js'
+import type { SkillRow, SkillSourceInfo, SkillWorkspace } from '../settings/skills.js'
 import type { ToolInfo } from '../tools/tool-catalog.js'
 
 /** Colours painted outside the renderer: the caption strip glyphs and the window background. */
@@ -60,6 +65,15 @@ export type ElectronApi = {
     update: (patch: SettingsPatch) => Promise<void>
     onChange: (callback: (state: FileState<Settings>) => void) => () => void
   }
+  log: {
+    /**
+     * Records a failure the renderer caught itself. Fire-and-forget on purpose: whatever broke has
+     * already been handled, and a log call that could reject would become a second failure.
+     */
+    error: (message: string, detail?: string) => void
+    /** Opens the folder holding the log, in the OS file manager. */
+    openFolder: () => Promise<void>
+  }
   tools: {
     /** Every registered tool with the state the user's toggles give it. */
     list: () => Promise<ToolInfo[]>
@@ -94,8 +108,16 @@ export type ElectronApi = {
     pick: () => Promise<string[]>
     /** The skills each imported source holds, or why it holds none, in the order asked for. */
     inspect: (paths: string[]) => Promise<SkillSourceInfo[]>
-    /** Every skill the prompt holds — imported sources and the default directories alike. */
-    list: (roots: string[]) => Promise<SkillRow[]>
+    /**
+     * Every skill the listed workspaces offer: the ones every workspace sees first (`workspace:
+     * null`), then each workspace's own `.agents/skills`, tagged with the workspace it came from.
+     */
+    list: (workspaces: SkillWorkspace[]) => Promise<SkillRow[]>
+    /**
+     * Writes the skill's `disable-model-invocation` frontmatter: `false` lets the model find it,
+     * `true` keeps it for `/name` only. Every other line of the file is left as it was.
+     */
+    discoverable: (path: string, discoverable: boolean) => Promise<void>
     /** Shows a source selected in the OS file manager. */
     reveal: (path: string) => Promise<void>
   }
@@ -158,6 +180,7 @@ export type ElectronApi = {
       containerId: string,
       model: ChatModelRef,
       effort: ChatThinkingLevel,
+      mode: ChatAgentMode,
       text: string,
     ) => Promise<ChatSessionState>
     /**
@@ -169,12 +192,22 @@ export type ElectronApi = {
     regenerate: (id: string) => Promise<ChatSessionState>
     /** Replaces a prompt with new text, cuts everything after it, and runs it again. */
     editResend: (id: string, messageId: string, text: string) => Promise<ChatSessionState>
-    /** Removes a prompt and everything after it; the renderer puts the prompt back into the composer. */
-    rollback: (id: string, messageId: string) => Promise<ChatSessionState>
+    /**
+     * Rewinds to a prompt: the conversation from it onwards, the files the turns after it changed, or
+     * both. Files are restored before the messages are cut.
+     */
+    rollback: (
+      id: string,
+      messageId: string,
+      restore: ChatRollbackRestore,
+    ) => Promise<ChatRollbackOutcome>
+    /** What that rollback would do, for the confirmation dialog; null when the prompt is gone. */
+    rollbackPreview: (id: string, messageId: string) => Promise<ChatRollbackPreview | null>
     abort: (id: string) => Promise<boolean>
     /**
      * Replaces the oldest part of the conversation with a summary, leaving every stored message in
-     * place. `noop` means nothing was worth compacting; a real failure rejects.
+     * place. The two no-op results say which condition failed, so the window can explain it; a real
+     * failure rejects.
      */
     compact: (id: string) => Promise<ChatCompactionOutcome>
     /**
@@ -199,6 +232,14 @@ export type ElectronApi = {
     setModel: (id: string, model: ChatModelRef) => Promise<ChatSessionState>
     /** How hard the model thinks on the next request; `off` never asks. */
     setEffort: (id: string, effort: ChatThinkingLevel) => Promise<ChatSessionState>
+    /** The conversation's agent mode; a mode may restrict the run to a set of tools. */
+    setMode: (id: string, mode: ChatAgentMode) => Promise<ChatSessionState>
+    /** Every mode a conversation can run in: the built-ins, then the user's `~/.agents` files. */
+    modes: () => Promise<ChatModeInfo[]>
+    /** Shows a mode file in the OS file manager. A built-in has no file, so it is not called for one. */
+    revealMode: (file: string) => Promise<void>
+    /** Opens the folder mode files live in, creating it when the user has none yet. */
+    openModesFolder: () => Promise<void>
     /** Drops the frozen prompt and tool list; the next run rebuilds both from current settings. */
     refreshContext: (id: string) => Promise<void>
     /** Sets the conversation's title, replacing the one derived from its first message. */

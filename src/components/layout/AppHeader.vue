@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { titleBarHeight } from '../../../shared/ipc/ipc-api.js'
 import { lastChat } from '../../composables/chat/state.js'
 import { useSidebarContext } from '../../contexts/sidebar.js'
+import { modKey } from '../../i18n/shortcut.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
 defineProps<{
@@ -101,7 +102,11 @@ onBeforeUnmount(() => observer?.disconnect())
       icon
       variant="ghost"
       :aria-label="sidebarVisible ? $t('header.hideSidebar') : $t('header.showSidebar')"
-      :title="sidebarVisible ? $t('header.hideSidebarShortcut') : $t('header.showSidebarShortcut')"
+      :title="
+        sidebarVisible
+          ? $t('header.hideSidebarShortcut', { mod: modKey })
+          : $t('header.showSidebarShortcut', { mod: modKey })
+      "
       @click="toggleSidebar()"
     >
       <ITablerLayoutSidebarFilled v-if="sidebarVisible" />
@@ -113,7 +118,7 @@ onBeforeUnmount(() => observer?.disconnect())
       :href="newChatPath"
       variant="ghost"
       :aria-label="$t('chat.newChat')"
-      :title="$t('chat.newChatShortcut')"
+      :title="$t('chat.newChatShortcut', { mod: modKey })"
       icon
     >
       <ITablerCirclePlus2 />
@@ -149,5 +154,9 @@ onBeforeUnmount(() => observer?.disconnect())
 .app-header button,
 .app-header a {
   -webkit-app-region: no-drag;
+}
+
+.pxd-theme-switcher svg {
+  font-size: 0.6875rem;
 }
 </style>

@@ -2,6 +2,7 @@ import type { FileState } from '../../shared/settings/settings-schema.js'
 import { mkdirSync, realpathSync, watch } from 'node:fs'
 import { basename } from 'node:path'
 import { dataDir } from '../../shared/storage/json-file.js'
+import { logError } from './log.js'
 
 export type FileStore<T> = {
   get: () => FileState<T>
@@ -52,7 +53,7 @@ export const createFileStore = <T>(file: string, read: () => T, fallback: T): Fi
     } catch (error) {
       // Keep the last readable value and hand the reason to consumers, so a broken file neither takes
       // the app down nor leaves the window silently stale
-      console.error(`[settings] failed to reload ${name}:`, error)
+      logError('settings', `failed to reload ${name}`, error)
       next = { value: current.value, error: error instanceof Error ? error.message : String(error) }
     }
 

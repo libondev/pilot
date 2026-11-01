@@ -5,8 +5,6 @@ import { archivedChatSessions, chatContainers, chatSessions, sessions } from '..
 
 type SidebarTreeNode = { value: string; label: string; children?: SidebarTreeNode[] }
 
-export type { TreeOption as SidebarNode } from 'pxd'
-
 export const containerValue = (id: string) => `c:${id}`
 export const sessionValue = (id: string) => `s:${id}`
 

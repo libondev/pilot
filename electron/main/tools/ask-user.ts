@@ -62,8 +62,11 @@ const answersText = (questions: ChatQuestion[], answers: ChatAnswers) =>
     })
     .join('\n')
 
+/** Named here because the run cannot execute it alongside another call: it blocks on the user. */
+export const askUserName = 'ask_user'
+
 export const askUserModule = defineTool({
-  name: 'ask_user',
+  name: askUserName,
   label: 'Ask the user',
   description: [
     'Ask the user one or more questions and wait for the answers.',

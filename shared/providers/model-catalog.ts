@@ -8,6 +8,15 @@ export type ModelCatalogLimits = {
   readonly context?: number
   /** Maximum output tokens; absent when the catalog has no figure for it. */
   readonly output?: number
+  /** Published price per million tokens; absent when the catalog lists none. */
+  readonly cost?: ModelCatalogCost
+}
+
+/** US dollars per million tokens, which is how the catalog publishes them and how users read them. */
+export type ModelCatalogCost = {
+  readonly input?: number
+  readonly output?: number
+  readonly cacheRead?: number
 }
 
 export type ModelCatalogProvider = {

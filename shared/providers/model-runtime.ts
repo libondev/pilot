@@ -8,6 +8,7 @@ import type {
 import type {
   Api,
   Model,
+  ModelCost,
   ModelInputModality,
   Models,
   ProviderAuth,
@@ -22,7 +23,10 @@ import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.l
 import { defaultModelContextWindow, defaultModelMaxTokens } from './model-provider-schema.js'
 import { detectThinkingParams } from './thinking-params.js'
 
-export type ProviderKeyResolver = (provider: ModelProvider) => string | undefined
+// Decryption is asynchronous (safeStorage only offers async calls now), so a resolver may be too
+export type ProviderKeyResolver = (
+  provider: ModelProvider,
+) => string | undefined | Promise<string | undefined>
 
 const providerStreams = (protocol: ModelProviderProtocol): ProviderStreams => {
   switch (protocol) {
@@ -56,6 +60,26 @@ const maxThinkingLevel = (
       return 'xhigh'
     case 'google-generative-ai':
       return undefined
+  }
+}
+
+/**
+ * The price pi multiplies a request by. Zeros for a model the user never priced, which is what makes
+ * pi report no cost at all rather than a free one — the chat shows an amount only when there is one.
+ *
+ * The unit is US dollars per million tokens, which is what the form collects; a cache rate left
+ * empty falls back to the input rate, the most common arrangement and the one that does not
+ * silently price a cached hit at zero.
+ */
+const costOf = (model: ModelDefinition): ModelCost => {
+  const rates = model.cost
+  const input = rates?.input ?? 0
+
+  return {
+    input,
+    output: rates?.output ?? 0,
+    cacheRead: rates?.cacheRead ?? input,
+    cacheWrite: rates?.cacheWrite ?? input,
   }
 }
 
@@ -103,7 +127,7 @@ const toPiModel = (
     provider: provider.id,
     baseUrl: provider.baseUrl,
     input: ['text'] as ModelInputModality[],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    cost: costOf(model),
     reasoning,
     contextWindow: model.contextWindow ?? defaultModelContextWindow,
     maxTokens: model.maxTokens ?? defaultModelMaxTokens,
@@ -130,7 +154,7 @@ const providerAuth = (provider: ModelProvider, resolveKey: ProviderKeyResolver):
         return { auth: { apiKey: 'pilot-keyless' } }
       }
 
-      const key = resolveKey(provider)
+      const key = await resolveKey(provider)
 
       return key ? { auth: { apiKey: key } } : undefined
     },

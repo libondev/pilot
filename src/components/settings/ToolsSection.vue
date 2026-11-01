@@ -2,6 +2,8 @@
 import type { ApprovalRule } from '../../../shared/settings/approvals.js'
 import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import { computed, onMounted, ref } from 'vue'
+import { modelValueOf } from '../../../shared/chat/chat.js'
+import { availableModels } from '../../composables/chat/catalog.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -17,7 +19,7 @@ import SettingsSection from './SettingsSection.vue'
 const { t, te } = useI18n()
 
 // Fixed order, so the page does not reshuffle when a tool is added
-const groups: ToolGroup[] = ['workspace', 'chat']
+const groups: ToolGroup[] = ['workspace', 'app', 'chat']
 
 const rows = ref<ToolInfo[]>([])
 const error = ref('')
@@ -46,6 +48,22 @@ const mcpServers = computed(() => {
 
 const labelKey = (name: string) => `tools.${name}.label`
 const descriptionKey = (name: string) => `tools.${name}.description`
+
+/**
+ * The catalog's copy wins, and a tool it does not know yet falls back to what the registry reports:
+ * rendering a raw key is the one outcome that tells the user nothing.
+ */
+const labelOf = (row: ToolInfo) => {
+  const key = labelKey(row.name)
+
+  return te(key) ? t(key) : (row.displayName ?? row.name)
+}
+
+const descriptionOf = (row: ToolInfo) => {
+  const key = descriptionKey(row.name)
+
+  return te(key) ? t(key) : (row.description ?? '')
+}
 
 // MCP tools arrive with a handshake, and their copy comes from the server, so only the built-in ones
 // are expected in the locale catalogs
@@ -107,6 +125,28 @@ const toggleLazy = (value: unknown) => {
   }
 }
 
+const subagentModelOptions = computed(() => [
+  { value: '', label: t('settings.tools.subagentModel.inherit') },
+  ...availableModels.value.map((model) => ({
+    value: modelValueOf(model),
+    label: `${model.providerName}/${model.modelName}`,
+  })),
+])
+
+// The sub-agent's model. A stored value that no longer resolves — the model was removed, its
+// provider disabled — falls back to inherit, and the select shows that rather than a dead entry.
+const subagentModelValue = computed(() => {
+  const stored = appSettings.value.toolsSubagentModel
+
+  return subagentModelOptions.value.some((option) => option.value === stored) ? stored : ''
+})
+
+const setSubagentModel = (value: unknown) => {
+  if (typeof value === 'string') {
+    void setSetting('toolsSubagentModel', value)
+  }
+}
+
 const setMaxRounds = (value: unknown) => {
   if (typeof value === 'number' && Number.isFinite(value)) {
     void setSetting('toolMaxRounds', Math.round(value))
@@ -122,18 +162,6 @@ const setMaxCalls = (value: unknown) => {
 const setMaxExtensions = (value: unknown) => {
   if (typeof value === 'number' && Number.isFinite(value)) {
     void setSetting('toolMaxExtensions', Math.round(value))
-  }
-}
-
-const approvalModes = ['partial', 'allow', 'ask'] as const
-
-const approvalModeOptions = computed(() =>
-  approvalModes.map((mode) => ({ label: t(`settings.tools.approval.modes.${mode}`), value: mode })),
-)
-
-const setApprovalMode = (value: unknown) => {
-  if (typeof value === 'string' && (approvalModes as readonly string[]).includes(value)) {
-    void setSetting('toolApprovalMode', value as (typeof approvalModes)[number])
   }
 }
 
@@ -164,6 +192,21 @@ const revoke = (rule: ApprovalRule) => {
             :model-value="appSettings.lazyTools"
             :aria-labelledby="labelId"
             @change="toggleLazy"
+          />
+        </template>
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.tools.subagentModel.label')"
+        :description="t('settings.tools.subagentModel.description')"
+      >
+        <template #default="{ labelId }">
+          <PSelect
+            class="w-40"
+            position="bottom-end"
+            :model-value="subagentModelValue"
+            :options="subagentModelOptions"
+            :aria-labelledby="labelId"
+            @update:model-value="setSubagentModel"
           />
         </template>
       </SettingRow>
@@ -212,20 +255,6 @@ const revoke = (rule: ApprovalRule) => {
           />
         </template>
       </SettingRow>
-      <SettingRow
-        :label="t('settings.tools.approval.label')"
-        :description="t('settings.tools.approval.description')"
-      >
-        <template #default="{ labelId }">
-          <PSelect
-            class="w-40"
-            :model-value="appSettings.toolApprovalMode"
-            :options="approvalModeOptions"
-            :aria-labelledby="labelId"
-            @update:model-value="setApprovalMode"
-          />
-        </template>
-      </SettingRow>
     </div>
 
     <div class="space-y-2">
@@ -265,11 +294,11 @@ const revoke = (rule: ApprovalRule) => {
         <SettingRow
           v-for="row in entry.tools"
           :key="row.name"
-          :label="t(labelKey(row.name))"
+          :label="labelOf(row)"
           :label-suffix="`(${row.name})`"
           :class="row.enabled ? '' : 'opacity-60'"
           :label-class="row.enabled ? '' : 'line-through'"
-          :description="t(descriptionKey(row.name))"
+          :description="descriptionOf(row)"
         >
           <template #default="{ labelId }">
             <PToggle
@@ -295,8 +324,8 @@ const revoke = (rule: ApprovalRule) => {
           <SettingRow
             v-for="row in entry.tools"
             :key="row.name"
-            :label="row.displayName ?? row.name"
-            :description="row.description ?? ''"
+            :label="labelOf(row)"
+            :description="descriptionOf(row)"
           >
             <template #default="{ labelId }">
               <PToggle

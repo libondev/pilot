@@ -6,13 +6,14 @@ import type {
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { ApprovalRule } from '../../shared/settings/approvals.js'
 import type { ResolvedPath } from './tools/paths.js'
-import { randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, relative } from 'node:path'
-import { isRecord, messageOf } from '../../shared/core/guards.js'
-import { redactSecrets } from '../../shared/core/redact.js'
+import { isRecord } from '../../shared/core/guards.js'
 import { parseApprovalRules, withApprovalRule } from '../../shared/settings/approvals.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readSettings, updateSettings } from '../../shared/settings/settings.js'
+import { readSettingsOr, updateSettings } from '../../shared/settings/settings.js'
+import { logError } from './log.js'
+import { createPauseRegistry } from './pause-registry.js'
+import { appConfigName, appConfigWriteActions } from './tools/types.js'
 
 /**
  * The gate a tool call passes before it runs: parameter rules first (a dangerous command, a path
@@ -58,20 +59,43 @@ const isInside = (root: string, path: string) => {
 
 const argsOf = (args: unknown): Record<string, unknown> => (isRecord(args) ? args : {})
 
+/** A config call names an action rather than a command or a file, and that is what a rule stores. */
+const configActionOf = (tool: string, args: Record<string, unknown>): string | null =>
+  tool === appConfigName && typeof args.action === 'string' ? args.action : null
+
+/**
+ * A config write is a write: it edits Pilot's own files and can start a process, so the "partial"
+ * mode asks for it like it asks for `write`. The reads (`settings.get`, `mcp.list`) pass, because a
+ * model that has to ask before looking will not look.
+ */
+const isConfigWrite = (tool: string, args: Record<string, unknown>) => {
+  const action = configActionOf(tool, args)
+
+  return action !== null && appConfigWriteActions.has(action)
+}
+
 const pathOf = (tool: string, args: Record<string, unknown>): string | null =>
   tool !== 'bash' && typeof args.path === 'string' && args.path.trim() ? args.path : null
+
+const textOf = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : '')
 
 const commandOf = (tool: string, args: Record<string, unknown>): string | null =>
   tool === 'bash' && typeof args.command === 'string' && args.command.trim()
     ? args.command.trim()
     : null
 
-/** One call, reduced to what a rule can name: the normalized command, or the file's directory. */
+/** One call, reduced to what a rule can name: the normalized command, the file's directory or the action. */
 const scopeOf = (
   tool: string,
   args: Record<string, unknown>,
   resolvePath: (path: string) => ResolvedPath,
 ): string | null => {
+  const configAction = configActionOf(tool, args)
+
+  if (configAction) {
+    return configAction
+  }
+
   const command = commandOf(tool, args)
 
   if (command) {
@@ -83,12 +107,20 @@ const scopeOf = (
   return path ? dirname(resolvePath(path).path) : null
 }
 
-/** Same reduction, but what the card shows: the command, or the resolved path. */
+/** Same reduction, but what the card shows: the command, the resolved path, or the config target. */
 const displayOf = (
   tool: string,
   args: Record<string, unknown>,
   resolvePath: (path: string) => ResolvedPath,
 ): string[] => {
+  const configAction = configActionOf(tool, args)
+
+  if (configAction) {
+    const target = textOf(args.key) || textOf(args.name)
+
+    return [`${configAction}${target ? ` ${target}` : ''}`]
+  }
+
   const command = commandOf(tool, args)
 
   if (command) {
@@ -105,14 +137,7 @@ const matches = (rule: ApprovalRule, tool: string, scope: string | null) =>
 
 /** An unreadable or hand-edited settings file falls back to the defaults, never to an error. */
 const policyOf = () => {
-  let raw: Record<string, unknown> = {}
-
-  try {
-    raw = readSettings() as Record<string, unknown>
-  } catch {
-    raw = {}
-  }
-
+  const raw = readSettingsOr()
   const mode = raw[settingsKeys.tools.approvalMode]
 
   return {
@@ -156,6 +181,12 @@ export const reviewToolCall = (input: {
     return { action: 'ask', reason: 'guarded', scope, command }
   }
 
+  // The workspace's own files are not what this touches: it edits Pilot's configuration, which can
+  // start a process the next time the app launches, so it asks even though it names no path
+  if (isConfigWrite(input.tool, args)) {
+    return { action: 'ask', reason: 'app-config', scope, command }
+  }
+
   if (!guardedTools.has(input.tool)) {
     return { action: 'allow', reason: 'default', scope, command }
   }
@@ -169,67 +200,29 @@ export const reviewToolCall = (input: {
   return { action: 'ask', reason: 'default', scope, command }
 }
 
-const readRules = (): ApprovalRule[] => {
-  try {
-    return parseApprovalRules(
-      (readSettings() as Record<string, unknown>)[settingsKeys.tools.approvals],
-    )
-  } catch {
-    return []
-  }
-}
-
 export const saveApprovalRule = (rule: ApprovalRule) => {
   try {
-    updateSettings({ [settingsKeys.tools.approvals]: withApprovalRule(readRules(), rule) })
+    updateSettings({
+      [settingsKeys.tools.approvals]: withApprovalRule(policyOf().rules, rule),
+    })
   } catch (error) {
     // The call was approved once anyway; only the "always" part is lost
-    console.error('[chat] failed to store the approval rule:', redactSecrets(messageOf(error)))
+    logError('chat', 'failed to store the approval rule', error)
   }
 }
 
 /**
- * The tool call a run is holding until the user decides. Same shape as the limit pause: a session
- * has at most one run in flight, so one pending ask per session, keyed by request id for the answer
- * and by session id for the state. Nothing here survives the process.
+ * The tool call a run is holding until the user decides. The `scope` rides along as meta rather than
+ * in the pause, so the rule an "always" answer stores never has to reach the renderer.
  */
-
-type Pending = {
-  sessionId: string
-  pause: ChatApprovalPause
-  scope: string | null
-  answer: (decision: ChatApprovalDecision) => void
-}
-
-const pending = new Map<string, Pending>()
-const waiting = new Map<string, string>()
-
-const release = (requestId: string) => {
-  const entry = pending.get(requestId)
-
-  if (!entry) {
-    return
-  }
-
-  pending.delete(requestId)
-
-  if (waiting.get(entry.sessionId) === requestId) {
-    waiting.delete(entry.sessionId)
-  }
-}
+const pending = createPauseRegistry<ChatApprovalPause, ChatApprovalDecision, string | null>(() => ({
+  resolve: 'rejected',
+}))
 
 /** The ask a session is waiting on, or undefined when its run is not asking anything. */
-export const approvalPauseOf = (sessionId: string): ChatApprovalPause | undefined => {
-  const requestId = waiting.get(sessionId)
+export const approvalPauseOf = pending.pauseOf
 
-  return requestId ? pending.get(requestId)?.pause : undefined
-}
-
-/**
- * Publishes the ask and resolves with the user's decision. An aborted run resolves with `rejected`:
- * a stopped run must not be left waiting on a card nobody can answer any more. With `remember`, an
- * approval is stored before it resolves, so the next identical call passes without asking.
- */
+/** Publishes the ask and resolves with the user's decision; an aborted run resolves with `rejected`. */
 export const askApproval = (input: {
   sessionId: string
   pause: Omit<ChatApprovalPause, 'requestId'>
@@ -237,56 +230,32 @@ export const askApproval = (input: {
   signal: AbortSignal | undefined
   notify: () => void
 }): Promise<ChatApprovalDecision> =>
-  new Promise<ChatApprovalDecision>((resolve) => {
-    const requestId = randomUUID()
-    const settle = () => {
-      release(requestId)
-      input.signal?.removeEventListener('abort', onAbort)
-      input.notify()
-    }
-    const onAbort = () => {
-      settle()
-      resolve('rejected')
-    }
-
-    pending.set(requestId, {
-      sessionId: input.sessionId,
-      pause: { ...input.pause, requestId },
-      scope: input.scope,
-      answer: (decision) => {
-        settle()
-        resolve(decision)
-      },
-    })
-    waiting.set(input.sessionId, requestId)
-
-    if (input.signal?.aborted) {
-      onAbort()
-
-      return
-    }
-
-    input.signal?.addEventListener('abort', onAbort, { once: true })
-    input.notify()
+  pending.ask({
+    sessionId: input.sessionId,
+    pause: input.pause,
+    meta: input.scope,
+    signal: input.signal,
+    notify: input.notify,
   })
 
-/** False when the ask is gone: it was answered already, or its run was stopped. */
+/**
+ * False when the ask is gone: it was answered already, or its run was stopped. With `remember`, the
+ * rule is written here rather than by the run, so the next identical call passes unprompted.
+ */
 export const answerApproval = (
   requestId: string,
   decision: ChatApprovalDecision,
   remember: boolean,
 ) => {
-  const entry = pending.get(requestId)
+  const entry = pending.answer(requestId, decision)
 
   if (!entry) {
     return false
   }
 
-  if (decision === 'approved' && remember && entry.scope !== null) {
-    saveApprovalRule({ tool: entry.pause.tool, arg: entry.scope, action: 'allow' })
+  if (decision === 'approved' && remember && typeof entry.meta === 'string') {
+    saveApprovalRule({ tool: entry.pause.tool, arg: entry.meta, action: 'allow' })
   }
-
-  entry.answer(decision)
 
   return true
 }

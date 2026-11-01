@@ -4,20 +4,20 @@
   },
   "chat": {
     "newChat": "新建对话",
-    "newChatShortcut": "新建对话 (Ctrl+N)",
-    "untitled": "新对话",
+    "newChatShortcut": "新建对话（{mod}+N）",
+    "untitled": "未命名对话",
     "noSessions": "还没有对话",
-    "empty": "发送一条消息开始对话",
     "pickModel": "选择一个模型开始对话",
     "send": "发送",
-    "stop": "停止",
     "thinking": "思考中…",
     "thought": "思考过程",
     "thoughtFor": "已思考 {duration}",
+    "waiting": "等待模型响应…",
     "effort": {
       "label": "思考强度"
     },
     "model": "模型",
+    "agentMode": "模式",
     "loading": "加载中…",
     "archive": "归档对话",
     "unarchive": "恢复对话",
@@ -28,7 +28,7 @@
     "cancel": "取消",
     "workspace": "工作区",
     "defaultWorkspace": "默认工作区",
-    "defaultWorkspaceHint": "默认工作区",
+    "defaultWorkspaceHint": "不属于任何文件夹的对话",
     "pickWorkspace": "选择工作区",
     "pickWorkspaceHint": "对话会挂在工作区下，Pilot 之后可以在它的路径里工作",
     "createWorkspace": "创建工作区",
@@ -44,29 +44,35 @@
       "running": "运行中",
       "done": "已完成，尚未查看",
       "error": "运行失败，尚未查看",
-      "interrupted": "因应用关闭而中断，尚未查看"
+      "interrupted": "因应用关闭而中断，尚未查看",
+      "waiting": {
+        "approval": "等待你确认工具调用",
+        "question": "等待你回答问题",
+        "limit": "等待你决定是否继续运行"
+      }
     },
     "noModels": "还没有配置可用密钥的模型",
     "configure": "打开设置",
     "interrupted": "这条回复因应用意外关闭而中断，以上是最后一次保存的快照内容",
     "tokens": "{count} tokens",
-    "contextUsage": "{used} / {limit} tokens ({percent}%)",
-    "contextUsageEstimated": "≈ {used} / {limit} tokens ({percent}%)",
-    "contextUsageUnknown": "- / {limit} tokens",
+    "contextUsage": "{used} / {limit} tokens · 剩余 {percent}%",
+    "contextUsageEstimated": "≈ {used} / {limit} tokens · 剩余 {percent}%",
+    "contextUsageUnknown": "— / {limit} tokens",
     "cacheHitRate": "缓存命中率 {percent}%",
+    "costTurn": "上一轮 {cost}",
+    "costTotal": "本对话 {cost}",
     "context": {
       "systemPrompt": "系统提示词",
       "skills": "技能",
       "tools": "工具定义",
       "messages": "会话消息",
-      "prompt": "提示词",
       "output": "输出",
-      "total": "合计",
       "estimated": "这是上次压缩后的估算值，收到下一条回复后会换成实测值",
       "compact": "压缩历史",
       "compacting": "正在压缩…",
       "compacted": "历史已压缩，原始消息仍保留在对话里",
-      "compactNoop": "暂时没有可压缩的会话历史",
+      "compactNoCut": "暂时无需压缩：至少要有两轮完整对话才能折叠出新的一层",
+      "compactNotWorth": "暂时无需压缩：此刻生成摘要的开销比省下的更多",
       "compactFailed": "历史压缩失败，未做任何改动"
     },
     "duration": "{seconds} 秒",
@@ -74,10 +80,14 @@
     "fork": "从此处分叉",
     "rollback": "回滚到此消息",
     "rollbackConfirm": {
-      "title": "回滚",
-      "description": "这条消息及其之后的所有消息将从会话中移除，消息内容会回到输入框。",
+      "title": "回滚到此消息",
+      "description": "从这里截断消息；之后几轮改动过的文件也可以一并还原。",
+      "summary": "{messages} 条消息 · {files} 个文件",
+      "both": "消息和文件",
+      "conversation": "仅回滚消息",
+      "code": "仅回滚文件",
       "cancel": "取消",
-      "confirm": "回滚"
+      "failed": "{count} 个文件没能还原"
     },
     "refreshContext": {
       "title": "刷新提示词与工具集",
@@ -86,13 +96,13 @@
       "confirm": "刷新"
     },
     "copy": "复制回复",
-    "modeMenu": "发送选项",
     "mode": {
       "queue": "排队发送",
       "queueDescription": "当前回复结束后自动发送",
       "interject": "中途接话",
       "interjectDescription": "停止当前回复并立即发送"
     },
+    "modeSwitched": "已切换到 {mode}",
     "hint": {
       "commands": "/ 命令",
       "files": "{'@'} 提及文件"
@@ -100,31 +110,31 @@
     "scope": {
       "global": "全局",
       "workspace": "工作区",
-      "imported": "导入"
+      "imported": "导入",
+      "builtin": "内置"
     },
     "mention": {
-      "builtin": "内建",
+      "builtin": "内置",
       "commands": "命令",
       "search": "筛选…",
       "skills": "技能",
       "noMatch": "没有匹配项"
     },
     "builtin": {
-      "commit": "提交当前改动；不写消息时按仓库历史风格生成，读不到则用约定式提交",
-      "compact": "把较早的对话压缩成摘要",
+      "commit": "提交当前改动，提交信息跟随仓库历史风格",
       "pull": "拉取远端的最新改动",
       "push": "推送当前分支到远端",
-      "refresh": "重建系统提示与工具列表"
+      "retry": "任务被中断或失败后，从停下的地方继续"
     },
     "queueRemove": "从队列移除",
     "editCancel": "取消",
-    "editingNotice": "正在编辑历史消息，发送将进行替换",
+    "editingNotice": "正在编辑历史消息，发送后会替换该消息及其之后的内容",
     "regenerate": "重新生成",
     "pause": {
       "title": "继续本次回复？",
       "rounds": "本次回复已经回到模型 {used} 次，达到了设置中的上限",
       "calls": "本次回复已经执行 {used} 次工具调用，上限是 {limit} 次",
-      "extensions": "剩余续期次数：{left}",
+      "extensions": "还可继续 {left} 次",
       "continue": "继续",
       "stop": "停止"
     },
@@ -132,10 +142,28 @@
       "title": "执行此操作？",
       "always": "始终允许",
       "reasons": {
+        "app-config": "该操作会修改 Pilot 自身的配置，对所有对话生效",
         "dangerous": "该命令命中了危险命令模式，每次都需要确认",
         "outside": "目标路径在工作区文件夹之外",
-        "default": "该操作会写入文件或执行命令，执行前需要确认",
+        "default": "该操作会写入文件或执行命令，执行前会先询问",
         "guarded": "当前审批模式下每次工具调用都会先询问"
+      }
+    },
+    "approvalMode": {
+      "label": "工具审批",
+      "modes": {
+        "partial": {
+          "label": "写入时询问",
+          "description": "命令和文件改动执行前先询问"
+        },
+        "allow": {
+          "label": "全部放行",
+          "description": "工具调用直接执行，不再询问"
+        },
+        "ask": {
+          "label": "全部询问",
+          "description": "每一次工具调用都先询问"
+        }
       }
     },
     "questionnaire": {
@@ -163,14 +191,21 @@
     "chat": {
       "busy": "这个对话仍在运行，请先停止再重试",
       "compactionFailed": "历史压缩失败，未做任何改动",
+      "containerInvalid": "工作区 ID 无效",
+      "containerMissing": "这个工作区已不存在",
+      "editMissingPrompt": "这条消息不是提问，无法编辑重发",
       "invalid": "请求无效",
       "keyMissing": "还没有为 {provider} 保存 API 密钥",
       "keyUnreadable": "{provider} 的密钥无法在这台电脑上解密，请重新输入",
       "modelMissing": "选中的模型已不存在，请重新选择",
       "notFound": "这个对话不存在",
-      "providerDisabled": "服务商 {provider} 已禁用。请在设置中启用后再使用它的模型",
+      "providerDisabled": "服务商 {provider} 已停用，请先在设置中启用",
+      "regenerateMissingReply": "最后一条不是回复，没有可重新生成的内容",
+      "rollbackMissingPrompt": "这条消息不是提问，无法回滚到它",
       "runFailed": "请求失败：{message}",
-      "toolLimit": "本次回复用尽了工具预算和全部续期，已停止"
+      "sessionIdInvalid": "对话 ID 无效",
+      "storeFailed": "Pilot 无法保存这次改动。请重试；如果反复出现，请从设置里打开日志。",
+      "toolLimit": "本次回复用尽了工具预算且没有可用的继续次数，已停止"
     },
     "cli": {
       "entry": {
@@ -247,13 +282,14 @@
       },
       "model": {
         "contextWindowInvalid": "上下文窗口必须是正数",
+        "costInvalid": "价格需要同时填写输入与输出单价（美元/百万 tokens），且不能为负数",
         "idDuplicate": "模型 ID \"{id}\" 重复",
         "idRequired": "每个模型都需要一个非空 ID",
         "maxEffortInvalid": "Max 档标记必须是 true 或 false",
         "maxTokensInvalid": "最大输出必须是正数",
         "reasoningInvalid": "推理标记必须是 true 或 false",
         "thinkingLevelAliasesInvalid": "思考档位 \"{level}\" 的自定义名称或发送值无效",
-        "thinkingLevelsInvalid": "思考档位必须是 \"off\"、\"minimal\"、\"low\"、\"medium\"、\"high\"、\"xhigh\" 或 \"max\" 的列表"
+        "thinkingLevelsInvalid": "思考档位必须是 \"off\"、\"minimal\"、\"low\"、\"medium\"、\"high\"、\"xhigh\" 或 \"max\" 组成的列表；{level} 不在其中"
       },
       "provider": {
         "authUnknown": "未知的服务商认证方式：{auth}",
@@ -271,13 +307,14 @@
         "thinkingFormatRemoved": "\"thinkingFormat\" 字段已被 \"thinkingParams\" 取代",
         "thinkingParamsInvalid": "思考参数必须把 \"off\"、\"minimal\"、\"low\"、\"medium\"、\"high\"、\"xhigh\" 或 \"max\" 映射到 JSON 对象"
       }
-    }
+    },
+    "unknown": "出了点问题。请重试；如果反复出现，请从设置里打开日志。"
   },
   "header": {
     "hideSidebar": "隐藏侧边栏",
-    "hideSidebarShortcut": "隐藏侧边栏 (Ctrl+B)",
+    "hideSidebarShortcut": "隐藏侧边栏（{mod}+B）",
     "showSidebar": "显示侧边栏",
-    "showSidebarShortcut": "显示侧边栏 (Ctrl+B)"
+    "showSidebarShortcut": "显示侧边栏（{mod}+B）"
   },
   "settings": {
     "backHome": "返回首页",
@@ -287,6 +324,11 @@
       "label": "启用 CLI"
     },
     "collapse": "收起",
+    "customPrompt": {
+      "description": "写给每个对话长期遵循的要求：语气、语言、解释多少、不要做什么。它和共享的 ~/.agents/AGENTS.md 处于同一层，工作区的 AGENTS.md 会覆盖两者。在新对话生效；已打开的对话会一直用它开始时的那份，直到你刷新",
+      "label": "自定义提示词",
+      "placeholder": "例如：用中文回答，尽量简短，一句话能说清就不要列点……"
+    },
     "expand": "展开",
     "fonts": {
       "code": {
@@ -306,20 +348,19 @@
       "disabled": "已停用",
       "injection": "优先级 {n}",
       "remove": "移除文件",
-      "reveal": "打开文件所在目录",
+      "reveal": "在文件夹中显示",
       "tokens": "≈ {count} tokens",
-      "priority": "注入顺序 — 数字大的文件覆盖数字小的",
+      "priority": "注入顺序 — 数字大的覆盖数字小的",
       "tier": {
         "ancestor": "祖先目录",
         "root": "工作区根目录"
       },
-      "workspaceHint": "从工作区根目录向上，每一级目录最多贡献一个上下文文件：AGENTS.override.md 优先于 AGENTS.md，再优先于 CLAUDE.md。共享的 ~/.agents/AGENTS.md 存在时会自动加入你的列表。注入越靠后的文件，覆盖越靠前的规则。新开的对话使用当前指令，已经打开的对话沿用创建时的指令"
+      "workspaceHint": "从工作区根目录向上，每级目录最多贡献一个文件：AGENTS.override.md，其次 AGENTS.md，再次 CLAUDE.md。共享的 ~/.agents/AGENTS.md 存在时也会加入。注入越靠后的文件覆盖越靠前的规则"
     },
     "commands": {
       "add": "添加命令",
-      "builtin": "内建命令",
-      "empty": "还没有命令。在 ~/.agents/prompts 或工作区的 .agents/prompts 里放一个带 description 的 markdown 文件即可",
-      "hint": "这里管理你导入的来源及其开关；下方列出输入框能用的全部命令——来自导入来源和自动发现的 ~/.agents/prompts、各工作区 .agents/prompts。同名时工作区的覆盖全局的。输入 / 插入命令，发送前展开成一条消息；同一行里命令之后的内容会填进正文里的占位符。",
+      "builtin": "内置命令",
+      "hint": "上方的内置命令随应用发布，在 ~/.agents/commands 放一个同名文件即可覆盖。命令来自你导入的来源、~/.agents/commands 以及各工作区的 .agents/commands，同名时工作区的优先。在输入框输入 / 插入命令，命令之后的内容会填进正文的占位符",
       "imported": "导入来源",
       "noMatch": "没有匹配的命令",
       "none": "没有找到有效命令——来源需要带 description 的 .md 文件",
@@ -328,18 +369,33 @@
       "search": "按名称、描述或路径筛选命令",
       "sourceNames": "1 条命令 | {count} 条命令"
     },
+    "chatModes": {
+      "allTools": "全部工具",
+      "builtin": "内置",
+      "hint": "三个内置模式随应用发布，其余模式来自 ~/.agents/modes 下任意深度的 .mode.md。frontmatter 支持 name、description 和可选的 tools 列表，正文就是模式的指令。Pilot 不认识的工具名会被忽略，一个都不剩时等于不限制工具。修改后重新打开本页或让窗口重新获得焦点即可生效",
+      "noMatch": "没有匹配的模式",
+      "openFolder": "打开文件夹",
+      "reveal": "在文件夹中显示",
+      "search": "按名称、描述或路径筛选模式",
+      "tools": "可用工具：{tools}"
+    },
+    "log": {
+      "label": "日志文件",
+      "description": "失败与上下文压缩的记录都写在这里。反馈问题时可以附上它。",
+      "open": "打开日志文件夹"
+    },
     "skills": {
       "add": "添加技能",
+      "discoverable": "模型可自动发现——关闭后仅能通过 /name 调用",
       "empty": "还没有技能。添加一个技能文件夹或单个技能文件，或把技能放进 ~/.agents/skills 或工作区的 .agents/skills",
-      "hint": "这里管理你导入的来源及其开关；下方列出提示词中的所有技能——来自导入来源和自动发现的 ~/.agents/skills、各工作区 .agents/skills。任务匹配时，模型会用 read 工具读取技能正文。新开的对话使用当前技能",
-      "manual": "模型不可发现，仅支持手动调用",
+      "global": "全局",
+      "hint": "技能按可见范围分组：先列出所有工作区都能用的，再按工作区列出各自的 .agents/skills。任务匹配时模型会读取技能正文。关闭开关的技能不再进入提示词，输入 /name 仍可调用",
       "none": "未找到有效技能——来源需要包含 SKILL.md，或带 name 与 description frontmatter 的 .md 文件",
       "remove": "移除来源",
-      "reveal": "打开文件所在目录",
-      "search": "按名称、描述或路径过滤技能",
+      "reveal": "在文件夹中显示",
+      "search": "按名称、描述或路径筛选技能",
       "noMatch": "没有匹配的技能",
-      "sourceNames": "1 个技能 | {count} 个技能",
-      "sources": "导入的来源"
+      "sourceNames": "1 个技能 | {count} 个技能"
     },
     "language": {
       "description": "选择应用界面的显示语言",
@@ -388,10 +444,10 @@
     "motion": {
       "description": "关闭界面动画与过渡效果",
       "label": "减少动态效果",
-      "locked": "系统已设置为减少动态效果，因此这里的动画已关闭，该开关也已锁定。系统偏好反映的是无障碍需求，应用会一直遵循它，直到你在系统设置中关闭"
+      "locked": "系统要求减少动态效果，因此动画已关闭、开关已锁定。要恢复请在系统设置中修改"
     },
     "providers": {
-      "title": "模型",
+      "title": "模型服务商",
       "description": "连接你想使用的服务商和模型。API 密钥会加密保存在本机",
       "add": "添加服务商",
       "edit": "编辑服务商",
@@ -401,7 +457,7 @@
       "emptyDescription": "添加一个服务商后，它的模型就可以在 Pilot 中使用",
       "noModels": "还没有添加模型",
       "enable": "启用该服务商",
-      "disabled": "已禁用",
+      "disabled": "已停用",
       "keyMissing": "未保存 API 密钥",
       "keyLost": "本机保存的密钥已丢失",
       "keyUnavailable": "这台电脑无法安全保存 API 密钥，因此密钥输入已禁用；服务商和模型配置仍然可用",
@@ -444,6 +500,8 @@
         "modelName": "显示名称（可选）",
         "contextWindow": "上下文窗口",
         "maxTokens": "最大输出",
+        "inputPrice": "输入单价（$/百万 tokens）",
+        "outputPrice": "输出单价（$/百万 tokens）",
         "thinking": "支持思考",
         "thinkingLevels": "思考档位",
         "toggleLimits": "上下文与输出上限",
@@ -481,7 +539,7 @@
         "title": "常规"
       },
       "instructions": {
-        "description": "会被加入每个对话提示词的 markdown 文件",
+        "description": "你自己写的提示词，加上会被加入每个对话的 markdown 文件",
         "title": "指令"
       },
       "mcp": {
@@ -493,8 +551,12 @@
         "title": "命令"
       },
       "skills": {
-        "description": "可复用的操作手册，任务匹配时助手会自己加载",
+        "description": "可复用的操作手册，任务匹配时助手会自己加载。工作区自带的技能只在该工作区生效",
         "title": "技能"
+      },
+      "chatModes": {
+        "description": "输入框提供的模式：三个内置模式，外加 ~/.agents/modes 下的所有 .mode.md 文件",
+        "title": "模式"
       },
       "tools": {
         "description": "选择助手在这台电脑上可以使用什么。改动从新开的对话开始生效；关闭某个工具时，已打开的对话也会立即停止使用它",
@@ -513,9 +575,15 @@
     },
     "tools": {
       "groups": {
+        "app": "Pilot",
         "chat": "对话",
         "mcp": "MCP",
         "workspace": "文件与命令"
+      },
+      "subagentModel": {
+        "label": "探索子代理模型",
+        "description": "explore 工具用它来跑代码搜索。它只读代码并返回结论，通常用更便宜的模型就够了。继承表示使用当前对话的模型；所选模型不可用时自动回退为继承",
+        "inherit": "继承当前模型"
       },
       "lazy": {
         "description": "每个对话只带核心工具，助手需要时再加载其余工具。从新开的对话开始生效",
@@ -527,20 +595,11 @@
       },
       "maxExtensions": {
         "description": "达到工具预算后允许你继续几次，填 0 则到达上限直接停止",
-        "label": "单次回复续期次数"
+        "label": "单次回复可继续次数"
       },
       "maxRounds": {
         "description": "一次回复中最多在工具调用后再请求模型多少轮，并行的多个调用只算一轮。达到上限会暂停并询问是否继续",
         "label": "单次回复工具轮数"
-      },
-      "approval": {
-        "label": "工具审批",
-        "description": "工具调用何时先询问再执行。「写入时询问」拦截命令和文件改动；「全部放行」从不询问；「全部询问」拦截每一次调用",
-        "modes": {
-          "partial": "写入时询问",
-          "allow": "全部放行",
-          "ask": "全部询问"
-        }
       },
       "approvals": {
         "title": "已始终允许",
@@ -551,7 +610,7 @@
       }
     },
     "zoom": {
-      "description": "调整系统整体界面的显示大小",
+      "description": "调整整个界面的显示大小",
       "label": "界面缩放"
     }
   },
@@ -559,6 +618,10 @@
     "settings": "设置"
   },
   "tools": {
+    "app_config": {
+      "description": "读写 Pilot 自身的设置、斜杠命令、聊天模式与 MCP 服务",
+      "label": "配置 Pilot"
+    },
     "ask_user": {
       "description": "需要做决定时暂停并显示一份问卷",
       "label": "询问用户"
@@ -582,6 +645,10 @@
     "ls": {
       "description": "显示某个目录下的条目",
       "label": "列出目录"
+    },
+    "explore": {
+      "description": "在独立的上下文里搜索和阅读代码，只返回结论",
+      "label": "探索（子代理）"
     },
     "read": {
       "description": "打开文件，可指定行范围",

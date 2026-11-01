@@ -9,6 +9,11 @@ export const secretsFileName = 'secrets.json'
  * The on-disk cipher format, in one place: `scheme` is recorded on every entry, and `version` is
  * embedded both in the envelope header and in the HKDF purpose, so bumping one without the other
  * would produce entries that report "unsupported scheme" and envelopes that report "malformed".
+ *
+ * `v1` also covers the move from the deprecated `encryptString`/`decryptString` to their async pair:
+ * Electron guarantees the older output decrypts with `decryptStringAsync`, so the bytes never
+ * changed. Bump this only when the envelope itself does — anything else turns every stored key
+ * unreadable on the next launch.
  */
 export const credentialCipher = {
   scheme: 'safeStorage+device-v1',

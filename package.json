@@ -2,12 +2,13 @@
   "name": "pilot",
   "version": "0.0.1",
   "private": true,
-  "description": "pilot template",
+  "description": "An agent that runs on your computer, on the models you bring.",
   "keywords": [
+    "agent",
+    "ai",
+    "coding-assistant",
     "electron",
-    "vite",
-    "vue",
-    "vue3"
+    "vue"
   ],
   "homepage": "https://github.com/libondev/pilot#readme",
   "license": "MIT",
@@ -45,11 +46,11 @@
     "@iconify-json/tabler": "catalog:",
     "@lezer/highlight": "catalog:",
     "@opencode-ai/models": "catalog:",
-    "@pierre/diffs": "catalog:",
     "@tanstack/vue-hotkeys": "catalog:",
+    "@vscode/ripgrep": "catalog:",
     "commander": "catalog:",
+    "ignore": "catalog:",
     "jsonc-parser": "catalog:",
-    "jsonrepair": "catalog:",
     "pxd": "catalog:",
     "zod": "catalog:"
   },
@@ -77,7 +78,7 @@
   },
   "volta": {
     "node": "24.19.0",
-    "pnpm": "10.15.0"
+    "pnpm": "10.34.9"
   },
   "packageManager": "pnpm@10.34.9"
 }

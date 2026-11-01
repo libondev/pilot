@@ -1,7 +1,7 @@
 // Types and validation shared by the renderer and the main process. Keep this file free of Node
 // imports: the renderer bundles it, and it has no Node runtime to resolve them against.
 import { AppError } from '../core/app-error.js'
-import { isRecord } from '../core/guards.js'
+import { describeValue, isRecord } from '../core/guards.js'
 
 /**
  * MCP server configuration in the shape the desktop clients share: one `mcpServers` object keyed by
@@ -68,9 +68,6 @@ const nonEmptyString = (value: unknown): string | undefined => {
 }
 
 // Error params are strings, so an invalid value is reported as written rather than as [object Object]
-const describe = (value: unknown) =>
-  typeof value === 'string' ? value : (JSON.stringify(value) ?? 'unknown')
-
 // The shared config files carry plain strings; a number or null in an env map is tolerated the way
 // other clients tolerate it, because a pasted snippet is the usual way a server gets here.
 const stringMap = (value: unknown, code: string): Record<string, string> | undefined => {
@@ -127,7 +124,7 @@ const stringList = (value: unknown): string[] | undefined => {
 const transportOf = (value: Record<string, unknown>): McpTransport => {
   if (value.type !== undefined) {
     if (!isMcpTransport(value.type)) {
-      throw new AppError('mcp.server.typeUnknown', { type: describe(value.type) })
+      throw new AppError('mcp.server.typeUnknown', { type: describeValue(value.type) })
     }
 
     return value.type

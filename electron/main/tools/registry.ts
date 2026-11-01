@@ -1,7 +1,10 @@
 import type { ToolModule } from './types.js'
 import { mcpToolModules } from '../mcp/manager.js'
+import { appConfigModule } from './app-config.js'
 import { askUserModule } from './ask-user.js'
 import { builtinModules } from './builtins.js'
+import { exploreModule } from './explore.js'
+import { findModule } from './find.js'
 import { todoListModule } from './todo-list.js'
 
 /**
@@ -11,6 +14,13 @@ import { todoListModule } from './todo-list.js'
  * A function rather than an array because MCP tools arrive and leave with their servers: the caller
  * reads the current set synchronously, and a server that is still connecting contributes nothing.
  */
-const builtinToolModules: readonly ToolModule[] = [...builtinModules, askUserModule, todoListModule]
+const builtinToolModules: readonly ToolModule[] = [
+  ...builtinModules,
+  findModule,
+  askUserModule,
+  todoListModule,
+  appConfigModule,
+  exploreModule,
+]
 
 export const toolModules = (): readonly ToolModule[] => [...builtinToolModules, ...mcpToolModules()]

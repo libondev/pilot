@@ -21,14 +21,17 @@ import { readSettings } from '../../shared/settings/settings.js'
 import { pilotHome } from '../../shared/storage/json-file.js'
 import { setActiveSession } from './chat-run.js'
 import { registerChatSessions } from './chat-sessions.js'
+import { sweepSnapshots } from './checkpoints.js'
 import { registerCliInstall } from './cli-install.js'
 import { registerCommands } from './commands.js'
 import { registerCredentials } from './credentials.js'
 import { registerInstructions } from './instructions.js'
+import { logInfo, registerLogs } from './log.js'
 import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
 import { registerModelProviders } from './model-providers.js'
 import { registerSettings } from './settings.js'
 import { registerSkills } from './skills.js'
+import { prepareToolPath } from './tool-path.js'
 import { registerTools } from './tools/index.js'
 import { registerWorkspaceFiles } from './workspace-files.js'
 
@@ -316,6 +319,13 @@ ipcMain.on(ipcChannels.window.setTrayText, (_event, text: unknown) => {
 })
 
 void app.whenReady().then(async () => {
+  prepareToolPath()
+  registerLogs()
+  logInfo('app', 'started', {
+    version: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+  })
   registerCliInstall()
   registerSettings()
   registerCredentials()
@@ -333,6 +343,11 @@ void app.whenReady().then(async () => {
   // Only once everything built in is up: spawning stdio servers competes for the same event loop, and
   // a slow or broken server must never delay the window or a tool that ships with the app
   setTimeout(startMcpServers, 0)
+
+  // Snapshot retention: once the window is up, then every few hours, so a window left running for
+  // days cannot grow the snapshots past the cap
+  setTimeout(sweepSnapshots, 5000)
+  setInterval(sweepSnapshots, 6 * 60 * 60 * 1000).unref()
 })
 
 // Checkpointed and closed on the way out: the next launch then finds no journal to recover from

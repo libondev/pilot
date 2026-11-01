@@ -3,11 +3,12 @@ import { assertCredentialId, credentialCipher, secretPurpose } from './credentia
 
 /**
  * The platform half of the envelope: safeStorage in the app, a stand-in in tests. Values are opaque
- * strings so the envelope does not have to know how the OS keystore represents its output.
+ * strings so the envelope does not have to know how the OS keystore represents its output. Both
+ * sides are asynchronous because Electron deprecated every synchronous safeStorage call.
  */
 export type SecretProtector = {
-  protect: (plaintext: string) => string
-  unprotect: (sealed: string) => string
+  protect: (plaintext: string) => Promise<string>
+  unprotect: (sealed: string) => Promise<string>
 }
 
 const version = credentialCipher.version
@@ -39,12 +40,12 @@ const encode = (buffer: Buffer) => buffer.toString('base64url')
  * layers are required to read the value back: the first blocks a copied file, the second blocks
  * another account on the same computer.
  */
-export const sealSecret = (
+export const sealSecret = async (
   credentialId: string,
   plaintext: string,
   machineId: string,
   protector: SecretProtector,
-) => {
+): Promise<string> => {
   const id = assertCredentialId(credentialId)
   const salt = randomBytes(saltLength)
   const iv = randomBytes(ivLength)
@@ -62,17 +63,17 @@ export const sealSecret = (
   return protector.protect(envelope)
 }
 
-export const openSecret = (
+export const openSecret = async (
   credentialId: string,
   sealed: string,
   machineId: string,
   protector: SecretProtector,
-): string => {
+): Promise<string> => {
   const id = assertCredentialId(credentialId)
   let envelope: string
 
   try {
-    envelope = protector.unprotect(sealed)
+    envelope = await protector.unprotect(sealed)
   } catch (error) {
     throw new Error(
       'The OS keystore could not open this credential. It may have been saved by another user or on another computer.',

@@ -1,4 +1,5 @@
 import type { WorkspaceRoot } from './chat.js'
+import { homedir } from 'node:os'
 import { basename } from 'node:path'
 
 /**
@@ -38,4 +39,15 @@ export const nameWorkspaceRoots = (roots: readonly WorkspaceRoot[]): NamedRoot[]
   }
 
   return named
+}
+
+/**
+ * What a run and a mention both address: the named roots, or the home folder when the conversation
+ * is filed under no workspace or its folder is gone. One rule, so a path the model writes and a
+ * path a mention resolves to always agree.
+ */
+export const namedRootsOrHome = (roots: readonly WorkspaceRoot[]): NamedRoot[] => {
+  const named = nameWorkspaceRoots(roots)
+
+  return named.length ? named : [{ label: 'home', path: homedir() }]
 }

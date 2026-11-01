@@ -1,14 +1,12 @@
 <script setup lang="ts">
-import type {
-  CommandSourceEntry,
-  CommandSourceInfo,
-  CommandTemplate,
-} from '../../../shared/commands/commands.js'
+import type { CommandSourceInfo, CommandTemplate } from '../../../shared/commands/commands.js'
 import { computed, onMounted, ref, watch } from 'vue'
-import { builtinCommands, isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
-import { containers, lastChat } from '../../composables/chat/state.js'
+import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
+import {
+  usePathSources,
+  useWorkspaceRootPaths,
+} from '../../composables/settings/use-path-sources.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
-import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
@@ -18,45 +16,76 @@ import SettingsSection from './SettingsSection.vue'
  * every command the composer offers — imported and discovered alike — one row each with its path.
  */
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
-const entries = computed(() => appSettings.value.commandSources)
+const { entries, paths, error, run, add, remove, toggle } = usePathSources(
+  'commandSources',
+  (client) => client.commands.pick(),
+)
+
 const info = ref<Record<string, CommandSourceInfo>>({})
 const rows = ref<CommandTemplate[]>([])
 const query = ref('')
-const error = ref('')
 
-const paths = computed(() => entries.value.map((entry) => entry.path))
+const rootPaths = useWorkspaceRootPaths()
 
-/** The workspace the list reflects: the open conversation's, else the first with roots. */
-const rootPaths = computed(() => {
-  const id = lastChat.value?.containerId
-  const container =
-    containers.value.find((entry) => entry.id === id) ??
-    containers.value.find((entry) => entry.kind !== 'default' && entry.roots.length > 0)
+/** The built-ins are their own block above, with the switches; this list is everything else. */
+const builtinRows = computed(() => rows.value.filter((row) => row.source === 'builtin'))
+const listedRows = computed(() => rows.value.filter((row) => row.source !== 'builtin'))
 
-  // Spread: container roots come out of reactive state, and the IPC clone rejects proxies
-  return container ? [...container.roots].map((root) => root.path) : []
-})
+/** A built-in keeps its translated description; the file's own is what a new one shows. */
+const descriptionOf = (command: CommandTemplate) => {
+  const key = `chat.builtin.${command.name}`
 
-const filteredRows = computed(() => {
-  const q = query.value.trim().toLowerCase()
+  return te(key) ? t(key) : command.description
+}
 
-  if (!q) {
-    return rows.value
-  }
+const term = computed(() => query.value.trim().toLowerCase())
 
-  return rows.value.filter((row) =>
-    `${row.name} ${row.description} ${row.path}`.toLowerCase().includes(q),
-  )
-})
+/**
+ * One box filters the whole page, so a name found anywhere brings its row into view — including a
+ * built-in, which has no path of its own, and a source, which is matched by the commands it holds.
+ */
+const builtinMatches = computed(() =>
+  term.value
+    ? builtinRows.value.filter((row) =>
+        `${row.name} ${descriptionOf(row)}`.toLowerCase().includes(term.value),
+      )
+    : builtinRows.value,
+)
 
-const refresh = async () => {
-  if (!api) {
-    return
-  }
+const entryMatches = computed(() =>
+  term.value
+    ? entries.value.filter((entry) =>
+        `${entry.path} ${(info.value[entry.path]?.names ?? []).join(' ')}`
+          .toLowerCase()
+          .includes(term.value),
+      )
+    : entries.value,
+)
 
-  try {
+const filteredRows = computed(() =>
+  term.value
+    ? listedRows.value.filter((row) =>
+        `${row.name} ${row.description} ${row.path}`.toLowerCase().includes(term.value),
+      )
+    : listedRows.value,
+)
+
+const noMatch = computed(
+  () =>
+    Boolean(term.value) &&
+    !builtinMatches.value.length &&
+    !entryMatches.value.length &&
+    !filteredRows.value.length,
+)
+
+const refresh = () =>
+  run(async () => {
+    if (!api) {
+      return
+    }
+
     const [sourceRows, templateRows] = await Promise.all([
       api.commands.inspect(paths.value),
       api.commands.list(rootPaths.value),
@@ -64,11 +93,7 @@ const refresh = async () => {
 
     info.value = Object.fromEntries(sourceRows.map((row) => [row.path, row]))
     rows.value = templateRows
-    error.value = ''
-  } catch (cause) {
-    error.value = errorText(cause)
-  }
-}
+  })
 
 onMounted(refresh)
 // Adding or removing a source changes what has to be loaded; a switch does too, since it changes
@@ -76,47 +101,6 @@ onMounted(refresh)
 watch(() => paths.value.join('\n'), refresh)
 watch(() => entries.value.map((entry) => `${entry.path}:${entry.enabled}`).join('\n'), refresh)
 watch(rootPaths, refresh)
-
-/** Copied field by field: an array held in reactive state carries proxies the IPC clone rejects. */
-const plain = (list: readonly CommandSourceEntry[]) =>
-  list.map((entry) => ({ path: entry.path, enabled: entry.enabled }))
-
-const add = async () => {
-  if (!api) {
-    return
-  }
-
-  try {
-    const picked = await api.commands.pick()
-    const known = new Set(paths.value)
-    const added = picked.filter((path) => !known.has(path))
-
-    if (added.length) {
-      await setSetting('commandSources', [
-        ...plain(entries.value),
-        ...added.map((path) => ({ path, enabled: true })),
-      ])
-    }
-  } catch (cause) {
-    error.value = errorText(cause)
-  }
-}
-
-const remove = (path: string) =>
-  void setSetting('commandSources', plain(entries.value.filter((entry) => entry.path !== path)))
-
-const toggle = (path: string, value: unknown) => {
-  if (typeof value !== 'boolean') {
-    return
-  }
-
-  void setSetting(
-    'commandSources',
-    plain(
-      entries.value.map((entry) => (entry.path === path ? { ...entry, enabled: value } : entry)),
-    ),
-  )
-}
 
 /** Only the switched-off ones are written, so a built-in added later is available by default. */
 const toggleBuiltin = (name: string, value: unknown) => {
@@ -135,7 +119,7 @@ const toggleBuiltin = (name: string, value: unknown) => {
   void setSetting('commandToggles', next)
 }
 
-const nameOf = (entry: CommandSourceEntry) => entry.path.split(/[\\/]/).pop() ?? entry.path
+const nameOf = (path: string) => path.split(/[\\/]/).pop() ?? path
 
 const sourceMetaOf = (path: string) => {
   const row = info.value[path]
@@ -169,15 +153,22 @@ const reveal = (path: string) => {
 
     <PNote v-if="error" variant="error" :text="error" />
 
-    <div class="flex flex-col gap-1">
+    <PSearchInput
+      v-if="rows.length || entries.length"
+      v-model="query"
+      :placeholder="t('settings.commands.search')"
+      :aria-label="t('settings.commands.search')"
+    />
+
+    <div v-if="builtinMatches.length" class="flex flex-col gap-1">
       <p class="text-xs text-foreground-secondary">{{ t('settings.commands.builtin') }}</p>
 
       <div class="divide-y rounded-lg border bg-background-100">
         <SettingRow
-          v-for="command in builtinCommands"
+          v-for="command in builtinMatches"
           :key="command.name"
           :label="`/${command.name}`"
-          :description="t(`chat.builtin.${command.name}`)"
+          :description="descriptionOf(command)"
         >
           <template #default>
             <PToggle
@@ -189,14 +180,14 @@ const reveal = (path: string) => {
       </div>
     </div>
 
-    <div v-if="entries.length" class="flex flex-col gap-1">
+    <div v-if="entryMatches.length" class="flex flex-col gap-1">
       <p class="text-xs text-foreground-secondary">{{ t('settings.commands.imported') }}</p>
 
       <div class="divide-y rounded-lg border bg-background-100">
         <SettingRow
-          v-for="entry in entries"
+          v-for="entry in entryMatches"
           :key="entry.path"
-          :label="nameOf(entry)"
+          :label="nameOf(entry.path)"
           :description="sourceMetaOf(entry.path)"
         >
           <template #default>
@@ -233,13 +224,7 @@ const reveal = (path: string) => {
       </div>
     </div>
 
-    <div v-if="rows.length" class="flex flex-col gap-2">
-      <PSearchInput
-        v-model="query"
-        :placeholder="t('settings.commands.search')"
-        :aria-label="t('settings.commands.search')"
-      />
-
+    <div v-if="filteredRows.length" class="flex flex-col gap-1">
       <div class="divide-y rounded-lg border bg-background-100">
         <SettingRow
           v-for="row in filteredRows"
@@ -267,9 +252,9 @@ const reveal = (path: string) => {
             <p class="text-xs break-all text-foreground-secondary">{{ row.path }}</p>
           </template>
         </SettingRow>
-
-        <PNote v-if="!filteredRows.length" :text="t('settings.commands.noMatch')" />
       </div>
     </div>
+
+    <PNote v-if="noMatch" :text="t('settings.commands.noMatch')" />
   </SettingsSection>
 </template>

@@ -7,18 +7,31 @@ export type ErrorPayload = {
 }
 
 /**
+ * `detail` is the diagnostic half of an error: what the code alone does not say. It is logged and
+ * never shown — the catalog entry for the code is everything the user reads — so it may name a
+ * field, a path or a provider's own message. `params` is the other half: values a catalog entry
+ * interpolates, which means a key no entry mentions is a value nobody will ever see.
+ */
+export type AppErrorOptions = ErrorOptions & {
+  detail?: string
+}
+
+/**
  * An error the renderer can translate. Electron drops everything but `message` when an IPC call
- * rejects, so the code and params travel inside the message itself.
+ * rejects, so the code and params travel inside the message itself; `detail` stays behind, in the
+ * log of whichever process raised it.
  */
 export class AppError extends Error {
   readonly code: string
   readonly params?: ErrorParams
+  readonly detail?: string
 
-  constructor(code: string, params?: ErrorParams, options?: ErrorOptions) {
-    super(JSON.stringify({ code, ...(params ? { params } : {}) }), options)
+  constructor(code: string, params?: ErrorParams, options?: AppErrorOptions) {
+    super(JSON.stringify({ code, ...(params ? { params } : {}) }), { cause: options?.cause })
     this.name = 'AppError'
     this.code = code
     this.params = params
+    this.detail = options?.detail
   }
 }
 

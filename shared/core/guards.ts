@@ -5,3 +5,10 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
+
+/**
+ * An error parameter is a string, so a rejected value is reported as it was written rather than as
+ * `[object Object]` — the parsers interpolate it into a message the user reads.
+ */
+export const describeValue = (value: unknown) =>
+  typeof value === 'string' ? value : (JSON.stringify(value) ?? 'unknown')

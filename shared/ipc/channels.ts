@@ -19,6 +19,10 @@ export const ipcChannels = {
     update: 'settings:update',
     changed: 'settings:changed',
   },
+  log: {
+    error: 'log:error',
+    openFolder: 'log:openFolder',
+  },
   tools: {
     list: 'tools:list',
   },
@@ -40,6 +44,7 @@ export const ipcChannels = {
     pick: 'skills:pick',
     inspect: 'skills:inspect',
     list: 'skills:list',
+    discoverable: 'skills:discoverable',
     reveal: 'skills:reveal',
   },
   commands: {
@@ -81,6 +86,7 @@ export const ipcChannels = {
     regenerate: 'chat:regenerate',
     editResend: 'chat:editResend',
     rollback: 'chat:rollback',
+    rollbackPreview: 'chat:rollbackPreview',
     abort: 'chat:abort',
     compact: 'chat:compact',
     answerQuestion: 'chat:answerQuestion',
@@ -88,6 +94,10 @@ export const ipcChannels = {
     answerApproval: 'chat:answerApproval',
     setModel: 'chat:setModel',
     setEffort: 'chat:setEffort',
+    setMode: 'chat:setMode',
+    modes: 'chat:modes',
+    revealMode: 'chat:revealMode',
+    openModesFolder: 'chat:openModesFolder',
     refreshContext: 'chat:refreshContext',
     renameSession: 'chat:renameSession',
     archive: 'chat:archive',

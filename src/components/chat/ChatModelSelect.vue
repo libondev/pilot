@@ -2,7 +2,8 @@
 import type { ChatModelRef, ChatThinkingLevel } from '../../../shared/chat/chat.js'
 import { computed, ref, watch } from 'vue'
 import { clampThinkingLevel, isChatThinkingLevel } from '../../../shared/chat/chat.js'
-import { chatModelOptions, modelValueOf, parseModelValue } from '../../composables/chat/catalog.js'
+import { modelValueOf, parseModelValue } from '../../../shared/chat/chat.js'
+import { chatModelOptions } from '../../composables/chat/catalog.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 
 const props = defineProps<{
@@ -84,7 +85,7 @@ const change = (value: unknown) => {
   <PSelect
     variant="ghost"
     :suffix-icon="false"
-    position="top-start"
+    position="top-end"
     class="chat-model-select"
     :model-value="current"
     :options="chatModelOptions"
@@ -125,9 +126,3 @@ const change = (value: unknown) => {
     </template>
   </PSelect>
 </template>
-
-<style>
-.chat-model-select > .pxd-button {
-  border-end-start-radius: var(--radius-lg);
-}
-</style>

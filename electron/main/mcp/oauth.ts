@@ -7,7 +7,6 @@ import type {
 import {
   adaptOAuthProvider,
   authorizeMcp,
-  McpOAuthAuthorizationRequiredError,
   McpOAuthProvider,
   OAuthCallbackServer,
 } from '@earendil-works/pi-mcp/oauth'
@@ -33,11 +32,11 @@ export class NeedsAuthorizationError extends Error {
   }
 }
 
-const readState = (serverId: string): McpOAuthState | undefined => {
+const readState = async (serverId: string): Promise<McpOAuthState | undefined> => {
   let raw: string
 
   try {
-    raw = credentialStore.get(mcpOAuthCredentialId(serverId))
+    raw = await credentialStore.get(mcpOAuthCredentialId(serverId))
   } catch (error) {
     // No entry yet is the normal first-run state, not a failure
     if (error instanceof CredentialError && error.code === 'missing') {
@@ -57,8 +56,8 @@ const readState = (serverId: string): McpOAuthState | undefined => {
 
 const storeOf = (serverId: string): McpOAuthStateStore => ({
   load: () => readState(serverId),
-  save: (state) => {
-    credentialStore.set(mcpOAuthCredentialId(serverId), JSON.stringify(state))
+  save: async (state) => {
+    await credentialStore.set(mcpOAuthCredentialId(serverId), JSON.stringify(state))
   },
 })
 
@@ -112,8 +111,9 @@ const completionPage = (page: { ok: boolean; message?: string }) =>
  * connection. A stored refresh token that still works signs in without the browser at all.
  */
 export const authorizeServer = async (serverId: string, serverUrl: string) => {
+  const stored = await readState(serverId)
   const registered = (
-    readState(serverId)?.clientInformation as { redirect_uris?: readonly string[] } | undefined
+    stored?.clientInformation as { redirect_uris?: readonly string[] } | undefined
   )?.redirect_uris?.map((uri) => new URL(uri).port)
   const listenOptions = { timeoutMs: callbackTimeoutMs, renderPage: completionPage }
 
@@ -153,6 +153,3 @@ export const authorizeServer = async (serverId: string, serverUrl: string) => {
     await callback.close()
   }
 }
-
-// Re-exported so callers do not have to reach into the pi-mcp oauth subpath themselves
-export { McpOAuthAuthorizationRequiredError }

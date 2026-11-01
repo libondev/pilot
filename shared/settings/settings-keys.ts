@@ -25,6 +25,8 @@ export const settingsKeys = {
   chat: {
     defaultModel: 'chat.defaultModel',
     efforts: 'chat.efforts',
+    // The agent mode a new conversation starts in: the last one picked, like the model
+    mode: 'chat.mode',
     sendMode: 'chat.sendMode',
     // The empty conversation each workspace is on its way to, so its URL survives a reload
     drafts: 'chat.drafts',
@@ -44,6 +46,13 @@ export const settingsKeys = {
     approvalMode: 'tools.approvalMode',
     // The "always" answers, one rule per tool and scope
     approvals: 'tools.approvals',
+    // The model the explore sub-agent runs on, encoded "provider/model"; empty is "inherit"
+    subagentModel: 'tools.subagentModel',
+  },
+  prompt: {
+    // The user's own standing block: behavior and tone for every conversation, on top of Pilot's
+    // built-in prompt rather than instead of it
+    custom: 'prompt.custom',
   },
   instructions: {
     files: 'instructions.files',

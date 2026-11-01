@@ -1,15 +1,12 @@
 <script lang="ts" setup>
 import type { ChatContainer } from '../../../shared/chat/chat.js'
+import type { TreeOption } from 'pxd'
 import { computed } from 'vue'
 import { setChatArchived } from '../../composables/chat/conversations.js'
-import {
-  containerOf,
-  sessionOf,
-  type SidebarNode,
-} from '../../composables/layout/use-sidebar-tree.js'
+import { containerOf, sessionOf } from '../../composables/layout/use-sidebar-tree.js'
 
 const props = defineProps<{
-  node: SidebarNode
+  node: TreeOption
   archivedView: boolean
   confirming: boolean
 }>()

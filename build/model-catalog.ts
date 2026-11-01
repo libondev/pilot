@@ -33,6 +33,17 @@ const project = async (): Promise<Projection> => {
       models[modelId] = {
         ...(model.limit?.context ? { context: model.limit.context } : {}),
         ...(model.limit?.output ? { output: model.limit.output } : {}),
+        // The catalog prices cache reads but not cache writes; the form falls back for the missing
+        // one, and a model left without a figure simply shows no cost
+        ...(model.cost
+          ? {
+              cost: {
+                ...(model.cost.input ? { input: model.cost.input } : {}),
+                ...(model.cost.output ? { output: model.cost.output } : {}),
+                ...(model.cost.cache_read ? { cacheRead: model.cost.cache_read } : {}),
+              },
+            }
+          : {}),
       }
     }
 

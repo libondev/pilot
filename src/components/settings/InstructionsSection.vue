@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import type {
   DiscoveredInstructionFile,
-  InstructionFileEntry,
   InstructionFileInfo,
 } from '../../../shared/settings/instructions.js'
+import type { PathSourceEntry } from '../../../shared/settings/path-source.js'
 import { computed, onMounted, ref, watch } from 'vue'
-import { containers, lastChat } from '../../composables/chat/state.js'
+import {
+  usePathSources,
+  useWorkspaceRootPaths,
+} from '../../composables/settings/use-path-sources.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
-import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingsSection from './SettingsSection.vue'
 
@@ -19,31 +21,55 @@ import SettingsSection from './SettingsSection.vue'
 
 const { t, n } = useI18n()
 
-const entries = computed(() => appSettings.value.instructionFiles)
+const { entries, paths, error, run, add, remove, toggle } = usePathSources(
+  'instructionFiles',
+  (client) => client.instructions.pick(),
+)
+
 const info = ref<Record<string, InstructionFileInfo>>({})
-const error = ref('')
 
-const paths = computed(() => entries.value.map((entry) => entry.path))
+/**
+ * The custom block. PTextarea is controlled by model-value, so the typed text lives here until it is
+ * committed; `committed` is what the settings file currently holds, which is what lets a change made
+ * elsewhere (another window, or the CLI) replace the draft without throwing away half-typed text on
+ * every unrelated settings update.
+ */
+const customDraft = ref(appSettings.value.customPrompt)
+let committed = appSettings.value.customPrompt
 
-/** The workspace the discovered list reflects: the open conversation's, else the first with roots. */
-const rootPaths = computed(() => {
-  const id = lastChat.value?.containerId
-  const container =
-    containers.value.find((entry) => entry.id === id) ??
-    containers.value.find((entry) => entry.kind !== 'default' && entry.roots.length > 0)
+watch(
+  () => appSettings.value.customPrompt,
+  (value) => {
+    if (value !== committed) {
+      committed = value
+      customDraft.value = value
+    }
+  },
+)
 
-  // Spread: container roots come out of reactive state, and the IPC clone rejects proxies
-  return container ? [...container.roots].map((root) => root.path) : []
-})
+const commitCustomPrompt = (value: unknown) => {
+  const text = typeof value === 'string' ? value : customDraft.value
 
-const discovered = ref<DiscoveredInstructionFile[]>([])
-
-const refresh = async () => {
-  if (!api) {
+  if (text === committed) {
     return
   }
 
-  try {
+  committed = text
+  customDraft.value = text
+  void setSetting('customPrompt', text)
+}
+
+/** The workspace the discovered list reflects. */
+const rootPaths = useWorkspaceRootPaths()
+
+const discovered = ref<DiscoveredInstructionFile[]>([])
+
+const refresh = () =>
+  run(async () => {
+    if (!api) {
+      return
+    }
+
     const chain = await api.instructions.discovered(rootPaths.value)
 
     discovered.value = chain
@@ -55,75 +81,29 @@ const refresh = async () => {
     ])
 
     info.value = Object.fromEntries(measured.map((row) => [row.path, row]))
-  } catch (cause) {
-    error.value = errorText(cause)
-  }
-}
+  })
 
 onMounted(refresh)
 // Adding or removing a row changes what has to be measured; a switch does not
 watch(() => paths.value.join('\n'), refresh)
 watch(rootPaths, refresh)
 
-/** Copied field by field: an array held in reactive state carries proxies the IPC clone rejects. */
-const plain = (list: readonly InstructionFileEntry[]) =>
-  list.map((entry) => ({ path: entry.path, enabled: entry.enabled }))
-
-const add = async () => {
-  if (!api) {
-    return
-  }
-
-  try {
-    const picked = await api.instructions.pick()
-    const known = new Set(paths.value)
-    const added = picked.filter((path) => !known.has(path))
-
-    if (added.length) {
-      await setSetting('instructionFiles', [
-        ...plain(entries.value),
-        ...added.map((path) => ({ path, enabled: true })),
-      ])
-    }
-  } catch (cause) {
-    error.value = errorText(cause)
-  }
-}
-
-const remove = (path: string) =>
-  void setSetting('instructionFiles', plain(entries.value.filter((entry) => entry.path !== path)))
-
-const toggle = (path: string, value: unknown) => {
-  if (typeof value !== 'boolean') {
-    return
-  }
-
-  void setSetting(
-    'instructionFiles',
-    plain(
-      entries.value.map((entry) => (entry.path === path ? { ...entry, enabled: value } : entry)),
-    ),
-  )
-}
-
-const nameOf = (entry: InstructionFileEntry) =>
+const nameOf = (entry: PathSourceEntry) =>
   info.value[entry.path]?.name ?? entry.path.split(/[\\/]/).pop() ?? entry.path
 
 const metaOf = (path: string) => {
   const row = info.value[path]
+  const bytes = row?.bytes ?? 0
+  const tokens = row?.tokens ?? 0
+  const size = bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`
 
-  if (!row) {
-    return '0 B · ≈ 0 tokens'
-  }
-
-  const size = row.bytes < 1024 ? `${row.bytes} B` : `${(row.bytes / 1024).toFixed(1)} KB`
-  const tokens = t('settings.instructions.tokens', { count: n(row.tokens, 'tokens') }, row.tokens)
-
-  return [size, tokens].filter(Boolean).join(' · ')
+  return [size, t('settings.instructions.tokens', { count: n(tokens, 'tokens') }, tokens)].join(
+    ' · ',
+  )
 }
 
 /** The line a row leads with: where the file sits in the injection order, disabled files excepted. */
-const priorityLine = (entry: InstructionFileEntry) => {
+const priorityLine = (entry: PathSourceEntry) => {
   const rank = priorityOf(entry)
 
   return rank === null
@@ -134,7 +114,7 @@ const priorityLine = (entry: InstructionFileEntry) => {
 const reveal = (path: string) => void api?.instructions.reveal(path)
 
 /** Injection rank among the user's enabled files; a disabled row injects nothing and gets none. */
-const priorityOf = (entry: InstructionFileEntry): number | null => {
+const priorityOf = (entry: PathSourceEntry): number | null => {
   let rank = 0
 
   for (const item of entries.value) {
@@ -164,6 +144,27 @@ const discoveredBase = computed(() => entries.value.filter((entry) => entry.enab
         {{ t('settings.instructions.add') }}
       </PButton>
     </template>
+
+    <div class="space-y-2">
+      <div>
+        <div class="text-sm font-medium text-foreground">
+          {{ t('settings.customPrompt.label') }}
+        </div>
+        <p class="text-xs mt-0.5 text-foreground-secondary">
+          {{ t('settings.customPrompt.description') }}
+        </p>
+      </div>
+
+      <PTextarea
+        v-model="customDraft"
+        :rows="5"
+        :max-length="20000"
+        trim-overflow
+        show-word-limit
+        :placeholder="t('settings.customPrompt.placeholder')"
+        @change="commitCustomPrompt"
+      />
+    </div>
 
     <p class="text-xs text-foreground-secondary">
       {{ t('settings.instructions.workspaceHint') }}

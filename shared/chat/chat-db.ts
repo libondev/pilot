@@ -16,7 +16,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 19
+const schemaVersion = 24
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
@@ -43,6 +43,9 @@ const sessionsBody = `
   model_id    text    not null,
   effort      text    not null default 'off'
                       check (effort in (${effortCheckValues})),
+  -- The conversation's agent mode: 'agent' by default, or the id of a user-defined mode file. No
+  -- CHECK on purpose — the set of ids is open, and a mode whose file was deleted falls back.
+  mode        text    not null default 'agent',
   container_id text,
   -- The todoList tool's plan, as JSON; null on every conversation that never had one.
   todos       text,
@@ -65,7 +68,7 @@ const sessionsBody = `
 // The copy statement names columns explicitly: an `insert ... select *` breaks once a column lands
 // mid-table in the schema but sits at the end of an older database that got it via ALTER.
 const sessionsColumns =
-  'id, version, title, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, todos, system_prompt, tool_names, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens'
+  'id, version, title, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, mode, container_id, todos, system_prompt, tool_names, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens'
 
 const schema = `
 create table if not exists containers (
@@ -101,6 +104,10 @@ create table if not exists messages (
   cache_write_tokens integer,
   total_tokens       integer,
   context_breakdown  text,
+  cost_usd           real,
+  -- 0 while a run is still writing this reply: the row exists from the first token, so a request
+  -- rebuilt at any moment is the whole conversation
+  finished           integer not null default 1,
   duration_ms        integer,
   unique (session_id, seq)
 ) strict;
@@ -118,21 +125,6 @@ create table if not exists runs (
 
 create index if not exists runs_open on runs (ended_at) where ended_at is null;
 
-create table if not exists run_chunks (
-  run_id  text    not null references runs (id) on delete cascade,
-  seq     integer not null,
-  content text    not null,
-  primary key (run_id, seq)
-) strict;
-
--- The last parts snapshot of a run in flight: thinking and tool steps, which the chunks do not carry.
--- One row per run, replaced on every snapshot, so recovery can show the whole trajectory instead of
--- a wall of text.
-create table if not exists run_parts (
-  run_id text not null primary key references runs (id) on delete cascade,
-  parts  text not null
-) strict;
-
 -- Two things live here: a conversation that was opened but never sent (provider_id/model_id set),
 -- and the unsent text of any conversation, including a started one (provider_id/model_id null).
 -- Neither is a session, so an abandoned draft can never show up as an empty conversation.
@@ -146,6 +138,52 @@ create table if not exists drafts (
 ) strict;
 
 create index if not exists drafts_by_updated on drafts (updated_at);
+
+-- One row per turn that changed files: the state of those files just before the turn ran. seq is the
+-- prompt's seq, so a rollback to a message finds every checkpoint it has to undo, and a cut that
+-- removes messages takes them with it.
+create table if not exists checkpoints (
+  id         text    primary key,
+  session_id text    not null references sessions (id) on delete cascade,
+  message_id text    not null,
+  seq        integer not null,
+  created_at text    not null
+) strict;
+
+create index if not exists checkpoints_by_session on checkpoints (session_id, seq);
+
+-- before_hash names a blob under the snapshots folder; null means the file did not exist yet, so a
+-- rollback deletes it. after_hash is the content the turn left behind, kept for the one thing a hash
+-- can decide: whether the file was touched by something else since.
+create table if not exists checkpoint_files (
+  checkpoint_id text    not null references checkpoints (id) on delete cascade,
+  path          text    not null,
+  before_hash   text,
+  existed       integer not null,
+  after_hash    text,
+  primary key (checkpoint_id, path)
+) strict;
+
+-- Content addressed: one row per distinct content, refs kept by the triggers below so deleting a
+-- checkpoint nobody needs any more drops its blobs without a full sweep.
+create table if not exists snapshot_blobs (
+  hash       text    primary key,
+  size       integer not null,
+  refs       integer not null default 0,
+  created_at text    not null
+) strict;
+
+create trigger if not exists snapshot_blob_kept after insert on checkpoint_files
+when new.before_hash is not null
+begin
+  update snapshot_blobs set refs = refs + 1 where hash = new.before_hash;
+end;
+
+create trigger if not exists snapshot_blob_released after delete on checkpoint_files
+when old.before_hash is not null
+begin
+  update snapshot_blobs set refs = refs - 1 where hash = old.before_hash;
+end;
 `
 
 let connection: DatabaseSync | undefined
@@ -185,6 +223,12 @@ const addedColumns = [
   { table: 'messages', column: 'cache_write_tokens', definition: 'integer' },
   // Null on every reply written before the prompt was split into its parts.
   { table: 'messages', column: 'context_breakdown', definition: 'text' },
+  // What the reply cost at the model's catalog price, when the catalog knows one.
+  { table: 'messages', column: 'cost_usd', definition: 'real' },
+  // Every row written before this column existed is a finished reply.
+  { table: 'messages', column: 'finished', definition: 'integer not null default 1' },
+  // Every conversation predating modes runs in the full-tool default. No CHECK: ids are open.
+  { table: 'sessions', column: 'mode', definition: "text not null default 'agent'" },
   // Null on every conversation written before the todoList tool existed: no plan to show.
   { table: 'sessions', column: 'todos', definition: 'text' },
   // Null on every conversation that started before the prompt was frozen: its next turn stores one.
@@ -204,6 +248,24 @@ const missingColumns = (db: DatabaseSync) =>
 
     return !columns.some((info) => info.name === column)
   })
+
+/** Whether the sessions table still carries the closed mode CHECK a v22 build created. */
+const hasModeCheck = (db: DatabaseSync) => {
+  const row = db
+    .prepare("select sql from sqlite_master where type = 'table' and name = 'sessions'")
+    .get() as { sql?: string } | undefined
+
+  return Boolean(row?.sql?.includes('check (mode in'))
+}
+
+/** Rows in `messages`, or 0 before the table exists. */
+const messageCount = (db: DatabaseSync) => {
+  try {
+    return Number((db.prepare('select count(*) as c from messages').get() as { c: number }).c)
+  } catch {
+    return 0
+  }
+}
 
 // The effort CHECK is baked in when the table is created: `create table if not exists` never
 // refreshes it, and the column already existing means no ALTER runs, so a level added to
@@ -300,10 +362,25 @@ const migrate = (db: DatabaseSync) => {
   const row = db.prepare('pragma user_version').get() as { user_version?: number } | undefined
   const current = Number(row?.user_version ?? 0)
 
+  // Applied before the early return and outside the transaction on purpose: every statement in it is
+  // `if not exists`, so it is a no-op on a database that already has everything — and it is the only
+  // thing that heals a table added without a version bump. `missingColumns` covers columns; a new
+  // table leaves no trace in `pragma table_info`, so relying on the version alone loses it silently.
+  db.exec(schema)
+
   // The columns decide, not the version alone: a database stamped with the current version by a
   // build that shipped the schema without its migration still has to be repaired.
   if (current >= schemaVersion && !missingColumns(db).length) {
     return
+  }
+
+  // Dropping `sessions` cascades into `messages` and `runs` while foreign keys are on, and
+  // `pragma foreign_keys` is a no-op inside a transaction — so the switch has to happen before the
+  // BEGIN rather than around the DROP. Getting this wrong once deleted every message on disk.
+  const rebuildSessions = hasModeCheck(db)
+
+  if (rebuildSessions) {
+    db.exec('pragma foreign_keys = off')
   }
 
   db.exec('begin immediate')
@@ -324,6 +401,32 @@ const migrate = (db: DatabaseSync) => {
       db.exec(`alter table ${table} add column ${column} ${definition}`)
     }
 
+    // A reply is written into its own row from the first token now, so the journal these two tables
+    // held has nowhere to be ahead of — and a run interrupted by this upgrade loses at most its
+    // in-flight snapshot
+    db.exec('drop table if exists run_chunks')
+    db.exec('drop table if exists run_parts')
+
+    // A mode id is the name of a user-defined file, so the closed CHECK a v22 table carries would
+    // reject every custom mode. The rebuild copies every column and drops the constraint with the
+    // table it lived on; the foreign keys were turned off before this transaction began.
+    if (rebuildSessions) {
+      const before = messageCount(db)
+
+      db.exec(`create table sessions_new (${sessionsBody}) strict`)
+      db.prepare(
+        `insert into sessions_new (${sessionsColumns}) select ${sessionsColumns} from sessions`,
+      ).run()
+      db.exec('drop table sessions')
+      db.exec('alter table sessions_new rename to sessions')
+
+      // The rebuild moves conversations, never their transcript: a count that shrank means the
+      // switch above did not take, so the rollback is what keeps the messages
+      if (messageCount(db) < before) {
+        throw new Error('sessions rebuild lost messages')
+      }
+    }
+
     splitRunStatus(db)
     upgradeRoots(db)
 
@@ -341,6 +444,10 @@ const migrate = (db: DatabaseSync) => {
     db.exec('rollback')
 
     throw error
+  } finally {
+    if (rebuildSessions) {
+      db.exec('pragma foreign_keys = on')
+    }
   }
 }
 

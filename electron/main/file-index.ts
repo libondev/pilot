@@ -25,7 +25,7 @@ const YIELD_EVERY = 64
 
 // Anything a build, a dependency manager or a home directory's own furniture writes: large,
 // generated, and never worth mentioning. Only the walk needs this: git already knows what to ignore.
-const SKIP_DIRS = new Set([
+export const SKIP_DIRS = new Set([
   '.android',
   '.bun',
   '.cargo',
@@ -73,7 +73,7 @@ const keyOf = (roots: readonly NamedRoot[]) =>
   roots.map((root) => `${root.label}\u0000${root.path}`).join('\u0001')
 
 /** What git knows about `dir`: tracked files plus untracked ones no ignore rule covers. */
-const listWithGit = (dir: string): Promise<string[] | null> =>
+export const listWithGit = (dir: string): Promise<string[] | null> =>
   new Promise((resolve) => {
     execFile(
       'git',

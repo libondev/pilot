@@ -58,6 +58,8 @@ type ToolDefinition<TSchema extends z.ZodType> = {
   guideline?: string
   defaultEnabled?: boolean
   locked?: boolean
+  /** Declared from the start even while lazy loading is on. */
+  core?: boolean
   /** Receives the arguments already parsed against `schema`. */
   execute: (params: z.infer<TSchema>, host: ToolHost) => Promise<AgentToolResult<unknown>>
 }
@@ -69,6 +71,7 @@ export const defineTool = <TSchema extends z.ZodType>(
   group: definition.group,
   defaultEnabled: definition.defaultEnabled,
   locked: definition.locked,
+  core: definition.core,
   guideline: definition.guideline,
   create: (host) => ({
     name: definition.name,

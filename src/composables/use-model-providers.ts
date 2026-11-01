@@ -75,7 +75,10 @@ const refreshStatus = async () => {
   try {
     applyStatus(await api.credentials.status())
   } catch (cause) {
-    console.warn('[providers] credential status read failed:', cause)
+    api.log.error(
+      'credential status read failed',
+      cause instanceof Error ? (cause.stack ?? cause.message) : String(cause),
+    )
   }
 }
 

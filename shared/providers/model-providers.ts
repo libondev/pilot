@@ -1,5 +1,6 @@
 import type { ChatThinkingLevel } from '../chat/chat.js'
 import type {
+  ModelCostRates,
   ModelDefinition,
   ModelProvider,
   ModelProviderConfig,
@@ -9,7 +10,7 @@ import type {
 } from './model-provider-schema.js'
 import { isChatThinkingLevel, modelThinkingLevels } from '../chat/chat.js'
 import { AppError } from '../core/app-error.js'
-import { isRecord } from '../core/guards.js'
+import { describeValue, isRecord } from '../core/guards.js'
 import { isCredentialId } from '../credentials/credentials.js'
 import { patchJsonFile, readJson, dataPath } from '../storage/json-file.js'
 import {
@@ -33,9 +34,6 @@ const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0
 
 // Error params are strings, so an invalid value is reported as written rather than as [object Object]
-const describe = (value: unknown) =>
-  typeof value === 'string' ? value : (JSON.stringify(value) ?? 'unknown')
-
 const parsePositiveInteger = (value: unknown, code: string) => {
   if (value === undefined) {
     return undefined
@@ -62,7 +60,7 @@ const parseThinkingLevelAliases = (
   }
 
   if (!isRecord(value)) {
-    throw new AppError('models.model.thinkingLevelAliasesInvalid', { level: describe(value) })
+    throw new AppError('models.model.thinkingLevelAliasesInvalid', { level: describeValue(value) })
   }
 
   const aliases: ThinkingLevelAliases = {}
@@ -81,6 +79,49 @@ const parseThinkingLevelAliases = (
   }
 
   return Object.keys(aliases).length > 0 ? aliases : undefined
+}
+
+/** Prices are per million tokens, so a rate is a small positive number; 0 is "free", not "unknown". */
+const parseModelCost = (value: unknown): ModelCostRates | undefined => {
+  if (value === undefined || value === null) {
+    return undefined
+  }
+
+  if (!isRecord(value)) {
+    throw new AppError('models.model.costInvalid')
+  }
+
+  const rateOf = (field: keyof ModelCostRates) => {
+    const raw = value[field]
+
+    if (raw === undefined || raw === null) {
+      return undefined
+    }
+
+    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+      throw new AppError('models.model.costInvalid')
+    }
+
+    return raw
+  }
+
+  const input = rateOf('input')
+  const output = rateOf('output')
+
+  // A price with no input rate cannot price a request, and a half-filled pair is a typo, not a rate
+  if (input === undefined || output === undefined) {
+    throw new AppError('models.model.costInvalid')
+  }
+
+  const cacheRead = rateOf('cacheRead')
+  const cacheWrite = rateOf('cacheWrite')
+
+  return {
+    input,
+    output,
+    ...(cacheRead === undefined ? {} : { cacheRead }),
+    ...(cacheWrite === undefined ? {} : { cacheWrite }),
+  }
 }
 
 const parseModel = (value: unknown): ModelDefinition => {
@@ -112,7 +153,7 @@ const parseModel = (value: unknown): ModelDefinition => {
       // `off` is a stop of its own: a list that carries it says the endpoint accepts being
       // switched off, which is what puts that stop in the chat's effort slider
       if (!isChatThinkingLevel(entry)) {
-        throw new AppError('models.model.thinkingLevelsInvalid', { level: describe(entry) })
+        throw new AppError('models.model.thinkingLevelsInvalid', { level: describeValue(entry) })
       }
 
       if (!levels.includes(entry)) {
@@ -132,6 +173,7 @@ const parseModel = (value: unknown): ModelDefinition => {
   }
 
   const thinkingLevelAliases = parseThinkingLevelAliases(value.thinkingLevelAliases, levels)
+  const cost = parseModelCost(value.cost)
 
   return {
     id: value.id.trim(),
@@ -140,6 +182,7 @@ const parseModel = (value: unknown): ModelDefinition => {
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(levels.length > 0 ? { thinkingLevels: levels } : {}),
     ...(thinkingLevelAliases ? { thinkingLevelAliases } : {}),
+    ...(cost ? { cost } : {}),
   }
 }
 
@@ -209,18 +252,18 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
   const protocol = value.protocol
 
   if (!isModelProviderProtocol(protocol)) {
-    throw new AppError('models.provider.protocolUnknown', { protocol: describe(protocol) })
+    throw new AppError('models.provider.protocolUnknown', { protocol: describeValue(protocol) })
   }
 
   const auth = value.auth
 
   if (!isModelProviderAuth(auth)) {
-    throw new AppError('models.provider.authUnknown', { auth: describe(auth) })
+    throw new AppError('models.provider.authUnknown', { auth: describeValue(auth) })
   }
 
   if (value.thinkingFormat !== undefined) {
-    throw new AppError('models.provider.thinkingFormatRemoved', {
-      thinkingFormat: describe(value.thinkingFormat),
+    throw new AppError('models.provider.thinkingFormatRemoved', undefined, {
+      detail: `thinkingFormat: ${describeValue(value.thinkingFormat)}`,
     })
   }
 

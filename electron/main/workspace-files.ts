@@ -1,8 +1,7 @@
 import type { WorkspaceRoot } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import { ipcMain } from 'electron'
-import { homedir } from 'node:os'
-import { nameWorkspaceRoots } from '../../shared/chat/workspace-roots.js'
+import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { indexedPathOf, searchWorkspaceFiles } from './file-index.js'
 import { recordUsage } from './mention-usage.js'
@@ -23,13 +22,7 @@ const parseRoots = (value: unknown): WorkspaceRoot[] =>
     : []
 
 /** Labels as the prompt lists them, so a mention and a path the model writes agree. */
-const rootsOf = (value: unknown): NamedRoot[] => {
-  const named = nameWorkspaceRoots(parseRoots(value))
-
-  // A conversation filed under no workspace runs in the home directory, so that is what a mention
-  // can point at — the same folder the tools resolve against
-  return named.length ? named : [{ label: 'home', path: homedir() }]
-}
+const rootsOf = (value: unknown): NamedRoot[] => namedRootsOrHome(parseRoots(value))
 
 export const registerWorkspaceFiles = () => {
   ipcMain.handle(ipcChannels.files.search, (_event, roots: unknown, query: unknown) =>

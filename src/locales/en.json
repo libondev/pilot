@@ -4,20 +4,20 @@
   },
   "chat": {
     "newChat": "New chat",
-    "newChatShortcut": "New chat (Ctrl+N)",
-    "untitled": "New chat",
+    "newChatShortcut": "New chat ({mod}+N)",
+    "untitled": "Untitled chat",
     "noSessions": "No conversations yet",
-    "empty": "Send a message to start the conversation.",
     "pickModel": "Pick a model to start the conversation.",
     "send": "Send",
-    "stop": "Stop",
     "thinking": "Thinking…",
     "thought": "Thought",
     "thoughtFor": "Thought for {duration}",
+    "waiting": "Waiting for the model…",
     "effort": {
       "label": "Thinking effort"
     },
     "model": "Model",
+    "agentMode": "Mode",
     "loading": "Loading…",
     "archive": "Archive chat",
     "unarchive": "Restore chat",
@@ -28,7 +28,7 @@
     "cancel": "Cancel",
     "workspace": "Workspaces",
     "defaultWorkspace": "Default workspace",
-    "defaultWorkspaceHint": "Default workspace",
+    "defaultWorkspaceHint": "A conversation with no folder of its own",
     "pickWorkspace": "Choose a workspace",
     "pickWorkspaceHint": "A conversation is filed under a workspace, so Pilot can work inside its paths.",
     "createWorkspace": "Create workspace",
@@ -44,29 +44,35 @@
       "running": "Running",
       "done": "Completed, not opened yet",
       "error": "Finished with an error, not opened yet",
-      "interrupted": "Interrupted by the app closing, not opened yet"
+      "interrupted": "Interrupted by the app closing, not opened yet",
+      "waiting": {
+        "approval": "Waiting for you to allow a tool call",
+        "question": "Waiting for your answer",
+        "limit": "Waiting for you to decide whether the run goes on"
+      }
     },
     "noModels": "No models are configured with an available key.",
     "configure": "Open settings",
     "interrupted": "This reply was cut off when the app closed unexpectedly. The text above is the last snapshot that was saved.",
     "tokens": "{count} token | {count} tokens",
-    "contextUsage": "{used} / {limit} tokens ({percent}%)",
-    "contextUsageEstimated": "≈ {used} / {limit} tokens ({percent}%)",
-    "contextUsageUnknown": "- / {limit} tokens",
+    "contextUsage": "{used} / {limit} tokens · {percent}% left",
+    "contextUsageEstimated": "≈ {used} / {limit} tokens · {percent}% left",
+    "contextUsageUnknown": "— / {limit} tokens",
     "cacheHitRate": "Cache hit rate: {percent}%",
+    "costTurn": "Last reply {cost}",
+    "costTotal": "Conversation {cost}",
     "context": {
       "systemPrompt": "System prompt",
       "skills": "Skills",
       "tools": "Tool schemas",
       "messages": "Messages",
-      "prompt": "Prompt",
       "output": "Output",
-      "total": "Total",
       "estimated": "Estimated from the last compaction; the next reply replaces it.",
       "compact": "Compact history",
       "compacting": "Compacting…",
       "compacted": "History compacted. The messages stay in the conversation.",
-      "compactNoop": "Nothing to compact yet.",
+      "compactNoCut": "Nothing to compact yet: a cut needs two complete exchanges to fold away.",
+      "compactNotWorth": "Nothing to compact: a summary would cost more than it saves right now.",
       "compactFailed": "The history could not be compacted. Nothing was changed."
     },
     "duration": "{seconds}s",
@@ -74,25 +80,29 @@
     "fork": "Fork from here",
     "rollback": "Roll back to here",
     "rollbackConfirm": {
-      "title": "Roll back",
-      "description": "This prompt and everything after it will be removed and the prompt goes back into the composer.",
+      "title": "Rewind to this message",
+      "description": "Messages are cut here. Files changed by the turns after it can be put back too.",
+      "summary": "{messages} messages · {files} files",
+      "both": "Messages and files",
+      "conversation": "Messages only",
+      "code": "Files only",
       "cancel": "Cancel",
-      "confirm": "Roll back"
+      "failed": "{count} files could not be restored."
     },
     "refreshContext": {
       "title": "Refresh prompt & tools",
-      "description": "The next message rebuilds this conversation's system prompt and tool set from the current settings. The provider's cached context is discarded and re-billed in full.",
+      "description": "The next message rebuilds the system prompt and tool set from the current settings. The provider's cached context is discarded and billed again in full.",
       "cancel": "Cancel",
       "confirm": "Refresh"
     },
     "copy": "Copy reply",
-    "modeMenu": "Send options",
     "mode": {
       "queue": "Queue message",
       "queueDescription": "Send when the current reply finishes",
       "interject": "Interject",
       "interjectDescription": "Stop the current reply and send right away"
     },
+    "modeSwitched": "Switched to {mode}",
     "hint": {
       "commands": "/ for commands",
       "files": "{'@'} to mention files"
@@ -100,7 +110,8 @@
     "scope": {
       "global": "Global",
       "workspace": "Workspace",
-      "imported": "Imported"
+      "imported": "Imported",
+      "builtin": "Built-in"
     },
     "mention": {
       "builtin": "Built-in",
@@ -110,21 +121,20 @@
       "noMatch": "Nothing matches."
     },
     "builtin": {
-      "commit": "Commit the working tree; the message follows the repository's history, or Conventional Commits",
-      "compact": "Summarise the older part of this conversation",
+      "commit": "Commit the changes, with a message in the style of the repository's history",
       "pull": "Pull the latest changes from the remote",
       "push": "Push the current branch to its remote",
-      "refresh": "Rebuild the system prompt and tool list"
+      "retry": "Resume the last task from where it was interrupted or failed"
     },
     "queueRemove": "Remove from queue",
     "editCancel": "Cancel",
-    "editingNotice": "Editing historical message, sending will be replaced.",
+    "editingNotice": "Editing an earlier message. Sending replaces it and everything after it.",
     "regenerate": "Regenerate",
     "pause": {
       "title": "Continue this reply?",
       "rounds": "This reply has already gone back to the model {used} times, which is the limit in settings.",
       "calls": "This reply has already run {used} tool calls, against a limit of {limit}.",
-      "extensions": "Extensions left: {left}.",
+      "extensions": "Continuations left: {left}.",
       "continue": "Keep going",
       "stop": "Stop"
     },
@@ -132,10 +142,28 @@
       "title": "Run this?",
       "always": "Always allow",
       "reasons": {
+        "app-config": "This changes Pilot's own configuration, which affects every conversation.",
         "dangerous": "This command matches a dangerous pattern and always needs confirmation.",
         "outside": "The target path is outside the workspace folders.",
-        "default": "This action writes files or runs commands, so it asks first.",
+        "default": "This writes files or runs commands, so Pilot asks first.",
         "guarded": "Every tool call asks first in the current approval mode."
+      }
+    },
+    "approvalMode": {
+      "label": "Tool approval",
+      "modes": {
+        "partial": {
+          "label": "Ask for writing",
+          "description": "Commands and file changes ask before they run."
+        },
+        "allow": {
+          "label": "Allow everything",
+          "description": "Tool calls run without asking."
+        },
+        "ask": {
+          "label": "Ask for everything",
+          "description": "Every tool call asks before it runs."
+        }
       }
     },
     "questionnaire": {
@@ -163,14 +191,21 @@
     "chat": {
       "busy": "This conversation is still running. Stop it before trying again.",
       "compactionFailed": "The history could not be compacted. Nothing was changed.",
+      "containerInvalid": "That workspace id is not valid.",
+      "containerMissing": "That workspace no longer exists.",
+      "editMissingPrompt": "That message is not a prompt, so it cannot be edited.",
       "invalid": "The request was invalid.",
       "keyMissing": "No API key is saved for {provider}.",
       "keyUnreadable": "The key for {provider} cannot be decrypted on this computer. Enter it again.",
       "modelMissing": "The selected model no longer exists. Pick another model.",
       "notFound": "This conversation does not exist.",
-      "providerDisabled": "The provider {provider} is disabled. Enable it in settings to use its models.",
+      "providerDisabled": "The provider {provider} is turned off. Turn it on in settings to use its models.",
+      "regenerateMissingReply": "The last message is not a reply, so there is nothing to regenerate.",
+      "rollbackMissingPrompt": "That message is not a prompt, so it cannot be rolled back to.",
       "runFailed": "Request failed: {message}",
-      "toolLimit": "This reply reached its tool budget and every extension was used. It was stopped."
+      "sessionIdInvalid": "That conversation id is not valid.",
+      "storeFailed": "Pilot could not save that change. Try again; if it keeps happening, open the log from Settings.",
+      "toolLimit": "This reply reached its tool budget with no continuations left, so it was stopped."
     },
     "cli": {
       "entry": {
@@ -247,13 +282,14 @@
       },
       "model": {
         "contextWindowInvalid": "Context window must be a positive number.",
+        "costInvalid": "A price needs both an input and an output rate, in dollars per million tokens, and neither may be negative.",
         "idDuplicate": "The model id \"{id}\" appears twice.",
         "idRequired": "Every model needs a non-empty id.",
         "maxEffortInvalid": "Max effort must be true or false.",
         "maxTokensInvalid": "Maximum output must be a positive number.",
         "reasoningInvalid": "Reasoning must be true or false.",
         "thinkingLevelAliasesInvalid": "The \"{level}\" thinking level has no valid custom name or sent value.",
-        "thinkingLevelsInvalid": "Thinking levels must be a list of \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\"."
+        "thinkingLevelsInvalid": "Thinking levels must be a list of \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\"; {level} is not one of them."
       },
       "provider": {
         "authUnknown": "Unknown provider authentication: {auth}.",
@@ -271,13 +307,14 @@
         "thinkingFormatRemoved": "The \"thinkingFormat\" field was replaced by \"thinkingParams\".",
         "thinkingParamsInvalid": "Thinking parameters must map \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\" to a JSON object."
       }
-    }
+    },
+    "unknown": "Something went wrong. Try again; if it keeps happening, open the log from Settings."
   },
   "header": {
     "hideSidebar": "Hide sidebar",
-    "hideSidebarShortcut": "Hide sidebar (Ctrl+B)",
+    "hideSidebarShortcut": "Hide sidebar ({mod}+B)",
     "showSidebar": "Show sidebar",
-    "showSidebarShortcut": "Show sidebar (Ctrl+B)"
+    "showSidebarShortcut": "Show sidebar ({mod}+B)"
   },
   "settings": {
     "backHome": "Back Home",
@@ -287,6 +324,11 @@
       "label": "Enable CLI"
     },
     "collapse": "Show less",
+    "customPrompt": {
+      "description": "Standing instructions for every conversation: tone, language, how much the assistant explains, what it must never do. It ranks with the shared ~/.agents/AGENTS.md, and a workspace's AGENTS.md overrides both. Applies to new conversations; an open one keeps its prompt until you refresh it.",
+      "label": "Custom prompt",
+      "placeholder": "For example: answer in Chinese, keep it short, skip the bullet lists for a one-line answer…"
+    },
     "expand": "Show more",
     "fonts": {
       "code": {
@@ -313,13 +355,12 @@
         "ancestor": "Ancestor directory",
         "root": "Workspace root"
       },
-      "workspaceHint": "Each directory on the way up to a workspace root contributes one context file — AGENTS.override.md, then AGENTS.md, then CLAUDE.md, most specific name wins. The shared ~/.agents/AGENTS.md is added to your list when it exists. Files injected later override the rules of the ones before them. A new conversation picks up the current instructions; one that is already open keeps the instructions it started with."
+      "workspaceHint": "Each directory up to a workspace root contributes one file: AGENTS.override.md, else AGENTS.md, else CLAUDE.md. ~/.agents/AGENTS.md joins the list when it exists. Later files override earlier ones."
     },
     "commands": {
       "add": "Add commands",
       "builtin": "Built-in commands",
-      "empty": "No commands yet. Add a markdown file with a description to ~/.agents/prompts or a workspace's .agents/prompts.",
-      "hint": "Sources you import are listed with their switches; below them is every command the composer offers, from imported sources and the automatic ~/.agents/prompts and per-workspace .agents/prompts alike. A workspace's command wins over a global one of the same name. Type / in the composer to insert one; the rest of its line fills the placeholders in its body.",
+      "hint": "The built-ins above ship with the app; a file of the same name in ~/.agents/commands replaces one. Commands come from the sources you import plus ~/.agents/commands and each workspace's .agents/commands, where a workspace's copy wins. Type / in the composer; anything after the command fills its placeholders.",
       "imported": "Imported sources",
       "noMatch": "No commands match the search.",
       "none": "No valid commands found — a source needs .md files with a description.",
@@ -328,18 +369,33 @@
       "search": "Filter commands by name, description or path",
       "sourceNames": "1 command | {count} commands"
     },
+    "chatModes": {
+      "allTools": "every tool",
+      "builtin": "Built-in",
+      "hint": "The three built-ins ship with the app; the rest are read from every .mode.md under ~/.agents/modes. Frontmatter carries name, description and an optional tools list, and the body is the mode's instructions. A tool name Pilot does not have is ignored, and a list that leaves nothing restricts nothing. Changes show up when the list is read again — reopen this page or refocus the window.",
+      "noMatch": "No modes match the search.",
+      "openFolder": "Open folder",
+      "reveal": "Show in folder",
+      "search": "Filter modes by name, description or path",
+      "tools": "Tools: {tools}"
+    },
+    "log": {
+      "label": "Log file",
+      "description": "Failures and context compactions are written here. Attach the file when you report a problem.",
+      "open": "Open log folder"
+    },
     "skills": {
       "add": "Add skills",
+      "discoverable": "Discoverable by the model — off leaves it to /name",
       "empty": "No skills yet. Add a skill folder or a single skill file, or put skills into ~/.agents/skills or a workspace's .agents/skills.",
-      "hint": "Sources you import are listed with their switches; below them is every skill the prompt holds, from imported sources and the automatic ~/.agents/skills and per-workspace .agents/skills alike. The model reads a skill's body with the read tool when a task matches it. A new conversation picks up the current skills.",
-      "manual": "Not offered to the model — manual use only",
+      "global": "Global",
+      "hint": "Skills are grouped by who sees them: first the ones every workspace reads, then each workspace's own .agents/skills. The model reads a skill's body when a task matches. A skill you switch off leaves the prompt but stays callable as /name.",
       "none": "No valid skills found — a source needs a SKILL.md or .md files with name and description frontmatter.",
       "remove": "Remove source",
       "reveal": "Show in folder",
       "search": "Filter skills by name, description or path",
       "noMatch": "No skills match the search.",
-      "sourceNames": "1 skill | {count} skills",
-      "sources": "Imported sources"
+      "sourceNames": "1 skill | {count} skills"
     },
     "language": {
       "description": "Choose the display language of the interface.",
@@ -388,10 +444,10 @@
     "motion": {
       "description": "Turn off interface animations and transitions.",
       "label": "Reduce motion",
-      "locked": "Your system is set to reduce motion, so animations are off here and this switch is locked. The system preference reflects an accessibility need, so the app follows it until you turn it off in your system settings."
+      "locked": "Your system asks for reduced motion, so animations are off and this switch is locked. Change the system setting to turn them back on."
     },
     "providers": {
-      "title": "Models",
+      "title": "Model providers",
       "description": "Connect the providers and models you want to use. API keys are encrypted and never leave this computer.",
       "add": "Add provider",
       "edit": "Edit provider",
@@ -444,6 +500,8 @@
         "modelName": "Display name (optional)",
         "contextWindow": "Context window",
         "maxTokens": "Max output",
+        "inputPrice": "Input price ($/M tokens)",
+        "outputPrice": "Output price ($/M tokens)",
         "thinking": "Supports thinking",
         "thinkingLevels": "Thinking levels",
         "toggleLimits": "Context and output limits",
@@ -481,7 +539,7 @@
         "title": "General"
       },
       "instructions": {
-        "description": "Markdown files added to the prompt of every conversation.",
+        "description": "Your own prompt block, plus the markdown files added to every conversation.",
         "title": "Instructions"
       },
       "mcp": {
@@ -493,8 +551,12 @@
         "title": "Commands"
       },
       "skills": {
-        "description": "Reusable playbooks the assistant loads by itself when a task matches one.",
+        "description": "Reusable playbooks the assistant loads by itself when a task matches one. A workspace's own skills are offered in that workspace only.",
         "title": "Skills"
+      },
+      "chatModes": {
+        "description": "The modes the composer offers: three built-ins, plus every .mode.md in ~/.agents/modes.",
+        "title": "Modes"
       },
       "tools": {
         "description": "What the assistant may use on this computer. A new conversation picks up changes, and turning a tool off also stops it in conversations that are already open.",
@@ -513,9 +575,15 @@
     },
     "tools": {
       "groups": {
+        "app": "Pilot",
         "chat": "Conversation",
         "mcp": "MCP",
         "workspace": "Files and commands"
+      },
+      "subagentModel": {
+        "label": "Explore sub-agent model",
+        "description": "Which model the explore tool runs its search on. It reads the codebase and returns a conclusion, so a cheaper model is often enough. Inherit uses the model of the conversation; a model that no longer exists falls back to inherit.",
+        "inherit": "Conversation model"
       },
       "lazy": {
         "description": "Start each conversation with the core tools and let the assistant load the rest when it needs them. Applies from a new conversation.",
@@ -526,21 +594,12 @@
         "label": "Tool calls per reply"
       },
       "maxExtensions": {
-        "description": "How many times you may let a reply go on after it reached its tool budget. 0 stops it at the limit without asking.",
-        "label": "Extensions per reply"
+        "description": "How many times a reply may continue past its tool budget. 0 stops it at the budget without asking.",
+        "label": "Continuations per reply"
       },
       "maxRounds": {
         "description": "How many times one reply may go back to the model after a tool call; calls made in parallel count as one round. Reaching it pauses the reply and asks whether to keep going.",
         "label": "Tool rounds per reply"
-      },
-      "approval": {
-        "label": "Tool approval",
-        "description": "When a tool call asks before it runs. \"Ask for writing\" guards commands and file changes; \"Allow everything\" never asks; \"Ask for everything\" guards every call.",
-        "modes": {
-          "partial": "Ask for writing",
-          "allow": "Allow everything",
-          "ask": "Ask for everything"
-        }
       },
       "approvals": {
         "title": "Always allowed",
@@ -559,6 +618,10 @@
     "settings": "Settings"
   },
   "tools": {
+    "app_config": {
+      "description": "Read and change Pilot's own settings, slash commands, chat modes and MCP servers.",
+      "label": "Configure Pilot"
+    },
     "ask_user": {
       "description": "Pause and show a form when a decision is needed.",
       "label": "Ask questions"
@@ -581,7 +644,11 @@
     },
     "ls": {
       "description": "Show the entries of a directory.",
-      "label": "List folders"
+      "label": "List directory"
+    },
+    "explore": {
+      "description": "Search and read the codebase in a separate context, and return only the conclusion.",
+      "label": "Explore (sub-agent)"
     },
     "read": {
       "description": "Open a file, optionally a range of lines.",

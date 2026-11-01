@@ -7,18 +7,16 @@ import { readJson, writeTextAtomically } from '../storage/json-file.js'
 import { openSecret, sealSecret } from './credential-crypto.js'
 import { assertCredentialId, hintFor, parseSecretsFile, secretScheme } from './credentials.js'
 
-export type { CredentialInfo, ProtectorAvailability } from './credentials.js'
-
 export type CredentialStore = {
   list: () => CredentialInfo[]
   /** Whether an entry exists, without decrypting it. */
   has: (credentialId: string) => boolean
   /** Encrypts and stores `apiKey` under `credentialId`, replacing any previous value. */
-  set: (credentialId: string, apiKey: string) => CredentialInfo
+  set: (credentialId: string, apiKey: string) => Promise<CredentialInfo>
   /** Decrypts on demand. Only the main process may call this; it must never cross IPC. */
-  get: (credentialId: string) => string
-  delete: (credentialId: string) => boolean
-  availability: () => ProtectorAvailability
+  get: (credentialId: string) => Promise<string>
+  delete: (credentialId: string) => Promise<boolean>
+  availability: () => Promise<ProtectorAvailability>
 }
 
 export type CredentialStoreDeps = {
@@ -26,7 +24,8 @@ export type CredentialStoreDeps = {
   file: () => string
   machine: () => string
   protector: SecretProtector
-  availability: () => ProtectorAvailability
+  // Asynchronous because the OS keystore is: Electron deprecated the synchronous availability check
+  availability: () => Promise<ProtectorAvailability>
 }
 
 export type CredentialErrorCode =
@@ -97,8 +96,23 @@ const assertAvailable = (availability: ProtectorAvailability) => {
 }
 
 export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStore => {
-  const set = (credentialId: string, apiKey: string): CredentialInfo => {
-    assertAvailable(deps.availability())
+  // Encrypting spans an await, so a read-modify-write of the file is no longer atomic on its own:
+  // two saves of different providers could each read the same file and the later write would drop
+  // the other. Mutations therefore queue behind one another.
+  let tail: Promise<unknown> = Promise.resolve()
+
+  const serialized = <T>(run: () => Promise<T>): Promise<T> => {
+    const next = tail.then(run, run)
+    tail = next.then(
+      () => undefined,
+      () => undefined,
+    )
+
+    return next
+  }
+
+  const write = async (credentialId: string, apiKey: string): Promise<CredentialInfo> => {
+    assertAvailable(await deps.availability())
 
     const id = checkId(credentialId)
     const key = apiKey.trim()
@@ -115,7 +129,7 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
     let cipher: string
 
     try {
-      cipher = sealSecret(id, key, deps.machine(), deps.protector)
+      cipher = await sealSecret(id, key, deps.machine(), deps.protector)
     } catch (error) {
       // Covers both an unreadable machine id and a keyring that refuses to encrypt mid-write
       throw new CredentialError(
@@ -140,8 +154,8 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
     return { id, hint: entry.hint, updatedAt: entry.updatedAt }
   }
 
-  const get = (credentialId: string): string => {
-    assertAvailable(deps.availability())
+  const get = async (credentialId: string): Promise<string> => {
+    assertAvailable(await deps.availability())
 
     const id = checkId(credentialId)
     const entry = readSecrets(deps.file()).credentials[id]
@@ -158,7 +172,7 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
     }
 
     try {
-      return openSecret(id, entry.cipher, deps.machine(), deps.protector)
+      return await openSecret(id, entry.cipher, deps.machine(), deps.protector)
     } catch (error) {
       throw new CredentialError('undecryptable', messageOf(error), { cause: error })
     }
@@ -177,7 +191,7 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
     return Object.hasOwn(readSecrets(deps.file()).credentials, id)
   }
 
-  const remove = (credentialId: string): boolean => {
+  const remove = async (credentialId: string): Promise<boolean> => {
     const id = checkId(credentialId)
     const file = deps.file()
     const current = readSecrets(file)
@@ -196,9 +210,9 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
   return {
     list,
     has,
-    set,
+    set: (credentialId, apiKey) => serialized(() => write(credentialId, apiKey)),
     get,
-    delete: remove,
+    delete: (credentialId) => serialized(() => remove(credentialId)),
     availability: deps.availability,
   }
 }

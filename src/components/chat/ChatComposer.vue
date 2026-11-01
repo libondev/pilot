@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { WorkspaceRoot } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
+import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type {
   ListOption,
   ListOptionEntry,
@@ -21,13 +22,7 @@ import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
 import ITablerSend from '~icons/tabler/send'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
-import {
-  builtinCommands,
-  builtinMessage,
-  builtinNamed,
-  isBuiltinEnabled,
-} from '../../composables/chat/builtin-commands.js'
-import { chatCatalog } from '../../composables/chat/catalog.js'
+import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
 import { chatCommands, loadChatCommands } from '../../composables/chat/command-catalog.js'
 import { expandComposerText } from '../../composables/chat/commands.js'
 import {
@@ -38,9 +33,10 @@ import {
 } from '../../composables/chat/files.js'
 import { chatSkills, loadChatSkills } from '../../composables/chat/skills.js'
 import { chatContainers } from '../../composables/chat/state.js'
-import { useChatContext } from '../../composables/chat/use-chat-context.js'
+import { useChatModes } from '../../composables/chat/use-chat-modes.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+import ChatApprovalSelect from './ChatApprovalSelect.vue'
 import ChatContextUsage from './ChatContextUsage.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
 
@@ -49,7 +45,7 @@ import ChatModelSelect from './ChatModelSelect.vue'
  * the navigation that a conversation's first message triggers. */
 const emit = defineEmits<{ send: [text: string]; cancelEdit: [] }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 // The conversation this composer belongs to, provided by the page that renders it
 const chat = useChatSessionContext()
@@ -63,19 +59,6 @@ const {
 } = chat
 
 const currentModel = computed(() => activeChat.value?.session.model)
-
-// The gauge of the conversation this composer belongs to, not of whatever happens to be open
-const {
-  limit: contextLimit,
-  measured,
-  estimated,
-  used: contextUsed,
-  percent: contextPercent,
-  compressible: contextCompressible,
-} = useChatContext(
-  () => activeChat.value?.session,
-  () => chatCatalog.value.models,
-)
 
 // The box holds mention HTML so a `/` command can be a chip; the session and everything downstream
 // (queue, edit resend, stored draft) keep speaking plain text.
@@ -124,59 +107,46 @@ watch(
 const isGroup = (entry: ListOptionEntry): entry is ListOptionGroup =>
   (entry as { type?: unknown }).type === 'group'
 
-/** What an entry is decides its glyph in the list. */
-type MentionOption = ListOption & { kind: 'builtin' | 'command' | 'skill' | 'file' | 'dir' }
+/**
+ * A built-in is a row in the same list as a user's commands, so one of those with the same name has
+ * already replaced it. A translated description wins over the file's own, which is what a new
+ * built-in shows until someone adds the key.
+ */
+const descriptionOf = (command: CommandTemplate) => {
+  const key = `chat.builtin.${command.name}`
 
-const GLYPHS: Record<MentionOption['kind'], unknown> = {
-  builtin: ITablerBolt,
-  command: ITablerTerminal2,
-  skill: ITablerBook,
-  file: ITablerFile,
-  dir: ITablerFolder,
+  return te(key) ? t(key) : command.description
 }
 
-const glyphOf = (option: ListOption) =>
-  GLYPHS[(option as MentionOption).kind ?? 'file'] ?? ITablerFile
-
-/**
- * Commands the app answers itself: two it runs, three it turns into a message for the model. They
- * are listed with the workspace's own commands, but one of those with the same name wins — the user
- * wrote it for this workspace.
- */
-// Offered with the workspace's own commands; one of those with the same name wins, and one switched
-// off in settings is not offered at all
-const builtinOptions = (): MentionOption[] =>
-  builtinCommands
-    .filter(
-      (command) =>
-        isBuiltinEnabled(command.name) &&
-        !chatCommands.value.some((entry) => entry.name === command.name) &&
-        !chatSkills.value.some((skill) => skill.name === command.name),
-    )
+// Offered with the workspace's own commands; one switched off in settings is not offered at all
+const builtinOptions = (): ListOption[] =>
+  chatCommands.value
+    .filter((command) => command.source === 'builtin' && isBuiltinEnabled(command.name))
     .map((command) => ({
       label: command.name,
       value: command.name,
-      description: t(`chat.builtin.${command.name}`),
-      kind: 'builtin',
+      description: descriptionOf(command),
+      icon: ITablerBolt,
     }))
 
 const commandGroups = computed<ListOptions>(() => {
-  const templates = chatCommands.value.map<MentionOption>((template) => ({
-    label: template.name,
-    value: template.name,
-    description: template.description,
-    source: template.source,
-    kind: 'command',
-  }))
+  const templates = chatCommands.value
+    .filter((template) => template.source !== 'builtin')
+    .map<ListOption>((template) => ({
+      label: template.name,
+      value: template.name,
+      description: template.description,
+      icon: ITablerTerminal2,
+    }))
   // A template and a skill may share a name; the template is the one that wins, so the skill is
   // hidden rather than offered twice with the same outcome
   const skills = chatSkills.value
     .filter((skill) => !chatCommands.value.some((template) => template.name === skill.name))
-    .map<MentionOption>((skill) => ({
+    .map<ListOption>((skill) => ({
       label: skill.name,
       value: skill.name,
       description: skill.description,
-      kind: 'skill',
+      icon: ITablerBook,
     }))
   const builtins = builtinOptions()
 
@@ -197,21 +167,25 @@ const commandGroups = computed<ListOptions>(() => {
 // the search and put back on the way in
 const RANGE = /#L\d+(?:-\d+)?$/
 
-const fileOption = (file: MentionFile, range = ''): MentionOption => {
+const fileOption = (file: MentionFile, range = ''): ListOption => {
   const suffix = file.dir ? '' : range
 
   return {
     label: `${file.path}${suffix}`,
     value: `${file.path}${suffix}`,
-    kind: file.dir ? 'dir' : 'file',
+    icon: file.dir ? ITablerFolder : ITablerFile,
   }
 }
 
 const fileOptions = computed<ListOptions>(() => chatFiles.value.map((file) => fileOption(file)))
 
-// Shown while the box is empty, and only naming the triggers that have something to offer: a
-// workspace without commands drops the / part, one without files drops the @ part
+// The placeholder is the box's only voice, so it names a trigger only when that trigger has something
+// to offer, and says why sending is impossible when no model is picked yet
 const composerHint = computed(() => {
+  if (!currentModel.value) {
+    return t('chat.pickModel')
+  }
+
   const parts: string[] = []
 
   if (chatCommands.value.length || chatSkills.value.length) {
@@ -224,8 +198,6 @@ const composerHint = computed(() => {
 
   return parts.join(' · ')
 })
-
-const showHint = computed(() => !chatComposer.value.trim() && !!composerHint.value)
 
 // What the popover is currently filtering on, so the list can mark the characters that matched
 const mentionQuery = ref('')
@@ -331,7 +303,9 @@ const sendBtnDisabled = computed(() => {
 
 const mainButtonProps = computed(() => ({
   icon: true,
-  class: chatStreaming.value ? 'text-red-900 bg-red-200 border-red-300 hover:bg-red-400' : '',
+  class: chatStreaming.value
+    ? 'text-red-900 bg-red-200 active:bg-red-500 border-red-300 hover:bg-red-400'
+    : '',
   disabled: mainIsStop.value ? false : sendBtnDisabled.value,
 }))
 
@@ -362,36 +336,48 @@ const onModeChange = (value: unknown) => {
   }
 }
 
+// The agent mode of the conversation itself: plan researches, agent applies, debug investigates.
+const { modes: chatModes } = useChatModes()
+
+const agentModeOptions = computed(() =>
+  chatModes.value.map((mode) => ({
+    value: mode.id,
+    label: mode.label,
+    ...(mode.description ? { description: mode.description } : {}),
+  })),
+)
+
+// A mode whose file was deleted falls back to the full-tool default. Before the list has arrived the
+// stored id is shown as it is: falling back to agent there would let a click overwrite the mode the
+// conversation is actually in.
+const agentMode = computed(() => {
+  const current = activeChat.value?.session.mode ?? 'agent'
+
+  return !agentModeOptions.value.length ||
+    agentModeOptions.value.some((option) => option.value === current)
+    ? current
+    : 'agent'
+})
+
+const onAgentModeChange = (value: unknown) => {
+  if (typeof value === 'string' && value.length > 0) {
+    void chat.setMode(value)
+  }
+}
+
 const submit = () => {
   if (sendBtnDisabled.value) {
     return
   }
 
+  // A built-in command and a file the user wrote are the same thing here: a template, expanded as
+  // the message is sent
   const text = expandComposerText(composerHtml.value, {
     templates: chatCommands.value,
     skills: chatSkills.value,
   }).trim()
 
   if (!text) {
-    return
-  }
-
-  // A message that starts with a built-in invokes it, unless the user switched that one off in
-  // settings. The box is borrowed while a prompt is being rewritten, so there it is just text.
-  const invoked = composerEditing.value ? null : /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text)
-  const command = invoked?.[1] ? builtinNamed(invoked[1]) : undefined
-
-  if (command && isBuiltinEnabled(command.name)) {
-    if (command.kind === 'action') {
-      chatComposer.value = ''
-      void (command.name === 'compact' ? chat.compact() : chat.refreshContext())
-
-      return
-    }
-
-    // The session clears the box as it always does; a failed send puts the message back
-    emit('send', builtinMessage(command.name, invoked?.[2] ?? ''))
-
     return
   }
 
@@ -414,7 +400,7 @@ const onMainClick = () => {
 </script>
 
 <template>
-  <div class="border flex flex-col bg-background-200 rounded-xl p-1 gap-1">
+  <div class="border flex flex-col bg-background-200 rounded-xl p-1 gap-1 relative z-1">
     <div v-if="chatQueue.length" class="flex flex-col gap-1">
       <div
         v-for="item in chatQueue"
@@ -463,7 +449,7 @@ const onMainClick = () => {
       :placeholder="composerHint"
       :options="optionsFor"
       :filter-debounce="false"
-      :filter-method="filterOptions"
+      :remote-filter="filterOptions"
       :search-placeholder="t('chat.mention.search')"
       :editor-attrs="{ onKeydown: onEditorKeydown }"
       @update:model-value="onInput"
@@ -471,26 +457,18 @@ const onMainClick = () => {
       @select="onSelect"
     >
       <template #item="{ item }">
-        <div class="min-w-0 flex items-center gap-2">
-          <component :is="glyphOf(item)" class="size-3.5 shrink-0 text-foreground-secondary" />
+        <div class="min-w-0 flex-1">
+          <div class="truncate items-baseline">
+            <span
+              v-for="(segment, index) in segmentsOf(String(item.label ?? ''))"
+              :key="index"
+              :class="segment.hit ? 'text-blue-900' : 'text-foreground'"
+              >{{ segment.text }}</span
+            >
+          </div>
 
-          <div class="min-w-0 flex-1">
-            <div class="truncate items-baseline flex gap-2 font-medium">
-              <span
-                v-for="(segment, index) in segmentsOf(String(item.label ?? ''))"
-                :key="index"
-                :class="segment.hit ? 'text-primary' : 'text-foreground'"
-                >{{ segment.text }}</span
-              >
-
-              <span v-if="item.source" class="text-xs font-normal text-foreground-secondary">{{
-                t(`chat.scope.${item.source}`)
-              }}</span>
-            </div>
-
-            <div v-if="item.description" class="text-xs truncate text-foreground-secondary">
-              {{ item.description }}
-            </div>
+          <div v-if="item.description" class="text-[0.8125rem] truncate text-foreground-secondary">
+            {{ item.description }}
           </div>
         </div>
       </template>
@@ -498,19 +476,30 @@ const onMainClick = () => {
       <template #empty>{{ t('chat.mention.noMatch') }}</template>
     </PMention>
 
-    <div class="flex items-center gap-1">
-      <ChatModelSelect :model-value="currentModel" @update:model-value="chat.setModel" />
+    <div class="flex items-center gap-1.5">
+      <PSelect
+        class="w-max"
+        variant="ghost"
+        position="top-start"
+        max-width="280"
+        :suffix-icon="false"
+        :model-value="agentMode"
+        :options="agentModeOptions"
+        :aria-label="t('chat.agentMode')"
+        @update:model-value="onAgentModeChange"
+      >
+        <template #prefix>
+          <ITablerBlendMode />
+        </template>
+      </PSelect>
 
-      <ChatContextUsage
-        :usage="measured"
-        :estimated="estimated"
-        :used="contextUsed"
-        :total="contextLimit"
-        :percent="contextPercent"
-        :compressible="contextCompressible"
-      />
+      <ChatApprovalSelect />
 
       <div class="flex-1" />
+
+      <ChatModelSelect :model-value="currentModel" @update:model-value="chat.setModel" />
+
+      <ChatContextUsage />
 
       <PSplitButton
         position="top-end"

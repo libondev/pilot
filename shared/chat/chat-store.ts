@@ -15,10 +15,11 @@ import type {
   ChatUsage,
   WorkspaceRoot,
 } from './chat.js'
+import type { ChatAgentMode } from './chat.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { errorPayload } from '../core/app-error.js'
+import { AppError, errorPayload } from '../core/app-error.js'
 import { chatDatabase, transaction } from './chat-db.js'
 import {
   chatSessionIdPattern,
@@ -29,13 +30,14 @@ import {
   parseChatTodos,
   parseChatUsageContext,
 } from './chat.js'
+import { dropCheckpointsFrom } from './checkpoints.js'
 import { parseWorkspaceRoots, readWorkspaceRoots } from './workspace-file.js'
 
 // Every row maps back to the same `ChatSession` shape the renderer already understands, so the IPC
 // contract did not change when the storage did.
 
-/** A stored summary. `running` is memory state, so the main process adds it on the way out. */
-export type ChatSessionRecord = Omit<ChatSessionSummary, 'running'>
+/** A stored summary. `running` and `waiting` are memory state, added by the main process on the way out. */
+export type ChatSessionRecord = Omit<ChatSessionSummary, 'running' | 'waiting'>
 
 type SessionRow = {
   id: string
@@ -46,6 +48,7 @@ type SessionRow = {
   provider_id: string
   model_id: string
   effort: string
+  mode: string
   todos: string | null
   context_summary: string | null
   context_compacted_seq: number | null
@@ -99,6 +102,7 @@ type MessageRow = {
   input_tokens: number | null
   output_tokens: number | null
   cache_read_tokens: number | null
+  cost_usd: number | null
   cache_write_tokens: number | null
   total_tokens: number | null
   context_breakdown: string | null
@@ -113,7 +117,7 @@ type RunRow = {
 
 const assertSessionId = (id: string) => {
   if (!chatSessionIdPattern.test(id)) {
-    throw new Error('Invalid session id.')
+    throw new AppError('chat.sessionIdInvalid')
   }
 
   return id
@@ -121,7 +125,7 @@ const assertSessionId = (id: string) => {
 
 const assertContainerId = (id: string) => {
   if (!chatSessionIdPattern.test(id)) {
-    throw new Error('Invalid container id.')
+    throw new AppError('chat.containerInvalid')
   }
 
   return id
@@ -132,6 +136,9 @@ const roleOf = (value: string): ChatRole => (value === 'user' ? 'user' : 'assist
 // The column's check constraint is the only writer, so an unexpected value means a hand-edited file
 const effortOf = (value: string): ChatThinkingLevel =>
   isChatThinkingLevel(value) ? value : defaultChatThinkingLevel
+
+// The set of ids is open (a mode is a user-defined file), so anything non-empty is kept as written
+const modeOf = (value: string): ChatAgentMode => (value.trim() ? value.trim() : 'agent')
 
 const usageOf = (row: MessageRow): ChatUsage | undefined => {
   const stored = [
@@ -155,6 +162,9 @@ const usageOf = (row: MessageRow): ChatUsage | undefined => {
     cacheWrite: row.cache_write_tokens ?? 0,
     totalTokens: row.total_tokens ?? 0,
     ...(context ? { context } : {}),
+    // Absent rather than 0 for a reply whose model the catalog has no price for: a free request and
+    // an unknown price are not the same number to show
+    ...(row.cost_usd === null ? {} : { cost: row.cost_usd }),
   }
 }
 
@@ -348,7 +358,7 @@ export const renameChatContainer = (id: string, name: string): ChatContainer => 
       .get(containerId) as ContainerRow | undefined
 
     if (!row) {
-      throw new Error('Unknown chat container.')
+      throw new AppError('chat.containerMissing')
     }
 
     return containerOf(row)
@@ -394,6 +404,8 @@ type NewMessage = {
   usage?: ChatUsage
   durationMs?: number
   interrupted?: boolean
+  /** False for the reply a run is still writing; finished by `finishRun`, by default. */
+  finished?: boolean
 }
 
 // `seq` is assigned inside the statement so two writers cannot read the same maximum and then both
@@ -403,9 +415,9 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     `insert into messages
        (id, session_id, seq, role, content, parts, created_at, error, interrupted,
         input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens,
-        context_breakdown, duration_ms)
+        context_breakdown, cost_usd, duration_ms, finished)
      values (?, ?, (select coalesce(max(seq), 0) + 1 from messages where session_id = ?),
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.sessionId,
@@ -422,7 +434,9 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     message.usage?.cacheWrite ?? null,
     message.usage?.totalTokens ?? null,
     message.usage?.context ? JSON.stringify(message.usage.context) : null,
+    message.usage?.cost ?? null,
     message.durationMs ?? null,
+    message.finished === false ? 0 : 1,
   )
 }
 
@@ -442,12 +456,21 @@ const compactionOf = (row: SessionRow): ChatContextCompaction | undefined => {
   return { summary, compactedSeq: seq, compactedAt: at, estimatedTokens: estimated }
 }
 
-export const readChatSession = (id: string): ChatSession | undefined => {
+/**
+ * One conversation, as the model would replay it. `unfinished` is the run engine's own door: the
+ * reply being written sits in the table from the first token, and no other reader may see a bubble
+ * the user is still watching arrive.
+ */
+export const readChatSession = (
+  id: string,
+  options: { unfinished?: boolean } = {},
+): ChatSession | undefined => {
   const db = chatDatabase()
   const row = db
     .prepare(
-      `select id, container_id, title, created_at, updated_at, provider_id, model_id, effort, todos,
-              context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens
+      `select id, container_id, title, created_at, updated_at, provider_id, model_id, effort, mode,
+              todos, context_summary, context_compacted_seq, context_compacted_at,
+              context_estimated_tokens
          from sessions where id = ?`,
     )
     .get(assertSessionId(id)) as SessionRow | undefined
@@ -460,10 +483,10 @@ export const readChatSession = (id: string): ChatSession | undefined => {
     .prepare(
       `select id, seq, role, content, parts, created_at, error, interrupted,
               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-              total_tokens, context_breakdown, duration_ms
-         from messages where session_id = ? order by seq`,
+              total_tokens, context_breakdown, cost_usd, duration_ms
+         from messages where session_id = ? and (finished = 1 or ? = 1) order by seq`,
     )
-    .all(id) as MessageRow[]
+    .all(id, options.unfinished === true ? 1 : 0) as MessageRow[]
   const compaction = compactionOf(row)
 
   return {
@@ -475,6 +498,7 @@ export const readChatSession = (id: string): ChatSession | undefined => {
     updatedAt: row.updated_at,
     model: { providerId: row.provider_id, modelId: row.model_id },
     effort: effortOf(row.effort),
+    mode: modeOf(row.mode),
     messages: messages.map(messageOf).filter((message) => !isBlank(message)),
     todos: parseChatTodos(row.todos),
     ...(compaction ? { compaction } : {}),
@@ -534,6 +558,14 @@ export const updateSessionEffort = (id: string, effort: ChatThinkingLevel) => {
   chatDatabase()
     .prepare('update sessions set effort = ? where id = ?')
     .run(effort, assertSessionId(id))
+}
+
+/**
+ * Switches the conversation's agent mode. Written immediately, so a reload keeps it; the run reads
+ * it at its next request, where the switch also reaches the transcript as its own system message.
+ */
+export const updateSessionMode = (id: string, mode: ChatAgentMode) => {
+  chatDatabase().prepare('update sessions set mode = ? where id = ?').run(mode, assertSessionId(id))
 }
 
 /**
@@ -636,7 +668,7 @@ export const renameChatSession = (id: string, title: string): ChatSession => {
   const session = readChatSession(id)
 
   if (!session) {
-    throw new Error('Unknown chat session.')
+    throw new AppError('chat.notFound')
   }
 
   chatDatabase().prepare('update sessions set title = ? where id = ?').run(title, session.id)
@@ -719,6 +751,21 @@ export type BeginRunInput = {
 }
 
 /**
+ * The reply row, opened empty the moment the run starts. Everything that reads a conversation then
+ * sees the same history the request is built from: the run only ever appends to a row that is
+ * already there, so a request rebuilt mid-turn — a compaction, a retry — needs no splice.
+ */
+const openReply = (db: DatabaseSync, reply: { id: string; sessionId: string; createdAt: string }) =>
+  insertMessage(db, {
+    id: reply.id,
+    sessionId: reply.sessionId,
+    role: 'assistant',
+    content: '',
+    createdAt: reply.createdAt,
+    finished: false,
+  })
+
+/**
  * Writes the user message and the run lease together. If the process dies at any point after this
  * returns, the pair is either both on disk or neither is — there is no state where a lease refers to
  * a message that was never saved.
@@ -730,7 +777,7 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
     | undefined
 
   if (!session) {
-    throw new Error('Unknown chat session.')
+    throw new AppError('chat.notFound')
   }
 
   const now = new Date().toISOString()
@@ -760,6 +807,8 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
     input.replyId,
     now,
   )
+
+  openReply(db, { id: input.replyId, sessionId, createdAt: now })
 
   return { title }
 }
@@ -794,19 +843,18 @@ const openRunLease = (
   db: DatabaseSync,
   input: { sessionId: string; runId: string; replyId: string },
 ) => {
+  const now = new Date().toISOString()
+
   db.prepare('insert into runs (id, session_id, message_id, started_at) values (?, ?, ?, ?)').run(
     input.runId,
     input.sessionId,
     input.replyId,
-    new Date().toISOString(),
+    now,
   )
+
+  openReply(db, { id: input.replyId, sessionId: input.sessionId, createdAt: now })
 }
 
-/**
- * Regenerate: the last reply is cut and the prompt before it runs again. The cut and the new run
- * lease are one transaction, like `beginRunIn` — a crash leaves either the old reply or a recoverable
- * run, never a prompt with nothing after it and no lease.
- */
 // --- duplicate and fork --------------------------------------------------------------------------
 
 export type DuplicateSessionInput = {
@@ -842,7 +890,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       | undefined
 
     if (!source) {
-      throw new Error('Unknown chat session.')
+      throw new AppError('chat.notFound')
     }
 
     const untilSeq = input.untilSeq ?? Number.MAX_SAFE_INTEGER
@@ -877,14 +925,16 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
     )
 
     const rows = db
-      .prepare('select * from messages where session_id = ? and seq <= ? order by seq')
+      .prepare(
+        'select * from messages where session_id = ? and seq <= ? and finished = 1 order by seq',
+      )
       .all(sourceId, untilSeq) as MessageRow[]
     const insert = db.prepare(
       `insert into messages
          (id, session_id, seq, role, content, parts, created_at, error, interrupted,
           input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens,
-          context_breakdown, duration_ms)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          context_breakdown, cost_usd, duration_ms)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
 
     for (const row of rows) {
@@ -904,6 +954,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
         row.cache_write_tokens,
         row.total_tokens,
         row.context_breakdown,
+        row.cost_usd,
         row.duration_ms,
       )
     }
@@ -911,6 +962,11 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
     return input.newId
   })
 
+/**
+ * Regenerate: the last reply is cut and the prompt before it runs again. The cut and the new run
+ * lease are one transaction, like `beginRunIn` — a crash leaves either the old reply or a recoverable
+ * run, never a prompt with nothing after it and no lease.
+ */
 export const beginRegenerateRun = (input: { sessionId: string; runId: string; replyId: string }) =>
   transaction(() => {
     const db = chatDatabase()
@@ -920,7 +976,7 @@ export const beginRegenerateRun = (input: { sessionId: string; runId: string; re
       .get(sessionId) as { id: string; seq: number; role: string } | undefined
 
     if (!last || last.role !== 'assistant') {
-      throw new Error('The last message is not a reply to regenerate.')
+      throw new AppError('chat.regenerateMissingReply')
     }
 
     db.prepare('delete from messages where id = ?').run(last.id)
@@ -948,7 +1004,7 @@ export const beginEditRun = (input: {
       .get(input.messageId, sessionId) as { seq: number; role: string } | undefined
 
     if (!row || row.role !== 'user') {
-      throw new Error('The message to edit is not a prompt.')
+      throw new AppError('chat.editMissingPrompt')
     }
 
     db.prepare('update messages set content = ? where id = ?').run(
@@ -956,6 +1012,8 @@ export const beginEditRun = (input: {
       input.messageId,
     )
     db.prepare('delete from messages where session_id = ? and seq > ?').run(sessionId, row.seq)
+    // The turns above this prompt are gone, so their snapshots have nothing left to roll back to
+    dropCheckpointsFrom(sessionId, row.seq + 1)
     touchSession(db, sessionId)
     dropStaleCompaction(db, sessionId)
     openRunLease(db, input)
@@ -971,10 +1029,12 @@ export const rollbackToPrompt = (input: { sessionId: string; messageId: string }
       .get(input.messageId, sessionId) as { seq: number; role: string } | undefined
 
     if (!row || row.role !== 'user') {
-      throw new Error('The message to roll back to is not a prompt.')
+      throw new AppError('chat.rollbackMissingPrompt')
     }
 
     db.prepare('delete from messages where session_id = ? and seq >= ?').run(sessionId, row.seq)
+    // The prompt itself is gone: nothing can be rewound to these snapshots any more
+    dropCheckpointsFrom(sessionId, row.seq)
     touchSession(db, sessionId)
     dropStaleCompaction(db, sessionId)
   })
@@ -984,6 +1044,8 @@ export type StartSessionInput = {
   containerId: string
   model: ChatModelRef
   effort: ChatThinkingLevel
+  /** Chosen in the draft, so it is written by the message that creates the conversation. */
+  mode: ChatAgentMode
   prompt: string
   runId: string
   replyId: string
@@ -1003,8 +1065,9 @@ export const startSession = (input: StartSessionInput) =>
     // `or ignore`: a second submit for the same id must reuse the row, not fail or replace its model
     db.prepare(
       `insert or ignore into sessions
-         (id, container_id, version, title, created_at, updated_at, provider_id, model_id, effort)
-       values (?, ?, 1, '', ?, ?, ?, ?, ?)`,
+         (id, container_id, version, title, created_at, updated_at, provider_id, model_id, effort,
+          mode)
+       values (?, ?, 1, '', ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       liveContainerId(db, assertContainerId(input.containerId)),
@@ -1013,6 +1076,7 @@ export const startSession = (input: StartSessionInput) =>
       input.model.providerId,
       input.model.modelId,
       input.effort,
+      input.mode,
     )
 
     const begun = beginRunIn(db, {
@@ -1029,30 +1093,28 @@ export const startSession = (input: StartSessionInput) =>
   })
 
 /**
- * One throttled snapshot of the text streamed so far. Deliberately not in a transaction with
- * anything else: it is written often, and losing the newest chunk costs at most one flush window.
+ * One throttled snapshot of the text streamed so far, appended in SQL so a long reply does not
+ * rewrite its own prefix on every flush. Deliberately not in a transaction with anything else: it is
+ * written often, and losing the newest chunk costs at most one flush window.
  */
-export const appendRunChunk = (runId: string, content: string) => {
+export const appendReplyText = (runId: string, delta: string) => {
   chatDatabase()
     .prepare(
-      `insert into run_chunks (run_id, seq, content)
-       values (?, (select coalesce(max(seq), 0) + 1 from run_chunks where run_id = ?), ?)`,
+      'update messages set content = content || ? where id = (select message_id from runs where id = ?)',
     )
-    .run(runId, runId, content)
+    .run(delta, runId)
 }
 
 /**
  * The parts streamed so far, as one row per run. A tool output or a thinking block never reaches the
  * chunks, so this is what lets a recovered reply show the steps it took instead of a wall of text.
- * Overwritten rather than appended: the newest snapshot is the whole story.
+ * Replaced whole rather than appended: a snapshot is the whole story, and thinking and tool steps
+ * are not append-only.
  */
-export const saveRunParts = (runId: string, parts: readonly ChatPart[]) => {
+export const saveReplyParts = (runId: string, parts: readonly ChatPart[]) => {
   chatDatabase()
-    .prepare(
-      `insert into run_parts (run_id, parts) values (?, ?)
-       on conflict (run_id) do update set parts = excluded.parts`,
-    )
-    .run(runId, JSON.stringify(parts))
+    .prepare('update messages set parts = ? where id = (select message_id from runs where id = ?)')
+    .run(parts.length ? JSON.stringify(parts) : null, runId)
 }
 
 export type RunOutcome = 'done' | 'error' | 'aborted'
@@ -1067,7 +1129,11 @@ export type FinishRunInput = {
   outcome: RunOutcome
 }
 
-/** Closes the lease and stores the reply in one transaction, after which the chunks are redundant. */
+/**
+ * Closes the reply the run was writing and the lease together. The row already exists, so this is
+ * the moment it stops being provisional: the final text replaces whatever the snapshots had written,
+ * and the row joins the conversation every reader sees.
+ */
 export const finishRun = (input: FinishRunInput) =>
   transaction(() => {
     const db = chatDatabase()
@@ -1083,21 +1149,36 @@ export const finishRun = (input: FinishRunInput) =>
     const now = new Date().toISOString()
 
     if (input.content || input.parts?.length || input.error) {
-      insertMessage(db, {
-        id: run.message_id,
-        sessionId: run.session_id,
-        role: 'assistant',
-        content: input.content,
-        createdAt: now,
-        ...(input.parts?.length ? { parts: input.parts } : {}),
-        ...(input.error ? { error: input.error } : {}),
-        ...(input.usage ? { usage: input.usage } : {}),
-        ...(typeof input.durationMs === 'number' ? { durationMs: input.durationMs } : {}),
-      })
+      const parts = input.parts?.length ? input.parts : []
+
+      db.prepare(
+        `update messages set content = ?, parts = ?, error = ?, interrupted = 0,
+             input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
+             total_tokens = ?, context_breakdown = ?, cost_usd = ?, duration_ms = ?, finished = 1
+           where id = ? and session_id = ?`,
+      ).run(
+        input.content,
+        parts.length ? JSON.stringify(parts) : null,
+        input.error ?? null,
+        input.usage?.input ?? null,
+        input.usage?.output ?? null,
+        input.usage?.cacheRead ?? null,
+        input.usage?.cacheWrite ?? null,
+        input.usage?.totalTokens ?? null,
+        input.usage?.context ? JSON.stringify(input.usage.context) : null,
+        input.usage?.cost ?? null,
+        input.durationMs ?? null,
+        run.message_id,
+        run.session_id,
+      )
+    } else {
+      // A run that produced nothing leaves nothing behind: no empty bubble for the reader
+      db.prepare('delete from messages where id = ? and session_id = ?').run(
+        run.message_id,
+        run.session_id,
+      )
     }
 
-    db.prepare('delete from run_chunks where run_id = ?').run(input.runId)
-    db.prepare('delete from run_parts where run_id = ?').run(input.runId)
     db.prepare('update runs set ended_at = ?, outcome = ? where id = ?').run(
       now,
       input.outcome,
@@ -1116,8 +1197,9 @@ export const finishRun = (input: FinishRunInput) =>
 
 /**
  * Called once at startup. The app holds a single-instance lock and no code re-opens a lease, so any
- * lease still open here belongs to a process that is no longer running: its snapshots become the
- * reply, marked as interrupted rather than presented as a finished answer.
+ * lease still open here belongs to a process that is no longer running: the reply row already holds
+ * whatever the last snapshot wrote, so this only has to stop calling it provisional and say what
+ * happened.
  *
  * The old pid is not checked on purpose — after a reboot it can be recycled, which would make a real
  * crash look alive. The lock is the stronger signal.
@@ -1134,36 +1216,11 @@ export const recoverInterruptedRuns = () =>
     const recovered: string[] = []
 
     for (const run of runs) {
-      const chunks = db
-        .prepare('select content from run_chunks where run_id = ? order by seq')
-        .all(run.id) as { content: string }[]
-      const snapshot = db.prepare('select parts from run_parts where run_id = ?').get(run.id) as
-        | { parts: string }
-        | undefined
-      const text = chunks.map((chunk) => chunk.content).join('')
-      // The parts carry the thinking and tool steps; the chunks are the text, append-only. Either can
-      // be ahead of the other by one flush window, and text is what a reader can still read.
-      const parts = snapshot ? parseChatParts(snapshot.parts) : undefined
-      const content =
-        text || (parts ?? []).flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
-      const stored = db.prepare('select 1 from messages where id = ?').get(run.message_id)
       const now = new Date().toISOString()
 
-      // A crash between storing the reply and closing the lease would otherwise duplicate it
-      if (!stored) {
-        insertMessage(db, {
-          id: run.message_id,
-          sessionId: run.session_id,
-          role: 'assistant',
-          content,
-          createdAt: now,
-          interrupted: true,
-          ...(parts?.length ? { parts } : {}),
-        })
-      }
-
-      db.prepare('delete from run_chunks where run_id = ?').run(run.id)
-      db.prepare('delete from run_parts where run_id = ?').run(run.id)
+      db.prepare('update messages set interrupted = 1, finished = 1 where id = ?').run(
+        run.message_id,
+      )
       db.prepare(`update runs set ended_at = ?, outcome = 'interrupted' where id = ?`).run(
         now,
         run.id,

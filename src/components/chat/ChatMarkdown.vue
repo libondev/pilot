@@ -136,12 +136,12 @@ onUnmounted(() => {
     align-items: center;
     padding: 0 0.25rem;
     line-height: 1rem;
-    vertical-align: 0.125rem;
+    font-weight: 400;
     margin-inline-start: 0.125rem;
     background: var(--color-gray-100);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
   }
 
   blockquote {

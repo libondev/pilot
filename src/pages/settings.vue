@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
 import AppearanceSection from '../components/settings/AppearanceSection.vue'
+import ChatModesSection from '../components/settings/ChatModesSection.vue'
 import CommandsSection from '../components/settings/CommandsSection.vue'
 import GeneralSection from '../components/settings/GeneralSection.vue'
 import InstructionsSection from '../components/settings/InstructionsSection.vue'
@@ -64,6 +65,7 @@ const sectionViews: Record<SettingsSection, Component> = {
   instructions: InstructionsSection,
   skills: SkillsSection,
   commands: CommandsSection,
+  chatModes: ChatModesSection,
   providers: ModelProvidersSection,
 }
 
@@ -90,6 +92,7 @@ const navNodes = computed<SettingsNavNode[]>(() => [
   sectionNode('instructions', t('settings.sections.instructions.title')),
   sectionNode('skills', t('settings.sections.skills.title')),
   sectionNode('commands', t('settings.sections.commands.title')),
+  sectionNode('chatModes', t('settings.sections.chatModes.title')),
   sectionNode('providers', t('settings.providers.title')),
 ])
 
@@ -121,13 +124,7 @@ const selectSection = (value: unknown) => {
     <template #leading>
       <aside class="flex size-full flex-col bg-background-200">
         <div class="border-b p-2">
-          <PLinkButton
-            full-width
-            variant="ghost"
-            class="text-sm"
-            :text="t('settings.backHome')"
-            href="/"
-          >
+          <PLinkButton full-width variant="ghost" :text="t('settings.backHome')" href="/">
             <template #prefix>
               <ITablerCornerUpLeft />
             </template>

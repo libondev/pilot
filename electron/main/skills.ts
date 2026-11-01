@@ -1,51 +1,75 @@
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
-import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
-import type { OpenDialogOptions } from 'electron'
+import type { SkillRow, SkillSourceInfo, SkillWorkspace } from '../../shared/settings/skills.js'
 import { formatSkillsForPrompt, loadSkills } from '@earendil-works/pi-coding-agent'
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { existsSync } from 'node:fs'
+import { ipcMain, shell } from 'electron'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
+import { parsePathSources } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readSettings } from '../../shared/settings/settings.js'
-import { parseSkillSources } from '../../shared/settings/skills.js'
+import { readSettingsOr } from '../../shared/settings/settings.js'
+import { parseSkillWorkspaces } from '../../shared/settings/skills.js'
+import { builtinSkillsDir } from './builtin-assets.js'
+import { pickPaths } from './dialogs.js'
 
 // Workspace folders first: `loadSkills` keeps the first skill of a name, so the nearer one wins —
-// the same precedence templates and instruction files have
-const defaultSkillDirs = (roots: readonly NamedRoot[]) =>
-  [
-    ...roots.map((root) => join(root.path, '.agents', 'skills')),
-    join(homedir(), '.agents', 'skills'),
-  ].filter((dir) => existsSync(dir))
+// the same precedence templates and instruction files have. The app's own skills come last, so any
+// skill a user writes overrides the one that ships with the build.
+const workspaceSkillDirs = (rootPaths: readonly string[]) =>
+  rootPaths.map((path) => join(path, '.agents', 'skills')).filter((dir) => existsSync(dir))
+
+/** What every workspace reads from, whatever folders it holds: the user's own, then the build's. */
+const globalSkillDirs = () =>
+  [join(homedir(), '.agents', 'skills'), builtinSkillsDir()].filter((dir) => existsSync(dir))
 
 const enabledSkillPaths = () =>
-  parseSkillSources(readSettings()[settingsKeys.skills.files])
+  parsePathSources(readSettingsOr()[settingsKeys.skills.files])
     .filter((entry) => entry.enabled)
     .map((entry) => canonicalPath(entry.path))
 
-const loadFor = (roots: readonly NamedRoot[], skillPaths: readonly string[]) =>
+const loadFor = (rootPaths: readonly string[], skillPaths: readonly string[]) =>
   loadSkills({
-    cwd: roots[0]?.path ?? homedir(),
+    cwd: rootPaths[0] ?? homedir(),
     agentDir: join(homedir(), '.agents'),
     skillPaths: [...skillPaths],
     includeDefaults: false,
   })
 
-/** The system-prompt block, or an empty string when nothing holds a skill. */
+/** The skills the build ships sit inside the app bundle: listed, but never rewritten. */
+const readonlySkill = (path: string) => {
+  const builtin = canonicalPath(builtinSkillsDir())
+
+  return path === builtin || path.startsWith(`${builtin}${sep}`)
+}
+
+/**
+ * The system-prompt block, or an empty string when nothing holds a skill. Scoped on purpose: that
+ * workspace's own `.agents/skills`, plus the ones every workspace reads — never another workspace's.
+ */
 export const skillsHint = (roots: readonly NamedRoot[]): string => {
-  const { skills } = loadFor(roots, [...defaultSkillDirs(roots), ...enabledSkillPaths()])
+  const rootPaths = roots.map((root) => root.path)
+  const { skills } = loadFor(rootPaths, [
+    ...workspaceSkillDirs(rootPaths),
+    ...globalSkillDirs(),
+    ...enabledSkillPaths(),
+  ])
 
   return skills.length ? formatSkillsForPrompt(skills, 'read') : ''
 }
 
 /**
- * Every skill the prompt holds, one row each — the default directories and the imported sources
- * alike. Canonical paths dedupe across the two, mirroring what a run would actually send.
+ * Every skill those workspaces offer, one row each: the ones every workspace sees first, then each
+ * workspace's own, tagged with where it came from. Canonical paths dedupe across the whole list.
+ *
+ * This is the only place that reads more than one workspace, and it runs on request only — the
+ * settings page asks when it is opened, and the composer asks about the one conversation it serves.
+ * Nothing warms it up at startup and nothing caches it, so no directory is walked before it is
+ * needed.
  */
-export const skillRows = (roots: readonly NamedRoot[]): SkillRow[] => {
+export const skillRows = (workspaces: readonly SkillWorkspace[]): SkillRow[] => {
   const rows: SkillRow[] = []
   const seen = new Set<string>()
 
@@ -56,8 +80,12 @@ export const skillRows = (roots: readonly NamedRoot[]): SkillRow[] => {
       filePath: string
       disableModelInvocation: boolean
     }[],
+    owner: SkillWorkspace | null,
     auto: boolean,
   ) => {
+    // An unnamed workspace is the composer asking about the conversation it is in: no attribution
+    const workspace = owner?.id ? { id: owner.id, name: owner.name } : null
+
     for (const skill of skills) {
       const path = canonicalPath(skill.filePath)
 
@@ -71,18 +99,28 @@ export const skillRows = (roots: readonly NamedRoot[]): SkillRow[] => {
         description: skill.description,
         path,
         auto,
+        workspace,
         disableModelInvocation: skill.disableModelInvocation,
+        readonly: readonlySkill(path),
       })
     }
   }
 
-  push(loadFor(roots, defaultSkillDirs(roots)).skills, true)
+  push(loadFor([], globalSkillDirs()).skills, null, true)
 
   for (const path of enabledSkillPaths()) {
     try {
-      push(loadFor([], [path]).skills, false)
+      push(loadFor([], [path]).skills, null, false)
     } catch {
       // A broken source still shows its other rows; the source row itself carries the error
+    }
+  }
+
+  for (const workspace of workspaces) {
+    try {
+      push(loadFor(workspace.roots, workspaceSkillDirs(workspace.roots)).skills, workspace, true)
+    } catch {
+      // A workspace whose folder is gone still lets the others through
     }
   }
 
@@ -101,19 +139,73 @@ const inspectSkillSources = (paths: readonly string[]): SkillSourceInfo[] =>
     }
   })
 
-const pickSkillSources = async (): Promise<string[]> => {
-  const options: OpenDialogOptions = {
+/** The frontmatter key `loadSkills` reads into `disableModelInvocation`. */
+const MODEL_INVOCATION_KEY = 'disable-model-invocation'
+
+const isModelInvocationKey = (line: string) => /^disable-model-invocation\s*:/.test(line)
+
+/**
+ * The same file with that one flag set: `true` writes the key, `false` drops it. Text only — every
+ * other line, comment and line ending of the user's file survives as it was written.
+ */
+const withModelInvocation = (content: string, discoverable: boolean): string => {
+  const bom = content.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const text = bom ? content.slice(1) : content
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const lines = text.split(/\r?\n/)
+  const fence = (line: string | undefined) => line?.trim() === '---'
+  // The shape `parseFrontmatter` reads: a leading `---` closed by the next line that is one
+  const end = fence(lines[0]) ? lines.findIndex((line, index) => index > 0 && fence(line)) : -1
+
+  // Nothing to edit. A skill without frontmatter is never listed, so this only guards a stray path.
+  if (end === -1) {
+    return discoverable
+      ? content
+      : `${bom}---${eol}${MODEL_INVOCATION_KEY}: true${eol}---${eol}${eol}${text}`
+  }
+
+  const block = lines.slice(1, end)
+  const at = block.findIndex(isModelInvocationKey)
+
+  if (discoverable && at === -1) {
+    return content
+  }
+
+  if (at === -1) {
+    block.unshift(`${MODEL_INVOCATION_KEY}: true`)
+  } else if (discoverable) {
+    block.splice(at, 1)
+  } else {
+    block[at] = `${MODEL_INVOCATION_KEY}: true`
+  }
+
+  return `${bom}${[...lines.slice(0, 1), ...block, ...lines.slice(end)].join(eol)}`
+}
+
+/**
+ * Writes the switch into the skill's own frontmatter rather than a settings file: the flag belongs to
+ * the skill, so every reader of that file agrees on it. A read-only or vanished file is left alone.
+ */
+const setSkillDiscoverable = (path: string, discoverable: boolean) => {
+  const target = canonicalPath(path)
+
+  if (readonlySkill(target) || !target.toLowerCase().endsWith('.md') || !existsSync(target)) {
+    return
+  }
+
+  const content = readFileSync(target, 'utf-8')
+  const next = withModelInvocation(content, discoverable)
+
+  if (next !== content) {
+    writeFileSync(target, next, 'utf-8')
+  }
+}
+
+const pickSkillSources = () =>
+  pickPaths({
     properties: ['openFile', 'openDirectory', 'multiSelections'],
     filters: [{ name: 'Markdown', extensions: ['md'] }],
-  }
-  const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-  const picked = parent
-    ? await dialog.showOpenDialog(parent, options)
-    : await dialog.showOpenDialog(options)
-
-  // Canonical, so the list holds one spelling per source and adding the same one twice is a no-op
-  return picked.canceled ? [] : picked.filePaths.map(canonicalPath)
-}
+  })
 
 export const registerSkills = () => {
   ipcMain.handle(ipcChannels.skills.pick, () => pickSkillSources())
@@ -124,14 +216,16 @@ export const registerSkills = () => {
         : [],
     ),
   )
-  ipcMain.handle(ipcChannels.skills.list, (_event, roots: unknown) =>
-    skillRows(
-      Array.isArray(roots)
-        ? roots
-            .filter((entry): entry is string => typeof entry === 'string' && entry !== '')
-            .map((path) => ({ label: basename(path), path }))
-        : [],
-    ),
+  ipcMain.handle(ipcChannels.skills.list, (_event, workspaces: unknown) =>
+    skillRows(parseSkillWorkspaces(workspaces)),
+  )
+  ipcMain.handle(
+    ipcChannels.skills.discoverable,
+    (_event, path: unknown, discoverable: unknown) => {
+      if (typeof path === 'string' && path && typeof discoverable === 'boolean') {
+        setSkillDiscoverable(path, discoverable)
+      }
+    },
   )
   ipcMain.handle(ipcChannels.skills.reveal, (_event, path: unknown) => {
     if (typeof path === 'string' && path) {

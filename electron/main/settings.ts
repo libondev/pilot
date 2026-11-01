@@ -1,4 +1,9 @@
-import type { Settings, SettingsPatch, SettingsValue } from '../../shared/settings/settings.js'
+import type {
+  Settings,
+  SettingsPatch,
+  SettingsValue,
+} from '../../shared/settings/settings-schema.js'
+import type { FileStore } from './file-store.js'
 import { ipcMain } from 'electron'
 import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
@@ -7,8 +12,9 @@ import { broadcastToWindows } from './broadcast.js'
 import { createFileStore } from './file-store.js'
 
 // Everything crossing IPC is treated as unknown, including a patch from our own renderer: a value
-// settings.json cannot hold would be written in a form the next read cannot parse.
-const asSettingValue = (value: unknown, key: string): SettingsValue => {
+// settings.json cannot hold would be written in a form the next read cannot parse. Exported because
+// the app_config tool builds its patch from model arguments, which are just as untrusted.
+export const asSettingValue = (value: unknown, key: string): SettingsValue => {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
     return value
   }
@@ -28,7 +34,7 @@ const asSettingValue = (value: unknown, key: string): SettingsValue => {
     )
   }
 
-  throw new Error(`settings:update received a value for "${key}" that settings.json cannot hold.`)
+  throw new Error(`A value for "${key}" cannot be stored in settings.json.`)
 }
 
 const parsePatch = (value: unknown): SettingsPatch => {
@@ -49,16 +55,27 @@ const parsePatch = (value: unknown): SettingsPatch => {
   return patch
 }
 
+let store: FileStore<Settings> | undefined
+
+/**
+ * The one write path the app itself takes, for the IPC handler and for `app_config`: the file, then
+ * an eager reload instead of waiting for the watcher, which could silently miss the event. The
+ * duplicate that causes is dropped by the content check in the store.
+ */
+export const applySettingsPatch = (patch: SettingsPatch) => {
+  updateSettings(patch)
+  store?.reload()
+}
+
 export const registerSettings = () => {
   const settings = createFileStore<Settings>(settingsFile(), readSettings, {})
 
+  store = settings
+
   ipcMain.handle(ipcChannels.settings.get, settings.get)
-  ipcMain.handle(ipcChannels.settings.update, (_event, patch: unknown) => {
-    updateSettings(parsePatch(patch))
-    // Reload eagerly instead of waiting for the watcher, which could silently miss the event; the
-    // duplicate that causes is dropped by the content check
-    settings.reload()
-  })
+  ipcMain.handle(ipcChannels.settings.update, (_event, patch: unknown) =>
+    applySettingsPatch(parsePatch(patch)),
+  )
 
   settings.subscribe((state) => broadcastToWindows(ipcChannels.settings.changed, state))
 }
