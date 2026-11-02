@@ -1,14 +1,5 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import AppearanceSection from '../components/settings/AppearanceSection.vue'
-import ChatModesSection from '../components/settings/ChatModesSection.vue'
-import CommandsSection from '../components/settings/CommandsSection.vue'
-import GeneralSection from '../components/settings/GeneralSection.vue'
-import InstructionsSection from '../components/settings/InstructionsSection.vue'
-import McpSection from '../components/settings/McpSection.vue'
-import ModelProvidersSection from '../components/settings/ModelProvidersSection.vue'
-import SkillsSection from '../components/settings/SkillsSection.vue'
-import ToolsSection from '../components/settings/ToolsSection.vue'
 import { appSettings, appSettingsError, setSetting } from '../composables/use-app-settings.js'
 import { useSidebarContext } from '../contexts/sidebar.js'
 import {
@@ -58,15 +49,17 @@ watch(
 )
 
 const sectionViews: Record<SettingsSection, Component> = {
-  general: GeneralSection,
-  appearance: AppearanceSection,
-  tools: ToolsSection,
-  mcp: McpSection,
-  instructions: InstructionsSection,
-  skills: SkillsSection,
-  commands: CommandsSection,
-  chatModes: ChatModesSection,
-  providers: ModelProvidersSection,
+  general: defineAsyncComponent(() => import('../components/settings/GeneralSection.vue')),
+  appearance: defineAsyncComponent(() => import('../components/settings/AppearanceSection.vue')),
+  tools: defineAsyncComponent(() => import('../components/settings/ToolsSection.vue')),
+  mcp: defineAsyncComponent(() => import('../components/settings/McpSection.vue')),
+  instructions: defineAsyncComponent(
+    () => import('../components/settings/InstructionsSection.vue'),
+  ),
+  skills: defineAsyncComponent(() => import('../components/settings/SkillsSection.vue')),
+  commands: defineAsyncComponent(() => import('../components/settings/CommandsSection.vue')),
+  chatModes: defineAsyncComponent(() => import('../components/settings/ChatModesSection.vue')),
+  providers: defineAsyncComponent(() => import('../components/settings/ModelProvidersSection.vue')),
 }
 
 interface SettingsNavNode {

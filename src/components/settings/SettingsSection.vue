@@ -16,7 +16,9 @@ defineProps<{
         </p>
       </div>
 
-      <slot name="actions" />
+      <div class="flex items-center gap-1.5">
+        <slot name="actions" />
+      </div>
     </div>
 
     <slot />

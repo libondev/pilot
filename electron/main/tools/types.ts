@@ -1,4 +1,5 @@
 import type { ChatAnswers, ChatQuestion, ChatTodo, ChatUsage } from '../../../shared/chat/chat.js'
+import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
 import type { ToolGroup } from '../../../shared/tools/tool-catalog.js'
 import type { ResolvedPath } from './paths.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
@@ -58,6 +59,11 @@ export type ToolHost = {
    * the rest is relative to it. Without it a tool could only ever reach the primary folder.
    */
   resolvePath: (path: string) => ResolvedPath
+  /**
+   * The workspace's folders. A tool that decides what a tree hides needs one of them as its base,
+   * so the answer matches the one the `@` list gives for the same files.
+   */
+  roots: readonly NamedRoot[]
   /** Pushes the session state the renderer reads (an open questionnaire, for example). */
   notify: () => void
   /** Blocks the run until the user answers; rejects when the run is stopped. */

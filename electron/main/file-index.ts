@@ -1,9 +1,11 @@
 import type { MentionFile } from '../../shared/chat/file-mention.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
-import { execFile } from 'node:child_process'
-import { readdirSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { statSync } from 'node:fs'
+import { join, sep } from 'node:path'
+import { LRUCache } from 'lru-cache'
+import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { fuzzyMatch } from '../../shared/chat/fuzzy.js'
+import { listWithGit, walkFiles } from './file-walk.js'
 import { usageBoost } from './mention-usage.js'
 
 /**
@@ -12,164 +14,95 @@ import { usageBoost } from './mention-usage.js'
  * else is walked. Folders join the index for free: every ancestor of a file is one, so mentioning a
  * directory needs no second walk. The result is cached for a moment, because a mention filters an
  * array on every keystroke.
+ *
+ * Each entry carries two spellings of one path. `path` is absolute and is what a mention sends, the
+ * same form a dropped file gets. `display` is what the dropdown shows: relative to its folder, with
+ * the folder's label in front when the workspace holds several. Both are decided here, where the
+ * roots and their labels live, so the renderer never parses a path.
  */
+
+const toPosix = (value: string) => value.split(sep).join('/')
 
 // Almost every keystroke filters, but a file created a second ago should still show up
 const INDEX_TTL = 1000
+// A dropdown's budget, not a search's: past these numbers the list stops offering files instead of
+// the index claiming they do not exist. `find` keeps its own, larger budget for the same tree.
 const MAX_FILES = 5000
 const MAX_DEPTH = 12
 const MAX_RESULTS = 50
 const MAX_GIT_FILES = 100_000
-const GIT_TIMEOUT = 10_000
-const YIELD_EVERY = 64
-
-// Anything a build, a dependency manager or a home directory's own furniture writes: large,
-// generated, and never worth mentioning. Only the walk needs this: git already knows what to ignore.
-export const SKIP_DIRS = new Set([
-  '.android',
-  '.bun',
-  '.cargo',
-  '.cache',
-  '.conda',
-  '.deno',
-  '.docker',
-  '.git',
-  '.gradle',
-  '.local',
-  '.m2',
-  '.next',
-  '.npm',
-  '.nuget',
-  '.nuxt',
-  '.pnpm-store',
-  '.rustup',
-  '.turbo',
-  '.venv',
-  '.vscode',
-  '.yarn',
-  'AppData',
-  'Application Data',
-  'Library',
-  'build',
-  'coverage',
-  'dist',
-  'node_modules',
-  'out',
-  'scoop',
-  'target',
-  'venv',
-])
+/**
+ * One entry is one workspace's index, so a handful covers switching back and forth; a long session
+ * that visits more is bounded by the TTL, which also purges what nobody is typing into.
+ */
+const MAX_INDEXES = 6
 
 /** A file or folder as the index holds it; `abs` is what the usage record keys on. */
 type Entry = MentionFile & { abs?: string }
 
-type Index = { at: number; entries: Entry[] }
+const indexes = new LRUCache<string, Entry[]>({
+  max: MAX_INDEXES,
+  ttl: INDEX_TTL,
+  ttlAutopurge: true,
+})
 
-const indexes = new Map<string, Index>()
 // A second request while the first read is still running waits for it instead of reading again
 const running = new Map<string, Promise<Entry[]>>()
 
 const keyOf = (roots: readonly NamedRoot[]) =>
   roots.map((root) => `${root.label}\u0000${root.path}`).join('\u0001')
 
-/** What git knows about `dir`: tracked files plus untracked ones no ignore rule covers. */
-export const listWithGit = (dir: string): Promise<string[] | null> =>
-  new Promise((resolve) => {
-    execFile(
-      'git',
-      ['-C', dir, 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '.'],
-      { timeout: GIT_TIMEOUT, maxBuffer: 256 * 1024 * 1024, windowsHide: true },
-      (error, stdout) => {
-        resolve(error ? null : stdout.split('\0').filter(Boolean))
-      },
-    )
-  })
-
 const fromGit = (root: NamedRoot, paths: readonly string[], prefixed: boolean): Entry[] =>
   paths.slice(0, MAX_GIT_FILES).map((path) => ({
-    path: prefixed ? `${root.label}/${path}` : path,
+    path: toPosix(join(root.path, path)),
+    display: prefixed ? `${root.label}/${path}` : path,
     name: path.slice(path.lastIndexOf('/') + 1),
     dir: false,
     abs: join(root.path, path),
   }))
 
-/** Breadth first, so the cap cuts the deepest part of a tree rather than one unlucky branch. */
 const walkRoot = async (root: NamedRoot, prefixed: boolean): Promise<Entry[]> => {
   const files: Entry[] = []
-  const queue = [{ dir: root.path, depth: 0 }]
 
-  for (let cursor = 0; cursor < queue.length && files.length < MAX_FILES; cursor += 1) {
-    const next = queue[cursor]
-
-    if (!next) {
-      break
-    }
-
-    if (cursor > 0 && cursor % YIELD_EVERY === 0) {
-      await new Promise((resolve) => setImmediate(resolve))
-    }
-
-    let entries
-
-    try {
-      entries = readdirSync(next.dir, { withFileTypes: true })
-    } catch {
-      // An unreadable folder is not worth failing the whole index for
-      continue
-    }
-
-    for (const entry of entries) {
-      if (files.length >= MAX_FILES) {
-        break
-      }
-
-      const absolute = join(next.dir, entry.name)
-
-      if (entry.isDirectory()) {
-        if (next.depth < MAX_DEPTH && !SKIP_DIRS.has(entry.name)) {
-          queue.push({ dir: absolute, depth: next.depth + 1 })
-        }
-
-        continue
-      }
-
-      if (!entry.isFile()) {
-        continue
-      }
-
-      const path = relative(root.path, absolute)
-        .split(/[\\/]+/)
-        .join('/')
-
-      files.push({
-        path: prefixed ? `${root.label}/${path}` : path,
-        name: entry.name,
-        dir: false,
-        abs: absolute,
-      })
-    }
+  for await (const file of walkFiles(root.path, { maxFiles: MAX_FILES, maxDepth: MAX_DEPTH })) {
+    files.push({
+      path: toPosix(file.abs),
+      display: prefixed ? `${root.label}/${file.path}` : file.path,
+      name: file.path.slice(file.path.lastIndexOf('/') + 1),
+      dir: false,
+      abs: file.abs,
+    })
   }
 
   return files
 }
 
 /**
- * Folders of the files that are there. The workspace root is not one of them: for a single folder a
- * path of `src/` is what the model resolves against it, and with several folders the label alone
- * would name the root rather than a folder inside it.
+ * Folders of the files that are there, in both spellings. The root itself is not one of them:
+ * mentioning it would only repeat what the prompt already says.
  */
-const dirsOf = (files: readonly Entry[], prefixed: boolean): Entry[] => {
+const dirsOf = (files: readonly Entry[], root: NamedRoot, prefixed: boolean): Entry[] => {
   const dirs = new Map<string, Entry>()
-  const first = prefixed ? 2 : 1
+  const base = toPosix(root.path).replace(/\/+$/, '')
+  const label = prefixed ? `${root.label}/` : ''
 
   for (const file of files) {
-    const parts = file.path.split('/')
+    if (!file.path.startsWith(`${base}/`)) {
+      continue
+    }
 
-    for (let depth = first; depth < parts.length; depth += 1) {
-      const path = `${parts.slice(0, depth).join('/')}/`
+    const parts = file.path.slice(base.length + 1).split('/')
 
-      if (!dirs.has(path)) {
-        dirs.set(path, { path, name: parts[depth - 1] ?? path, dir: true })
+    for (let depth = 1; depth < parts.length; depth += 1) {
+      const rel = `${parts.slice(0, depth).join('/')}/`
+
+      if (!dirs.has(rel)) {
+        dirs.set(rel, {
+          path: `${base}/${rel}`,
+          display: `${label}${rel}`,
+          name: parts[depth - 1] ?? rel,
+          dir: true,
+        })
       }
     }
   }
@@ -182,21 +115,21 @@ const load = async (roots: readonly NamedRoot[]): Promise<Entry[]> => {
   const perRoot = await Promise.all(
     roots.map(async (root) => {
       const listed = await listWithGit(root.path)
+      const files = listed ? fromGit(root, listed, prefixed) : await walkRoot(root, prefixed)
 
-      return listed ? fromGit(root, listed, prefixed) : walkRoot(root, prefixed)
+      return [...files, ...dirsOf(files, root, prefixed)]
     }),
   )
-  const files = perRoot.flat()
 
-  return [...files, ...dirsOf(files, prefixed)]
+  return perRoot.flat()
 }
 
 const entriesOf = (roots: readonly NamedRoot[]): Promise<Entry[]> => {
   const key = keyOf(roots)
   const cached = indexes.get(key)
 
-  if (cached && Date.now() - cached.at < INDEX_TTL) {
-    return Promise.resolve(cached.entries)
+  if (cached) {
+    return Promise.resolve(cached)
   }
 
   const inFlight = running.get(key)
@@ -207,7 +140,7 @@ const entriesOf = (roots: readonly NamedRoot[]): Promise<Entry[]> => {
 
   const task = load(roots)
     .then((entries) => {
-      indexes.set(key, { at: Date.now(), entries })
+      indexes.set(key, entries)
 
       return entries
     })
@@ -225,9 +158,9 @@ const depthOf = (path: string) => path.split('/').length
 type Scored = { entry: Entry; score: number }
 
 /**
- * Ranking: how well the query matches the path, how much of the name it covers, and how often the
- * file has been mentioned. Without a query it is only usage — the list browses what was used, and a
- * folder is not something anyone browses to.
+ * Ranking: how well the query matches the path as shown, how much of the name it covers, and how
+ * often the file has been mentioned. Without a query it is only usage — the list browses what was
+ * used, and a folder is not something anyone browses to.
  */
 const rank = (entries: readonly Entry[], needle: string): Scored[] => {
   const scored: Scored[] = []
@@ -247,7 +180,7 @@ const rank = (entries: readonly Entry[], needle: string): Scored[] => {
       continue
     }
 
-    const match = fuzzyMatch(entry.path, needle)
+    const match = fuzzyMatch(entry.display, needle)
 
     if (!match) {
       continue
@@ -270,17 +203,37 @@ export const searchWorkspaceFiles = async (
 ): Promise<MentionFile[]> => {
   const needle = query.trim().toLowerCase()
 
-  return rank(await entriesOf(roots), needle)
-    .sort(
-      (left, right) =>
-        right.score - left.score ||
-        // A folder and a file that match equally well: the file is the more specific answer
-        Number(left.entry.dir) - Number(right.entry.dir) ||
-        depthOf(left.entry.path) - depthOf(right.entry.path) ||
-        left.entry.path.localeCompare(right.entry.path),
-    )
-    .slice(0, MAX_RESULTS)
-    .map(({ entry }) => ({ path: entry.path, name: entry.name, dir: entry.dir }))
+  const ranked = rank(await entriesOf(roots), needle).sort(
+    (left, right) =>
+      right.score - left.score ||
+      // A folder and a file that match equally well: the file is the more specific answer
+      Number(left.entry.dir) - Number(right.entry.dir) ||
+      depthOf(left.entry.display) - depthOf(right.entry.display) ||
+      left.entry.display.localeCompare(right.entry.display),
+  )
+  const found: MentionFile[] = []
+  const seen = new Set<string>()
+
+  for (const { entry } of ranked) {
+    // Nested workspace folders index the same file twice, and an absolute path names it once
+    if (seen.has(entry.path)) {
+      continue
+    }
+
+    seen.add(entry.path)
+    found.push({
+      path: entry.path,
+      display: entry.display,
+      name: entry.name,
+      dir: entry.dir,
+    })
+
+    if (found.length >= MAX_RESULTS) {
+      break
+    }
+  }
+
+  return found
 }
 
 /** The absolute path behind a mention, for the usage record; undefined when the index moved on. */
@@ -289,3 +242,25 @@ export const indexedPathOf = async (
   path: string,
 ): Promise<string | undefined> =>
   (await entriesOf(roots)).find((entry) => !entry.dir && entry.path === path)?.abs
+
+/**
+ * A dropped path in the spelling a mention uses: absolute, with `/` separators, so it means the same
+ * thing whichever workspace the file sits in. Undefined only when the path is gone.
+ *
+ * Ignore rules are deliberately not applied: a drop is a decision no `.gitignore` overrides. Search
+ * and the `find` tool still hide what the project ignores, because the model's own `grep` does too.
+ */
+export const mentionPathOf = (absolute: string): string | undefined => {
+  let target: string
+  let dir: boolean
+
+  try {
+    target = canonicalPath(absolute)
+    dir = statSync(target).isDirectory()
+  } catch {
+    return undefined
+  }
+
+  // `split(sep)` rather than a regex: a UNC path starts with two separators that have to survive
+  return `${toPosix(target)}${dir ? '/' : ''}`
+}

@@ -19,6 +19,7 @@ defineProps<{
       :offset="48"
       :source="source"
       scroll-behavior="instant"
+      :scroll-active-into-view="false"
       class="chat-toc-rail max-h-full w-max"
       :aria-label="$t('chat.tocLabel')"
     >

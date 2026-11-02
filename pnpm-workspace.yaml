@@ -20,19 +20,24 @@ catalog:
   '@intlify/unplugin-vue-i18n': ^11.2.8
   '@lezer/highlight': ^1.2.5
   '@modelcontextprotocol/sdk': ^1.32.2
+  '@mozilla/readability': ^0.6.0
   '@opencode-ai/models': ^0.0.122
   '@tailwindcss/vite': ^4.3.3
   '@tanstack/vue-hotkeys': ^0.20.0
   '@vscode/ripgrep': ^1.18.0
   '@types/node': ^26.6.6
+  '@types/turndown': ^5.0.6
   '@vitejs/plugin-vue': ^6.0.10
   commander: ^15.0.0
   electron: ^45.2.1
   electron-builder: ^26.18.0
   ignore: ^7.0.14
   jsonc-parser: ^3.3.1
+  linkedom: ^0.18.15
+  lru-cache: ^11.5.3
   pxd: ^0.1.8
   tailwindcss: ^4.3.3
+  turndown: ^7.2.4
   typescript: ^6.0.3
   unplugin-auto-import: ^21.1.0
   unplugin-icons: ^24.0.0

@@ -12,6 +12,7 @@ import type {
   ChatSessionSummary,
   ChatThinkingLevel,
 } from '../../../shared/chat/chat.js'
+import { mentionHtmlToText } from 'pxd/utils/mention-html'
 import { computed, readonly, ref, watch } from 'vue'
 import {
   clampThinkingLevel,
@@ -131,6 +132,8 @@ export const createChatSession = () => {
   const error = ref('')
   const queue = ref<readonly ChatQueueItem[]>([])
   const composerText = ref('')
+  /** The box's mention HTML, empty when the text alone describes it; what makes a chip a chip. */
+  const composerHtml = ref('')
   const composerEdit = ref<{ messageId: string } | undefined>()
   /** The conversation reported to the main process as on screen; `state` outlives navigation. */
   const focusedId = ref<string | null>(null)
@@ -138,8 +141,8 @@ export const createChatSession = () => {
   // Opening is asynchronous, so a slow reply may arrive after the user has already switched away. The
   // newest open wins: a late reply must not replace the conversation the user is actually looking at.
   let openGeneration = 0
-  let draftBeforeEdit: string | undefined
-  let pendingSave: { id: string; text: string; containerId: string } | undefined
+  let draftBeforeEdit: { text: string; html: string } | undefined
+  let pendingSave: { id: string; text: string; html: string; containerId: string } | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
 
   const chat = computed(() => state.value)
@@ -248,12 +251,18 @@ export const createChatSession = () => {
 
     // A failed save is not worth interrupting typing for: the text is still in the box, and the next
     // keystroke queues another attempt.
-    void api.chat.saveDraftText(save.id, save.text, save.containerId).catch(() => undefined)
+    void api.chat
+      .saveDraftText(save.id, save.text, save.html, save.containerId)
+      .catch(() => undefined)
   }
 
-  /** Writes the box directly: a failed send puts the text back, bypassing the two-way binding. */
-  const setComposer = (value: string) => {
+  /**
+   * Writes the box directly: a failed send puts what was there back, bypassing the two-way binding.
+   * `html` carries the chips; without it the text alone describes the box.
+   */
+  const setComposer = (value: string, html = '') => {
     composerText.value = value
+    composerHtml.value = html
 
     // The box is holding an edited prompt, not a draft: queueing it would overwrite the real draft
     if (composerEdit.value) {
@@ -267,7 +276,12 @@ export const createChatSession = () => {
     }
 
     // A draft has a row from its first keystroke, before any model is picked
-    pendingSave = { id: current.session.id, text: value, containerId: current.session.containerId }
+    pendingSave = {
+      id: current.session.id,
+      text: value,
+      html,
+      containerId: current.session.containerId,
+    }
 
     if (saveTimer !== undefined) {
       clearTimeout(saveTimer)
@@ -277,19 +291,21 @@ export const createChatSession = () => {
   }
 
   const beginEdit = (messageId: string, text: string) => {
-    draftBeforeEdit = composerText.value
+    draftBeforeEdit = { text: composerText.value, html: composerHtml.value }
     composerEdit.value = { messageId }
     composerText.value = text
+    // A stored message is plain text: its chips would have to be re-derived, which the composer does
+    composerHtml.value = ''
   }
 
   /** Cancels and puts the draft back, queued for its debounced save. */
   const cancelEdit = () => {
-    const draftText = draftBeforeEdit
+    const draftBefore = draftBeforeEdit
 
     composerEdit.value = undefined
     draftBeforeEdit = undefined
 
-    setComposer(draftText ?? '')
+    setComposer(draftBefore?.text ?? '', draftBefore?.html ?? '')
   }
 
   /** Leaves edit mode without touching the box: opening another conversation sets it itself. */
@@ -391,6 +407,7 @@ export const createChatSession = () => {
       state.value = draftState(id, draftContainer, rememberedChatModel())
       draft.value = true
       composerText.value = ''
+      composerHtml.value = ''
     } else {
       loading.value = true
     }
@@ -434,11 +451,13 @@ export const createChatSession = () => {
       }
 
       composerText.value = stored?.text ?? ''
+      composerHtml.value = stored?.html ?? ''
     } catch (cause) {
       if (generation === openGeneration) {
         state.value = null
         draft.value = false
         composerText.value = ''
+        composerHtml.value = ''
         fail(cause)
       }
     } finally {
@@ -533,8 +552,11 @@ export const createChatSession = () => {
       })
     })
 
-  /** Returns the id of the conversation the message went to, or null when nothing was sent. */
-  const send = async (value: string): Promise<string | null> => {
+  /**
+   * Returns the id of the conversation the message went to, or null when nothing was sent.
+   * `fromQueue` marks a text that was never in the box, so the box keeps the draft being typed.
+   */
+  const send = async (value: string, html = '', fromQueue = false): Promise<string | null> => {
     const current = state.value
     const model = current?.session.model
 
@@ -550,7 +572,7 @@ export const createChatSession = () => {
         await abort()
         await streamingSettled()
 
-        return send(value)
+        return send(value, html)
       }
 
       queue.value = [...queue.value, { id: crypto.randomUUID(), text: value.trim() }]
@@ -572,6 +594,7 @@ export const createChatSession = () => {
         )
 
         composerText.value = ''
+        composerHtml.value = ''
         composerEdit.value = undefined
         state.value = snapshot
 
@@ -585,13 +608,16 @@ export const createChatSession = () => {
 
     const wasDraft = draft.value
 
-    // The box is cleared as soon as the message is on its way, and the stored copy has to go with it:
-    // a queued save would write the sent text back, and the next open would show it again.
-    composerText.value = ''
-    takePendingSave()
-    void api.chat
-      .saveDraftText(current.session.id, '', current.session.containerId)
-      .catch(() => undefined)
+    if (!fromQueue) {
+      // The box is cleared as soon as the message is on its way, and the stored copy has to go with
+      // it: a queued save would write the sent text back, and the next open would show it again.
+      composerText.value = ''
+      composerHtml.value = ''
+      takePendingSave()
+      void api.chat
+        .saveDraftText(current.session.id, '', '', current.session.containerId)
+        .catch(() => undefined)
+    }
     state.value = {
       ...current,
       streaming: true,
@@ -636,8 +662,9 @@ export const createChatSession = () => {
       fail(cause)
       state.value = current
       draft.value = wasDraft
-      // The text left the box and the store before the call; a failed send must not lose it
-      setComposer(value)
+      // The text left the box and the store before the call; a failed send must not lose it. The
+      // markup wins when there is any: it is the box the user actually wrote, chips included.
+      setComposer(html ? mentionHtmlToText(html) : value, html)
 
       return null
     }
@@ -922,6 +949,41 @@ export const createChatSession = () => {
     queue.value = queue.value.filter((item) => item.id !== id)
   }
 
+  /** Takes a queued message back into the box, replacing what is there. */
+  const editQueued = (id: string) => {
+    const item = queue.value.find((entry) => entry.id === id)
+
+    if (!item) {
+      return
+    }
+
+    queue.value = queue.value.filter((entry) => entry.id !== id)
+    dropEdit()
+    setComposer(item.text)
+  }
+
+  /** Sends a queued message without waiting for the run to end; the rest stay queued. */
+  const sendQueuedNow = async (id: string) => {
+    const item = queue.value.find((entry) => entry.id === id)
+
+    if (!item) {
+      return
+    }
+
+    if (!streaming.value) {
+      // Only a failed send leaves a queue with no run to cut, and it has to be drained by hand
+      queue.value = queue.value.filter((entry) => entry.id !== id)
+      await send(item.text, '', true)
+
+      return
+    }
+
+    // It becomes the head so the run's end picks it first; `send` would queue it again
+    queue.value = [item, ...queue.value.filter((entry) => entry.id !== id)]
+
+    await abort()
+  }
+
   // --- lifecycle ----------------------------------------------------------------------------------
 
   // Cross-page readers (the header's new-chat link, the settings roots) need the workspace of the
@@ -965,7 +1027,7 @@ export const createChatSession = () => {
         queue.value = queue.value.slice(1)
 
         // A failed send puts the text back into the box, which is where a queued message belongs
-        if (!(await send(next.text))) {
+        if (!(await send(next.text, '', true))) {
           break
         }
       }
@@ -1014,6 +1076,7 @@ export const createChatSession = () => {
     pause,
     approval,
     composer: computed({ get: () => composerText.value, set: setComposer }),
+    composerHtml: readonly(composerHtml),
     editing,
     open,
     adopt,
@@ -1037,6 +1100,8 @@ export const createChatSession = () => {
     dropEdit,
     setComposer,
     removeQueued,
+    editQueued,
+    sendQueuedNow,
     handleEvent,
     handleSessionsChanged,
     release,

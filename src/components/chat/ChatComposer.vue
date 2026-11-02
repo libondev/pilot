@@ -11,13 +11,14 @@ import type {
 } from 'pxd'
 import PMention from 'pxd/components/mention'
 import { escapePlainTextAsHtml, mentionHtmlToText } from 'pxd/utils/mention-html'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import ITablerBolt from '~icons/tabler/bolt'
 import ITablerBook from '~icons/tabler/book'
 import ITablerFile from '~icons/tabler/file'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerHourglass from '~icons/tabler/hourglass'
 import ITablerInbox from '~icons/tabler/inbox'
+import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
 import ITablerSend from '~icons/tabler/send'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
@@ -28,6 +29,7 @@ import { expandComposerText } from '../../composables/chat/commands.js'
 import {
   chatFiles,
   loadChatFiles,
+  mentionChatFiles,
   recordChatFileUse,
   searchChatFiles,
 } from '../../composables/chat/files.js'
@@ -43,7 +45,7 @@ import ChatModelSelect from './ChatModelSelect.vue'
 /** The composer is the input surface of the open conversation: the message box, the model picker
  * (which carries the effort slider) and the context gauge. Sending is emitted, so the page owns
  * the navigation that a conversation's first message triggers. */
-const emit = defineEmits<{ send: [text: string]; cancelEdit: [] }>()
+const emit = defineEmits<{ send: [text: string, html: string]; cancelEdit: [] }>()
 
 const { t, te } = useI18n()
 
@@ -55,29 +57,191 @@ const {
   compacting: chatCompacting,
   queue: chatQueue,
   composer: chatComposer,
+  composerHtml: sessionHtml,
   editing: composerEditing,
 } = chat
 
 const currentModel = computed(() => activeChat.value?.session.model)
 
-// The box holds mention HTML so a `/` command can be a chip; the session and everything downstream
-// (queue, edit resend, stored draft) keep speaking plain text.
-const composerHtml = ref(escapePlainTextAsHtml(chatComposer.value))
+// The box holds mention HTML so a `/` command can be a chip; everything downstream (queue, edit
+// resend, the message itself) keeps speaking plain text.
+const composerHtml = ref(sessionHtml.value || escapePlainTextAsHtml(chatComposer.value))
 
-watch(chatComposer, (value) => {
-  if (mentionHtmlToText(composerHtml.value) !== value) {
-    composerHtml.value = escapePlainTextAsHtml(value)
+/** Only HTML that carries chips is worth storing: plain text can be escaped back into place. */
+const markupOf = (html: string) => {
+  const text = mentionHtmlToText(html)
+
+  return html === escapePlainTextAsHtml(text) ? '' : html
+}
+
+watch(sessionHtml, (html) => {
+  if (html && html !== composerHtml.value) {
+    composerHtml.value = html
   }
 })
 
+watch(chatComposer, (value) => {
+  if (mentionHtmlToText(composerHtml.value) !== value) {
+    composerHtml.value = sessionHtml.value || escapePlainTextAsHtml(value)
+  }
+})
+
+const MAX_HISTORY = 50
+
+// What the box held when a message was sent, chips included: recalling the stored message instead
+// would put the expanded prompt back
+const sentHistory = ref<string[]>([])
+
+// 0 is the live draft, n is n steps back into the history
+let historyStep = 0
+let draftBeforeRecall = ''
+
+const composerEl = shallowRef<HTMLElement>()
+
+/** The contenteditable the popover wraps; writing HTML or moving the caret needs the element. */
+const editorOf = () =>
+  composerEl.value?.querySelector<HTMLElement>('[contenteditable="true"]') ?? null
+
 const onInput = (html: string) => {
   composerHtml.value = html
-  chatComposer.value = mentionHtmlToText(html)
+  chat.setComposer(mentionHtmlToText(html), markupOf(html))
+  historyStep = 0
+}
+
+watch(
+  () => activeChat.value?.session.id,
+  () => {
+    sentHistory.value = []
+    historyStep = 0
+    draftBeforeRecall = ''
+  },
+)
+
+watch(composerEditing, () => {
+  historyStep = 0
+})
+
+const remember = (html: string) => {
+  if (!html.trim() || sentHistory.value[sentHistory.value.length - 1] === html) {
+    return
+  }
+
+  sentHistory.value = [...sentHistory.value, html].slice(-MAX_HISTORY)
+}
+
+/** The part of the box before or after the caret, which is empty only at the edge of the text. */
+const caretSpanTo = (editor: HTMLElement, edge: 'start' | 'end') => {
+  const selection = window.getSelection()
+  const caret = selection?.rangeCount ? selection.getRangeAt(0) : null
+
+  if (!caret || !editor.contains(caret.startContainer)) {
+    return undefined
+  }
+
+  const range = document.createRange()
+  range.selectNodeContents(editor)
+
+  if (edge === 'start') {
+    range.setEnd(caret.startContainer, caret.startOffset)
+  } else {
+    range.setStart(caret.startContainer, caret.startOffset)
+  }
+
+  return range.toString()
+}
+
+const placeCaretAtEnd = (editor: HTMLElement) => {
+  const range = document.createRange()
+  range.selectNodeContents(editor)
+  range.collapse(false)
+
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+  editor.focus({ preventScroll: true })
+}
+
+const writeComposer = (html: string) => {
+  composerHtml.value = html
+  chat.setComposer(mentionHtmlToText(html), markupOf(html))
+
+  // pxd swaps the editor's content when the model value changes and leaves the caret where it was
+  void nextTick(() => {
+    const editor = editorOf()
+
+    if (editor) {
+      placeCaretAtEnd(editor)
+    }
+  })
+}
+
+/** Handles an arrow key the history claims; false leaves the key to the editor. */
+const recallKey = (event: KeyboardEvent) => {
+  const editor = event.currentTarget as HTMLElement | null
+
+  if (!editor) {
+    return false
+  }
+
+  if (event.key === 'ArrowUp') {
+    // A caret in the middle of the text belongs to the text, not to the history
+    if (historyStep === 0 && caretSpanTo(editor, 'start') !== '') {
+      return false
+    }
+
+    if (!sentHistory.value.length) {
+      return false
+    }
+
+    event.preventDefault()
+
+    if (historyStep >= sentHistory.value.length) {
+      return true
+    }
+
+    if (historyStep === 0) {
+      draftBeforeRecall = composerHtml.value
+    }
+
+    historyStep += 1
+    writeComposer(sentHistory.value[sentHistory.value.length - historyStep] ?? '')
+
+    return true
+  }
+
+  if (historyStep === 0 || caretSpanTo(editor, 'end') !== '') {
+    return false
+  }
+
+  event.preventDefault()
+  historyStep -= 1
+  writeComposer(
+    historyStep === 0
+      ? draftBeforeRecall
+      : (sentHistory.value[sentHistory.value.length - historyStep] ?? ''),
+  )
+
+  return true
 }
 
 // The suggestion popover closes on Esc before this runs, so a prevented event still belongs to it
 const onEditorKeydown = (event: KeyboardEvent) => {
-  if (event.defaultPrevented || event.key !== 'Escape' || !composerEditing.value) {
+  if (event.defaultPrevented) {
+    return
+  }
+
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    // A modified or composing arrow selects text, or belongs to the IME
+    const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+
+    if (plain && !event.isComposing && !composerEditing.value) {
+      recallKey(event)
+    }
+
+    return
+  }
+
+  if (event.key !== 'Escape' || !composerEditing.value) {
     return
   }
 
@@ -104,6 +268,52 @@ watch(
   { immediate: true },
 )
 
+/** The chips a mention would insert, in the HTML shape the editor parses back into chips. */
+const mentionHtmlOf = (paths: readonly string[]) =>
+  paths
+    .map((path) => {
+      const chip = document.createElement('mention')
+      chip.setAttribute('key', path)
+      chip.textContent = path
+
+      return chip.outerHTML
+    })
+    .join(' ')
+
+/**
+ * Chips go to the end of the box, in the order they were dropped. Written through the model value
+ * rather than the editor's caret: a drop has no caret to insert at, and this survives the editor
+ * having been re-rendered under us.
+ */
+const appendMentions = (paths: readonly string[]) => {
+  if (!paths.length) {
+    return
+  }
+
+  const current = composerHtml.value
+  const separator = current && !/\s$/.test(mentionHtmlToText(current)) ? ' ' : ''
+
+  writeComposer(`${current}${separator}${mentionHtmlOf(paths)}`)
+}
+
+/**
+ * A drop is the user's own pick, so no ignore rule filters it here or in the main process — a
+ * `.gitignore` does not get to veto a file someone dragged in by hand.
+ */
+const addDroppedPaths = async (paths: readonly string[]) => {
+  if (!paths.length) {
+    return
+  }
+
+  const mentions = await mentionChatFiles(paths)
+
+  for (const mention of mentions) {
+    recordChatFileUse(containerRoots.value, mention)
+  }
+
+  appendMentions(mentions)
+}
+
 const isGroup = (entry: ListOptionEntry): entry is ListOptionGroup =>
   (entry as { type?: unknown }).type === 'group'
 
@@ -128,6 +338,13 @@ const builtinOptions = (): ListOption[] =>
       description: descriptionOf(command),
       icon: ITablerBolt,
     }))
+
+// The switch also covers typing: a built-in turned off is plain text, not a command
+const expandableTemplates = computed(() =>
+  chatCommands.value.filter(
+    (template) => template.source !== 'builtin' || isBuiltinEnabled(template.name),
+  ),
+)
 
 const commandGroups = computed<ListOptions>(() => {
   const templates = chatCommands.value
@@ -171,8 +388,11 @@ const fileOption = (file: MentionFile, range = ''): ListOption => {
   const suffix = file.dir ? '' : range
 
   return {
+    // What the chip is spelled with: the absolute path the tools resolve as it is
     label: `${file.path}${suffix}`,
     value: `${file.path}${suffix}`,
+    // What the row shows: short enough to read, and the same spelling the highlights are cut from
+    display: `${file.display}${suffix}`,
     icon: file.dir ? ITablerFolder : ITablerFile,
   }
 }
@@ -373,7 +593,7 @@ const submit = () => {
   // A built-in command and a file the user wrote are the same thing here: a template, expanded as
   // the message is sent
   const text = expandComposerText(composerHtml.value, {
-    templates: chatCommands.value,
+    templates: expandableTemplates.value,
     skills: chatSkills.value,
   }).trim()
 
@@ -381,7 +601,14 @@ const submit = () => {
     return
   }
 
-  emit('send', text)
+  // Recorded before the session clears the box, and before the send is known to have landed: a
+  // failed send puts the same text back, which `remember` then ignores as a duplicate
+  remember(composerHtml.value)
+  historyStep = 0
+  draftBeforeRecall = ''
+
+  // The markup rides along so a failed send can put the chips back rather than their expansion
+  emit('send', text, composerHtml.value)
 }
 
 // While a reply streams and the box is empty, the primary button is Stop; typing turns it back into
@@ -397,19 +624,44 @@ const onMainClick = () => {
 
   submit()
 }
+
+defineExpose({ addDroppedPaths })
 </script>
 
 <template>
-  <div class="border flex flex-col bg-background-200 rounded-xl p-1 gap-1 relative z-1">
+  <div
+    ref="composerEl"
+    class="border flex flex-col bg-background-200 rounded-xl p-1 gap-1 relative z-1"
+  >
     <div v-if="chatQueue.length" class="flex flex-col gap-1">
       <div
         v-for="item in chatQueue"
         :key="item.id"
         class="flex items-center gap-1.5 rounded-lg border bg-background-100 ps-2 pe-1 py-1 text-xs"
       >
-        <ITablerInbox class="shrink-0 text-foreground-secondary" />
+        <ITablerMessage2Pause class="shrink-0 text-foreground-secondary" />
 
         <span class="flex-1 truncate">{{ item.text }}</span>
+
+        <PButton
+          icon
+          size="xxs"
+          variant="ghost"
+          :title="t('chat.queueSendNow')"
+          @click="chat.sendQueuedNow(item.id)"
+        >
+          <ITablerSend />
+        </PButton>
+
+        <PButton
+          icon
+          size="xxs"
+          variant="ghost"
+          :title="t('chat.queueEdit')"
+          @click="chat.editQueued(item.id)"
+        >
+          <ITablerPencil />
+        </PButton>
 
         <PButton
           icon
@@ -458,9 +710,9 @@ const onMainClick = () => {
     >
       <template #item="{ item }">
         <div class="min-w-0 flex-1">
-          <div class="truncate items-baseline">
+          <div class="truncate">
             <span
-              v-for="(segment, index) in segmentsOf(String(item.label ?? ''))"
+              v-for="(segment, index) in segmentsOf(String(item.display ?? item.label ?? ''))"
               :key="index"
               :class="segment.hit ? 'text-blue-900' : 'text-foreground'"
               >{{ segment.text }}</span

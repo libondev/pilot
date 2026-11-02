@@ -38,6 +38,7 @@ import type {
 import type { FileState, Settings, SettingsPatch } from '../../shared/settings/settings-schema.js'
 import type { SkillRow, SkillSourceInfo, SkillWorkspace } from '../../shared/settings/skills.js'
 import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
+import type { WebSearchProviderId } from '../../shared/tools/web-search.js'
 import { ipcRenderer, contextBridge, webUtils, type IpcRendererEvent } from 'electron'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 
@@ -77,6 +78,8 @@ const api: ElectronApi = {
   },
   tools: {
     list: () => ipcRenderer.invoke(ipcChannels.tools.list) as Promise<ToolInfo[]>,
+    saveSearchKey: (provider: WebSearchProviderId, apiKey: string) =>
+      ipcRenderer.invoke(ipcChannels.tools.searchKey, provider, apiKey) as Promise<void>,
   },
   mcp: {
     get: () => ipcRenderer.invoke(ipcChannels.mcp.get) as Promise<McpState>,
@@ -123,6 +126,8 @@ const api: ElectronApi = {
       ipcRenderer.invoke(ipcChannels.files.search, roots, query) as Promise<MentionFile[]>,
     used: (roots: WorkspaceRoot[], path: string) =>
       ipcRenderer.invoke(ipcChannels.files.used, roots, path) as Promise<void>,
+    mention: (paths: string[]) =>
+      ipcRenderer.invoke(ipcChannels.files.mention, paths) as Promise<string[]>,
   },
   credentials: {
     status: () => ipcRenderer.invoke(ipcChannels.credentials.status) as Promise<CredentialStatus>,
@@ -161,8 +166,14 @@ const api: ElectronApi = {
     setActive: (id: string | null) => ipcRenderer.send(ipcChannels.chat.setActive, id),
     draft: (id: string) =>
       ipcRenderer.invoke(ipcChannels.chat.draft, id) as Promise<ChatDraft | undefined>,
-    saveDraftText: (id: string, text: string, containerId: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.saveDraftText, id, text, containerId) as Promise<void>,
+    saveDraftText: (id: string, text: string, html: string, containerId: string) =>
+      ipcRenderer.invoke(
+        ipcChannels.chat.saveDraftText,
+        id,
+        text,
+        html,
+        containerId,
+      ) as Promise<void>,
     start: (
       id: string,
       containerId: string,

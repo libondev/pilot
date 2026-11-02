@@ -5,6 +5,7 @@ import type {
 } from '../../../shared/settings/instructions.js'
 import type { PathSourceEntry } from '../../../shared/settings/path-source.js'
 import { computed, onMounted, ref, watch } from 'vue'
+import ITablerRefresh from '~icons/tabler/refresh'
 import {
   usePathSources,
   useWorkspaceRootPaths,
@@ -140,6 +141,15 @@ const discoveredBase = computed(() => entries.value.filter((entry) => entry.enab
     :description="t('settings.sections.instructions.description')"
   >
     <template #actions>
+      <PButton
+        icon
+        :title="t('settings.refresh')"
+        :aria-label="t('settings.refresh')"
+        @click="refresh"
+      >
+        <ITablerRefresh />
+      </PButton>
+
       <PButton variant="primary" @click="add">
         {{ t('settings.instructions.add') }}
       </PButton>
@@ -147,7 +157,7 @@ const discoveredBase = computed(() => entries.value.filter((entry) => entry.enab
 
     <div class="space-y-2">
       <div>
-        <div class="text-sm font-medium text-foreground">
+        <div class="text-sm text-foreground">
           {{ t('settings.customPrompt.label') }}
         </div>
         <p class="text-xs mt-0.5 text-foreground-secondary">
@@ -180,9 +190,8 @@ const discoveredBase = computed(() => entries.value.filter((entry) => entry.enab
       <SettingRow
         v-for="entry in entries"
         :key="entry.path"
-        :class="entry.enabled ? '' : 'opacity-60'"
         :label="nameOf(entry)"
-        :label-class="entry.enabled ? '' : 'line-through'"
+        :label-class="entry.enabled ? '' : 'line-through text-foreground-secondary'"
         :description="[priorityLine(entry), metaOf(entry.path)].filter(Boolean).join(' · ')"
       >
         <template #badge>

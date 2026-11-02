@@ -93,6 +93,12 @@ app.on('web-contents-created', (_event, contents) => {
     }
     return { action: 'deny' }
   })
+
+  contents.setZoomMode('disabled')
+
+  const noVisualZoom = contents.setVisualZoomLevelLimits(1, 1)
+
+  noVisualZoom.catch(() => {})
 })
 
 // The page paints the caption strip itself, so the overlay stays transparent and follows the theme

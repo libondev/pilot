@@ -20,7 +20,7 @@ const descriptionRows = 2
     <div class="flex not-last:mbe-1 flex-col gap-3 md:flex-row md:items-start md:justify-between">
       <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-2">
-          <span :id="labelId" class="text-sm font-medium text-foreground" :class="labelClass">
+          <span :id="labelId" class="text-sm text-foreground" :class="labelClass">
             {{ label }}
           </span>
           <span v-if="labelSuffix" class="font-mono font-normal text-xs text-foreground-secondary">

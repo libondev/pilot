@@ -25,6 +25,7 @@ export const ipcChannels = {
   },
   tools: {
     list: 'tools:list',
+    searchKey: 'tools:searchKey',
   },
   mcp: {
     get: 'mcp:get',
@@ -56,6 +57,7 @@ export const ipcChannels = {
   files: {
     search: 'files:search',
     used: 'files:used',
+    mention: 'files:mention',
   },
   credentials: {
     status: 'credentials:status',

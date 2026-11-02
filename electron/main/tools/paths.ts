@@ -15,7 +15,7 @@ export type ResolvedPath = {
 }
 
 /** Whether `path` sits inside `root`, which decides what `note` can say about it. */
-const isInside = (root: string, path: string) => {
+export const isInside = (root: string, path: string) => {
   const rest = relative(root, path)
 
   return rest === '' || (!rest.startsWith('..') && !isAbsolute(rest))

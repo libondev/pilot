@@ -1,8 +1,20 @@
 <script setup lang="ts">
+import type {
+  CredentialInfo,
+  ProtectorAvailability,
+} from '../../../shared/credentials/credentials.js'
 import type { ApprovalRule } from '../../../shared/settings/approvals.js'
 import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
+import type { WebSearchProviderId } from '../../../shared/tools/web-search.js'
 import { computed, onMounted, ref } from 'vue'
 import { modelValueOf } from '../../../shared/chat/chat.js'
+import {
+  defaultWebSearchProvider,
+  isWebSearchProvider,
+  webSearchCredentialId,
+  webSearchNeedsKey,
+  webSearchProviders,
+} from '../../../shared/tools/web-search.js'
 import { availableModels } from '../../composables/chat/catalog.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { errorText } from '../../i18n/errors.js'
@@ -19,10 +31,63 @@ import SettingsSection from './SettingsSection.vue'
 const { t, te } = useI18n()
 
 // Fixed order, so the page does not reshuffle when a tool is added
-const groups: ToolGroup[] = ['workspace', 'app', 'chat']
+const groups: ToolGroup[] = ['workspace', 'web', 'app', 'chat']
 
 const rows = ref<ToolInfo[]>([])
 const error = ref('')
+
+const credentialEntries = ref<Record<string, CredentialInfo>>({})
+const credentialAvailability = ref<ProtectorAvailability>({ available: true })
+const searchKeyDraft = ref('')
+const searchKeyError = ref('')
+const searchKeySaving = ref(false)
+
+const searchProvider = computed<WebSearchProviderId>(() =>
+  isWebSearchProvider(appSettings.value.webSearchProvider)
+    ? appSettings.value.webSearchProvider
+    : defaultWebSearchProvider,
+)
+
+const searchProviderOptions = computed(() =>
+  webSearchProviders.map((provider) => ({
+    value: provider,
+    label: t(`settings.tools.webSearch.providers.${provider}`),
+  })),
+)
+
+const searchCredential = computed(
+  () => credentialEntries.value[webSearchCredentialId(searchProvider.value)],
+)
+
+const searchNeedsKey = computed(() => webSearchNeedsKey(searchProvider.value))
+
+const searchKeyDescription = computed(() =>
+  t(
+    searchProvider.value === 'exa'
+      ? 'settings.tools.webSearch.key.exaDescription'
+      : 'settings.tools.webSearch.key.description',
+  ),
+)
+
+const searchKeyPlaceholder = computed(() =>
+  searchCredential.value
+    ? searchCredential.value.hint
+    : t('settings.tools.webSearch.key.placeholder'),
+)
+
+const searchKeyringMessage = computed(() => {
+  const state = credentialAvailability.value
+
+  if (state.available) {
+    return ''
+  }
+
+  return t(
+    state.reason === 'insecure'
+      ? 'settings.providers.keyUnavailableInsecure'
+      : 'settings.providers.keyUnavailable',
+  )
+})
 
 const grouped = computed(() =>
   groups
@@ -83,6 +148,20 @@ const warnMissingCopy = () => {
   }
 }
 
+const refreshSearchCredentials = async () => {
+  if (!api) {
+    return
+  }
+
+  try {
+    const status = await api.credentials.status()
+    credentialAvailability.value = status.availability
+    credentialEntries.value = Object.fromEntries(status.entries.map((entry) => [entry.id, entry]))
+  } catch (cause) {
+    searchKeyError.value = errorText(cause)
+  }
+}
+
 const loadTools = async () => {
   if (!api) {
     return
@@ -104,6 +183,7 @@ let unsubscribe: (() => void) | undefined
 
 onMounted(() => {
   void loadTools()
+  void refreshSearchCredentials()
   unsubscribe = api?.mcp.onChange(() => void loadTools())
 })
 
@@ -162,6 +242,54 @@ const setMaxCalls = (value: unknown) => {
 const setMaxExtensions = (value: unknown) => {
   if (typeof value === 'number' && Number.isFinite(value)) {
     void setSetting('toolMaxExtensions', Math.round(value))
+  }
+}
+
+const setSearchProvider = (value: unknown) => {
+  if (typeof value !== 'string' || !isWebSearchProvider(value)) {
+    return
+  }
+
+  searchKeyDraft.value = ''
+  searchKeyError.value = ''
+  void setSetting('webSearchProvider', value)
+}
+
+const saveSearchKey = async () => {
+  if (!api) {
+    return
+  }
+
+  searchKeySaving.value = true
+  searchKeyError.value = ''
+
+  try {
+    await api.tools.saveSearchKey(searchProvider.value, searchKeyDraft.value.trim())
+    searchKeyDraft.value = ''
+    await refreshSearchCredentials()
+  } catch (cause) {
+    searchKeyError.value = errorText(cause)
+  } finally {
+    searchKeySaving.value = false
+  }
+}
+
+const clearSearchKey = async () => {
+  if (!api) {
+    return
+  }
+
+  searchKeySaving.value = true
+  searchKeyError.value = ''
+
+  try {
+    await api.tools.saveSearchKey(searchProvider.value, '')
+    searchKeyDraft.value = ''
+    await refreshSearchCredentials()
+  } catch (cause) {
+    searchKeyError.value = errorText(cause)
+  } finally {
+    searchKeySaving.value = false
   }
 }
 
@@ -259,6 +387,78 @@ const revoke = (rule: ApprovalRule) => {
 
     <div class="space-y-2">
       <h3 class="text-xs font-medium text-foreground-secondary">
+        {{ t('settings.tools.webSearch.title') }}
+      </h3>
+
+      <div class="divide-y rounded-lg border bg-background-100">
+        <SettingRow
+          :label="t('settings.tools.webSearch.provider.label')"
+          :description="t('settings.tools.webSearch.provider.description')"
+        >
+          <template #default="{ labelId }">
+            <PSelect
+              class="w-40"
+              position="bottom-end"
+              :model-value="searchProvider"
+              :options="searchProviderOptions"
+              :aria-labelledby="labelId"
+              @update:model-value="setSearchProvider"
+            />
+          </template>
+        </SettingRow>
+
+        <div class="space-y-2 p-3">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-sm text-foreground">
+              {{ t('settings.tools.webSearch.key.label') }}
+            </span>
+
+            <PButton
+              v-if="searchCredential"
+              variant="ghost"
+              size="xxs"
+              :disabled="searchKeySaving"
+              @click="clearSearchKey"
+            >
+              {{ t('settings.tools.webSearch.key.remove') }}
+            </PButton>
+          </div>
+
+          <p class="text-xs text-foreground-secondary">{{ searchKeyDescription }}</p>
+
+          <div class="flex items-center gap-2">
+            <div class="min-w-0 flex-1">
+              <PInput
+                v-model.trim="searchKeyDraft"
+                password
+                :disabled="!credentialAvailability.available"
+                :placeholder="searchKeyPlaceholder"
+                autocomplete="off"
+              />
+            </div>
+
+            <PButton
+              variant="primary"
+              :loading="searchKeySaving"
+              :disabled="!searchKeyDraft.trim() || !credentialAvailability.available"
+              @click="saveSearchKey"
+            >
+              {{ t('settings.tools.webSearch.key.save') }}
+            </PButton>
+          </div>
+
+          <p v-if="searchCredential" class="text-xs text-foreground-secondary">
+            {{ t('settings.tools.webSearch.key.saved', { hint: searchCredential.hint }) }}
+          </p>
+
+          <PNote v-if="searchKeyringMessage" variant="warning" :text="searchKeyringMessage" />
+          <PNote v-if="searchKeyError" variant="error" :text="searchKeyError" />
+        </div>
+      </div>
+    </div>
+
+    <div class="space-y-2">
+      <h3 class="text-xs font-medium text-foreground-secondary">
         {{ t('settings.tools.approvals.title') }}
       </h3>
 
@@ -296,8 +496,7 @@ const revoke = (rule: ApprovalRule) => {
           :key="row.name"
           :label="labelOf(row)"
           :label-suffix="`(${row.name})`"
-          :class="row.enabled ? '' : 'opacity-60'"
-          :label-class="row.enabled ? '' : 'line-through'"
+          :label-class="row.enabled ? '' : 'line-through text-foreground-secondary'"
           :description="descriptionOf(row)"
         >
           <template #default="{ labelId }">
@@ -326,6 +525,7 @@ const revoke = (rule: ApprovalRule) => {
             :key="row.name"
             :label="labelOf(row)"
             :description="descriptionOf(row)"
+            :label-class="row.enabled ? '' : 'line-through text-foreground-secondary'"
           >
             <template #default="{ labelId }">
               <PToggle

@@ -15,6 +15,8 @@ import * as z from 'zod'
  *   tool. Naming the parameter type through `Tool` keeps this file free of a TypeBox import.
  * - pi is not the one validating our calls: our run loop executes whatever the model sent, so the
  *   parse below is what turns "the model sent garbage" into a readable error result.
+ * - the run's abort signal reaches the tool, so a request that waits on the network stops when the
+ *   user stops the reply.
  */
 
 type ToolParameters = Tool['parameters']
@@ -61,7 +63,11 @@ type ToolDefinition<TSchema extends z.ZodType> = {
   /** Declared from the start even while lazy loading is on. */
   core?: boolean
   /** Receives the arguments already parsed against `schema`. */
-  execute: (params: z.infer<TSchema>, host: ToolHost) => Promise<AgentToolResult<unknown>>
+  execute: (
+    params: z.infer<TSchema>,
+    host: ToolHost,
+    options: { signal?: AbortSignal },
+  ) => Promise<AgentToolResult<unknown>>
 }
 
 export const defineTool = <TSchema extends z.ZodType>(
@@ -78,14 +84,14 @@ export const defineTool = <TSchema extends z.ZodType>(
     label: definition.label,
     description: definition.description,
     parameters: parametersOf(definition.schema),
-    execute: async (_toolCallId, params) => {
+    execute: async (_toolCallId, params, signal) => {
       const parsed = definition.schema.safeParse(params)
 
       if (!parsed.success) {
         throw invalidArguments(definition.name, parsed.error)
       }
 
-      return definition.execute(parsed.data, host)
+      return definition.execute(parsed.data, host, { signal })
     },
   }),
 })

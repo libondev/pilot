@@ -1,6 +1,12 @@
 <script lang="ts" setup>
 import type { ChatContainer, ChatRunStatus } from '../../../shared/chat/chat.js'
+import type { Component } from 'vue'
 import { computed, ref, watch } from 'vue'
+import ITablerAlertTriangleFilled from '~icons/tabler/alert-triangle-filled'
+import ITablerBellRingingFilled from '~icons/tabler/bell-ringing-filled'
+import ITablerCircleCheckFilled from '~icons/tabler/circle-check-filled'
+import ITablerLoader from '~icons/tabler/loader'
+import ITablerPageBreak from '~icons/tabler/page-break'
 import { isWorkspaceFile } from '../../../shared/chat/chat.js'
 import {
   deleteChat,
@@ -28,18 +34,17 @@ const router = useRouter()
 
 const { showArchived, tree } = useSidebarTree()
 
-// The weights differ per hue because the palette does not ship every step. A run parked on an answer
-// wins over a run merely in flight — it is the only one the user has to act on — and a run in flight
-// wins over the outcome it will report; a reply the user has already opened has no dot at all.
-const statusDot: Record<ChatRunStatus | 'running' | 'waiting', string> = {
-  waiting: 'bg-amber-600',
-  running: 'bg-blue-600',
-  done: 'bg-green-600',
-  error: 'bg-red-600',
-  interrupted: 'bg-purple-600',
+type SessionStatus = ChatRunStatus | 'running' | 'waiting'
+
+const statusMark: Record<SessionStatus, { icon: Component; class: string }> = {
+  waiting: { icon: ITablerBellRingingFilled, class: 'text-amber-700' },
+  running: { icon: ITablerLoader, class: 'text-blue-700 motion-safe:animate-spin' },
+  done: { icon: ITablerCircleCheckFilled, class: 'text-green-700' },
+  error: { icon: ITablerAlertTriangleFilled, class: 'text-red-700' },
+  interrupted: { icon: ITablerPageBreak, class: 'text-purple-700' },
 }
 
-const sessionStatus = (value: unknown): ChatRunStatus | 'running' | 'waiting' | null => {
+const sessionStatus = (value: unknown): SessionStatus | null => {
   const session = sessionOf(value)
 
   if (!session) {
@@ -57,10 +62,10 @@ const sessionStatus = (value: unknown): ChatRunStatus | 'running' | 'waiting' | 
   return session.unread ? session.runStatus : null
 }
 
-const statusClassOf = (value: unknown) => {
+const statusMarkOf = (value: unknown) => {
   const status = sessionStatus(value)
 
-  return status ? statusDot[status] : ''
+  return status ? statusMark[status] : null
 }
 
 const statusTitleOf = (value: unknown) => {
@@ -369,10 +374,10 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
               <ITablerFolder v-else />
             </template>
 
-            <span
-              v-else-if="statusClassOf(node.value)"
-              class="size-1.5 shrink-0 rounded-full"
-              :class="statusClassOf(node.value)"
+            <component
+              v-else-if="statusMarkOf(node.value)"
+              :is="statusMarkOf(node.value)?.icon"
+              :class="statusMarkOf(node.value)?.class"
               :title="statusTitleOf(node.value)"
             />
           </template>

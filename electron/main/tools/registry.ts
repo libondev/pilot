@@ -6,6 +6,8 @@ import { builtinModules } from './builtins.js'
 import { exploreModule } from './explore.js'
 import { findModule } from './find.js'
 import { todoListModule } from './todo-list.js'
+import { webFetchModule } from './web-fetch.js'
+import { webSearchModule } from './web-search.js'
 
 /**
  * The one list. Adding a tool is one import and one entry here — the settings page, the toggles and
@@ -17,6 +19,8 @@ import { todoListModule } from './todo-list.js'
 const builtinToolModules: readonly ToolModule[] = [
   ...builtinModules,
   findModule,
+  webFetchModule,
+  webSearchModule,
   askUserModule,
   todoListModule,
   appConfigModule,

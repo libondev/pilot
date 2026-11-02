@@ -1,135 +1,79 @@
-import ignore from 'ignore'
-import { existsSync, promises as fs, statSync } from 'node:fs'
-import { basename, dirname, join, matchesGlob, relative, sep } from 'node:path'
+import { statSync } from 'node:fs'
+import { basename, matchesGlob, relative } from 'node:path'
 import * as z from 'zod'
-import { listWithGit, SKIP_DIRS } from '../file-index.js'
+import { listWithGit, walkFiles } from '../file-walk.js'
 import { defineTool } from './define.js'
+import { isInside } from './paths.js'
 
 /**
  * Find files by glob, without `fd`.
  *
  * pi's own `find` shells out to `fd`, which it looks up on PATH and otherwise downloads from GitHub —
  * a machine behind a proxy, or one that is simply offline, gets "fd is not available and could not be
- * downloaded" instead of a search. Node 22 added `fs.glob`, and Electron's runtime carries a Node new
- * enough for it, so the walk happens in-process: brace expansion, `?`, `[...]`, `[!...]` and an
- * `exclude` list all come from the platform, and the iterator stops as soon as the limit is reached.
+ * downloaded" instead of a search. The walk happens in-process through `walkFiles`, the same
+ * traversal the `@` index uses, and names are matched with the platform's glob engine.
  *
- * Ignore rules have three sources, in the order they are trusted:
+ * Ignore rules are the ones the `@` list uses, so both answer with the same files:
  *
- * 1. `git ls-files` — the authoritative answer, with nested `.gitignore` files and `.git/info/exclude`
- *    already applied. It needs a Git working tree and a `git` on PATH.
- * 2. The nearest `.gitignore`, parsed with the `ignore` package, for a tree Git cannot answer for.
- *    Rules in subfolders are not read: applying those needs a rule stack per directory, and this one
- *    file covers what a project usually writes at its root.
- * 3. Nothing: the generated folders every project has are excluded by name.
+ * 1. `git ls-files` — the authoritative answer inside a working tree, with nested `.gitignore`
+ *    files, `.git/info/exclude` and the repository's own configuration already applied.
+ * 2. `walkFiles`, which applies `SKIP_DIRS` and the `.gitignore` files from the tree's base down,
+ *    for a folder Git cannot answer for. The base is the workspace folder holding the search
+ *    folder, or the search folder itself when it sits outside the workspace — the same base the `@`
+ *    index walks from.
  *
  * What is still ours: a pattern without a slash names a file anywhere in the tree (fd's reading),
- * and paths come back with `/`, whatever the platform separator is.
+ * paths come back with `/` whatever the platform separator is, and the output is sorted shallow
+ * first so the same search answers in the same order whether Git or the walk found the files.
+ *
+ * The `@` index keeps a cache of its entries; this walks rather than borrow it, because that cache
+ * is a dropdown's budget — 5000 files, a second stale — and a search must not inherit a cap that
+ * drops files silently. A wildcard also leaves a leading dot alone (`*.ts` misses `.foo.ts`, as
+ * `fd` reads it), while the mention list may still offer that file.
  */
 
-const defaultLimit = 1000
+// A long list costs every later turn and models read only its beginning: the default trades a
+// second call, which the note offers, for a much smaller answer
+const defaultLimit = 300
 const maxLimit = 10_000
-/** How far above the search folder a `.git` or a `.gitignore` is still looked for. */
-const maxAncestors = 20
+/** How many files a search may look at before it answers with what it has. */
+const maxScanned = 50_000
 
-/** Same list the `@` index skips: folders nothing searches by intent. */
-const excluded = [...SKIP_DIRS].map((name) => `**/${name}/**`)
-
-const slash = (path: string) => path.split(sep).join('/')
+const slash = (path: string) => path.split(/[\\/]+/).join('/')
 
 const resultOf = (text: string) => ({ content: [{ type: 'text' as const, text }], details: {} })
 
-type Rules = { base: string; matcher: ReturnType<typeof ignore> }
+const depthOf = (path: string) => path.split('/').length
 
-/** The nearest folder marked as a repository, or null when nothing marks one. */
-const repositoryOf = (from: string) => {
-  let dir = from
+/** Shallow first, then by path: the same order whichever way the files were found. */
+const sortPaths = (paths: string[]) =>
+  paths.sort(
+    (left, right) => depthOf(left) - depthOf(right) || left.localeCompare(right),
+  )
 
-  for (let depth = 0; depth < maxAncestors; depth += 1) {
-    if (existsSync(join(dir, '.git'))) {
-      return dir
-    }
-
-    const parent = dirname(dir)
-
-    if (parent === dir) {
-      return null
-    }
-
-    dir = parent
-  }
-
-  return null
-}
-
-const rulesOf = async (file: string, base: string): Promise<Rules | null> => {
-  try {
-    const text = await fs.readFile(file, 'utf-8')
-
-    return { base, matcher: ignore().add(text) }
-  } catch {
-    return null
-  }
-}
+/** The folder whose rules govern the search: the workspace folder holding it, else itself. */
+const baseOf = (roots: readonly { path: string }[], target: string) =>
+  roots.find((root) => isInside(root.path, target))?.path ?? target
 
 /**
- * The `.gitignore` that applies to a tree Git cannot answer for: a repository's own file, otherwise
- * the nearest one above the search folder. The returned `base` is what the matcher's paths are
- * relative to, which is not the search folder when that folder sits inside a repository.
+ * A `git ls-files` entry is relative to the base folder the command ran in, while the pattern is
+ * measured from the search folder, so the path is rebased before matching.
  */
-const gitignoreOf = async (from: string): Promise<Rules | null> => {
-  const repository = repositoryOf(from)
-
-  if (repository) {
-    return rulesOf(join(repository, '.gitignore'), repository)
-  }
-
-  let dir = from
-
-  for (let depth = 0; depth < maxAncestors; depth += 1) {
-    const found = await rulesOf(join(dir, '.gitignore'), dir)
-
-    if (found) {
-      return found
-    }
-
-    const parent = dirname(dir)
-
-    if (parent === dir) {
-      return null
-    }
-
-    dir = parent
-  }
-
-  return null
-}
-
-const isIgnored = (rules: Rules | null, full: string) => {
-  if (!rules) {
-    return false
-  }
-
-  const path = slash(relative(rules.base, full))
-
-  // A folder outside the matcher's base is not its business
-  return path.startsWith('..') ? false : rules.matcher.ignores(path)
-}
-
-/** A `git ls-files` entry is already relative to the folder the command ran in, with `/`. */
-const fromGit = (listed: readonly string[], search: string, limit: number) => {
+const fromGit = (listed: readonly string[], prefix: string, search: string, limit: number) => {
   const found: string[] = []
 
   for (const path of listed) {
-    if (path.split('/').some((segment) => SKIP_DIRS.has(segment))) {
+    if (prefix && !path.startsWith(`${prefix}/`)) {
       continue
     }
 
-    if (!matchesGlob(path, search)) {
+    const rel = prefix ? path.slice(prefix.length + 1) : path
+
+    if (!matchesGlob(rel, search)) {
       continue
     }
 
-    found.push(path)
+    found.push(rel)
 
     if (found.length >= limit) {
       break
@@ -145,8 +89,8 @@ export const findModule = defineTool({
   description: [
     'Find files whose path matches a glob pattern.',
     "Use it to locate files by name or shape — '*.ts', '**/*.json', 'src/**/*.test.ts'.",
-    'Returns paths relative to the searched folder, one per line.',
-    'Generated folders are skipped, and so is whatever the project ignores: in a Git working tree its own rules apply, otherwise the nearest .gitignore is read (rules written in subfolders are not).',
+    'Returns paths relative to the searched folder, one per line, shallowest first, at most 300 — pass a larger limit or a narrower path when you need more.',
+    'Generated folders are skipped, and so is whatever the project ignores: in a Git working tree its own rules apply, otherwise the .gitignore files of the tree — the same set the @ file list uses.',
   ].join(' '),
   group: 'workspace',
   core: true,
@@ -160,7 +104,7 @@ export const findModule = defineTool({
       .int()
       .positive()
       .optional()
-      .describe('Maximum number of results (default: 1000).'),
+      .describe('Maximum number of results (default: 300).'),
   }),
   execute: async (params, host) => {
     const pattern = params.pattern.trim().replace(/\\/g, '/')
@@ -192,31 +136,26 @@ export const findModule = defineTool({
     // `*.ts` means "any file with that name, at any depth" to the person typing it. fd reads a
     // slash-less pattern as a name rather than a path, and so does this.
     const search = pattern.includes('/') ? pattern : `**/${pattern}`
-    const listed = await listWithGit(target)
+    const base = baseOf(host.roots, target)
+    const prefix = base === target ? '' : slash(relative(base, target))
+    const listed = await listWithGit(base)
     let found: string[]
 
+    let scanned = 0
+
     if (listed) {
-      found = fromGit(listed, search, limit)
+      found = fromGit(listed, prefix, search, limit)
     } else {
-      const rules = await gitignoreOf(target)
       found = []
 
-      for await (const entry of fs.glob(search, {
-        cwd: target,
-        exclude: excluded,
-        withFileTypes: true,
-      })) {
-        if (!entry.isFile()) {
+      for await (const file of walkFiles(target, { ignoreRoot: base, maxFiles: maxScanned })) {
+        scanned += 1
+
+        if (!matchesGlob(file.path, search)) {
           continue
         }
 
-        const full = join(entry.parentPath, entry.name)
-
-        if (isIgnored(rules, full)) {
-          continue
-        }
-
-        found.push(slash(relative(target, full)))
+        found.push(file.path)
 
         if (found.length >= limit) {
           break
@@ -224,14 +163,22 @@ export const findModule = defineTool({
       }
     }
 
+    sortPaths(found)
+
     if (!found.length) {
-      return resultOf(`No files found matching "${pattern}" under ${target}.`)
+      return resultOf(
+        scanned >= maxScanned
+          ? `No files found matching "${pattern}" in the first ${maxScanned} files under ${target}. Narrow the path or the pattern.`
+          : `No files found matching "${pattern}" under ${target}.`,
+      )
     }
 
     const note =
       found.length >= limit
-        ? `\n\n[${limit} results limit reached. Use limit=${Math.min(limit * 2, maxLimit)} for more, or refine the pattern]`
-        : ''
+        ? `\n\n[${limit} results limit reached. Use limit=${Math.min(limit * 2, maxLimit)} for more, or narrow the path or refine the pattern]`
+        : scanned >= maxScanned
+          ? `\n\n[Only the first ${maxScanned} files were searched. Narrow the path or the pattern for a complete answer]`
+          : ''
 
     return resultOf(`${found.join('\n')}${note}`)
   },

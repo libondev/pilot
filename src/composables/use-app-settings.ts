@@ -17,7 +17,6 @@ import {
   type SettingValue,
   type SettingsValues,
 } from '../settings/schema.js'
-import { preventDefault } from '../utils/events.js'
 
 // The renderer owns the values. The main process reads startup.* at launch and the instructions and
 // tools keys when it needs them. Keys are flat "module.name" strings, so the CLI can set them too.
@@ -113,16 +112,6 @@ const applyZoom = () => {
 
   root.style.setProperty('--app-zoom', String(zoom / 100))
 }
-
-document.addEventListener(
-  'wheel',
-  (event) => {
-    if (event.ctrlKey) {
-      preventDefault(event)
-    }
-  },
-  { passive: false },
-)
 
 let appliedFonts: string | undefined
 

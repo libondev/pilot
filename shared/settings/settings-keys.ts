@@ -48,6 +48,8 @@ export const settingsKeys = {
     approvals: 'tools.approvals',
     // The model the explore sub-agent runs on, encoded "provider/model"; empty is "inherit"
     subagentModel: 'tools.subagentModel',
+    // Which service web_search queries; "exa" is the keyless default
+    webSearchProvider: 'tools.webSearchProvider',
   },
   prompt: {
     // The user's own standing block: behavior and tone for every conversation, on top of Pilot's

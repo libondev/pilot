@@ -16,7 +16,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 24
+const schemaVersion = 25
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
@@ -131,6 +131,8 @@ create index if not exists runs_open on runs (ended_at) where ended_at is null;
 create table if not exists drafts (
   id          text primary key,
   text        text not null default '',
+  -- The mention HTML, only when the box held chips; null on every row typed without one
+  html        text,
   provider_id text,
   model_id    text,
   created_at  text not null,
@@ -208,6 +210,7 @@ const addedColumns = [
   },
   { table: 'sessions', column: 'unread', definition: 'integer not null default 0' },
   { table: 'drafts', column: 'container_id', definition: 'text' },
+  { table: 'drafts', column: 'html', definition: 'text' },
   { table: 'containers', column: 'icon', definition: 'text' },
   // Null on every row written before parts existed; those messages render their plain text.
   { table: 'messages', column: 'parts', definition: 'text' },

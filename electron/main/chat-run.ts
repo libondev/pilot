@@ -26,11 +26,13 @@ import {
   readChatSession,
   readSessionSystemPrompt,
   readSessionToolNames,
+  renameChatSession,
   saveReplyParts,
   updateSessionSystemPrompt,
   updateSessionTodos,
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
+import { titleFromPrompt } from '../../shared/chat/chat-title.js'
 import { clampThinkingLevel, type ChatAgentMode } from '../../shared/chat/chat.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
@@ -57,6 +59,7 @@ import { askLimitContinue, limitPauseOf } from './chat-limits.js'
 import { chatModeOf, resolveChatModes } from './chat-modes.js'
 import { pruneToolResults, toolResultText } from './chat-prune.js'
 import { askUser, questionnaireOf } from './chat-questions.js'
+import { requestChatTitle } from './chat-title.js'
 import {
   deniedOutput,
   runLimited,
@@ -463,6 +466,7 @@ const run = async (
     const host: ToolHost = {
       cwd,
       resolvePath: createPathResolver(roots),
+      roots,
       notify: () => emitState(session),
       ask: (questions) => askUser(session.id, questions, controller.signal, notifyPause),
       explore: (prompt) =>
@@ -1135,14 +1139,47 @@ const run = async (
 }
 
 /**
+ * The first message names the conversation before any answer exists, so once the turn is in, the
+ * model gets one look at what it turned out to be about. A rename by the user wins: the stored title
+ * no longer matches what the first message produced, and nothing is touched.
+ */
+const nameSession = async (
+  session: ChatSession,
+  providers: ModelProvider[],
+  provider: ModelProvider,
+) => {
+  const stored = readChatSession(session.id)
+  const prompt = stored?.messages.find((message) => message.role === 'user')?.content ?? ''
+  const autoTitle = titleFromPrompt(prompt)
+
+  if (!stored || !prompt || stored.title !== autoTitle) {
+    return
+  }
+
+  const reply = stored.messages.find((message) => message.role === 'assistant')?.content ?? ''
+  const { models, model } = openModel(stored, providers, provider)
+  const title = await requestChatTitle({ models, model, prompt, reply })
+
+  // Checked again: the request was out while the user could have renamed the conversation
+  if (!title || readChatSession(session.id)?.title !== autoTitle) {
+    return
+  }
+
+  emitState(renameChatSession(session.id, title))
+  broadcastSessions()
+}
+
+/**
  * Common tail of every first turn: the prompt and the lease are already committed, so this only
- * marks the run in flight and lets the stream run.
+ * marks the run in flight and lets the stream run. `retitle` marks the turn that created the title,
+ * the only one after which the model is asked to name the conversation.
  */
 export const beginTurn = (
   session: ChatSession,
   runId: string,
   providers: ModelProvider[],
   provider: ModelProvider,
+  retitle = false,
 ): ChatSessionState => {
   const id = session.id
   const controller = new AbortController()
@@ -1155,9 +1192,19 @@ export const beginTurn = (
   // After `running` is set: the list's `running` flag is read from this map.
   broadcastSessions()
 
-  void run(session, runId, controller, providers, provider).catch((error) => {
-    settle(session, runFailure(messageOf(error)))
-  })
+  void run(session, runId, controller, providers, provider)
+    .catch((error) => {
+      settle(session, runFailure(messageOf(error)))
+    })
+    .finally(() => {
+      if (!retitle) {
+        return
+      }
+
+      void nameSession(session, providers, provider).catch((error) => {
+        logError('chat', 'failed to name the conversation', error)
+      })
+    })
 
   return stateOf(session)
 }

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { SkillRow, SkillSourceInfo, SkillWorkspace } from '../../../shared/settings/skills.js'
 import { computed, onMounted, ref, watch } from 'vue'
+import ITablerHandFinger from '~icons/tabler/hand-finger'
+import ITablerRefresh from '~icons/tabler/refresh'
 import { containers } from '../../composables/chat/state.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -144,6 +146,15 @@ const reveal = (path: string) => {
     :description="t('settings.sections.skills.description')"
   >
     <template #actions>
+      <PButton
+        icon
+        :title="t('settings.refresh')"
+        :aria-label="t('settings.refresh')"
+        @click="refresh"
+      >
+        <ITablerRefresh />
+      </PButton>
+
       <PButton variant="primary" @click="add">
         {{ t('settings.skills.add') }}
       </PButton>
@@ -214,6 +225,16 @@ const reveal = (path: string) => {
             :label="skill.name"
             :description="skill.description"
           >
+            <template #badge>
+              <PBadge
+                v-if="skill.disableModelInvocation"
+                variant="gray-subtle"
+                :title="t('settings.skills.manualOnly')"
+              >
+                <ITablerHandFinger />
+              </PBadge>
+            </template>
+
             <template #default>
               <PToggle
                 :model-value="!skill.disableModelInvocation"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Markdown } from '@comark/vue'
-import { CodeBlock } from 'pxd/components'
+import CodeBlock from 'pxd/components/code-block'
 import { defineComponent, h, onUnmounted, ref, watch } from 'vue'
 
 const props = defineProps<{ value: string; streaming?: boolean }>()

@@ -34,6 +34,7 @@
     "createWorkspace": "创建工作区",
     "importWorkspaceFile": "导入工作区文件",
     "dropWorkspace": "拖入文件夹或 .code-workspace 文件以添加工作区",
+    "dropFiles": "拖入文件或文件夹以提及",
     "newSession": "新建对话",
     "renameChat": "重命名对话",
     "renameWorkspace": "重命名工作区",
@@ -127,6 +128,8 @@
       "retry": "任务被中断或失败后，从停下的地方继续"
     },
     "queueRemove": "从队列移除",
+    "queueSendNow": "立即发送",
+    "queueEdit": "编辑",
     "editCancel": "取消",
     "editingNotice": "正在编辑历史消息，发送后会替换该消息及其之后的内容",
     "regenerate": "重新生成",
@@ -390,6 +393,7 @@
       "empty": "还没有技能。添加一个技能文件夹或单个技能文件，或把技能放进 ~/.agents/skills 或工作区的 .agents/skills",
       "global": "全局",
       "hint": "技能按可见范围分组：先列出所有工作区都能用的，再按工作区列出各自的 .agents/skills。任务匹配时模型会读取技能正文。关闭开关的技能不再进入提示词，输入 /name 仍可调用",
+      "manualOnly": "只能手动调用（/name）",
       "none": "未找到有效技能——来源需要包含 SKILL.md，或带 name 与 description frontmatter 的 .md 文件",
       "remove": "移除来源",
       "reveal": "在文件夹中显示",
@@ -447,7 +451,7 @@
       "locked": "系统要求减少动态效果，因此动画已关闭、开关已锁定。要恢复请在系统设置中修改"
     },
     "providers": {
-      "title": "模型服务商",
+      "title": "模型",
       "description": "连接你想使用的服务商和模型。API 密钥会加密保存在本机",
       "add": "添加服务商",
       "edit": "编辑服务商",
@@ -527,6 +531,7 @@
         "reasoningEffort": "reasoning_effort"
       }
     },
+    "refresh": "重新读取磁盘上的文件",
     "search": "搜索设置…",
     "searchEmpty": "没有匹配的设置项",
     "sections": {
@@ -578,7 +583,32 @@
         "app": "Pilot",
         "chat": "对话",
         "mcp": "MCP",
+        "web": "网络",
         "workspace": "文件与命令"
+      },
+      "webSearch": {
+        "title": "联网搜索",
+        "provider": {
+          "label": "搜索服务",
+          "description": "web_search 使用哪家服务，查询会发送给该服务。Exa 可以不填 key，走限流的免费端点；其他服务需要各自的 API key。选定的服务会被严格使用，不会静默回退。"
+        },
+        "key": {
+          "label": "API Key",
+          "description": "保存在系统钥匙串中，不写入 settings.json。",
+          "exaDescription": "可选。不填时走 Exa 免费端点，可能被限流；填了走 REST API。",
+          "placeholder": "粘贴 API Key",
+          "save": "保存 Key",
+          "remove": "移除",
+          "saved": "已保存 {hint}"
+        },
+        "providers": {
+          "exa": "Exa（免费 / API Key）",
+          "deepseek": "DeepSeek",
+          "zhipu": "智谱 AI",
+          "volcano": "火山引擎",
+          "baidu": "百度千帆",
+          "bocha": "博查"
+        }
       },
       "subagentModel": {
         "label": "探索子代理模型",
@@ -657,6 +687,14 @@
     "todo_list": {
       "description": "展示当前任务的执行计划，并实时更新各步骤状态",
       "label": "跟踪执行计划"
+    },
+    "web_fetch": {
+      "description": "按 URL 读取网页并返回正文",
+      "label": "读取网页"
+    },
+    "web_search": {
+      "description": "联网搜索，返回标题、链接和摘要",
+      "label": "搜索网页"
     },
     "write": {
       "description": "新建文件，或覆盖文件的全部内容",

@@ -9,6 +9,7 @@ import { chatContainers, chatSessions, requestError } from '../../composables/ch
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
 import { errorText } from '../../i18n/errors.js'
+import { electronApi } from '../../ipc/electron-api.js'
 import ChatComposer from './ChatComposer.vue'
 import ChatParts from './ChatParts.vue'
 import ChatRefreshContextDialog from './ChatRefreshContextDialog.vue'
@@ -44,6 +45,62 @@ const router = useRouter()
 const { t, d } = useI18n()
 
 const bubbleGroupRef = shallowRef<InstanceType<typeof BubbleGroup>>()
+const composerRef = ref<InstanceType<typeof ChatComposer>>()
+
+// Drops are counted rather than flagged: every child the pointer crosses sends its own enter/leave
+const dragDepth = ref(0)
+const dragActive = computed(() => dragDepth.value > 0)
+
+const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes('Files') === true
+
+const onDragEnter = (event: DragEvent) => {
+  if (!isFileDrag(event)) {
+    return
+  }
+
+  event.preventDefault()
+  dragDepth.value += 1
+}
+
+const onDragOver = (event: DragEvent) => {
+  if (!isFileDrag(event)) {
+    return
+  }
+
+  // Only a target that cancelled the drag receives the drop
+  event.preventDefault()
+
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'copy'
+  }
+}
+
+const onDragLeave = (event: DragEvent) => {
+  if (isFileDrag(event)) {
+    dragDepth.value = Math.max(0, dragDepth.value - 1)
+  }
+}
+
+/** A file dropped anywhere on the conversation becomes a mention in its composer. */
+const onDrop = (event: DragEvent) => {
+  dragDepth.value = 0
+
+  if (!isFileDrag(event)) {
+    return
+  }
+
+  event.preventDefault()
+
+  // The path has to be read while the drop is handled: a File in the sandboxed renderer carries none
+  const paths = Array.from(event.dataTransfer?.items ?? []).flatMap((item) => {
+    const file = item.kind === 'file' ? item.getAsFile() : null
+    const path = file ? (electronApi?.getPathForFile(file) ?? '') : ''
+
+    return path ? [path] : []
+  })
+
+  void composerRef.value?.addDroppedPaths(paths)
+}
 
 // The sidebar knows every stored conversation; a draft is only in the open instance, which is why
 // the container falls back to it when the list has nothing yet.
@@ -164,8 +221,8 @@ const completedText = (iso: string) => {
 }
 
 // The URL already names this conversation, so its first message only fills the page it is on
-const send = (text: string) => {
-  void chat.send(text)
+const send = (text: string, html: string) => {
+  void chat.send(text, html)
 }
 
 // --- regenerate and edit -------------------------------------------------------------------------
@@ -268,7 +325,20 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="relative h-full min-h-0 flex flex-col">
+  <section
+    class="relative h-full min-h-0 flex flex-col"
+    @dragenter="onDragEnter"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
+  >
+    <div
+      v-if="dragActive"
+      class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-background-200/95 p-4 text-center text-sm text-foreground-secondary"
+    >
+      {{ t('chat.dropFiles') }}
+    </div>
+
     <header class="flex shrink-0 items-center gap-2 border-b py-2 px-4">
       <h1
         class="min-w-0 flex-1 flex items-center min-h-8 truncate text-sm font-medium text-foreground"
@@ -310,15 +380,19 @@ onMounted(() => {
 
         <PBubbleGroup
           ref="bubbleGroupRef"
-          virtual
-          class="min-h-0 flex-1 ps-2 py-4 pe-1 scrollbar-gutter-stable"
+          class="min-h-0 flex-1 h-full ps-2 py-4 pe-1 scrollbar-gutter-stable"
           data-key="id"
-          :over-scan="3"
-          :item-size="78"
+          :item-size="80"
           :data="chatItems"
         >
           <template #item="{ item }">
-            <PBubble v-if="item.kind === 'streaming'" role="assistant" variant="ghost">
+            <PBubble
+              v-if="item.kind === 'streaming'"
+              v-memo="[item]"
+              role="assistant"
+              variant="ghost"
+              class="min-h-[4.25rem]"
+            >
               <ChatParts
                 v-if="chatParts.length"
                 :parts="chatParts"
@@ -333,7 +407,13 @@ onMounted(() => {
               />
             </PBubble>
 
-            <PBubble v-else :role="item.role" :variant="item.role === 'user' ? 'default' : 'ghost'">
+            <PBubble
+              v-else
+              v-memo="[item]"
+              :role="item.role"
+              :variant="item.role === 'user' ? 'default' : 'ghost'"
+              class="min-h-[4.25rem]"
+            >
               <ChatParts
                 v-if="item.role === 'assistant'"
                 :parts="item.parts"
@@ -449,7 +529,7 @@ onMounted(() => {
     <div class="max-w-[980px] flex flex-col px-2 pbe-2 gap-2 mx-auto w-full">
       <ChatRunPanels />
 
-      <ChatComposer @send="send" @cancel-edit="chat.cancelEdit" />
+      <ChatComposer ref="composerRef" @send="send" @cancel-edit="chat.cancelEdit" />
     </div>
 
     <ChatRollbackDialog
@@ -474,5 +554,9 @@ onMounted(() => {
 [data-role='assistant'] .pxd-bubble--content,
 [data-role='assistant'] .pxd-bubble--wrapper {
   width: 100%;
+}
+
+.pxd-mention--chip {
+  max-width: 16rem;
 }
 </style>

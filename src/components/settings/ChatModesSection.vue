@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ChatModeInfo } from '../../../shared/chat/chat.js'
 import { computed, ref } from 'vue'
+import ITablerRefresh from '~icons/tabler/refresh'
 import { useChatModes } from '../../composables/chat/use-chat-modes.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingRow from './SettingRow.vue'
@@ -52,6 +53,15 @@ const toolsOf = (mode: ChatModeInfo) =>
     :description="t('settings.sections.chatModes.description')"
   >
     <template #actions>
+      <PButton
+        icon
+        :title="t('settings.refresh')"
+        :aria-label="t('settings.refresh')"
+        @click="refresh"
+      >
+        <ITablerRefresh />
+      </PButton>
+
       <PButton variant="primary" @click="openFolder">
         {{ t('settings.chatModes.openFolder') }}
       </PButton>

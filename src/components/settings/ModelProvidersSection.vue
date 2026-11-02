@@ -174,8 +174,8 @@ onMounted(() => {
           <SettingRow
             v-for="provider in modelProviders"
             :key="provider.id"
-            :class="isDisabled(provider) ? 'opacity-60' : ''"
             :label="provider.name"
+            :label-class="isDisabled(provider) ? 'line-through text-foreground-secondary' : ''"
             :description="provider.baseUrl"
           >
             <template #badge>

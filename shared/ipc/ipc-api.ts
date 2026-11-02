@@ -27,6 +27,7 @@ import type { DiscoveredInstructionFile, InstructionFileInfo } from '../settings
 import type { FileState, Settings, SettingsPatch } from '../settings/settings-schema.js'
 import type { SkillRow, SkillSourceInfo, SkillWorkspace } from '../settings/skills.js'
 import type { ToolInfo } from '../tools/tool-catalog.js'
+import type { WebSearchProviderId } from '../tools/web-search.js'
 
 /** Colours painted outside the renderer: the caption strip glyphs and the window background. */
 export type ChromeColors = { backgroundColor: string; symbolColor: string }
@@ -77,6 +78,8 @@ export type ElectronApi = {
   tools: {
     /** Every registered tool with the state the user's toggles give it. */
     list: () => Promise<ToolInfo[]>
+    /** Saves the API key of one search provider; an empty key removes it. */
+    saveSearchKey: (provider: WebSearchProviderId, apiKey: string) => Promise<void>
   }
   mcp: {
     /** Every configured server with its live connection state. */
@@ -136,6 +139,11 @@ export type ElectronApi = {
     search: (roots: WorkspaceRoot[], query: string) => Promise<MentionFile[]>
     /** Records that the file was mentioned, which is what lifts it in later searches. */
     used: (roots: WorkspaceRoot[], path: string) => Promise<void>
+    /**
+     * Dropped paths in the spelling a mention uses — absolute, with `/` separators — in the order
+     * given. One that is gone is left out.
+     */
+    mention: (paths: string[]) => Promise<string[]>
   }
   credentials: {
     status: () => Promise<CredentialStatus>
@@ -173,7 +181,8 @@ export type ElectronApi = {
     setActive: (id: string | null) => void
     /** The draft conversation or unsent text stored under `id`, or undefined when there is neither. */
     draft: (id: string) => Promise<ChatDraft | undefined>
-    saveDraftText: (id: string, text: string, containerId: string) => Promise<void>
+    /** The box as it stands: the plain text, plus the mention HTML when it holds chips. */
+    saveDraftText: (id: string, text: string, html: string, containerId: string) => Promise<void>
     /** Turns the draft into a conversation and starts its first run, atomically. */
     start: (
       id: string,

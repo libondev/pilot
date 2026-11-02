@@ -34,6 +34,7 @@
     "createWorkspace": "Create workspace",
     "importWorkspaceFile": "Import workspace file",
     "dropWorkspace": "Drop a folder or .code-workspace file to add a workspace",
+    "dropFiles": "Drop files or folders to mention them",
     "newSession": "New conversation",
     "renameChat": "Rename conversation",
     "renameWorkspace": "Rename workspace",
@@ -127,6 +128,8 @@
       "retry": "Resume the last task from where it was interrupted or failed"
     },
     "queueRemove": "Remove from queue",
+    "queueSendNow": "Send now",
+    "queueEdit": "Edit",
     "editCancel": "Cancel",
     "editingNotice": "Editing an earlier message. Sending replaces it and everything after it.",
     "regenerate": "Regenerate",
@@ -390,6 +393,7 @@
       "empty": "No skills yet. Add a skill folder or a single skill file, or put skills into ~/.agents/skills or a workspace's .agents/skills.",
       "global": "Global",
       "hint": "Skills are grouped by who sees them: first the ones every workspace reads, then each workspace's own .agents/skills. The model reads a skill's body when a task matches. A skill you switch off leaves the prompt but stays callable as /name.",
+      "manualOnly": "Manual only — call it as /name",
       "none": "No valid skills found — a source needs a SKILL.md or .md files with name and description frontmatter.",
       "remove": "Remove source",
       "reveal": "Show in folder",
@@ -447,7 +451,7 @@
       "locked": "Your system asks for reduced motion, so animations are off and this switch is locked. Change the system setting to turn them back on."
     },
     "providers": {
-      "title": "Model providers",
+      "title": "Model",
       "description": "Connect the providers and models you want to use. API keys are encrypted and never leave this computer.",
       "add": "Add provider",
       "edit": "Edit provider",
@@ -527,6 +531,7 @@
         "reasoningEffort": "reasoning_effort"
       }
     },
+    "refresh": "Re-read from disk",
     "search": "Search settings…",
     "searchEmpty": "No settings match your search",
     "sections": {
@@ -578,7 +583,32 @@
         "app": "Pilot",
         "chat": "Conversation",
         "mcp": "MCP",
+        "web": "Web",
         "workspace": "Files and commands"
+      },
+      "webSearch": {
+        "title": "Web search",
+        "provider": {
+          "label": "Search provider",
+          "description": "Which service web_search queries; queries are sent to that service. Exa works without a key on a rate-limited free endpoint; the others need their own API key. The selected provider is used strictly, with no silent fallback."
+        },
+        "key": {
+          "label": "API key",
+          "description": "Stored in the OS keyring, never in settings.json.",
+          "exaDescription": "Optional. Without a key, Exa's free endpoint is used and may be rate-limited; with a key, the REST API is used.",
+          "placeholder": "Paste the API key",
+          "save": "Save key",
+          "remove": "Remove",
+          "saved": "Saved key {hint}"
+        },
+        "providers": {
+          "exa": "Exa (free / API key)",
+          "deepseek": "DeepSeek",
+          "zhipu": "Zhipu AI",
+          "volcano": "Volcano Engine",
+          "baidu": "Baidu Qianfan",
+          "bocha": "Bocha"
+        }
       },
       "subagentModel": {
         "label": "Explore sub-agent model",
@@ -657,6 +687,14 @@
     "todo_list": {
       "description": "Show the plan for the task and keep its steps up to date.",
       "label": "Track a plan"
+    },
+    "web_fetch": {
+      "description": "Read a web page by URL and return its text.",
+      "label": "Fetch web pages"
+    },
+    "web_search": {
+      "description": "Search the web and return titles, links and snippets.",
+      "label": "Search the web"
     },
     "write": {
       "description": "Create a file or replace all of its content.",

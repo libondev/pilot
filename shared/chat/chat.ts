@@ -399,6 +399,11 @@ export type ChatDraft = {
   id: string
   containerId: string
   text: string
+  /**
+   * The box's mention HTML when it holds chips, which the text alone cannot say: a plain `@path`
+   * typed by hand is not the same thing as a chip. Empty when the text describes the box exactly.
+   */
+  html: string
   model: ChatModelRef | null
   createdAt: string
   updatedAt: string

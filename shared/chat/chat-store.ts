@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { AppError, errorPayload } from '../core/app-error.js'
 import { chatDatabase, transaction } from './chat-db.js'
+import { titleFromPrompt } from './chat-title.js'
 import {
   chatSessionIdPattern,
   defaultChatContainerId,
@@ -74,6 +75,7 @@ type DraftRow = {
   id: string
   container_id: string
   text: string
+  html: string | null
   provider_id: string | null
   model_id: string | null
   created_at: string
@@ -384,6 +386,7 @@ const draftOf = (row: DraftRow | undefined): ChatDraft | undefined => {
     id: row.id,
     containerId: row.container_id ?? defaultChatContainerId,
     text: row.text,
+    html: row.html ?? '',
     model:
       row.provider_id !== null && row.model_id !== null
         ? { providerId: row.provider_id, modelId: row.model_id }
@@ -686,7 +689,7 @@ export const deleteChatSession = (id: string) => {
   db.prepare('delete from sessions where id = ?').run(sessionId)
 }
 
-const draftColumns = 'id, container_id, text, provider_id, model_id, created_at, updated_at'
+const draftColumns = 'id, container_id, text, html, provider_id, model_id, created_at, updated_at'
 
 export const readChatDraft = (id: string): ChatDraft | undefined =>
   draftOf(
@@ -701,7 +704,7 @@ export const readChatDraft = (id: string): ChatDraft | undefined =>
  * on the insert only: a draft keeps the one it was opened in, and one removed afterwards is stored
  * under the built-in workspace rather than under an id nothing lists.
  */
-export const saveDraftText = (id: string, text: string, containerId: string) => {
+export const saveDraftText = (id: string, text: string, html: string, containerId: string) => {
   const db = chatDatabase()
   const sessionId = assertSessionId(id)
 
@@ -714,9 +717,9 @@ export const saveDraftText = (id: string, text: string, containerId: string) => 
   const now = new Date().toISOString()
 
   db.prepare(
-    `insert into drafts (id, container_id, text, created_at, updated_at) values (?, ?, ?, ?, ?)
-     on conflict (id) do update set text = excluded.text, updated_at = excluded.updated_at`,
-  ).run(sessionId, liveContainerId(db, containerId), text, now, now)
+    `insert into drafts (id, container_id, text, html, created_at, updated_at) values (?, ?, ?, ?, ?, ?)
+     on conflict (id) do update set text = excluded.text, html = excluded.html, updated_at = excluded.updated_at`,
+  ).run(sessionId, liveContainerId(db, containerId), text, html || null, now, now)
 }
 
 /**
@@ -734,12 +737,6 @@ export const pruneChatDrafts = () => {
   db.prepare('delete from drafts where updated_at < ?').run(
     new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString(),
   )
-}
-
-const titleFrom = (text: string) => {
-  const firstLine = text.split(/\r?\n/)[0]?.trim() ?? ''
-
-  return firstLine.slice(0, 60)
 }
 
 export type BeginRunInput = {
@@ -784,7 +781,7 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
   // The store owns what gets persisted, so the prompt is normalised here rather than trusting every
   // caller to have trimmed it already.
   const prompt = input.prompt.trim()
-  const title = session.title || titleFrom(prompt)
+  const title = session.title || titleFromPrompt(prompt)
 
   insertMessage(db, {
     id: randomUUID(),

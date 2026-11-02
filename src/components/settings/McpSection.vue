@@ -190,9 +190,8 @@ onMounted(() => {
           <SettingRow
             v-for="server in mcpServers"
             :key="server.id"
-            :class="isDisabled(server) ? 'opacity-60' : ''"
             :label="server.id"
-            :label-class="isDisabled(server) ? 'line-through' : ''"
+            :label-class="isDisabled(server) ? 'line-through text-foreground-secondary' : ''"
             :description="endpointOf(server)"
           >
             <template #badge>

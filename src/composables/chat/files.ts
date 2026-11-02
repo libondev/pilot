@@ -36,6 +36,23 @@ export const searchChatFiles = async (
   }
 }
 
+/** Dropped paths as absolute mention paths; anything gone is left out. */
+export const mentionChatFiles = async (
+  paths: readonly string[],
+): Promise<readonly string[]> => {
+  if (!api || !paths.length) {
+    return []
+  }
+
+  try {
+    return await api.files.mention([...paths])
+  } catch (cause) {
+    api.log.error('files:mention failed', String(cause))
+
+    return []
+  }
+}
+
 /** A mention was inserted: the main process counts it, and later searches lift the file. */
 export const recordChatFileUse = (roots: readonly WorkspaceRoot[], path: string) => {
   if (!api || !path) {

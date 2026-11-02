@@ -47,6 +47,7 @@ declare module 'vue' {
     ITablerKey: typeof import('~icons/tabler/key')['default']
     ITablerLayoutSidebar: typeof import('~icons/tabler/layout-sidebar')['default']
     ITablerLayoutSidebarFilled: typeof import('~icons/tabler/layout-sidebar-filled')['default']
+    ITablerMessage2Pause: typeof import('~icons/tabler/message2-pause')['default']
     ITablerMessageCircle: typeof import('~icons/tabler/message-circle')['default']
     ITablerPencil: typeof import('~icons/tabler/pencil')['default']
     ITablerPlug: typeof import('~icons/tabler/plug')['default']

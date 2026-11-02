@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { CommandSourceInfo, CommandTemplate } from '../../../shared/commands/commands.js'
 import { computed, onMounted, ref, watch } from 'vue'
+import ITablerRefresh from '~icons/tabler/refresh'
 import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
 import {
   usePathSources,
@@ -144,6 +145,15 @@ const reveal = (path: string) => {
     :description="t('settings.sections.commands.description')"
   >
     <template #actions>
+      <PButton
+        icon
+        :title="t('settings.refresh')"
+        :aria-label="t('settings.refresh')"
+        @click="refresh"
+      >
+        <ITablerRefresh />
+      </PButton>
+
       <PButton variant="primary" @click="add">
         {{ t('settings.commands.add') }}
       </PButton>
@@ -169,6 +179,9 @@ const reveal = (path: string) => {
           :key="command.name"
           :label="`/${command.name}`"
           :description="descriptionOf(command)"
+          :label-class="
+            isBuiltinEnabled(command.name) ? '' : 'line-through text-foreground-secondary'
+          "
         >
           <template #default>
             <PToggle
@@ -188,6 +201,7 @@ const reveal = (path: string) => {
           v-for="entry in entryMatches"
           :key="entry.path"
           :label="nameOf(entry.path)"
+          :label-class="entry.enabled ? '' : 'line-through text-foreground-secondary'"
           :description="sourceMetaOf(entry.path)"
         >
           <template #default>

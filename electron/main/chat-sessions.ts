@@ -418,7 +418,8 @@ const send = async (id: string, text: unknown): Promise<ChatSessionState> => {
     throw new AppError('chat.busy')
   }
 
-  const { providers, provider } = await assertModel(load(id).model)
+  const session = load(id)
+  const { providers, provider } = await assertModel(session.model)
   const runId = randomUUID()
 
   try {
@@ -429,7 +430,7 @@ const send = async (id: string, text: unknown): Promise<ChatSessionState> => {
     throw failedFrom(error)
   }
 
-  return beginTurn(load(id), runId, providers, provider)
+  return beginTurn(load(id), runId, providers, provider, !session.title)
 }
 
 /**
@@ -476,7 +477,7 @@ const start = async (
     throw failedFrom(error)
   }
 
-  return beginTurn(load(id), runId, providers, provider)
+  return beginTurn(load(id), runId, providers, provider, true)
 }
 
 const regenerate = async (id: string): Promise<ChatSessionState> => {
@@ -729,13 +730,13 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(
     ipcChannels.chat.saveDraftText,
-    (_event, value: unknown, text: unknown, containerId: unknown) => {
-      if (typeof text !== 'string') {
+    (_event, value: unknown, text: unknown, html: unknown, containerId: unknown) => {
+      if (typeof text !== 'string' || typeof html !== 'string') {
         throw invalidRequest('draft text')
       }
 
       try {
-        saveDraftText(asId(value), text, asId(containerId, 'container id'))
+        saveDraftText(asId(value), text, html, asId(containerId, 'container id'))
       } catch (error) {
         throw failedFrom(error)
       }

@@ -10,6 +10,11 @@ import { approvalRulesCodec } from '../../shared/settings/approvals.js'
 import { pathSourceCodec } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { zoomPercents } from '../../shared/settings/zoom.js'
+import {
+  defaultWebSearchProvider,
+  isWebSearchProvider,
+  webSearchProviders,
+} from '../../shared/tools/web-search.js'
 import { SUPPORTED_LOCALES } from '../i18n/locales.js'
 import { settingsSections } from './sections.js'
 
@@ -39,6 +44,12 @@ const restoreRouteValues = ['home', 'last'] as const
 const pixelCodec = z.codec(z.number(), z.number().int().min(0).max(99_999), {
   decode: (value) => Math.round(value),
   encode: (value) => Math.round(value),
+})
+
+// A hand-edited or older value falls back to the keyless provider instead of breaking the page
+const webSearchProviderCodec = z.codec(z.string(), z.enum(webSearchProviders), {
+  decode: (raw) => (isWebSearchProvider(raw) ? raw : defaultWebSearchProvider),
+  encode: (value) => value,
 })
 
 const countCodec = (min: number, max: number) =>
@@ -106,6 +117,12 @@ export const settings = {
   toolApprovals: define(settingsKeys.tools.approvals, approvalRulesCodec, []),
   // The model the explore sub-agent runs on, spelled "provider/model"; empty is "inherit"
   toolsSubagentModel: define(settingsKeys.tools.subagentModel, z.string().max(200), ''),
+  // Which service web_search queries; Exa works without a key
+  webSearchProvider: define(
+    settingsKeys.tools.webSearchProvider,
+    webSearchProviderCodec,
+    defaultWebSearchProvider,
+  ),
   // The user's own block of the system prompt: behavior and tone for every conversation, on top of
   // the built-in prompt rather than instead of it
   customPrompt: define(settingsKeys.prompt.custom, z.string().max(20_000), ''),
