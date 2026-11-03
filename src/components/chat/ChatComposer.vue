@@ -200,6 +200,17 @@ const placeCaretAtEnd = (editor: HTMLElement) => {
   editor.focus({ preventScroll: true })
 }
 
+/** Focuses the editor with the caret at the end, for actions that fill the box from elsewhere. */
+const focus = () => {
+  void nextTick(() => {
+    const editor = editorOf()
+
+    if (editor) {
+      placeCaretAtEnd(editor)
+    }
+  })
+}
+
 const writeComposer = (html: string) => {
   composerHtml.value = html
   chat.setComposer(mentionHtmlToText(html), markupOf(html))
@@ -750,7 +761,7 @@ const previewItems = computed(() =>
 )
 const openPreview = (index: number) => previewRef.value?.open(index)
 
-defineExpose({ addDroppedPaths, addDroppedImages: attachImages })
+defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 </script>
 
 <template>

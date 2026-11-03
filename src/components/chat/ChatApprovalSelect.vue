@@ -44,7 +44,7 @@ const change = (value: unknown) => {
     @update:model-value="change"
   >
     <template #prefix>
-      <ITablerShieldHalf class="size-3.5" />
+      <ITablerShieldLock class="size-3.5" />
     </template>
   </PSelect>
 </template>

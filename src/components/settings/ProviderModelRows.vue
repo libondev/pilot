@@ -267,29 +267,25 @@ const setLimit = (
 
       <div v-if="expanded.has(model)" class="grid gap-2 pt-1 sm:grid-cols-2 sm:ps-10 sm:pe-10">
         <label class="block">
-          <span class="mb-1 block text-xs text-foreground-secondary">
-            {{ t('settings.providers.form.contextWindow') }}
-          </span>
-
           <PNumberInput
             :model-value="model.contextWindow"
             :min="1"
             :controls="false"
             thousands
+            align="left"
+            :placeholder="t('settings.providers.form.contextWindow')"
             @update:model-value="setLimit(model, 'contextWindow', $event)"
           />
         </label>
 
         <label class="block">
-          <span class="mb-1 block text-xs text-foreground-secondary">
-            {{ t('settings.providers.form.maxTokens') }}
-          </span>
-
           <PNumberInput
             :model-value="model.maxTokens"
             :min="1"
             :controls="false"
             thousands
+            align="left"
+            :placeholder="t('settings.providers.form.maxTokens')"
             @update:model-value="setLimit(model, 'maxTokens', $event)"
           />
         </label>
@@ -303,8 +299,8 @@ const setLimit = (
           />
         </div>
 
-        <div v-if="thinks(model)" class="flex items-center">
-          <PButton @click="toggleAliases(model)">
+        <div class="flex justify-end">
+          <PButton size="xs" :disabled="!thinks(model)" @click="toggleAliases(model)">
             {{ t('settings.providers.form.thinkingAlias') }}
           </PButton>
         </div>

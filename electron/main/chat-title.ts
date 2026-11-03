@@ -9,6 +9,7 @@ import type {
 import { titleFromReply } from '../../shared/chat/chat-title.js'
 import { textOf } from './chat-compaction.js'
 import { logError } from './log.js'
+import { providerFetch } from './provider-fetch.js'
 
 const promptLength = 1200
 const replyLength = 600
@@ -51,6 +52,7 @@ export const requestChatTitle = async (input: {
   try {
     const stream = input.models.streamSimple(input.model, context, {
       maxTokens: Math.min(titleTokens, input.model.maxTokens),
+      fetch: providerFetch,
       signal: AbortSignal.timeout(timeoutMs),
     })
 

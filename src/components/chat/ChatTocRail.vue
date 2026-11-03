@@ -15,6 +15,7 @@ defineProps<{
     class="w-5 shrink-0 hidden! sm:flex! ms-1 items-center"
   >
     <PToc
+      v-show="data.length > 1"
       :data="data"
       :offset="48"
       :source="source"

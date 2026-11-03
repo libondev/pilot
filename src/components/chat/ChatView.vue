@@ -336,6 +336,13 @@ const rolledBack = (outcome: ChatRollbackOutcome, restore: ChatRollbackRestore) 
   rollbackFailure.value = outcome.failed.length
     ? t('chat.rollbackConfirm.failed', { count: outcome.failed.length })
     : ''
+
+  // The box now holds the restored prompt, so the caret goes back there
+  composerRef.value?.focus()
+}
+
+const beginEdit = (item: { id: string; content: string }) => {
+  void chat.beginEdit(item).then(() => composerRef.value?.focus())
 }
 
 const refreshConfirm = ref(false)
@@ -411,6 +418,7 @@ onMounted(() => {
         <PBubbleGroup
           ref="bubbleGroupRef"
           class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
+          content-class="py-4"
           data-key="id"
           :item-size="80"
           :data="chatItems"
@@ -546,7 +554,7 @@ onMounted(() => {
                   variant="ghost"
                   class="text-gray-900"
                   :title="t('chat.editMessage')"
-                  @click="void chat.beginEdit(item)"
+                  @click="beginEdit(item)"
                 >
                   <ITablerPencil />
                 </PButton>

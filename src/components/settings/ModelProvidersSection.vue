@@ -204,7 +204,7 @@ onMounted(() => {
             <template #note>
               <p
                 v-if="keyWarning(provider)"
-                class="flex items-center gap-1 text-xs text-foreground-secondary"
+                class="flex items-center gap-1 mbe-1 text-xs text-foreground-secondary"
               >
                 <ITablerKey class="size-3.5 shrink-0" />
                 {{ keyWarning(provider) }}

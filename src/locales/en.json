@@ -2,6 +2,10 @@
   "app": {
     "name": "Pilot"
   },
+  "common": {
+    "loadFailed": "Failed to load this content.",
+    "retry": "Retry"
+  },
   "chat": {
     "newChat": "New chat",
     "newChatShortcut": "New chat ({mod}+N)",
@@ -128,6 +132,7 @@
     "queueRemove": "Remove from queue",
     "queueSendNow": "Send now",
     "queueEdit": "Edit",
+    "openImage": "Open image",
     "removeImage": "Remove image",
     "imageCount": "Image ×{count}",
     "imageUnreadable": "{count} image could not be read | {count} images could not be read",

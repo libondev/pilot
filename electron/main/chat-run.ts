@@ -85,6 +85,7 @@ import { instructionFiles } from './instructions.js'
 import { logError } from './log.js'
 import { whenMcpReady } from './mcp/manager.js'
 import { modeMessageOf, modeOfMessage } from './mode-marker.js'
+import { lastNetworkFailure, providerFetch } from './provider-fetch.js'
 import { skillsHint } from './skills.js'
 import { runExplore, subagentModelOf } from './subagent.js'
 import {
@@ -252,6 +253,25 @@ const runFailure = (detail?: string) =>
   new AppError('chat.runFailed', {
     message: redactSecrets(detail?.trim() || 'Unknown provider error'),
   }).message
+
+// Both the openai and the anthropic SDKs reduce every network failure to this one fixed sentence,
+// whatever actually happened to the socket
+const connectionErrorMessage = 'Connection error.'
+
+/**
+ * The sentence alone is useless on screen. The reason itself dies inside the SDK, except where the
+ * request was made — the fetch wrapper kept it under the run's own abort signal, the one object
+ * every request of this run shares.
+ */
+const failureDetailOf = (message: string | undefined, signal: AbortSignal): string | undefined => {
+  if (message !== connectionErrorMessage) {
+    return message
+  }
+
+  const failure = lastNetworkFailure(signal)
+
+  return failure ? `${message} (${failure.detail} — ${failure.url})` : message
+}
 
 // A crash costs at most one flush window of the reply. Writing on every token would commit thousands
 // of times per answer; writing less often would lose more than a sentence.
@@ -708,6 +728,9 @@ const run = async (
     const options = {
       signal: controller.signal,
       sessionId: session.id,
+      // A failing request leaves only its own sentence in the error the stream reports; the fetch
+      // wrapper is where the network-level reason is still on hand to be logged
+      fetch: providerFetch,
       ...(effort === 'off' ? {} : { reasoning: effort }),
     }
 
@@ -1093,6 +1116,7 @@ const run = async (
     }
   } catch (error) {
     detail = messageOf(error)
+    logError('chat', 'the run threw', error)
   }
 
   // The last tokens of a run may still be in the buffer: the state broadcast below carries the whole
@@ -1117,10 +1141,15 @@ const run = async (
   // land in the transcript as a failure block and keep an otherwise empty reply alive as a row
   if (!wasAborted) {
     if (final?.stopReason === 'error') {
-      error = runFailure(final.errorMessage ?? detail)
+      // This sentence is all the app ever gets from a failed request; the reason behind it only
+      // exists in the entry the fetch wrapper logged when the request or its stream broke
+      const reported = failureDetailOf(final.errorMessage ?? detail, controller.signal)
+      logError('chat', 'the provider reported a failed request', reported)
+      error = runFailure(reported)
     } else if (limitStop) {
       error = limitStop
     } else if (!final) {
+      logError('chat', 'the run ended without a result', detail)
       error = runFailure(detail)
     }
   }
@@ -1233,6 +1262,7 @@ export const beginTurn = (
 
   void run(session, runId, controller, providers, provider)
     .catch((error) => {
+      logError('chat', 'the run crashed outside its own guard', error)
       settle(session, runFailure(messageOf(error)))
     })
     .finally(() => {

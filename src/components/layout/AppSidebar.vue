@@ -6,7 +6,7 @@ import ITablerAlertTriangleFilled from '~icons/tabler/alert-triangle-filled'
 import ITablerBellRingingFilled from '~icons/tabler/bell-ringing-filled'
 import ITablerCircleCheckFilled from '~icons/tabler/circle-check-filled'
 import ITablerLoader from '~icons/tabler/loader'
-import ITablerPageBreak from '~icons/tabler/page-break'
+import ITablerPlugConnectedX from '~icons/tabler/plug-connected-x'
 import { isWorkspaceFile } from '../../../shared/chat/chat.js'
 import {
   deleteChat,
@@ -37,11 +37,11 @@ const { showArchived, tree } = useSidebarTree()
 type SessionStatus = ChatRunStatus | 'running' | 'waiting'
 
 const statusMark: Record<SessionStatus, { icon: Component; class: string }> = {
-  waiting: { icon: ITablerBellRingingFilled, class: 'text-amber-700' },
-  running: { icon: ITablerLoader, class: 'text-blue-700 motion-safe:animate-spin' },
-  done: { icon: ITablerCircleCheckFilled, class: 'text-green-700' },
-  error: { icon: ITablerAlertTriangleFilled, class: 'text-red-700' },
-  interrupted: { icon: ITablerPageBreak, class: 'text-purple-700' },
+  waiting: { icon: ITablerBellRingingFilled, class: 'text-amber-600' },
+  running: { icon: ITablerLoader, class: 'text-blue-600 motion-safe:animate-spin' },
+  done: { icon: ITablerCircleCheckFilled, class: 'text-green-600' },
+  error: { icon: ITablerAlertTriangleFilled, class: 'text-red-600' },
+  interrupted: { icon: ITablerPlugConnectedX, class: 'text-red-600' },
 }
 
 const sessionStatus = (value: unknown): SessionStatus | null => {

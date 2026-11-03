@@ -31,22 +31,13 @@ const project = async (): Promise<Projection> => {
 
     for (const [modelId, model] of Object.entries(provider.models)) {
       models[modelId] = {
-        ...(model.limit?.context ? { context: model.limit.context } : {}),
-        ...(model.limit?.output ? { output: model.limit.output } : {}),
-        // Carried as published rather than as named flags: a new modality in the catalog has to reach
-        // the app without a change here
-        ...(model.modalities
-          ? {
-              modalities: {
-                input: model.modalities.input,
-                output: model.modalities.output,
-              },
-            }
-          : {}),
+        context: model.limit?.context,
+        output: model.limit?.output,
+        modalities: model.modalities,
       }
     }
 
-    projected[id] = { ...(provider.api ? { api: provider.api } : {}), models }
+    projected[id] = { api: provider.api, models }
   }
 
   return {

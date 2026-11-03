@@ -2,6 +2,10 @@
   "app": {
     "name": "Pilot"
   },
+  "common": {
+    "loadFailed": "该内容加载失败。",
+    "retry": "重试"
+  },
   "chat": {
     "newChat": "新建对话",
     "newChatShortcut": "新建对话（{mod}+N）",
@@ -128,6 +132,7 @@
     "queueRemove": "从队列移除",
     "queueSendNow": "立即发送",
     "queueEdit": "编辑",
+    "openImage": "打开图片",
     "removeImage": "移除图片",
     "imageCount": "图片 ×{count}",
     "imageUnreadable": "{count} 张图片无法读取",

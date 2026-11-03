@@ -36,8 +36,10 @@ const effectiveEffort = computed<ChatThinkingLevel>(() =>
 )
 const effectiveEffortLabel = computed(() => effortLabel(effectiveEffort.value))
 
-// The slider reports each level the pointer passes and commits only on release, so the particles
-// follow this instead of the level the session stores.
+// The slider is driven controlled (`model-value`, not `default-value`): its inner value only
+// initializes from `default-value` on mount, so a model switch that re-mounts it between the model
+// write and the effort write would freeze the thumb on the old level. The drag value rides on top
+// while the pointer is down.
 const draggedEffort = ref<ChatThinkingLevel | null>(null)
 
 const setDraggedEffort = (value: string | number) => {
@@ -118,7 +120,7 @@ const change = (value: unknown) => {
           :colors="effortSliderColors"
           :options="effortOptions"
           :particles="(draggedEffort ?? effectiveEffort) === 'max'"
-          :default-value="effectiveEffort"
+          :model-value="draggedEffort ?? effectiveEffort"
           @update:model-value="setDraggedEffort"
           @change="changeEffort"
         />

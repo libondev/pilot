@@ -44,6 +44,23 @@ const rotateIfFull = (file: string) => {
   }
 }
 
+/**
+ * The `cause` chain is where a wrapped failure keeps its reason — the SDKs raise their own error
+ * over a network failure and only link the original underneath. Five links is deeper than anything
+ * builds one.
+ */
+const causesOf = (error: Error): string[] => {
+  const lines: string[] = []
+  let current: unknown = error.cause
+
+  while (current instanceof Error && lines.length < 5) {
+    lines.push(`caused by ${current.name}: ${current.message}`)
+    current = (current as Error & { cause?: unknown }).cause
+  }
+
+  return lines
+}
+
 /** A stack is worth more than a sentence in a log; indented, so one entry stays one record. */
 const textOf = (detail: unknown): string => {
   if (typeof detail === 'string') {
@@ -51,7 +68,7 @@ const textOf = (detail: unknown): string => {
   }
 
   if (detail instanceof Error) {
-    return [messageOf(detail), detail.stack].filter(Boolean).join('\n')
+    return [messageOf(detail), detail.stack, ...causesOf(detail)].filter(Boolean).join('\n')
   }
 
   try {

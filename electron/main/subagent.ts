@@ -17,6 +17,7 @@ import { reviewToolCall } from './chat-approval.js'
 import { pruneToolResults, toolResultText } from './chat-prune.js'
 import { toolOutputOf } from './chat-tools.js'
 import { instructionFiles } from './instructions.js'
+import { providerFetch } from './provider-fetch.js'
 import { instructionsHint } from './system-prompt.js'
 import { resolveTools } from './tools/index.js'
 
@@ -132,7 +133,10 @@ export const runExplore = async (input: {
       tools: declarations,
     }
 
-    const stream = input.models.streamSimple(input.model, context, { signal: input.signal })
+    const stream = input.models.streamSimple(input.model, context, {
+      signal: input.signal,
+      fetch: providerFetch,
+    })
     let current: AssistantMessage | undefined
     const calls: ToolCall[] = []
     answer = ''

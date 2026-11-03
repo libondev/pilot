@@ -31,6 +31,7 @@ import { messageOf } from '../../shared/core/guards.js'
 import { toolResultText } from './chat-prune.js'
 import { logError, logInfo } from './log.js'
 import { modeMessageOf } from './mode-marker.js'
+import { providerFetch } from './provider-fetch.js'
 
 /**
  * Everything that turns a stored conversation into the context a request sends, and the one thing
@@ -573,6 +574,7 @@ const requestSummary = async (
     const stream = input.models.streamSimple(input.model, context, {
       signal: input.signal,
       sessionId: input.session.id,
+      fetch: providerFetch,
       // Without an explicit cap a long summary is cut at the model default and lands in `length`
       maxTokens: Math.min(input.budget.summaryBudget, input.model.maxTokens),
     })

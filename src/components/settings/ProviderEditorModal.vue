@@ -436,7 +436,7 @@ const save = async () => {
             :title="savedKeyAction"
             @click="toggleSavedKey"
           >
-            <ITablerX />
+            <ITablerClearFormatting />
           </PButton>
         </div>
 
