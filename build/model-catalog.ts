@@ -1,6 +1,6 @@
 import type {
   ModelCatalog,
-  ModelCatalogLimits,
+  ModelCatalogEntry,
   ModelCatalogProvider,
 } from '../shared/providers/model-catalog.js'
 import type { ModelDefinition } from '../shared/providers/model-provider-schema.js'
@@ -11,7 +11,7 @@ import { pickPresetModels, presetCatalogProviders } from '../shared/providers/pr
 export const modelCatalogModule = 'virtual:model-catalog'
 
 type Projection = {
-  /** What the model form looks up limits in. */
+  /** What the model form looks limits up in. */
   catalog: ModelCatalog
   /** The newest models of each built-in preset, keyed by preset id. */
   presets: Record<string, ModelDefinition[]>
@@ -19,7 +19,7 @@ type Projection = {
 
 /**
  * Reads the catalog out of `@opencode-ai/models`, which ships it as one 7 MB module of every
- * provider, price and benchmark. Nothing but the two limits per model leaves this function, and the
+ * provider, price and benchmark. Limits, price and modalities leave this function per model, and the
  * preset lists are narrowed to the hand-counted few a preset starts with.
  */
 const project = async (): Promise<Projection> => {
@@ -27,20 +27,19 @@ const project = async (): Promise<Projection> => {
   const projected: Record<string, ModelCatalogProvider> = {}
 
   for (const [id, provider] of Object.entries(providers)) {
-    const models: Record<string, ModelCatalogLimits> = {}
+    const models: Record<string, ModelCatalogEntry> = {}
 
     for (const [modelId, model] of Object.entries(provider.models)) {
       models[modelId] = {
         ...(model.limit?.context ? { context: model.limit.context } : {}),
         ...(model.limit?.output ? { output: model.limit.output } : {}),
-        // The catalog prices cache reads but not cache writes; the form falls back for the missing
-        // one, and a model left without a figure simply shows no cost
-        ...(model.cost
+        // Carried as published rather than as named flags: a new modality in the catalog has to reach
+        // the app without a change here
+        ...(model.modalities
           ? {
-              cost: {
-                ...(model.cost.input ? { input: model.cost.input } : {}),
-                ...(model.cost.output ? { output: model.cost.output } : {}),
-                ...(model.cost.cache_read ? { cacheRead: model.cost.cache_read } : {}),
+              modalities: {
+                input: model.modalities.input,
+                output: model.modalities.output,
               },
             }
           : {}),
