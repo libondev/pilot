@@ -109,6 +109,12 @@ export const isChatThinkingLevel = (value: unknown): value is ChatThinkingLevel 
 export const modelThinkingLevels: readonly ChatThinkingLevel[] = chatThinkingLevels
 
 /**
+ * The declaration a freshly added model gets: modern endpoints all think, and off/low/high/max is
+ * what a typical one accepts.
+ */
+export const defaultModelThinkingLevels = ['off', 'low', 'high', 'max'] as const
+
+/**
  * The name a model gives a stop it declared. A level absent here shows its own id, capitalised by the
  * view, so a model that only cares about renaming its top tier says nothing about the ones below.
  */
@@ -154,11 +160,6 @@ export type ChatUsage = {
   totalTokens: number
   /** Absent on replies that measured no prompt, and on rows stored before the split was tracked. */
   context?: ChatUsageContext
-  /**
-   * What this reply cost, in US dollars, at the price the model catalog carries. Absent when the
-   * catalog has no price for the model, which a self-hosted or brand-new endpoint often does not.
-   */
-  cost?: number
 }
 
 /**
@@ -193,6 +194,47 @@ export type ChatQuestionnaire = {
   questions: ChatQuestion[]
 }
 
+/**
+ * An image travelling into a message: base64 without the `data:` prefix, which is the shape every
+ * provider adapter takes.
+ */
+export type ChatImage = {
+  data: string
+  mimeType: string
+  /** The file it came from, when there was one: it is what a thumbnail tooltip and a dump name. */
+  name?: string
+}
+
+/** A picture waiting in the composer; the id names its file on disk and its part once sent. */
+export type ChatDraftImage = ChatImage & { id: string }
+
+/**
+ * An image a tool returned. It rides on the tool part instead of inside `output`, because a provider
+ * takes a picture only as a content block; `output` keeps the words that frame it.
+ */
+export type ChatToolImage = {
+  id: string
+  data: string
+  mimeType: string
+}
+
+/** What the provider adapters accept, except bitmap formats that only a canvas can turn into one. */
+export const chatImageMimeTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const
+
+export type ChatImageMimeType = (typeof chatImageMimeTypes)[number]
+
+/** One prompt's worth of images; past this a request is mostly pictures. */
+export const maxChatImages = 8
+
+/** Decoded bytes of one image: providers charge and cap by pixel count, not by base64 length. */
+export const maxChatImageBytes = 5 * 1024 * 1024
+
+/** Decoded bytes of one message's images. Most endpoints stop reading a request around here. */
+export const maxChatImagesTotalBytes = 15 * 1024 * 1024
+
+export const isChatImageMimeType = (value: unknown): value is ChatImageMimeType =>
+  typeof value === 'string' && (chatImageMimeTypes as readonly string[]).includes(value)
+
 /** One run can hold several of these in order: a reply may think, answer, call a tool and answer again. */
 export type ChatPart =
   | { id: string; type: 'text'; text: string }
@@ -214,11 +256,8 @@ export type ChatPart =
       isError?: boolean
       /** How long the tool took to run; absent while it runs and for parts stored before this was tracked. */
       durationMs?: number
-      /**
-       * What the call spent, for a tool that runs a model of its own (the explore sub-agent).
-       * Set on the part so a conversation's cost includes work its context never saw.
-       */
-      usage?: ChatUsage
+      /** Images the call returned (`read` on a png); replayed as blocks on the tool result. */
+      images?: ChatToolImage[]
     }
   | {
       /**
@@ -235,6 +274,14 @@ export type ChatPart =
       instructions: string
     }
   | {
+      /** An image the user attached to a prompt; the text of the prompt stays in `content`. */
+      id: string
+      type: 'image'
+      data: string
+      mimeType: string
+      name?: string
+    }
+  | {
       /**
        * Tool declarations the model learned mid-conversation, from a `tool_search` that loaded them.
        * They travel in the transcript rather than as a wider `tools` list: that list is part of the
@@ -245,6 +292,61 @@ export type ChatPart =
       type: 'tools'
       declarations: Tool[]
     }
+
+export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
+export type ChatToolPart = Extract<ChatPart, { type: 'tool' }>
+
+/**
+ * The same part as the renderer receives it. The bytes stay in the database and are fetched by id
+ * the first time the picture is shown: a state event carries the whole conversation, so leaving them
+ * in would clone every image of the conversation into the window on every part boundary.
+ */
+export type ChatImagePartRef = {
+  id: string
+  type: 'image'
+  mimeType: string
+  name?: string
+}
+
+export type ChatToolImageRef = Omit<ChatToolImage, 'data'>
+export type ChatToolPartRef = Omit<ChatToolPart, 'images'> & { images?: ChatToolImageRef[] }
+
+/** A part on its way to the renderer: everything but an image's bytes. */
+export type ChatPartRef =
+  | ChatImagePartRef
+  | ChatToolPartRef
+  | Exclude<ChatPart, ChatImagePart | ChatToolPart>
+
+/** Drops the bytes of every image a part carries: a prompt's own, or the ones a tool returned. */
+export const partRefOf = (part: ChatPart): ChatPartRef => {
+  if (part.type === 'image') {
+    return {
+      id: part.id,
+      type: 'image',
+      mimeType: part.mimeType,
+      ...(part.name ? { name: part.name } : {}),
+    }
+  }
+
+  if (part.type === 'tool' && part.images?.length) {
+    return {
+      ...part,
+      images: part.images.map((image) => ({ id: image.id, mimeType: image.mimeType })),
+    }
+  }
+
+  return part
+}
+
+export type ChatMessageRef = Omit<ChatMessage, 'parts'> & { parts?: ChatPartRef[] }
+
+/** The images a message carries, in the order they were attached. */
+export const imagesOf = (message: ChatMessage): ChatImagePart[] =>
+  (message.parts ?? []).filter((part): part is ChatImagePart => part.type === 'image')
+
+/** The same, for a message the renderer holds: the parts name their bytes, they do not carry them. */
+export const imagePartsOf = (message: ChatMessageRef): ChatImagePartRef[] =>
+  (message.parts ?? []).filter((part): part is ChatImagePartRef => part.type === 'image')
 
 export type ChatMessage = {
   id: string
@@ -257,7 +359,7 @@ export type ChatMessage = {
   /** Concatenated text parts; the only content of a reply stored before parts existed. */
   content: string
   createdAt: string
-  /** The full sequence for an assistant turn; absent on user messages and on rows from before parts. */
+  /** An assistant turn's steps, or a prompt's images; absent on rows from before parts. */
   parts?: ChatPart[]
   /** A localized coded error string, set when this assistant turn failed. */
   error?: string
@@ -450,14 +552,23 @@ export type ChatApprovalPause = {
 }
 
 export type ChatSessionState = {
-  session: Omit<ChatSession, 'model'> & { model: ChatModelRef | null }
+  /** Messages are the renderer's copy: image bytes are left out and fetched by part id instead. */
+  session: Omit<ChatSession, 'model' | 'messages'> & {
+    model: ChatModelRef | null
+    messages: ChatMessageRef[]
+  }
   streaming: boolean
   /** A compaction request is in flight. Memory only, like `streaming`: it never reaches the database. */
   compacting: boolean
   /** Assistant text accumulated for the run currently in flight. */
   partial: string
+  /**
+   * The reply row that run is writing. Its parts are snapshotted as they are produced, so a window
+   * that reloads mid-run can still read a picture out of a tool result by id.
+   */
+  replyId?: string
   /** Everything the run has produced so far, in order; empty until it starts and when it settles. */
-  parts: ChatPart[]
+  parts: ChatPartRef[]
   /** Run-level failure, already coded for the renderer's error translator; absent while it is fine. */
   error?: string
   /**
@@ -551,6 +662,14 @@ const isPart = (value: unknown): value is ChatPart => {
     )
   }
 
+  if (value.type === 'image') {
+    return (
+      typeof value.data === 'string' &&
+      isChatImageMimeType(value.mimeType) &&
+      (value.name === undefined || typeof value.name === 'string')
+    )
+  }
+
   // A mode switch is what the transcript shows as a divider, so it has to survive being read back
   if (value.type === 'mode') {
     return (
@@ -566,7 +685,16 @@ const isPart = (value: unknown): value is ChatPart => {
     typeof value.input === 'string' &&
     (value.output === undefined || typeof value.output === 'string') &&
     (value.isError === undefined || typeof value.isError === 'boolean') &&
-    (value.durationMs === undefined || typeof value.durationMs === 'number')
+    (value.durationMs === undefined || typeof value.durationMs === 'number') &&
+    (value.images === undefined ||
+      (Array.isArray(value.images) &&
+        value.images.every(
+          (image) =>
+            isRecord(image) &&
+            typeof image.id === 'string' &&
+            typeof image.data === 'string' &&
+            isChatImageMimeType(image.mimeType),
+        )))
   )
 }
 

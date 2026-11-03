@@ -1,5 +1,4 @@
-import type { ChatUsage } from '../../../shared/chat/chat.js'
-import * as z from 'zod'
+import { object, string } from 'zod'
 import { defineTool } from './define.js'
 
 /**
@@ -10,12 +9,6 @@ import { defineTool } from './define.js'
  * cannot be shown an approval card — the user is not watching this context. The name says explore so
  * the model reaches for it to find things, not to change them.
  */
-
-/** A short human figure for the tool card: what the sub-run spent, at a glance. */
-const usageText = (usage: ChatUsage) =>
-  usage.totalTokens >= 1000
-    ? `${(usage.totalTokens / 1000).toFixed(1)}k tokens`
-    : `${usage.totalTokens} tokens`
 
 export const exploreName = 'explore'
 
@@ -32,12 +25,10 @@ export const exploreModule = defineTool({
   group: 'chat',
   guideline:
     'Delegating searches keeps this conversation small. Route research through explore — finding where a symbol, dependency or setting is used; reading through several files to compare or summarize; tracing how a subsystem works end to end. Grep and read directly only for an exact string the user quoted, or a file you are about to edit.',
-  schema: z.object({
-    prompt: z
-      .string()
-      .describe(
-        'A self-contained task: what to find, where to look, and what the answer should contain.',
-      ),
+  schema: object({
+    prompt: string().describe(
+      'A self-contained task: what to find, where to look, and what the answer should contain.',
+    ),
   }),
   execute: async (params, host) => {
     if (!host.explore) {
@@ -58,7 +49,6 @@ export const exploreModule = defineTool({
       content: [{ type: 'text', text: result.text }],
       details: {
         steps: result.steps,
-        usage: result.usage ? usageText(result.usage) : undefined,
       },
     }
   },

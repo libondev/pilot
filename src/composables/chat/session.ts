@@ -4,9 +4,12 @@ import type {
   ChatApprovalDecision,
   ChatCompactionOutcome,
   ChatEvent,
+  ChatImage,
   ChatLimitDecision,
+  ChatMessageRef,
   ChatModelRef,
   ChatPart,
+  ChatPartRef,
   ChatRollbackRestore,
   ChatSessionState,
   ChatSessionSummary,
@@ -18,6 +21,8 @@ import {
   clampThinkingLevel,
   defaultChatContainerId,
   defaultChatThinkingLevel,
+  imagePartsOf,
+  maxChatImages,
   modelValueOf,
   parseModelValue,
 } from '../../../shared/chat/chat.js'
@@ -28,6 +33,7 @@ import { plain } from '../../ipc/plain.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 import { availableModels, modelEffortLabelsOf, modelEffortLevelsOf } from './catalog.js'
 import { draftContainerOf, forgetDraft } from './drafts.js'
+import { ensureImage } from './images.js'
 import { clearRequestError, rememberLastChat } from './state.js'
 
 /**
@@ -39,7 +45,10 @@ import { clearRequestError, rememberLastChat } from './state.js'
  * receiving the events, and opening the conversation again re-reads the authoritative state.
  */
 
-export type ChatQueueItem = { id: string; text: string }
+/** An image in the box: the transport shape plus a key the preview list is rendered by. */
+export type ChatAttachment = ChatImage & { id: string }
+
+export type ChatQueueItem = { id: string; text: string; images: readonly ChatImage[] }
 
 /** The events a page applies itself; the ones about the lists are handled app-wide. */
 export type ChatSessionEvent = Extract<ChatEvent, { type: 'state' | 'delta' | 'part' }>
@@ -134,6 +143,8 @@ export const createChatSession = () => {
   const composerText = ref('')
   /** The box's mention HTML, empty when the text alone describes it; what makes a chip a chip. */
   const composerHtml = ref('')
+  /** Pasted images of the box; they belong to the draft, so switching conversations clears them. */
+  const composerImages = ref<readonly ChatAttachment[]>([])
   const composerEdit = ref<{ messageId: string } | undefined>()
   /** The conversation reported to the main process as on screen; `state` outlives navigation. */
   const focusedId = ref<string | null>(null)
@@ -141,7 +152,9 @@ export const createChatSession = () => {
   // Opening is asynchronous, so a slow reply may arrive after the user has already switched away. The
   // newest open wins: a late reply must not replace the conversation the user is actually looking at.
   let openGeneration = 0
-  let draftBeforeEdit: { text: string; html: string } | undefined
+  let draftBeforeEdit: { text: string; html: string; images: readonly ChatAttachment[] } | undefined
+  /** Reads back the images of the message being edited; sending waits for it before it sends any. */
+  let editImagesReady: Promise<void> = Promise.resolve()
   let pendingSave: { id: string; text: string; html: string; containerId: string } | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -149,7 +162,9 @@ export const createChatSession = () => {
   const streaming = computed(() => state.value?.streaming ?? false)
   const compacting = computed(() => state.value?.compacting ?? false)
   const partial = computed(() => state.value?.partial ?? '')
-  const parts = computed<readonly ChatPart[]>(() => state.value?.parts ?? [])
+  const parts = computed<readonly ChatPartRef[]>(() => state.value?.parts ?? [])
+  /** The reply row the run is writing: the streaming bubble reads its pictures back by this id. */
+  const replyId = computed(() => state.value?.replyId)
   const todos = computed(() => state.value?.session.todos ?? [])
   const effort = computed<ChatThinkingLevel>(
     () => state.value?.session.effort ?? defaultChatThinkingLevel,
@@ -290,12 +305,117 @@ export const createChatSession = () => {
     saveTimer = setTimeout(flushComposerSave, DRAFT_SAVE_DELAY)
   }
 
-  const beginEdit = (messageId: string, text: string) => {
-    draftBeforeEdit = { text: composerText.value, html: composerHtml.value }
-    composerEdit.value = { messageId }
-    composerText.value = text
+  /**
+   * Writes the box's pictures beside its draft, the way the text is written: the same paste survives
+   * a switch of conversations and a restart. Skipped while the box is borrowed for an edit, whose
+   * pictures belong to a stored message rather than to a draft.
+   */
+  const persistAttachments = () => {
+    const id = state.value?.session.id
+
+    if (!api || !id || composerEdit.value) {
+      return
+    }
+
+    void api.chat
+      .saveDraftImages(
+        id,
+        composerImages.value.map((image) => ({
+          id: image.id,
+          mimeType: image.mimeType,
+          data: image.data,
+          ...(image.name ? { name: image.name } : {}),
+        })),
+      )
+      .catch(() => undefined)
+  }
+
+  /**
+   * Adds what a paste produced and answers how many did not fit and how many were already there. An
+   * image pasted twice is the same picture: the clipboard gives it a fresh file name every time, so
+   * the bytes are what is compared.
+   */
+  const addAttachments = (images: readonly ChatImage[]): { over: number; duplicates: number } => {
+    if (!images.length) {
+      return { over: 0, duplicates: 0 }
+    }
+
+    const known = new Set(composerImages.value.map((image) => image.data))
+    const fresh = images.filter((image) => {
+      if (known.has(image.data)) {
+        return false
+      }
+
+      known.add(image.data)
+
+      return true
+    })
+
+    const room = Math.max(0, maxChatImages - composerImages.value.length)
+    const fitting = fresh.slice(0, room)
+
+    composerImages.value = [
+      ...composerImages.value,
+      ...fitting.map((image) => ({ ...image, id: crypto.randomUUID() })),
+    ]
+
+    persistAttachments()
+
+    return { over: fresh.length - fitting.length, duplicates: images.length - fresh.length }
+  }
+
+  const removeAttachment = (id: string) => {
+    composerImages.value = composerImages.value.filter((image) => image.id !== id)
+    persistAttachments()
+  }
+
+  /**
+   * Empties the box. `discardStored` is what a sent message does — the pictures are in the message
+   * now — while switching conversations leaves them on disk for the one being left.
+   */
+  const clearAttachments = (discardStored = false) => {
+    composerImages.value = []
+
+    if (discardStored) {
+      persistAttachments()
+    }
+  }
+
+  /** What the IPC takes: the preview key is a renderer-side concern and would only travel as noise. */
+  const payloadImages = (images: readonly ChatImage[]): ChatImage[] =>
+    images.map((image) => ({
+      mimeType: image.mimeType,
+      data: image.data,
+      ...(image.name ? { name: image.name } : {}),
+    }))
+
+  /**
+   * Borrows the box for one stored prompt. Its images come with it, so resending can drop one; their
+   * bytes may still be in the database, which is what `ensureImage` reads them back from.
+   */
+  const beginEdit = async (message: ChatMessageRef) => {
+    draftBeforeEdit = {
+      text: composerText.value,
+      html: composerHtml.value,
+      images: composerImages.value,
+    }
+    composerEdit.value = { messageId: message.id }
+    composerText.value = message.content
     // A stored message is plain text: its chips would have to be re-derived, which the composer does
     composerHtml.value = ''
+
+    editImagesReady = Promise.all(
+      imagePartsOf(message).map(async (part) => ({
+        id: part.id,
+        mimeType: part.mimeType,
+        data: (await ensureImage(message.id, part.id))?.data ?? '',
+      })),
+    ).then((images) => {
+      // The box may have been sent, closed or borrowed for another message while the reads were out
+      if (composerEdit.value?.messageId === message.id) {
+        composerImages.value = images.filter((image) => image.data)
+      }
+    })
   }
 
   /** Cancels and puts the draft back, queued for its debounced save. */
@@ -305,7 +425,9 @@ export const createChatSession = () => {
     composerEdit.value = undefined
     draftBeforeEdit = undefined
 
+    composerImages.value = draftBefore?.images ?? []
     setComposer(draftBefore?.text ?? '', draftBefore?.html ?? '')
+    persistAttachments()
   }
 
   /** Leaves edit mode without touching the box: opening another conversation sets it itself. */
@@ -397,6 +519,7 @@ export const createChatSession = () => {
     // Whatever is in the box belongs to the conversation being left
     flushComposerSave()
     dropEdit()
+    clearAttachments()
 
     const generation = (openGeneration += 1)
     const draftContainer = draftContainerOf(id)
@@ -416,10 +539,11 @@ export const createChatSession = () => {
     clearRequestError()
 
     try {
-      const [next, stored] = await Promise.all([
+      const [next, stored, images] = await Promise.all([
         // A known draft cannot be a stored conversation, so it needs no read of its own
         draftContainer ? Promise.resolve(null) : api.chat.get(id),
         api.chat.draft(id),
+        api.chat.draftImages(id).catch(() => []),
       ])
 
       if (generation !== openGeneration) {
@@ -452,6 +576,7 @@ export const createChatSession = () => {
 
       composerText.value = stored?.text ?? ''
       composerHtml.value = stored?.html ?? ''
+      composerImages.value = images
     } catch (cause) {
       if (generation === openGeneration) {
         state.value = null
@@ -556,12 +681,24 @@ export const createChatSession = () => {
    * Returns the id of the conversation the message went to, or null when nothing was sent.
    * `fromQueue` marks a text that was never in the box, so the box keeps the draft being typed.
    */
-  const send = async (value: string, html = '', fromQueue = false): Promise<string | null> => {
+  const send = async (
+    value: string,
+    html = '',
+    fromQueue = false,
+    queued: readonly ChatImage[] = [],
+  ): Promise<string | null> => {
+    // An edit reads the prompt's images back before it starts; sending first would drop them
+    if (composerEdit.value) {
+      await editImagesReady
+    }
+
     const current = state.value
     const model = current?.session.model
+    // The box's images travel with it even when there is nothing to say about them
+    const images = fromQueue ? queued : payloadImages(composerImages.value)
 
     // A run cannot start without a model, so a draft needs one picked before its first message
-    if (!api || !current || !model || !value.trim()) {
+    if (!api || !current || !model || (!value.trim() && !images.length)) {
       return null
     }
 
@@ -572,11 +709,15 @@ export const createChatSession = () => {
         await abort()
         await streamingSettled()
 
-        return send(value, html)
+        return send(value, html, fromQueue, images)
       }
 
-      queue.value = [...queue.value, { id: crypto.randomUUID(), text: value.trim() }]
+      queue.value = [...queue.value, { id: crypto.randomUUID(), text: value.trim(), images }]
       setComposer('')
+
+      if (!fromQueue) {
+        clearAttachments(true)
+      }
 
       return null
     }
@@ -591,10 +732,12 @@ export const createChatSession = () => {
           current.session.id,
           composerEdit.value.messageId,
           value,
+          images,
         )
 
         composerText.value = ''
         composerHtml.value = ''
+        clearAttachments(true)
         composerEdit.value = undefined
         state.value = snapshot
 
@@ -613,6 +756,7 @@ export const createChatSession = () => {
       // it: a queued save would write the sent text back, and the next open would show it again.
       composerText.value = ''
       composerHtml.value = ''
+      clearAttachments(true)
       takePendingSave()
       void api.chat
         .saveDraftText(current.session.id, '', '', current.session.containerId)
@@ -637,8 +781,9 @@ export const createChatSession = () => {
             current.session.effort,
             current.session.mode,
             value,
+            images,
           )
-        : await api.chat.send(current.session.id, value)
+        : await api.chat.send(current.session.id, value, images)
 
       draft.value = false
       // The draft is a stored conversation now: the next empty page needs an id of its own
@@ -665,6 +810,10 @@ export const createChatSession = () => {
       // The text left the box and the store before the call; a failed send must not lose it. The
       // markup wins when there is any: it is the box the user actually wrote, chips included.
       setComposer(html ? mentionHtmlToText(html) : value, html)
+
+      if (!fromQueue) {
+        addAttachments(images)
+      }
 
       return null
     }
@@ -960,6 +1109,7 @@ export const createChatSession = () => {
     queue.value = queue.value.filter((entry) => entry.id !== id)
     dropEdit()
     setComposer(item.text)
+    addAttachments(item.images)
   }
 
   /** Sends a queued message without waiting for the run to end; the rest stay queued. */
@@ -973,7 +1123,7 @@ export const createChatSession = () => {
     if (!streaming.value) {
       // Only a failed send leaves a queue with no run to cut, and it has to be drained by hand
       queue.value = queue.value.filter((entry) => entry.id !== id)
-      await send(item.text, '', true)
+      await send(item.text, '', true, item.images)
 
       return
     }
@@ -1027,7 +1177,7 @@ export const createChatSession = () => {
         queue.value = queue.value.slice(1)
 
         // A failed send puts the text back into the box, which is where a queued message belongs
-        if (!(await send(next.text, '', true))) {
+        if (!(await send(next.text, '', true, next.images))) {
           break
         }
       }
@@ -1049,6 +1199,7 @@ export const createChatSession = () => {
       setComposer(
         [...queue.value.map((item) => item.text), composerText.value].filter(Boolean).join('\n'),
       )
+      addAttachments(queue.value.flatMap((item) => item.images))
       queue.value = []
     }
 
@@ -1077,6 +1228,11 @@ export const createChatSession = () => {
     approval,
     composer: computed({ get: () => composerText.value, set: setComposer }),
     composerHtml: readonly(composerHtml),
+    replyId,
+    attachments: readonly(composerImages),
+    addAttachments,
+    removeAttachment,
+    clearAttachments,
     editing,
     open,
     adopt,

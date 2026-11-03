@@ -17,7 +17,6 @@ import {
 import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
-import { probeProvider } from './provider-probe.js'
 
 let store: FileStore<ModelProvider[]> | undefined
 
@@ -183,18 +182,6 @@ export const registerModelProviders = () => {
     models.reload()
 
     return snapshot()
-  })
-
-  // The probe reads the key itself, so this stays the one channel that never hands a secret out
-  ipcMain.handle(ipcChannels.models.test, async (_event, value: unknown) => {
-    const id = typeof value === 'string' ? value : ''
-    const provider = readModelProviders().find((entry) => entry.id === id)
-
-    if (!provider) {
-      throw new AppError('models.provider.notFound', { id })
-    }
-
-    await probeProvider(provider)
   })
 
   ipcMain.handle(ipcChannels.models.delete, (_event, value: unknown) =>

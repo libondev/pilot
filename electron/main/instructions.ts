@@ -1,10 +1,12 @@
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type {
   DiscoveredInstructionFile,
+  InstructionChain,
   InstructionFileInfo,
   InstructionTier,
 } from '../../shared/settings/instructions.js'
 import type { PathSourceEntry } from '../../shared/settings/path-source.js'
+import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { ipcMain, shell } from 'electron'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -16,6 +18,7 @@ import { workspaceInstructionFile } from '../../shared/settings/instructions.js'
 import { parsePathSources } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettingsOr, updateSettings } from '../../shared/settings/settings.js'
+import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
 import { pickPaths } from './dialogs.js'
 
 /**
@@ -282,13 +285,10 @@ export const instructionFiles = (roots: readonly NamedRoot[]): InstructionFile[]
 }
 
 /**
- * The chain the settings page shows: what this workspace picks up on its own, weakest first. Dedup
- * mirrors `instructionFiles`, so a file the user listed is not shown twice and an ancestor two
- * roots share appears once, at its first chance.
+ * One workspace's chain, weakest first. Dedup mirrors `instructionFiles`, so a file the user listed
+ * is not shown twice and an ancestor two roots share appears once, at its first chance.
  */
-export const discoveredInstructionFiles = (
-  roots: readonly NamedRoot[],
-): DiscoveredInstructionFile[] => {
+const workspaceChain = (roots: readonly NamedRoot[]): DiscoveredInstructionFile[] => {
   const seen = new Set<string>()
   const rows: DiscoveredInstructionFile[] = []
 
@@ -312,6 +312,21 @@ export const discoveredInstructionFiles = (
 
   return rows
 }
+
+/**
+ * The chains the settings page shows, one per saved workspace: which files a conversation in that
+ * workspace picks up without them being added. Listing all of them keeps the page the same whichever
+ * workspace the window was opened from. A workspace with nothing of its own is left out, so it does
+ * not get a heading over an empty card.
+ */
+export const discoveredInstructionFiles = (
+  workspaces: readonly SettingsWorkspace[],
+): InstructionChain[] =>
+  workspaces.flatMap((workspace) => {
+    const files = workspaceChain(workspace.roots.map((path) => ({ label: basename(path), path })))
+
+    return files.length ? [{ workspace: { id: workspace.id, name: workspace.name }, files }] : []
+  })
 
 /** What the settings page shows per row, including a file that no longer exists. */
 const inspectInstructionFiles = (paths: readonly string[]): InstructionFileInfo[] =>
@@ -353,13 +368,7 @@ export const registerInstructions = () => {
     }
   })
 
-  ipcMain.handle(ipcChannels.instructions.discovered, (_event, roots: unknown) =>
-    discoveredInstructionFiles(
-      Array.isArray(roots)
-        ? roots
-            .filter((entry): entry is string => typeof entry === 'string' && entry !== '')
-            .map((path) => ({ label: basename(path), path }))
-        : [],
-    ),
+  ipcMain.handle(ipcChannels.instructions.discovered, (_event, workspaces: unknown) =>
+    discoveredInstructionFiles(parseSettingsWorkspaces(workspaces)),
   )
 }

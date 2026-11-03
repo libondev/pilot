@@ -104,7 +104,6 @@ create table if not exists messages (
   cache_write_tokens integer,
   total_tokens       integer,
   context_breakdown  text,
-  cost_usd           real,
   -- 0 while a run is still writing this reply: the row exists from the first token, so a request
   -- rebuilt at any moment is the whole conversation
   finished           integer not null default 1,
@@ -226,8 +225,6 @@ const addedColumns = [
   { table: 'messages', column: 'cache_write_tokens', definition: 'integer' },
   // Null on every reply written before the prompt was split into its parts.
   { table: 'messages', column: 'context_breakdown', definition: 'text' },
-  // What the reply cost at the model's catalog price, when the catalog knows one.
-  { table: 'messages', column: 'cost_usd', definition: 'real' },
   // Every row written before this column existed is a finished reply.
   { table: 'messages', column: 'finished', definition: 'integer not null default 1' },
   // Every conversation predating modes runs in the full-tool default. No CHECK: ids are open.

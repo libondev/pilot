@@ -34,7 +34,7 @@
     "createWorkspace": "创建工作区",
     "importWorkspaceFile": "导入工作区文件",
     "dropWorkspace": "拖入文件夹或 .code-workspace 文件以添加工作区",
-    "dropFiles": "拖入文件或文件夹以提及",
+    "dropFiles": "拖入图片作为附件，文件或文件夹以提及",
     "newSession": "新建对话",
     "renameChat": "重命名对话",
     "renameWorkspace": "重命名工作区",
@@ -60,8 +60,6 @@
     "contextUsageEstimated": "≈ {used} / {limit} tokens · 剩余 {percent}%",
     "contextUsageUnknown": "— / {limit} tokens",
     "cacheHitRate": "缓存命中率 {percent}%",
-    "costTurn": "上一轮 {cost}",
-    "costTotal": "本对话 {cost}",
     "context": {
       "systemPrompt": "系统提示词",
       "skills": "技能",
@@ -130,6 +128,15 @@
     "queueRemove": "从队列移除",
     "queueSendNow": "立即发送",
     "queueEdit": "编辑",
+    "removeImage": "移除图片",
+    "imageCount": "图片 ×{count}",
+    "imageUnreadable": "{count} 张图片无法读取",
+    "imageDuplicate": "已跳过 {count} 张重复图片",
+    "imageLimit": "一条消息最多 {max} 张图片，多余的已跳过",
+    "imageTotal": "一条消息的图片合计最多 {max} MB，多余的已跳过",
+    "imageAlt": "附件图片 {index}",
+    "imageUnavailable": "图片无法加载",
+    "imageModelHint": "当前模型被标注为纯文本，带图片发送可能失败",
     "editCancel": "取消",
     "editingNotice": "正在编辑历史消息，发送后会替换该消息及其之后的内容",
     "regenerate": "重新生成",
@@ -197,6 +204,7 @@
       "containerInvalid": "工作区 ID 无效",
       "containerMissing": "这个工作区已不存在",
       "editMissingPrompt": "这条消息不是提问，无法编辑重发",
+      "imagesTooLarge": "这些图片一起发送太大了，删掉一张再试",
       "invalid": "请求无效",
       "keyMissing": "还没有为 {provider} 保存 API 密钥",
       "keyUnreadable": "{provider} 的密钥无法在这台电脑上解密，请重新输入",
@@ -285,7 +293,6 @@
       },
       "model": {
         "contextWindowInvalid": "上下文窗口必须是正数",
-        "costInvalid": "价格需要同时填写输入与输出单价（美元/百万 tokens），且不能为负数",
         "idDuplicate": "模型 ID \"{id}\" 重复",
         "idRequired": "每个模型都需要一个非空 ID",
         "maxEffortInvalid": "Max 档标记必须是 true 或 false",
@@ -300,13 +307,10 @@
         "baseUrlScheme": "基础地址 \"{url}\" 必须以 http:// 或 https:// 开头",
         "credentialInvalid": "服务商密钥必须是一个有效的凭据 ID",
         "disabledInvalid": "\"disabled\" 字段必须是 true 或 false",
-        "keyMissing": "该服务商没有已保存的 API 密钥",
         "nameRequired": "每个服务商都需要一个名称",
         "notFound": "没有配置 ID 为 \"{id}\" 的服务商",
         "notObject": "每个服务商必须是一个 JSON 对象",
         "protocolUnknown": "未知的服务商接口格式：{protocol}",
-        "testFailed": "连接失败：{message}",
-        "testTimeout": "服务商没有在限定时间内响应",
         "thinkingFormatRemoved": "\"thinkingFormat\" 字段已被 \"thinkingParams\" 取代",
         "thinkingParamsInvalid": "思考参数必须把 \"off\"、\"minimal\"、\"low\"、\"medium\"、\"high\"、\"xhigh\" 或 \"max\" 映射到 JSON 对象"
       }
@@ -344,6 +348,7 @@
         "label": "界面字体"
       }
     },
+    "groupTitle": "{title}（{count}）",
     "instructions": {
       "add": "添加文件",
       "empty": "还没有指令文件。添加一个 markdown 文件，让助手长期遵循其中的规则",
@@ -352,24 +357,26 @@
       "injection": "优先级 {n}",
       "remove": "移除文件",
       "reveal": "在文件夹中显示",
+      "shared": "所有工作区",
       "tokens": "≈ {count} tokens",
       "priority": "注入顺序 — 数字大的覆盖数字小的",
       "tier": {
         "ancestor": "祖先目录",
         "root": "工作区根目录"
       },
-      "workspaceHint": "从工作区根目录向上，每级目录最多贡献一个文件：AGENTS.override.md，其次 AGENTS.md，再次 CLAUDE.md。共享的 ~/.agents/AGENTS.md 存在时也会加入。注入越靠后的文件覆盖越靠前的规则"
+      "workspaceHint": "从工作区根目录向上，每级目录最多贡献一个文件：AGENTS.override.md，其次 AGENTS.md，再次 CLAUDE.md。共享的 ~/.agents/AGENTS.md 存在时也会加入。列在工作区分组下的文件只在该工作区的对话中生效，注入越靠后的文件覆盖越靠前的规则"
     },
     "commands": {
       "add": "添加命令",
       "builtin": "内置命令",
-      "hint": "上方的内置命令随应用发布，在 ~/.agents/commands 放一个同名文件即可覆盖。命令来自你导入的来源、~/.agents/commands 以及各工作区的 .agents/commands，同名时工作区的优先。在输入框输入 / 插入命令，命令之后的内容会填进正文的占位符",
+      "hint": "上方的内置命令随应用发布，在 ~/.agents/commands 放一个同名文件即可覆盖。命令来自你导入的来源和 ~/.agents/commands（所有工作区通用），以及各工作区自己的 .agents/commands——按工作区分组列出，同名时工作区的优先。在输入框输入 / 插入命令，命令之后的内容会填进正文的占位符",
       "imported": "导入来源",
       "noMatch": "没有匹配的命令",
       "none": "没有找到有效命令——来源需要带 description 的 .md 文件",
       "remove": "移除来源",
       "reveal": "在文件夹中显示",
       "search": "按名称、描述或路径筛选命令",
+      "shared": "所有工作区",
       "sourceNames": "1 条命令 | {count} 条命令"
     },
     "chatModes": {
@@ -504,17 +511,10 @@
         "modelName": "显示名称（可选）",
         "contextWindow": "上下文窗口",
         "maxTokens": "最大输出",
-        "inputPrice": "输入单价（$/百万 tokens）",
-        "outputPrice": "输出单价（$/百万 tokens）",
         "thinking": "支持思考",
         "thinkingLevels": "思考档位",
         "toggleLimits": "上下文与输出上限",
         "removeModel": "移除模型"
-      },
-      "test": {
-        "label": "测试连通性",
-        "pending": "测试中…",
-        "success": "连接正常"
       },
       "protocols": {
         "openai": "OpenAI 兼容",
@@ -544,7 +544,7 @@
         "title": "常规"
       },
       "instructions": {
-        "description": "你自己写的提示词，加上会被加入每个对话的 markdown 文件",
+        "description": "你自己写的提示词，加上每个对话都会读取的 markdown 文件：你添加的文件和各工作区自带的 AGENTS.md",
         "title": "指令"
       },
       "mcp": {
@@ -552,7 +552,7 @@
         "title": "MCP"
       },
       "commands": {
-        "description": "输入框里的斜杠命令，发送前会展开成一条消息。",
+        "description": "输入框里的斜杠命令，发送前会展开成一条消息。导入和全局的命令对所有工作区生效，各工作区还会加入自己的命令",
         "title": "命令"
       },
       "skills": {

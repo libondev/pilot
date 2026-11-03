@@ -5,7 +5,11 @@ import type {
   ThinkingLevelAliases,
 } from '../../../shared/providers/model-provider-schema.js'
 import { computed, reactive, watch } from 'vue'
-import { isChatThinkingLevel, modelThinkingLevels } from '../../../shared/chat/chat.js'
+import {
+  defaultModelThinkingLevels,
+  isChatThinkingLevel,
+  modelThinkingLevels,
+} from '../../../shared/chat/chat.js'
 import { fallbackModelLimits, lookupModelLimits } from '../../settings/model-limits.js'
 
 const props = defineProps<{
@@ -39,7 +43,7 @@ watch(
 )
 
 const addModel = () => {
-  models.value.push({ id: '', name: '' })
+  models.value.push({ id: '', name: '', thinkingLevels: [...defaultModelThinkingLevels] })
 }
 
 const removeModel = (index: number) => {
@@ -90,16 +94,6 @@ const fillLimits = async (model: ModelDefinition) => {
   model.contextWindow = limits.context
   model.maxTokens = limits.output
 
-  // The price comes from the same lookup: a preset or a catalog-known id is priced without the user
-  // typing anything, and an unknown model keeps whatever it had
-  if (limits.cost) {
-    model.cost = {
-      input: limits.cost.input ?? 0,
-      output: limits.cost.output ?? 0,
-      ...(limits.cost.cacheRead === undefined ? {} : { cacheRead: limits.cost.cacheRead }),
-    }
-  }
-
   catalogOwned.set(model, true)
 }
 
@@ -122,7 +116,7 @@ defineExpose({ flushPrefill })
 const thinks = (model: ModelDefinition) => (model.thinkingLevels?.length ?? 0) > 0
 
 const setThinks = (model: ModelDefinition, value: unknown) => {
-  model.thinkingLevels = value === true ? ['off', 'low', 'medium', 'high'] : undefined
+  model.thinkingLevels = value === true ? [...defaultModelThinkingLevels] : undefined
 
   if (value !== true) {
     model.thinkingLevelAliases = undefined
@@ -200,21 +194,6 @@ const checkedLevels = (model: ModelDefinition): string[] => [...(model.thinkingL
 const thinkingLevelOptions = computed(() =>
   modelThinkingLevels.map((level: ChatThinkingLevel) => ({ value: level, label: level })),
 )
-
-/**
- * The price per million tokens. Both sides are kept together because half a pair prices nothing —
- * a cleared field becomes 0 rather than dropping the price the other field is half of, and a pair
- * that ends up 0/0 is dropped so an unpriced model stays unpriced.
- */
-const setPrice = (
-  model: ModelDefinition,
-  field: 'input' | 'output',
-  value: number | null | undefined,
-) => {
-  const rate = typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0
-  const next = { ...model.cost, [field]: rate } as { input: number; output: number }
-  model.cost = next.input === 0 && next.output === 0 ? undefined : next
-}
 
 // `null` is what an emptied number field reports; the parser only understands absent or a count.
 const setLimit = (
@@ -312,32 +291,6 @@ const setLimit = (
             :controls="false"
             thousands
             @update:model-value="setLimit(model, 'maxTokens', $event)"
-          />
-        </label>
-
-        <label class="block">
-          <span class="mb-1 block text-xs text-foreground-secondary">
-            {{ t('settings.providers.form.inputPrice') }}
-          </span>
-
-          <PNumberInput
-            :model-value="model.cost?.input"
-            :min="0"
-            :controls="false"
-            @update:model-value="setPrice(model, 'input', $event)"
-          />
-        </label>
-
-        <label class="block">
-          <span class="mb-1 block text-xs text-foreground-secondary">
-            {{ t('settings.providers.form.outputPrice') }}
-          </span>
-
-          <PNumberInput
-            :model-value="model.cost?.output"
-            :min="0"
-            :controls="false"
-            @update:model-value="setPrice(model, 'output', $event)"
           />
         </label>
 

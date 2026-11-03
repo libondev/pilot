@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import type { ChatRollbackOutcome, ChatRollbackRestore } from '../../../shared/chat/chat.js'
+import type {
+  ChatImagePartRef,
+  ChatPartRef,
+  ChatRollbackOutcome,
+  ChatRollbackRestore,
+} from '../../../shared/chat/chat.js'
 import type { BubbleGroup, TocItem, VirtualListScrollSource } from 'pxd'
 import { useHotkey } from '@tanstack/vue-hotkeys'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { isAttachableImage } from '../../composables/chat/attachments.js'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
 import { chatContainers, chatSessions, requestError } from '../../composables/chat/state.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
@@ -11,6 +17,7 @@ import { provideChatSession } from '../../contexts/chat-session.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import ChatComposer from './ChatComposer.vue'
+import ChatImageChips from './ChatImageChips.vue'
 import ChatParts from './ChatParts.vue'
 import ChatRefreshContextDialog from './ChatRefreshContextDialog.vue'
 import ChatRollbackDialog from './ChatRollbackDialog.vue'
@@ -33,6 +40,7 @@ const {
   streaming: chatStreaming,
   parts: chatParts,
   partial: chatPartial,
+  replyId: chatReplyId,
   loading: chatLoading,
   error: chatError,
   draft: isDraft,
@@ -81,7 +89,10 @@ const onDragLeave = (event: DragEvent) => {
   }
 }
 
-/** A file dropped anywhere on the conversation becomes a mention in its composer. */
+/**
+ * A drop lands in the composer as the picture itself for an image, and as a mention for anything
+ * else — the same split a paste makes.
+ */
 const onDrop = (event: DragEvent) => {
   dragDepth.value = 0
 
@@ -91,14 +102,24 @@ const onDrop = (event: DragEvent) => {
 
   event.preventDefault()
 
-  // The path has to be read while the drop is handled: a File in the sandboxed renderer carries none
-  const paths = Array.from(event.dataTransfer?.items ?? []).flatMap((item) => {
+  const dropped = Array.from(event.dataTransfer?.items ?? []).flatMap((item) => {
     const file = item.kind === 'file' ? item.getAsFile() : null
-    const path = file ? (electronApi?.getPathForFile(file) ?? '') : ''
+
+    return file ? [file] : []
+  })
+
+  // The path has to be read while the drop is handled: a File in the sandboxed renderer carries none
+  const paths = dropped.flatMap((file) => {
+    if (isAttachableImage(file)) {
+      return []
+    }
+
+    const path = electronApi?.getPathForFile(file) ?? ''
 
     return path ? [path] : []
   })
 
+  void composerRef.value?.addDroppedImages(dropped.filter(isAttachableImage))
   void composerRef.value?.addDroppedPaths(paths)
 }
 
@@ -140,7 +161,12 @@ const tocEntries = computed<ChatTocEntry[]>(() => {
 
   chatItems.value.forEach((item, index) => {
     if (!('kind' in item) && item.role === 'user') {
-      entries.push({ id: item.id, label: item.content, index })
+      const images = imagesFor(item.parts).length
+      entries.push({
+        id: item.id,
+        label: item.content || t('chat.imageCount', { count: images }),
+        index,
+      })
     }
   })
 
@@ -209,6 +235,10 @@ const open = (id: string | undefined) => {
 
   void chat.open(id)
 }
+
+/** A prompt's images: they sit below its text, in the order they were attached. */
+const imagesFor = (parts?: readonly ChatPartRef[]): ChatImagePartRef[] =>
+  (parts ?? []).filter((part): part is ChatImagePartRef => part.type === 'image')
 
 const durationText = (ms: number) => t('chat.duration', { seconds: (ms / 1000).toFixed(1) })
 
@@ -380,7 +410,7 @@ onMounted(() => {
 
         <PBubbleGroup
           ref="bubbleGroupRef"
-          class="min-h-0 flex-1 h-full ps-2 py-4 pe-1 scrollbar-gutter-stable"
+          class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
           data-key="id"
           :item-size="80"
           :data="chatItems"
@@ -395,6 +425,7 @@ onMounted(() => {
             >
               <ChatParts
                 v-if="chatParts.length"
+                :message-id="chatReplyId ?? '__streaming__'"
                 :parts="chatParts"
                 :content="chatPartial"
                 streaming
@@ -416,11 +447,20 @@ onMounted(() => {
             >
               <ChatParts
                 v-if="item.role === 'assistant'"
+                :message-id="item.id"
                 :parts="item.parts"
                 :content="item.content"
               />
 
-              <template v-else>{{ item.content }}</template>
+              <div v-else class="flex flex-col gap-2">
+                <template v-if="item.content">{{ item.content }}</template>
+
+                <ChatImageChips
+                  v-if="imagesFor(item.parts).length"
+                  :message-id="item.id"
+                  :parts="imagesFor(item.parts)"
+                />
+              </div>
 
               <PNote v-if="item.interrupted" variant="warning" class="not-first:mbs-2">
                 {{ t('chat.interrupted') }}
@@ -506,7 +546,7 @@ onMounted(() => {
                   variant="ghost"
                   class="text-gray-900"
                   :title="t('chat.editMessage')"
-                  @click="chat.beginEdit(item.id, item.content)"
+                  @click="void chat.beginEdit(item)"
                 >
                   <ITablerPencil />
                 </PButton>

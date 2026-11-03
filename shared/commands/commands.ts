@@ -17,6 +17,15 @@ export type CommandTemplate = {
   source: CommandScope
 }
 
+/**
+ * One command as the settings page lists it. `workspace` is the workspace whose own files put it
+ * there, or `null` when every workspace gets it; a workspace that overrides a shared name lists its
+ * own file under itself.
+ */
+export type CommandRow = CommandTemplate & {
+  workspace: { id: string; name: string } | null
+}
+
 /** What the settings page needs per row: which commands a source holds, or why it holds none. */
 export type CommandSourceInfo = {
   path: string

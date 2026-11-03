@@ -1,7 +1,8 @@
 import { ipcMain, shell } from 'electron'
 import { basename } from 'node:path'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import { commandRows, inspectCommandSources } from './command-discovery.js'
+import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
+import { allCommandRows, commandRows, inspectCommandSources } from './command-discovery.js'
 import { pickPaths } from './dialogs.js'
 
 const pickCommandSources = () =>
@@ -19,6 +20,10 @@ export const registerCommands = () => {
             .map((path) => ({ label: basename(path), path }))
         : [],
     ),
+  )
+  // The settings page asks for every workspace at once; the composer asks about the one it serves
+  ipcMain.handle(ipcChannels.commands.all, (_event, workspaces: unknown) =>
+    allCommandRows(parseSettingsWorkspaces(workspaces)),
   )
   ipcMain.handle(ipcChannels.commands.pick, () => pickCommandSources())
   ipcMain.handle(ipcChannels.commands.inspect, (_event, paths: unknown) =>

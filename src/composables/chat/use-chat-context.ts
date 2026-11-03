@@ -20,8 +20,6 @@ export type ChatContextUsage = {
   estimated: boolean
   used: number
   percent: number
-  /** What the conversation has cost so far, in US dollars; 0 when no reply carried a price. */
-  cost: number
 }
 
 /**
@@ -34,10 +32,6 @@ export type ChatContextSource = {
   readonly messages: readonly {
     readonly createdAt: string
     readonly usage?: ChatUsage
-    readonly parts?: readonly {
-      readonly type: string
-      readonly usage?: ChatUsage
-    }[]
   }[]
   readonly compaction?: { readonly compactedAt: string; readonly estimatedTokens: number }
 }
@@ -95,22 +89,5 @@ export const useChatContext = (
 
   const percent = computed(() => (limit.value > 0 ? (used.value / limit.value) * 100 : 0))
 
-  // Every reply that carried a price, including the ones above the last cut: the bill is history,
-  // not context, so compaction does not reset it. A sub-agent's work is priced on its tool part,
-  // because its tokens never appear in the conversation's own usage.
-  const cost = computed(
-    () =>
-      toValue(session)?.messages.reduce(
-        (sum, message) =>
-          sum +
-          (message.usage?.cost ?? 0) +
-          (message.parts ?? []).reduce(
-            (partSum, part) => partSum + (part.type === 'tool' ? (part.usage?.cost ?? 0) : 0),
-            0,
-          ),
-        0,
-      ) ?? 0,
-  )
-
-  return { limit, measured, estimated, used, percent, cost }
+  return { limit, measured, estimated, used, percent }
 }

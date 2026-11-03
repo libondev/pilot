@@ -26,6 +26,7 @@ import {
   estimateTextTokens,
 } from '@earendil-works/pi-ai/utils/estimate'
 import { updateSessionCompaction } from '../../shared/chat/chat-store.js'
+import { imagesOf } from '../../shared/chat/chat.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { toolResultText } from './chat-prune.js'
 import { logError, logInfo } from './log.js'
@@ -90,7 +91,24 @@ const piMessagesOf = (
   const timestamp = Date.parse(message.createdAt) || Date.now()
 
   if (message.role === 'user') {
-    return [{ role: 'user', content: message.content, timestamp }]
+    const images = imagesOf(message)
+
+    return [
+      {
+        role: 'user',
+        content: images.length
+          ? [
+              ...(message.content ? [{ type: 'text' as const, text: message.content }] : []),
+              ...images.map((image) => ({
+                type: 'image' as const,
+                data: image.data,
+                mimeType: image.mimeType,
+              })),
+            ]
+          : message.content,
+        timestamp,
+      },
+    ]
   }
 
   // A stopped or failed run is still part of what happened: the prompt before it must not sit
@@ -144,7 +162,16 @@ const piMessagesOf = (
         role: 'toolResult',
         toolCallId: part.id,
         toolName: part.name,
-        content: [{ type: 'text', text: toolResultText(part.name, part.output) }],
+        // The stored bytes are replayed as they are: re-encoding them would change the bytes the
+        // provider's prefix cache was built on
+        content: [
+          { type: 'text', text: toolResultText(part.name, part.output) },
+          ...(part.images ?? []).map((image) => ({
+            type: 'image' as const,
+            data: image.data,
+            mimeType: image.mimeType,
+          })),
+        ],
         isError: part.isError === true,
         timestamp,
       })

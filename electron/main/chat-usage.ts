@@ -16,8 +16,6 @@ export const usageOf = (message: AssistantMessage): ChatUsage => ({
   cacheRead: message.usage.cacheRead,
   cacheWrite: message.usage.cacheWrite,
   totalTokens: message.usage.totalTokens,
-  // Kept only when the catalog prices the model: a zero would read as "this reply was free"
-  ...(message.usage.cost?.total ? { cost: message.usage.cost.total } : {}),
 })
 
 /** Only the fields a provider serialises reach the wire; the tool objects also carry executable code. */

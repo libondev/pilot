@@ -23,6 +23,7 @@ export const presetCatalogProviders: Readonly<Record<string, string>> = {
   google: 'google',
   mimo: 'xiaomi-token-plan-cn',
   openai: 'openai',
+  opencode: 'opencode',
   openrouter: 'openrouter',
 }
 
@@ -117,16 +118,6 @@ const candidateOf = (id: string, model: Model): Candidate => {
       ...(model.limit.context > 0 ? { contextWindow: model.limit.context } : {}),
       ...(model.limit.output > 0 ? { maxTokens: model.limit.output } : {}),
       ...(levels.length > 0 ? { thinkingLevels: levels } : {}),
-      // A preset starts priced, so the cost line works without the user typing anything
-      ...(model.cost
-        ? {
-            cost: {
-              input: model.cost.input,
-              output: model.cost.output,
-              ...(model.cost.cache_read ? { cacheRead: model.cost.cache_read } : {}),
-            },
-          }
-        : {}),
     },
   }
 }

@@ -95,6 +95,9 @@ const grouped = computed(() =>
     .filter((entry) => entry.tools.length > 0),
 )
 
+const headingOf = (title: string, count: number) =>
+  count > 1 ? t('settings.groupTitle', { title, count }) : title
+
 // MCP tools carry their server, and a server with no tool yet is simply absent: a second grouping
 // level is what keeps two servers' tools apart without inventing a name for each row
 const mcpServers = computed(() => {
@@ -487,7 +490,7 @@ const revoke = (rule: ApprovalRule) => {
 
     <div v-for="entry in grouped" :key="entry.group" class="space-y-2">
       <h3 class="text-xs font-medium text-foreground-secondary">
-        {{ t(`settings.tools.groups.${entry.group}`) }}
+        {{ headingOf(t(`settings.tools.groups.${entry.group}`), entry.tools.length) }}
       </h3>
 
       <div class="divide-y rounded-lg border bg-background-100">

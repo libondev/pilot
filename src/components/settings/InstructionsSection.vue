@@ -1,23 +1,22 @@
 <script setup lang="ts">
 import type {
-  DiscoveredInstructionFile,
+  InstructionChain,
   InstructionFileInfo,
 } from '../../../shared/settings/instructions.js'
 import type { PathSourceEntry } from '../../../shared/settings/path-source.js'
+import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import { computed, onMounted, ref, watch } from 'vue'
 import ITablerRefresh from '~icons/tabler/refresh'
-import {
-  usePathSources,
-  useWorkspaceRootPaths,
-} from '../../composables/settings/use-path-sources.js'
+import { containers } from '../../composables/chat/state.js'
+import { usePathSources } from '../../composables/settings/use-path-sources.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingsSection from './SettingsSection.vue'
 
 /**
- * The user's own instruction files. The files a workspace chain discovers on its own are listed
- * read-only below: they belong to the workspace a conversation is filed under, while this page is
- * one page for the whole app, and they apply without being added.
+ * The user's own instruction files, then one group per workspace for what that workspace's chain
+ * discovers on its own — read-only, since those files apply by existing. Every workspace is listed,
+ * not just the open one, so the page reads the same wherever the window was opened from.
  */
 
 const { t, n } = useI18n()
@@ -60,10 +59,19 @@ const commitCustomPrompt = (value: unknown) => {
   void setSetting('customPrompt', text)
 }
 
-/** The workspace the discovered list reflects. */
-const rootPaths = useWorkspaceRootPaths()
+/** Every saved workspace, since each one contributes the chain a conversation there picks up. */
+const workspaces = computed<SettingsWorkspace[]>(() =>
+  containers.value
+    .filter((entry) => entry.kind !== 'default' && entry.roots.length > 0)
+    // Spread: container roots come out of reactive state, and the IPC clone rejects proxies
+    .map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      roots: [...entry.roots].map((root) => root.path),
+    })),
+)
 
-const discovered = ref<DiscoveredInstructionFile[]>([])
+const chains = ref<InstructionChain[]>([])
 
 const refresh = () =>
   run(async () => {
@@ -71,14 +79,14 @@ const refresh = () =>
       return
     }
 
-    const chain = await api.instructions.discovered(rootPaths.value)
+    const next = await api.instructions.discovered(workspaces.value)
 
-    discovered.value = chain
+    chains.value = next
 
     // One call for both lists: the discovered rows need the same size and token estimate
     const measured = await api.instructions.inspect([
       ...paths.value,
-      ...chain.map((file) => file.path),
+      ...next.flatMap((chain) => chain.files.map((file) => file.path)),
     ])
 
     info.value = Object.fromEntries(measured.map((row) => [row.path, row]))
@@ -87,7 +95,11 @@ const refresh = () =>
 onMounted(refresh)
 // Adding or removing a row changes what has to be measured; a switch does not
 watch(() => paths.value.join('\n'), refresh)
-watch(rootPaths, refresh)
+// A saved workspace is another chain to read
+watch(
+  () => workspaces.value.map((entry) => `${entry.id}:${entry.roots.join(',')}`).join('\n'),
+  refresh,
+)
 
 const nameOf = (entry: PathSourceEntry) =>
   info.value[entry.path]?.name ?? entry.path.split(/[\\/]/).pop() ?? entry.path
@@ -131,8 +143,10 @@ const priorityOf = (entry: PathSourceEntry): number | null => {
   return null
 }
 
-/** Discovered files inject after the user's list, so their numbers continue from here. */
 const discoveredBase = computed(() => entries.value.filter((entry) => entry.enabled).length)
+
+const headingOf = (title: string, count: number) =>
+  count > 1 ? t('settings.groupTitle', { title, count }) : title
 </script>
 
 <template>
@@ -182,92 +196,109 @@ const discoveredBase = computed(() => entries.value.filter((entry) => entry.enab
 
     <PNote v-if="error" variant="error" :text="error" />
 
-    <!-- A workspace with its own discovered files is not empty: the card below carries it -->
-    <PNote v-if="!entries.length && !discovered.length" :text="t('settings.instructions.empty')" />
+    <!-- A workspace with its own chain is not empty: its group below carries it -->
+    <PNote v-if="!entries.length && !chains.length" :text="t('settings.instructions.empty')" />
 
-    <!-- One connected card for both lists: user files first, then the workspace chain, in injection order -->
-    <div v-else class="divide-y w-full rounded-lg border bg-background-100">
-      <SettingRow
-        v-for="entry in entries"
-        :key="entry.path"
-        :label="nameOf(entry)"
-        :label-class="entry.enabled ? '' : 'line-through text-foreground-secondary'"
-        :description="[priorityLine(entry), metaOf(entry.path)].filter(Boolean).join(' · ')"
-      >
-        <template #badge>
-          <PBadge v-if="info[entry.path]?.available === false" variant="red-subtle">
-            {{ t('settings.instructions.missing') }}
-          </PBadge>
-        </template>
+    <div v-else class="flex flex-col gap-4">
+      <!-- The user's files reach every conversation, so they lead and stand apart from the workspaces -->
+      <div v-if="entries.length" class="flex flex-col gap-2">
+        <h3 class="text-xs font-medium text-foreground-secondary">
+          {{ headingOf(t('settings.instructions.shared'), entries.length) }}
+        </h3>
 
-        <template #default="{ labelId }">
-          <PToggle
-            class="mr-1"
-            :model-value="entry.enabled"
-            :aria-labelledby="labelId"
-            @change="toggle(entry.path, $event)"
-          />
-
-          <PButton
-            icon
-            size="xs"
-            variant="ghost"
-            :title="t('settings.instructions.reveal')"
-            :aria-label="t('settings.instructions.reveal')"
-            @click="reveal(entry.path)"
+        <div class="divide-y w-full rounded-lg border bg-background-100">
+          <SettingRow
+            v-for="entry in entries"
+            :key="entry.path"
+            :label="nameOf(entry)"
+            :label-class="entry.enabled ? '' : 'line-through text-foreground-secondary'"
+            :description="[priorityLine(entry), metaOf(entry.path)].filter(Boolean).join(' · ')"
           >
-            <ITablerFolderOpen />
-          </PButton>
+            <template #badge>
+              <PBadge v-if="info[entry.path]?.available === false" variant="red-subtle">
+                {{ t('settings.instructions.missing') }}
+              </PBadge>
+            </template>
 
-          <PButton
-            icon
-            size="xs"
-            variant="ghost"
-            class="text-red-900"
-            :title="t('settings.instructions.remove')"
-            :aria-label="t('settings.instructions.remove')"
-            @click="remove(entry.path)"
+            <template #default="{ labelId }">
+              <PToggle
+                class="mr-1"
+                :model-value="entry.enabled"
+                :aria-labelledby="labelId"
+                @change="toggle(entry.path, $event)"
+              />
+
+              <PButton
+                icon
+                size="xs"
+                variant="ghost"
+                :title="t('settings.instructions.reveal')"
+                :aria-label="t('settings.instructions.reveal')"
+                @click="reveal(entry.path)"
+              >
+                <ITablerFolderOpen />
+              </PButton>
+
+              <PButton
+                icon
+                size="xs"
+                variant="ghost"
+                class="text-red-900"
+                :title="t('settings.instructions.remove')"
+                :aria-label="t('settings.instructions.remove')"
+                @click="remove(entry.path)"
+              >
+                <ITablerTrash />
+              </PButton>
+            </template>
+
+            <template #note>
+              <p
+                class="text-xs break-all text-foreground-secondary"
+                :title="t('settings.instructions.priority')"
+              >
+                {{ entry.path }}
+              </p>
+            </template>
+          </SettingRow>
+        </div>
+      </div>
+
+      <!-- One group per workspace: its chain reaches the conversations filed under it only -->
+      <div v-for="chain in chains" :key="chain.workspace.id" class="flex flex-col gap-2">
+        <h3 class="text-xs font-medium text-foreground-secondary">
+          {{ headingOf(chain.workspace.name, chain.files.length) }}
+        </h3>
+
+        <div class="divide-y w-full rounded-lg border bg-background-100">
+          <SettingRow
+            v-for="(file, index) in chain.files"
+            :key="file.path"
+            :label="file.name"
+            :description="
+              [
+                t('settings.instructions.injection', { n: discoveredBase + index + 1 }),
+                metaOf(file.path),
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            "
           >
-            <ITablerTrash />
-          </PButton>
-        </template>
+            <template #badge>
+              <PBadge>{{ t(`settings.instructions.tier.${file.tier}`) }}</PBadge>
+            </template>
 
-        <template #note>
-          <p
-            class="text-xs break-all text-foreground-secondary"
-            :title="t('settings.instructions.priority')"
-          >
-            {{ entry.path }}
-          </p>
-        </template>
-      </SettingRow>
-
-      <SettingRow
-        v-for="(file, index) in discovered"
-        :key="file.path"
-        :label="file.name"
-        :description="
-          [
-            t('settings.instructions.injection', { n: discoveredBase + index + 1 }),
-            metaOf(file.path),
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        "
-      >
-        <template #badge>
-          <PBadge>{{ t(`settings.instructions.tier.${file.tier}`) }}</PBadge>
-        </template>
-
-        <template #note>
-          <p
-            class="text-xs break-all text-foreground-secondary"
-            :title="t('settings.instructions.priority')"
-          >
-            {{ file.path }}
-          </p>
-        </template>
-      </SettingRow>
+            <template #note>
+              <p
+                class="text-xs break-all text-foreground-secondary"
+                :title="t('settings.instructions.priority')"
+              >
+                {{ file.path }}
+              </p>
+            </template>
+          </SettingRow>
+        </div>
+      </div>
     </div>
   </SettingsSection>
 </template>

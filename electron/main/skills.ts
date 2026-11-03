@@ -1,5 +1,6 @@
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
-import type { SkillRow, SkillSourceInfo, SkillWorkspace } from '../../shared/settings/skills.js'
+import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
+import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import { formatSkillsForPrompt, loadSkills } from '@earendil-works/pi-coding-agent'
 import { ipcMain, shell } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -11,7 +12,7 @@ import { ipcChannels } from '../../shared/ipc/channels.js'
 import { parsePathSources } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettingsOr } from '../../shared/settings/settings.js'
-import { parseSkillWorkspaces } from '../../shared/settings/skills.js'
+import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
 import { builtinSkillsDir } from './builtin-assets.js'
 import { pickPaths } from './dialogs.js'
 
@@ -69,7 +70,7 @@ export const skillsHint = (roots: readonly NamedRoot[]): string => {
  * Nothing warms it up at startup and nothing caches it, so no directory is walked before it is
  * needed.
  */
-export const skillRows = (workspaces: readonly SkillWorkspace[]): SkillRow[] => {
+export const skillRows = (workspaces: readonly SettingsWorkspace[]): SkillRow[] => {
   const rows: SkillRow[] = []
   const seen = new Set<string>()
 
@@ -80,7 +81,7 @@ export const skillRows = (workspaces: readonly SkillWorkspace[]): SkillRow[] => 
       filePath: string
       disableModelInvocation: boolean
     }[],
-    owner: SkillWorkspace | null,
+    owner: SettingsWorkspace | null,
     auto: boolean,
   ) => {
     // An unnamed workspace is the composer asking about the conversation it is in: no attribution
@@ -217,7 +218,7 @@ export const registerSkills = () => {
     ),
   )
   ipcMain.handle(ipcChannels.skills.list, (_event, workspaces: unknown) =>
-    skillRows(parseSkillWorkspaces(workspaces)),
+    skillRows(parseSettingsWorkspaces(workspaces)),
   )
   ipcMain.handle(
     ipcChannels.skills.discoverable,

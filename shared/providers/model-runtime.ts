@@ -63,25 +63,8 @@ const maxThinkingLevel = (
   }
 }
 
-/**
- * The price pi multiplies a request by. Zeros for a model the user never priced, which is what makes
- * pi report no cost at all rather than a free one — the chat shows an amount only when there is one.
- *
- * The unit is US dollars per million tokens, which is what the form collects; a cache rate left
- * empty falls back to the input rate, the most common arrangement and the one that does not
- * silently price a cached hit at zero.
- */
-const costOf = (model: ModelDefinition): ModelCost => {
-  const rates = model.cost
-  const input = rates?.input ?? 0
-
-  return {
-    input,
-    output: rates?.output ?? 0,
-    cacheRead: rates?.cacheRead ?? input,
-    cacheWrite: rates?.cacheWrite ?? input,
-  }
-}
+// pi's Model type requires a cost; the app does not price anything, so every model is free
+const noCost: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 
 /**
  * Values pi-ai needs that the settings form does not ask for. `reasoning` must mirror the model's
@@ -126,8 +109,11 @@ const toPiModel = (
     api: provider.protocol,
     provider: provider.id,
     baseUrl: provider.baseUrl,
-    input: ['text'] as ModelInputModality[],
-    cost: costOf(model),
+    // Images are declared for every model because nothing here knows better: pi swaps an image for
+    // "(image omitted)" when the model lacks the modality, and a text-only endpoint naming the
+    // problem itself beats a screenshot that vanished without a word
+    input: ['text', 'image'] as ModelInputModality[],
+    cost: noCost,
     reasoning,
     contextWindow: model.contextWindow ?? defaultModelContextWindow,
     maxTokens: model.maxTokens ?? defaultModelMaxTokens,

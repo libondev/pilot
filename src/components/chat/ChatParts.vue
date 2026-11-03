@@ -1,25 +1,34 @@
 <script setup lang="ts">
-import type { ChatApprovalDecision, ChatPart } from '../../../shared/chat/chat.js'
+import type {
+  ChatApprovalDecision,
+  ChatPartRef,
+  ChatToolPartRef,
+} from '../../../shared/chat/chat.js'
+import PCodeBlock from 'pxd/components/code-block'
+import PImagePreview from 'pxd/components/image-preview'
 import { isNil } from 'pxd/utils/is'
 import { computed, ref } from 'vue'
+import { previewItemsOf } from '../../composables/chat/images.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import ChatMarkdown from './ChatMarkdown.vue'
 
 const props = defineProps<{
-  parts?: readonly ChatPart[]
+  /** The message these parts belong to, which is what an image is read back by. */
+  messageId: string
+  parts?: readonly ChatPartRef[]
   /** Plain text of a message stored before parts existed, or of a run that has produced none yet. */
   content: string
   streaming?: boolean
 }>()
 
-type ToolPart = Extract<ChatPart, { type: 'tool' }>
-type ThinkingPart = Extract<ChatPart, { type: 'thinking' }>
+type ToolPart = ChatToolPartRef
+type ThinkingPart = Extract<ChatPartRef, { type: 'thinking' }>
 
 const { t } = useI18n()
 
 const chat = useChatSessionContext()
 
-const shown = computed<readonly ChatPart[]>(() =>
+const shown = computed<readonly ChatPartRef[]>(() =>
   props.parts?.length ? props.parts : [{ id: 'content', type: 'text', text: props.content }],
 )
 
@@ -69,8 +78,17 @@ const statusOf = (part: ToolPart) => {
 /** The ask the run is holding; the card renders in the tool part it names. */
 const approval = computed(() => chat.approval.value)
 
+/** The slot replaces the block pxd used to render, and that block pretty-printed JSON. */
+const codeOf = (output: string) => {
+  try {
+    return { text: JSON.stringify(JSON.parse(output), null, 2), language: 'json' }
+  } catch {
+    return { text: output, language: undefined }
+  }
+}
+
 // The card replaces the call it names; once the answer lands, the part carries its output again.
-const approvalFor = (part: ChatPart) =>
+const approvalFor = (part: ChatPartRef) =>
   props.streaming &&
   part.type === 'tool' &&
   part.output === undefined &&
@@ -138,6 +156,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
         @decide="onDecide"
       />
 
+      <!-- A result with pictures opens itself: the call row alone would hide what came back -->
       <PToolCall
         v-else-if="part.type === 'tool'"
         variant="simple"
@@ -145,8 +164,26 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
         :status="statusOf(part)"
         :input="part.input"
         :output="part.output"
-        :expand="false"
-      />
+        :expand="Boolean(part.images?.length)"
+      >
+        <template v-if="part.images?.length" #output>
+          <PCodeBlock
+            v-if="part.output"
+            :code="codeOf(part.output).text"
+            :language="codeOf(part.output).language"
+            copy-btn="hidden"
+            size="sm"
+          />
+
+          <PImagePreview :data="previewItemsOf(messageId, part.images)">
+            <template #error>
+              <span class="text-sm text-white/70 flex size-full items-center justify-center">
+                {{ t('chat.imageUnavailable') }}
+              </span>
+            </template>
+          </PImagePreview>
+        </template>
+      </PToolCall>
 
       <!-- A `tools` part carries declarations, not words: it has no branch, and draws nothing -->
       <ChatMarkdown

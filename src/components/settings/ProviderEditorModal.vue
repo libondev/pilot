@@ -340,7 +340,7 @@ const save = async () => {
     :close-on-click-overlay="false"
     :close-on-press-escape="!saving"
   >
-    <div class="space-y-4">
+    <div class="space-y-4 -me-1.5">
       <label v-if="!provider" class="block">
         <span class="mb-1.5 block text-xs font-medium text-foreground">
           {{ t('settings.providers.form.preset') }}
@@ -414,24 +414,31 @@ const save = async () => {
             {{ t('settings.providers.form.apiKey') }}
           </span>
 
-          <div class="flex min-w-0 items-center gap-2">
-            <span v-if="keyLost" class="truncate text-xs text-foreground-secondary">
-              {{ t('settings.providers.keyLost') }}
-            </span>
-
-            <PButton v-if="existingCredential" variant="ghost" size="xxs" @click="toggleSavedKey">
-              {{ savedKeyAction }}
-            </PButton>
-          </div>
+          <span v-if="keyLost" class="truncate text-xs text-foreground-secondary">
+            {{ t('settings.providers.keyLost') }}
+          </span>
         </div>
 
-        <PInput
-          v-model.trim="draft.apiKey"
-          password
-          :disabled="removeKey || !credentialAvailability.available"
-          :placeholder="apiKeyPlaceholder"
-          autocomplete="off"
-        />
+        <div class="flex items-center gap-2">
+          <PInput
+            v-model.trim="draft.apiKey"
+            password
+            :disabled="removeKey || !credentialAvailability.available"
+            :placeholder="apiKeyPlaceholder"
+            autocomplete="off"
+          />
+
+          <PButton
+            v-if="existingCredential"
+            icon
+            variant="ghost"
+            class="text-red-900"
+            :title="savedKeyAction"
+            @click="toggleSavedKey"
+          >
+            <ITablerX />
+          </PButton>
+        </div>
 
         <p v-if="keyringMessage" class="text-xs text-foreground-secondary">{{ keyringMessage }}</p>
       </div>

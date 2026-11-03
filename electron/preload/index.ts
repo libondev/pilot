@@ -4,7 +4,9 @@ import type {
   ChatCompactionOutcome,
   ChatContainer,
   ChatDraft,
+  ChatDraftImage,
   ChatEvent,
+  ChatImage,
   ChatAgentMode,
   ChatLimitDecision,
   ChatModeInfo,
@@ -19,7 +21,11 @@ import type {
   WorkspaceRoot,
 } from '../../shared/chat/chat.js'
 import type { MentionFile } from '../../shared/chat/file-mention.js'
-import type { CommandSourceInfo, CommandTemplate } from '../../shared/commands/commands.js'
+import type {
+  CommandRow,
+  CommandSourceInfo,
+  CommandTemplate,
+} from '../../shared/commands/commands.js'
 import type {
   ChromeColors,
   CredentialStatus,
@@ -31,12 +37,10 @@ import type {
   ModelProvidersState,
   ProviderDraft,
 } from '../../shared/providers/model-provider-schema.js'
-import type {
-  DiscoveredInstructionFile,
-  InstructionFileInfo,
-} from '../../shared/settings/instructions.js'
+import type { InstructionChain, InstructionFileInfo } from '../../shared/settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../../shared/settings/settings-schema.js'
-import type { SkillRow, SkillSourceInfo, SkillWorkspace } from '../../shared/settings/skills.js'
+import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
+import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
 import type { WebSearchProviderId } from '../../shared/tools/web-search.js'
 import { ipcRenderer, contextBridge, webUtils, type IpcRendererEvent } from 'electron'
@@ -95,9 +99,9 @@ const api: ElectronApi = {
     pick: () => ipcRenderer.invoke(ipcChannels.instructions.pick) as Promise<string[]>,
     inspect: (paths: string[]) =>
       ipcRenderer.invoke(ipcChannels.instructions.inspect, paths) as Promise<InstructionFileInfo[]>,
-    discovered: (roots: string[]) =>
-      ipcRenderer.invoke(ipcChannels.instructions.discovered, roots) as Promise<
-        DiscoveredInstructionFile[]
+    discovered: (workspaces: SettingsWorkspace[]) =>
+      ipcRenderer.invoke(ipcChannels.instructions.discovered, workspaces) as Promise<
+        InstructionChain[]
       >,
     reveal: (path: string) =>
       ipcRenderer.invoke(ipcChannels.instructions.reveal, path) as Promise<void>,
@@ -106,7 +110,7 @@ const api: ElectronApi = {
     pick: () => ipcRenderer.invoke(ipcChannels.skills.pick) as Promise<string[]>,
     inspect: (paths: string[]) =>
       ipcRenderer.invoke(ipcChannels.skills.inspect, paths) as Promise<SkillSourceInfo[]>,
-    list: (workspaces: SkillWorkspace[]) =>
+    list: (workspaces: SettingsWorkspace[]) =>
       ipcRenderer.invoke(ipcChannels.skills.list, workspaces) as Promise<SkillRow[]>,
     discoverable: (path: string, discoverable: boolean) =>
       ipcRenderer.invoke(ipcChannels.skills.discoverable, path, discoverable) as Promise<void>,
@@ -115,6 +119,8 @@ const api: ElectronApi = {
   commands: {
     list: (roots: string[]) =>
       ipcRenderer.invoke(ipcChannels.commands.list, roots) as Promise<CommandTemplate[]>,
+    all: (workspaces: SettingsWorkspace[]) =>
+      ipcRenderer.invoke(ipcChannels.commands.all, workspaces) as Promise<CommandRow[]>,
     pick: () => ipcRenderer.invoke(ipcChannels.commands.pick) as Promise<string[]>,
     inspect: (paths: string[]) =>
       ipcRenderer.invoke(ipcChannels.commands.inspect, paths) as Promise<CommandSourceInfo[]>,
@@ -142,7 +148,6 @@ const api: ElectronApi = {
         id,
         disabled,
       ) as Promise<ModelProvidersState>,
-    test: (id: string) => ipcRenderer.invoke(ipcChannels.models.test, id) as Promise<void>,
     delete: (id: string) =>
       ipcRenderer.invoke(ipcChannels.models.delete, id) as Promise<ModelProvidersState>,
     onChange: (callback: (state: ModelProvidersState) => void) =>
@@ -162,6 +167,8 @@ const api: ElectronApi = {
     catalog: () => ipcRenderer.invoke(ipcChannels.chat.catalog) as Promise<ChatModelCatalog>,
     get: (id: string) =>
       ipcRenderer.invoke(ipcChannels.chat.get, id) as Promise<ChatSessionState | null>,
+    image: (messageId: string, partId: string) =>
+      ipcRenderer.invoke(ipcChannels.chat.image, messageId, partId) as Promise<ChatImage | null>,
     markRead: (id: string) => ipcRenderer.invoke(ipcChannels.chat.markRead, id) as Promise<void>,
     setActive: (id: string | null) => ipcRenderer.send(ipcChannels.chat.setActive, id),
     draft: (id: string) =>
@@ -174,6 +181,10 @@ const api: ElectronApi = {
         html,
         containerId,
       ) as Promise<void>,
+    draftImages: (id: string) =>
+      ipcRenderer.invoke(ipcChannels.chat.draftImages, id) as Promise<ChatDraftImage[]>,
+    saveDraftImages: (id: string, images: readonly ChatDraftImage[]) =>
+      ipcRenderer.invoke(ipcChannels.chat.saveDraftImages, id, images) as Promise<void>,
     start: (
       id: string,
       containerId: string,
@@ -181,6 +192,7 @@ const api: ElectronApi = {
       effort: ChatThinkingLevel,
       mode: ChatAgentMode,
       text: string,
+      images: readonly ChatImage[],
     ) =>
       ipcRenderer.invoke(
         ipcChannels.chat.start,
@@ -190,17 +202,19 @@ const api: ElectronApi = {
         effort,
         mode,
         text,
+        images,
       ) as Promise<ChatSessionState>,
-    send: (id: string, text: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.send, id, text) as Promise<ChatSessionState>,
+    send: (id: string, text: string, images: readonly ChatImage[]) =>
+      ipcRenderer.invoke(ipcChannels.chat.send, id, text, images) as Promise<ChatSessionState>,
     regenerate: (id: string) =>
       ipcRenderer.invoke(ipcChannels.chat.regenerate, id) as Promise<ChatSessionState>,
-    editResend: (id: string, messageId: string, text: string) =>
+    editResend: (id: string, messageId: string, text: string, images: readonly ChatImage[]) =>
       ipcRenderer.invoke(
         ipcChannels.chat.editResend,
         id,
         messageId,
         text,
+        images,
       ) as Promise<ChatSessionState>,
     rollback: (id: string, messageId: string, restore: ChatRollbackRestore) =>
       ipcRenderer.invoke(

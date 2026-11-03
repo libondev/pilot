@@ -1,6 +1,7 @@
-import type { ChatUsage } from '../../shared/chat/chat.js'
+import type { ChatImage, ChatUsage } from '../../shared/chat/chat.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
+import { maxChatImageBytes, maxChatImages } from '../../shared/chat/chat.js'
 
 /**
  * The pieces of a tool batch that do not depend on the conversation: how many run at once, how a
@@ -19,6 +20,8 @@ export type PlannedCall = {
   durationMs?: number
   /** What a tool that runs its own model spent, reported through its result details. */
   usage?: ChatUsage
+  /** Images the call returned; the words of the result are in `output`. */
+  images?: ChatImage[]
 }
 
 /**
@@ -52,6 +55,24 @@ export const toolOutputOf = (result: AgentToolResult<unknown>) =>
     .map((block) => (block.type === 'text' ? block.text : `[${block.mimeType} image]`))
     .join('\n')
     .trim()
+
+/**
+ * The pictures a call returned, kept beside the text: they travel to the model as content blocks and
+ * to the renderer as thumbnails, neither of which a `[image/png image]` line can do.
+ */
+export const toolImagesOf = (result: AgentToolResult<unknown>): ChatImage[] =>
+  result.content.flatMap((block) =>
+    block.type === 'image' && block.data ? [{ mimeType: block.mimeType, data: block.data }] : [],
+  )
+
+/**
+ * The same caps a prompt gets, because a result is one too: a single oversized picture is left to
+ * the text that described it, and one call never carries more pictures than a message could.
+ */
+export const cappedToolImages = (images: readonly ChatImage[]): ChatImage[] =>
+  images
+    .filter((image) => Math.ceil((image.data.length * 3) / 4) <= maxChatImageBytes)
+    .slice(0, maxChatImages)
 
 /** Said the same way whether a rule refused the call or the user did, so the model reacts the same. */
 export const deniedOutput = (tool: string) =>

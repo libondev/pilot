@@ -3,6 +3,8 @@ import type {
   ChatAnswers,
   ChatApprovalDecision,
   ChatContainer,
+  ChatDraftImage,
+  ChatImage,
   ChatLimitDecision,
   ChatModelRef,
   ChatRollbackOutcome,
@@ -33,6 +35,7 @@ import {
   pruneChatDrafts,
   readChatDraft,
   readChatSession,
+  readMessageImage,
   recoverInterruptedRuns,
   removeChatContainer,
   renameChatContainer,
@@ -47,7 +50,17 @@ import {
   beginRegenerateRun,
   rollbackToPrompt,
 } from '../../shared/chat/chat-store.js'
-import { isChatThinkingLevel, isWorkspaceFile, type ChatAgentMode } from '../../shared/chat/chat.js'
+import {
+  chatSessionIdPattern,
+  isChatImageMimeType,
+  isChatThinkingLevel,
+  isWorkspaceFile,
+  maxChatImageBytes,
+  maxChatImages,
+  maxChatImagesTotalBytes,
+  type ChatAgentMode,
+} from '../../shared/chat/chat.js'
+import { readDraftImages, writeDraftImages } from '../../shared/chat/draft-images.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
@@ -247,12 +260,75 @@ const asText = (value: unknown, field: string) => {
   return value.trim()
 }
 
-const asPrompt = (value: unknown) => {
-  if (typeof value !== 'string' || !value.trim()) {
+const asPrompt = (value: unknown, withImages: boolean) => {
+  if (typeof value !== 'string' || (!value.trim() && !withImages)) {
     throw invalidRequest('empty prompt')
   }
 
   return value.trim()
+}
+
+const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/
+
+/**
+ * Images come from the renderer's clipboard, so they are validated here rather than trusted: an
+ * endpoint rejects an unsupported type or an oversized request long after the prompt was stored.
+ */
+const asImages = (value: unknown): ChatImage[] => {
+  if (value === undefined) {
+    return []
+  }
+
+  if (!Array.isArray(value) || value.length > maxChatImages) {
+    throw invalidRequest('images')
+  }
+
+  const images = value.map((entry) => {
+    if (
+      !isRecord(entry) ||
+      typeof entry.data !== 'string' ||
+      !isChatImageMimeType(entry.mimeType) ||
+      !base64Pattern.test(entry.data) ||
+      Math.ceil((entry.data.length * 3) / 4) > maxChatImageBytes
+    ) {
+      throw invalidRequest('images')
+    }
+
+    return {
+      data: entry.data,
+      mimeType: entry.mimeType,
+      ...(typeof entry.name === 'string' && entry.name ? { name: entry.name.slice(0, 200) } : {}),
+    }
+  })
+
+  // Per-file limits do not add up to a request an endpoint will take; this one fails here instead
+  const total = images.reduce((sum, image) => sum + Math.ceil((image.data.length * 3) / 4), 0)
+
+  if (total > maxChatImagesTotalBytes) {
+    throw new AppError('chat.imagesTooLarge')
+  }
+
+  return images
+}
+
+/**
+ * The composer's pictures: the same checks as a prompt's, plus the id that names them on disk. That
+ * id becomes a file name, so anything that is not a uuid is refused rather than escaped.
+ */
+const asDraftImages = (value: unknown): ChatDraftImage[] => {
+  if (!Array.isArray(value) || value.length > maxChatImages) {
+    throw invalidRequest('draft images')
+  }
+
+  return value.map((entry) => {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || !chatSessionIdPattern.test(entry.id)) {
+      throw invalidRequest('draft image id')
+    }
+
+    const [image] = asImages([entry])
+
+    return { id: entry.id, ...image }
+  })
 }
 
 /** Answers come from the questionnaire's own component state, so only their shape is checked. */
@@ -411,8 +487,9 @@ const catalog = (): ChatModelCatalog => {
   }
 }
 
-const send = async (id: string, text: unknown): Promise<ChatSessionState> => {
-  const body = asPrompt(text)
+const send = async (id: string, text: unknown, images: unknown): Promise<ChatSessionState> => {
+  const attached = asImages(images)
+  const body = asPrompt(text, attached.length > 0)
 
   if (isBusy(id)) {
     throw new AppError('chat.busy')
@@ -425,7 +502,7 @@ const send = async (id: string, text: unknown): Promise<ChatSessionState> => {
   try {
     // The prompt and the lease are one transaction: from here on, a crash leaves a recoverable run
     // instead of a question with no answer.
-    beginRun({ sessionId: id, runId, replyId: randomUUID(), prompt: body })
+    beginRun({ sessionId: id, runId, replyId: randomUUID(), prompt: body, images: attached })
   } catch (error) {
     throw failedFrom(error)
   }
@@ -444,8 +521,10 @@ const start = async (
   effort: unknown,
   mode: unknown,
   text: unknown,
+  images: unknown,
 ): Promise<ChatSessionState> => {
-  const body = asPrompt(text)
+  const attached = asImages(images)
+  const body = asPrompt(text, attached.length > 0)
 
   if (isBusy(id)) {
     throw new AppError('chat.busy')
@@ -454,7 +533,7 @@ const start = async (
   // A draft that already became a session (a second submit, or an id restored after a restart) is
   // an ordinary send: re-creating it would discard the model the conversation is actually using.
   if (readSession(id)) {
-    return send(id, body)
+    return send(id, body, attached)
   }
 
   const ref = asModelRef(model)
@@ -472,6 +551,7 @@ const start = async (
       runId,
       replyId: randomUUID(),
       prompt: body,
+      images: attached,
     })
   } catch (error) {
     throw failedFrom(error)
@@ -520,7 +600,10 @@ const editResend = async (
   id: string,
   messageId: string,
   text: unknown,
+  images: unknown,
 ): Promise<ChatSessionState> => {
+  const attached = asImages(images)
+
   if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
@@ -535,7 +618,9 @@ const editResend = async (
       messageId,
       runId,
       replyId: randomUUID(),
-      text: asPrompt(text),
+      // The box holds the prompt's own images too, so the edit replaces the row's parts with these
+      text: asPrompt(text, attached.length > 0),
+      images: attached,
     })
   } catch (error) {
     throw failedFrom(error)
@@ -705,6 +790,13 @@ export const registerChatSessions = () => {
     return session ? stateOf(session) : null
   })
 
+  // Ids are matched against the row rather than validated: an unknown one simply answers nothing
+  ipcMain.handle(ipcChannels.chat.image, (_event, messageId: unknown, partId: unknown) =>
+    typeof messageId === 'string' && typeof partId === 'string'
+      ? (readMessageImage(messageId, partId) ?? null)
+      : null,
+  )
+
   ipcMain.handle(ipcChannels.chat.markRead, (_event, value: unknown) => {
     try {
       markSessionRead(asId(value))
@@ -743,6 +835,22 @@ export const registerChatSessions = () => {
     },
   )
 
+  ipcMain.handle(ipcChannels.chat.draftImages, (_event, value: unknown) => {
+    try {
+      return readDraftImages(asId(value))
+    } catch (error) {
+      throw failedFrom(error)
+    }
+  })
+
+  ipcMain.handle(ipcChannels.chat.saveDraftImages, (_event, value: unknown, images: unknown) => {
+    try {
+      writeDraftImages(asId(value), asDraftImages(images))
+    } catch (error) {
+      throw failedFrom(error)
+    }
+  })
+
   ipcMain.handle(
     ipcChannels.chat.start,
     (
@@ -753,19 +861,20 @@ export const registerChatSessions = () => {
       effort: unknown,
       mode: unknown,
       text: unknown,
-    ) => start(asId(value), asId(containerId, 'container id'), model, effort, mode, text),
+      images: unknown,
+    ) => start(asId(value), asId(containerId, 'container id'), model, effort, mode, text, images),
   )
 
-  ipcMain.handle(ipcChannels.chat.send, (_event, value: unknown, text: unknown) =>
-    send(asId(value), text),
+  ipcMain.handle(ipcChannels.chat.send, (_event, value: unknown, text: unknown, images: unknown) =>
+    send(asId(value), text, images),
   )
 
   ipcMain.handle(ipcChannels.chat.regenerate, (_event, value: unknown) => regenerate(asId(value)))
 
   ipcMain.handle(
     ipcChannels.chat.editResend,
-    (_event, value: unknown, messageId: unknown, text: unknown) =>
-      editResend(asId(value), asId(messageId, 'message id'), text),
+    (_event, value: unknown, messageId: unknown, text: unknown, images: unknown) =>
+      editResend(asId(value), asId(messageId, 'message id'), text, images),
   )
 
   ipcMain.handle(ipcChannels.chat.rollbackPreview, (_event, value: unknown, messageId: unknown) =>

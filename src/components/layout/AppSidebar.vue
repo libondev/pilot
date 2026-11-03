@@ -352,7 +352,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
         "
         :cancel-text="t('chat.cancel')"
         confirm-variant="error"
-        position="bottom-end"
+        position="bottom"
         @confirm="confirmRemove"
         @cancel="removing = null"
         @update:model-value="confirmOpen = $event"

@@ -1,4 +1,3 @@
-import type { ChatUsage } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { ToolHost } from './tools/types.js'
@@ -17,7 +16,6 @@ import { parseModelValue } from '../../shared/chat/chat.js'
 import { reviewToolCall } from './chat-approval.js'
 import { pruneToolResults, toolResultText } from './chat-prune.js'
 import { toolOutputOf } from './chat-tools.js'
-import { usageOf } from './chat-usage.js'
 import { instructionFiles } from './instructions.js'
 import { instructionsHint } from './system-prompt.js'
 import { resolveTools } from './tools/index.js'
@@ -63,15 +61,6 @@ const answerTextOf = (message: AssistantMessage) =>
     .join('\n')
     .trim()
 
-const addUsage = (into: ChatUsage, added: ChatUsage): ChatUsage => ({
-  input: into.input + added.input,
-  output: into.output + added.output,
-  cacheRead: into.cacheRead + added.cacheRead,
-  cacheWrite: into.cacheWrite + added.cacheWrite,
-  totalTokens: into.totalTokens + added.totalTokens,
-  ...(into.cost || added.cost ? { cost: (into.cost ?? 0) + (added.cost ?? 0) } : {}),
-})
-
 /**
  * The model the sub-agent runs on. The user's pick wins while it still resolves; a model that was
  * removed, or whose provider is disabled, falls back to the conversation's own model. A provider
@@ -105,7 +94,6 @@ export type ExploreResult = {
   /** The conclusion, capped: this is pasted into the parent's context, not filed away. */
   text: string
   steps: number
-  usage?: ChatUsage
 }
 
 export const runExplore = async (input: {
@@ -124,7 +112,6 @@ export const runExplore = async (input: {
   const tools = new Map(toolset.tools.map((tool) => [tool.name, tool]))
 
   let messages: Message[] = [{ role: 'user', content: input.prompt, timestamp: Date.now() }]
-  let usage: ChatUsage | undefined
   let answer = ''
   let steps = 0
 
@@ -165,8 +152,6 @@ export const runExplore = async (input: {
     if (!current) {
       current = await stream.result()
     }
-
-    usage = usage ? addUsage(usage, usageOf(current)) : usageOf(current)
 
     if (current.stopReason === 'error') {
       throw new Error(current.errorMessage ?? 'The sub-agent request failed.')
@@ -234,7 +219,6 @@ export const runExplore = async (input: {
 
   return {
     steps,
-    usage,
     text:
       conclusion.length > answerLimit
         ? `${conclusion.slice(0, answerLimit)}… [truncated]`

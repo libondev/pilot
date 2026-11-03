@@ -6,7 +6,7 @@ import { chatCatalog } from '../../composables/chat/catalog.js'
 import { useChatContext } from '../../composables/chat/use-chat-context.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 
-const { t, n, locale } = useI18n()
+const { t, n } = useI18n()
 
 const chat = useChatSessionContext()
 const {
@@ -17,7 +17,7 @@ const {
 } = chat
 
 // The gauge of the conversation this composer belongs to, not of whatever happens to be open
-const { limit, measured, estimated, used, percent, cost } = useChatContext(
+const { limit, measured, estimated, used, percent } = useChatContext(
   () => activeChat.value?.session,
   () => chatCatalog.value.models,
 )
@@ -69,18 +69,6 @@ const contextGaugeColors = {
   80: 'var(--color-red-600)',
   90: 'var(--color-red-900)',
 }
-
-// Four decimals because one reply on a cheap model is fractions of a cent
-const costFormat = computed(
-  () =>
-    new Intl.NumberFormat(locale.value, {
-      style: 'currency',
-      currency: 'USD',
-      maximumFractionDigits: 4,
-    }),
-)
-
-const formatCost = (value: number) => costFormat.value.format(value)
 
 const data = computed(() => {
   const context = measured.value?.context
@@ -187,13 +175,6 @@ onBeforeUnmount(() => {
 
       <div v-if="cacheHitRate" class="text-xs mbs-1 text-foreground-secondary">
         {{ t('chat.cacheHitRate', { percent: cacheHitRate }) }}
-      </div>
-
-      <div v-if="cost" class="text-xs mbs-1 text-foreground-secondary">
-        <span v-if="measured?.cost !== undefined"
-          >{{ t('chat.costTurn', { cost: formatCost(measured.cost) }) }} ·
-        </span>
-        {{ t('chat.costTotal', { cost: formatCost(cost) }) }}
       </div>
 
       <div v-if="estimated" class="text-xs my-1 text-foreground-secondary">

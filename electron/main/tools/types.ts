@@ -1,4 +1,4 @@
-import type { ChatAnswers, ChatQuestion, ChatTodo, ChatUsage } from '../../../shared/chat/chat.js'
+import type { ChatAnswers, ChatQuestion, ChatTodo } from '../../../shared/chat/chat.js'
 import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
 import type { ToolGroup } from '../../../shared/tools/tool-catalog.js'
 import type { ResolvedPath } from './paths.js'
@@ -74,7 +74,7 @@ export type ToolHost = {
    * Runs a read-only sub-agent and returns its conclusion. Absent where there is no model to run
    * one with, which is how the explore tool knows it cannot work here.
    */
-  explore?: (prompt: string) => Promise<{ text: string; steps: number; usage?: ChatUsage }>
+  explore?: (prompt: string) => Promise<{ text: string; steps: number }>
 }
 
 export type ToolModule = {

@@ -3,6 +3,7 @@ import type {
   ChatContainerKind,
   ChatContextCompaction,
   ChatDraft,
+  ChatImage,
   ChatMessage,
   ChatModelRef,
   ChatPart,
@@ -32,6 +33,7 @@ import {
   parseChatUsageContext,
 } from './chat.js'
 import { dropCheckpointsFrom } from './checkpoints.js'
+import { forgetDraftImages, pruneDraftImages } from './draft-images.js'
 import { parseWorkspaceRoots, readWorkspaceRoots } from './workspace-file.js'
 
 // Every row maps back to the same `ChatSession` shape the renderer already understands, so the IPC
@@ -104,7 +106,6 @@ type MessageRow = {
   input_tokens: number | null
   output_tokens: number | null
   cache_read_tokens: number | null
-  cost_usd: number | null
   cache_write_tokens: number | null
   total_tokens: number | null
   context_breakdown: string | null
@@ -164,9 +165,6 @@ const usageOf = (row: MessageRow): ChatUsage | undefined => {
     cacheWrite: row.cache_write_tokens ?? 0,
     totalTokens: row.total_tokens ?? 0,
     ...(context ? { context } : {}),
-    // Absent rather than 0 for a reply whose model the catalog has no price for: a free request and
-    // an unknown price are not the same number to show
-    ...(row.cost_usd === null ? {} : { cost: row.cost_usd }),
   }
 }
 
@@ -418,9 +416,9 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     `insert into messages
        (id, session_id, seq, role, content, parts, created_at, error, interrupted,
         input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens,
-        context_breakdown, cost_usd, duration_ms, finished)
+        context_breakdown, duration_ms, finished)
      values (?, ?, (select coalesce(max(seq), 0) + 1 from messages where session_id = ?),
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.sessionId,
@@ -437,7 +435,6 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     message.usage?.cacheWrite ?? null,
     message.usage?.totalTokens ?? null,
     message.usage?.context ? JSON.stringify(message.usage.context) : null,
-    message.usage?.cost ?? null,
     message.durationMs ?? null,
     message.finished === false ? 0 : 1,
   )
@@ -486,7 +483,7 @@ export const readChatSession = (
     .prepare(
       `select id, seq, role, content, parts, created_at, error, interrupted,
               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-              total_tokens, context_breakdown, cost_usd, duration_ms
+              total_tokens, context_breakdown, duration_ms
          from messages where session_id = ? and (finished = 1 or ? = 1) order by seq`,
     )
     .all(id, options.unfinished === true ? 1 : 0) as MessageRow[]
@@ -506,6 +503,41 @@ export const readChatSession = (
     todos: parseChatTodos(row.todos),
     ...(compaction ? { compaction } : {}),
   }
+}
+
+/**
+ * One image of a stored message. The renderer holds image parts without their bytes, so this is how
+ * a picture reaches the screen; an id that names no image answers nothing rather than failing.
+ */
+/** The reply row a run writes into; its parts exist before the run ends, which is what a live window reads. */
+export const replyMessageIdOf = (runId: string): string | undefined => {
+  const row = chatDatabase().prepare('select message_id from runs where id = ?').get(runId) as
+    | { message_id: string }
+    | undefined
+
+  return row?.message_id
+}
+
+export const readMessageImage = (messageId: string, partId: string): ChatImage | undefined => {
+  const row = chatDatabase().prepare('select parts from messages where id = ?').get(messageId) as
+    | { parts: string | null }
+    | undefined
+
+  for (const part of parseChatParts(row?.parts) ?? []) {
+    if (part.type === 'image' && part.id === partId) {
+      return { data: part.data, mimeType: part.mimeType }
+    }
+
+    if (part.type === 'tool') {
+      const image = part.images?.find((entry) => entry.id === partId)
+
+      if (image) {
+        return { data: image.data, mimeType: image.mimeType }
+      }
+    }
+  }
+
+  return undefined
 }
 
 // Ordered by creation, not by activity: a conversation keeps its place when it is answered, which is
@@ -687,6 +719,8 @@ export const deleteChatSession = (id: string) => {
   // chunks follow through `on delete cascade`.
   db.prepare('delete from drafts where id = ?').run(sessionId)
   db.prepare('delete from sessions where id = ?').run(sessionId)
+  // The pictures of that unsent text are files, which no foreign key reaches
+  forgetDraftImages(sessionId)
 }
 
 const draftColumns = 'id, container_id, text, html, provider_id, model_id, created_at, updated_at'
@@ -737,6 +771,8 @@ export const pruneChatDrafts = () => {
   db.prepare('delete from drafts where updated_at < ?').run(
     new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString(),
   )
+  // Same window for the pictures, which no row owns once its draft is gone
+  pruneDraftImages(30 * 24 * 60 * 60 * 1000)
 }
 
 export type BeginRunInput = {
@@ -744,7 +780,10 @@ export type BeginRunInput = {
   runId: string
   /** Generated before the request starts, so recovery and retries cannot create a duplicate reply. */
   replyId: string
+  /** May be empty: a prompt that carries images needs no words. */
   prompt: string
+  /** Stored on the prompt's row as parts, which is also what the replay reads them back from. */
+  images?: readonly ChatImage[]
 }
 
 /**
@@ -752,6 +791,16 @@ export type BeginRunInput = {
  * sees the same history the request is built from: the run only ever appends to a row that is
  * already there, so a request rebuilt mid-turn — a compaction, a retry — needs no splice.
  */
+/** A prompt's images as stored parts; the id is generated here because every part is keyed by one. */
+const partsOfImages = (images: readonly ChatImage[] | undefined): ChatPart[] =>
+  (images ?? []).map((image) => ({
+    id: randomUUID(),
+    type: 'image' as const,
+    data: image.data,
+    mimeType: image.mimeType,
+    ...(image.name ? { name: image.name } : {}),
+  }))
+
 const openReply = (db: DatabaseSync, reply: { id: string; sessionId: string; createdAt: string }) =>
   insertMessage(db, {
     id: reply.id,
@@ -789,6 +838,7 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
     role: 'user',
     content: prompt,
     createdAt: now,
+    ...(input.images?.length ? { parts: partsOfImages(input.images) } : {}),
   })
 
   // A new message makes the conversation live again, so an archived one comes back to the list.
@@ -930,8 +980,8 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       `insert into messages
          (id, session_id, seq, role, content, parts, created_at, error, interrupted,
           input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens,
-          context_breakdown, cost_usd, duration_ms)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          context_breakdown, duration_ms)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
 
     for (const row of rows) {
@@ -951,7 +1001,6 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
         row.cache_write_tokens,
         row.total_tokens,
         row.context_breakdown,
-        row.cost_usd,
         row.duration_ms,
       )
     }
@@ -992,6 +1041,8 @@ export const beginEditRun = (input: {
   runId: string
   replyId: string
   text: string
+  /** The prompt's images as the box holds them: an edit replaces the row's parts with these. */
+  images?: readonly ChatImage[]
 }) =>
   transaction(() => {
     const db = chatDatabase()
@@ -1004,8 +1055,11 @@ export const beginEditRun = (input: {
       throw new AppError('chat.editMissingPrompt')
     }
 
-    db.prepare('update messages set content = ? where id = ?').run(
+    const parts = partsOfImages(input.images)
+
+    db.prepare('update messages set content = ?, parts = ? where id = ?').run(
       input.text.trim(),
+      parts.length ? JSON.stringify(parts) : null,
       input.messageId,
     )
     db.prepare('delete from messages where session_id = ? and seq > ?').run(sessionId, row.seq)
@@ -1044,6 +1098,7 @@ export type StartSessionInput = {
   /** Chosen in the draft, so it is written by the message that creates the conversation. */
   mode: ChatAgentMode
   prompt: string
+  images?: readonly ChatImage[]
   runId: string
   replyId: string
 }
@@ -1053,8 +1108,8 @@ export type StartSessionInput = {
  * conversation from ever existing: until this runs there is only a draft row, so a process that dies
  * between "New chat" and the first message leaves nothing behind that looks like a conversation.
  */
-export const startSession = (input: StartSessionInput) =>
-  transaction(() => {
+export const startSession = (input: StartSessionInput) => {
+  const begun = transaction(() => {
     const db = chatDatabase()
     const id = assertSessionId(input.id)
     const now = new Date().toISOString()
@@ -1081,6 +1136,7 @@ export const startSession = (input: StartSessionInput) =>
       runId: input.runId,
       replyId: input.replyId,
       prompt: input.prompt,
+      ...(input.images ? { images: input.images } : {}),
     })
 
     // The draft has become a conversation; its row must not outlive it
@@ -1088,6 +1144,12 @@ export const startSession = (input: StartSessionInput) =>
 
     return begun
   })
+
+  // After the commit, never inside it: a rollback must not leave a draft whose pictures are gone
+  forgetDraftImages(input.id)
+
+  return begun
+}
 
 /**
  * One throttled snapshot of the text streamed so far, appended in SQL so a long reply does not
@@ -1151,7 +1213,7 @@ export const finishRun = (input: FinishRunInput) =>
       db.prepare(
         `update messages set content = ?, parts = ?, error = ?, interrupted = 0,
              input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
-             total_tokens = ?, context_breakdown = ?, cost_usd = ?, duration_ms = ?, finished = 1
+             total_tokens = ?, context_breakdown = ?, duration_ms = ?, finished = 1
            where id = ? and session_id = ?`,
       ).run(
         input.content,
@@ -1163,7 +1225,6 @@ export const finishRun = (input: FinishRunInput) =>
         input.usage?.cacheWrite ?? null,
         input.usage?.totalTokens ?? null,
         input.usage?.context ? JSON.stringify(input.usage.context) : null,
-        input.usage?.cost ?? null,
         input.durationMs ?? null,
         run.message_id,
         run.session_id,

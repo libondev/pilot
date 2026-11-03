@@ -7,6 +7,7 @@ import type {
 } from '../../shared/providers/model-provider-schema.js'
 import type { ProviderPreset } from './provider-presets.js'
 import type { DeepReadonly } from 'vue'
+import { defaultModelThinkingLevels } from '../../shared/chat/chat.js'
 import {
   defaultProviderAuth,
   defaultProviderProtocol,
@@ -31,7 +32,11 @@ const cloneModel = (model: DeepReadonly<ModelDefinition>): ModelDefinition => ({
  * Every draft the UI can show starts here, so a new `ProviderDraft` field is added in one place
  * instead of in the empty form, the edit form and each preset.
  */
-const emptyModel = (): ModelDefinition => ({ id: '', name: '' })
+const emptyModel = (): ModelDefinition => ({
+  id: '',
+  name: '',
+  thinkingLevels: [...defaultModelThinkingLevels],
+})
 
 export const emptyDraft = (): ProviderDraft => ({
   name: '',

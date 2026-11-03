@@ -1,7 +1,6 @@
 import type {
   ModelCatalog,
-  ModelCatalogCost,
-  ModelCatalogLimits,
+  ModelCatalogEntry,
   ModelCatalogProvider,
 } from '../../shared/providers/model-catalog.js'
 import {
@@ -22,7 +21,6 @@ export const fallbackModelLimits: ModelLimits = {
 export type ModelLimits = {
   context: number
   output: number
-  cost?: ModelCatalogCost
 }
 
 export type ModelLimitsHints = {
@@ -35,15 +33,20 @@ export type ModelLimitsHints = {
 type ModelLimitsIndex = {
   providers: ModelCatalog['providers']
   /** Most commonly published limits per model id, so one optimistic listing cannot set the preset. */
-  byId: Map<string, ModelCatalogLimits>
+  byId: Map<string, ModelCatalogEntry>
   /** The same, reachable from a spelling that differs only in case or separators. */
-  bySpelling: Map<string, ModelCatalogLimits>
+  bySpelling: Map<string, ModelCatalogEntry>
+  /** Input modalities per model id (and spelling), unioned across listings: one saying image is enough. */
+  inputs: Map<string, readonly string[]>
 }
 
 let index: Promise<ModelLimitsIndex> | undefined
 
 /** Identity of a limits pair, for tallying the entries that publish the same figures. */
-const limitsKey = (limits: ModelCatalogLimits) => `${limits.context ?? ''}|${limits.output ?? ''}`
+const limitsKey = (limits: ModelCatalogEntry) => `${limits.context ?? ''}|${limits.output ?? ''}`
+
+/** The catalog answers with its own words, so a modality it starts publishing needs no change here. */
+const takesImages = (inputs: readonly string[]) => inputs.includes('image')
 
 const tally = (tallies: Map<string, Map<string, number>>, outer: string, inner: string) => {
   const counts = tallies.get(outer) ?? new Map<string, number>()
@@ -76,19 +79,32 @@ const spellingOf = (id: string) =>
 const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
   const votes = new Map<string, Map<string, number>>()
   const spellings = new Map<string, Map<string, number>>()
-  const published = new Map<string, ModelCatalogLimits>()
+  const published = new Map<string, ModelCatalogEntry>()
+  const inputs = new Map<string, readonly string[]>()
+
+  // Union rather than a vote: one listing that takes images is enough for the hint, which exists to
+  // catch text-only models, not to arbitrate between providers that disagree
+  const noteInputs = (key: string, modalities: readonly string[] | undefined) => {
+    if (!modalities?.length) {
+      return
+    }
+
+    inputs.set(key, [...new Set([...(inputs.get(key) ?? []), ...modalities])])
+  }
 
   for (const provider of Object.values(catalog.providers)) {
-    for (const [id, limits] of Object.entries(provider.models)) {
-      const key = limitsKey(limits)
+    for (const [id, entry] of Object.entries(provider.models)) {
+      const key = limitsKey(entry)
 
-      published.set(key, limits)
+      published.set(key, entry)
       tally(votes, id, key)
       tally(spellings, spellingOf(id), id)
+      noteInputs(id, entry.modalities?.input)
+      noteInputs(spellingOf(id), entry.modalities?.input)
     }
   }
 
-  const byId = new Map<string, ModelCatalogLimits>()
+  const byId = new Map<string, ModelCatalogEntry>()
 
   for (const [id, counts] of votes) {
     const key = leader(counts)
@@ -99,7 +115,7 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
     }
   }
 
-  const bySpelling = new Map<string, ModelCatalogLimits>()
+  const bySpelling = new Map<string, ModelCatalogEntry>()
 
   // Only the best-attested spelling of a model is reachable this way: "claude-sonnet-4.5" resolves
   // because "claude-sonnet-4-5" is what most providers send, and a stray dot cannot shadow it.
@@ -112,7 +128,7 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
     }
   }
 
-  return { providers: catalog.providers, byId, bySpelling }
+  return { providers: catalog.providers, byId, bySpelling, inputs }
 }
 
 const loadIndex = async () => {
@@ -181,6 +197,40 @@ const resolve = (state: ModelLimitsIndex, id: string, hints: ModelLimitsHints) =
 }
 
 /**
+ * Whether the catalog lists `id` as taking image input, resolved the way the limits are. Undefined
+ * means the catalog has never heard of the model, which is a cue to warn about nothing.
+ */
+export const lookupModelVision = async (
+  id: string,
+  hints: ModelLimitsHints = {},
+): Promise<boolean | undefined> => {
+  if (!id.trim()) {
+    return undefined
+  }
+
+  const state = await loadIndex()
+  const provider: ModelCatalogProvider | undefined = providerOf(state, hints)
+
+  for (const candidate of candidates(id)) {
+    // The provider the form points at is what the request will reach, so its own entry decides when
+    // it publishes modalities at all; otherwise the union over every listing has to do
+    const local = provider?.models[candidate]?.modalities?.input
+
+    if (local?.length) {
+      return takesImages(local)
+    }
+
+    const known = state.inputs.get(candidate) ?? state.inputs.get(spellingOf(candidate))
+
+    if (known) {
+      return takesImages(known)
+    }
+  }
+
+  return undefined
+}
+
+/**
  * The limits the catalog publishes for `id`, read from the provider the form points at when the
  * catalog knows it. Undefined means the model is unknown, which is the caller's cue to fall back.
  */
@@ -202,9 +252,5 @@ export const lookupModelLimits = async (
   return {
     context: limits.context ?? fallbackModelLimits.context,
     output: limits.output ?? fallbackModelLimits.output,
-    // A price, unlike a limit, has no fallback: an incomplete pair would be a made-up number
-    ...(limits.cost?.input !== undefined && limits.cost.output !== undefined
-      ? { cost: limits.cost }
-      : {}),
   }
 }

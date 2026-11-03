@@ -79,20 +79,6 @@ export type ModelDefinition = {
    * "ultra", so an endpoint that wants it gets it by renaming `max`.
    */
   thinkingLevelAliases?: ThinkingLevelAliases
-  /**
-   * What the endpoint charges, in US dollars per million tokens — the unit catalogs publish and
-   * users read, and the unit pi multiplies by before dividing a request's tokens into a cost.
-   * Absent means the price is unknown: no amount is shown for a conversation on that model.
-   */
-  cost?: ModelCostRates
-}
-
-/** US dollars per million tokens. A cache rate left unset is charged at the input rate. */
-export type ModelCostRates = {
-  input: number
-  output: number
-  cacheRead?: number
-  cacheWrite?: number
 }
 
 export type ModelProviderConfig = {

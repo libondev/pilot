@@ -34,7 +34,7 @@
     "createWorkspace": "Create workspace",
     "importWorkspaceFile": "Import workspace file",
     "dropWorkspace": "Drop a folder or .code-workspace file to add a workspace",
-    "dropFiles": "Drop files or folders to mention them",
+    "dropFiles": "Drop images to attach them, files or folders to mention them",
     "newSession": "New conversation",
     "renameChat": "Rename conversation",
     "renameWorkspace": "Rename workspace",
@@ -60,8 +60,6 @@
     "contextUsageEstimated": "≈ {used} / {limit} tokens · {percent}% left",
     "contextUsageUnknown": "— / {limit} tokens",
     "cacheHitRate": "Cache hit rate: {percent}%",
-    "costTurn": "Last reply {cost}",
-    "costTotal": "Conversation {cost}",
     "context": {
       "systemPrompt": "System prompt",
       "skills": "Skills",
@@ -130,6 +128,15 @@
     "queueRemove": "Remove from queue",
     "queueSendNow": "Send now",
     "queueEdit": "Edit",
+    "removeImage": "Remove image",
+    "imageCount": "Image ×{count}",
+    "imageUnreadable": "{count} image could not be read | {count} images could not be read",
+    "imageDuplicate": "{count} image was already in the box | {count} images were already in the box",
+    "imageLimit": "A message holds at most {max} images; the extra ones were skipped",
+    "imageTotal": "Images add up to {max} MB per message at most; the extra ones were skipped",
+    "imageAlt": "Attached image {index}",
+    "imageUnavailable": "Image unavailable",
+    "imageModelHint": "This model is listed as text-only; the request may fail with images attached.",
     "editCancel": "Cancel",
     "editingNotice": "Editing an earlier message. Sending replaces it and everything after it.",
     "regenerate": "Regenerate",
@@ -197,6 +204,7 @@
       "containerInvalid": "That workspace id is not valid.",
       "containerMissing": "That workspace no longer exists.",
       "editMissingPrompt": "That message is not a prompt, so it cannot be edited.",
+      "imagesTooLarge": "These images are too large to send in one message. Remove one and try again.",
       "invalid": "The request was invalid.",
       "keyMissing": "No API key is saved for {provider}.",
       "keyUnreadable": "The key for {provider} cannot be decrypted on this computer. Enter it again.",
@@ -285,7 +293,6 @@
       },
       "model": {
         "contextWindowInvalid": "Context window must be a positive number.",
-        "costInvalid": "A price needs both an input and an output rate, in dollars per million tokens, and neither may be negative.",
         "idDuplicate": "The model id \"{id}\" appears twice.",
         "idRequired": "Every model needs a non-empty id.",
         "maxEffortInvalid": "Max effort must be true or false.",
@@ -300,13 +307,10 @@
         "baseUrlScheme": "The base URL \"{url}\" must start with http:// or https://.",
         "credentialInvalid": "A provider credential must be a valid credential id.",
         "disabledInvalid": "The \"disabled\" field must be true or false.",
-        "keyMissing": "This provider has no API key saved.",
         "nameRequired": "Every provider needs a name.",
         "notFound": "No provider with id \"{id}\" is configured.",
         "notObject": "Each provider must be a JSON object.",
         "protocolUnknown": "Unknown provider protocol: {protocol}.",
-        "testFailed": "The connection failed: {message}",
-        "testTimeout": "The provider did not answer in time.",
         "thinkingFormatRemoved": "The \"thinkingFormat\" field was replaced by \"thinkingParams\".",
         "thinkingParamsInvalid": "Thinking parameters must map \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\" to a JSON object."
       }
@@ -344,6 +348,7 @@
         "label": "Interface font"
       }
     },
+    "groupTitle": "{title} ({count})",
     "instructions": {
       "add": "Add file",
       "empty": "No instruction files yet. Add a markdown file to give the assistant standing rules.",
@@ -352,24 +357,26 @@
       "injection": "Priority {n}",
       "remove": "Remove file",
       "reveal": "Show in folder",
+      "shared": "All workspaces",
       "tokens": "≈ {count} token | ≈ {count} tokens",
       "priority": "Injection order — a higher number overrides a lower one",
       "tier": {
         "ancestor": "Ancestor directory",
         "root": "Workspace root"
       },
-      "workspaceHint": "Each directory up to a workspace root contributes one file: AGENTS.override.md, else AGENTS.md, else CLAUDE.md. ~/.agents/AGENTS.md joins the list when it exists. Later files override earlier ones."
+      "workspaceHint": "Each directory up to a workspace root contributes one file: AGENTS.override.md, else AGENTS.md, else CLAUDE.md. ~/.agents/AGENTS.md joins the list when it exists. A file listed under a workspace reaches that workspace's conversations only, and later files override earlier ones."
     },
     "commands": {
       "add": "Add commands",
       "builtin": "Built-in commands",
-      "hint": "The built-ins above ship with the app; a file of the same name in ~/.agents/commands replaces one. Commands come from the sources you import plus ~/.agents/commands and each workspace's .agents/commands, where a workspace's copy wins. Type / in the composer; anything after the command fills its placeholders.",
+      "hint": "The built-ins above ship with the app; a file of the same name in ~/.agents/commands replaces one. Commands come from the sources you import plus ~/.agents/commands, which every workspace gets, and each workspace's own .agents/commands, listed under that workspace because its copy wins there. Type / in the composer; anything after the command fills its placeholders.",
       "imported": "Imported sources",
       "noMatch": "No commands match the search.",
       "none": "No valid commands found — a source needs .md files with a description.",
       "remove": "Remove source",
       "reveal": "Show in folder",
       "search": "Filter commands by name, description or path",
+      "shared": "All workspaces",
       "sourceNames": "1 command | {count} commands"
     },
     "chatModes": {
@@ -504,17 +511,10 @@
         "modelName": "Display name (optional)",
         "contextWindow": "Context window",
         "maxTokens": "Max output",
-        "inputPrice": "Input price ($/M tokens)",
-        "outputPrice": "Output price ($/M tokens)",
         "thinking": "Supports thinking",
         "thinkingLevels": "Thinking levels",
         "toggleLimits": "Context and output limits",
         "removeModel": "Remove model"
-      },
-      "test": {
-        "label": "Test connection",
-        "pending": "Testing…",
-        "success": "Connection works."
       },
       "protocols": {
         "openai": "OpenAI compatible",
@@ -544,7 +544,7 @@
         "title": "General"
       },
       "instructions": {
-        "description": "Your own prompt block, plus the markdown files added to every conversation.",
+        "description": "Your own prompt block, plus the markdown files every conversation reads: the ones you added, and each workspace's own AGENTS.md.",
         "title": "Instructions"
       },
       "mcp": {
@@ -552,7 +552,7 @@
         "title": "MCP"
       },
       "commands": {
-        "description": "Slash commands the composer expands into a message before it is sent.",
+        "description": "Slash commands the composer expands into a message before it is sent. Imported and global ones reach every workspace; each workspace adds its own.",
         "title": "Commands"
       },
       "skills": {

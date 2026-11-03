@@ -2,7 +2,6 @@ import type { PathSourceEntry } from '../../../shared/settings/path-source.js'
 import { computed, ref } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
-import { containers, lastChat } from '../chat/state.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 
 /**
@@ -75,18 +74,3 @@ export const usePathSources = (
 
   return { entries, paths, error, run, add, remove, toggle }
 }
-
-/**
- * The workspace the settings page reflects: the open conversation's, else the first one with roots.
- * A run only ever works inside one workspace, so the lists these pages show are scoped the same way.
- */
-export const useWorkspaceRootPaths = () =>
-  computed(() => {
-    const id = lastChat.value?.containerId
-    const container =
-      containers.value.find((entry) => entry.id === id) ??
-      containers.value.find((entry) => entry.kind !== 'default' && entry.roots.length > 0)
-
-    // Spread: container roots come out of reactive state, and the IPC clone rejects proxies
-    return container ? [...container.roots].map((root) => root.path) : []
-  })

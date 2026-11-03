@@ -1,10 +1,11 @@
 import type {
   ChatEvent,
+  ChatMessage,
+  ChatMessageRef,
   ChatPart,
   ChatSession,
   ChatSessionState,
   ChatSessionSummary,
-  ChatUsage,
   ChatWaitingKind,
 } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
@@ -16,6 +17,7 @@ import type { AssistantMessage, Context, Message, ToolCall } from '@earendil-wor
 import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
+import { randomUUID } from 'node:crypto'
 import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
 import {
   appendReplyText,
@@ -25,6 +27,7 @@ import {
   markSessionRead,
   readChatSession,
   readSessionSystemPrompt,
+  replyMessageIdOf,
   readSessionToolNames,
   renameChatSession,
   saveReplyParts,
@@ -33,7 +36,7 @@ import {
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
-import { clampThinkingLevel, type ChatAgentMode } from '../../shared/chat/chat.js'
+import { clampThinkingLevel, partRefOf, type ChatAgentMode } from '../../shared/chat/chat.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
@@ -62,8 +65,10 @@ import { askUser, questionnaireOf } from './chat-questions.js'
 import { requestChatTitle } from './chat-title.js'
 import {
   deniedOutput,
+  cappedToolImages,
   runLimited,
   toolConcurrency,
+  toolImagesOf,
   toolOutputOf,
   type PlannedCall,
 } from './chat-tools.js'
@@ -101,6 +106,8 @@ import { createPathResolver } from './tools/paths.js'
 const running = new Map<string, AbortController>()
 const partials = new Map<string, string>()
 const partialParts = new Map<string, ChatPart[]>()
+// The reply row of the run in flight: what a window that reloads mid-run reads a picture back from
+const replyIds = new Map<string, string>()
 const runErrors = new Map<string, string>()
 // Compaction is memory state, like `running`: it never reaches the database status column. The
 // controller is what a deleted conversation aborts.
@@ -189,12 +196,19 @@ export const broadcastContainers = () => {
   }
 }
 
+/** Drops an image's bytes: the renderer asks for them by part id when it first draws the picture. */
+const messageRefOf = (message: ChatMessage): ChatMessageRef => ({
+  ...message,
+  ...(message.parts ? { parts: message.parts.map(partRefOf) } : {}),
+})
+
 export const stateOf = (session: ChatSession): ChatSessionState => ({
-  session,
+  session: { ...session, messages: session.messages.map(messageRefOf) },
   streaming: running.has(session.id),
   compacting: compacting.has(session.id),
   partial: partials.get(session.id) ?? '',
-  parts: partialParts.get(session.id) ?? [],
+  replyId: replyIds.get(session.id),
+  parts: (partialParts.get(session.id) ?? []).map(partRefOf),
   error: runErrors.get(session.id),
   questionnaire: questionnaireOf(session.id),
   pause: limitPauseOf(session.id),
@@ -217,6 +231,7 @@ const settle = (session: ChatSession, error: string | undefined) => {
   running.delete(session.id)
   partials.delete(session.id)
   partialParts.delete(session.id)
+  replyIds.delete(session.id)
 
   // A reply that lands in a conversation some window has open is already read. Focus is not part of
   // the test: DevTools or another window can hold it while the conversation is still in plain sight.
@@ -989,10 +1004,8 @@ const run = async (
           )
 
           entry.output = toolOutputOf(result)
+          entry.images = cappedToolImages(toolImagesOf(result))
           entry.isError = result.isError === true
-
-          // A tool that ran a model of its own reports what that cost, for the conversation's bill
-          entry.usage = (result.details as { usage?: ChatUsage } | undefined)?.usage
         } catch (error) {
           // A throwing tool still gets its time recorded, and its message is what the model reads
           entry.output = messageOf(error)
@@ -1028,12 +1041,17 @@ const run = async (
       for (const entry of planned) {
         const part = parts.find((piece) => piece.type === 'tool' && piece.id === entry.call.id)
         const output = entry.output ?? ''
+        const images = (entry.images ?? []).map((image) => ({ id: randomUUID(), ...image }))
 
         if (part?.type === 'tool') {
           part.output = output
           part.isError = entry.isError
           part.durationMs = entry.durationMs
-          part.usage = entry.usage
+
+          if (images.length) {
+            part.images = images
+          }
+
           emit(part)
         }
 
@@ -1041,7 +1059,15 @@ const run = async (
           role: 'toolResult',
           toolCallId: entry.call.id,
           toolName: entry.call.name,
-          content: [{ type: 'text', text: toolResultText(entry.call.name, output) }],
+          // The picture goes in as a block, which is the only shape a provider reads it from
+          content: [
+            { type: 'text', text: toolResultText(entry.call.name, output) },
+            ...images.map((image) => ({
+              type: 'image' as const,
+              data: image.data,
+              mimeType: image.mimeType,
+            })),
+          ],
           isError: entry.isError === true,
           timestamp: Date.now(),
           durationMs: entry.durationMs,
@@ -1149,16 +1175,23 @@ const nameSession = async (
   provider: ModelProvider,
 ) => {
   const stored = readChatSession(session.id)
-  const prompt = stored?.messages.find((message) => message.role === 'user')?.content ?? ''
+  const first = stored?.messages.find((message) => message.role === 'user')
+  const prompt = first?.content ?? ''
   const autoTitle = titleFromPrompt(prompt)
 
-  if (!stored || !prompt || stored.title !== autoTitle) {
+  if (!stored || !first || stored.title !== autoTitle) {
     return
   }
 
   const reply = stored.messages.find((message) => message.role === 'assistant')?.content ?? ''
   const { models, model } = openModel(stored, providers, provider)
-  const title = await requestChatTitle({ models, model, prompt, reply })
+  // A prompt that is only an image has no words to name the conversation by; the reply does
+  const title = await requestChatTitle({
+    models,
+    model,
+    prompt: prompt || '[image]',
+    reply,
+  })
 
   // Checked again: the request was out while the user could have renamed the conversation
   if (!title || readChatSession(session.id)?.title !== autoTitle) {
@@ -1188,6 +1221,12 @@ export const beginTurn = (
   partials.set(id, '')
   partialParts.set(id, [])
   runErrors.delete(id)
+
+  const replyId = replyMessageIdOf(runId)
+
+  if (replyId) {
+    replyIds.set(id, replyId)
+  }
   emitState(session)
   // After `running` is set: the list's `running` flag is read from this map.
   broadcastSessions()

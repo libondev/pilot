@@ -131,8 +131,6 @@ export const setProviderDisabled = async (id: string, disabled: boolean) => {
   apply(await api.models.setDisabled(id, disabled))
 }
 
-export const testModelProvider = (id: string) => api?.models.test(id)
-
 export const deleteModelProvider = async (id: string) => {
   if (!api) {
     return

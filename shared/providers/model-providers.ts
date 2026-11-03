@@ -1,6 +1,5 @@
 import type { ChatThinkingLevel } from '../chat/chat.js'
 import type {
-  ModelCostRates,
   ModelDefinition,
   ModelProvider,
   ModelProviderConfig,
@@ -81,49 +80,6 @@ const parseThinkingLevelAliases = (
   return Object.keys(aliases).length > 0 ? aliases : undefined
 }
 
-/** Prices are per million tokens, so a rate is a small positive number; 0 is "free", not "unknown". */
-const parseModelCost = (value: unknown): ModelCostRates | undefined => {
-  if (value === undefined || value === null) {
-    return undefined
-  }
-
-  if (!isRecord(value)) {
-    throw new AppError('models.model.costInvalid')
-  }
-
-  const rateOf = (field: keyof ModelCostRates) => {
-    const raw = value[field]
-
-    if (raw === undefined || raw === null) {
-      return undefined
-    }
-
-    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
-      throw new AppError('models.model.costInvalid')
-    }
-
-    return raw
-  }
-
-  const input = rateOf('input')
-  const output = rateOf('output')
-
-  // A price with no input rate cannot price a request, and a half-filled pair is a typo, not a rate
-  if (input === undefined || output === undefined) {
-    throw new AppError('models.model.costInvalid')
-  }
-
-  const cacheRead = rateOf('cacheRead')
-  const cacheWrite = rateOf('cacheWrite')
-
-  return {
-    input,
-    output,
-    ...(cacheRead === undefined ? {} : { cacheRead }),
-    ...(cacheWrite === undefined ? {} : { cacheWrite }),
-  }
-}
-
 const parseModel = (value: unknown): ModelDefinition => {
   if (!isRecord(value) || !isNonEmptyString(value.id)) {
     throw new AppError('models.model.idRequired')
@@ -173,7 +129,6 @@ const parseModel = (value: unknown): ModelDefinition => {
   }
 
   const thinkingLevelAliases = parseThinkingLevelAliases(value.thinkingLevelAliases, levels)
-  const cost = parseModelCost(value.cost)
 
   return {
     id: value.id.trim(),
@@ -182,7 +137,6 @@ const parseModel = (value: unknown): ModelDefinition => {
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(levels.length > 0 ? { thinkingLevels: levels } : {}),
     ...(thinkingLevelAliases ? { thinkingLevelAliases } : {}),
-    ...(cost ? { cost } : {}),
   }
 }
 

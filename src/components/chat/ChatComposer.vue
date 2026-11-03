@@ -2,6 +2,7 @@
 import type { WorkspaceRoot } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
+import type { ChatAttachment } from '../../composables/chat/session.js'
 import type {
   ListOption,
   ListOptionEntry,
@@ -9,6 +10,7 @@ import type {
   ListOptions,
   MentionSelectPayload,
 } from 'pxd'
+import PImagePreview from 'pxd/components/image-preview'
 import PMention from 'pxd/components/mention'
 import { escapePlainTextAsHtml, mentionHtmlToText } from 'pxd/utils/mention-html'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -17,12 +19,18 @@ import ITablerBook from '~icons/tabler/book'
 import ITablerFile from '~icons/tabler/file'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerHourglass from '~icons/tabler/hourglass'
-import ITablerInbox from '~icons/tabler/inbox'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
 import ITablerSend from '~icons/tabler/send'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
+import { maxChatImages, maxChatImagesTotalBytes } from '../../../shared/chat/chat.js'
 import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
+import {
+  attachmentSrc,
+  clipboardImages,
+  imageBytes,
+  readImages,
+} from '../../composables/chat/attachments.js'
 import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
 import { chatCommands, loadChatCommands } from '../../composables/chat/command-catalog.js'
 import { expandComposerText } from '../../composables/chat/commands.js'
@@ -38,6 +46,7 @@ import { chatContainers } from '../../composables/chat/state.js'
 import { useChatModes } from '../../composables/chat/use-chat-modes.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+import { lookupModelVision } from '../../settings/model-limits.js'
 import ChatApprovalSelect from './ChatApprovalSelect.vue'
 import ChatContextUsage from './ChatContextUsage.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
@@ -58,10 +67,40 @@ const {
   queue: chatQueue,
   composer: chatComposer,
   composerHtml: sessionHtml,
+  attachments: chatAttachments,
   editing: composerEditing,
 } = chat
 
 const currentModel = computed(() => activeChat.value?.session.model)
+
+// Advisory only: the catalog says the model cannot see, so the box says so before a request fails.
+// Looked up when there is an image to warn about, which is also what keeps the catalog unparsed until
+// someone attaches one.
+const modelSeesImages = ref<boolean | undefined>(undefined)
+let visionLookup = 0
+
+watch(
+  () => [currentModel.value, chatAttachments.value.length > 0] as const,
+  async ([model, attached]) => {
+    const lookup = ++visionLookup
+
+    if (!model || !attached) {
+      modelSeesImages.value = undefined
+
+      return
+    }
+
+    const vision = await lookupModelVision(model.modelId, {
+      providerId: model.providerId,
+    }).catch(() => undefined)
+
+    // The model may have been switched again while the catalog was still parsing
+    if (lookup === visionLookup) {
+      modelSeesImages.value = vision
+    }
+  },
+  { immediate: true },
+)
 
 // The box holds mention HTML so a `/` command can be a chip; everything downstream (queue, edit
 // resend, the message itself) keeps speaking plain text.
@@ -314,6 +353,73 @@ const addDroppedPaths = async (paths: readonly string[]) => {
   appendMentions(mentions)
 }
 
+/** A drop of an image is the same gesture as a paste: the picture travels with the message. */
+const attachImages = async (files: readonly File[]) => {
+  if (!files.length) {
+    return
+  }
+
+  const { images, dropped } = await readImages(files)
+
+  // The main process refuses a request over this total after the box has been cleared, so the box
+  // refuses the overflow first and keeps the user's text where it is
+  let room =
+    maxChatImagesTotalBytes -
+    chatAttachments.value.reduce((sum, image) => sum + imageBytes(image), 0)
+  const fitting = images.filter((image) => {
+    const bytes = imageBytes(image)
+
+    if (bytes > room) {
+      return false
+    }
+
+    room -= bytes
+
+    return true
+  })
+
+  const { over, duplicates } = chat.addAttachments(fitting)
+
+  attachNotice.value = {
+    unreadable: dropped,
+    over,
+    total: images.length > fitting.length,
+    duplicate: duplicates,
+  }
+}
+
+/** What the last paste or drop left behind: unreadable files, images past a cap, or ones already there. */
+const attachNotice = ref({ unreadable: 0, over: 0, total: false, duplicate: 0 })
+
+const dismissAttachNotice = () => {
+  attachNotice.value = { unreadable: 0, over: 0, total: false, duplicate: 0 }
+}
+
+/**
+ * A paste is claimed here, in the capture phase, before the editor's own handler: that one inserts
+ * the clipboard's markup as text, and a screenshot has none to insert. Anything without an image is
+ * left to it untouched, and a paste into a field the editor does not own (the `@` list's search) is
+ * not ours to take either.
+ */
+const onPaste = (event: ClipboardEvent) => {
+  const editor =
+    event.target instanceof Element ? event.target.closest('[contenteditable="true"]') : null
+
+  if (!editor || !composerEl.value?.contains(editor)) {
+    return
+  }
+
+  const files = clipboardImages(event.clipboardData)
+
+  if (!files.length) {
+    return
+  }
+
+  event.preventDefault()
+  event.stopPropagation()
+  void attachImages(files)
+}
+
 const isGroup = (entry: ListOptionEntry): entry is ListOptionGroup =>
   (entry as { type?: unknown }).type === 'group'
 
@@ -517,8 +623,8 @@ const sendBtnDisabled = computed(() => {
     return true
   }
 
-  // While a reply streams the button sends by the chosen mode, which still needs text
-  return !chatComposer.value.trim()
+  // Images alone are a prompt too: a screenshot often needs no words
+  return !chatComposer.value.trim() && !chatAttachments.value.length
 })
 
 const mainButtonProps = computed(() => ({
@@ -530,7 +636,9 @@ const mainButtonProps = computed(() => ({
 }))
 
 const actionIcon = computed(() =>
-  appSettings.value.sendMode === 'queue' && chatStreaming.value && chatComposer.value.trim()
+  appSettings.value.sendMode === 'queue' &&
+  chatStreaming.value &&
+  (chatComposer.value.trim() || chatAttachments.value.length)
     ? ITablerHourglass
     : ITablerSend,
 )
@@ -597,9 +705,12 @@ const submit = () => {
     skills: chatSkills.value,
   }).trim()
 
-  if (!text) {
+  if (!text && !chatAttachments.value.length) {
     return
   }
+
+  // The notice was about what the box held, and the box is on its way out
+  dismissAttachNotice()
 
   // Recorded before the session clears the box, and before the send is known to have landed: a
   // failed send puts the same text back, which `remember` then ignores as a duplicate
@@ -613,7 +724,10 @@ const submit = () => {
 
 // While a reply streams and the box is empty, the primary button is Stop; typing turns it back into
 // a send, which goes by the chosen mode
-const mainIsStop = computed(() => chatStreaming.value && !chatComposer.value.trim())
+// Images being staged are something to send, so the button stays a send even with no text
+const mainIsStop = computed(
+  () => chatStreaming.value && !chatComposer.value.trim() && !chatAttachments.value.length,
+)
 
 const onMainClick = () => {
   if (mainIsStop.value) {
@@ -625,13 +739,25 @@ const onMainClick = () => {
   submit()
 }
 
-defineExpose({ addDroppedPaths })
+const removeAttachment = (image: ChatAttachment) => {
+  chat.removeAttachment(image.id)
+  dismissAttachNotice()
+}
+
+const previewRef = shallowRef<InstanceType<typeof PImagePreview>>()
+const previewItems = computed(() =>
+  chatAttachments.value.map((image) => ({ src: attachmentSrc(image), alt: image.name })),
+)
+const openPreview = (index: number) => previewRef.value?.open(index)
+
+defineExpose({ addDroppedPaths, addDroppedImages: attachImages })
 </script>
 
 <template>
   <div
     ref="composerEl"
     class="border flex flex-col bg-background-200 rounded-xl p-1 gap-1 relative z-1"
+    @paste.capture="onPaste"
   >
     <div v-if="chatQueue.length" class="flex flex-col gap-1">
       <div
@@ -641,7 +767,9 @@ defineExpose({ addDroppedPaths })
       >
         <ITablerMessage2Pause class="shrink-0 text-foreground-secondary" />
 
-        <span class="flex-1 truncate">{{ item.text }}</span>
+        <span class="flex-1 truncate">
+          {{ item.text || t('chat.imageCount', { count: item.images.length }) }}
+        </span>
 
         <PButton
           icon
@@ -691,6 +819,59 @@ defineExpose({ addDroppedPaths })
         <ITablerX />
       </PButton>
     </div>
+
+    <div v-if="chatAttachments.length" class="flex flex-wrap gap-1.5">
+      <div v-for="(image, index) in chatAttachments" :key="image.id" class="relative">
+        <button
+          type="button"
+          class="block border rounded-lg bg-background-100 cursor-zoom-in overflow-hidden"
+          :title="t('chat.openImage')"
+          @click="openPreview(index)"
+        >
+          <img
+            :src="attachmentSrc(image)"
+            alt=""
+            :title="image.name"
+            class="size-16 object-cover"
+          />
+        </button>
+
+        <PButton
+          icon
+          size="xxs"
+          class="absolute -top-1.5 -end-1.5 size-5 rounded-full bg-background-100 border"
+          :title="t('chat.removeImage')"
+          @click="removeAttachment(image)"
+        >
+          <ITablerX />
+        </PButton>
+      </div>
+
+      <PImagePreview ref="previewRef" variant="viewer" :data="previewItems" />
+    </div>
+
+    <p v-if="attachNotice.unreadable" class="px-1 text-xs text-red-900">
+      {{ t('chat.imageUnreadable', { count: attachNotice.unreadable }, attachNotice.unreadable) }}
+    </p>
+
+    <p v-if="attachNotice.over" class="px-1 text-xs text-red-900">
+      {{ t('chat.imageLimit', { max: maxChatImages }) }}
+    </p>
+
+    <p v-if="attachNotice.total" class="px-1 text-xs text-red-900">
+      {{ t('chat.imageTotal', { max: Math.round(maxChatImagesTotalBytes / 1024 / 1024) }) }}
+    </p>
+
+    <p v-if="attachNotice.duplicate" class="px-1 text-xs text-foreground-secondary">
+      {{ t('chat.imageDuplicate', { count: attachNotice.duplicate }, attachNotice.duplicate) }}
+    </p>
+
+    <p
+      v-if="chatAttachments.length && modelSeesImages === false"
+      class="px-1 text-xs text-foreground-secondary"
+    >
+      {{ t('chat.imageModelHint') }}
+    </p>
 
     <PMention
       :model-value="composerHtml"

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { SkillRow, SkillSourceInfo, SkillWorkspace } from '../../../shared/settings/skills.js'
+import type { SkillRow, SkillSourceInfo } from '../../../shared/settings/skills.js'
+import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import { computed, onMounted, ref, watch } from 'vue'
 import ITablerHandFinger from '~icons/tabler/hand-finger'
 import ITablerRefresh from '~icons/tabler/refresh'
@@ -30,7 +31,7 @@ const query = ref('')
  * Every saved workspace, not just the open one: a folder or a `.code-workspace` contributes each of
  * its roots, and the default container has no skills of its own to show.
  */
-const workspaces = computed<SkillWorkspace[]>(() =>
+const workspaces = computed<SettingsWorkspace[]>(() =>
   containers.value
     .filter((entry) => entry.kind !== 'default' && entry.roots.length > 0)
     // Spread: container roots come out of reactive state, and the IPC clone rejects proxies
@@ -55,6 +56,9 @@ const filteredRows = computed(() => {
 
 type SkillGroup = { key: string; title: string; rows: SkillRow[] }
 
+const headingOf = (title: string, count: number) =>
+  count > 1 ? t('settings.groupTitle', { title, count }) : title
+
 /**
  * Rows arrive in the order they are shown — everything every workspace sees first, then one block per
  * workspace — so grouping only has to keep that order.
@@ -74,7 +78,10 @@ const groups = computed<SkillGroup[]>(() => {
     group.rows.push(row)
   }
 
-  return [...grouped.values()]
+  return [...grouped.values()].map((group) => ({
+    ...group,
+    title: headingOf(group.title, group.rows.length),
+  }))
 })
 
 const refresh = () =>

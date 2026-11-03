@@ -1,9 +1,11 @@
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type {
+  CommandRow,
   CommandScope,
   CommandSourceInfo,
   CommandTemplate,
 } from '../../shared/commands/commands.js'
+import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import { parseFrontmatter } from '@earendil-works/pi-coding-agent'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -167,6 +169,34 @@ export const commandRows = (
   }
 
   return [...found.values()].sort((left, right) => left.name.localeCompare(right.name))
+}
+
+/**
+ * The settings page's list: the commands every workspace gets, then what each workspace's own
+ * `.agents/commands` adds or overrides. Dedup is by real path, so a file two workspaces share is
+ * listed once and a workspace's copy of a shared name still appears as its own row.
+ */
+export const allCommandRows = (workspaces: readonly SettingsWorkspace[]): CommandRow[] => {
+  const shared = commandRows([])
+  const rows: CommandRow[] = shared.map((row) => ({ ...row, workspace: null }))
+  const seen = new Set(shared.map((row) => canonicalPath(row.path)))
+
+  for (const workspace of workspaces) {
+    const roots = workspace.roots.map((path) => ({ label: basename(path), path }))
+
+    for (const row of commandRows(roots)) {
+      const path = canonicalPath(row.path)
+
+      if (seen.has(path)) {
+        continue
+      }
+
+      seen.add(path)
+      rows.push({ ...row, workspace: { id: workspace.id, name: workspace.name } })
+    }
+  }
+
+  return rows
 }
 
 /** What the settings page shows per imported source: the commands it holds, or why it holds none. */

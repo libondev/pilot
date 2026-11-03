@@ -4,7 +4,9 @@ import type {
   ChatCompactionOutcome,
   ChatContainer,
   ChatDraft,
+  ChatDraftImage,
   ChatEvent,
+  ChatImage,
   ChatLimitDecision,
   ChatModelRef,
   ChatRollbackOutcome,
@@ -19,13 +21,14 @@ import type {
   WorkspaceRoot,
 } from '../chat/chat.js'
 import type { MentionFile } from '../chat/file-mention.js'
-import type { CommandSourceInfo, CommandTemplate } from '../commands/commands.js'
+import type { CommandRow, CommandSourceInfo, CommandTemplate } from '../commands/commands.js'
 import type { CredentialInfo, ProtectorAvailability } from '../credentials/credentials.js'
 import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
 import type { ModelProvidersState, ProviderDraft } from '../providers/model-provider-schema.js'
-import type { DiscoveredInstructionFile, InstructionFileInfo } from '../settings/instructions.js'
+import type { InstructionChain, InstructionFileInfo } from '../settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../settings/settings-schema.js'
-import type { SkillRow, SkillSourceInfo, SkillWorkspace } from '../settings/skills.js'
+import type { SkillRow, SkillSourceInfo } from '../settings/skills.js'
+import type { SettingsWorkspace } from '../settings/workspaces.js'
 import type { ToolInfo } from '../tools/tool-catalog.js'
 import type { WebSearchProviderId } from '../tools/web-search.js'
 
@@ -99,10 +102,10 @@ export type ElectronApi = {
     /** Size, token estimate and availability of the listed files, in the order they were asked for. */
     inspect: (paths: string[]) => Promise<InstructionFileInfo[]>
     /**
-     * The workspace chain a new conversation picks up on its own, weakest first. Takes the root
-     * paths of the container the page should reflect.
+     * Each listed workspace's own chain, weakest first: the files a conversation there picks up
+     * without them being added. A workspace that discovers nothing is left out of the result.
      */
-    discovered: (roots: string[]) => Promise<DiscoveredInstructionFile[]>
+    discovered: (workspaces: SettingsWorkspace[]) => Promise<InstructionChain[]>
     /** Shows the file selected in the OS file manager. */
     reveal: (path: string) => Promise<void>
   }
@@ -115,7 +118,7 @@ export type ElectronApi = {
      * Every skill the listed workspaces offer: the ones every workspace sees first (`workspace:
      * null`), then each workspace's own `.agents/skills`, tagged with the workspace it came from.
      */
-    list: (workspaces: SkillWorkspace[]) => Promise<SkillRow[]>
+    list: (workspaces: SettingsWorkspace[]) => Promise<SkillRow[]>
     /**
      * Writes the skill's `disable-model-invocation` frontmatter: `false` lets the model find it,
      * `true` keeps it for `/name` only. Every other line of the file is left as it was.
@@ -127,6 +130,11 @@ export type ElectronApi = {
   commands: {
     /** Every `/` command the workspace chain offers, imported sources included. */
     list: (roots: string[]) => Promise<CommandTemplate[]>
+    /**
+     * The settings page's list: every command the listed workspaces offer, the ones all of them get
+     * first (`workspace: null`), then what each workspace adds or overrides.
+     */
+    all: (workspaces: SettingsWorkspace[]) => Promise<CommandRow[]>
     /** Opens the native picker for template folders and files. Empty when the user cancels. */
     pick: () => Promise<string[]>
     /** The commands each imported source holds, or why it holds none, in the order asked for. */
@@ -152,7 +160,6 @@ export type ElectronApi = {
     get: () => Promise<ModelProvidersState>
     save: (draft: ProviderDraft) => Promise<ModelProvidersState>
     setDisabled: (id: string, disabled: boolean) => Promise<ModelProvidersState>
-    test: (id: string) => Promise<void>
     delete: (id: string) => Promise<ModelProvidersState>
     onChange: (callback: (state: ModelProvidersState) => void) => () => void
   }
@@ -172,6 +179,11 @@ export type ElectronApi = {
     renameContainer: (id: string, name: string) => Promise<ChatContainer>
     catalog: () => Promise<ChatModelCatalog>
     get: (id: string) => Promise<ChatSessionState | null>
+    /**
+     * One image of a stored message. The state carries an image part without its bytes, so this is
+     * what fills a bubble the first time the picture is drawn.
+     */
+    image: (messageId: string, partId: string) => Promise<ChatImage | null>
     /** Clears the conversation's unread mark, which is what the sidebar's dot shows. */
     markRead: (id: string) => Promise<void>
     /**
@@ -183,6 +195,10 @@ export type ElectronApi = {
     draft: (id: string) => Promise<ChatDraft | undefined>
     /** The box as it stands: the plain text, plus the mention HTML when it holds chips. */
     saveDraftText: (id: string, text: string, html: string, containerId: string) => Promise<void>
+    /** The pictures of an unsent prompt, kept as files beside the draft rather than in its row. */
+    draftImages: (id: string) => Promise<ChatDraftImage[]>
+    /** The whole set as the box holds it: files already stored are left alone, the rest are deleted. */
+    saveDraftImages: (id: string, images: readonly ChatDraftImage[]) => Promise<void>
     /** Turns the draft into a conversation and starts its first run, atomically. */
     start: (
       id: string,
@@ -190,17 +206,24 @@ export type ElectronApi = {
       model: ChatModelRef,
       effort: ChatThinkingLevel,
       mode: ChatAgentMode,
+      /** Empty when the prompt is only images. */
       text: string,
+      images: readonly ChatImage[],
     ) => Promise<ChatSessionState>
     /**
      * Starts a run and replies with the state it started from, whose `partial` is still empty. The
      * reply can arrive after the first `delta`, so callers merge it rather than treat it as newer.
      */
-    send: (id: string, text: string) => Promise<ChatSessionState>
+    send: (id: string, text: string, images: readonly ChatImage[]) => Promise<ChatSessionState>
     /** Cuts the last reply and runs the prompt before it again. */
     regenerate: (id: string) => Promise<ChatSessionState>
     /** Replaces a prompt with new text, cuts everything after it, and runs it again. */
-    editResend: (id: string, messageId: string, text: string) => Promise<ChatSessionState>
+    editResend: (
+      id: string,
+      messageId: string,
+      text: string,
+      images: readonly ChatImage[],
+    ) => Promise<ChatSessionState>
     /**
      * Rewinds to a prompt: the conversation from it onwards, the files the turns after it changed, or
      * both. Files are restored before the messages are cut.

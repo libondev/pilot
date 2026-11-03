@@ -22,5 +22,11 @@ export type DiscoveredInstructionFile = {
   available: boolean
 }
 
+/** One workspace's chain, weakest first. A workspace that discovers nothing is not listed. */
+export type InstructionChain = {
+  workspace: { id: string; name: string }
+  files: DiscoveredInstructionFile[]
+}
+
 /** A root's own instruction file, which needs no entry in the list: it is there, so it applies. */
 export const workspaceInstructionFile = 'AGENTS.md'
