@@ -22,8 +22,6 @@ export const exploreModule = defineTool({
     'The prompt must be self-contained: this sub-agent sees nothing of this conversation. It reads and searches only; it cannot edit files, run commands or ask questions.',
   ].join(' '),
   group: 'chat',
-  guideline:
-    'Explore saves this conversation the raw output of a search at the cost of one more round trip, so weigh it against reading the few files yourself. Its answer is a summary: read the exact lines before you edit them.',
   schema: object({
     prompt: string().describe(
       'A self-contained task: what to find, where to look, and what the answer should contain.',

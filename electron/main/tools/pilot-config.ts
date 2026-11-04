@@ -325,10 +325,7 @@ const pilotConfigSchema = z.object({
     .describe(
       'Rename: the name the entry has now. The old file or key is removed in the same call.',
     ),
-  description: z
-    .string()
-    .optional()
-    .describe('command: one line, shown in the / menu.'),
+  description: z.string().optional().describe('command: one line, shown in the / menu.'),
   content: z
     .string()
     .optional()
@@ -355,8 +352,6 @@ export const pilotConfigModule = defineTool({
   group: 'app',
   // On demand: configuring Pilot is rare, and the identity block already names pilot_config
   core: false,
-  guideline:
-    "Pilot's own settings, slash commands and MCP servers are changed with pilot_config, never by editing its configuration files by hand.",
   schema: pilotConfigSchema,
   execute: async (params) => {
     switch (params.action) {

@@ -374,14 +374,12 @@ export const webFetchModule = defineTool({
   label: 'Fetch a web page',
   description: [
     'Download a web page and return its readable content as Markdown.',
-    'Use it when the user pastes a URL or asks what a page says, instead of guessing or asking them to copy the content.',
+    'Use it when the user pastes a URL or asks what a page says, instead of guessing or asking them to copy the content, and cite the URL you read.',
     'Returns the final URL, the title and the text, cut at maxChars. Pages that need JavaScript or a login, PDFs and images come back with a note instead.',
     'Only http and https are reachable: public sites and localhost work, private network addresses are refused.',
   ].join(' '),
   group: 'web',
   core: false,
-  guideline:
-    'When the user pastes a URL or asks about what a page says, read it with web_fetch rather than asking them to paste the text, and cite the URL you read.',
   schema: z.object({
     url: z
       .string()

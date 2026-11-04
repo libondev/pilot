@@ -110,7 +110,7 @@ export type Toolset = {
   tools: AgentTool<any>[]
   /** Enabled but not declared; the system prompt lists them so the model knows what to load. */
   deferred: DeferredTool[]
-  /** System-prompt additions of the declared tools, in registry order. */
+  /** System-prompt additions of every enabled tool, declared or deferred, in registry order. */
   guidelines: string[]
   /** Declared names, in declaration order; the token estimate is cached under them. */
   names: string[]

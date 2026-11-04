@@ -39,13 +39,11 @@ export const webSearchModule = defineTool({
   label: 'Search the web',
   description: [
     'Search the web and return titles, URLs and snippets.',
-    'Use it when the answer may have changed since your training data, when the user asks about something current, or when you do not know which page to read.',
-    'Results are summaries, not page content: read a promising result with web_fetch before relying on details, and cite the URLs you used.',
+    'Search before answering a question that depends on current information, when the answer may have changed since your training data, or when you do not know which page to read.',
+    'Results are summaries, not page content: read a promising result with web_fetch before relying on details or quoting specifics, and cite the URLs you used.',
   ].join(' '),
   group: 'web',
   core: false,
-  guideline:
-    'When a question depends on current information, search before answering, and fetch a result before quoting specifics from it.',
   schema: z.object({
     query: z.string().min(1).max(200).describe('Search keywords, not a full question.'),
     limit: z

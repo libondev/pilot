@@ -239,7 +239,9 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     tools,
     // A snapshot: the prompt is built once per run and must not describe later loads
     deferred: catalog(),
-    guidelines: declared.flatMap((module) => (module.guideline ? [module.guideline] : [])),
+    // The prompt is frozen on a conversation's first turn. Take every enabled tool, not just the
+    // declared ones, or a deferred tool's guideline would never appear in that frozen prompt.
+    guidelines: active.flatMap((module) => (module.guideline ? [module.guideline] : [])),
     names: tools.map((tool) => tool.name),
     available,
     disabled: new Set(
