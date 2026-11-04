@@ -3,6 +3,13 @@
  * these lives in the main process, so the renderer never imports a tool implementation.
  */
 
+/**
+ * Enabled tools past this many are worth offering on-demand loading for: choosing between dozens of
+ * schemas is where a model's tool choice starts to slip. A suggestion only — the switch stays the
+ * user's, and nothing is turned on without an answer.
+ */
+export const lazySuggestionThreshold = 20
+
 /** Where a tool belongs in the settings list. `app` is the tool that configures Pilot itself. */
 export type ToolGroup = 'workspace' | 'web' | 'app' | 'chat' | 'mcp'
 

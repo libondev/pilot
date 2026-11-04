@@ -37,7 +37,7 @@ const descriptionRows = 2
           :rows="descriptionRows"
           :more-text="t('settings.expand')"
           :less-text="t('settings.collapse')"
-          class="text-xs mt-0.5 text-foreground-secondary"
+          class="text-xs mbs-0.5 text-foreground-secondary"
         />
       </div>
 

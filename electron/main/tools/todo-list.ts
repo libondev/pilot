@@ -54,12 +54,13 @@ const summaryText = (todos: readonly ChatTodo[]) => {
 export const todoListModule = defineTool({
   name: 'todo_list',
   label: 'Update the plan',
+  core: true,
   description: [
     'Keep the plan for the current task as a checklist the user watches while you work.',
     'Send the whole list on every call: a step keeps its place by position and only its status changes.',
     'Use it for work that takes several steps, marking a step in_progress when you start it and completed as soon as it is done',
     'rather than reporting the whole plan at the end. Skip it for a single short action.',
-    'The panel disappears once every step is completed or canceled, and an empty list removes a plan that no longer applies.',
+    'An empty list removes the plan.',
   ].join(' '),
   group: 'chat',
   guideline:

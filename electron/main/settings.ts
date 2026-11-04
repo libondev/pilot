@@ -5,15 +5,25 @@ import type {
 } from '../../shared/settings/settings-schema.js'
 import type { FileStore } from './file-store.js'
 import { ipcMain } from 'electron'
+import { clearContainerFrozenContext } from '../../shared/chat/chat-store.js'
+import { defaultChatContainerId } from '../../shared/chat/chat.js'
 import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import { readSettings, settingsFile, updateSettings } from '../../shared/settings/settings.js'
+import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import {
+  readSettings,
+  readSettingsOr,
+  settingsFile,
+  updateSettings,
+} from '../../shared/settings/settings.js'
 import { broadcastToWindows } from './broadcast.js'
+import { pickPaths } from './dialogs.js'
+import { downloadsDir } from './downloads.js'
 import { createFileStore } from './file-store.js'
 
 // Everything crossing IPC is treated as unknown, including a patch from our own renderer: a value
 // settings.json cannot hold would be written in a form the next read cannot parse. Exported because
-// the app_config tool builds its patch from model arguments, which are just as untrusted.
+// the pilot_config tool builds its patch from model arguments, which are just as untrusted.
 export const asSettingValue = (value: unknown, key: string): SettingsValue => {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
     return value
@@ -58,7 +68,13 @@ const parsePatch = (value: unknown): SettingsPatch => {
 let store: FileStore<Settings> | undefined
 
 /**
- * The one write path the app itself takes, for the IPC handler and for `app_config`: the file, then
+ * The last value read from disk, for a caller that wants a setting without re-reading the file on
+ * every run and every keystroke of a file search. Falls back to a read before the store exists.
+ */
+export const currentSettings = (): Settings => store?.get().value ?? readSettingsOr()
+
+/**
+ * The one write path the app itself takes, for the IPC handler and for `pilot_config`: the file, then
  * an eager reload instead of waiting for the watcher, which could silently miss the event. The
  * duplicate that causes is dropped by the content check in the store.
  */
@@ -76,6 +92,25 @@ export const registerSettings = () => {
   ipcMain.handle(ipcChannels.settings.update, (_event, patch: unknown) =>
     applySettingsPatch(parsePatch(patch)),
   )
+  ipcMain.handle(ipcChannels.settings.pickFolder, async () => {
+    const [picked] = await pickPaths({ properties: ['openDirectory'] })
 
-  settings.subscribe((state) => broadcastToWindows(ipcChannels.settings.changed, state))
+    return picked ?? ''
+  })
+  ipcMain.handle(ipcChannels.settings.downloadsDir, () => downloadsDir())
+
+  // A frozen prompt names the folder it was built for, so a different default folder makes every one
+  // of them stale. The watcher reports a CLI or hand edit through this same callback.
+  let defaultDir = settings.get().value[settingsKeys.workspace.defaultDir]
+
+  settings.subscribe((state) => {
+    broadcastToWindows(ipcChannels.settings.changed, state)
+
+    const next = state.value[settingsKeys.workspace.defaultDir]
+
+    if (next !== defaultDir) {
+      defaultDir = next
+      clearContainerFrozenContext(defaultChatContainerId)
+    }
+  })
 }

@@ -13,30 +13,31 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { FixedTokens } from './chat-compaction.js'
 import type { ToolHost, Toolset } from './tools/types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
-import type { AssistantMessage, Context, Message, ToolCall } from '@earendil-works/pi-ai'
+import type { AssistantMessage, Context, ToolCall } from '@earendil-works/pi-ai'
 import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
 import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
 import {
-  appendReplyText,
   finishRun,
   listChatContainers,
   listChatSessions,
   markSessionRead,
   readChatSession,
   readSessionSystemPrompt,
+  readSessionPromptStamp,
   replyMessageIdOf,
   readSessionToolNames,
   renameChatSession,
   saveReplyParts,
+  setMessageContext,
   updateSessionSystemPrompt,
   updateSessionTodos,
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
-import { clampThinkingLevel, partRefOf, type ChatAgentMode } from '../../shared/chat/chat.js'
+import { clampThinkingLevel, partRefOf } from '../../shared/chat/chat.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
@@ -54,12 +55,10 @@ import {
   compactContext,
   contextMessages,
   estimateContextTokensFromAnchor,
-  textOf,
   type CompactionResult,
 } from './chat-compaction.js'
 import { createDeltaBuffer } from './chat-delta.js'
 import { askLimitContinue, limitPauseOf } from './chat-limits.js'
-import { chatModeOf, resolveChatModes } from './chat-modes.js'
 import { pruneToolResults, toolResultText } from './chat-prune.js'
 import { askUser, questionnaireOf } from './chat-questions.js'
 import { requestChatTitle } from './chat-title.js'
@@ -81,16 +80,19 @@ import {
 } from './chat-usage.js'
 import { captureBefore, checkpointWindow, commitTurn, openTurn } from './checkpoints.js'
 import { credentialStore } from './credentials.js'
+import { defaultWorkspacePath } from './default-workspace.js'
 import { instructionFiles } from './instructions.js'
 import { logError } from './log.js'
 import { whenMcpReady } from './mcp/manager.js'
-import { modeMessageOf, modeOfMessage } from './mode-marker.js'
+import { textOf } from './message-text.js'
+import { contextMessageOf } from './context-message.js'
 import { lastNetworkFailure, providerFetch } from './provider-fetch.js'
 import { skillsHint } from './skills.js'
 import { runExplore, subagentModelOf } from './subagent.js'
 import {
   buildSystemPrompt,
   isPromptCurrent,
+  promptStampOf,
   readCustomPrompt,
   readPromptBlocks,
 } from './system-prompt.js'
@@ -275,17 +277,16 @@ const failureDetailOf = (message: string | undefined, signal: AbortSignal): stri
 
 // A crash costs at most one flush window of the reply. Writing on every token would commit thousands
 // of times per answer; writing less often would lose more than a sentence.
-const snapshotIntervalMs = 500
-const snapshotChars = 1024
 
 /**
  * The folders a run works in, the primary one first, so a run reaches the workspace it is filed
  * under: a `.code-workspace` contributes every folder it lists, not just the first. The built-in
- * container has no path of its own and falls back to the home folder.
+ * container has no path of its own and works in the configured default folder, else downloads.
  */
 const workspaceOf = (session: ChatSession): NamedRoot[] =>
   namedRootsOrHome(
     listChatContainers().find((entry) => entry.id === session.containerId)?.roots ?? [],
+    defaultWorkspacePath(),
   )
 
 /**
@@ -335,12 +336,11 @@ const composePrompt = (
  * the restart which installed that build has already paid for.
  */
 const promptFor = (session: ChatSession, roots: readonly NamedRoot[], toolset: Toolset) => {
-  // Read once and reused: the frozen prompt is compared against the text this build would send now,
-  // so editing a packaged block rebuilds the prompt without bumping a version number
+  // Read once and reused: the stamp catches an edited packaged block without bumping a version number
   const blocks = readPromptBlocks()
   const frozen = readSessionSystemPrompt(session.id)
 
-  if (frozen !== null && isPromptCurrent(frozen, blocks)) {
+  if (frozen !== null && isPromptCurrent(readSessionPromptStamp(session.id), blocks)) {
     return frozen
   }
 
@@ -349,7 +349,7 @@ const promptFor = (session: ChatSession, roots: readonly NamedRoot[], toolset: T
   try {
     // The stale path lands here too: the row is overwritten, so the next turn reads the new text
     // instead of composing it again
-    updateSessionSystemPrompt(session.id, prompt)
+    updateSessionSystemPrompt(session.id, prompt, promptStampOf(blocks))
   } catch (error) {
     // The run can go ahead with it either way; the next turn simply builds the same text again
     logError('chat', 'failed to store the system prompt', error)
@@ -384,8 +384,6 @@ const run = async (
   // Set when a budget stopped the run: the reply itself is intact, so this is the error it reports
   let limitStop: string | undefined
   let text = ''
-  let pending = ''
-  let lastSnapshot = Date.now()
   let partSeq = 0
   // Shared with the state the renderer polls, so a state event always describes the same run
   const parts = partialParts.get(id) ?? []
@@ -396,11 +394,11 @@ const run = async (
   )
   const flushDelta = deltas.flush
 
-  // The whole run as parts, replaced on a structural change: the text alone cannot describe a tool
-  // step or a thinking block, and this row is what a request rebuilt mid-turn reads. Growing text is
-  // throttled separately — every snapshot is the whole run, so following the 500ms text flush would
-  // rewrite every tool output several times a second.
-  const partsSnapshotIntervalMs = 2000
+  // The whole run as parts, replaced whole: the text alone cannot describe a tool step or a
+  // thinking block, and this row is what a request rebuilt mid-turn reads — and the only place the
+  // streamed text is kept. A structural change writes at once; growing text at most once a second,
+  // which is the crash-recovery window.
+  const partsSnapshotIntervalMs = 1000
   let lastPartsSnapshot = 0
 
   const snapshotParts = (structural = false) => {
@@ -415,8 +413,9 @@ const run = async (
     try {
       saveReplyParts(runId, parts)
     } catch (error) {
-      // Same rule as the text snapshot: losing it only weakens crash recovery
-      logError('chat', 'failed to snapshot the reply parts', error)
+      // A failed snapshot must not kill an answer the user is already reading: the full parts are
+      // written when the run finishes, and losing the snapshot only weakens crash recovery.
+      logError('chat', 'failed to snapshot the reply', error)
     }
   }
 
@@ -427,32 +426,8 @@ const run = async (
     snapshotParts(true)
   }
 
-  // Only the text that arrived since the previous commit is appended, so the row is never rewritten
-  // from scratch and the cost of a snapshot is the size of the chunk, not of the answer.
-  const snapshot = () => {
-    if (
-      !pending ||
-      (pending.length < snapshotChars && Date.now() - lastSnapshot < snapshotIntervalMs)
-    ) {
-      return
-    }
-
-    try {
-      appendReplyText(runId, pending)
-      pending = ''
-      lastSnapshot = Date.now()
-      // The text grew since the last structural change; the parts snapshot has to grow with it
-      snapshotParts()
-    } catch (error) {
-      // A failed snapshot must not kill an answer the user is already reading: the full text is
-      // written when the run finishes, and losing the snapshot only weakens crash recovery.
-      logError('chat', 'failed to snapshot the reply', error)
-    }
-  }
-
   const appendText = (delta: string) => {
     text += delta
-    pending += delta
     partials.set(id, text)
 
     let last = parts.at(-1)
@@ -464,7 +439,7 @@ const run = async (
     }
 
     last.text += delta
-    snapshot()
+    snapshotParts()
     // Only the new chunk crosses IPC: sending the accumulated text would be quadratic in bytes
     deltas.push(last.id, delta)
   }
@@ -562,8 +537,9 @@ const run = async (
     })
     const { tools, disabled } = toolset
 
-    // First turn, or a tool module this build no longer has: store what is actually declared
-    if (!toolNames || toolNames.join(',') !== toolset.names.join(',')) {
+    // Only the first run stores the list: a missing MCP server or a removed module must not rewrite
+    // the declarations the cached prefix was built on. A new conversation is what applies a change.
+    if (!toolNames) {
       toolNames = toolset.names
       storeToolNames(session.id, toolNames)
     }
@@ -582,63 +558,28 @@ const run = async (
     fixedPromptTokens = { ...fixed, skills: estimateSkillsTokens(roots) }
 
     const budget = contextBudgetOf(model.contextWindow, model.maxTokens)
-    /** The mode the transcript last announced, so a switch is announced exactly once. */
-    const lastModeIn = (history: readonly Message[]): ChatAgentMode | undefined => {
-      for (let index = history.length - 1; index >= 0; index -= 1) {
-        const message = history[index]
 
-        if (message.role !== 'system' || typeof message.content !== 'string') {
-          continue
-        }
+    const promptMessage = [...session.messages].reverse().find((message) => message.role === 'user')
 
-        const mode = modeOfMessage(message.content)
-
-        if (mode) {
-          return mode
-        }
-      }
-
-      return undefined
+    // A regenerate reuses the prompt row; its previous context part must not be replayed as well
+    if (promptMessage) {
+      promptMessage.parts = promptMessage.parts?.filter((part) => part.type !== 'context')
     }
-
-    const modes = resolveChatModes()
-    // A mode whose file was deleted falls back to the full-tool default
-    const activeMode = chatModeOf(modes, session.mode)
-    // An imported mode may name tools Pilot does not have; those names cannot be allowed to refuse
-    // every call, so the whitelist is what is left of the intersection - and an empty one restricts
-    // nothing at all
-    const allowedTools = activeMode.tools?.filter((name) => byName.has(name))
-    const modeTools = allowedTools?.length ? allowedTools : undefined
 
     let messages = contextMessages(session, provider)
+    const contextText = contextMessageOf(new Date())
 
-    // A mode switch reaches the transcript as its own system message instead of a rewritten prompt:
-    // the cached prefix stays, and the replay says what this run said. Detected on the marker, so it
-    // is injected exactly once per switch — including switching back to agent.
-    const announcedMode = lastModeIn(messages)
-
-    if (activeMode.id !== announcedMode) {
-      // Only a switch leaves a part: the first run has no previous mode to change from, and a
-      // divider announcing "agent" on every new conversation would say nothing
-      if (announcedMode !== undefined) {
-        const part: ChatPart = {
-          id: `p${partSeq++}`,
-          type: 'mode',
-          mode: activeMode.id,
-          label: activeMode.label,
-          instructions: activeMode.instructions,
-        }
-
-        parts.push(part)
-        emit(part)
-      }
-
-      messages.push({
-        role: 'system',
-        content: modeMessageOf(activeMode),
-        timestamp: Date.now(),
-      })
+    // Stored on the prompt, so a replay rebuilds the same bytes instead of re-announcing it
+    if (promptMessage) {
+      setMessageContext(session.id, promptMessage.id, contextText)
     }
+
+    messages.push({
+      role: 'system',
+      content: contextText,
+      timestamp: Date.parse(promptMessage?.createdAt ?? '') || Date.now(),
+    })
+
     let estimate = estimateContextTokensFromAnchor(messages, fixed)
 
     /**
@@ -702,6 +643,9 @@ const run = async (
         return
       }
 
+      // Pruning rewrites history in memory, so a run that pruned compacts in the same breath:
+      // otherwise the next turn rebuilds the original bytes and the prefix changes twice
+      const beforePrune = estimate
       const pruned = pruneToolResults(messages)
 
       if (pruned.saved > 0) {
@@ -711,13 +655,16 @@ const run = async (
 
       // A summary costs a model call of its own, so it repeats only once the history has grown back
       // past what the previous one was meant to free
-      if (estimate >= budget.trigger && estimate - lastCompactAt >= budget.minReduction) {
-        lastCompactAt = estimate
+      if (
+        (pruned.saved > 0 || estimate >= budget.trigger) &&
+        beforePrune - lastCompactAt >= budget.minReduction
+      ) {
+        lastCompactAt = beforePrune
 
         // The reply row is rebuilt from after this, so what this run has written has to be in it
         snapshotParts(true)
 
-        await compact(estimate)
+        await compact(beforePrune)
       }
     }
 
@@ -734,10 +681,21 @@ const run = async (
       ...(effort === 'off' ? {} : { reasoning: effort }),
     }
 
+    // Replay keeps a thinking block only when the protocol accepts it and its signature was stored;
+    // dropping the rest here keeps the live request byte-identical to the next turn's replay
+    const keepThinking = (block: AssistantMessage['content'][number]) =>
+      provider.protocol !== 'openai-completions' &&
+      block.type === 'thinking' &&
+      Boolean(block.thinkingSignature)
+
     const forModel = (message: AssistantMessage): AssistantMessage =>
-      provider.protocol === 'openai-completions' &&
-      message.content.some((block) => block.type === 'thinking')
-        ? { ...message, content: message.content.filter((block) => block.type !== 'thinking') }
+      message.content.some((block) => block.type === 'thinking' && !keepThinking(block))
+        ? {
+            ...message,
+            content: message.content.filter(
+              (block) => block.type !== 'thinking' || keepThinking(block),
+            ),
+          }
         : message
 
     // Read here rather than with the prompt: these are run guards, not part of what the model sees
@@ -864,6 +822,22 @@ const run = async (
         if (event.type === 'thinking_end') {
           if (thinking && thinking.type === 'thinking') {
             thinking.text = event.content
+            const blocks = event.partial.content
+            const block =
+              blocks[event.contentIndex]?.type === 'thinking'
+                ? blocks[event.contentIndex]
+                : [...blocks].reverse().find((entry) => entry.type === 'thinking')
+
+            if (block?.type === 'thinking') {
+              if (block.thinkingSignature) {
+                thinking.signature = block.thinkingSignature
+              }
+
+              if (block.redacted) {
+                thinking.redacted = true
+              }
+            }
+
             closeThinking()
             emit(thinking)
           }
@@ -943,16 +917,6 @@ const run = async (
        * answer has to be in force for the calls that follow it in the same batch.
        */
       const planCall = async (call: ToolCall): Promise<PlannedCall> => {
-        // A mode whitelist is not a permission: the refusal says why, so the model works within the
-        // mode instead of retrying or asking the user to unlock tools
-        if (modeTools && !modeTools.includes(call.name)) {
-          return {
-            call,
-            output: `The "${activeMode.label}" mode only allows these tools: ${modeTools.join(', ')}. Work within them, or ask the user to switch modes.`,
-            isError: true,
-          }
-        }
-
         // A frozen conversation keeps a tool the user has turned off declared, so the prefix holds;
         // refusing it here is what makes the switch mean something before a new conversation
         const tool = disabled.has(call.name) ? undefined : byName.get(call.name)
@@ -1169,7 +1133,6 @@ const run = async (
     // do, so recovery can never see a stored reply that still looks like it is in flight.
     finishRun({
       runId,
-      content,
       parts,
       outcome: wasAborted ? 'aborted' : error ? 'error' : 'done',
       ...(error ? { error } : {}),

@@ -7,6 +7,7 @@ import { isRecord } from '../../../shared/core/guards.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { readSettingsOr } from '../../../shared/settings/settings.js'
+import { toolLimitBounds, toolLimitDefaults } from '../../../shared/tools/tool-limits.js'
 import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
 import { createToolSearchModule, toolSearchName, type SearchableTool } from './tool-search.js'
@@ -30,12 +31,18 @@ type ToolSettings = {
   maxExtensions: number
 }
 
-const defaultMaxCalls = 64
-const defaultMaxRounds = 32
-const defaultMaxExtensions = 3
-
-const countSetting = (value: unknown, fallback: number, min = 1) =>
-  typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.round(value)) : fallback
+/**
+ * Reads one limit the way the settings form does: a hand-edited value outside the bounds is clamped
+ * into them instead of being taken literally, so the two never disagree about what a run may spend.
+ */
+const countSetting = (
+  value: unknown,
+  bounds: { readonly min: number; readonly max: number },
+  fallback: number,
+) =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(bounds.max, Math.max(bounds.min, Math.round(value)))
+    : fallback
 
 /** An unreadable or hand-edited settings file falls back to the defaults, never to an error. */
 const readToolSettings = (): ToolSettings => {
@@ -48,10 +55,22 @@ const readToolSettings = (): ToolSettings => {
           Object.entries(stored).filter(([, value]) => typeof value === 'boolean'),
         ) as ToolToggles)
       : {},
-    lazy: raw[settingsKeys.tools.lazy] === true,
-    maxRounds: countSetting(raw[settingsKeys.tools.maxRounds], defaultMaxRounds),
-    maxCalls: countSetting(raw[settingsKeys.tools.maxCalls], defaultMaxCalls),
-    maxExtensions: countSetting(raw[settingsKeys.tools.maxExtensions], defaultMaxExtensions, 0),
+    lazy: raw[settingsKeys.tools.lazy] !== false,
+    maxRounds: countSetting(
+      raw[settingsKeys.tools.maxRounds],
+      toolLimitBounds.maxRounds,
+      toolLimitDefaults.maxRounds,
+    ),
+    maxCalls: countSetting(
+      raw[settingsKeys.tools.maxCalls],
+      toolLimitBounds.maxCalls,
+      toolLimitDefaults.maxCalls,
+    ),
+    maxExtensions: countSetting(
+      raw[settingsKeys.tools.maxExtensions],
+      toolLimitBounds.maxExtensions,
+      toolLimitDefaults.maxExtensions,
+    ),
   }
 }
 
@@ -183,10 +202,9 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
   }
 
   const catalog = (): DeferredTool[] =>
-    [...pending.values()].map((tool) => ({
-      name: tool.name,
-      description: summaryOf(tool.description),
-    }))
+    [...pending.values()]
+      .map((tool) => ({ name: tool.name, description: summaryOf(tool.description) }))
+      .sort((left, right) => left.name.localeCompare(right.name))
   const tools = declared.map((module) => module.create(host))
   // A frozen conversation keeps `tool_search` exactly where it was: it is the last declaration on
   // the first turn, so its presence is decided by that list rather than by what is left to load.

@@ -1,6 +1,7 @@
 // Types and validation shared by the renderer and the main process. Keep this file free of Node
 // imports: the renderer bundles it, and it has no Node runtime to resolve them against.
 import type { ChatThinkingLevel } from '../chat/chat.js'
+import type { ModelModalities } from './model-catalog.js'
 import { chatThinkingLevels } from '../chat/chat.js'
 
 export const providerProtocols = [
@@ -56,6 +57,20 @@ export const defaultModelContextWindow = 128_000
 /** What a model without a declared output budget may produce per reply. */
 export const defaultModelMaxTokens = 8_192
 
+/**
+ * The modalities a request can carry. A catalog entry may name more ("pdf", "video"), and that is
+ * kept in the model file, but only these two reach a provider request.
+ */
+export const requestModalities = ['text', 'image'] as const
+
+export type RequestModality = (typeof requestModalities)[number]
+
+export const isRequestModality = (value: unknown): value is RequestModality =>
+  typeof value === 'string' && (requestModalities as readonly string[]).includes(value)
+
+/** What a model whose modalities were never recorded is assumed to accept. */
+export const defaultModelInput: readonly RequestModality[] = requestModalities
+
 export type ModelDefinition = {
   /** Model id sent to the provider, for example "deepseek-chat". */
   id: string
@@ -79,6 +94,11 @@ export type ModelDefinition = {
    * "ultra", so an endpoint that wants it gets it by renaming `max`.
    */
   thinkingLevelAliases?: ThinkingLevelAliases
+  /**
+   * The modality object the catalog publishes for this id, stored as it was read so the file says
+   * what the model can actually take. Absent keeps the permissive pair.
+   */
+  modalities?: ModelModalities
 }
 
 export type ModelProviderConfig = {
@@ -114,6 +134,31 @@ export type ModelProvidersState = {
   providers: ModelProvider[]
   error: string | null
 }
+
+/**
+ * Whose problem a failed probe is. `region` is the one that leaves the configuration unblamed: the
+ * endpoint was reached and an upstream policy refused the request, so no setting would fix it.
+ */
+export type ModelProviderTestFailure =
+  | 'auth'
+  | 'endpoint'
+  | 'model'
+  | 'quota'
+  | 'rate'
+  | 'region'
+  | 'network'
+  | 'timeout'
+  | 'provider'
+
+/**
+ * What a connectivity probe found. A failure carries the provider's own sentence, because that is
+ * the only text that says whether the key, the endpoint or the model is the wrong one. `reason` is
+ * the classified half of that sentence, for the cases where the answer is not simply "wrong": a
+ * region block or an exhausted quota is not something the form can correct.
+ */
+export type ModelProviderTestResult =
+  | { ok: true; model: string; ms: number }
+  | { ok: false; message: string; reason?: ModelProviderTestFailure }
 
 export type ProviderDraft = {
   /** Absent when creating; the main process generates a stable id. */

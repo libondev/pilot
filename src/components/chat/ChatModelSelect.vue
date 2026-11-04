@@ -110,7 +110,7 @@ const change = (value: unknown) => {
 
     <template v-if="chatEffortLevels.length" #footer>
       <div class="px-1 pb-1.5">
-        <div class="text-xs mb-1.5 text-foreground-secondary">
+        <div class="text-xs mbe-1.5 text-foreground-secondary">
           {{ t('chat.effort.label') }}
         </div>
 

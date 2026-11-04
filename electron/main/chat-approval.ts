@@ -13,7 +13,7 @@ import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettingsOr, updateSettings } from '../../shared/settings/settings.js'
 import { logError } from './log.js'
 import { createPauseRegistry } from './pause-registry.js'
-import { appConfigName, appConfigWriteActions } from './tools/types.js'
+import { pilotConfigName, pilotConfigWriteActions } from './tools/types.js'
 
 /**
  * The gate a tool call passes before it runs: parameter rules first (a dangerous command, a path
@@ -61,7 +61,7 @@ const argsOf = (args: unknown): Record<string, unknown> => (isRecord(args) ? arg
 
 /** A config call names an action rather than a command or a file, and that is what a rule stores. */
 const configActionOf = (tool: string, args: Record<string, unknown>): string | null =>
-  tool === appConfigName && typeof args.action === 'string' ? args.action : null
+  tool === pilotConfigName && typeof args.action === 'string' ? args.action : null
 
 /**
  * A config write is a write: it edits Pilot's own files and can start a process, so the "partial"
@@ -71,7 +71,7 @@ const configActionOf = (tool: string, args: Record<string, unknown>): string | n
 const isConfigWrite = (tool: string, args: Record<string, unknown>) => {
   const action = configActionOf(tool, args)
 
-  return action !== null && appConfigWriteActions.has(action)
+  return action !== null && pilotConfigWriteActions.has(action)
 }
 
 const pathOf = (tool: string, args: Record<string, unknown>): string | null =>
@@ -184,7 +184,7 @@ export const reviewToolCall = (input: {
   // The workspace's own files are not what this touches: it edits Pilot's configuration, which can
   // start a process the next time the app launches, so it asks even though it names no path
   if (isConfigWrite(input.tool, args)) {
-    return { action: 'ask', reason: 'app-config', scope, command }
+    return { action: 'ask', reason: 'pilot-config', scope, command }
   }
 
   if (!guardedTools.has(input.tool)) {

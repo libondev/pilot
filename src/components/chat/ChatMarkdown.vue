@@ -123,8 +123,9 @@ onUnmounted(() => {
   }
 
   a {
-    color: var(--color-blue-900);
+    font-weight: 500;
     text-decoration: underline;
+    color: var(--color-blue-900);
   }
 
   hr {

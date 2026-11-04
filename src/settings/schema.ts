@@ -10,6 +10,7 @@ import { approvalRulesCodec } from '../../shared/settings/approvals.js'
 import { pathSourceCodec } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { zoomPercents } from '../../shared/settings/zoom.js'
+import { toolLimitBounds, toolLimitDefaults } from '../../shared/tools/tool-limits.js'
 import {
   defaultWebSearchProvider,
   isWebSearchProvider,
@@ -52,10 +53,14 @@ const webSearchProviderCodec = z.codec(z.string(), z.enum(webSearchProviders), {
   encode: (value) => value,
 })
 
+// Clamped rather than rejected: the engine clamps the same bounds, so both sides read one number
+const countIn = (value: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, Math.round(value)))
+
 const countCodec = (min: number, max: number) =>
   z.codec(z.number(), z.number().int().min(min).max(max), {
-    decode: (value) => Math.round(value),
-    encode: (value) => Math.round(value),
+    decode: (value) => countIn(value, min, max),
+    encode: (value) => countIn(value, min, max),
   })
 
 // A level belongs to a model, so the file keeps one entry per model and an entry that no longer
@@ -89,28 +94,43 @@ export const settings = {
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
   sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
   zoom: define(settingsKeys.appearance.zoom, z.literal(zoomPercents), 100),
+  // Where a conversation without a folder of its own writes generated files; empty is downloads
+  defaultWorkspaceDir: define(settingsKeys.workspace.defaultDir, z.string().max(4096), ''),
   // A CSS font stack typed by the user; empty keeps the stack global.css falls back to
   uiFont: define(settingsKeys.appearance.uiFont, z.string().max(200), ''),
   codeFont: define(settingsKeys.appearance.codeFont, z.string().max(200), ''),
   // `providerId/modelId`, the key a model is remembered under; provider ids never contain a slash
   chatModel: define(settingsKeys.chat.defaultModel, z.string(), ''),
   chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),
-  chatMode: define(settingsKeys.chat.mode, z.string().max(64), 'agent'),
   sendMode: define(settingsKeys.chat.sendMode, z.enum(['queue', 'interject']), 'queue'),
+  modelSwitchWarning: define(settingsKeys.chat.modelSwitchWarning, z.boolean(), true),
   draftIds: define(settingsKeys.chat.drafts, z.record(z.string(), z.string()), {}),
   // Only the tools the user changed, so a tool added later keeps its own default
   toolToggles: define(settingsKeys.tools.toggles, z.record(z.string(), z.boolean()), {}),
-  // Off: every enabled tool is declared, which is the cheapest thing to reason about
-  lazyTools: define(settingsKeys.tools.lazy, z.boolean(), false),
+  // On: only core tools are declared; the rest load through tool_search when the model needs them
+  lazyTools: define(settingsKeys.tools.lazy, z.boolean(), true),
+  // A "no" is an answer too: the offer is made once and never comes back
+  lazySuggested: define(settingsKeys.tools.lazySuggested, z.boolean(), false),
   // A run that reaches either limit pauses and asks instead of stopping on its own
-  toolMaxRounds: define(settingsKeys.tools.maxRounds, countCodec(1, 200), 24),
-  toolMaxCalls: define(settingsKeys.tools.maxCalls, countCodec(1, 1000), 64),
+  toolMaxRounds: define(
+    settingsKeys.tools.maxRounds,
+    countCodec(toolLimitBounds.maxRounds.min, toolLimitBounds.maxRounds.max),
+    toolLimitDefaults.maxRounds,
+  ),
+  toolMaxCalls: define(
+    settingsKeys.tools.maxCalls,
+    countCodec(toolLimitBounds.maxCalls.min, toolLimitBounds.maxCalls.max),
+    toolLimitDefaults.maxCalls,
+  ),
   // 0 means the run stops at the limit without asking, which is what a hard cap is for
-  toolMaxExtensions: define(settingsKeys.tools.maxExtensions, countCodec(0, 10), 3),
-  // "partial" asks for the writing tools and dangerous commands, "allow" never asks, "ask" always does
+  toolMaxExtensions: define(
+    settingsKeys.tools.maxExtensions,
+    countCodec(toolLimitBounds.maxExtensions.min, toolLimitBounds.maxExtensions.max),
+    toolLimitDefaults.maxExtensions,
+  ),
   toolApprovalMode: define(
     settingsKeys.tools.approvalMode,
-    z.enum(['partial', 'allow', 'ask']),
+    z.enum(['partial', 'ask', 'allow']),
     'partial',
   ),
   // The "always" answers a run stored; the list is shown and revocable in the tools section

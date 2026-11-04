@@ -1,7 +1,8 @@
 import { join } from 'node:path'
+import process from 'node:process'
 
 /**
- * Where the app's own markdown lives. The built-in modes, commands and skills are files in the same
+ * Where the app's own markdown lives. The built-in commands and skills are files in the same
  * format a user writes, so changing one is editing text rather than code.
  *
  * `APP_ROOT` is set once at startup (index.ts): the project root in dev, the asar root when
@@ -9,9 +10,6 @@ import { join } from 'node:path'
  * archive, where `readFileSync` and `readdirSync` read it like any other directory.
  */
 const appRoot = () => process.env.APP_ROOT ?? process.cwd()
-
-/** The modes shipped with the app, as `*.mode.md` files. */
-export const builtinModesDir = () => join(appRoot(), 'resources', 'builtin', 'modes')
 
 /** The slash commands shipped with the app, as `*.md` files. */
 export const builtinCommandsDir = () => join(appRoot(), 'resources', 'builtin', 'commands')

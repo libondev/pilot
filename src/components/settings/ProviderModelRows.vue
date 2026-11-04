@@ -10,7 +10,11 @@ import {
   isChatThinkingLevel,
   modelThinkingLevels,
 } from '../../../shared/chat/chat.js'
-import { fallbackModelLimits, lookupModelLimits } from '../../settings/model-limits.js'
+import {
+  fallbackModelLimits,
+  lookupModelLimits,
+  lookupModelModalities,
+} from '../../settings/model-limits.js'
 
 const props = defineProps<{
   /** The provider the form starts from, as the catalog lookup hint. */
@@ -72,27 +76,32 @@ const canPrefill = (model: ModelDefinition) =>
   catalogOwned.has(model) || (model.contextWindow === undefined && model.maxTokens === undefined)
 
 /**
- * Fills a model's limits once its id is committed. The catalog is the source of truth when it knows
- * the id; a model it has never seen gets the form's fallback instead of an empty field.
+ * Fills what the catalog knows about a model once its id is committed: its limits and the modalities
+ * it accepts. A model it has never seen gets the form's fallback limits and no modality object,
+ * which leaves the permissive pair at request time.
  */
-const fillLimits = async (model: ModelDefinition) => {
+const fillFromCatalog = async (model: ModelDefinition) => {
   const id = model.id.trim()
 
   if (!id || !canPrefill(model)) {
     return
   }
 
-  const limits =
-    (await lookupModelLimits(id, { providerId: props.providerId, baseUrl: props.baseUrl })) ??
-    fallbackModelLimits
+  const hints = { providerId: props.providerId, baseUrl: props.baseUrl }
+  const [limits, modalities] = await Promise.all([
+    lookupModelLimits(id, hints),
+    lookupModelModalities(id, hints),
+  ])
+  const filled = limits ?? fallbackModelLimits
 
   // The id may have moved on, or the user may have typed a limit, while the catalog was loading.
   if (model.id.trim() !== id || !canPrefill(model)) {
     return
   }
 
-  model.contextWindow = limits.context
-  model.maxTokens = limits.output
+  model.contextWindow = filled.context
+  model.maxTokens = filled.output
+  model.modalities = modalities
 
   catalogOwned.set(model, true)
 }
@@ -102,7 +111,7 @@ const fillLimits = async (model: ModelDefinition) => {
 let pendingPrefill = Promise.resolve()
 
 const prefillLimits = (model: ModelDefinition) => {
-  pendingPrefill = pendingPrefill.then(() => fillLimits(model))
+  pendingPrefill = pendingPrefill.then(() => fillFromCatalog(model))
 }
 
 /** The queue save waits for; the parent drains it before building the payload. */
@@ -319,7 +328,7 @@ const setLimit = (
 
           <div
             v-if="thinks(model) && aliasOpen.has(model)"
-            class="mt-1.5 grid grid-cols-[auto_1fr_1fr] items-center gap-x-3 gap-y-1.5"
+            class="mbs-1.5 grid grid-cols-[auto_1fr_1fr] items-center gap-x-3 gap-y-1.5"
           >
             <span />
 

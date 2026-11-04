@@ -8,7 +8,6 @@ export const settingsSections = [
   'instructions',
   'skills',
   'commands',
-  'chatModes',
   'providers',
 ] as const
 
@@ -18,10 +17,16 @@ export const isSettingsSection = (value: unknown): value is SettingsSection =>
   settingsSections.includes(value as SettingsSection)
 
 // Fixed rows a section's page renders, as their label keys; list pages (mcp, instructions,
-// skills, commands, chatModes, providers) show data-driven rows only, so they carry no static
+// skills, commands, providers) show data-driven rows only, so they carry no static
 // entries.
 export const settingsSectionEntries: Partial<Record<SettingsSection, readonly string[]>> = {
-  general: ['settings.cli.label', 'settings.startup.label', 'settings.tray.label'],
+  general: [
+    'settings.defaultWorkspace.label',
+    'settings.cli.label',
+    'settings.startup.label',
+    'settings.tray.label',
+    'settings.modelSwitchWarning.label',
+  ],
   appearance: [
     'settings.motion.label',
     'settings.language.label',

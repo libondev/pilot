@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import type { SkillRow, SkillSourceInfo } from '../../../shared/settings/skills.js'
-import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import ITablerHandFinger from '~icons/tabler/hand-finger'
 import ITablerRefresh from '~icons/tabler/refresh'
-import { containers } from '../../composables/chat/state.js'
+import { fileNameOf } from '../../../shared/core/file-name.js'
+import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
+import { useSectionRefresh } from '../../composables/settings/use-section-refresh.js'
+import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
@@ -27,20 +29,7 @@ const info = ref<Record<string, SkillSourceInfo>>({})
 const rows = ref<SkillRow[]>([])
 const query = ref('')
 
-/**
- * Every saved workspace, not just the open one: a folder or a `.code-workspace` contributes each of
- * its roots, and the default container has no skills of its own to show.
- */
-const workspaces = computed<SettingsWorkspace[]>(() =>
-  containers.value
-    .filter((entry) => entry.kind !== 'default' && entry.roots.length > 0)
-    // Spread: container roots come out of reactive state, and the IPC clone rejects proxies
-    .map((entry) => ({
-      id: entry.id,
-      name: entry.name,
-      roots: [...entry.roots].map((root) => root.path),
-    })),
-)
+const workspaces = useSettingsWorkspaces()
 
 const filteredRows = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -56,8 +45,7 @@ const filteredRows = computed(() => {
 
 type SkillGroup = { key: string; title: string; rows: SkillRow[] }
 
-const headingOf = (title: string, count: number) =>
-  count > 1 ? t('settings.groupTitle', { title, count }) : title
+const headingOf = useGroupTitle()
 
 /**
  * Rows arrive in the order they are shown — everything every workspace sees first, then one block per
@@ -84,8 +72,16 @@ const groups = computed<SkillGroup[]>(() => {
   }))
 })
 
-const refresh = () =>
-  run(async () => {
+// Adding or removing a source changes what has to be loaded; a switch does too, since it changes
+// which sources are enabled. A saved workspace is another set of `.agents/skills` to read.
+const { loading, refresh } = useSectionRefresh(
+  run,
+  () => [
+    paths.value,
+    entries.value.map((entry) => `${entry.path}:${entry.enabled}`),
+    workspaces.value.map((entry) => `${entry.id}:${entry.roots.join(',')}`),
+  ],
+  async () => {
     if (!api) {
       return
     }
@@ -97,17 +93,7 @@ const refresh = () =>
 
     info.value = Object.fromEntries(sourceRows.map((row) => [row.path, row]))
     rows.value = skillRows
-  })
-
-onMounted(refresh)
-// Adding or removing a source changes what has to be loaded; a switch does too, since it changes
-// which sources are enabled
-watch(() => paths.value.join('\n'), refresh)
-watch(() => entries.value.map((entry) => `${entry.path}:${entry.enabled}`).join('\n'), refresh)
-// A saved workspace is another set of `.agents/skills` to read
-watch(
-  () => workspaces.value.map((entry) => `${entry.id}:${entry.roots.join(',')}`).join('\n'),
-  refresh,
+  },
 )
 
 /**
@@ -128,7 +114,7 @@ const setDiscoverable = async (path: string, value: unknown) => {
   }
 }
 
-const nameOf = (path: string) => path.split(/[\\/]/).pop() ?? path
+const nameOf = (path: string) => fileNameOf(path)
 
 const sourceMetaOf = (path: string) => {
   const row = info.value[path]
@@ -213,7 +199,7 @@ const reveal = (path: string) => {
       </SettingRow>
     </div>
 
-    <PNote v-if="!entries.length && !rows.length" :text="t('settings.skills.empty')" />
+    <PNote v-if="!loading && !entries.length && !rows.length" :text="t('settings.skills.empty')" />
 
     <div v-if="rows.length" class="flex flex-col gap-2">
       <PSearchInput

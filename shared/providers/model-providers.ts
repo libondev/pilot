@@ -1,4 +1,5 @@
 import type { ChatThinkingLevel } from '../chat/chat.js'
+import type { ModelModalities } from './model-catalog.js'
 import type {
   ModelDefinition,
   ModelProvider,
@@ -80,6 +81,47 @@ const parseThinkingLevelAliases = (
   return Object.keys(aliases).length > 0 ? aliases : undefined
 }
 
+/** A half-written modality pair would leave the runtime guessing, so both lists have to be there. */
+const parseModalityList = (value: unknown, field: string): string[] => {
+  if (!Array.isArray(value)) {
+    throw new AppError('models.model.modalitiesInvalid', { field })
+  }
+
+  const list: string[] = []
+
+  for (const entry of value) {
+    if (typeof entry !== 'string' || !entry.trim()) {
+      throw new AppError('models.model.modalitiesInvalid', { field })
+    }
+
+    if (!list.includes(entry)) {
+      list.push(entry.trim())
+    }
+  }
+
+  if (list.length === 0) {
+    throw new AppError('models.model.modalitiesInvalid', { field })
+  }
+
+  return list
+}
+
+/** Stored as the catalog publishes it; the runtime projects the input list onto what a request carries. */
+const parseModalities = (value: unknown): ModelModalities | undefined => {
+  if (value === undefined) {
+    return undefined
+  }
+
+  if (!isRecord(value)) {
+    throw new AppError('models.model.modalitiesInvalid', { field: 'modalities' })
+  }
+
+  return {
+    input: parseModalityList(value.input, 'input'),
+    output: parseModalityList(value.output, 'output'),
+  }
+}
+
 const parseModel = (value: unknown): ModelDefinition => {
   if (!isRecord(value) || !isNonEmptyString(value.id)) {
     throw new AppError('models.model.idRequired')
@@ -129,6 +171,7 @@ const parseModel = (value: unknown): ModelDefinition => {
   }
 
   const thinkingLevelAliases = parseThinkingLevelAliases(value.thinkingLevelAliases, levels)
+  const modalities = parseModalities(value.modalities)
 
   return {
     id: value.id.trim(),
@@ -137,6 +180,7 @@ const parseModel = (value: unknown): ModelDefinition => {
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(levels.length > 0 ? { thinkingLevels: levels } : {}),
     ...(thinkingLevelAliases ? { thinkingLevelAliases } : {}),
+    ...(modalities ? { modalities } : {}),
   }
 }
 

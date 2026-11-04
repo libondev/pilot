@@ -1,9 +1,13 @@
 import type {
   ModelProvider,
   ModelProvidersState,
+  ModelProviderTestFailure,
+  ModelProviderTestResult,
 } from '../../shared/providers/model-provider-schema.js'
+import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { ipcMain } from 'electron'
 import { AppError } from '../../shared/core/app-error.js'
+import { messageOf } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import {
   createProviderId,
@@ -14,9 +18,11 @@ import {
   saveModelProvider,
   setModelProviderDisabled,
 } from '../../shared/providers/model-providers.js'
+import { createModelRuntime } from '../../shared/providers/model-runtime.js'
 import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
+import { providerFetch } from './provider-fetch.js'
 
 let store: FileStore<ModelProvider[]> | undefined
 
@@ -146,6 +152,161 @@ export const deleteProviderById = async (id: string): Promise<ModelProvidersStat
     return snapshot()
   })
 
+/**
+ * pi keeps the provider's HTTP status in the sentence, as `<status>: <body>` or with a provider
+ * prefix, so the first four-hundred code is the status the request ended with.
+ */
+const statusIn = (text: string) => {
+  const match = /[^\d]?([45]\d{2})(?=[\s:)]|$)/.exec(text)
+
+  return match ? Number(match[1]) : undefined
+}
+
+/**
+ * The provider's own sentence is what the user reads; this only says whose problem it is. A
+ * region block or an exhausted quota is named because no field in the form can fix it, while an
+ * unclassified failure stays on the raw sentence instead of guessing.
+ */
+const testFailureReason = (message: string): ModelProviderTestFailure | undefined => {
+  const text = message.toLowerCase()
+  const status = statusIn(text)
+
+  if (/unsupported_country_region_territory|country, region, or territory not supported/.test(text)) {
+    return 'region'
+  }
+
+  if (/insufficient_quota|exceeded your current quota|credit balance|billing|out of credits/.test(text)) {
+    return 'quota'
+  }
+
+  if (status === 429 || /rate limit|too many requests/.test(text)) {
+    return 'rate'
+  }
+
+  if (/model[_ ]not[_ ]found|no such model|model .*(not found|does not exist|not exist)/.test(text)) {
+    return 'model'
+  }
+
+  if (
+    status === 401 ||
+    status === 403 ||
+    /invalid[_ ]api[_ ]key|incorrect api key|unauthorized|authentication|permission denied|not authorized/.test(
+      text,
+    )
+  ) {
+    return 'auth'
+  }
+
+  if (status === 404) {
+    return 'endpoint'
+  }
+
+  if (status !== undefined && status >= 500) {
+    return 'provider'
+  }
+
+  if (
+    /econnrefused|enotfound|econnreset|etimedout|fetch failed|network error|socket hang up|getaddrinfo|certificate/.test(
+      text,
+    )
+  ) {
+    return 'network'
+  }
+
+  return undefined
+}
+
+/** Enough of a reply to prove the path works, and small enough that the bill is invisible. */
+const probeTokens = 16
+
+/** A person is watching this one, so it gives up long before the chat's own connection timeout. */
+const probeTimeoutMs = 10_000
+
+const probePrompt = 'ping'
+
+/**
+ * One tiny request through the same runtime, fetch and protocol adapter a chat uses: a check that
+ * took a different route would prove the wrong thing. A switched-off provider is probed as enabled —
+ * deciding whether to switch it back on is the reason to test it. The key never leaves the main
+ * process; only the provider's own sentence comes back.
+ */
+export const testProviderById = async (id: string): Promise<ModelProviderTestResult> => {
+  const provider = readModelProviders().find((entry) => entry.id === id)
+
+  if (!provider) {
+    throw new AppError('models.provider.notFound', { id })
+  }
+
+  const definition = provider.models[0]
+
+  if (!definition) {
+    return { ok: false, message: 'This provider has no model to test.' }
+  }
+
+  const models = createModelRuntime([{ ...provider, disabled: false }], (entry) =>
+    entry.credentialId ? credentialStore.get(entry.credentialId) : undefined,
+  )
+  const model = models.getModel(provider.id, definition.id)
+
+  if (!model) {
+    return { ok: false, message: 'This provider has no model to test.' }
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), probeTimeoutMs)
+  const started = Date.now()
+
+  try {
+    const stream = models.streamSimple(
+      model,
+      { messages: [{ role: 'user', content: probePrompt, timestamp: started }] },
+      {
+        maxTokens: Math.min(probeTokens, model.maxTokens),
+        signal: controller.signal,
+        fetch: providerFetch,
+      },
+    )
+
+    let final: AssistantMessage | undefined
+
+    for await (const event of stream) {
+      if (event.type === 'done') {
+        final = event.message
+      } else if (event.type === 'error') {
+        final = event.error
+      }
+    }
+
+    if (!final) {
+      final = await stream.result()
+    }
+
+    // Our own abort reads as a user stop to the adapter, so it has to be answered before the stop
+    // reason is read: otherwise a silent endpoint would count as a passing test.
+    if (controller.signal.aborted) {
+      return {
+        ok: false,
+        message: `No answer within ${probeTimeoutMs / 1000}s.`,
+        reason: 'timeout',
+      }
+    }
+
+    if (final.stopReason === 'error') {
+      const message = final.errorMessage ?? 'The provider rejected the request.'
+
+      return { ok: false, message, reason: testFailureReason(message) }
+    }
+
+    return { ok: true, model: definition.name || definition.id, ms: Date.now() - started }
+  } catch (error) {
+    const message = messageOf(error)
+
+    return { ok: false, message, reason: testFailureReason(message) }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export const registerModelProviders = () => {
   const models = createFileStore(modelProvidersFile(), readModelProviders, [])
   store = models
@@ -186,5 +347,9 @@ export const registerModelProviders = () => {
 
   ipcMain.handle(ipcChannels.models.delete, (_event, value: unknown) =>
     deleteProviderById(typeof value === 'string' ? value : ''),
+  )
+
+  ipcMain.handle(ipcChannels.models.test, (_event, value: unknown) =>
+    testProviderById(typeof value === 'string' ? value : ''),
   )
 }

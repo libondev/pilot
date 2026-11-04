@@ -7,8 +7,8 @@ import type {
   UserMessage,
 } from '@earendil-works/pi-ai'
 import { titleFromReply } from '../../shared/chat/chat-title.js'
-import { textOf } from './chat-compaction.js'
 import { logError } from './log.js'
+import { textOf } from './message-text.js'
 import { providerFetch } from './provider-fetch.js'
 
 const promptLength = 1200

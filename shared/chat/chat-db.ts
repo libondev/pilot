@@ -16,7 +16,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 25
+const schemaVersion = 30
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
@@ -29,7 +29,6 @@ const effortCheckValues = chatThinkingLevels.map((level) => `'${level}'`).join('
 // it from the start; the ALTER entry below stays for databases created before it existed.
 const sessionsBody = `
   id          text    primary key,
-  version     integer not null,
   title       text    not null,
   created_at  text    not null,
   updated_at  text    not null,
@@ -43,9 +42,6 @@ const sessionsBody = `
   model_id    text    not null,
   effort      text    not null default 'off'
                       check (effort in (${effortCheckValues})),
-  -- The conversation's agent mode: 'agent' by default, or the id of a user-defined mode file. No
-  -- CHECK on purpose — the set of ids is open, and a mode whose file was deleted falls back.
-  mode        text    not null default 'agent',
   container_id text,
   -- The todoList tool's plan, as JSON; null on every conversation that never had one.
   todos       text,
@@ -53,6 +49,8 @@ const sessionsBody = `
   -- Providers cache that prefix, and a prompt rebuilt per turn throws the cache away. Null until the
   -- first run stores one, and on conversations started before that was recorded.
   system_prompt text,
+  -- Which build wrote that prompt; kept out of the text so the model never sees it.
+  prompt_stamp text,
   -- The same for the tool declarations, as a JSON array in the order they were sent. A load appends
   -- to it; a toggle only reaches a new conversation.
   tool_names text,
@@ -68,7 +66,7 @@ const sessionsBody = `
 // The copy statement names columns explicitly: an `insert ... select *` breaks once a column lands
 // mid-table in the schema but sits at the end of an older database that got it via ALTER.
 const sessionsColumns =
-  'id, version, title, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, mode, container_id, todos, system_prompt, tool_names, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens'
+  'id, title, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, todos, system_prompt, prompt_stamp, tool_names, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens'
 
 const schema = `
 create table if not exists containers (
@@ -93,7 +91,6 @@ create table if not exists messages (
   session_id         text    not null references sessions (id) on delete cascade,
   seq                integer not null,
   role               text    not null check (role in ('user', 'assistant')),
-  content            text    not null,
   parts              text,
   created_at         text    not null,
   error              text,
@@ -124,16 +121,12 @@ create table if not exists runs (
 
 create index if not exists runs_open on runs (ended_at) where ended_at is null;
 
--- Two things live here: a conversation that was opened but never sent (provider_id/model_id set),
--- and the unsent text of any conversation, including a started one (provider_id/model_id null).
--- Neither is a session, so an abandoned draft can never show up as an empty conversation.
+-- A conversation's unsent text, and a New chat's box before its first message. The row is keyed by
+-- the draft id the renderer keeps per workspace, so it is reachable from there and never listed.
 create table if not exists drafts (
   id          text primary key,
-  text        text not null default '',
-  -- The mention HTML, only when the box held chips; null on every row typed without one
-  html        text,
-  provider_id text,
-  model_id    text,
+  -- The box's mention HTML: the whole draft, chips included. Empty means the box was empty.
+  html        text not null default '',
   created_at  text not null,
   updated_at  text not null
 ) strict;
@@ -146,7 +139,6 @@ create index if not exists drafts_by_updated on drafts (updated_at);
 create table if not exists checkpoints (
   id         text    primary key,
   session_id text    not null references sessions (id) on delete cascade,
-  message_id text    not null,
   seq        integer not null,
   created_at text    not null
 ) strict;
@@ -160,7 +152,6 @@ create table if not exists checkpoint_files (
   checkpoint_id text    not null references checkpoints (id) on delete cascade,
   path          text    not null,
   before_hash   text,
-  existed       integer not null,
   after_hash    text,
   primary key (checkpoint_id, path)
 ) strict;
@@ -209,7 +200,7 @@ const addedColumns = [
   },
   { table: 'sessions', column: 'unread', definition: 'integer not null default 0' },
   { table: 'drafts', column: 'container_id', definition: 'text' },
-  { table: 'drafts', column: 'html', definition: 'text' },
+  { table: 'drafts', column: 'html', definition: "text not null default ''" },
   { table: 'containers', column: 'icon', definition: 'text' },
   // Null on every row written before parts existed; those messages render their plain text.
   { table: 'messages', column: 'parts', definition: 'text' },
@@ -227,12 +218,12 @@ const addedColumns = [
   { table: 'messages', column: 'context_breakdown', definition: 'text' },
   // Every row written before this column existed is a finished reply.
   { table: 'messages', column: 'finished', definition: 'integer not null default 1' },
-  // Every conversation predating modes runs in the full-tool default. No CHECK: ids are open.
-  { table: 'sessions', column: 'mode', definition: "text not null default 'agent'" },
   // Null on every conversation written before the todoList tool existed: no plan to show.
   { table: 'sessions', column: 'todos', definition: 'text' },
   // Null on every conversation that started before the prompt was frozen: its next turn stores one.
   { table: 'sessions', column: 'system_prompt', definition: 'text' },
+  // Null on every conversation from before the stamp was tracked: its next run rebuilds the prompt.
+  { table: 'sessions', column: 'prompt_stamp', definition: 'text' },
   // The same for the tool declarations, stored as a JSON array of names.
   { table: 'sessions', column: 'tool_names', definition: 'text' },
   // Null on every conversation that was never compacted: it replays its full history.
@@ -248,24 +239,6 @@ const missingColumns = (db: DatabaseSync) =>
 
     return !columns.some((info) => info.name === column)
   })
-
-/** Whether the sessions table still carries the closed mode CHECK a v22 build created. */
-const hasModeCheck = (db: DatabaseSync) => {
-  const row = db
-    .prepare("select sql from sqlite_master where type = 'table' and name = 'sessions'")
-    .get() as { sql?: string } | undefined
-
-  return Boolean(row?.sql?.includes('check (mode in'))
-}
-
-/** Rows in `messages`, or 0 before the table exists. */
-const messageCount = (db: DatabaseSync) => {
-  try {
-    return Number((db.prepare('select count(*) as c from messages').get() as { c: number }).c)
-  } catch {
-    return 0
-  }
-}
 
 // The effort CHECK is baked in when the table is created: `create table if not exists` never
 // refreshes it, and the column already existing means no ALTER runs, so a level added to
@@ -374,15 +347,6 @@ const migrate = (db: DatabaseSync) => {
     return
   }
 
-  // Dropping `sessions` cascades into `messages` and `runs` while foreign keys are on, and
-  // `pragma foreign_keys` is a no-op inside a transaction — so the switch has to happen before the
-  // BEGIN rather than around the DROP. Getting this wrong once deleted every message on disk.
-  const rebuildSessions = hasModeCheck(db)
-
-  if (rebuildSessions) {
-    db.exec('pragma foreign_keys = off')
-  }
-
   db.exec('begin immediate')
 
   try {
@@ -407,26 +371,6 @@ const migrate = (db: DatabaseSync) => {
     db.exec('drop table if exists run_chunks')
     db.exec('drop table if exists run_parts')
 
-    // A mode id is the name of a user-defined file, so the closed CHECK a v22 table carries would
-    // reject every custom mode. The rebuild copies every column and drops the constraint with the
-    // table it lived on; the foreign keys were turned off before this transaction began.
-    if (rebuildSessions) {
-      const before = messageCount(db)
-
-      db.exec(`create table sessions_new (${sessionsBody}) strict`)
-      db.prepare(
-        `insert into sessions_new (${sessionsColumns}) select ${sessionsColumns} from sessions`,
-      ).run()
-      db.exec('drop table sessions')
-      db.exec('alter table sessions_new rename to sessions')
-
-      // The rebuild moves conversations, never their transcript: a count that shrank means the
-      // switch above did not take, so the rollback is what keeps the messages
-      if (messageCount(db) < before) {
-        throw new Error('sessions rebuild lost messages')
-      }
-    }
-
     splitRunStatus(db)
     upgradeRoots(db)
 
@@ -444,10 +388,6 @@ const migrate = (db: DatabaseSync) => {
     db.exec('rollback')
 
     throw error
-  } finally {
-    if (rebuildSessions) {
-      db.exec('pragma foreign_keys = on')
-    }
   }
 }
 

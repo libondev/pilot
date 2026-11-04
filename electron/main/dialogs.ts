@@ -15,3 +15,21 @@ export const pickPaths = async (options: OpenDialogOptions): Promise<string[]> =
 
   return picked.canceled ? [] : picked.filePaths.map(canonicalPath)
 }
+
+/**
+ * A Markdown source: a folder to scan, or the files themselves. Instructions are the one list that
+ * takes no folder, and the one that also accepts `.mdx`, so the caller says what its list holds.
+ */
+export const pickMarkdownSources = ({
+  directories = true,
+  extensions = ['md'],
+}: {
+  directories?: boolean
+  extensions?: string[]
+} = {}) =>
+  pickPaths({
+    properties: directories
+      ? ['openFile', 'openDirectory', 'multiSelections']
+      : ['openFile', 'multiSelections'],
+    filters: [{ name: 'Markdown', extensions }],
+  })

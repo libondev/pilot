@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { openChatContainer } from '../composables/chat/conversations.js'
 import { chatContainers } from '../composables/chat/state.js'
 import { useContainerName } from '../composables/layout/use-sidebar-tree.js'
+import { defaultWorkspaceDir } from '../composables/use-default-workspace.js'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -16,7 +17,7 @@ const detailOf = (container: ChatContainer) => {
   }
 
   if (container.kind === 'default') {
-    return t('chat.defaultWorkspaceHint')
+    return defaultWorkspaceDir.value || t('chat.defaultWorkspaceHint')
   }
 
   return container.file ?? container.roots.map((root) => root.name ?? root.path).join(', ')
@@ -39,9 +40,9 @@ const add = async (kind: 'folder' | 'workspace') => {
   <section class="h-full min-h-0 overflow-y-auto">
     <div class="mx-auto max-w-2xl px-6 py-16">
       <h1 class="text-lg font-medium text-foreground">{{ t('chat.pickWorkspace') }}</h1>
-      <p class="mt-1 text-sm text-foreground-secondary">{{ t('chat.pickWorkspaceHint') }}</p>
+      <p class="mbs-1 text-sm text-foreground-secondary">{{ t('chat.pickWorkspaceHint') }}</p>
 
-      <div class="my-3 flex items-center gap-2 -ml-2.5">
+      <div class="my-3 flex items-center gap-2 -ms-2.5">
         <PButton variant="ghost" class="text-sm" @click="add('folder')">
           <template #prefix>
             <ITablerFolderPlus />

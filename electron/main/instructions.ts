@@ -15,11 +15,11 @@ import { basename, dirname, join, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { workspaceInstructionFile } from '../../shared/settings/instructions.js'
-import { parsePathSources } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettingsOr, updateSettings } from '../../shared/settings/settings.js'
 import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
-import { pickPaths } from './dialogs.js'
+import { pickMarkdownSources } from './dialogs.js'
+import { pathSourceEntries } from './path-sources.js'
 
 /**
  * Instruction files, gathered for one run: the enabled ones the user added — the machine-wide
@@ -31,6 +31,8 @@ import { pickPaths } from './dialogs.js'
 export type InstructionFile = {
   path: string
   content: string
+  /** Which priority tier the prompt puts the file in: a user-added source or a discovered workspace chain. */
+  scope: 'user' | 'workspace'
 }
 
 /**
@@ -242,7 +244,7 @@ const rootChain = (root: string): { path: string; content: string; tier: Instruc
 
 /** The list as stored. A run only pays for the enabled ones, the settings page for all of them. */
 const instructionEntries = (): PathSourceEntry[] =>
-  parsePathSources(readSettingsOr()[settingsKeys.instructions.files])
+  pathSourceEntries(settingsKeys.instructions.files)
 
 /**
  * The files a run of this workspace uses, deduplicated by their real path: a file added by hand that
@@ -254,7 +256,7 @@ export const instructionFiles = (roots: readonly NamedRoot[]): InstructionFile[]
   const files: InstructionFile[] = []
   const seen = new Set<string>()
 
-  const add = (file: { path: string; content: string }) => {
+  const add = (file: { path: string; content: string }, scope: InstructionFile['scope']) => {
     const path = canonicalPath(file.path)
 
     if (seen.has(path)) {
@@ -262,7 +264,7 @@ export const instructionFiles = (roots: readonly NamedRoot[]): InstructionFile[]
     }
 
     seen.add(path)
-    files.push({ path, content: file.content })
+    files.push({ path, content: file.content, scope })
   }
 
   for (const entry of instructionEntries()) {
@@ -270,14 +272,14 @@ export const instructionFiles = (roots: readonly NamedRoot[]): InstructionFile[]
       const content = readText(entry.path)
 
       if (content !== null) {
-        add({ path: entry.path, content: stripBom(content) })
+        add({ path: entry.path, content: stripBom(content) }, 'user')
       }
     }
   }
 
   for (const root of roots) {
     for (const file of rootChain(root.path)) {
-      add(file)
+      add(file, 'workspace')
     }
   }
 
@@ -343,10 +345,7 @@ const inspectInstructionFiles = (paths: readonly string[]): InstructionFileInfo[
   })
 
 const pickInstructionFiles = () =>
-  pickPaths({
-    properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'mdx'] }],
-  })
+  pickMarkdownSources({ directories: false, extensions: ['md', 'markdown', 'mdx'] })
 
 export const registerInstructions = () => {
   // Before the window opens, so the settings page lists the file from its first render

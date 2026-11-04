@@ -13,10 +13,12 @@ import type {
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
 import { parseModelValue } from '../../shared/chat/chat.js'
+import { messageOf } from '../../shared/core/guards.js'
 import { reviewToolCall } from './chat-approval.js'
 import { pruneToolResults, toolResultText } from './chat-prune.js'
 import { toolOutputOf } from './chat-tools.js'
 import { instructionFiles } from './instructions.js'
+import { textOf } from './message-text.js'
 import { providerFetch } from './provider-fetch.js'
 import { instructionsHint } from './system-prompt.js'
 import { resolveTools } from './tools/index.js'
@@ -53,14 +55,6 @@ const systemPromptOf = (roots: readonly NamedRoot[]) =>
   ]
     .filter(Boolean)
     .join('\n\n')
-
-/** The prose of a finished reply; tool calls and reasoning are not part of the conclusion. */
-const answerTextOf = (message: AssistantMessage) =>
-  message.content
-    .filter((block) => block.type === 'text')
-    .map((block) => block.text)
-    .join('\n')
-    .trim()
 
 /**
  * The model the sub-agent runs on. The user's pick wins while it still resolves; a model that was
@@ -162,7 +156,7 @@ export const runExplore = async (input: {
     }
 
     if (current.stopReason !== 'toolUse' || !calls.length || input.signal.aborted) {
-      answer = answer.trim() || answerTextOf(current)
+      answer = answer.trim() || textOf(current, '\n').trim()
       break
     }
 
@@ -202,7 +196,7 @@ export const runExplore = async (input: {
             output = toolOutputOf(result)
             isError = result.isError === true
           } catch (error) {
-            output = error instanceof Error ? error.message : String(error)
+            output = messageOf(error)
             isError = true
           }
         }

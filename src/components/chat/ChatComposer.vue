@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { WorkspaceRoot } from '../../../shared/chat/chat.js'
+import type { ChatModelRef, WorkspaceRoot } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { ChatAttachment } from '../../composables/chat/session.js'
@@ -43,13 +43,13 @@ import {
 } from '../../composables/chat/files.js'
 import { chatSkills, loadChatSkills } from '../../composables/chat/skills.js'
 import { chatContainers } from '../../composables/chat/state.js'
-import { useChatModes } from '../../composables/chat/use-chat-modes.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { lookupModelVision } from '../../settings/model-limits.js'
 import ChatApprovalSelect from './ChatApprovalSelect.vue'
 import ChatContextUsage from './ChatContextUsage.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
+import ChatModelSwitchDialog from './ChatModelSwitchDialog.vue'
 
 /** The composer is the input surface of the open conversation: the message box, the model picker
  * (which carries the effort slider) and the context gauge. Sending is emitted, so the page owns
@@ -72,6 +72,51 @@ const {
 } = chat
 
 const currentModel = computed(() => activeChat.value?.session.model)
+
+const pendingModel = ref<ChatModelRef | null>(null)
+
+// A switch on a conversation with history starts a new cache prefix on the new model. Warn before
+// paying for that; a draft has nothing cached and switches straight away.
+const onModelChange = (value: ChatModelRef) => {
+  const current = activeChat.value
+
+  if (!current || !value || current.streaming) {
+    return
+  }
+
+  if (
+    current.session.model &&
+    current.session.model.providerId === value.providerId &&
+    current.session.model.modelId === value.modelId
+  ) {
+    return
+  }
+
+  if (!appSettings.value.modelSwitchWarning) {
+    void chat.setModel(value)
+    return
+  }
+
+  if (!current.session.messages.length) {
+    void chat.setModel(value)
+    return
+  }
+
+  pendingModel.value = value
+}
+
+const confirmModelSwitch = (dontAsk: boolean) => {
+  const target = pendingModel.value
+  pendingModel.value = null
+
+  if (dontAsk) {
+    void setSetting('modelSwitchWarning', false)
+  }
+
+  if (target) {
+    void chat.setModel(target)
+  }
+}
 
 // Advisory only: the catalog says the model cannot see, so the box says so before a request fails.
 // Looked up when there is an image to warn about, which is also what keeps the catalog unparsed until
@@ -106,13 +151,6 @@ watch(
 // resend, the message itself) keeps speaking plain text.
 const composerHtml = ref(sessionHtml.value || escapePlainTextAsHtml(chatComposer.value))
 
-/** Only HTML that carries chips is worth storing: plain text can be escaped back into place. */
-const markupOf = (html: string) => {
-  const text = mentionHtmlToText(html)
-
-  return html === escapePlainTextAsHtml(text) ? '' : html
-}
-
 watch(sessionHtml, (html) => {
   if (html && html !== composerHtml.value) {
     composerHtml.value = html
@@ -143,7 +181,7 @@ const editorOf = () =>
 
 const onInput = (html: string) => {
   composerHtml.value = html
-  chat.setComposer(mentionHtmlToText(html), markupOf(html))
+  chat.setComposer(mentionHtmlToText(html), html)
   historyStep = 0
 }
 
@@ -213,7 +251,7 @@ const focus = () => {
 
 const writeComposer = (html: string) => {
   composerHtml.value = html
-  chat.setComposer(mentionHtmlToText(html), markupOf(html))
+  chat.setComposer(mentionHtmlToText(html), html)
 
   // pxd swaps the editor's content when the model value changes and leaves the caret where it was
   void nextTick(() => {
@@ -675,35 +713,6 @@ const onModeChange = (value: unknown) => {
   }
 }
 
-// The agent mode of the conversation itself: plan researches, agent applies, debug investigates.
-const { modes: chatModes } = useChatModes()
-
-const agentModeOptions = computed(() =>
-  chatModes.value.map((mode) => ({
-    value: mode.id,
-    label: mode.label,
-    ...(mode.description ? { description: mode.description } : {}),
-  })),
-)
-
-// A mode whose file was deleted falls back to the full-tool default. Before the list has arrived the
-// stored id is shown as it is: falling back to agent there would let a click overwrite the mode the
-// conversation is actually in.
-const agentMode = computed(() => {
-  const current = activeChat.value?.session.mode ?? 'agent'
-
-  return !agentModeOptions.value.length ||
-    agentModeOptions.value.some((option) => option.value === current)
-    ? current
-    : 'agent'
-})
-
-const onAgentModeChange = (value: unknown) => {
-  if (typeof value === 'string' && value.length > 0) {
-    void chat.setMode(value)
-  }
-}
-
 const submit = () => {
   if (sendBtnDisabled.value) {
     return
@@ -921,27 +930,11 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
     </PMention>
 
     <div class="flex items-center gap-1.5">
-      <PSelect
-        class="w-max"
-        variant="ghost"
-        position="top-start"
-        max-width="280"
-        :suffix-icon="false"
-        :model-value="agentMode"
-        :options="agentModeOptions"
-        :aria-label="t('chat.agentMode')"
-        @update:model-value="onAgentModeChange"
-      >
-        <template #prefix>
-          <ITablerBlendMode />
-        </template>
-      </PSelect>
-
       <ChatApprovalSelect />
 
       <div class="flex-1" />
 
-      <ChatModelSelect :model-value="currentModel" @update:model-value="chat.setModel" />
+      <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
 
       <ChatContextUsage />
 
@@ -956,5 +949,12 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         <component :is="mainIsStop ? ITablerPlayerStopFilled : actionIcon" />
       </PSplitButton>
     </div>
+
+    <ChatModelSwitchDialog
+      :target="pendingModel"
+      :message-count="activeChat?.session.messages.length ?? 0"
+      @close="pendingModel = null"
+      @confirm="confirmModelSwitch"
+    />
   </div>
 </template>

@@ -18,16 +18,14 @@ import type { AgentTool } from '@earendil-works/pi-agent-core'
  * module because the approval gate has to recognise a config write without importing the tool, its
  * MCP manager and its file writers just to learn which calls write.
  */
-export const appConfigName = 'app_config'
+export const pilotConfigName = 'pilot_config'
 
 /** Every action the tool accepts; the schema is built from this list. */
-export const appConfigActions = [
+export const pilotConfigActions = [
   'settings.get',
   'settings.set',
   'command.save',
   'command.delete',
-  'mode.save',
-  'mode.delete',
   'mcp.list',
   'mcp.save',
   'mcp.delete',
@@ -37,12 +35,10 @@ export const appConfigActions = [
  * The actions that change something. Everything else only reads, which is what lets the gate ask
  * for a config write and let a lookup through. A new action belongs in one of the two lists.
  */
-export const appConfigWriteActions: ReadonlySet<string> = new Set([
+export const pilotConfigWriteActions: ReadonlySet<string> = new Set([
   'settings.set',
   'command.save',
   'command.delete',
-  'mode.save',
-  'mode.delete',
   'mcp.save',
   'mcp.delete',
 ])

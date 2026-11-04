@@ -90,10 +90,10 @@ export const findModule = defineTool({
     'Find files whose path matches a glob pattern.',
     "Use it to locate files by name or shape — '*.ts', '**/*.json', 'src/**/*.test.ts'.",
     'Returns paths relative to the searched folder, one per line, shallowest first, at most 300 — pass a larger limit or a narrower path when you need more.',
-    'Generated folders are skipped, and so is whatever the project ignores: in a Git working tree its own rules apply, otherwise the .gitignore files of the tree — the same set the @ file list uses.',
+    'Skips generated and ignored folders.',
   ].join(' '),
   group: 'workspace',
-  core: true,
+  core: false,
   schema: z.object({
     pattern: z
       .string()

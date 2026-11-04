@@ -213,7 +213,7 @@ onMounted(() => {
               </PButton>
 
               <PToggle
-                class="mr-1"
+                class="me-1"
                 :model-value="!isDisabled(server)"
                 :disabled="busy[server.id]"
                 :aria-label="t('settings.mcp.enable')"

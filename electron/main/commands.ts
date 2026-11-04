@@ -3,13 +3,9 @@ import { basename } from 'node:path'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
 import { allCommandRows, commandRows, inspectCommandSources } from './command-discovery.js'
-import { pickPaths } from './dialogs.js'
+import { pickMarkdownSources } from './dialogs.js'
 
-const pickCommandSources = () =>
-  pickPaths({
-    properties: ['openFile', 'openDirectory', 'multiSelections'],
-    filters: [{ name: 'Markdown', extensions: ['md'] }],
-  })
+const pickCommandSources = () => pickMarkdownSources()
 
 export const registerCommands = () => {
   ipcMain.handle(ipcChannels.commands.list, (_event, roots: unknown) =>

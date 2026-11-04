@@ -1,6 +1,6 @@
 import type { ChatModelCatalog, ChatModelRef } from '../../../shared/chat/chat.js'
 import { computed, readonly, ref } from 'vue'
-import { modelValueOf } from '../../../shared/chat/chat.js'
+import { modelValueOf, sameModel } from '../../../shared/chat/chat.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 
@@ -21,10 +21,7 @@ export const availableModels = computed(() =>
 )
 
 const modelChoiceOf = (model: ChatModelRef | null | undefined) =>
-  model &&
-  catalog.value.models.find(
-    (entry) => entry.providerId === model.providerId && entry.modelId === model.modelId,
-  )
+  model && catalog.value.models.find((entry) => sameModel(entry, model))
 
 /**
  * The effort stops a model offers: the slider's option list, exactly what the model declares, `off`

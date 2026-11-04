@@ -14,8 +14,6 @@ import type {
   ChatRollbackRestore,
   ChatSessionState,
   ChatSessionSummary,
-  ChatAgentMode,
-  ChatModeInfo,
   ChatThinkingLevel,
   ChatModelCatalog,
   WorkspaceRoot,
@@ -24,7 +22,11 @@ import type { MentionFile } from '../chat/file-mention.js'
 import type { CommandRow, CommandSourceInfo, CommandTemplate } from '../commands/commands.js'
 import type { CredentialInfo, ProtectorAvailability } from '../credentials/credentials.js'
 import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
-import type { ModelProvidersState, ProviderDraft } from '../providers/model-provider-schema.js'
+import type {
+  ModelProvidersState,
+  ModelProviderTestResult,
+  ProviderDraft,
+} from '../providers/model-provider-schema.js'
 import type { InstructionChain, InstructionFileInfo } from '../settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../settings/settings-schema.js'
 import type { SkillRow, SkillSourceInfo } from '../settings/skills.js'
@@ -67,6 +69,10 @@ export type ElectronApi = {
   settings: {
     get: () => Promise<FileState<Settings>>
     update: (patch: SettingsPatch) => Promise<void>
+    /** Opens the native folder picker. Empty when the user cancels; the path comes back canonical. */
+    pickFolder: () => Promise<string>
+    /** The system downloads folder, the default for files a conversation generates. */
+    downloadsDir: () => Promise<string>
     onChange: (callback: (state: FileState<Settings>) => void) => () => void
   }
   log: {
@@ -161,6 +167,8 @@ export type ElectronApi = {
     save: (draft: ProviderDraft) => Promise<ModelProvidersState>
     setDisabled: (id: string, disabled: boolean) => Promise<ModelProvidersState>
     delete: (id: string) => Promise<ModelProvidersState>
+    /** One tiny request through the path a chat takes; the answer is the provider's own words. */
+    test: (id: string) => Promise<ModelProviderTestResult>
     onChange: (callback: (state: ModelProvidersState) => void) => () => void
   }
   chat: {
@@ -193,8 +201,8 @@ export type ElectronApi = {
     setActive: (id: string | null) => void
     /** The draft conversation or unsent text stored under `id`, or undefined when there is neither. */
     draft: (id: string) => Promise<ChatDraft | undefined>
-    /** The box as it stands: the plain text, plus the mention HTML when it holds chips. */
-    saveDraftText: (id: string, text: string, html: string, containerId: string) => Promise<void>
+    /** The box as it stands, as mention HTML: the draft itself, chips and text together. */
+    saveDraft: (id: string, html: string, containerId: string) => Promise<void>
     /** The pictures of an unsent prompt, kept as files beside the draft rather than in its row. */
     draftImages: (id: string) => Promise<ChatDraftImage[]>
     /** The whole set as the box holds it: files already stored are left alone, the rest are deleted. */
@@ -205,7 +213,6 @@ export type ElectronApi = {
       containerId: string,
       model: ChatModelRef,
       effort: ChatThinkingLevel,
-      mode: ChatAgentMode,
       /** Empty when the prompt is only images. */
       text: string,
       images: readonly ChatImage[],
@@ -264,14 +271,6 @@ export type ElectronApi = {
     setModel: (id: string, model: ChatModelRef) => Promise<ChatSessionState>
     /** How hard the model thinks on the next request; `off` never asks. */
     setEffort: (id: string, effort: ChatThinkingLevel) => Promise<ChatSessionState>
-    /** The conversation's agent mode; a mode may restrict the run to a set of tools. */
-    setMode: (id: string, mode: ChatAgentMode) => Promise<ChatSessionState>
-    /** Every mode a conversation can run in: the built-ins, then the user's `~/.agents` files. */
-    modes: () => Promise<ChatModeInfo[]>
-    /** Shows a mode file in the OS file manager. A built-in has no file, so it is not called for one. */
-    revealMode: (file: string) => Promise<void>
-    /** Opens the folder mode files live in, creating it when the user has none yet. */
-    openModesFolder: () => Promise<void>
     /** Drops the frozen prompt and tool list; the next run rebuilds both from current settings. */
     refreshContext: (id: string) => Promise<void>
     /** Sets the conversation's title, replacing the one derived from its first message. */

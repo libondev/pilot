@@ -2,6 +2,7 @@ import type {
   ModelCatalog,
   ModelCatalogEntry,
   ModelCatalogProvider,
+  ModelModalities,
 } from '../../shared/providers/model-catalog.js'
 import {
   defaultModelContextWindow,
@@ -228,6 +229,23 @@ export const lookupModelVision = async (
   }
 
   return undefined
+}
+
+/**
+ * The modalities the catalog publishes for `id`, resolved the way the limits are. Undefined means
+ * the model is unknown, which leaves the saved model without a modality object.
+ */
+export const lookupModelModalities = async (
+  id: string,
+  hints: ModelLimitsHints = {},
+): Promise<ModelModalities | undefined> => {
+  if (!id.trim()) {
+    return undefined
+  }
+
+  const published = resolve(await loadIndex(), id, hints)?.modalities
+
+  return published ? { input: [...published.input], output: [...published.output] } : undefined
 }
 
 /**

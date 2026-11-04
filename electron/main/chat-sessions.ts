@@ -20,9 +20,9 @@ import type {
   ModelDefinition,
   ModelProvider,
 } from '../../shared/providers/model-provider-schema.js'
-import { ipcMain, shell } from 'electron'
+import { ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 import {
   addChatContainer,
@@ -40,11 +40,10 @@ import {
   removeChatContainer,
   renameChatContainer,
   renameChatSession,
-  saveDraftText,
+  saveChatDraft,
   clearSessionFrozenContext,
   startSession,
   updateSessionEffort,
-  updateSessionMode,
   updateSessionModel,
   beginEditRun,
   beginRegenerateRun,
@@ -58,7 +57,6 @@ import {
   maxChatImageBytes,
   maxChatImages,
   maxChatImagesTotalBytes,
-  type ChatAgentMode,
 } from '../../shared/chat/chat.js'
 import { readDraftImages, writeDraftImages } from '../../shared/chat/draft-images.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
@@ -75,7 +73,6 @@ import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
 import { answerApproval } from './chat-approval.js'
 import { answerLimit } from './chat-limits.js'
-import { chatModeInfoOf, chatModesDir, defaultChatModeId, resolveChatModes } from './chat-modes.js'
 import { answerQuestion } from './chat-questions.js'
 import {
   abortRun,
@@ -186,32 +183,6 @@ const asEffort = (value: unknown): ChatThinkingLevel => {
   }
 
   return value
-}
-
-/**
- * A mode a conversation may switch to: one the current list holds. The set of ids is open - a mode
- * is a user file - so "known" means "resolves right now", and a mode whose file was deleted is
- * refused instead of being stored again.
- */
-const asMode = (value: unknown): ChatAgentMode => {
-  const id = typeof value === 'string' ? value.trim() : ''
-
-  if (!id || !resolveChatModes().some((mode) => mode.id === id)) {
-    throw invalidRequest('mode')
-  }
-
-  return id
-}
-
-/**
- * The mode a draft starts in. It may have been remembered from an earlier conversation, so an id
- * that no longer resolves starts the conversation in the default instead of failing its first
- * message.
- */
-const draftModeOf = (value: unknown): ChatAgentMode => {
-  const id = typeof value === 'string' ? value.trim() : ''
-
-  return id && resolveChatModes().some((mode) => mode.id === id) ? id : defaultChatModeId
 }
 
 /**
@@ -519,7 +490,6 @@ const start = async (
   containerId: string,
   model: unknown,
   effort: unknown,
-  mode: unknown,
   text: unknown,
   images: unknown,
 ): Promise<ChatSessionState> => {
@@ -547,7 +517,6 @@ const start = async (
       containerId,
       model: ref,
       effort: level,
-      mode: draftModeOf(mode),
       runId,
       replyId: randomUUID(),
       prompt: body,
@@ -715,20 +684,6 @@ const setEffort = (id: string, value: unknown): ChatSessionState => {
   return stateOf(session)
 }
 
-const setMode = (id: string, value: unknown): ChatSessionState => {
-  if (isBusy(id)) {
-    throw new AppError('chat.busy')
-  }
-
-  const mode = asMode(value)
-  const session = load(id)
-  session.mode = mode
-  updateSessionMode(id, mode)
-  emitState(session)
-
-  return stateOf(session)
-}
-
 export const registerChatSessions = () => {
   // Before any window exists: a lease left open by a process that is no longer running becomes an
   // interrupted reply, so the first list the renderer reads is already the recovered one.
@@ -821,14 +776,14 @@ export const registerChatSessions = () => {
   })
 
   ipcMain.handle(
-    ipcChannels.chat.saveDraftText,
-    (_event, value: unknown, text: unknown, html: unknown, containerId: unknown) => {
-      if (typeof text !== 'string' || typeof html !== 'string') {
-        throw invalidRequest('draft text')
+    ipcChannels.chat.saveDraft,
+    (_event, value: unknown, html: unknown, containerId: unknown) => {
+      if (typeof html !== 'string') {
+        throw invalidRequest('draft html')
       }
 
       try {
-        saveDraftText(asId(value), text, html, asId(containerId, 'container id'))
+        saveChatDraft(asId(value), html, asId(containerId, 'container id'))
       } catch (error) {
         throw failedFrom(error)
       }
@@ -859,10 +814,9 @@ export const registerChatSessions = () => {
       containerId: unknown,
       model: unknown,
       effort: unknown,
-      mode: unknown,
       text: unknown,
       images: unknown,
-    ) => start(asId(value), asId(containerId, 'container id'), model, effort, mode, text, images),
+    ) => start(asId(value), asId(containerId, 'container id'), model, effort, text, images),
   )
 
   ipcMain.handle(ipcChannels.chat.send, (_event, value: unknown, text: unknown, images: unknown) =>
@@ -890,27 +844,6 @@ export const registerChatSessions = () => {
   ipcMain.handle(ipcChannels.chat.setEffort, (_event, value: unknown, effort: unknown) =>
     setEffort(asId(value), effort),
   )
-
-  ipcMain.handle(ipcChannels.chat.setMode, (_event, value: unknown, mode: unknown) =>
-    setMode(asId(value), mode),
-  )
-
-  ipcMain.handle(ipcChannels.chat.modes, () => chatModeInfoOf(resolveChatModes()))
-
-  // The settings page opens a mode file where it lives; a built-in has no file to show
-  ipcMain.handle(ipcChannels.chat.revealMode, (_event, file: unknown) => {
-    if (typeof file === 'string' && file.length > 0) {
-      shell.showItemInFolder(file)
-    }
-  })
-
-  ipcMain.handle(ipcChannels.chat.openModesFolder, async () => {
-    const folder = chatModesDir()
-
-    // The folder is where a user's first mode goes: opening a missing one would just fail
-    mkdirSync(folder, { recursive: true })
-    await shell.openPath(folder)
-  })
 
   ipcMain.handle(ipcChannels.chat.refreshContext, (_event, value: unknown) =>
     refreshContext(asId(value)),

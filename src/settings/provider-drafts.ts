@@ -18,6 +18,14 @@ import {
 // spreading the row alone would leave the aliases shared with the saved provider.
 const cloneModel = (model: DeepReadonly<ModelDefinition>): ModelDefinition => ({
   ...model,
+  ...(model.modalities
+    ? {
+        modalities: {
+          input: [...model.modalities.input],
+          output: [...model.modalities.output],
+        },
+      }
+    : {}),
   ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}),
   ...(model.thinkingLevelAliases
     ? {

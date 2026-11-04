@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import type { CommandRow, CommandSourceInfo } from '../../../shared/commands/commands.js'
-import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import ITablerRefresh from '~icons/tabler/refresh'
+import { fileNameOf } from '../../../shared/core/file-name.js'
 import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
-import { containers } from '../../composables/chat/state.js'
+import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
+import { useSectionRefresh } from '../../composables/settings/use-section-refresh.js'
+import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingRow from './SettingRow.vue'
@@ -29,16 +31,7 @@ const rows = ref<CommandRow[]>([])
 const query = ref('')
 
 /** Every saved workspace, since each one's `.agents/commands` is what the page has to list. */
-const workspaces = computed<SettingsWorkspace[]>(() =>
-  containers.value
-    .filter((entry) => entry.kind !== 'default' && entry.roots.length > 0)
-    // Spread: container roots come out of reactive state, and the IPC clone rejects proxies
-    .map((entry) => ({
-      id: entry.id,
-      name: entry.name,
-      roots: [...entry.roots].map((root) => root.path),
-    })),
-)
+const workspaces = useSettingsWorkspaces()
 
 /** The built-ins are their own block above, with the switches; this list is everything else. */
 const builtinRows = computed(() => rows.value.filter((row) => row.source === 'builtin'))
@@ -85,8 +78,7 @@ const filteredRows = computed(() =>
 
 type CommandGroup = { key: string; title: string; rows: CommandRow[] }
 
-const headingOf = (title: string, count: number) =>
-  count > 1 ? t('settings.groupTitle', { title, count }) : title
+const headingOf = useGroupTitle()
 
 /** Rows arrive grouped already — the shared ones first, then one block per workspace. */
 const groups = computed<CommandGroup[]>(() => {
@@ -118,8 +110,16 @@ const noMatch = computed(
     !filteredRows.value.length,
 )
 
-const refresh = () =>
-  run(async () => {
+// Adding or removing a source changes what has to be loaded; a switch does too, since it changes
+// which sources are enabled. A saved workspace is another `.agents/commands` to read.
+const { refresh } = useSectionRefresh(
+  run,
+  () => [
+    paths.value,
+    entries.value.map((entry) => `${entry.path}:${entry.enabled}`),
+    workspaces.value.map((entry) => `${entry.id}:${entry.roots.join(',')}`),
+  ],
+  async () => {
     if (!api) {
       return
     }
@@ -131,17 +131,7 @@ const refresh = () =>
 
     info.value = Object.fromEntries(sourceRows.map((row) => [row.path, row]))
     rows.value = templateRows
-  })
-
-onMounted(refresh)
-// Adding or removing a source changes what has to be loaded; a switch does too, since it changes
-// which sources are enabled
-watch(() => paths.value.join('\n'), refresh)
-watch(() => entries.value.map((entry) => `${entry.path}:${entry.enabled}`).join('\n'), refresh)
-// A saved workspace is another `.agents/commands` to read
-watch(
-  () => workspaces.value.map((entry) => `${entry.id}:${entry.roots.join(',')}`).join('\n'),
-  refresh,
+  },
 )
 
 /** Only the switched-off ones are written, so a built-in added later is available by default. */
@@ -161,7 +151,7 @@ const toggleBuiltin = (name: string, value: unknown) => {
   void setSetting('commandToggles', next)
 }
 
-const nameOf = (path: string) => path.split(/[\\/]/).pop() ?? path
+const nameOf = (path: string) => fileNameOf(path)
 
 const sourceMetaOf = (path: string) => {
   const row = info.value[path]

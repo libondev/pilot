@@ -21,10 +21,17 @@
       "label": "Thinking effort"
     },
     "model": "Model",
-    "agentMode": "Mode",
+    "modelSwitch": {
+      "title": "Switching models rebuilds the cache",
+      "description": "This conversation already has {count} message(s). Model caches are isolated per model: switching to {model} requires rebuilding the cache, and the next turn may bill the full input again. Switching back can still hit the old cache while it is warm.",
+      "dontAsk": "Don't ask again",
+      "confirm": "Switch anyway",
+      "cancel": "Cancel"
+    },
     "loading": "Loading…",
     "archive": "Archive chat",
     "unarchive": "Restore chat",
+    "archivedNotice": "This conversation is archived. Restore it to reply again.",
     "showArchived": "Show archived conversations",
     "deleteChat": "Delete conversation",
     "deleteChatDescription": "This permanently deletes the conversation and all of its messages. This cannot be undone.",
@@ -105,7 +112,6 @@
       "interject": "Interject",
       "interjectDescription": "Stop the current reply and send right away"
     },
-    "modeSwitched": "Switched to {mode}",
     "hint": {
       "commands": "/ for commands",
       "files": "{'@'} to mention files"
@@ -125,6 +131,10 @@
     },
     "builtin": {
       "commit": "Commit the changes, with a message in the style of the repository's history",
+      "debug": "Work from evidence: reproduce, hypothesize, verify, then state the root cause",
+      "grill": "Interview the user until the design decisions are settled",
+      "plan": "Research the workspace and design a plan without changing anything",
+      "refactor": "Audit a feature for contract drift, over-design, legacy debt and duplication",
       "pull": "Pull the latest changes from the remote",
       "push": "Push the current branch to its remote",
       "retry": "Resume the last task from where it was interrupted or failed"
@@ -157,7 +167,7 @@
       "title": "Run this?",
       "always": "Always allow",
       "reasons": {
-        "app-config": "This changes Pilot's own configuration, which affects every conversation.",
+        "pilot-config": "This changes Pilot's own configuration, which affects every conversation.",
         "dangerous": "This command matches a dangerous pattern and always needs confirmation.",
         "outside": "The target path is outside the workspace folders.",
         "default": "This writes files or runs commands, so Pilot asks first.",
@@ -302,6 +312,7 @@
         "idRequired": "Every model needs a non-empty id.",
         "maxEffortInvalid": "Max effort must be true or false.",
         "maxTokensInvalid": "Maximum output must be a positive number.",
+        "modalitiesInvalid": "Modalities must give non-empty string lists for \"input\" and \"output\"; {field} is not one.",
         "reasoningInvalid": "Reasoning must be true or false.",
         "thinkingLevelAliasesInvalid": "The \"{level}\" thinking level has no valid custom name or sent value.",
         "thinkingLevelsInvalid": "Thinking levels must be a list of \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\"; {level} is not one of them."
@@ -330,6 +341,16 @@
   },
   "settings": {
     "backHome": "Back Home",
+    "defaultWorkspace": {
+      "label": "Default folder for new files",
+      "description": "Where files a conversation generates go when it has no folder of its own.",
+      "change": "Change folder",
+      "reset": "Reset"
+    },
+    "modelSwitchWarning": {
+      "label": "Warn when switching models",
+      "description": "When a conversation has messages, switching models first explains the cache rebuild and possible cost change. Turn this off to switch directly."
+    },
     "cli": {
       "description": "Use the pilot command in your terminal.",
       "installed": "Installation succeeded",
@@ -383,16 +404,6 @@
       "search": "Filter commands by name, description or path",
       "shared": "All workspaces",
       "sourceNames": "1 command | {count} commands"
-    },
-    "chatModes": {
-      "allTools": "every tool",
-      "builtin": "Built-in",
-      "hint": "The three built-ins ship with the app; the rest are read from every .mode.md under ~/.agents/modes. Frontmatter carries name, description and an optional tools list, and the body is the mode's instructions. A tool name Pilot does not have is ignored, and a list that leaves nothing restricts nothing. Changes show up when the list is read again — reopen this page or refocus the window.",
-      "noMatch": "No modes match the search.",
-      "openFolder": "Open folder",
-      "reveal": "Show in folder",
-      "search": "Filter modes by name, description or path",
-      "tools": "Tools: {tools}"
     },
     "log": {
       "label": "Log file",
@@ -485,6 +496,23 @@
       "save": "Save",
       "addTitle": "Add provider",
       "editTitle": "Edit provider",
+      "test": {
+        "action": "Test connection",
+        "failed": "No answer: {message}",
+        "failedBecause": {
+          "auth": "Authentication failed: {message}",
+          "endpoint": "The endpoint path is not available: {message}",
+          "model": "The model is not available: {message}",
+          "quota": "Quota or billing limit reached: {message}",
+          "rate": "The provider is rate limiting requests; try again later: {message}",
+          "region": "An upstream policy refused the request for this country or region, so the settings may still be correct: {message}",
+          "network": "The endpoint cannot be reached from this computer: {message}",
+          "timeout": "The endpoint did not answer in time.",
+          "provider": "The upstream returned an error: {message}"
+        },
+        "ok": "Connected — {model} answered in {ms} ms",
+        "testing": "Testing…"
+      },
       "form": {
         "subtitle": "Point Pilot at an OpenAI-compatible, Anthropic or Google endpoint.",
         "preset": "Start from a preset",
@@ -564,10 +592,6 @@
         "description": "Reusable playbooks the assistant loads by itself when a task matches one. A workspace's own skills are offered in that workspace only.",
         "title": "Skills"
       },
-      "chatModes": {
-        "description": "The modes the composer offers: three built-ins, plus every .mode.md in ~/.agents/modes.",
-        "title": "Modes"
-      },
       "tools": {
         "description": "What the assistant may use on this computer. A new conversation picks up changes, and turning a tool off also stops it in conversations that are already open.",
         "title": "Tools"
@@ -624,6 +648,12 @@
         "description": "Start each conversation with the core tools and let the assistant load the rest when it needs them. Applies from a new conversation.",
         "label": "Load tools on demand"
       },
+      "lazySuggest": {
+        "accept": "Turn it on",
+        "description": "You have {count} tools enabled. With that many descriptions to choose from, a model starts to pick worse; loading on demand declares only the core set and leaves the rest one search away. You can switch it back off here at any time.",
+        "dismiss": "Not now",
+        "title": "Load tools on demand?"
+      },
       "maxCalls": {
         "description": "How many tool calls one reply may run in total. Reaching it pauses the reply and asks whether to keep going.",
         "label": "Tool calls per reply"
@@ -653,8 +683,8 @@
     "settings": "Settings"
   },
   "tools": {
-    "app_config": {
-      "description": "Read and change Pilot's own settings, slash commands, chat modes and MCP servers.",
+    "pilot_config": {
+      "description": "Read and change Pilot's own settings, slash commands and MCP servers.",
       "label": "Configure Pilot"
     },
     "ask_user": {

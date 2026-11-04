@@ -44,7 +44,6 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
       "
     >
       <PButton
-        v-if="!session.draft"
         icon
         size="xxs"
         variant="ghost"

@@ -1,5 +1,4 @@
 import type {
-  ChatAgentMode,
   ChatAnswers,
   ChatApprovalDecision,
   ChatCompactionOutcome,
@@ -15,7 +14,7 @@ import type {
   ChatSessionSummary,
   ChatThinkingLevel,
 } from '../../../shared/chat/chat.js'
-import { mentionHtmlToText } from 'pxd/utils/mention-html'
+import { escapePlainTextAsHtml, mentionHtmlToText } from 'pxd/utils/mention-html'
 import { computed, readonly, ref, watch } from 'vue'
 import {
   clampThinkingLevel,
@@ -25,6 +24,7 @@ import {
   maxChatImages,
   modelValueOf,
   parseModelValue,
+  sameModel,
 } from '../../../shared/chat/chat.js'
 import { AppError } from '../../../shared/core/app-error.js'
 import { errorText } from '../../i18n/errors.js'
@@ -76,10 +76,7 @@ const withPart = (state: ChatSessionState, part: ChatPart): ChatSessionState => 
 const rememberedChatModel = (): ChatModelRef | null => {
   const remembered = parseModelValue(appSettings.value.chatModel)
 
-  return remembered &&
-    availableModels.value.some(
-      (model) => model.providerId === remembered.providerId && model.modelId === remembered.modelId,
-    )
+  return remembered && availableModels.value.some((model) => sameModel(model, remembered))
     ? remembered
     : null
 }
@@ -112,7 +109,6 @@ const draftState = (
   updatedAt = createdAt,
 ): ChatSessionState => ({
   session: {
-    version: 1,
     id,
     containerId,
     title: '',
@@ -120,8 +116,6 @@ const draftState = (
     updatedAt,
     model,
     effort: rememberedChatEffort(model),
-    // Remembered like the model: a new conversation opens in the mode last picked
-    mode: appSettings.value.chatMode,
     messages: [],
     todos: [],
   },
@@ -141,7 +135,7 @@ export const createChatSession = () => {
   const error = ref('')
   const queue = ref<readonly ChatQueueItem[]>([])
   const composerText = ref('')
-  /** The box's mention HTML, empty when the text alone describes it; what makes a chip a chip. */
+  /** The box's mention HTML: the box itself, chips included. The text is what it converts to. */
   const composerHtml = ref('')
   /** Pasted images of the box; they belong to the draft, so switching conversations clears them. */
   const composerImages = ref<readonly ChatAttachment[]>([])
@@ -155,7 +149,7 @@ export const createChatSession = () => {
   let draftBeforeEdit: { text: string; html: string; images: readonly ChatAttachment[] } | undefined
   /** Reads back the images of the message being edited; sending waits for it before it sends any. */
   let editImagesReady: Promise<void> = Promise.resolve()
-  let pendingSave: { id: string; text: string; html: string; containerId: string } | undefined
+  let pendingSave: { id: string; html: string; containerId: string } | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
 
   const chat = computed(() => state.value)
@@ -266,18 +260,16 @@ export const createChatSession = () => {
 
     // A failed save is not worth interrupting typing for: the text is still in the box, and the next
     // keystroke queues another attempt.
-    void api.chat
-      .saveDraftText(save.id, save.text, save.html, save.containerId)
-      .catch(() => undefined)
+    void api.chat.saveDraft(save.id, save.html, save.containerId).catch(() => undefined)
   }
 
   /**
    * Writes the box directly: a failed send puts what was there back, bypassing the two-way binding.
-   * `html` carries the chips; without it the text alone describes the box.
+   * The markup is what is stored, so a plain value is escaped into one.
    */
   const setComposer = (value: string, html = '') => {
     composerText.value = value
-    composerHtml.value = html
+    composerHtml.value = html || escapePlainTextAsHtml(value)
 
     // The box is holding an edited prompt, not a draft: queueing it would overwrite the real draft
     if (composerEdit.value) {
@@ -293,8 +285,7 @@ export const createChatSession = () => {
     // A draft has a row from its first keystroke, before any model is picked
     pendingSave = {
       id: current.session.id,
-      text: value,
-      html,
+      html: composerHtml.value,
       containerId: current.session.containerId,
     }
 
@@ -557,13 +548,13 @@ export const createChatSession = () => {
         draft.value = false
         // Being on screen is the read receipt; the dot clears now rather than on the next open
         void api.chat.markRead(id).catch(() => undefined)
-      } else if (stored?.model || draftContainer) {
-        // A draft has no stored session: its state comes from the row that holds its text, or from
-        // its own id when the box has never been used
+      } else if (draftContainer) {
+        // A New chat has no stored session: its state comes from its id, and the row that holds
+        // its text only refines when it was last touched
         state.value = draftState(
           id,
           draftContainer ?? stored?.containerId ?? defaultChatContainerId,
-          stored?.model ?? rememberedChatModel(),
+          rememberedChatModel(),
           stored?.createdAt,
           stored?.updatedAt,
         )
@@ -574,8 +565,8 @@ export const createChatSession = () => {
         fail(new AppError('chat.notFound'))
       }
 
-      composerText.value = stored?.text ?? ''
       composerHtml.value = stored?.html ?? ''
+      composerText.value = mentionHtmlToText(composerHtml.value)
       composerImages.value = images
     } catch (cause) {
       if (generation === openGeneration) {
@@ -650,7 +641,7 @@ export const createChatSession = () => {
       return
     }
 
-    if (!summaries.some((entry) => entry.id === current.session.id && !entry.draft)) {
+    if (!summaries.some((entry) => entry.id === current.session.id)) {
       return
     }
 
@@ -759,7 +750,7 @@ export const createChatSession = () => {
       clearAttachments(true)
       takePendingSave()
       void api.chat
-        .saveDraftText(current.session.id, '', '', current.session.containerId)
+        .saveDraft(current.session.id, '', current.session.containerId)
         .catch(() => undefined)
     }
     state.value = {
@@ -779,7 +770,6 @@ export const createChatSession = () => {
             current.session.containerId,
             plain(model),
             current.session.effort,
-            current.session.mode,
             value,
             images,
           )
@@ -986,30 +976,6 @@ export const createChatSession = () => {
       fail(cause)
 
       return 'failed'
-    }
-  }
-
-  /** The mode is written straight away; the run reads it at its next request. */
-  const setMode = async (mode: ChatAgentMode) => {
-    const current = state.value
-
-    if (!api || !current || current.streaming) {
-      return
-    }
-
-    error.value = ''
-
-    try {
-      if (draft.value) {
-        state.value = { ...current, session: { ...current.session, mode } }
-      } else {
-        state.value = await api.chat.setMode(current.session.id, mode)
-      }
-
-      // Also recorded from a draft, so the next new conversation opens in the same mode
-      void setSetting('chatMode', mode)
-    } catch (cause) {
-      fail(cause)
     }
   }
 
@@ -1248,7 +1214,6 @@ export const createChatSession = () => {
     abort,
     compact,
     setEffort,
-    setMode,
     setModel,
     duplicate,
     beginEdit,

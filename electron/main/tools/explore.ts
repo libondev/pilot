@@ -18,13 +18,12 @@ export const exploreModule = defineTool({
   core: true,
   description: [
     'Search the codebase in a separate context and receive only the conclusion.',
-    'Reach for it on any code search — finding the usages of a symbol or a dependency, reading through the files that use one, tracing how a subsystem is wired — and for any question whose raw output would flood this conversation.',
+    'It pays off when an answer takes several searches or several files to read, or when the raw output would flood this conversation; one file or one known string is cheaper to read here.',
     'The prompt must be self-contained: this sub-agent sees nothing of this conversation. It reads and searches only; it cannot edit files, run commands or ask questions.',
-    'Its answer lands here as a finding, so ask for exactly what this conversation needs next.',
   ].join(' '),
   group: 'chat',
   guideline:
-    'Delegating searches keeps this conversation small. Route research through explore — finding where a symbol, dependency or setting is used; reading through several files to compare or summarize; tracing how a subsystem works end to end. Grep and read directly only for an exact string the user quoted, or a file you are about to edit.',
+    'Explore saves this conversation the raw output of a search at the cost of one more round trip, so weigh it against reading the few files yourself. Its answer is a summary: read the exact lines before you edit them.',
   schema: object({
     prompt: string().describe(
       'A self-contained task: what to find, where to look, and what the answer should contain.',

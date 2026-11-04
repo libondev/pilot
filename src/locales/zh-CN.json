@@ -21,10 +21,17 @@
       "label": "思考强度"
     },
     "model": "模型",
-    "agentMode": "模式",
+    "modelSwitch": {
+      "title": "切换模型会重建缓存",
+      "description": "当前会话已有 {count} 条消息。模型缓存按模型隔离，切换到 {model} 后需要重新建立缓存，下一轮可能按完整输入计费；切回原模型时，旧缓存仍可能在有效期内命中。",
+      "dontAsk": "不再提示",
+      "confirm": "仍然切换",
+      "cancel": "取消"
+    },
     "loading": "加载中…",
     "archive": "归档对话",
     "unarchive": "恢复对话",
+    "archivedNotice": "这是已归档的对话，恢复后才能继续。",
     "showArchived": "显示已归档的对话",
     "deleteChat": "删除对话",
     "deleteChatDescription": "将永久删除该对话及其全部消息，且无法恢复",
@@ -105,7 +112,6 @@
       "interject": "中途接话",
       "interjectDescription": "停止当前回复并立即发送"
     },
-    "modeSwitched": "已切换到 {mode}",
     "hint": {
       "commands": "/ 命令",
       "files": "{'@'} 提及文件"
@@ -125,6 +131,10 @@
     },
     "builtin": {
       "commit": "提交当前改动，提交信息跟随仓库历史风格",
+      "debug": "从证据出发：复现、假设、验证，再说明根因",
+      "grill": "逐轮访谈需求，直到设计决策全部明确",
+      "plan": "只做调研并给出实施计划，不修改任何内容",
+      "refactor": "审计并重构指定功能：契约漂移、过度设计、历史债务与重复代码",
       "pull": "拉取远端的最新改动",
       "push": "推送当前分支到远端",
       "retry": "任务被中断或失败后，从停下的地方继续"
@@ -157,7 +167,7 @@
       "title": "执行此操作？",
       "always": "始终允许",
       "reasons": {
-        "app-config": "该操作会修改 Pilot 自身的配置，对所有对话生效",
+        "pilot-config": "该操作会修改 Pilot 自身的配置，对所有对话生效",
         "dangerous": "该命令命中了危险命令模式，每次都需要确认",
         "outside": "目标路径在工作区文件夹之外",
         "default": "该操作会写入文件或执行命令，执行前会先询问",
@@ -302,6 +312,7 @@
         "idRequired": "每个模型都需要一个非空 ID",
         "maxEffortInvalid": "Max 档标记必须是 true 或 false",
         "maxTokensInvalid": "最大输出必须是正数",
+        "modalitiesInvalid": "模态的 \"input\" 和 \"output\" 必须是非空字符串列表；{field} 不符合",
         "reasoningInvalid": "推理标记必须是 true 或 false",
         "thinkingLevelAliasesInvalid": "思考档位 \"{level}\" 的自定义名称或发送值无效",
         "thinkingLevelsInvalid": "思考档位必须是 \"off\"、\"minimal\"、\"low\"、\"medium\"、\"high\"、\"xhigh\" 或 \"max\" 组成的列表；{level} 不在其中"
@@ -330,6 +341,16 @@
   },
   "settings": {
     "backHome": "返回首页",
+    "defaultWorkspace": {
+      "label": "新文件的默认目录",
+      "description": "对话没有自己的工作区时，生成的文件保存在这里。",
+      "change": "更改文件夹",
+      "reset": "恢复默认"
+    },
+    "modelSwitchWarning": {
+      "label": "切换模型时提示缓存影响",
+      "description": "当前会话有消息时，切换模型会先说明缓存重建与可能的费用变化；关闭后直接切换。"
+    },
     "cli": {
       "description": "在终端里使用 pilot 命令",
       "installed": "安装成功",
@@ -383,16 +404,6 @@
       "search": "按名称、描述或路径筛选命令",
       "shared": "所有工作区",
       "sourceNames": "1 条命令 | {count} 条命令"
-    },
-    "chatModes": {
-      "allTools": "全部工具",
-      "builtin": "内置",
-      "hint": "三个内置模式随应用发布，其余模式来自 ~/.agents/modes 下任意深度的 .mode.md。frontmatter 支持 name、description 和可选的 tools 列表，正文就是模式的指令。Pilot 不认识的工具名会被忽略，一个都不剩时等于不限制工具。修改后重新打开本页或让窗口重新获得焦点即可生效",
-      "noMatch": "没有匹配的模式",
-      "openFolder": "打开文件夹",
-      "reveal": "在文件夹中显示",
-      "search": "按名称、描述或路径筛选模式",
-      "tools": "可用工具：{tools}"
     },
     "log": {
       "label": "日志文件",
@@ -485,6 +496,23 @@
       "save": "保存",
       "addTitle": "添加服务商",
       "editTitle": "编辑服务商",
+      "test": {
+        "action": "测试连通性",
+        "failed": "没有连通：{message}",
+        "failedBecause": {
+          "auth": "认证失败：{message}",
+          "endpoint": "接口路径不可用：{message}",
+          "model": "模型不可用：{message}",
+          "quota": "额度或计费受限：{message}",
+          "rate": "请求被限流，稍后再试：{message}",
+          "region": "上游按国家/地区拒绝了请求，配置本身可能没有问题：{message}",
+          "network": "网络无法到达该端点：{message}",
+          "timeout": "等待端点响应超时。",
+          "provider": "上游返回了错误：{message}"
+        },
+        "ok": "连接正常，{model} 在 {ms} 毫秒内响应",
+        "testing": "测试中…"
+      },
       "form": {
         "subtitle": "连接 OpenAI 兼容、Anthropic 或 Google 接口",
         "preset": "从预设开始",
@@ -564,10 +592,6 @@
         "description": "可复用的操作手册，任务匹配时助手会自己加载。工作区自带的技能只在该工作区生效",
         "title": "技能"
       },
-      "chatModes": {
-        "description": "输入框提供的模式：三个内置模式，外加 ~/.agents/modes 下的所有 .mode.md 文件",
-        "title": "模式"
-      },
       "tools": {
         "description": "选择助手在这台电脑上可以使用什么。改动从新开的对话开始生效；关闭某个工具时，已打开的对话也会立即停止使用它",
         "title": "工具"
@@ -624,6 +648,12 @@
         "description": "每个对话只带核心工具，助手需要时再加载其余工具。从新开的对话开始生效",
         "label": "按需加载工具"
       },
+      "lazySuggest": {
+        "accept": "开启",
+        "description": "当前启用了 {count} 个工具。工具描述这么多时，模型更容易选错；按需加载只声明核心工具，其余工具搜一下就能用。随时可以在这里关掉",
+        "dismiss": "暂不",
+        "title": "改为按需加载工具？"
+      },
       "maxCalls": {
         "description": "一次回复中最多执行多少次工具调用。达到上限会暂停并询问是否继续",
         "label": "单次回复工具调用数"
@@ -653,8 +683,8 @@
     "settings": "设置"
   },
   "tools": {
-    "app_config": {
-      "description": "读写 Pilot 自身的设置、斜杠命令、聊天模式与 MCP 服务",
+    "pilot_config": {
+      "description": "读写 Pilot 自身的设置、斜杠命令与 MCP 服务",
       "label": "配置 Pilot"
     },
     "ask_user": {

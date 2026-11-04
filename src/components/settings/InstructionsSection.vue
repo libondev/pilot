@@ -4,11 +4,13 @@ import type {
   InstructionFileInfo,
 } from '../../../shared/settings/instructions.js'
 import type { PathSourceEntry } from '../../../shared/settings/path-source.js'
-import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import ITablerRefresh from '~icons/tabler/refresh'
-import { containers } from '../../composables/chat/state.js'
+import { fileNameOf } from '../../../shared/core/file-name.js'
+import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
+import { useSectionRefresh } from '../../composables/settings/use-section-refresh.js'
+import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingsSection from './SettingsSection.vue'
@@ -60,21 +62,16 @@ const commitCustomPrompt = (value: unknown) => {
 }
 
 /** Every saved workspace, since each one contributes the chain a conversation there picks up. */
-const workspaces = computed<SettingsWorkspace[]>(() =>
-  containers.value
-    .filter((entry) => entry.kind !== 'default' && entry.roots.length > 0)
-    // Spread: container roots come out of reactive state, and the IPC clone rejects proxies
-    .map((entry) => ({
-      id: entry.id,
-      name: entry.name,
-      roots: [...entry.roots].map((root) => root.path),
-    })),
-)
+const workspaces = useSettingsWorkspaces()
 
 const chains = ref<InstructionChain[]>([])
 
-const refresh = () =>
-  run(async () => {
+// Adding or removing a row changes what has to be measured; a switch does not. A saved workspace is
+// another chain to read.
+const { loading, refresh } = useSectionRefresh(
+  run,
+  () => [paths.value, workspaces.value.map((entry) => `${entry.id}:${entry.roots.join(',')}`)],
+  async () => {
     if (!api) {
       return
     }
@@ -90,19 +87,10 @@ const refresh = () =>
     ])
 
     info.value = Object.fromEntries(measured.map((row) => [row.path, row]))
-  })
-
-onMounted(refresh)
-// Adding or removing a row changes what has to be measured; a switch does not
-watch(() => paths.value.join('\n'), refresh)
-// A saved workspace is another chain to read
-watch(
-  () => workspaces.value.map((entry) => `${entry.id}:${entry.roots.join(',')}`).join('\n'),
-  refresh,
+  },
 )
 
-const nameOf = (entry: PathSourceEntry) =>
-  info.value[entry.path]?.name ?? entry.path.split(/[\\/]/).pop() ?? entry.path
+const nameOf = (entry: PathSourceEntry) => info.value[entry.path]?.name ?? fileNameOf(entry.path)
 
 const metaOf = (path: string) => {
   const row = info.value[path]
@@ -145,8 +133,7 @@ const priorityOf = (entry: PathSourceEntry): number | null => {
 
 const discoveredBase = computed(() => entries.value.filter((entry) => entry.enabled).length)
 
-const headingOf = (title: string, count: number) =>
-  count > 1 ? t('settings.groupTitle', { title, count }) : title
+const headingOf = useGroupTitle()
 </script>
 
 <template>
@@ -174,7 +161,7 @@ const headingOf = (title: string, count: number) =>
         <div class="text-sm text-foreground">
           {{ t('settings.customPrompt.label') }}
         </div>
-        <p class="text-xs mt-0.5 text-foreground-secondary">
+        <p class="text-xs mbs-0.5 text-foreground-secondary">
           {{ t('settings.customPrompt.description') }}
         </p>
       </div>
@@ -197,7 +184,10 @@ const headingOf = (title: string, count: number) =>
     <PNote v-if="error" variant="error" :text="error" />
 
     <!-- A workspace with its own chain is not empty: its group below carries it -->
-    <PNote v-if="!entries.length && !chains.length" :text="t('settings.instructions.empty')" />
+    <PNote
+      v-if="!loading && !entries.length && !chains.length"
+      :text="t('settings.instructions.empty')"
+    />
 
     <div v-else class="flex flex-col gap-4">
       <!-- The user's files reach every conversation, so they lead and stand apart from the workspaces -->
@@ -222,7 +212,7 @@ const headingOf = (title: string, count: number) =>
 
             <template #default="{ labelId }">
               <PToggle
-                class="mr-1"
+                class="me-1"
                 :model-value="entry.enabled"
                 :aria-labelledby="labelId"
                 @change="toggle(entry.path, $event)"

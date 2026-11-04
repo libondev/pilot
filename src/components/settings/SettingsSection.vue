@@ -11,7 +11,7 @@ defineProps<{
       <div class="min-w-0">
         <h2 class="text-base font-medium text-foreground">{{ title }}</h2>
 
-        <p v-if="description" class="mt-1 text-xs text-foreground-secondary">
+        <p v-if="description" class="mbs-1 text-xs text-foreground-secondary">
           {{ description }}
         </p>
       </div>

@@ -12,10 +12,9 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { messageOf } from '../../shared/core/guards.js'
-import { parsePathSources } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readSettingsOr } from '../../shared/settings/settings.js'
 import { builtinCommandsDir } from './builtin-assets.js'
+import { enabledPathSources } from './path-sources.js'
 
 /**
  * Command discovery: where the `*.md` files live, what they are called, and which source wins. No
@@ -134,10 +133,7 @@ const readSource = (path: string, scope: CommandScope, into: Map<string, Command
   walkSource(path, scope, '', into, 0)
 }
 
-const enabledCommandSources = () =>
-  parsePathSources(readSettingsOr()[settingsKeys.commands.files])
-    .filter((entry) => entry.enabled)
-    .map((entry) => canonicalPath(entry.path))
+const enabledCommandSources = () => enabledPathSources(settingsKeys.commands.files)
 
 /**
  * Every `/` command the workspace chain offers, by name. A later source replaces an earlier one, so

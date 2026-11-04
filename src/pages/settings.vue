@@ -57,7 +57,6 @@ const sectionViews: Record<SettingsSection, Component> = {
   instructions: asyncView(() => import('../components/settings/InstructionsSection.vue')),
   skills: asyncView(() => import('../components/settings/SkillsSection.vue')),
   commands: asyncView(() => import('../components/settings/CommandsSection.vue')),
-  chatModes: asyncView(() => import('../components/settings/ChatModesSection.vue')),
   providers: asyncView(() => import('../components/settings/ModelProvidersSection.vue')),
 }
 
@@ -84,7 +83,6 @@ const navNodes = computed<SettingsNavNode[]>(() => [
   sectionNode('instructions', t('settings.sections.instructions.title')),
   sectionNode('skills', t('settings.sections.skills.title')),
   sectionNode('commands', t('settings.sections.commands.title')),
-  sectionNode('chatModes', t('settings.sections.chatModes.title')),
   sectionNode('providers', t('settings.providers.title')),
 ])
 
@@ -141,7 +139,7 @@ const selectSection = (value: unknown) => {
     </template>
 
     <template #trailing>
-      <div class="h-full overflow-y-auto flex flex-col px-6 pbs-4 pbe-16">
+      <div class="h-full overflow-y-auto scrollbar-gutter-stable flex flex-col px-6 pbs-4 pbe-16">
         <PNote v-if="appSettingsError" variant="error" :text="appSettingsError" />
 
         <div class="max-w-2xl">

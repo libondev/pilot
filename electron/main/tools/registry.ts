@@ -1,6 +1,6 @@
 import type { ToolModule } from './types.js'
 import { mcpToolModules } from '../mcp/manager.js'
-import { appConfigModule } from './app-config.js'
+import { pilotConfigModule } from './pilot-config.js'
 import { askUserModule } from './ask-user.js'
 import { builtinModules } from './builtins.js'
 import { exploreModule } from './explore.js'
@@ -23,7 +23,7 @@ const builtinToolModules: readonly ToolModule[] = [
   webSearchModule,
   askUserModule,
   todoListModule,
-  appConfigModule,
+  pilotConfigModule,
   exploreModule,
 ]
 

@@ -7,9 +7,7 @@ import type {
   ChatDraftImage,
   ChatEvent,
   ChatImage,
-  ChatAgentMode,
   ChatLimitDecision,
-  ChatModeInfo,
   ChatModelRef,
   ChatRollbackOutcome,
   ChatRollbackPreview,
@@ -35,6 +33,7 @@ import type {
 import type { McpServerDraft, McpState } from '../../shared/mcp/mcp-schema.js'
 import type {
   ModelProvidersState,
+  ModelProviderTestResult,
   ProviderDraft,
 } from '../../shared/providers/model-provider-schema.js'
 import type { InstructionChain, InstructionFileInfo } from '../../shared/settings/instructions.js'
@@ -72,6 +71,8 @@ const api: ElectronApi = {
     // Only ever a patch; sending the whole document would overwrite the CLI's concurrent change
     update: (patch: SettingsPatch) =>
       ipcRenderer.invoke(ipcChannels.settings.update, patch) as Promise<void>,
+    pickFolder: () => ipcRenderer.invoke(ipcChannels.settings.pickFolder) as Promise<string>,
+    downloadsDir: () => ipcRenderer.invoke(ipcChannels.settings.downloadsDir) as Promise<string>,
     onChange: (callback: (state: FileState<Settings>) => void) =>
       subscribe(ipcChannels.settings.changed, callback),
   },
@@ -150,6 +151,8 @@ const api: ElectronApi = {
       ) as Promise<ModelProvidersState>,
     delete: (id: string) =>
       ipcRenderer.invoke(ipcChannels.models.delete, id) as Promise<ModelProvidersState>,
+    test: (id: string) =>
+      ipcRenderer.invoke(ipcChannels.models.test, id) as Promise<ModelProviderTestResult>,
     onChange: (callback: (state: ModelProvidersState) => void) =>
       subscribe(ipcChannels.models.changed, callback),
   },
@@ -173,14 +176,8 @@ const api: ElectronApi = {
     setActive: (id: string | null) => ipcRenderer.send(ipcChannels.chat.setActive, id),
     draft: (id: string) =>
       ipcRenderer.invoke(ipcChannels.chat.draft, id) as Promise<ChatDraft | undefined>,
-    saveDraftText: (id: string, text: string, html: string, containerId: string) =>
-      ipcRenderer.invoke(
-        ipcChannels.chat.saveDraftText,
-        id,
-        text,
-        html,
-        containerId,
-      ) as Promise<void>,
+    saveDraft: (id: string, html: string, containerId: string) =>
+      ipcRenderer.invoke(ipcChannels.chat.saveDraft, id, html, containerId) as Promise<void>,
     draftImages: (id: string) =>
       ipcRenderer.invoke(ipcChannels.chat.draftImages, id) as Promise<ChatDraftImage[]>,
     saveDraftImages: (id: string, images: readonly ChatDraftImage[]) =>
@@ -190,7 +187,6 @@ const api: ElectronApi = {
       containerId: string,
       model: ChatModelRef,
       effort: ChatThinkingLevel,
-      mode: ChatAgentMode,
       text: string,
       images: readonly ChatImage[],
     ) =>
@@ -200,7 +196,6 @@ const api: ElectronApi = {
         containerId,
         model,
         effort,
-        mode,
         text,
         images,
       ) as Promise<ChatSessionState>,
@@ -247,12 +242,6 @@ const api: ElectronApi = {
       ipcRenderer.invoke(ipcChannels.chat.setModel, id, model) as Promise<ChatSessionState>,
     setEffort: (id: string, effort: ChatThinkingLevel) =>
       ipcRenderer.invoke(ipcChannels.chat.setEffort, id, effort) as Promise<ChatSessionState>,
-    setMode: (id: string, mode: ChatAgentMode) =>
-      ipcRenderer.invoke(ipcChannels.chat.setMode, id, mode) as Promise<ChatSessionState>,
-    modes: () => ipcRenderer.invoke(ipcChannels.chat.modes) as Promise<ChatModeInfo[]>,
-    revealMode: (file: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.revealMode, file) as Promise<void>,
-    openModesFolder: () => ipcRenderer.invoke(ipcChannels.chat.openModesFolder) as Promise<void>,
     refreshContext: (id: string) =>
       ipcRenderer.invoke(ipcChannels.chat.refreshContext, id) as Promise<void>,
     renameSession: (id: string, title: string) =>

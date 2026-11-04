@@ -9,7 +9,6 @@ import type {
   Api,
   Model,
   ModelCost,
-  ModelInputModality,
   Models,
   ProviderAuth,
   ProviderStreams,
@@ -20,7 +19,13 @@ import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messag
 import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generative-ai.lazy'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
-import { defaultModelContextWindow, defaultModelMaxTokens } from './model-provider-schema.js'
+import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models'
+import {
+  defaultModelContextWindow,
+  defaultModelInput,
+  defaultModelMaxTokens,
+  isRequestModality,
+} from './model-provider-schema.js'
 import { detectThinkingParams } from './thinking-params.js'
 
 // Decryption is asynchronous (safeStorage only offers async calls now), so a resolver may be too
@@ -67,6 +72,13 @@ const maxThinkingLevel = (
 const noCost: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 
 /**
+ * pi's own catalog is the only place that records which Claude releases accept thinking only as
+ * adaptive and which refuse to be switched off; a provider built from settings carries no compat.
+ */
+const anthropicCatalogModel = (id: string) =>
+  (ANTHROPIC_MODELS as Record<string, Model<'anthropic-messages'>>)[id]
+
+/**
  * Values pi-ai needs that the settings form does not ask for. `reasoning` must mirror the model's
  * declared capability regardless of what a run asks for: pi only sends the provider's explicit
  * disable flag for a model that declares reasoning, and providers whose thinking is on by default
@@ -79,6 +91,9 @@ const toPiModel = (
 ): Model<Api> => {
   const thinkingLevels = model.thinkingLevels ?? []
   const reasoning = thinkingLevels.length > 0
+  // The catalog's list for this id, projected onto the two modalities a request can carry
+  const input = (model.modalities?.input ?? []).filter(isRequestModality)
+  const catalog = provider.protocol === 'anthropic-messages' ? anthropicCatalogModel(model.id) : undefined
 
   // Without a map entry pi treats `max` as unsupported and clamps it to `high`, which is exactly
   // what a model without the tier should get — including a session that still carries the level.
@@ -86,10 +101,12 @@ const toPiModel = (
 
   // `null` is pi's own spelling of "this level is unsupported", and `off` is one of its levels: a
   // model whose declaration carries no `off` is registered with `off: null`, so pi refuses to send
-  // a disable flag even for a request that still asks for it.
+  // a disable flag even for a request that still asks for it. A model the catalog marks the same
+  // way keeps that even when the settings declare `off`: the endpoint rejects the flag.
+  const offUnsupported = catalog?.thinkingLevelMap?.off === null
   const thinkingLevelMap: ThinkingLevelMap = {
     ...(wireMax ? { max: wireMax } : {}),
-    ...(reasoning && !thinkingLevels.includes('off') ? { off: null } : {}),
+    ...((reasoning && !thinkingLevels.includes('off')) || offUnsupported ? { off: null } : {}),
   }
 
   // A model's own wire value wins over the protocol default above: this is how a stop the app calls
@@ -109,14 +126,16 @@ const toPiModel = (
     api: provider.protocol,
     provider: provider.id,
     baseUrl: provider.baseUrl,
-    // Images are declared for every model because nothing here knows better: pi swaps an image for
-    // "(image omitted)" when the model lacks the modality, and a text-only endpoint naming the
-    // problem itself beats a screenshot that vanished without a word
-    input: ['text', 'image'] as ModelInputModality[],
+    // A model the catalog never described keeps both: pi swaps an image for "(image omitted)", and a
+    // text-only endpoint naming the problem itself beats a screenshot that vanished without a word
+    input: input.length > 0 ? input : [...defaultModelInput],
     cost: noCost,
     reasoning,
     contextWindow: model.contextWindow ?? defaultModelContextWindow,
     maxTokens: model.maxTokens ?? defaultModelMaxTokens,
+    // pi sends effort-based thinking only for a model whose compat says so; without this the
+    // request carries the legacy token budget that newer Claude releases reject.
+    ...(catalog?.compat?.forceAdaptiveThinking ? { compat: { forceAdaptiveThinking: true } } : {}),
     // pi merges the level's object into the request body only when that level is requested, so
     // `off` entries are the one thing that can reach an endpoint pi does not recognize
     ...(thinkingParams ? { samplingParamsByThinkingLevel: thinkingParams } : {}),

@@ -9,11 +9,10 @@ import { readMcpServers } from '../../../shared/mcp/mcp-servers.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { readSettings } from '../../../shared/settings/settings.js'
 import { writeTextAtomically } from '../../../shared/storage/json-file.js'
-import { chatModesDir } from '../chat-modes.js'
 import { applyMcpServer, removeMcpServer, snapshot as mcpSnapshot } from '../mcp/manager.js'
 import { applySettingsPatch, asSettingValue } from '../settings.js'
 import { defineTool } from './define.js'
-import { appConfigActions, appConfigName } from './types.js'
+import { pilotConfigActions, pilotConfigName } from './types.js'
 
 /**
  * The one tool that changes Pilot from inside Pilot.
@@ -21,10 +20,10 @@ import { appConfigActions, appConfigName } from './types.js'
  * Everything it touches already exists as an IPC handler for a settings page; the tool exists
  * because a config write has requirements a plain `write` cannot meet: settings go through the key
  * whitelist and the atomic patch writer, an MCP save reconnects and clears the toggles of a renamed
- * id, and a command or a mode is a frontmatter file whose parse failure is otherwise silent.
+ * id, and a command is a frontmatter file whose parse failure is otherwise silent.
  *
- * Knowledge that does not fit a schema — how a `/` command expands, why a mode should leave `tools`
- * out, when a new file becomes visible — belongs to the `pilot` skill, which is read on demand.
+ * Knowledge that does not fit a schema — how a `/` command expands, when a new file becomes visible —
+ * belongs to the `pilot` skill, which is read on demand.
  */
 
 const commandsDir = () => join(homedir(), '.agents', 'commands')
@@ -46,10 +45,7 @@ const frozenSettingKeys: ReadonlySet<string> = new Set([
   settingsKeys.skills.files,
 ])
 
-/**
- * Where a command or mode file goes. Names are user-facing — `review:pr` or `team/review` both name
- * a file below the base folder — so they are cleaned here rather than trusted as a path.
- */
+/** Where a command file goes. Names are user-facing, so they are cleaned rather than trusted as a path. */
 const fileOf = (base: string, rawName: string, suffix: string) => {
   const trimmed = rawName.trim()
   const bare = trimmed.toLowerCase().endsWith(suffix) ? trimmed.slice(0, -suffix.length) : trimmed
@@ -116,13 +112,13 @@ const appliesNote = (key: string) =>
 const setSetting = (key: string | undefined, value: unknown) => {
   if (!key) {
     throw new Error(
-      'settings.set needs key. Call app_config with action "settings.get" for the list.',
+      'settings.set needs key. Call pilot_config with action "settings.get" for the list.',
     )
   }
 
   if (!settingKeyList.includes(key)) {
     throw new Error(
-      `"${key}" is not a settings key. Call app_config with action "settings.get" for the list.`,
+      `"${key}" is not a settings key. Call pilot_config with action "settings.get" for the list.`,
     )
   }
 
@@ -304,11 +300,11 @@ const serverSchema = z.object({
     .describe('Parks the server: it stays configured but is not connected and offers no tools.'),
 })
 
-const appConfigSchema = z.object({
+const pilotConfigSchema = z.object({
   action: z
-    .enum(appConfigActions)
+    .enum(pilotConfigActions)
     .describe(
-      "What to do. settings.get/set: one of Pilot's own settings. command.save/delete: a `/name` command — a message the composer sends on the user's behalf. mode.save/delete: a chat mode — instructions the whole conversation runs under, picked next to the composer. mcp.list/save/delete: one MCP server.",
+      "What to do. settings.get/set: one of Pilot's own settings. command.save/delete: a `/name` command — a message the composer sends on the user's behalf. mcp.list/save/delete: one MCP server.",
     ),
   key: z.string().optional().describe('settings.set: the key to write, e.g. "chat.defaultModel".'),
   value: z
@@ -321,7 +317,7 @@ const appConfigSchema = z.object({
     .string()
     .optional()
     .describe(
-      'command/mode: the name to save or delete, e.g. "review" or "review:pr" for a namespace. mcp: the server id.',
+      'command: the name to save or delete, e.g. "review" or "review:pr" for a namespace. mcp: the server id.',
     ),
   previousName: z
     .string()
@@ -332,18 +328,12 @@ const appConfigSchema = z.object({
   description: z
     .string()
     .optional()
-    .describe('command/mode: one line, shown in the / menu or the mode picker.'),
+    .describe('command: one line, shown in the / menu.'),
   content: z
     .string()
     .optional()
     .describe(
-      'command/mode: the markdown body — the message a command expands to, or the instructions a mode runs under. A command body may take arguments: `$1` and `$2` are positional, `$ARGUMENTS` or `$@` is all of them, `${2:-fallback}` supplies a default when one is missing, `${@:2}` and `${@:2:3}` are slices. Write them where the arguments belong, e.g. "Review the changes described by $ARGUMENTS".',
-    ),
-  tools: z
-    .array(z.string())
-    .optional()
-    .describe(
-      'mode: the tools the mode allows. Omit to allow every tool; a name Pilot does not know is dropped.',
+      'command: the markdown body — the message a command expands to. It may take arguments: `$1` and `$2` are positional, `$ARGUMENTS` or `$@` is all of them, `${2:-fallback}` supplies a default when one is missing, `${@:2}` and `${@:2:3}` are slices. Write them where the arguments belong, e.g. "Review the changes described by $ARGUMENTS".',
     ),
   server: serverSchema
     .optional()
@@ -352,22 +342,22 @@ const appConfigSchema = z.object({
 
 const resultOf = (text: string) => ({ content: [{ type: 'text' as const, text }], details: {} })
 
-export const appConfigModule = defineTool({
-  name: appConfigName,
+export const pilotConfigModule = defineTool({
+  name: pilotConfigName,
   label: 'Configure Pilot',
   description: [
-    "Change Pilot's own configuration: settings, slash commands, chat modes and MCP servers.",
-    'A command is a message the user sends by typing `/name`, so it can carry arguments; a mode is an instruction set the conversation runs under, picked next to the composer.',
+    "Change Pilot's own configuration: settings, slash commands and MCP servers.",
+    'A command is a message the user sends by typing `/name`, so it can carry arguments.',
     'Read first with settings.get or mcp.list, then save or delete one entry.',
     'Use it instead of editing mcp-servers.json, settings.json or a file under ~/.agents by hand:',
     'it validates the entry, keeps the stored secrets masked, and reconnects an MCP server after a change.',
   ].join(' '),
   group: 'app',
-  // Loadable on demand rather than declared in every request; the settings page can turn it off
+  // On demand: configuring Pilot is rare, and the identity block already names pilot_config
   core: false,
   guideline:
-    "Pilot's own settings, slash commands, chat modes and MCP servers are changed with app_config, never by editing its configuration files by hand.",
-  schema: appConfigSchema,
+    "Pilot's own settings, slash commands and MCP servers are changed with pilot_config, never by editing its configuration files by hand.",
+  schema: pilotConfigSchema,
   execute: async (params) => {
     switch (params.action) {
       case 'settings.get':
@@ -401,37 +391,6 @@ export const appConfigModule = defineTool({
         }
 
         return resultOf(removeFile(fileOf(commandsDir(), params.name, '.md')))
-      }
-
-      case 'mode.save': {
-        if (!params.name) {
-          throw new Error('mode.save needs name, e.g. "reviewer" or "team/reviewer".')
-        }
-
-        const file = fileOf(chatModesDir(), params.name, '.mode.md')
-        const written = saveFile(
-          file,
-          {
-            name: labelOf(file, '.mode.md'),
-            description: params.description,
-            tools: params.tools?.length ? params.tools : undefined,
-          },
-          params.content,
-          'mode.save',
-        )
-        const renamed = renamedAway(chatModesDir(), params.previousName, '.mode.md', file)
-
-        return resultOf(
-          `${written}${renamed} It appears in the mode picker after the window loses and regains focus, or in a new conversation.`,
-        )
-      }
-
-      case 'mode.delete': {
-        if (!params.name) {
-          throw new Error('mode.delete needs name.')
-        }
-
-        return resultOf(removeFile(fileOf(chatModesDir(), params.name, '.mode.md')))
       }
 
       case 'mcp.list':

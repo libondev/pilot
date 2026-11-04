@@ -45,6 +45,10 @@ export const parseModelValue = (value: unknown): ChatModelRef | null => {
     : null
 }
 
+/** Whether two references name the same model, whatever else the caller's row carries. */
+export const sameModel = (left: ChatModelRef, right: ChatModelRef) =>
+  left.providerId === right.providerId && left.modelId === right.modelId
+
 export type ChatContainerKind = 'default' | 'folder' | 'workspace' | 'agent'
 
 /** Built in and never removed, so a conversation always has somewhere to land. */
@@ -243,6 +247,10 @@ export type ChatPart =
       type: 'thinking'
       text: string
       durationMs?: number
+      /** Anthropic's opaque signature, required to send the block back; absent on older rows. */
+      signature?: string
+      /** True when safety filtering replaced the content with an encrypted payload. */
+      redacted?: boolean
     }
   | {
       /** The provider's tool call id, which is what a replayed transcript must name. */
@@ -258,20 +266,6 @@ export type ChatPart =
       durationMs?: number
       /** Images the call returned (`read` on a png); replayed as blocks on the tool result. */
       images?: ChatToolImage[]
-    }
-  | {
-      /**
-       * The agent mode this conversation is in, delivered as a system message rather than merged
-       * into the frozen prompt: a switch must not re-bill the prefix. One part per switch, so the
-       * replayed transcript says the same thing the live one did.
-       */
-      id: string
-      type: 'mode'
-      mode: ChatAgentMode
-      /** The mode's name when the switch happened, so the transcript reads right after a rename. */
-      label?: string
-      /** The mode's instructions, carried in the part so a replay is byte-stable even if the mode file changes. */
-      instructions: string
     }
   | {
       /** An image the user attached to a prompt; the text of the prompt stays in `content`. */
@@ -291,6 +285,12 @@ export type ChatPart =
       id: string
       type: 'tools'
       declarations: Tool[]
+    }
+  | {
+      /** Per-turn context carried on a prompt: replayed as a system message, never drawn in the UI. */
+      id: string
+      type: 'context'
+      text: string
     }
 
 export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
@@ -408,29 +408,7 @@ export type ChatContextCompaction = {
  */
 export type ChatCompactionOutcome = 'compacted' | 'nothing-to-cut' | 'not-worth-cutting'
 
-/**
- * The agent mode a conversation runs in: `'agent'` (the full-tool default), `'plan'`, `'debug'`, or
- * the id of a user-defined mode file. A mode is two things at request time: an instructions block
- * appended to the transcript as a system message (never merged into the frozen prompt, so a switch
- * costs no cache), and — when the mode defines one — a tool whitelist.
- */
-export type ChatAgentMode = string
-
-/** One mode as the composer lists it, and as the settings page describes it. */
-export type ChatModeInfo = {
-  id: string
-  label: string
-  description?: string
-  /** True for the built-ins, which have no file behind them and cannot be revealed or edited. */
-  builtin: boolean
-  /** The mode file; absent on a built-in. */
-  file?: string
-  /** The tools the file declares, as written; the run ignores the names Pilot does not have. */
-  tools?: readonly string[]
-}
-
 export type ChatSession = {
-  version: 1
   id: string
   containerId: string
   title: string
@@ -439,7 +417,6 @@ export type ChatSession = {
   model: ChatModelRef
   /** Per conversation, because it changes the cost and latency of every request it is used for. */
   effort: ChatThinkingLevel
-  mode: ChatAgentMode
   messages: ChatMessage[]
   /** Absent until the conversation has been compacted; the raw messages are kept either way. */
   compaction?: ChatContextCompaction
@@ -472,8 +449,6 @@ export type ChatSessionSummary = {
   createdAt: string
   updatedAt: string
   model: ChatModelRef
-  /** Listed from `drafts` rather than `sessions`: the conversation has no row of its own yet. */
-  draft: boolean
   /** Hidden from the sidebar's main list, but still stored with all of its messages. */
   archived: boolean
   /** The last run's outcome; null before the conversation's first reply. */
@@ -494,19 +469,17 @@ export type ChatSessionSummary = {
 }
 
 /**
- * A conversation that has not started, plus the unsent text of any conversation. `model` is null for
- * a conversation that already exists: its model lives on the session, only the typed text is kept.
+ * A conversation's unsent text, or a New chat's box before its first message. The model is not
+ * here: a New chat picks it from what is remembered, and a stored conversation keeps it on itself.
  */
 export type ChatDraft = {
   id: string
   containerId: string
-  text: string
   /**
-   * The box's mention HTML when it holds chips, which the text alone cannot say: a plain `@path`
-   * typed by hand is not the same thing as a chip. Empty when the text describes the box exactly.
+   * The box's mention HTML: the draft itself, chips included. The plain text is not stored beside
+   * it, because it is what the markup converts to. Empty when the box is empty.
    */
   html: string
-  model: ChatModelRef | null
   createdAt: string
   updatedAt: string
 }
@@ -531,7 +504,7 @@ export type ChatLimitPause = {
 }
 
 /** Why a tool call is asking before it runs. */
-export type ChatApprovalReason = 'dangerous' | 'outside' | 'app-config' | 'default' | 'guarded'
+export type ChatApprovalReason = 'dangerous' | 'outside' | 'pilot-config' | 'default' | 'guarded'
 
 export type ChatApprovalDecision = 'approved' | 'rejected'
 
@@ -658,7 +631,9 @@ const isPart = (value: unknown): value is ChatPart => {
   if (value.type === 'thinking') {
     return (
       typeof value.text === 'string' &&
-      (value.durationMs === undefined || typeof value.durationMs === 'number')
+      (value.durationMs === undefined || typeof value.durationMs === 'number') &&
+      (value.signature === undefined || typeof value.signature === 'string') &&
+      (value.redacted === undefined || typeof value.redacted === 'boolean')
     )
   }
 
@@ -670,13 +645,12 @@ const isPart = (value: unknown): value is ChatPart => {
     )
   }
 
-  // A mode switch is what the transcript shows as a divider, so it has to survive being read back
-  if (value.type === 'mode') {
-    return (
-      typeof value.mode === 'string' &&
-      typeof value.instructions === 'string' &&
-      (value.label === undefined || typeof value.label === 'string')
-    )
+  if (value.type === 'context') {
+    return typeof value.text === 'string'
+  }
+
+  if (value.type === 'tools') {
+    return Array.isArray(value.declarations)
   }
 
   return (

@@ -1,7 +1,7 @@
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
-import { formatSkillsForPrompt, loadSkills } from '@earendil-works/pi-coding-agent'
+import { loadSkills } from '@earendil-works/pi-coding-agent'
 import { ipcMain, shell } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -9,12 +9,11 @@ import { join, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import { parsePathSources } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readSettingsOr } from '../../shared/settings/settings.js'
 import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
 import { builtinSkillsDir } from './builtin-assets.js'
-import { pickPaths } from './dialogs.js'
+import { pickMarkdownSources } from './dialogs.js'
+import { enabledPathSources } from './path-sources.js'
 
 // Workspace folders first: `loadSkills` keeps the first skill of a name, so the nearer one wins —
 // the same precedence templates and instruction files have. The app's own skills come last, so any
@@ -26,10 +25,7 @@ const workspaceSkillDirs = (rootPaths: readonly string[]) =>
 const globalSkillDirs = () =>
   [join(homedir(), '.agents', 'skills'), builtinSkillsDir()].filter((dir) => existsSync(dir))
 
-const enabledSkillPaths = () =>
-  parsePathSources(readSettingsOr()[settingsKeys.skills.files])
-    .filter((entry) => entry.enabled)
-    .map((entry) => canonicalPath(entry.path))
+const enabledSkillPaths = () => enabledPathSources(settingsKeys.skills.files)
 
 const loadFor = (rootPaths: readonly string[], skillPaths: readonly string[]) =>
   loadSkills({
@@ -46,6 +42,45 @@ const readonlySkill = (path: string) => {
   return path === builtin || path.startsWith(`${builtin}${sep}`)
 }
 
+const skillDescriptionLimit = 160
+
+const escapeXml = (value: string) =>
+  value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;')
+
+// The body is what the read tool loads; five long descriptions used to cost more than the bodies
+const skillSummary = (description: string) => {
+  const text = description.trim().replace(/\s+/g, ' ')
+  const chars = [...text]
+
+  return chars.length > skillDescriptionLimit
+    ? `${chars.slice(0, skillDescriptionLimit).join('')}…`
+    : text
+}
+
+const skillsPrompt = (
+  skills: readonly { name: string; description: string; filePath: string }[],
+) =>
+  [
+    'The following skills provide specialized instructions for specific tasks.',
+    "Use the read tool to load a skill's file when the task matches its description.",
+    'When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.',
+    '',
+    '<available_skills>',
+    ...skills.flatMap((skill) => [
+      '<skill>',
+      `<name>${escapeXml(skill.name)}</name>`,
+      `<description>${escapeXml(skillSummary(skill.description))}</description>`,
+      `<location>${escapeXml(skill.filePath)}</location>`,
+      '</skill>',
+    ]),
+    '</available_skills>',
+  ].join('\n')
+
 /**
  * The system-prompt block, or an empty string when nothing holds a skill. Scoped on purpose: that
  * workspace's own `.agents/skills`, plus the ones every workspace reads — never another workspace's.
@@ -58,7 +93,7 @@ export const skillsHint = (roots: readonly NamedRoot[]): string => {
     ...enabledSkillPaths(),
   ])
 
-  return skills.length ? formatSkillsForPrompt(skills, 'read') : ''
+  return skills.length ? skillsPrompt(skills) : ''
 }
 
 /**
@@ -202,11 +237,7 @@ const setSkillDiscoverable = (path: string, discoverable: boolean) => {
   }
 }
 
-const pickSkillSources = () =>
-  pickPaths({
-    properties: ['openFile', 'openDirectory', 'multiSelections'],
-    filters: [{ name: 'Markdown', extensions: ['md'] }],
-  })
+const pickSkillSources = () => pickMarkdownSources()
 
 export const registerSkills = () => {
   ipcMain.handle(ipcChannels.skills.pick, () => pickSkillSources())

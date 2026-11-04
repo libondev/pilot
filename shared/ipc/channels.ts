@@ -17,6 +17,8 @@ export const ipcChannels = {
   settings: {
     get: 'settings:get',
     update: 'settings:update',
+    pickFolder: 'settings:pickFolder',
+    downloadsDir: 'settings:downloadsDir',
     changed: 'settings:changed',
   },
   log: {
@@ -68,6 +70,7 @@ export const ipcChannels = {
     save: 'models:save',
     setDisabled: 'models:setDisabled',
     delete: 'models:delete',
+    test: 'models:test',
     changed: 'models:changed',
   },
   chat: {
@@ -83,7 +86,7 @@ export const ipcChannels = {
     markRead: 'chat:markRead',
     setActive: 'chat:setActive',
     draft: 'chat:draft',
-    saveDraftText: 'chat:saveDraftText',
+    saveDraft: 'chat:saveDraft',
     draftImages: 'chat:draftImages',
     saveDraftImages: 'chat:saveDraftImages',
     start: 'chat:start',
@@ -99,10 +102,6 @@ export const ipcChannels = {
     answerApproval: 'chat:answerApproval',
     setModel: 'chat:setModel',
     setEffort: 'chat:setEffort',
-    setMode: 'chat:setMode',
-    modes: 'chat:modes',
-    revealMode: 'chat:revealMode',
-    openModesFolder: 'chat:openModesFolder',
     refreshContext: 'chat:refreshContext',
     renameSession: 'chat:renameSession',
     archive: 'chat:archive',

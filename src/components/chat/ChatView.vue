@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type {
   ChatImagePartRef,
+  ChatMessageRef,
   ChatPartRef,
   ChatRollbackOutcome,
   ChatRollbackRestore,
@@ -11,7 +12,13 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { isAttachableImage } from '../../composables/chat/attachments.js'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
-import { chatContainers, chatSessions, requestError } from '../../composables/chat/state.js'
+import { setChatArchived } from '../../composables/chat/conversations.js'
+import {
+  chatContainers,
+  chatSessions,
+  requestError,
+  sessions,
+} from '../../composables/chat/state.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
 import { errorText } from '../../i18n/errors.js'
@@ -55,6 +62,17 @@ const { t, d } = useI18n()
 const bubbleGroupRef = shallowRef<InstanceType<typeof BubbleGroup>>()
 const composerRef = ref<InstanceType<typeof ChatComposer>>()
 
+// An archived conversation is read-only: no composer, no action that cuts or extends it
+const archived = computed(
+  () => sessions.value.find((entry) => entry.id === props.sessionId)?.archived ?? false,
+)
+
+const restoreChat = () => {
+  if (props.sessionId) {
+    void setChatArchived(props.sessionId, false)
+  }
+}
+
 // Drops are counted rather than flagged: every child the pointer crosses sends its own enter/leave
 const dragDepth = ref(0)
 const dragActive = computed(() => dragDepth.value > 0)
@@ -62,7 +80,7 @@ const dragActive = computed(() => dragDepth.value > 0)
 const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes('Files') === true
 
 const onDragEnter = (event: DragEvent) => {
-  if (!isFileDrag(event)) {
+  if (archived.value || !isFileDrag(event)) {
     return
   }
 
@@ -101,6 +119,10 @@ const onDrop = (event: DragEvent) => {
   }
 
   event.preventDefault()
+
+  if (archived.value) {
+    return
+  }
 
   const dropped = Array.from(event.dataTransfer?.items ?? []).flatMap((item) => {
     const file = item.kind === 'file' ? item.getAsFile() : null
@@ -220,7 +242,7 @@ const title = computed(() => {
 const open = (id: string | undefined) => {
   // Without an id the page has nothing to show: the router sends every new conversation to its draft
   if (!id) {
-    return
+    return Promise.resolve()
   }
 
   // The conversation the first message just started is already open, and reloading it would only
@@ -228,12 +250,11 @@ const open = (id: string | undefined) => {
   // the instance was still empty.
   if (activeChat.value?.session.id === id) {
     chat.adopt(id)
-    void chat.revalidate(id)
 
-    return
+    return chat.revalidate(id)
   }
 
-  void chat.open(id)
+  return chat.open(id)
 }
 
 /** A prompt's images: they sit below its text, in the order they were attached. */
@@ -341,23 +362,26 @@ const rolledBack = (outcome: ChatRollbackOutcome, restore: ChatRollbackRestore) 
   composerRef.value?.focus()
 }
 
-const beginEdit = (item: { id: string; content: string }) => {
+const beginEdit = (item: ChatMessageRef) => {
   void chat.beginEdit(item).then(() => composerRef.value?.focus())
 }
 
 const refreshConfirm = ref(false)
+
+// Entering a conversation should leave the caret where the next turn starts, not on the sidebar
+const focusComposer = () => composerRef.value?.focus()
 
 watch(
   () => props.sessionId,
   (id) => {
     bubbleGroupRef.value?.forceStickToBottom()
 
-    open(id)
+    void open(id).then(focusComposer)
   },
 )
 
 onMounted(() => {
-  open(props.sessionId)
+  void open(props.sessionId).then(focusComposer)
 })
 </script>
 
@@ -384,7 +408,7 @@ onMounted(() => {
       </h1>
 
       <PButton
-        v-if="!isDraft"
+        v-if="!isDraft && !archived"
         icon
         size="xs"
         variant="ghost"
@@ -401,11 +425,11 @@ onMounted(() => {
       <ChatTocRail :data="tocData" :source="scrollSource" />
 
       <div class="h-full min-h-0 flex-1 w-full">
-        <PNote v-if="isDraft && chatCatalog.error" variant="error" class="mx-2 mt-2">
+        <PNote v-if="isDraft && chatCatalog.error" variant="error" class="mx-2 mbs-2">
           {{ errorText(chatCatalog.error) }}
         </PNote>
 
-        <PNote v-else-if="isDraft && modelUnavailable" variant="warning" class="mx-2 mt-2">
+        <PNote v-else-if="isDraft && modelUnavailable" variant="warning" class="mx-2 mbs-2">
           {{ t('chat.noModels') }}
 
           <template #action>
@@ -413,12 +437,11 @@ onMounted(() => {
           </template>
         </PNote>
 
-        <PNote v-if="bannerError" variant="error" class="mx-2 mt-2">{{ bannerError }}</PNote>
+        <PNote v-if="bannerError" variant="error" class="mx-2 mbs-2">{{ bannerError }}</PNote>
 
         <PBubbleGroup
           ref="bubbleGroupRef"
           class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
-          content-class="py-4"
           data-key="id"
           :item-size="80"
           :data="chatItems"
@@ -435,7 +458,6 @@ onMounted(() => {
                 v-if="chatParts.length"
                 :message-id="chatReplyId ?? '__streaming__'"
                 :parts="chatParts"
-                :content="chatPartial"
                 streaming
               />
               <PShimmerText
@@ -450,14 +472,13 @@ onMounted(() => {
               v-else
               v-memo="[item]"
               :role="item.role"
-              :variant="item.role === 'user' ? 'default' : 'ghost'"
+              :variant="item.role === 'user' ? 'secondary' : 'ghost'"
               class="min-h-[4.25rem]"
             >
               <ChatParts
                 v-if="item.role === 'assistant'"
                 :message-id="item.id"
                 :parts="item.parts"
-                :content="item.content"
               />
 
               <div v-else class="flex flex-col gap-2">
@@ -491,7 +512,7 @@ onMounted(() => {
                   />
 
                   <PButton
-                    v-if="lastReplyId === item.id"
+                    v-if="lastReplyId === item.id && !archived"
                     icon
                     size="xxs"
                     variant="ghost"
@@ -503,7 +524,7 @@ onMounted(() => {
                   </PButton>
 
                   <PButton
-                    v-if="!item.error"
+                    v-if="!item.error && !archived"
                     icon
                     size="xxs"
                     variant="ghost"
@@ -536,7 +557,7 @@ onMounted(() => {
 
               <template v-else-if="item.role === 'user'" #footer>
                 <PButton
-                  v-if="!chatStreaming"
+                  v-if="!chatStreaming && !archived"
                   icon
                   size="xxs"
                   variant="ghost"
@@ -548,7 +569,7 @@ onMounted(() => {
                 </PButton>
 
                 <PButton
-                  v-if="lastPromptId === item.id"
+                  v-if="lastPromptId === item.id && !archived"
                   icon
                   size="xxs"
                   variant="ghost"
@@ -575,9 +596,16 @@ onMounted(() => {
     </div>
 
     <div class="max-w-[980px] flex flex-col px-2 pbe-2 gap-2 mx-auto w-full">
-      <ChatRunPanels />
+      <PNote v-if="archived" :text="t('chat.archivedNotice')">
+        <template #action>
+          <PButton size="xs" @click="restoreChat">{{ t('chat.unarchive') }}</PButton>
+        </template>
+      </PNote>
+      <template v-else>
+        <ChatRunPanels />
 
-      <ChatComposer ref="composerRef" @send="send" @cancel-edit="chat.cancelEdit" />
+        <ChatComposer ref="composerRef" @send="send" @cancel-edit="chat.cancelEdit" />
+      </template>
     </div>
 
     <ChatRollbackDialog

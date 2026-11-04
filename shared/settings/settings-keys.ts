@@ -14,6 +14,10 @@ export const settingsKeys = {
   settings: {
     section: 'settings.section',
   },
+  workspace: {
+    // Where a conversation without a folder of its own writes generated files; empty is downloads
+    defaultDir: 'workspace.defaultDir',
+  },
   startup: {
     restoreRoute: 'startup.restoreRoute',
     lastRoute: 'startup.lastRoute',
@@ -25,17 +29,19 @@ export const settingsKeys = {
   chat: {
     defaultModel: 'chat.defaultModel',
     efforts: 'chat.efforts',
-    // The agent mode a new conversation starts in: the last one picked, like the model
-    mode: 'chat.mode',
     sendMode: 'chat.sendMode',
+    // Warn before a model switch rebuilds the cache on a conversation with history
+    modelSwitchWarning: 'chat.modelSwitchWarning',
     // The empty conversation each workspace is on its way to, so its URL survives a reload
     drafts: 'chat.drafts',
   },
   tools: {
     // Only the overrides are stored: a tool whose id is absent keeps its own default
     toggles: 'tools.toggles',
-    // Off by default: every enabled tool is declared, exactly as before lazy loading existed
+    // On by default: only core tools are declared, the rest load through tool_search
     lazy: 'tools.lazy',
+    // Set once the offer has been made, so the question is never asked a second time
+    lazySuggested: 'tools.lazySuggested',
     // How far one run may go before it pauses and asks whether to keep calling tools
     maxRounds: 'tools.maxRounds',
     maxCalls: 'tools.maxCalls',

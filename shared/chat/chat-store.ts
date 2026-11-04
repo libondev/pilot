@@ -16,7 +16,6 @@ import type {
   ChatUsage,
   WorkspaceRoot,
 } from './chat.js'
-import type { ChatAgentMode } from './chat.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -51,7 +50,6 @@ type SessionRow = {
   provider_id: string
   model_id: string
   effort: string
-  mode: string
   todos: string | null
   context_summary: string | null
   context_compacted_seq: number | null
@@ -67,7 +65,6 @@ type SummaryRow = {
   updated_at: string
   provider_id: string
   model_id: string
-  draft: number
   archived_at: string | null
   run_status: string | null
   unread: number
@@ -76,10 +73,7 @@ type SummaryRow = {
 type DraftRow = {
   id: string
   container_id: string
-  text: string
-  html: string | null
-  provider_id: string | null
-  model_id: string | null
+  html: string
   created_at: string
   updated_at: string
 }
@@ -98,7 +92,6 @@ type MessageRow = {
   id: string
   seq: number
   role: string
-  content: string
   parts: string | null
   created_at: string
   error: string | null
@@ -140,9 +133,6 @@ const roleOf = (value: string): ChatRole => (value === 'user' ? 'user' : 'assist
 const effortOf = (value: string): ChatThinkingLevel =>
   isChatThinkingLevel(value) ? value : defaultChatThinkingLevel
 
-// The set of ids is open (a mode is a user-defined file), so anything non-empty is kept as written
-const modeOf = (value: string): ChatAgentMode => (value.trim() ? value.trim() : 'agent')
-
 const usageOf = (row: MessageRow): ChatUsage | undefined => {
   const stored = [
     row.input_tokens,
@@ -168,6 +158,10 @@ const usageOf = (row: MessageRow): ChatUsage | undefined => {
   }
 }
 
+// The plain text of a message, joined from its text parts — the only place the text is stored
+const textContentOf = (parts: ChatPart[]) =>
+  parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
+
 const messageOf = (row: MessageRow): ChatMessage => {
   const usage = usageOf(row)
   const parts = parseChatParts(row.parts)
@@ -180,7 +174,7 @@ const messageOf = (row: MessageRow): ChatMessage => {
     id: row.id,
     seq: row.seq,
     role: roleOf(row.role),
-    content: row.content,
+    content: textContentOf(parts ?? []),
     createdAt: row.created_at,
     ...(parts?.length ? { parts } : {}),
     ...(error ? { error } : {}),
@@ -190,10 +184,10 @@ const messageOf = (row: MessageRow): ChatMessage => {
   }
 }
 
-// A row with no text, no parts and no note has nothing to render: a run stopped before its first
-// token used to leave one behind
+// A row with no parts and no note has nothing to render: a run stopped before its first token used
+// to leave one behind
 const isBlank = (message: ChatMessage) =>
-  !message.content.trim() && !message.parts?.length && !message.error && !message.interrupted
+  !message.parts?.length && !message.error && !message.interrupted
 
 const runStatusOf = (value: string | null): ChatRunStatus | null => {
   if (value === 'done' || value === 'error' || value === 'interrupted') {
@@ -210,7 +204,6 @@ const summaryOf = (row: SummaryRow): ChatSessionRecord => ({
   createdAt: row.created_at,
   updatedAt: row.updated_at,
   model: { providerId: row.provider_id, modelId: row.model_id },
-  draft: Boolean(row.draft),
   archived: row.archived_at !== null,
   runStatus: runStatusOf(row.run_status),
   unread: row.unread === 1,
@@ -383,12 +376,7 @@ const draftOf = (row: DraftRow | undefined): ChatDraft | undefined => {
   return {
     id: row.id,
     containerId: row.container_id ?? defaultChatContainerId,
-    text: row.text,
-    html: row.html ?? '',
-    model:
-      row.provider_id !== null && row.model_id !== null
-        ? { providerId: row.provider_id, modelId: row.model_id }
-        : null,
+    html: row.html,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -398,7 +386,8 @@ type NewMessage = {
   id: string
   sessionId: string
   role: ChatRole
-  content: string
+  /** The plain text of the message, stored as its first text part. */
+  text: string
   createdAt: string
   parts?: ChatPart[]
   error?: string
@@ -412,20 +401,24 @@ type NewMessage = {
 // `seq` is assigned inside the statement so two writers cannot read the same maximum and then both
 // insert it: the insert is atomic and the unique index fails the loser.
 const insertMessage = (db: DatabaseSync, message: NewMessage) => {
+  const parts = [
+    ...(message.text ? [{ id: randomUUID(), type: 'text' as const, text: message.text }] : []),
+    ...(message.parts ?? []),
+  ]
+
   db.prepare(
     `insert into messages
-       (id, session_id, seq, role, content, parts, created_at, error, interrupted,
+       (id, session_id, seq, role, parts, created_at, error, interrupted,
         input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens,
         context_breakdown, duration_ms, finished)
      values (?, ?, (select coalesce(max(seq), 0) + 1 from messages where session_id = ?),
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.sessionId,
     message.sessionId,
     message.role,
-    message.content,
-    message.parts?.length ? JSON.stringify(message.parts) : null,
+    parts.length ? JSON.stringify(parts) : null,
     message.createdAt,
     message.error ?? null,
     message.interrupted ? 1 : 0,
@@ -468,7 +461,7 @@ export const readChatSession = (
   const db = chatDatabase()
   const row = db
     .prepare(
-      `select id, container_id, title, created_at, updated_at, provider_id, model_id, effort, mode,
+      `select id, container_id, title, created_at, updated_at, provider_id, model_id, effort,
               todos, context_summary, context_compacted_seq, context_compacted_at,
               context_estimated_tokens
          from sessions where id = ?`,
@@ -481,7 +474,7 @@ export const readChatSession = (
 
   const messages = db
     .prepare(
-      `select id, seq, role, content, parts, created_at, error, interrupted,
+      `select id, seq, role, parts, created_at, error, interrupted,
               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
               total_tokens, context_breakdown, duration_ms
          from messages where session_id = ? and (finished = 1 or ? = 1) order by seq`,
@@ -490,7 +483,6 @@ export const readChatSession = (
   const compaction = compactionOf(row)
 
   return {
-    version: 1,
     id: row.id,
     containerId: row.container_id,
     title: row.title,
@@ -498,7 +490,6 @@ export const readChatSession = (
     updatedAt: row.updated_at,
     model: { providerId: row.provider_id, modelId: row.model_id },
     effort: effortOf(row.effort),
-    mode: modeOf(row.mode),
     messages: messages.map(messageOf).filter((message) => !isBlank(message)),
     todos: parseChatTodos(row.todos),
     ...(compaction ? { compaction } : {}),
@@ -542,22 +533,15 @@ export const readMessageImage = (messageId: string, partId: string): ChatImage |
 
 // Ordered by creation, not by activity: a conversation keeps its place when it is answered, which is
 // what makes a long list stay navigable.
-// Drafts are listed beside sessions so a conversation that was typed into but never sent can still
-// be navigated back to. Only drafts that carry a model are conversations; a row without one is just
-// the unsent text of a conversation that already exists, and listing it would duplicate that entry.
 // Archived conversations stay in the list, flagged: the sidebar filters them rather than dropping
-// them, because the renderer needs them to offer a way back.
+// them, because the renderer needs them to offer a way back. Drafts are not listed: a New chat is
+// reached through its workspace, and its row holds only the unsent text.
 export const listChatSessions = (): ChatSessionRecord[] => {
   const rows = chatDatabase()
     .prepare(
       `select id, container_id, title, created_at, updated_at, archived_at, provider_id, model_id,
-              run_status, unread, 0 as draft
+              run_status, unread
          from sessions
-       union all
-       select id, container_id, '' as title, created_at, updated_at, null as archived_at,
-              provider_id, model_id, null as run_status, 0 as unread, 1 as draft
-         from drafts
-        where provider_id is not null and model_id is not null
        order by created_at desc`,
     )
     .all() as SummaryRow[]
@@ -596,14 +580,6 @@ export const updateSessionEffort = (id: string, effort: ChatThinkingLevel) => {
 }
 
 /**
- * Switches the conversation's agent mode. Written immediately, so a reload keeps it; the run reads
- * it at its next request, where the switch also reaches the transcript as its own system message.
- */
-export const updateSessionMode = (id: string, mode: ChatAgentMode) => {
-  chatDatabase().prepare('update sessions set mode = ? where id = ?').run(mode, assertSessionId(id))
-}
-
-/**
  * The todoList tool's plan, replaced whole on every call. Like the model and the effort, it is not a
  * message: writing it leaves the conversation's place in the list alone.
  */
@@ -625,21 +601,41 @@ export const readSessionSystemPrompt = (id: string): string | null => {
   return row?.system_prompt ?? null
 }
 
+/** Which build wrote the frozen prompt. Null on a conversation from before the stamp was tracked. */
+export const readSessionPromptStamp = (id: string): string | null => {
+  const row = chatDatabase()
+    .prepare('select prompt_stamp from sessions where id = ?')
+    .get(assertSessionId(id)) as { prompt_stamp: string | null } | undefined
+
+  return row?.prompt_stamp ?? null
+}
+
 /**
  * Drops the frozen prompt and tool list so the next run rebuilds both from the settings of that
  * moment. Only legal while the conversation has no run in flight.
  */
 export const clearSessionFrozenContext = (id: string) => {
   chatDatabase()
-    .prepare('update sessions set system_prompt = null, tool_names = null where id = ?')
+    .prepare(
+      'update sessions set system_prompt = null, tool_names = null, prompt_stamp = null where id = ?',
+    )
     .run(assertSessionId(id))
 }
 
-/** Stored once, on the first run. Like the model and the plan, it does not make the row newer. */
-export const updateSessionSystemPrompt = (id: string, prompt: string) => {
+/**
+ * Drops the frozen prompt of every conversation in a container. The tool list is kept: it does not
+ * depend on the folder, only the prompt does.
+ */
+export const clearContainerFrozenContext = (containerId: string) =>
   chatDatabase()
-    .prepare('update sessions set system_prompt = ? where id = ?')
-    .run(prompt, assertSessionId(id))
+    .prepare('update sessions set system_prompt = null, prompt_stamp = null where container_id = ?')
+    .run(containerId)
+
+/** Stored together with the stamp in one statement, so a half-written row cannot look current. */
+export const updateSessionSystemPrompt = (id: string, prompt: string, stamp: string) => {
+  chatDatabase()
+    .prepare('update sessions set system_prompt = ?, prompt_stamp = ? where id = ?')
+    .run(prompt, stamp, assertSessionId(id))
 }
 
 /**
@@ -723,7 +719,7 @@ export const deleteChatSession = (id: string) => {
   forgetDraftImages(sessionId)
 }
 
-const draftColumns = 'id, container_id, text, html, provider_id, model_id, created_at, updated_at'
+const draftColumns = 'id, container_id, html, created_at, updated_at'
 
 export const readChatDraft = (id: string): ChatDraft | undefined =>
   draftOf(
@@ -733,17 +729,17 @@ export const readChatDraft = (id: string): ChatDraft | undefined =>
   )
 
 /**
- * The unsent text of one conversation. Clearing it drops the row for a conversation that already
- * exists, while a draft keeps its row: that row is what the sidebar lists. The workspace is written
- * on the insert only: a draft keeps the one it was opened in, and one removed afterwards is stored
- * under the built-in workspace rather than under an id nothing lists.
+ * The box of one conversation, as its mention HTML; an empty box drops the row, because the text is
+ * all it holds. The workspace is written on the insert only: a draft keeps the one it was opened
+ * in, and one removed afterwards is stored under the built-in workspace rather than under an id
+ * nothing lists.
  */
-export const saveDraftText = (id: string, text: string, html: string, containerId: string) => {
+export const saveChatDraft = (id: string, html: string, containerId: string) => {
   const db = chatDatabase()
   const sessionId = assertSessionId(id)
 
-  if (!text) {
-    db.prepare('delete from drafts where id = ? and provider_id is null').run(sessionId)
+  if (!html) {
+    db.prepare('delete from drafts where id = ?').run(sessionId)
 
     return
   }
@@ -751,26 +747,19 @@ export const saveDraftText = (id: string, text: string, html: string, containerI
   const now = new Date().toISOString()
 
   db.prepare(
-    `insert into drafts (id, container_id, text, html, created_at, updated_at) values (?, ?, ?, ?, ?, ?)
-     on conflict (id) do update set text = excluded.text, html = excluded.html, updated_at = excluded.updated_at`,
-  ).run(sessionId, liveContainerId(db, containerId), text, html || null, now, now)
+    `insert into drafts (id, container_id, html, created_at, updated_at) values (?, ?, ?, ?, ?)
+     on conflict (id) do update set html = excluded.html, updated_at = excluded.updated_at`,
+  ).run(sessionId, liveContainerId(db, containerId), html, now, now)
 }
 
 /**
  * Abandoned drafts are the one kind of row nothing else cleans up: a conversation deletes its draft
- * when the first message is sent, and deleting a conversation takes its text with it.
+ * when the first message is sent, and deleting a conversation takes its box with it.
  */
 export const pruneChatDrafts = () => {
-  const db = chatDatabase()
-  const now = Date.now()
-
-  // A draft nobody typed into is just a click on "New chat", so it expires quickly
-  db.prepare(
-    `delete from drafts where provider_id is not null and text = '' and updated_at < ?`,
-  ).run(new Date(now - 24 * 60 * 60 * 1000).toISOString())
-  db.prepare('delete from drafts where updated_at < ?').run(
-    new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString(),
-  )
+  chatDatabase()
+    .prepare('delete from drafts where updated_at < ?')
+    .run(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
   // Same window for the pictures, which no row owns once its draft is gone
   pruneDraftImages(30 * 24 * 60 * 60 * 1000)
 }
@@ -801,12 +790,29 @@ const partsOfImages = (images: readonly ChatImage[] | undefined): ChatPart[] =>
     ...(image.name ? { name: image.name } : {}),
   }))
 
+/** Replaces a prompt's dynamic context part; a retry or an edit must not carry the old one. */
+export const setMessageContext = (sessionId: string, messageId: string, text: string) => {
+  const db = chatDatabase()
+  const row = db
+    .prepare('select parts from messages where id = ? and session_id = ?')
+    .get(messageId, assertSessionId(sessionId)) as { parts: string | null } | undefined
+
+  if (!row) {
+    return
+  }
+
+  const kept = (parseChatParts(row.parts) ?? []).filter((part) => part.type !== 'context')
+  const parts: ChatPart[] = [...kept, { id: randomUUID(), type: 'context', text }]
+
+  db.prepare('update messages set parts = ? where id = ?').run(JSON.stringify(parts), messageId)
+}
+
 const openReply = (db: DatabaseSync, reply: { id: string; sessionId: string; createdAt: string }) =>
   insertMessage(db, {
     id: reply.id,
     sessionId: reply.sessionId,
     role: 'assistant',
-    content: '',
+    text: '',
     createdAt: reply.createdAt,
     finished: false,
   })
@@ -836,7 +842,7 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
     id: randomUUID(),
     sessionId,
     role: 'user',
-    content: prompt,
+    text: prompt,
     createdAt: now,
     ...(input.images?.length ? { parts: partsOfImages(input.images) } : {}),
   })
@@ -928,6 +934,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
           unread: number
           archived_at: string | null
           system_prompt: string | null
+          prompt_stamp: string | null
           tool_names: string | null
           context_summary: string | null
           context_compacted_seq: number | null
@@ -949,10 +956,11 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
 
     db.prepare(
       `insert into sessions
-         (id, version, title, created_at, updated_at, archived_at, run_status, unread,
-          provider_id, model_id, effort, container_id, todos, system_prompt, tool_names,
-          context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens)
-       values (?, 1, ?, ?, ?, null, null, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, title, created_at, updated_at, archived_at, run_status, unread,
+          provider_id, model_id, effort, container_id, todos, system_prompt, prompt_stamp,
+          tool_names, context_summary, context_compacted_seq, context_compacted_at,
+          context_estimated_tokens)
+       values (?, ?, ?, ?, null, null, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       input.newId,
       title,
@@ -964,6 +972,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       source.container_id,
       source.todos,
       source.system_prompt,
+      source.prompt_stamp,
       source.tool_names,
       keepCompaction ? source.context_summary : null,
       keepCompaction ? source.context_compacted_seq : null,
@@ -978,10 +987,10 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       .all(sourceId, untilSeq) as MessageRow[]
     const insert = db.prepare(
       `insert into messages
-         (id, session_id, seq, role, content, parts, created_at, error, interrupted,
+         (id, session_id, seq, role, parts, created_at, error, interrupted,
           input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens,
           context_breakdown, duration_ms)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
 
     for (const row of rows) {
@@ -990,7 +999,6 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
         input.newId,
         row.seq,
         row.role,
-        row.content,
         row.parts,
         row.created_at,
         row.error,
@@ -1055,10 +1063,13 @@ export const beginEditRun = (input: {
       throw new AppError('chat.editMissingPrompt')
     }
 
-    const parts = partsOfImages(input.images)
+    const text = input.text.trim()
+    const parts = [
+      ...(text ? [{ id: randomUUID(), type: 'text' as const, text }] : []),
+      ...partsOfImages(input.images),
+    ]
 
-    db.prepare('update messages set content = ?, parts = ? where id = ?').run(
-      input.text.trim(),
+    db.prepare('update messages set parts = ? where id = ?').run(
       parts.length ? JSON.stringify(parts) : null,
       input.messageId,
     )
@@ -1095,8 +1106,6 @@ export type StartSessionInput = {
   containerId: string
   model: ChatModelRef
   effort: ChatThinkingLevel
-  /** Chosen in the draft, so it is written by the message that creates the conversation. */
-  mode: ChatAgentMode
   prompt: string
   images?: readonly ChatImage[]
   runId: string
@@ -1117,9 +1126,8 @@ export const startSession = (input: StartSessionInput) => {
     // `or ignore`: a second submit for the same id must reuse the row, not fail or replace its model
     db.prepare(
       `insert or ignore into sessions
-         (id, container_id, version, title, created_at, updated_at, provider_id, model_id, effort,
-          mode)
-       values (?, ?, 1, '', ?, ?, ?, ?, ?, ?)`,
+         (id, container_id, title, created_at, updated_at, provider_id, model_id, effort)
+       values (?, ?, '', ?, ?, ?, ?, ?)`,
     ).run(
       id,
       liveContainerId(db, assertContainerId(input.containerId)),
@@ -1128,7 +1136,6 @@ export const startSession = (input: StartSessionInput) => {
       input.model.providerId,
       input.model.modelId,
       input.effort,
-      input.mode,
     )
 
     const begun = beginRunIn(db, {
@@ -1152,23 +1159,10 @@ export const startSession = (input: StartSessionInput) => {
 }
 
 /**
- * One throttled snapshot of the text streamed so far, appended in SQL so a long reply does not
- * rewrite its own prefix on every flush. Deliberately not in a transaction with anything else: it is
- * written often, and losing the newest chunk costs at most one flush window.
- */
-export const appendReplyText = (runId: string, delta: string) => {
-  chatDatabase()
-    .prepare(
-      'update messages set content = content || ? where id = (select message_id from runs where id = ?)',
-    )
-    .run(delta, runId)
-}
-
-/**
- * The parts streamed so far, as one row per run. A tool output or a thinking block never reaches the
- * chunks, so this is what lets a recovered reply show the steps it took instead of a wall of text.
- * Replaced whole rather than appended: a snapshot is the whole story, and thinking and tool steps
- * are not append-only.
+ * The parts streamed so far, as one row per run. A tool output or a thinking block never reaches
+ * chunks, so this is what lets a recovered reply show the steps it took instead of a wall of text,
+ * and it is also where the text itself lives. Replaced whole rather than appended: a snapshot is
+ * the whole story, and thinking and tool steps are not append-only.
  */
 export const saveReplyParts = (runId: string, parts: readonly ChatPart[]) => {
   chatDatabase()
@@ -1180,7 +1174,6 @@ export type RunOutcome = 'done' | 'error' | 'aborted'
 
 export type FinishRunInput = {
   runId: string
-  content: string
   parts?: ChatPart[]
   error?: string
   usage?: ChatUsage
@@ -1190,7 +1183,7 @@ export type FinishRunInput = {
 
 /**
  * Closes the reply the run was writing and the lease together. The row already exists, so this is
- * the moment it stops being provisional: the final text replaces whatever the snapshots had written,
+ * the moment it stops being provisional: the final parts replace whatever the snapshots had written,
  * and the row joins the conversation every reader sees.
  */
 export const finishRun = (input: FinishRunInput) =>
@@ -1207,16 +1200,15 @@ export const finishRun = (input: FinishRunInput) =>
 
     const now = new Date().toISOString()
 
-    if (input.content || input.parts?.length || input.error) {
+    if (input.parts?.length || input.error) {
       const parts = input.parts?.length ? input.parts : []
 
       db.prepare(
-        `update messages set content = ?, parts = ?, error = ?, interrupted = 0,
+        `update messages set parts = ?, error = ?, interrupted = 0,
              input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
              total_tokens = ?, context_breakdown = ?, duration_ms = ?, finished = 1
            where id = ? and session_id = ?`,
       ).run(
-        input.content,
         parts.length ? JSON.stringify(parts) : null,
         input.error ?? null,
         input.usage?.input ?? null,

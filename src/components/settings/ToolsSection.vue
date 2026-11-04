@@ -8,6 +8,7 @@ import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import type { WebSearchProviderId } from '../../../shared/tools/web-search.js'
 import { computed, onMounted, ref } from 'vue'
 import { modelValueOf } from '../../../shared/chat/chat.js'
+import { lazySuggestionThreshold } from '../../../shared/tools/tool-catalog.js'
 import {
   defaultWebSearchProvider,
   isWebSearchProvider,
@@ -16,6 +17,7 @@ import {
   webSearchProviders,
 } from '../../../shared/tools/web-search.js'
 import { availableModels } from '../../composables/chat/catalog.js'
+import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -35,6 +37,9 @@ const groups: ToolGroup[] = ['workspace', 'web', 'app', 'chat']
 
 const rows = ref<ToolInfo[]>([])
 const error = ref('')
+const lazySuggestOpen = ref(false)
+
+const enabledCount = computed(() => rows.value.filter((row) => row.enabled).length)
 
 const credentialEntries = ref<Record<string, CredentialInfo>>({})
 const credentialAvailability = ref<ProtectorAvailability>({ available: true })
@@ -95,8 +100,7 @@ const grouped = computed(() =>
     .filter((entry) => entry.tools.length > 0),
 )
 
-const headingOf = (title: string, count: number) =>
-  count > 1 ? t('settings.groupTitle', { title, count }) : title
+const headingOf = useGroupTitle()
 
 // MCP tools carry their server, and a server with no tool yet is simply absent: a second grouping
 // level is what keeps two servers' tools apart without inventing a name for each row
@@ -165,6 +169,27 @@ const refreshSearchCredentials = async () => {
   }
 }
 
+/**
+ * The one-time offer, made where the count is visible and the switch lives. It waits for the list,
+ * never runs once it has been answered either way, and never argues with a switch that is already on.
+ */
+const suggestLazy = () => {
+  if (appSettings.value.lazySuggested || appSettings.value.lazyTools) {
+    return
+  }
+
+  lazySuggestOpen.value = enabledCount.value > lazySuggestionThreshold
+}
+
+const answerLazy = (accept: boolean) => {
+  lazySuggestOpen.value = false
+  void setSetting('lazySuggested', true)
+
+  if (accept) {
+    void setSetting('lazyTools', true)
+  }
+}
+
 const loadTools = async () => {
   if (!api) {
     return
@@ -179,6 +204,7 @@ const loadTools = async () => {
   }
 
   warnMissingCopy()
+  suggestLazy()
 }
 
 // A server that was still connecting when the page opened shows its tools once it is up
@@ -203,8 +229,15 @@ const toggle = (row: ToolInfo, value: unknown) => {
 }
 
 const toggleLazy = (value: unknown) => {
-  if (typeof value === 'boolean') {
-    void setSetting('lazyTools', value)
+  if (typeof value !== 'boolean') {
+    return
+  }
+
+  void setSetting('lazyTools', value)
+
+  // Working the switch is answering the question: a deliberate "off" must not bring the offer back
+  if (!value) {
+    void setSetting('lazySuggested', true)
   }
 }
 
@@ -541,5 +574,23 @@ const revoke = (rule: ApprovalRule) => {
         </div>
       </div>
     </div>
+
+    <PModal
+      width="460px"
+      :model-value="lazySuggestOpen"
+      :title="t('settings.tools.lazySuggest.title')"
+      :subtitle="t('settings.tools.lazySuggest.description', { count: enabledCount })"
+      @update:model-value="answerLazy(false)"
+    >
+      <template #footer>
+        <PButton @click="answerLazy(false)">
+          {{ t('settings.tools.lazySuggest.dismiss') }}
+        </PButton>
+
+        <PButton variant="primary" @click="answerLazy(true)">
+          {{ t('settings.tools.lazySuggest.accept') }}
+        </PButton>
+      </template>
+    </PModal>
   </SettingsSection>
 </template>

@@ -7,10 +7,39 @@ import { logWarn } from './log.js'
  * the call that failed. Both halves are watched: a request that never connects rejects here, and a
  * stream that dies mid-flight breaks the body the SDK is reading, which never comes back through
  * the fetch call itself.
+ *
+ * It also owns the timing out. An endpoint that accepts the connection and then says nothing looks
+ * exactly like a slow model, and without a timer the reply would wait forever; the two countdowns
+ * are here because this is the only place that sees the bytes.
  */
 
 // Five links is deeper than any SDK builds its cause chain
 const depthLimit = 5
+
+/**
+ * Until the response headers arrive. A minute, because a provider queueing a request behind others
+ * is normal and the answer still comes; past this the reply is not worth waiting for either.
+ */
+const connectTimeoutMs = 60_000
+
+/**
+ * Between two chunks of the body. Generous on purpose: a gateway that does not stream holds the
+ * whole answer until it is finished, and a slow reply is the one thing this must not cut off.
+ */
+const idleTimeoutMs = 120_000
+
+type Expiry = 'connect' | 'idle'
+
+/** The timer is the only thing that knows why a request stopped; the SDK only sees an abort. */
+const expiryNoteOf = (expiry: Expiry) =>
+  expiry === 'connect'
+    ? `no answer within ${connectTimeoutMs / 1000}s`
+    : `no data for ${idleTimeoutMs / 1000}s`
+
+const expiryMessageOf = (expiry: Expiry) =>
+  expiry === 'connect'
+    ? `The provider did not answer within ${connectTimeoutMs / 1000}s.`
+    : `The provider stopped sending data (nothing for ${idleTimeoutMs / 1000}s).`
 
 /**
  * The network failures of requests still in flight, keyed by their abort signal: the run engine
@@ -49,6 +78,56 @@ const urlOf = (input: Parameters<typeof fetch>[0]): string =>
 const isAbort = (error: unknown) =>
   error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')
 
+/** Logs the countdown's reason, keeps it under the caller's signal, and returns what the SDK sees. */
+const timedOut = (signal: AbortSignal | undefined, url: string, expiry: Expiry) => {
+  const note = expiryNoteOf(expiry)
+
+  logWarn('provider', `the request to ${url} timed out`, note)
+  remember(signal, url, note)
+
+  return new Error(expiryMessageOf(expiry))
+}
+
+type Watchdog = {
+  /** Until the response headers arrive. */
+  connect: () => void
+  /** Restarts the body countdown; every chunk that arrives proves the connection is alive. */
+  beat: () => void
+  /** Nothing more will arrive: stop the clock. */
+  stop: () => void
+  /** What the timer fired for, when it fired. */
+  expiry: () => Expiry | undefined
+}
+
+const createWatchdog = (abort: () => void): Watchdog => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let expiry: Expiry | undefined
+
+  const stop = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+  }
+
+  const arm = (kind: Expiry, ms: number) => {
+    stop()
+
+    timer = setTimeout(() => {
+      expiry = kind
+      timer = undefined
+      abort()
+    }, ms)
+  }
+
+  return {
+    connect: () => arm('connect', connectTimeoutMs),
+    beat: () => arm('idle', idleTimeoutMs),
+    stop,
+    expiry: () => expiry,
+  }
+}
+
 /**
  * The response with its body passed through a stream that logs before rethrowing. Everything else
  * about the response is carried over untouched, so an error-status body the SDK wants to read
@@ -57,11 +136,14 @@ const isAbort = (error: unknown) =>
 const watchStream = (
   response: Response,
   url: string,
-  signal: AbortSignal | null | undefined,
+  signal: AbortSignal | undefined,
+  watchdog: Watchdog,
 ): Response => {
   const body = response.body
 
   if (!body) {
+    watchdog.stop()
+
     return response
   }
 
@@ -73,6 +155,16 @@ const watchStream = (
       try {
         chunk = await reader.read()
       } catch (error) {
+        watchdog.stop()
+
+        const expired = watchdog.expiry()
+
+        // A stop the user asked for wins over a countdown that happened to expire alongside it
+        if (expired && !signal?.aborted) {
+          controller.error(timedOut(signal, url, expired))
+          return
+        }
+
         if (!isAbort(error)) {
           const detail = detailOf(error)
           logWarn('provider', `the response stream from ${url} broke mid-flight`, detail)
@@ -84,13 +176,17 @@ const watchStream = (
       }
 
       if (chunk.done) {
+        watchdog.stop()
         controller.close()
         return
       }
 
+      watchdog.beat()
       controller.enqueue(chunk.value)
     },
     cancel(reason) {
+      watchdog.stop()
+
       return body.cancel(reason)
     },
   })
@@ -104,19 +200,38 @@ const watchStream = (
 
 export const providerFetch: typeof fetch = async (input, init) => {
   const url = urlOf(input)
+  const caller = init?.signal ?? undefined
+  const stop = new AbortController()
+  const watchdog = createWatchdog(() => stop.abort())
+  // The caller's stop and the watchdog's, whichever comes first. Keeping them apart is what lets a
+  // timeout report a failure instead of looking like the user pressed stop.
+  const signal = caller ? AbortSignal.any([caller, stop.signal]) : stop.signal
+
+  watchdog.connect()
+
   let response: Response
 
   try {
-    response = await fetch(input, init)
+    response = await fetch(input, { ...init, signal })
   } catch (error) {
+    watchdog.stop()
+
+    const expired = watchdog.expiry()
+
+    if (expired && !caller?.aborted) {
+      throw timedOut(caller, url, expired)
+    }
+
     if (!isAbort(error)) {
       const detail = detailOf(error)
       logWarn('provider', `the request to ${url} never connected`, detail)
-      remember(init?.signal, url, detail)
+      remember(caller, url, detail)
     }
 
     throw error
   }
 
-  return watchStream(response, url, init?.signal)
+  watchdog.beat()
+
+  return watchStream(response, url, caller, watchdog)
 }

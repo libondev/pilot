@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import type { ModelProvider } from '../../../shared/providers/model-provider-schema.js'
+import type {
+  ModelProvider,
+  ModelProviderTestResult,
+} from '../../../shared/providers/model-provider-schema.js'
 import type { DeepReadonly } from 'vue'
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
+import ITablerLoader from '~icons/tabler/loader'
+import ITablerPlugConnected from '~icons/tabler/plug-connected'
+import ITablerPlugConnectedX from '~icons/tabler/plug-connected-x'
 import {
   credentialOf,
   deleteModelProvider,
@@ -13,6 +19,7 @@ import {
   useKeyringMessage,
 } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
+import { electronApi as api } from '../../ipc/electron-api.js'
 import { useProtocolLabel } from '../../settings/protocol-labels.js'
 import ProviderEditorModal from './ProviderEditorModal.vue'
 import SettingRow from './SettingRow.vue'
@@ -100,6 +107,78 @@ const confirmRemove = async () => {
   }
 }
 
+// One entry per provider waiting on its probe: a second click on the same button starts nothing
+// new, while other providers can be tested at the same time.
+const testing = reactive(new Set<string>())
+
+const testResults = reactive(new Map<string, ModelProviderTestResult>())
+
+type TestFailure = Extract<ModelProviderTestResult, { ok: false }>
+
+const failureText = (result: TestFailure) =>
+  t(
+    result.reason
+      ? `settings.providers.test.failedBecause.${result.reason}`
+      : 'settings.providers.test.failed',
+    { message: result.message },
+  )
+
+const testOutcome = (provider: ProviderView) => testResults.get(provider.id)
+
+// A region block is not a configuration mistake, so it keeps the failure icon but not the red.
+const testClass = (provider: ProviderView) => {
+  if (testing.has(provider.id)) {
+    return 'bg-blue-100 text-blue-900'
+  }
+
+  const result = testOutcome(provider)
+
+  if (!result) {
+    return ''
+  }
+
+  if (result.ok) {
+    return 'bg-green-200 text-green-900 hover:bg-green-100 active:bg-green-200'
+  }
+
+  return result.reason === 'region'
+    ? 'bg-amber-200 text-amber-900 hover:bg-amber-100 active:bg-amber-200'
+    : 'bg-red-200 text-red-900 hover:bg-red-100 active:bg-red-200'
+}
+
+const testTitle = (provider: ProviderView) => {
+  if (testing.has(provider.id)) {
+    return t('settings.providers.test.testing')
+  }
+
+  const result = testOutcome(provider)
+
+  if (!result) {
+    return t('settings.providers.test.action')
+  }
+
+  return result.ok
+    ? t('settings.providers.test.ok', { model: result.model, ms: result.ms })
+    : failureText(result)
+}
+
+const testProvider = async (provider: ProviderView) => {
+  if (!api || testing.has(provider.id)) {
+    return
+  }
+
+  testing.add(provider.id)
+  testResults.delete(provider.id)
+
+  try {
+    testResults.set(provider.id, await api.models.test(provider.id))
+  } catch (cause) {
+    testResults.set(provider.id, { ok: false, message: errorText(cause) })
+  } finally {
+    testing.delete(provider.id)
+  }
+}
+
 onMounted(() => {
   void refreshModelProviders()
 })
@@ -170,11 +249,27 @@ onMounted(() => {
 
             <template #default>
               <PToggle
-                class="mr-1"
+                class="me-1"
                 :model-value="!isDisabled(provider)"
                 :aria-label="t('settings.providers.enable')"
                 @change="toggle(provider, $event)"
               />
+
+              <PButton
+                icon
+                size="xs"
+                variant="ghost"
+                :title="testTitle(provider)"
+                :aria-label="testTitle(provider)"
+                :disabled="testing.has(provider.id) || !provider.models.length"
+                :aria-busy="testing.has(provider.id)"
+                :class="testClass(provider)"
+                @click="testProvider(provider)"
+              >
+                <ITablerLoader v-if="testing.has(provider.id)" class="motion-safe:animate-spin" />
+                <ITablerPlugConnectedX v-else-if="testOutcome(provider)?.ok === false" />
+                <ITablerPlugConnected v-else />
+              </PButton>
 
               <PButton
                 icon

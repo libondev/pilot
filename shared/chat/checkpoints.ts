@@ -14,7 +14,6 @@ export type CheckpointFile = {
   path: string
   /** The content before the turn, or null when the file did not exist then. */
   beforeHash: string | null
-  existed: boolean
   /** The content the turn left behind, or null when it could not be read back. */
   afterHash: string | null
 }
@@ -27,8 +26,6 @@ export type CheckpointEntry = CheckpointFile & {
 
 export type CheckpointInput = {
   sessionId: string
-  /** The prompt this turn belongs to; a regenerated turn adds another row for the same one. */
-  messageId: string
   seq: number
   files: readonly CheckpointFile[]
 }
@@ -48,16 +45,16 @@ export const insertCheckpoint = (input: CheckpointInput) =>
     const id = randomUUID()
 
     db.prepare(
-      'insert into checkpoints (id, session_id, message_id, seq, created_at) values (?, ?, ?, ?, ?)',
-    ).run(id, input.sessionId, input.messageId, input.seq, new Date().toISOString())
+      'insert into checkpoints (id, session_id, seq, created_at) values (?, ?, ?, ?)',
+    ).run(id, input.sessionId, input.seq, new Date().toISOString())
 
     const file = db.prepare(
-      `insert into checkpoint_files (checkpoint_id, path, before_hash, existed, after_hash)
-       values (?, ?, ?, ?, ?)`,
+      `insert into checkpoint_files (checkpoint_id, path, before_hash, after_hash)
+       values (?, ?, ?, ?)`,
     )
 
     for (const entry of input.files) {
-      file.run(id, entry.path, entry.beforeHash, entry.existed ? 1 : 0, entry.afterHash)
+      file.run(id, entry.path, entry.beforeHash, entry.afterHash)
     }
   })
 
@@ -68,7 +65,7 @@ export const insertCheckpoint = (input: CheckpointInput) =>
 export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry[] => {
   const rows = chatDatabase()
     .prepare(
-      `select f.path, f.before_hash as beforeHash, f.existed, f.after_hash as afterHash,
+      `select f.path, f.before_hash as beforeHash, f.after_hash as afterHash,
               c.seq, c.created_at as createdAt
          from checkpoints c
          join checkpoint_files f on f.checkpoint_id = c.id
@@ -78,7 +75,6 @@ export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry
     .all(sessionId, seq) as {
     path: string
     beforeHash: string | null
-    existed: number
     afterHash: string | null
     seq: number
     createdAt: string
@@ -87,7 +83,6 @@ export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry
   return rows.map((row) => ({
     path: row.path,
     beforeHash: row.beforeHash,
-    existed: row.existed === 1,
     afterHash: row.afterHash,
     seq: row.seq,
     createdAt: row.createdAt,

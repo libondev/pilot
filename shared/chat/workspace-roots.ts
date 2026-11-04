@@ -42,12 +42,21 @@ export const nameWorkspaceRoots = (roots: readonly WorkspaceRoot[]): NamedRoot[]
 }
 
 /**
- * What a run and a mention both address: the named roots, or the home folder when the conversation
- * is filed under no workspace or its folder is gone. One rule, so a path the model writes and a
- * path a mention resolves to always agree.
+ * The label the fallback folder is listed under. The home folder keeps the label prompts have always
+ * used; another folder is named like any other root, by its own name.
  */
-export const namedRootsOrHome = (roots: readonly WorkspaceRoot[]): NamedRoot[] => {
+const fallbackLabel = (path: string) => (path === homedir() ? 'home' : basename(path) || path)
+
+/**
+ * What a run and a mention both address: the named roots, or `fallback` when the conversation is
+ * filed under no workspace or its folder is gone. One rule, so a path the model writes and a path a
+ * mention resolves to always agree.
+ */
+export const namedRootsOrHome = (
+  roots: readonly WorkspaceRoot[],
+  fallback = homedir(),
+): NamedRoot[] => {
   const named = nameWorkspaceRoots(roots)
 
-  return named.length ? named : [{ label: 'home', path: homedir() }]
+  return named.length ? named : [{ label: fallbackLabel(fallback), path: fallback }]
 }

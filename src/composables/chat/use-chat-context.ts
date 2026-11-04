@@ -1,6 +1,7 @@
 import type { ChatModelRef, ChatUsage, ModelChoice } from '../../../shared/chat/chat.js'
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
+import { sameModel } from '../../../shared/chat/chat.js'
 
 /**
  * How full one conversation's context is. A composable rather than module-level computeds: the
@@ -69,9 +70,7 @@ export const useChatContext = (
     const model = toValue(session)?.model
 
     return model
-      ? (toValue(models).find(
-          (entry) => entry.providerId === model.providerId && entry.modelId === model.modelId,
-        )?.contextWindow ?? 0)
+      ? (toValue(models).find((entry) => sameModel(entry, model))?.contextWindow ?? 0)
       : 0
   })
 

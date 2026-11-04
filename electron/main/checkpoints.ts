@@ -14,6 +14,7 @@ import {
   sessionSnapshots,
   totalSnapshotBytes,
 } from '../../shared/chat/checkpoints.js'
+import { messageOf } from '../../shared/core/guards.js'
 import { dataDir } from '../../shared/storage/json-file.js'
 import { logError } from './log.js'
 
@@ -44,7 +45,6 @@ export const checkpointMaxBytes = 2 * 1024 ** 3
 /** Concurrent turns on one conversation do not exist, so every turn owns its own capture buffer. */
 export type Turn = {
   sessionId: string
-  messageId: string
   seq: number
   files: Map<string, CheckpointFile>
 }
@@ -72,8 +72,6 @@ export type RollbackResult = {
 }
 
 const snapshotsDir = () => join(dataDir(), 'snapshots')
-
-const stringOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 const blobPath = (hash: string) => join(snapshotsDir(), hash.slice(0, 2), hash)
 
@@ -120,12 +118,12 @@ const storeBlob = (content: Buffer) => {
 export const openTurn = (sessionId: string): Turn | null => {
   const row = chatDatabase()
     .prepare(
-      `select id, seq from messages where session_id = ? and role = 'user'
+      `select seq from messages where session_id = ? and role = 'user'
         order by seq desc limit 1`,
     )
-    .get(sessionId) as { id: string; seq: number } | undefined
+    .get(sessionId) as { seq: number } | undefined
 
-  return row ? { sessionId, messageId: row.id, seq: row.seq, files: new Map() } : null
+  return row ? { sessionId, seq: row.seq, files: new Map() } : null
 }
 
 /**
@@ -171,7 +169,7 @@ const rememberBefore = (
 
   if (!content) {
     // A `write` that creates the file: the rollback deletes it again
-    turn.files.set(path, { path, beforeHash: null, existed: false, afterHash: null })
+    turn.files.set(path, { path, beforeHash: null, afterHash: null })
 
     return
   }
@@ -183,7 +181,6 @@ const rememberBefore = (
   turn.files.set(path, {
     path,
     beforeHash: storeBlob(content),
-    existed: true,
     afterHash: null,
   })
 }
@@ -204,7 +201,6 @@ export const commitTurn = (turn: Turn | null, keep: number) => {
 
   insertCheckpoint({
     sessionId: turn.sessionId,
-    messageId: turn.messageId,
     seq: turn.seq,
     files,
   })
@@ -231,11 +227,13 @@ const planOf = (entries: readonly CheckpointEntry[]): RollbackFilePlan[] => {
 
     return {
       path: entry.path,
-      action: entry.existed ? 'restore' : 'delete',
+      // A null `before` is the file the turn created, so the rollback deletes it again
+      action: entry.beforeHash ? 'restore' : 'delete',
       beforeHash: entry.beforeHash,
       // A file already sitting at `before` needs no warning: either it was never touched after the
       // turn, or the user rewound it by hand (or with "files only") and this would be a no-op
-      conflict: entry.existed && left !== null && current !== left && current !== entry.beforeHash,
+      conflict:
+        entry.beforeHash !== null && left !== null && current !== left && current !== entry.beforeHash,
     }
   })
 }
@@ -285,7 +283,7 @@ export const applyRollback = (plan: RollbackPlan): RollbackResult => {
         rmSync(file.path, { force: true })
         deleted += 1
       } catch (error) {
-        failed.push({ path: file.path, reason: stringOf(error) })
+        failed.push({ path: file.path, reason: messageOf(error) })
       }
 
       continue
@@ -303,7 +301,7 @@ export const applyRollback = (plan: RollbackPlan): RollbackResult => {
       writeBytes(file.path, content)
       restored += 1
     } catch (error) {
-      failed.push({ path: file.path, reason: stringOf(error) })
+      failed.push({ path: file.path, reason: messageOf(error) })
     }
   }
 

@@ -13,11 +13,8 @@ import { useChatSessionContext } from '../../contexts/chat-session.js'
 import ChatMarkdown from './ChatMarkdown.vue'
 
 const props = defineProps<{
-  /** The message these parts belong to, which is what an image is read back by. */
-  messageId: string
   parts?: readonly ChatPartRef[]
-  /** Plain text of a message stored before parts existed, or of a run that has produced none yet. */
-  content: string
+  messageId: string
   streaming?: boolean
 }>()
 
@@ -28,8 +25,8 @@ const { t } = useI18n()
 
 const chat = useChatSessionContext()
 
-const shown = computed<readonly ChatPartRef[]>(() =>
-  props.parts?.length ? props.parts : [{ id: 'content', type: 'text', text: props.content }],
+const shown = computed<readonly ChatPartRef[]>(
+  () => props.parts?.filter((part) => part.type !== 'context' && part.type !== 'tools') ?? [],
 )
 
 // A step this fast rounds to "0.1s" and says nothing, so its duration is left out of the header
@@ -135,14 +132,6 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
       >
         <div class="whitespace-pre-wrap">{{ part.text }}</div>
       </PReasoning>
-
-      <div v-else-if="part.type === 'mode'" class="flex justify-center py-1">
-        <span
-          class="rounded-full border bg-background-100 px-2 py-0.5 text-xs text-foreground-secondary"
-        >
-          {{ t('chat.modeSwitched', { mode: part.label ?? part.mode }) }}
-        </span>
-      </div>
 
       <PApprovalCard
         v-else-if="approvalFor(part)"

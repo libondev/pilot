@@ -30,7 +30,7 @@ import { imagesOf } from '../../shared/chat/chat.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { toolResultText } from './chat-prune.js'
 import { logError, logInfo } from './log.js'
-import { modeMessageOf } from './mode-marker.js'
+import { textOf } from './message-text.js'
 import { providerFetch } from './provider-fetch.js'
 
 /**
@@ -93,6 +93,9 @@ const piMessagesOf = (
 
   if (message.role === 'user') {
     const images = imagesOf(message)
+    const contextText = (message.parts ?? []).flatMap((part) =>
+      part.type === 'context' ? [part.text] : [],
+    )[0]
 
     return [
       {
@@ -109,6 +112,7 @@ const piMessagesOf = (
           : message.content,
         timestamp,
       },
+      ...(contextText ? [{ role: 'system' as const, content: contextText, timestamp }] : []),
     ]
   }
 
@@ -119,34 +123,28 @@ const piMessagesOf = (
     return []
   }
 
-  const rounds: {
-    content: AssistantMessage['content']
-    results: ToolResultMessage[]
-    declarations?: Tool[]
-    mode?: { id: string; instructions: string }
-  }[] = []
-  let content: AssistantMessage['content'] = []
-  let results: ToolResultMessage[] = []
-  // Declarations and the agent mode ride along with the round they were delivered after, so the
-  // replayed request says what the live one said in the same place — a prefix that matches is a
-  // prefix the provider cached
+  // One stored assistant message becomes one assistant message again: splitting a parallel tool
+  // batch into several would change the bytes the provider cached
+  const content: AssistantMessage['content'] = []
+  const results: ToolResultMessage[] = []
   let declarations: Tool[] | undefined
-  let mode: { id: string; instructions: string } | undefined
-
-  const closeRound = () => {
-    rounds.push({
-      content,
-      results,
-      ...(declarations ? { declarations } : {}),
-      ...(mode ? { mode } : {}),
-    })
-    content = []
-    results = []
-    declarations = undefined
-    mode = undefined
-  }
 
   for (const part of message.parts ?? []) {
+    if (part.type === 'thinking') {
+      // OpenAI-compatible adapters strip thinking before sending, so replay strips it too; the
+      // others need the stored signature to accept the block back
+      if (provider.protocol !== 'openai-completions' && part.signature) {
+        content.push({
+          type: 'thinking',
+          thinking: part.text,
+          thinkingSignature: part.signature,
+          ...(part.redacted ? { redacted: true } : {}),
+        })
+      }
+
+      continue
+    }
+
     if (part.type === 'text' && part.text) {
       content.push({ type: 'text', text: part.text })
       continue
@@ -176,68 +174,39 @@ const piMessagesOf = (
         isError: part.isError === true,
         timestamp,
       })
-      closeRound()
       continue
     }
 
     if (part.type === 'tools') {
       declarations = part.declarations
     }
-
-    if (part.type === 'mode') {
-      mode = { id: part.mode, instructions: part.instructions }
-    }
   }
 
-  closeRound()
-
-  // Rows written before parts existed hold their reply in `content` alone
-  const kept = rounds.filter(
-    (round) => round.content.length || round.declarations?.length || round.mode,
-  )
-
-  if (!kept.length && message.content) {
-    kept.push({ content: [{ type: 'text', text: message.content }], results: [] })
-  }
-
-  if (!kept.length) {
+  // A row that produced no text, no results and no declarations has nothing to replay
+  if (!content.length && !results.length && !declarations) {
     return []
   }
 
-  // The last round that has text is the one whose usage describes the prompt: a trailing declarations
-  // round carries none
-  const last = kept.reduce((found, round, index) => (round.content.length ? index : found), -1)
-
-  return kept.flatMap((round, index) => [
-    ...(round.content.length
+  return [
+    ...(content.length
       ? [
           {
             role: 'assistant' as const,
-            content: round.content,
+            content,
             api: provider.protocol as Api,
             provider: provider.id,
             model: modelId,
-            // Only the last round's usage describes the prompt as it stood at the end of the run
-            usage: replayUsage(index === last ? message.usage : undefined),
-            stopReason: round.results.length ? ('toolUse' as const) : ('stop' as const),
+            usage: replayUsage(message.usage),
+            stopReason: results.length ? ('toolUse' as const) : ('stop' as const),
             timestamp,
           },
         ]
       : []),
-    ...round.results,
-    ...(round.declarations
-      ? [{ role: 'system' as const, content: '', toolsAdded: round.declarations, timestamp }]
+    ...results,
+    ...(declarations
+      ? [{ role: 'system' as const, content: '', toolsAdded: declarations, timestamp }]
       : []),
-    ...(round.mode
-      ? [
-          {
-            role: 'system' as const,
-            content: modeMessageOf(round.mode),
-            timestamp,
-          },
-        ]
-      : []),
-  ])
+  ]
 }
 
 type Replay = {
@@ -303,10 +272,10 @@ const repairUnansweredPrompts = (
   modelId: string,
 ): Message[] => {
   const repaired: Message[] = []
+  // A per-turn context system message sits between two prompts; it must not hide an unanswered one
+  let previous: Message | undefined
 
   for (const message of messages) {
-    const previous = repaired.at(-1)
-
     if (message.role === 'user' && previous?.role === 'user') {
       repaired.push({
         role: 'assistant',
@@ -321,15 +290,26 @@ const repairUnansweredPrompts = (
     }
 
     repaired.push(message)
+
+    if (message.role !== 'system') {
+      previous = message
+    }
   }
 
   return repaired
 }
 
-/** The messages a request sends: the compaction summary, then everything above its seq. */
-export const contextMessages = (session: ChatSession, provider: ModelProvider): Message[] => {
+/**
+ * The messages a request sends: the compaction summary, then everything above its seq. `upToSeq`
+ * gives the summary request the same bytes the run sent, cut at its compaction point.
+ */
+export const contextMessages = (
+  session: ChatSession,
+  provider: ModelProvider,
+  upToSeq = Number.POSITIVE_INFINITY,
+): Message[] => {
   const compaction = session.compaction
-  const replay = replayFrom(session, provider, compaction?.compactedSeq ?? 0)
+  const replay = replayFrom(session, provider, compaction?.compactedSeq ?? 0, upToSeq)
   const messages = repairUnansweredPrompts(replay.messages, provider, session.model.modelId)
 
   return compaction ? [summaryMessage(compaction), ...messages] : messages
@@ -498,7 +478,7 @@ const estimateAfterCompaction = (
 
 // --- summary -------------------------------------------------------------------------------------
 
-const summaryInstruction = (session: ChatSession, summaryBudget: number) => {
+const summaryInstruction = (session: ChatSession, summaryBudget: number, strict: boolean) => {
   // The plan is an input to the summary, not part of it: what the assistant writes into the summary is
   // what survives, so the summary does not change on every todo update
   const plan = session.todos.length
@@ -510,6 +490,11 @@ const summaryInstruction = (session: ChatSession, summaryBudget: number) => {
 
   return [
     'Everything above is conversation history that has to be folded into one summary. Do not continue the conversation, do not answer anything in it, and do not call a tool: reply with the summary only.',
+    ...(strict
+      ? [
+          'The tool declarations above are there only to keep this request identical to the conversation. Calling any tool is forbidden; its result would be discarded.',
+        ]
+      : []),
     session.compaction
       ? 'The history above already starts with the previous version of this same summary. Merge it with the newer messages into a single summary; do not repeat it or quote it as a section of its own.'
       : '',
@@ -533,40 +518,28 @@ const unwrapSummary = (text: string) => {
 const hasToolCall = (message: AssistantMessage) =>
   message.content.some((block) => block.type === 'toolCall')
 
-/** The visible text of a reply, without its thinking or tool blocks. */
-export const textOf = (message: AssistantMessage) => {
-  let text = ''
-
-  for (const block of message.content) {
-    if (block.type === 'text') {
-      text += block.text
-    }
-  }
-
-  return text
-}
-
 type CompactionFailure = 'aborted' | 'error' | 'length' | 'empty' | 'toolCall' | 'overflow'
 
 type SummaryRun =
   | { text: string; usage: Usage | undefined; attempts: number; cutSeq: number }
   | { failed: CompactionFailure; detail?: string }
 
-/** One summary request: the prefix up to `cutSeq`, an instruction, and no tool execution. */
+/** One summary request: the run's own prefix up to `cutSeq`, plus an instruction as the last message. */
 const requestSummary = async (
   input: CompactionInput,
   messages: readonly Message[],
-  withTools: boolean,
+  strict: boolean,
 ): Promise<AssistantMessage | { failed: CompactionFailure; detail?: string }> => {
   const instruction: UserMessage = {
     role: 'user',
-    content: summaryInstruction(input.session, input.budget.summaryBudget),
+    content: summaryInstruction(input.session, input.budget.summaryBudget, strict),
     timestamp: Date.now(),
   }
   const context: Context = {
     systemPrompt: input.systemPrompt,
     messages: [...messages, instruction],
-    ...(withTools && input.tools?.length ? { tools: input.tools } : {}),
+    // Declarations stay even on a retry: removing them would drop the cached tools prefix
+    ...(input.tools?.length ? { tools: input.tools } : {}),
   }
   let final: AssistantMessage | undefined
 
@@ -623,27 +596,24 @@ const requestSummary = async (
 }
 
 /**
- * A summary request is a prefix of the request the conversation sends anyway — same prompt, same
- * declarations, the messages up to the cut — so the provider can still serve that prefix from its
- * cache. The instruction is the only addition, and it exists in memory for this one request.
+ * A summary request is a byte-for-byte prefix of the request the conversation sends anyway — same
+ * prompt, same declarations, the same replayed messages up to the cut. Only the last instruction is
+ * new, so the provider serves everything before it from its cache.
  */
 const runSummary = async (input: CompactionInput, plan: CutPlan): Promise<SummaryRun> => {
   const { session, provider } = input
-  const compaction = session.compaction
-  const from = compaction?.compactedSeq ?? 0
+  const from = session.compaction?.compactedSeq ?? 0
   let cutSeq = plan.cutSeq
+  let strict = false
   let attempts = 0
-  let withTools = true
   let requested = false
 
   for (;;) {
-    const replay = replayFrom(session, provider, from, cutSeq)
-    const messages = compaction ? [summaryMessage(compaction), ...replay.messages] : replay.messages
+    // The run's own replay, including repaired prompts and per-turn context messages
+    const messages = contextMessages(session, provider, cutSeq)
     attempts += 1
 
-    // Declarations are kept on the first attempt so the cached prefix still matches; a call that
-    // comes back anyway is not executed, it just costs one retry without them
-    const result = await requestSummary(input, messages, withTools)
+    const result = await requestSummary(input, messages, strict)
 
     if (!('failed' in result)) {
       const text = unwrapSummary(textOf(result))
@@ -652,8 +622,9 @@ const runSummary = async (input: CompactionInput, plan: CutPlan): Promise<Summar
       return text ? { text, usage: result.usage, attempts, cutSeq } : { failed: 'empty' }
     }
 
-    if (result.failed === 'toolCall' && withTools && !requested) {
-      withTools = false
+    // A stray tool call costs one retry; the prefix, including tool declarations, stays unchanged
+    if (result.failed === 'toolCall' && !strict) {
+      strict = true
       continue
     }
 
@@ -793,6 +764,7 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
     retained: session.messages.filter((message) => message.seq > next.compactedSeq).length,
     summaryInput: summary.usage?.input,
     summaryCacheRead: summary.usage?.cacheRead,
+    summaryCacheWrite: summary.usage?.cacheWrite,
     summaryOutput: summary.usage?.output,
     summaryTotal: summary.usage?.totalTokens,
     attempts: summary.attempts,

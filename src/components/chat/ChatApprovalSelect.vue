@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import ITablerShieldHalf from '~icons/tabler/shield-half'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 
 /**
@@ -9,9 +8,9 @@ import { appSettings, setSetting } from '../../composables/use-app-settings.js'
  * reads it per call, so a change applies from the next call of a run that is already going.
  */
 
-type ApprovalMode = 'partial' | 'allow' | 'ask'
+type ApprovalMode = 'partial' | 'ask' | 'allow'
 
-const modes: readonly ApprovalMode[] = ['partial', 'allow', 'ask']
+const modes: readonly ApprovalMode[] = ['partial', 'ask', 'allow']
 
 const { t } = useI18n()
 
