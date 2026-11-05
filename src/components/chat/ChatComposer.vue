@@ -12,7 +12,7 @@ import type {
 } from 'pxd'
 import PImagePreview from 'pxd/components/image-preview'
 import PMention from 'pxd/components/mention'
-import { escapePlainTextAsHtml, mentionHtmlToText } from 'pxd/utils/mention-html'
+import { mentionHtmlToText } from 'pxd/utils/mention-html'
 import { computed, nextTick, ref, watch } from 'vue'
 import ITablerBolt from '~icons/tabler/bolt'
 import ITablerBook from '~icons/tabler/book'
@@ -148,20 +148,9 @@ watch(
 )
 
 // The box holds mention HTML so a `/` command can be a chip; everything downstream (queue, edit
-// resend, the message itself) keeps speaking plain text.
-const composerHtml = ref(sessionHtml.value || escapePlainTextAsHtml(chatComposer.value))
-
-watch(sessionHtml, (html) => {
-  if (html && html !== composerHtml.value) {
-    composerHtml.value = html
-  }
-})
-
-watch(chatComposer, (value) => {
-  if (mentionHtmlToText(composerHtml.value) !== value) {
-    composerHtml.value = sessionHtml.value || escapePlainTextAsHtml(value)
-  }
-})
+// resend, the message itself) keeps speaking plain text. The session owns the markup and the text
+// together, so the editor binds the same ref it writes through.
+const composerHtml = sessionHtml
 
 const MAX_HISTORY = 50
 
@@ -180,7 +169,6 @@ const editorOf = () =>
   composerEl.value?.querySelector<HTMLElement>('[contenteditable="true"]') ?? null
 
 const onInput = (html: string) => {
-  composerHtml.value = html
   chat.setComposer(mentionHtmlToText(html), html)
   historyStep = 0
 }
@@ -250,7 +238,6 @@ const focus = () => {
 }
 
 const writeComposer = (html: string) => {
-  composerHtml.value = html
   chat.setComposer(mentionHtmlToText(html), html)
 
   // pxd swaps the editor's content when the model value changes and leaves the caret where it was
@@ -678,9 +665,10 @@ const sendBtnDisabled = computed(() => {
 
 const mainButtonProps = computed(() => ({
   icon: true,
-  class: chatStreaming.value
-    ? 'text-red-900 bg-red-200 active:bg-red-500 border-red-300 hover:bg-red-400'
-    : '',
+  class:
+    chatStreaming.value || chatCompacting.value
+      ? 'text-red-900 bg-red-200 active:bg-red-500 border-red-300 hover:bg-red-400'
+      : '',
   disabled: mainIsStop.value ? false : sendBtnDisabled.value,
 }))
 
@@ -745,8 +733,11 @@ const submit = () => {
 // While a reply streams and the box is empty, the primary button is Stop; typing turns it back into
 // a send, which goes by the chosen mode
 // Images being staged are something to send, so the button stays a send even with no text
+// A summary is the exception: nothing can be sent while it is written, so the button stays Stop
 const mainIsStop = computed(
-  () => chatStreaming.value && !chatComposer.value.trim() && !chatAttachments.value.length,
+  () =>
+    chatCompacting.value ||
+    (chatStreaming.value && !chatComposer.value.trim() && !chatAttachments.value.length),
 )
 
 const onMainClick = () => {
@@ -840,7 +831,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       </PButton>
     </div>
 
-    <div v-if="chatAttachments.length" class="flex flex-wrap gap-1.5">
+    <div v-if="chatAttachments.length" class="flex flex-wrap gap-1">
       <div v-for="(image, index) in chatAttachments" :key="image.id" class="relative">
         <button
           type="button"
@@ -929,7 +920,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       <template #empty>{{ t('chat.mention.noMatch') }}</template>
     </PMention>
 
-    <div class="flex items-center gap-1.5">
+    <div class="flex items-center gap-1">
       <ChatApprovalSelect />
 
       <div class="flex-1" />

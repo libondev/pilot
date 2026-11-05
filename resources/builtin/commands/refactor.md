@@ -14,9 +14,10 @@ Refactor around the following target. A refactor changes structure, never behavi
    - legacy debt: compatibility branches, deprecated paths, dead code;
    - duplication: copy-paste logic and near-identical helpers;
    - re-exports: barrels or pass-through modules that add indirection without behaviour;
-   - counter-intuitive code: names, control flow, implicit side effects, ordering a new reader would guess wrong.
+   - module boundaries: a file serving callers that change for reasons which never move together (split it), versus a shallow module whose interface is as big as its body, has one caller, or whose parts are always used together (fold it back). Size is not a boundary;
+   - counter-intuitive code: names, control flow, implicit side effects, ordering a new reader would guess wrong, comments that narrate the code or its history.
    Apply the deletion test to each candidate: does removing it concentrate complexity, or merely move it? Prefer deep modules: a small interface hiding real behaviour, with the seam in one place.
-4. Produce a candidate list, strongest first. For each: files, the friction and its evidence, the change in plain words, the behaviour it must preserve, the verification, and the risk. Do not edit anything in this step.
+4. Produce a candidate list, strongest first. For each: files, the friction and its evidence, the change in plain words, the net deletion (what disappears, and roughly how much code goes with it), the behaviour it must preserve, the verification, and the risk. Do not edit anything in this step.
 5. After the user picks a candidate, refactor in small verifiable slices. Replace, do not layer: delete the old path instead of adding a parallel one. Run the safety net after every slice.
 6. If a change would alter behaviour, stop and propose it as a separate change.
 

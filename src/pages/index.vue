@@ -43,14 +43,14 @@ const add = async (kind: 'folder' | 'workspace') => {
       <p class="mbs-1 text-sm text-foreground-secondary">{{ t('chat.pickWorkspaceHint') }}</p>
 
       <div class="my-3 flex items-center gap-2 -ms-2.5">
-        <PButton variant="ghost" class="text-sm" @click="add('folder')">
+        <PButton variant="ghost" @click="add('folder')">
           <template #prefix>
             <ITablerFolderPlus />
           </template>
           {{ t('chat.createWorkspace') }}
         </PButton>
 
-        <PButton variant="ghost" class="text-sm" @click="add('workspace')">
+        <PButton variant="ghost" @click="add('workspace')">
           <template #prefix>
             <ITablerFileCode />
           </template>

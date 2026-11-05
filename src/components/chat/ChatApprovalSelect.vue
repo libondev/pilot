@@ -14,7 +14,6 @@ const modes: readonly ApprovalMode[] = ['partial', 'ask', 'allow']
 
 const { t } = useI18n()
 
-// The list explains each mode: the trigger only has room for its name
 const options = computed(() =>
   modes.map((mode) => ({
     label: t(`chat.approvalMode.modes.${mode}.label`),

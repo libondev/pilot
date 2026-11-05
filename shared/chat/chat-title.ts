@@ -4,7 +4,6 @@
  */
 
 const maxLength = 60
-const maxReplyLength = 30
 
 const fenced = /^[ \t]*(?:`{3,}|~{3,})[^\n]*\n[\s\S]*?\n[ \t]*(?:`{3,}|~{3,})[^\n]*$/gm
 const openFence = /(?:^|\n)[ \t]*(?:`{3,}|~{3,})[^\n]*\n[\s\S]*$/
@@ -124,22 +123,4 @@ export const titleFromPrompt = (text: string) => {
   }
 
   return clipped(picked.join(' ') || firstLine(source) || firstLine(text))
-}
-
-/** A model answers with a line, sometimes wrapped in the quotes or the label the rules forbade. */
-export const titleFromReply = (text: string) => {
-  const lines = text
-    .split('\n')
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-  const line = lines.find((entry) => !/[:：]$/.test(entry)) ?? lines[0] ?? ''
-
-  return clipped(
-    line
-      .replace(/^[\s"'“”‘’`*#]+/, '')
-      .replace(/^[^：:\n]{0,6}(?:title|标题)\s*[:：]\s*/i, '')
-      .replace(/[\s"'“”‘’`*]+$/, '')
-      .replace(/[\s.。!！?？;；,，:：]+$/, ''),
-    maxReplyLength,
-  )
 }

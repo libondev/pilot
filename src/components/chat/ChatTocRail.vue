@@ -25,7 +25,7 @@ defineProps<{
       :aria-label="$t('chat.tocLabel')"
     >
       <template #item="{ item, active, select }">
-        <div data-toc-rail-item class="py-0.75 group" :data-label="item.label" @click="select">
+        <div data-toc-rail-item class="w-5 py-0.75 group" :data-label="item.label" @click="select">
           <button
             type="button"
             class="relative flex items-center rounded-sm h-1 rounded-full motion-safe:transition-all outline-none self-focus-ring"

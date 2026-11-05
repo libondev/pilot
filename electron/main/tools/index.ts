@@ -7,7 +7,7 @@ import { isRecord } from '../../../shared/core/guards.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { readSettingsOr } from '../../../shared/settings/settings.js'
-import { toolLimitBounds, toolLimitDefaults } from '../../../shared/tools/tool-limits.js'
+import { readToolLimit } from '../../../shared/tools/tool-limits.js'
 import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
 import { createToolSearchModule, toolSearchName, type SearchableTool } from './tool-search.js'
@@ -31,19 +31,6 @@ type ToolSettings = {
   maxExtensions: number
 }
 
-/**
- * Reads one limit the way the settings form does: a hand-edited value outside the bounds is clamped
- * into them instead of being taken literally, so the two never disagree about what a run may spend.
- */
-const countSetting = (
-  value: unknown,
-  bounds: { readonly min: number; readonly max: number },
-  fallback: number,
-) =>
-  typeof value === 'number' && Number.isFinite(value)
-    ? Math.min(bounds.max, Math.max(bounds.min, Math.round(value)))
-    : fallback
-
 /** An unreadable or hand-edited settings file falls back to the defaults, never to an error. */
 const readToolSettings = (): ToolSettings => {
   const raw = readSettingsOr()
@@ -56,21 +43,9 @@ const readToolSettings = (): ToolSettings => {
         ) as ToolToggles)
       : {},
     lazy: raw[settingsKeys.tools.lazy] !== false,
-    maxRounds: countSetting(
-      raw[settingsKeys.tools.maxRounds],
-      toolLimitBounds.maxRounds,
-      toolLimitDefaults.maxRounds,
-    ),
-    maxCalls: countSetting(
-      raw[settingsKeys.tools.maxCalls],
-      toolLimitBounds.maxCalls,
-      toolLimitDefaults.maxCalls,
-    ),
-    maxExtensions: countSetting(
-      raw[settingsKeys.tools.maxExtensions],
-      toolLimitBounds.maxExtensions,
-      toolLimitDefaults.maxExtensions,
-    ),
+    maxRounds: readToolLimit(raw[settingsKeys.tools.maxRounds], 'maxRounds'),
+    maxCalls: readToolLimit(raw[settingsKeys.tools.maxCalls], 'maxCalls'),
+    maxExtensions: readToolLimit(raw[settingsKeys.tools.maxExtensions], 'maxExtensions'),
   }
 }
 

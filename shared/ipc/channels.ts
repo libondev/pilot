@@ -61,6 +61,8 @@ export const ipcChannels = {
     search: 'files:search',
     used: 'files:used',
     mention: 'files:mention',
+    read: 'files:read',
+    pick: 'files:pick',
   },
   credentials: {
     status: 'credentials:status',

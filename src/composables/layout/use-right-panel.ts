@@ -1,0 +1,87 @@
+import { ref } from 'vue'
+import { electronApi } from '../../ipc/electron-api.js'
+
+/** What the panel shows. A new view adds a kind here and one entry to the registry. */
+export type PanelTarget = { kind: 'file'; path: string }
+
+export type PanelKind = PanelTarget['kind']
+
+export interface PanelTab {
+  id: string
+  /** Identity for de-duplication: reopening the same resource focuses the tab it already has. */
+  key: string
+  kind: PanelKind
+  title: string
+  target: PanelTarget
+}
+
+const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path
+
+const keyOf = (target: PanelTarget) => `${target.kind}:${target.path}`
+
+let nextId = 0
+
+export const useRightPanel = (options: { reveal: () => void; conceal: () => void }) => {
+  const tabs = ref<PanelTab[]>([])
+  const activeId = ref('')
+
+  const activate = (id: string) => {
+    activeId.value = id
+    options.reveal()
+  }
+
+  const open = (target: PanelTarget) => {
+    const key = keyOf(target)
+    const existing = tabs.value.find((tab) => tab.key === key)
+
+    if (existing) {
+      activate(existing.id)
+
+      return existing
+    }
+
+    const tab: PanelTab = {
+      id: `panel-tab-${++nextId}`,
+      key,
+      kind: target.kind,
+      title: baseName(target.path),
+      target,
+    }
+
+    tabs.value = [...tabs.value, tab]
+    activate(tab.id)
+
+    return tab
+  }
+
+  // Closing the last tab hides the column rather than leaving an empty one paying for its width
+  const close = (id: string) => {
+    const index = tabs.value.findIndex((tab) => tab.id === id)
+
+    if (index < 0) {
+      return
+    }
+
+    const next = tabs.value.filter((tab) => tab.id !== id)
+
+    tabs.value = next
+
+    if (activeId.value === id) {
+      activeId.value = next[Math.min(index, next.length - 1)]?.id ?? ''
+    }
+
+    if (!next.length) {
+      options.conceal()
+    }
+  }
+
+  const openFromPicker = async () => {
+    const path = await electronApi?.files.pick()
+
+    if (path) {
+      open({ kind: 'file', path })
+    }
+  }
+
+  return { tabs, activeId, open, close, activate, openFromPicker }
+}

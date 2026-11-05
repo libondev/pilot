@@ -12,6 +12,7 @@ import { usePathSources } from '../../composables/settings/use-path-sources.js'
 import { useSectionRefresh } from '../../composables/settings/use-section-refresh.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
+import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingsSection from './SettingsSection.vue'
 
@@ -112,7 +113,10 @@ const priorityLine = (entry: PathSourceEntry) => {
     : t('settings.instructions.injection', { n: rank })
 }
 
+const { panel } = usePanesContext()
+
 const reveal = (path: string) => void api?.instructions.reveal(path)
+const preview = (path: string) => panel.open({ kind: 'file', path })
 
 /** Injection rank among the user's enabled files; a disabled row injects nothing and gets none. */
 const priorityOf = (entry: PathSourceEntry): number | null => {
@@ -233,6 +237,17 @@ const headingOf = useGroupTitle()
                 icon
                 size="xs"
                 variant="ghost"
+                :title="t('settings.preview')"
+                :aria-label="t('settings.preview')"
+                @click="preview(entry.path)"
+              >
+                <ITablerEye />
+              </PButton>
+
+              <PButton
+                icon
+                size="xs"
+                variant="ghost"
                 class="text-red-900"
                 :title="t('settings.instructions.remove')"
                 :aria-label="t('settings.instructions.remove')"
@@ -276,6 +291,19 @@ const headingOf = useGroupTitle()
           >
             <template #badge>
               <PBadge>{{ t(`settings.instructions.tier.${file.tier}`) }}</PBadge>
+            </template>
+
+            <template #default>
+              <PButton
+                icon
+                size="xs"
+                variant="ghost"
+                :title="t('settings.preview')"
+                :aria-label="t('settings.preview')"
+                @click="preview(file.path)"
+              >
+                <ITablerEye />
+              </PButton>
             </template>
 
             <template #note>

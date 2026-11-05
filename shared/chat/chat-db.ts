@@ -16,7 +16,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 30
+const schemaVersion = 32
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
@@ -65,8 +65,12 @@ const sessionsBody = `
 
 // The copy statement names columns explicitly: an `insert ... select *` breaks once a column lands
 // mid-table in the schema but sits at the end of an older database that got it via ALTER.
-const sessionsColumns =
+export const sessionsColumns =
   'id, title, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, todos, system_prompt, prompt_stamp, tool_names, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens'
+
+// Shared by the live insert and the copy: a column added to the table has one list to join, not two.
+export const messagesColumns =
+  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, finished'
 
 const schema = `
 create table if not exists containers (
@@ -91,16 +95,22 @@ create table if not exists messages (
   session_id         text    not null references sessions (id) on delete cascade,
   seq                integer not null,
   role               text    not null check (role in ('user', 'assistant')),
+  provider_id        text,
+  model_id           text,
   parts              text,
   created_at         text    not null,
   error              text,
   interrupted        integer not null default 0,
+  -- Set when the user stopped the run: the reply above may be empty, and still has its place here
+  stopped            integer not null default 0,
   input_tokens       integer,
   output_tokens      integer,
   cache_read_tokens  integer,
   cache_write_tokens integer,
   total_tokens       integer,
   context_breakdown  text,
+  -- Every request the reply made, JSON: the columns above hold the last one alone
+  usage_totals       text,
   -- 0 while a run is still writing this reply: the row exists from the first token, so a request
   -- rebuilt at any moment is the whole conversation
   finished           integer not null default 1,
@@ -216,8 +226,16 @@ const addedColumns = [
   { table: 'messages', column: 'cache_write_tokens', definition: 'integer' },
   // Null on every reply written before the prompt was split into its parts.
   { table: 'messages', column: 'context_breakdown', definition: 'text' },
+  // Null on every reply written before all of its rounds were summed; the cache rate falls back to
+  // the last request's columns for those.
+  { table: 'messages', column: 'usage_totals', definition: 'text' },
+  // Null on prompts, and on replies written before the model was stamped on them.
+  { table: 'messages', column: 'provider_id', definition: 'text' },
+  { table: 'messages', column: 'model_id', definition: 'text' },
   // Every row written before this column existed is a finished reply.
   { table: 'messages', column: 'finished', definition: 'integer not null default 1' },
+  // Replies from before a stop was recorded keep showing as they did: nothing was stopped then.
+  { table: 'messages', column: 'stopped', definition: 'integer not null default 0' },
   // Null on every conversation written before the todoList tool existed: no plan to show.
   { table: 'sessions', column: 'todos', definition: 'text' },
   // Null on every conversation that started before the prompt was frozen: its next turn stores one.

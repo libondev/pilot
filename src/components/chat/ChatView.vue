@@ -12,7 +12,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { isAttachableImage } from '../../composables/chat/attachments.js'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
-import { setChatArchived } from '../../composables/chat/conversations.js'
+import { renameChatSession, setChatArchived } from '../../composables/chat/conversations.js'
 import {
   chatContainers,
   chatSessions,
@@ -46,7 +46,6 @@ const {
   chat: activeChat,
   streaming: chatStreaming,
   parts: chatParts,
-  partial: chatPartial,
   replyId: chatReplyId,
   loading: chatLoading,
   error: chatError,
@@ -239,6 +238,21 @@ const title = computed(() => {
   return activeChat.value?.session.title || (name ? containerName(name) : '') || t('chat.untitled')
 })
 
+// Enter or blur commits; the store's broadcast brings the sidebar and this header back in step
+const renameTitle = (event: Event) => {
+  const input = event.target as HTMLInputElement
+  const id = props.sessionId ?? activeChat.value?.session.id
+  const next = input.value.trim()
+
+  if (!id || isDraft.value || !next || next === title.value) {
+    input.value = title.value
+
+    return
+  }
+
+  void renameChatSession(id, next)
+}
+
 const open = (id: string | undefined) => {
   // Without an id the page has nothing to show: the router sends every new conversation to its draft
   if (!id) {
@@ -404,7 +418,12 @@ onMounted(() => {
       <h1
         class="min-w-0 flex-1 flex items-center min-h-8 truncate text-sm font-medium text-foreground"
       >
-        {{ title }}
+        <input
+          :value="title"
+          class="appearance-none py-1 outline-none w-full truncate"
+          :disabled="isDraft"
+          @change="renameTitle"
+        />
       </h1>
 
       <PButton
@@ -424,7 +443,7 @@ onMounted(() => {
     <div class="flex flex-1 min-h-0">
       <ChatTocRail :data="tocData" :source="scrollSource" />
 
-      <div class="h-full min-h-0 flex-1 w-full">
+      <div class="h-full min-h-0 min-w-0 flex-1">
         <PNote v-if="isDraft && chatCatalog.error" variant="error" class="mx-2 mbs-2">
           {{ errorText(chatCatalog.error) }}
         </PNote>
@@ -464,7 +483,7 @@ onMounted(() => {
                 v-else
                 variant="tonic"
                 :text="t('chat.waiting')"
-                class="text-foreground-secondary"
+                class="text-foreground-secondary text-sm"
               />
             </PBubble>
 
@@ -491,7 +510,11 @@ onMounted(() => {
                 />
               </div>
 
-              <PNote v-if="item.interrupted" variant="warning" class="not-first:mbs-2">
+              <PNote v-if="item.stopped" variant="default" class="not-first:mbs-2">
+                {{ t('chat.stopped') }}
+              </PNote>
+
+              <PNote v-else-if="item.interrupted" variant="warning" class="not-first:mbs-2">
                 {{ t('chat.interrupted') }}
               </PNote>
 
@@ -500,9 +523,9 @@ onMounted(() => {
               </PNote>
 
               <template v-if="item.role === 'assistant'" #footer>
-                <div class="flex items-center gap-1 text-foreground-secondary ps-1.5 -mbs-2">
+                <div class="flex items-center gap-1 text-foreground-secondary ps-2 -mbs-2">
                   <PCopyButton
-                    v-if="!item.error"
+                    v-if="!item.error && item.content"
                     icon
                     size="xxs"
                     variant="ghost"
@@ -524,7 +547,7 @@ onMounted(() => {
                   </PButton>
 
                   <PButton
-                    v-if="!item.error && !archived"
+                    v-if="!item.error && item.content && !archived"
                     icon
                     size="xxs"
                     variant="ghost"
@@ -548,6 +571,11 @@ onMounted(() => {
                   <template v-if="item.durationMs">
                     <span class="first:hidden mx-1">·</span>
                     <span>{{ durationText(item.durationMs) }}</span>
+                  </template>
+
+                  <template v-if="item.model">
+                    <span class="first:hidden mx-1">·</span>
+                    <span>{{ item.model.modelId }}</span>
                   </template>
 
                   <span class="first:hidden mx-1">·</span>
@@ -595,7 +623,7 @@ onMounted(() => {
       </div>
     </div>
 
-    <div class="max-w-[980px] flex flex-col px-2 pbe-2 gap-2 mx-auto w-full">
+    <div class="max-w-[960px] flex flex-col px-2 pbe-2 gap-2 mx-auto w-full">
       <PNote v-if="archived" :text="t('chat.archivedNotice')">
         <template #action>
           <PButton size="xs" @click="restoreChat">{{ t('chat.unarchive') }}</PButton>
@@ -630,6 +658,10 @@ onMounted(() => {
 [data-role='assistant'] .pxd-bubble--content,
 [data-role='assistant'] .pxd-bubble--wrapper {
   width: 100%;
+}
+
+.pxd-bubble--content {
+  font-size: 0.9375rem;
 }
 
 .pxd-mention--chip {

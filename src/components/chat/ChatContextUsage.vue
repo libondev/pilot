@@ -17,7 +17,7 @@ const {
 } = chat
 
 // The gauge of the conversation this composer belongs to, not of whatever happens to be open
-const { limit, measured, estimated, used, percent } = useChatContext(
+const { limit, estimated, used, percent, breakdown, output, cachePercent } = useChatContext(
   () => activeChat.value?.session,
   () => chatCatalog.value.models,
 )
@@ -40,8 +40,8 @@ const canOfferCompact = computed(() => {
   return prompts.length > 1
 })
 
-// The arc fills as the window fills — it is a gauge, not a battery — while the number beside it is
-// what is left, which is the figure a user acts on
+// The arc climbs with the running total, which never comes back down; the number beside it is what
+// is left of the window, held at zero once the total passes it
 const remainingPercent = computed(() => Math.max(0, 100 - percent.value))
 
 // Translated here rather than in the composer: this is the only reader of the sentence, and the
@@ -53,8 +53,8 @@ const contextText = computed(() => {
     percent: remainingPercent.value.toFixed(1),
   }
 
-  // A stopped reply may hold no measurement at all, and 0 would read as an empty context
-  if (!measured.value && !estimated.value) {
+  // A conversation whose replies measured nothing has no figure to show, and 0 would read as empty
+  if (!used.value) {
     return t('chat.contextUsageUnknown', values)
   }
 
@@ -70,33 +70,15 @@ const contextGaugeColors = {
   90: 'var(--color-red-900)',
 }
 
-const data = computed(() => {
-  const context = measured.value?.context
+const data = computed(() => [
+  { name: t('chat.context.systemPrompt'), tokens: breakdown.value.systemPrompt },
+  { name: t('chat.context.skills'), tokens: breakdown.value.skills },
+  { name: t('chat.context.tools'), tokens: breakdown.value.tools },
+  { name: t('chat.context.messages'), tokens: breakdown.value.messages },
+  { name: t('chat.context.output'), tokens: output.value },
+].filter((segment) => segment.tokens > 0))
 
-  if (!context) {
-    return []
-  }
-
-  return [
-    { name: t('chat.context.systemPrompt'), tokens: context.systemPrompt },
-    { name: t('chat.context.skills'), tokens: context.skills },
-    { name: t('chat.context.tools'), tokens: context.tools },
-    { name: t('chat.context.messages'), tokens: context.messages },
-    { name: t('chat.context.output'), tokens: measured.value?.output ?? 0 },
-  ].filter((segment) => segment.tokens > 0)
-})
-
-const cacheHitRate = computed(() => {
-  const usage = measured.value
-
-  if (!usage) {
-    return undefined
-  }
-
-  const prompt = usage.input + usage.cacheRead + usage.cacheWrite
-
-  return prompt > 0 ? ((usage.cacheRead / prompt) * 100).toFixed(1) : undefined
-})
+const cacheHitRate = computed(() => cachePercent.value?.toFixed(1))
 
 const compaction = shallowRef<Promise<ChatCompactionOutcome | 'failed' | null>>()
 const compactionHint = shallowRef('')
@@ -113,6 +95,8 @@ const hintOf = (outcome: ChatCompactionOutcome | 'failed' | null) => {
       return t('chat.context.compactNoCut')
     case 'not-worth-cutting':
       return t('chat.context.compactNotWorth')
+    case 'cancelled':
+      return t('chat.context.compactCancelled')
     case 'failed':
       return t('chat.context.compactFailed')
     default:

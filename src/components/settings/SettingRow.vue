@@ -8,11 +8,7 @@ defineProps<{
   labelClass?: string
 }>()
 
-const { t } = useI18n()
-
 const labelId = useId()
-
-const descriptionRows = 2
 </script>
 
 <template>
@@ -30,15 +26,9 @@ const descriptionRows = 2
           <slot name="badge" />
         </div>
 
-        <PEllipsisText
-          v-if="description"
-          action
-          :text="description"
-          :rows="descriptionRows"
-          :more-text="t('settings.expand')"
-          :less-text="t('settings.collapse')"
-          class="text-xs mbs-0.5 text-foreground-secondary"
-        />
+        <p v-if="description" class="text-xs mbs-0.5 text-foreground-secondary">
+          {{ description }}
+        </p>
       </div>
 
       <div class="min-w-0 md:shrink-0 flex items-center gap-1">

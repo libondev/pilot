@@ -66,6 +66,7 @@
     "noModels": "还没有配置可用密钥的模型",
     "configure": "打开设置",
     "interrupted": "这条回复因应用意外关闭而中断，以上是最后一次保存的快照内容",
+    "stopped": "你停止了这条回复",
     "tokens": "{count} tokens",
     "contextUsage": "{used} / {limit} tokens · 剩余 {percent}%",
     "contextUsageEstimated": "≈ {used} / {limit} tokens · 剩余 {percent}%",
@@ -83,6 +84,7 @@
       "compacted": "历史已压缩，原始消息仍保留在对话里",
       "compactNoCut": "暂时无需压缩：至少要有两轮完整对话才能折叠出新的一层",
       "compactNotWorth": "暂时无需压缩：此刻生成摘要的开销比省下的更多",
+      "compactCancelled": "已停止压缩，未做任何改动",
       "compactFailed": "历史压缩失败，未做任何改动"
     },
     "duration": "{seconds} 秒",
@@ -334,10 +336,27 @@
     "unknown": "出了点问题。请重试；如果反复出现，请从设置里打开日志。"
   },
   "header": {
+    "hideRightPanel": "隐藏右栏",
+    "hideRightPanelShortcut": "隐藏右栏（{mod}+Alt+B）",
     "hideSidebar": "隐藏侧边栏",
     "hideSidebarShortcut": "隐藏侧边栏（{mod}+B）",
+    "showRightPanel": "显示右栏",
+    "showRightPanelShortcut": "显示右栏（{mod}+Alt+B）",
     "showSidebar": "显示侧边栏",
     "showSidebarShortcut": "显示侧边栏（{mod}+B）"
+  },
+  "rightPanel": {
+    "empty": "文件、代码预览和浏览器将在这里打开。",
+    "openFile": "打开文件",
+    "hide": "隐藏右栏",
+    "closeTab": "关闭标签",
+    "binary": "这看起来是二进制文件，无法预览。",
+    "truncated": "文件较大，仅显示前 {size}。",
+    "failure": {
+      "missing": "文件已不存在。",
+      "directory": "这个路径是文件夹，不是文件。",
+      "unreadable": "无法读取这个文件。"
+    }
   },
   "settings": {
     "backHome": "返回首页",
@@ -356,21 +375,19 @@
       "installed": "安装成功",
       "label": "启用 CLI"
     },
-    "collapse": "收起",
     "customPrompt": {
       "description": "写给每个对话长期遵循的要求：语气、语言、解释多少、不要做什么。它和共享的 ~/.agents/AGENTS.md 处于同一层，工作区的 AGENTS.md 会覆盖两者。在新对话生效；已打开的对话会一直用它开始时的那份，直到你刷新",
       "label": "自定义提示词",
       "placeholder": "例如：用中文回答，尽量简短，一句话能说清就不要列点……"
     },
-    "expand": "展开",
     "fonts": {
       "code": {
-        "description": "优先用于代码编辑器与代码块，缺失的字符仍由默认字体补上。填写本机已安装的字体名，多个用逗号分隔。留空则只用默认字体",
+        "description": "优先用于代码编辑器与代码块，缺失的字符仍由默认字体补上。填写本机已安装的字体名，多个用逗号分隔。",
         "label": "代码字体"
       },
       "default": "默认",
       "ui": {
-        "description": "优先用于整个界面，缺失的字符仍由系统字体补上。填写本机已安装的字体名，多个用逗号分隔。留空则只用系统字体",
+        "description": "优先用于整个界面，缺失的字符仍由系统字体补上。填写本机已安装的字体名，多个用逗号分隔。",
         "label": "界面字体"
       }
     },
@@ -564,6 +581,7 @@
         "reasoningEffort": "reasoning_effort"
       }
     },
+    "preview": "预览文件",
     "refresh": "重新读取磁盘上的文件",
     "search": "搜索设置…",
     "searchEmpty": "没有匹配的设置项",
@@ -619,7 +637,7 @@
         "title": "联网搜索",
         "provider": {
           "label": "搜索服务",
-          "description": "web_search 使用哪家服务，查询会发送给该服务。Exa 可以不填 key，走限流的免费端点；其他服务需要各自的 API key。选定的服务会被严格使用，不会静默回退。"
+          "description": "web_search 使用哪家服务，查询会发送给该服务。Exa 可以不填 key，走限流的免费端点；其他服务需要各自的 API key。"
         },
         "key": {
           "label": "API Key",

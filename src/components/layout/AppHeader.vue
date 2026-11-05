@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { titleBarHeight } from '../../../shared/ipc/ipc-api.js'
 import { lastChat } from '../../composables/chat/state.js'
-import { useSidebarContext } from '../../contexts/sidebar.js'
+import { usePanesContext } from '../../contexts/panes.js'
 import { modKey } from '../../i18n/shortcut.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
@@ -16,10 +16,11 @@ defineProps<{
 const route = useRoute()
 const router = useRouter()
 
-// The sidebar state is provided once in App and injected here: the header owns the toggle, and the
-// layout that shows the sidebar reads the same instance.
-const { collapsed, toggleSidebar } = useSidebarContext()
-const sidebarVisible = computed(() => !collapsed.value)
+// The pane state is provided once in App and injected here: the header owns the toggles, and the
+// layout that shows the columns reads the same instance.
+const { sidebar, right, toggleSidebar, toggleRight } = usePanesContext()
+const sidebarVisible = computed(() => !sidebar.collapsed.value)
+const rightVisible = computed(() => !right.collapsed.value)
 
 const routeId = computed(() => {
   const id = (route.params as Record<string, unknown>).id
@@ -125,6 +126,21 @@ onBeforeUnmount(() => observer?.disconnect())
     </PLinkButton>
 
     <span class="text-sm font-medium truncate ps-0.5 flex-1 text-foreground">{{ title }}</span>
+
+    <PButton
+      icon
+      variant="ghost"
+      :aria-label="rightVisible ? $t('header.hideRightPanel') : $t('header.showRightPanel')"
+      :title="
+        rightVisible
+          ? $t('header.hideRightPanelShortcut', { mod: modKey })
+          : $t('header.showRightPanelShortcut', { mod: modKey })
+      "
+      @click="toggleRight()"
+    >
+      <ITablerLayoutSidebarRightFilled v-if="rightVisible" />
+      <ITablerLayoutSidebarRight v-else />
+    </PButton>
 
     <PThemeSwitcher icon variant="ghost" />
 

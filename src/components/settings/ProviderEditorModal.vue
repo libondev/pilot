@@ -335,6 +335,7 @@ const save = async () => {
     v-model="open"
     closeable
     width="36rem"
+    content-class="scrollbar-gutter-stable"
     :title="provider ? t('settings.providers.editTitle') : t('settings.providers.addTitle')"
     :subtitle="t('settings.providers.form.subtitle')"
     :close-on-click-overlay="false"

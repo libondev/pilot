@@ -20,7 +20,6 @@ import {
 } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
-import { useProtocolLabel } from '../../settings/protocol-labels.js'
 import ProviderEditorModal from './ProviderEditorModal.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
@@ -28,8 +27,6 @@ import SettingsSection from './SettingsSection.vue'
 type ProviderView = DeepReadonly<ModelProvider>
 
 const { t } = useI18n()
-
-const protocolLabel = useProtocolLabel()
 
 const editorOpen = ref(false)
 const editing = ref<ProviderView | null>(null)
@@ -306,7 +303,7 @@ onMounted(() => {
               </p>
 
               <div v-if="provider.models.length" class="flex flex-wrap gap-1.5">
-                <PBadge v-for="model in provider.models" :key="model.id">
+                <PBadge v-for="model in provider.models" :key="model.id" variant="secondary">
                   {{ model.name || model.id }}
                 </PBadge>
               </div>

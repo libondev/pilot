@@ -74,6 +74,26 @@ const toolArguments = (input: string): JsonObject => {
 }
 
 /**
+ * The per-turn reminder rides the user turn it belongs to. An adapter with no mid-conversation
+ * system message folds every system message into the leading prompt, so a reminder sent as one
+ * would move the whole transcript — and end the provider's cached prefix — on every turn.
+ */
+export const withContext = (
+  content: UserMessage['content'],
+  context: string | undefined,
+): UserMessage['content'] => {
+  if (!context) {
+    return content
+  }
+
+  if (typeof content !== 'string') {
+    return [...content, { type: 'text', text: context }]
+  }
+
+  return content ? `${content}\n\n${context}` : context
+}
+
+/**
  * One stored message becomes the pi messages of the turn it recorded. An assistant row is a whole
  * run, so a round that called a tool is closed where its call is: the assistant message, then its
  * tool results, then the next round. Gluing every round's text into one assistant message put the
@@ -100,19 +120,21 @@ const piMessagesOf = (
     return [
       {
         role: 'user',
-        content: images.length
-          ? [
-              ...(message.content ? [{ type: 'text' as const, text: message.content }] : []),
-              ...images.map((image) => ({
-                type: 'image' as const,
-                data: image.data,
-                mimeType: image.mimeType,
-              })),
-            ]
-          : message.content,
+        content: withContext(
+          images.length
+            ? [
+                ...(message.content ? [{ type: 'text' as const, text: message.content }] : []),
+                ...images.map((image) => ({
+                  type: 'image' as const,
+                  data: image.data,
+                  mimeType: image.mimeType,
+                })),
+              ]
+            : message.content,
+          contextText,
+        ),
         timestamp,
       },
-      ...(contextText ? [{ role: 'system' as const, content: contextText, timestamp }] : []),
     ]
   }
 
@@ -272,7 +294,7 @@ const repairUnansweredPrompts = (
   modelId: string,
 ): Message[] => {
   const repaired: Message[] = []
-  // A per-turn context system message sits between two prompts; it must not hide an unanswered one
+  // A tool declaration is a system message; it neither answers a prompt nor stands in for one
   let previous: Message | undefined
 
   for (const message of messages) {

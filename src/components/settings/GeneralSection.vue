@@ -92,6 +92,24 @@ const openLogs = () => {
         </template>
       </SettingRow>
 
+      <SettingRow
+        :label="t('settings.startup.label')"
+        :description="t('settings.startup.description')"
+      >
+        <template #default="{ labelId }">
+          <PToggleButtonGroup
+            size="xs"
+            :multiple="false"
+            :aria-labelledby="labelId"
+            :model-value="appSettings.restoreRoute"
+            @update:model-value="changeRestoreRoute"
+          >
+            <PToggleButton :label="t('settings.startup.lastPage')" value="last" />
+            <PToggleButton :label="t('settings.startup.homePage')" value="home" />
+          </PToggleButtonGroup>
+        </template>
+      </SettingRow>
+
       <SettingRow :label="t('settings.cli.label')" :description="t('settings.cli.description')">
         <template #default="{ labelId }">
           <PToggle
@@ -108,24 +126,6 @@ const openLogs = () => {
 
         <template v-else-if="cliInstalled" #note>
           <PNote variant="success" :text="t('settings.cli.installed')" />
-        </template>
-      </SettingRow>
-
-      <SettingRow
-        :label="t('settings.startup.label')"
-        :description="t('settings.startup.description')"
-      >
-        <template #default="{ labelId }">
-          <PToggleButtonGroup
-            size="xs"
-            :multiple="false"
-            :aria-labelledby="labelId"
-            :model-value="appSettings.restoreRoute"
-            @update:model-value="changeRestoreRoute"
-          >
-            <PToggleButton :label="t('settings.startup.lastPage')" value="last" />
-            <PToggleButton :label="t('settings.startup.homePage')" value="home" />
-          </PToggleButtonGroup>
         </template>
       </SettingRow>
 

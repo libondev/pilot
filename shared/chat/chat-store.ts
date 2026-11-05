@@ -20,7 +20,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { AppError, errorPayload } from '../core/app-error.js'
-import { chatDatabase, transaction } from './chat-db.js'
+import { chatDatabase, messagesColumns, sessionsColumns, transaction } from './chat-db.js'
 import { titleFromPrompt } from './chat-title.js'
 import {
   chatSessionIdPattern,
@@ -30,6 +30,7 @@ import {
   parseChatParts,
   parseChatTodos,
   parseChatUsageContext,
+  parseChatUsageTotals,
 } from './chat.js'
 import { dropCheckpointsFrom } from './checkpoints.js'
 import { forgetDraftImages, pruneDraftImages } from './draft-images.js'
@@ -92,16 +93,20 @@ type MessageRow = {
   id: string
   seq: number
   role: string
+  provider_id: string | null
+  model_id: string | null
   parts: string | null
   created_at: string
   error: string | null
   interrupted: number
+  stopped: number
   input_tokens: number | null
   output_tokens: number | null
   cache_read_tokens: number | null
   cache_write_tokens: number | null
   total_tokens: number | null
   context_breakdown: string | null
+  usage_totals: string | null
   duration_ms: number | null
 }
 
@@ -147,6 +152,7 @@ const usageOf = (row: MessageRow): ChatUsage | undefined => {
   }
 
   const context = parseChatUsageContext(row.context_breakdown)
+  const totals = parseChatUsageTotals(row.usage_totals)
 
   return {
     input: row.input_tokens ?? 0,
@@ -155,6 +161,7 @@ const usageOf = (row: MessageRow): ChatUsage | undefined => {
     cacheWrite: row.cache_write_tokens ?? 0,
     totalTokens: row.total_tokens ?? 0,
     ...(context ? { context } : {}),
+    ...(totals ? { totals } : {}),
   }
 }
 
@@ -165,10 +172,11 @@ const textContentOf = (parts: ChatPart[]) =>
 const messageOf = (row: MessageRow): ChatMessage => {
   const usage = usageOf(row)
   const parts = parseChatParts(row.parts)
-  // A run the user stopped (stop button or interject) is not a failure, so `chat.aborted` must not
-  // reach the renderer as a message error
-  const error =
-    row.error && errorPayload(row.error)?.code !== 'chat.aborted' ? row.error : undefined
+  // A stopped run is not a failure. Rows from before the mark existed carry `chat.aborted` as their
+  // error, so that code is read as the mark rather than dropped
+  const stopped =
+    Boolean(row.stopped) || Boolean(row.error && errorPayload(row.error)?.code === 'chat.aborted')
+  const error = row.error && !stopped ? row.error : undefined
 
   return {
     id: row.id,
@@ -179,7 +187,11 @@ const messageOf = (row: MessageRow): ChatMessage => {
     ...(parts?.length ? { parts } : {}),
     ...(error ? { error } : {}),
     ...(row.interrupted ? { interrupted: true } : {}),
+    ...(stopped ? { stopped: true } : {}),
     ...(usage ? { usage } : {}),
+    ...(row.provider_id && row.model_id
+      ? { model: { providerId: row.provider_id, modelId: row.model_id } }
+      : {}),
     ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
   }
 }
@@ -187,7 +199,7 @@ const messageOf = (row: MessageRow): ChatMessage => {
 // A row with no parts and no note has nothing to render: a run stopped before its first token used
 // to leave one behind
 const isBlank = (message: ChatMessage) =>
-  !message.parts?.length && !message.error && !message.interrupted
+  !message.parts?.length && !message.error && !message.interrupted && !message.stopped
 
 const runStatusOf = (value: string | null): ChatRunStatus | null => {
   if (value === 'done' || value === 'error' || value === 'interrupted') {
@@ -392,6 +404,7 @@ type NewMessage = {
   parts?: ChatPart[]
   error?: string
   usage?: ChatUsage
+  model?: ChatModelRef
   durationMs?: number
   interrupted?: boolean
   /** False for the reply a run is still writing; finished by `finishRun`, by default. */
@@ -407,27 +420,28 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
   ]
 
   db.prepare(
-    `insert into messages
-       (id, session_id, seq, role, parts, created_at, error, interrupted,
-        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens,
-        context_breakdown, duration_ms, finished)
+    `insert into messages (${messagesColumns})
      values (?, ?, (select coalesce(max(seq), 0) + 1 from messages where session_id = ?),
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.sessionId,
     message.sessionId,
     message.role,
+    message.model?.providerId ?? null,
+    message.model?.modelId ?? null,
     parts.length ? JSON.stringify(parts) : null,
     message.createdAt,
     message.error ?? null,
     message.interrupted ? 1 : 0,
+    0,
     message.usage?.input ?? null,
     message.usage?.output ?? null,
     message.usage?.cacheRead ?? null,
     message.usage?.cacheWrite ?? null,
     message.usage?.totalTokens ?? null,
     message.usage?.context ? JSON.stringify(message.usage.context) : null,
+    message.usage?.totals ? JSON.stringify(message.usage.totals) : null,
     message.durationMs ?? null,
     message.finished === false ? 0 : 1,
   )
@@ -474,9 +488,9 @@ export const readChatSession = (
 
   const messages = db
     .prepare(
-      `select id, seq, role, parts, created_at, error, interrupted,
+      `select id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped,
               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-              total_tokens, context_breakdown, duration_ms
+              total_tokens, context_breakdown, usage_totals, duration_ms
          from messages where session_id = ? and (finished = 1 or ? = 1) order by seq`,
     )
     .all(id, options.unfinished === true ? 1 : 0) as MessageRow[]
@@ -496,10 +510,6 @@ export const readChatSession = (
   }
 }
 
-/**
- * One image of a stored message. The renderer holds image parts without their bytes, so this is how
- * a picture reaches the screen; an id that names no image answers nothing rather than failing.
- */
 /** The reply row a run writes into; its parts exist before the run ends, which is what a live window reads. */
 export const replyMessageIdOf = (runId: string): string | undefined => {
   const row = chatDatabase().prepare('select message_id from runs where id = ?').get(runId) as
@@ -509,6 +519,10 @@ export const replyMessageIdOf = (runId: string): string | undefined => {
   return row?.message_id
 }
 
+/**
+ * One image of a stored message. The renderer holds image parts without their bytes, so this is how
+ * a picture reaches the screen; an id that names no image answers nothing rather than failing.
+ */
 export const readMessageImage = (messageId: string, partId: string): ChatImage | undefined => {
   const row = chatDatabase().prepare('select parts from messages where id = ?').get(messageId) as
     | { parts: string | null }
@@ -807,15 +821,25 @@ export const setMessageContext = (sessionId: string, messageId: string, text: st
   db.prepare('update messages set parts = ? where id = ?').run(JSON.stringify(parts), messageId)
 }
 
-const openReply = (db: DatabaseSync, reply: { id: string; sessionId: string; createdAt: string }) =>
-  insertMessage(db, {
+// Stamped from the session row at open: that is the model this run reads and uses
+const openReply = (
+  db: DatabaseSync,
+  reply: { id: string; sessionId: string; createdAt: string },
+) => {
+  const session = db
+    .prepare('select provider_id, model_id from sessions where id = ?')
+    .get(reply.sessionId) as { provider_id: string; model_id: string } | undefined
+
+  return insertMessage(db, {
     id: reply.id,
     sessionId: reply.sessionId,
     role: 'assistant',
     text: '',
     createdAt: reply.createdAt,
+    ...(session ? { model: { providerId: session.provider_id, modelId: session.model_id } } : {}),
     finished: false,
   })
+}
 
 /**
  * Writes the user message and the run lease together. If the process dies at any point after this
@@ -955,11 +979,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
     const keepCompaction = compacted !== null && compacted <= untilSeq
 
     db.prepare(
-      `insert into sessions
-         (id, title, created_at, updated_at, archived_at, run_status, unread,
-          provider_id, model_id, effort, container_id, todos, system_prompt, prompt_stamp,
-          tool_names, context_summary, context_compacted_seq, context_compacted_at,
-          context_estimated_tokens)
+      `insert into sessions (${sessionsColumns})
        values (?, ?, ?, ?, null, null, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       input.newId,
@@ -986,11 +1006,8 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       )
       .all(sourceId, untilSeq) as MessageRow[]
     const insert = db.prepare(
-      `insert into messages
-         (id, session_id, seq, role, parts, created_at, error, interrupted,
-          input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens,
-          context_breakdown, duration_ms)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `insert into messages (${messagesColumns})
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
 
     for (const row of rows) {
@@ -999,17 +1016,23 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
         input.newId,
         row.seq,
         row.role,
+        row.provider_id,
+        row.model_id,
         row.parts,
         row.created_at,
         row.error,
         row.interrupted,
+        row.stopped,
         row.input_tokens,
         row.output_tokens,
         row.cache_read_tokens,
         row.cache_write_tokens,
         row.total_tokens,
         row.context_breakdown,
+        row.usage_totals,
         row.duration_ms,
+        // The select only takes finished rows, so the copy writes the same value the default would
+        1,
       )
     }
 
@@ -1199,28 +1222,37 @@ export const finishRun = (input: FinishRunInput) =>
     }
 
     const now = new Date().toISOString()
+    const stopped = input.outcome === 'aborted'
 
     if (input.parts?.length || input.error) {
       const parts = input.parts?.length ? input.parts : []
 
       db.prepare(
-        `update messages set parts = ?, error = ?, interrupted = 0,
+        `update messages set parts = ?, error = ?, interrupted = 0, stopped = ?,
              input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
-             total_tokens = ?, context_breakdown = ?, duration_ms = ?, finished = 1
+             total_tokens = ?, context_breakdown = ?, usage_totals = ?, duration_ms = ?, finished = 1
            where id = ? and session_id = ?`,
       ).run(
         parts.length ? JSON.stringify(parts) : null,
         input.error ?? null,
+        stopped ? 1 : 0,
         input.usage?.input ?? null,
         input.usage?.output ?? null,
         input.usage?.cacheRead ?? null,
         input.usage?.cacheWrite ?? null,
         input.usage?.totalTokens ?? null,
         input.usage?.context ? JSON.stringify(input.usage.context) : null,
+        input.usage?.totals ? JSON.stringify(input.usage.totals) : null,
         input.durationMs ?? null,
         run.message_id,
         run.session_id,
       )
+    } else if (stopped) {
+      // Nothing was said, but the reader still has to see that the prompt was stopped rather than
+      // left hanging: the row keeps the mark and replays as nothing, so the transcript is unchanged
+      db.prepare(
+        'update messages set stopped = 1, finished = 1, interrupted = 0 where id = ? and session_id = ?',
+      ).run(run.message_id, run.session_id)
     } else {
       // A run that produced nothing leaves nothing behind: no empty bubble for the reader
       db.prepare('delete from messages where id = ? and session_id = ?').run(
@@ -1235,8 +1267,6 @@ export const finishRun = (input: FinishRunInput) =>
       input.runId,
     )
     // A run the user stopped is one they were watching: no outcome to report and nothing unseen
-    const stopped = input.outcome === 'aborted'
-
     db.prepare('update sessions set updated_at = ?, run_status = ?, unread = ? where id = ?').run(
       now,
       stopped ? null : input.outcome,

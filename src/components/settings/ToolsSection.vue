@@ -9,6 +9,7 @@ import type { WebSearchProviderId } from '../../../shared/tools/web-search.js'
 import { computed, onMounted, ref } from 'vue'
 import { modelValueOf } from '../../../shared/chat/chat.js'
 import { lazySuggestionThreshold } from '../../../shared/tools/tool-catalog.js'
+import { toolLimitBounds } from '../../../shared/tools/tool-limits.js'
 import {
   defaultWebSearchProvider,
   isWebSearchProvider,
@@ -263,21 +264,12 @@ const setSubagentModel = (value: unknown) => {
   }
 }
 
-const setMaxRounds = (value: unknown) => {
+const setToolLimit = (
+  key: 'toolMaxRounds' | 'toolMaxCalls' | 'toolMaxExtensions',
+  value: unknown,
+) => {
   if (typeof value === 'number' && Number.isFinite(value)) {
-    void setSetting('toolMaxRounds', Math.round(value))
-  }
-}
-
-const setMaxCalls = (value: unknown) => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    void setSetting('toolMaxCalls', Math.round(value))
-  }
-}
-
-const setMaxExtensions = (value: unknown) => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    void setSetting('toolMaxExtensions', Math.round(value))
+    void setSetting(key, Math.round(value))
   }
 }
 
@@ -381,11 +373,11 @@ const revoke = (rule: ApprovalRule) => {
         <template #default="{ labelId }">
           <PNumberInput
             :model-value="appSettings.toolMaxRounds"
-            :min="1"
-            :max="200"
+            :min="toolLimitBounds.maxRounds.min"
+            :max="toolLimitBounds.maxRounds.max"
             class="w-40"
             :aria-labelledby="labelId"
-            @change="setMaxRounds"
+            @change="(value) => setToolLimit('toolMaxRounds', value)"
           />
         </template>
       </SettingRow>
@@ -396,11 +388,11 @@ const revoke = (rule: ApprovalRule) => {
         <template #default="{ labelId }">
           <PNumberInput
             :model-value="appSettings.toolMaxCalls"
-            :min="1"
-            :max="1000"
+            :min="toolLimitBounds.maxCalls.min"
+            :max="toolLimitBounds.maxCalls.max"
             class="w-40"
             :aria-labelledby="labelId"
-            @change="setMaxCalls"
+            @change="(value) => setToolLimit('toolMaxCalls', value)"
           />
         </template>
       </SettingRow>
@@ -411,11 +403,11 @@ const revoke = (rule: ApprovalRule) => {
         <template #default="{ labelId }">
           <PNumberInput
             :model-value="appSettings.toolMaxExtensions"
-            :min="0"
-            :max="10"
+            :min="toolLimitBounds.maxExtensions.min"
+            :max="toolLimitBounds.maxExtensions.max"
             class="w-40"
             :aria-labelledby="labelId"
-            @change="setMaxExtensions"
+            @change="(value) => setToolLimit('toolMaxExtensions', value)"
           />
         </template>
       </SettingRow>

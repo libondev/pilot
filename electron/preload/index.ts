@@ -24,6 +24,7 @@ import type {
   CommandSourceInfo,
   CommandTemplate,
 } from '../../shared/commands/commands.js'
+import type { FilePreviewResult } from '../../shared/files/file-preview.js'
 import type {
   ChromeColors,
   CredentialStatus,
@@ -52,6 +53,11 @@ const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
   return () => ipcRenderer.off(channel, listener)
 }
 
+// The one place the renderer-side result type is asserted. The `api` annotation below is still the
+// contract: a channel that changes shape has to change here and in shared/ipc/ipc-api.ts together.
+const invoke = <T>(channel: string, ...args: unknown[]) =>
+  ipcRenderer.invoke(channel, ...args) as Promise<T>
+
 // The annotation is the contract: a channel that changes shape has to change here and in
 // shared/ipc/ipc-api.ts at the same time. The names come from shared/ipc/channels.ts, so the two
 // ends of every channel agree by construction.
@@ -62,126 +68,106 @@ const api: ElectronApi = {
   // The path has to be read here: the renderer is sandboxed and a `File` carries none it can see
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   cli: {
-    status: () => ipcRenderer.invoke(ipcChannels.cli.status) as Promise<boolean>,
-    install: () => ipcRenderer.invoke(ipcChannels.cli.install) as Promise<void>,
-    uninstall: () => ipcRenderer.invoke(ipcChannels.cli.uninstall) as Promise<void>,
+    status: () => invoke<boolean>(ipcChannels.cli.status),
+    install: () => invoke<void>(ipcChannels.cli.install),
+    uninstall: () => invoke<void>(ipcChannels.cli.uninstall),
   },
   settings: {
-    get: () => ipcRenderer.invoke(ipcChannels.settings.get) as Promise<FileState<Settings>>,
+    get: () => invoke<FileState<Settings>>(ipcChannels.settings.get),
     // Only ever a patch; sending the whole document would overwrite the CLI's concurrent change
-    update: (patch: SettingsPatch) =>
-      ipcRenderer.invoke(ipcChannels.settings.update, patch) as Promise<void>,
-    pickFolder: () => ipcRenderer.invoke(ipcChannels.settings.pickFolder) as Promise<string>,
-    downloadsDir: () => ipcRenderer.invoke(ipcChannels.settings.downloadsDir) as Promise<string>,
+    update: (patch: SettingsPatch) => invoke<void>(ipcChannels.settings.update, patch),
+    pickFolder: () => invoke<string>(ipcChannels.settings.pickFolder),
+    downloadsDir: () => invoke<string>(ipcChannels.settings.downloadsDir),
     onChange: (callback: (state: FileState<Settings>) => void) =>
       subscribe(ipcChannels.settings.changed, callback),
   },
   log: {
     error: (message: string, detail?: string) =>
       ipcRenderer.send(ipcChannels.log.error, message, detail),
-    openFolder: () => ipcRenderer.invoke(ipcChannels.log.openFolder) as Promise<void>,
+    openFolder: () => invoke<void>(ipcChannels.log.openFolder),
   },
   tools: {
-    list: () => ipcRenderer.invoke(ipcChannels.tools.list) as Promise<ToolInfo[]>,
+    list: () => invoke<ToolInfo[]>(ipcChannels.tools.list),
     saveSearchKey: (provider: WebSearchProviderId, apiKey: string) =>
-      ipcRenderer.invoke(ipcChannels.tools.searchKey, provider, apiKey) as Promise<void>,
+      invoke<void>(ipcChannels.tools.searchKey, provider, apiKey),
   },
   mcp: {
-    get: () => ipcRenderer.invoke(ipcChannels.mcp.get) as Promise<McpState>,
-    save: (draft: McpServerDraft) =>
-      ipcRenderer.invoke(ipcChannels.mcp.save, draft) as Promise<McpState>,
-    delete: (id: string) => ipcRenderer.invoke(ipcChannels.mcp.delete, id) as Promise<McpState>,
-    restart: (id: string) => ipcRenderer.invoke(ipcChannels.mcp.restart, id) as Promise<McpState>,
-    authorize: (id: string) =>
-      ipcRenderer.invoke(ipcChannels.mcp.authorize, id) as Promise<McpState>,
+    get: () => invoke<McpState>(ipcChannels.mcp.get),
+    save: (draft: McpServerDraft) => invoke<McpState>(ipcChannels.mcp.save, draft),
+    delete: (id: string) => invoke<McpState>(ipcChannels.mcp.delete, id),
+    restart: (id: string) => invoke<McpState>(ipcChannels.mcp.restart, id),
+    authorize: (id: string) => invoke<McpState>(ipcChannels.mcp.authorize, id),
     onChange: (callback: (state: McpState) => void) => subscribe(ipcChannels.mcp.changed, callback),
   },
   instructions: {
-    pick: () => ipcRenderer.invoke(ipcChannels.instructions.pick) as Promise<string[]>,
+    pick: () => invoke<string[]>(ipcChannels.instructions.pick),
     inspect: (paths: string[]) =>
-      ipcRenderer.invoke(ipcChannels.instructions.inspect, paths) as Promise<InstructionFileInfo[]>,
+      invoke<InstructionFileInfo[]>(ipcChannels.instructions.inspect, paths),
     discovered: (workspaces: SettingsWorkspace[]) =>
-      ipcRenderer.invoke(ipcChannels.instructions.discovered, workspaces) as Promise<
-        InstructionChain[]
-      >,
-    reveal: (path: string) =>
-      ipcRenderer.invoke(ipcChannels.instructions.reveal, path) as Promise<void>,
+      invoke<InstructionChain[]>(ipcChannels.instructions.discovered, workspaces),
+    reveal: (path: string) => invoke<void>(ipcChannels.instructions.reveal, path),
   },
   skills: {
-    pick: () => ipcRenderer.invoke(ipcChannels.skills.pick) as Promise<string[]>,
-    inspect: (paths: string[]) =>
-      ipcRenderer.invoke(ipcChannels.skills.inspect, paths) as Promise<SkillSourceInfo[]>,
+    pick: () => invoke<string[]>(ipcChannels.skills.pick),
+    inspect: (paths: string[]) => invoke<SkillSourceInfo[]>(ipcChannels.skills.inspect, paths),
     list: (workspaces: SettingsWorkspace[]) =>
-      ipcRenderer.invoke(ipcChannels.skills.list, workspaces) as Promise<SkillRow[]>,
+      invoke<SkillRow[]>(ipcChannels.skills.list, workspaces),
     discoverable: (path: string, discoverable: boolean) =>
-      ipcRenderer.invoke(ipcChannels.skills.discoverable, path, discoverable) as Promise<void>,
-    reveal: (path: string) => ipcRenderer.invoke(ipcChannels.skills.reveal, path) as Promise<void>,
+      invoke<void>(ipcChannels.skills.discoverable, path, discoverable),
+    reveal: (path: string) => invoke<void>(ipcChannels.skills.reveal, path),
   },
   commands: {
-    list: (roots: string[]) =>
-      ipcRenderer.invoke(ipcChannels.commands.list, roots) as Promise<CommandTemplate[]>,
+    list: (roots: string[]) => invoke<CommandTemplate[]>(ipcChannels.commands.list, roots),
     all: (workspaces: SettingsWorkspace[]) =>
-      ipcRenderer.invoke(ipcChannels.commands.all, workspaces) as Promise<CommandRow[]>,
-    pick: () => ipcRenderer.invoke(ipcChannels.commands.pick) as Promise<string[]>,
-    inspect: (paths: string[]) =>
-      ipcRenderer.invoke(ipcChannels.commands.inspect, paths) as Promise<CommandSourceInfo[]>,
-    reveal: (path: string) =>
-      ipcRenderer.invoke(ipcChannels.commands.reveal, path) as Promise<void>,
+      invoke<CommandRow[]>(ipcChannels.commands.all, workspaces),
+    pick: () => invoke<string[]>(ipcChannels.commands.pick),
+    inspect: (paths: string[]) => invoke<CommandSourceInfo[]>(ipcChannels.commands.inspect, paths),
+    reveal: (path: string) => invoke<void>(ipcChannels.commands.reveal, path),
   },
   files: {
     search: (roots: WorkspaceRoot[], query: string) =>
-      ipcRenderer.invoke(ipcChannels.files.search, roots, query) as Promise<MentionFile[]>,
+      invoke<MentionFile[]>(ipcChannels.files.search, roots, query),
     used: (roots: WorkspaceRoot[], path: string) =>
-      ipcRenderer.invoke(ipcChannels.files.used, roots, path) as Promise<void>,
-    mention: (paths: string[]) =>
-      ipcRenderer.invoke(ipcChannels.files.mention, paths) as Promise<string[]>,
+      invoke<void>(ipcChannels.files.used, roots, path),
+    mention: (paths: string[]) => invoke<string[]>(ipcChannels.files.mention, paths),
+    read: (path: string) => invoke<FilePreviewResult>(ipcChannels.files.read, path),
+    pick: () => invoke<string>(ipcChannels.files.pick),
   },
   credentials: {
-    status: () => ipcRenderer.invoke(ipcChannels.credentials.status) as Promise<CredentialStatus>,
+    status: () => invoke<CredentialStatus>(ipcChannels.credentials.status),
   },
   models: {
-    get: () => ipcRenderer.invoke(ipcChannels.models.get) as Promise<ModelProvidersState>,
-    save: (draft: ProviderDraft) =>
-      ipcRenderer.invoke(ipcChannels.models.save, draft) as Promise<ModelProvidersState>,
+    get: () => invoke<ModelProvidersState>(ipcChannels.models.get),
+    save: (draft: ProviderDraft) => invoke<ModelProvidersState>(ipcChannels.models.save, draft),
     setDisabled: (id: string, disabled: boolean) =>
-      ipcRenderer.invoke(
-        ipcChannels.models.setDisabled,
-        id,
-        disabled,
-      ) as Promise<ModelProvidersState>,
-    delete: (id: string) =>
-      ipcRenderer.invoke(ipcChannels.models.delete, id) as Promise<ModelProvidersState>,
-    test: (id: string) =>
-      ipcRenderer.invoke(ipcChannels.models.test, id) as Promise<ModelProviderTestResult>,
+      invoke<ModelProvidersState>(ipcChannels.models.setDisabled, id, disabled),
+    delete: (id: string) => invoke<ModelProvidersState>(ipcChannels.models.delete, id),
+    test: (id: string) => invoke<ModelProviderTestResult>(ipcChannels.models.test, id),
     onChange: (callback: (state: ModelProvidersState) => void) =>
       subscribe(ipcChannels.models.changed, callback),
   },
   chat: {
-    list: () => ipcRenderer.invoke(ipcChannels.chat.list) as Promise<ChatSessionSummary[]>,
-    containers: () => ipcRenderer.invoke(ipcChannels.chat.containers) as Promise<ChatContainer[]>,
+    list: () => invoke<ChatSessionSummary[]>(ipcChannels.chat.list),
+    containers: () => invoke<ChatContainer[]>(ipcChannels.chat.containers),
     addContainer: (kind: 'folder' | 'workspace') =>
-      ipcRenderer.invoke(ipcChannels.chat.addContainer, kind) as Promise<ChatContainer | null>,
+      invoke<ChatContainer | null>(ipcChannels.chat.addContainer, kind),
     addContainerPath: (path: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.addContainerPath, path) as Promise<ChatContainer | null>,
-    removeContainer: (id: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.removeContainer, id) as Promise<void>,
+      invoke<ChatContainer | null>(ipcChannels.chat.addContainerPath, path),
+    removeContainer: (id: string) => invoke<void>(ipcChannels.chat.removeContainer, id),
     renameContainer: (id: string, name: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.renameContainer, id, name) as Promise<ChatContainer>,
-    catalog: () => ipcRenderer.invoke(ipcChannels.chat.catalog) as Promise<ChatModelCatalog>,
-    get: (id: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.get, id) as Promise<ChatSessionState | null>,
+      invoke<ChatContainer>(ipcChannels.chat.renameContainer, id, name),
+    catalog: () => invoke<ChatModelCatalog>(ipcChannels.chat.catalog),
+    get: (id: string) => invoke<ChatSessionState | null>(ipcChannels.chat.get, id),
     image: (messageId: string, partId: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.image, messageId, partId) as Promise<ChatImage | null>,
-    markRead: (id: string) => ipcRenderer.invoke(ipcChannels.chat.markRead, id) as Promise<void>,
+      invoke<ChatImage | null>(ipcChannels.chat.image, messageId, partId),
+    markRead: (id: string) => invoke<void>(ipcChannels.chat.markRead, id),
     setActive: (id: string | null) => ipcRenderer.send(ipcChannels.chat.setActive, id),
-    draft: (id: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.draft, id) as Promise<ChatDraft | undefined>,
+    draft: (id: string) => invoke<ChatDraft | undefined>(ipcChannels.chat.draft, id),
     saveDraft: (id: string, html: string, containerId: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.saveDraft, id, html, containerId) as Promise<void>,
-    draftImages: (id: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.draftImages, id) as Promise<ChatDraftImage[]>,
+      invoke<void>(ipcChannels.chat.saveDraft, id, html, containerId),
+    draftImages: (id: string) => invoke<ChatDraftImage[]>(ipcChannels.chat.draftImages, id),
     saveDraftImages: (id: string, images: readonly ChatDraftImage[]) =>
-      ipcRenderer.invoke(ipcChannels.chat.saveDraftImages, id, images) as Promise<void>,
+      invoke<void>(ipcChannels.chat.saveDraftImages, id, images),
     start: (
       id: string,
       containerId: string,
@@ -190,7 +176,7 @@ const api: ElectronApi = {
       text: string,
       images: readonly ChatImage[],
     ) =>
-      ipcRenderer.invoke(
+      invoke<ChatSessionState>(
         ipcChannels.chat.start,
         id,
         containerId,
@@ -198,60 +184,36 @@ const api: ElectronApi = {
         effort,
         text,
         images,
-      ) as Promise<ChatSessionState>,
+      ),
     send: (id: string, text: string, images: readonly ChatImage[]) =>
-      ipcRenderer.invoke(ipcChannels.chat.send, id, text, images) as Promise<ChatSessionState>,
-    regenerate: (id: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.regenerate, id) as Promise<ChatSessionState>,
+      invoke<ChatSessionState>(ipcChannels.chat.send, id, text, images),
+    regenerate: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.regenerate, id),
     editResend: (id: string, messageId: string, text: string, images: readonly ChatImage[]) =>
-      ipcRenderer.invoke(
-        ipcChannels.chat.editResend,
-        id,
-        messageId,
-        text,
-        images,
-      ) as Promise<ChatSessionState>,
+      invoke<ChatSessionState>(ipcChannels.chat.editResend, id, messageId, text, images),
     rollback: (id: string, messageId: string, restore: ChatRollbackRestore) =>
-      ipcRenderer.invoke(
-        ipcChannels.chat.rollback,
-        id,
-        messageId,
-        restore,
-      ) as Promise<ChatRollbackOutcome>,
+      invoke<ChatRollbackOutcome>(ipcChannels.chat.rollback, id, messageId, restore),
     rollbackPreview: (id: string, messageId: string) =>
-      ipcRenderer.invoke(
-        ipcChannels.chat.rollbackPreview,
-        id,
-        messageId,
-      ) as Promise<ChatRollbackPreview | null>,
-    abort: (id: string) => ipcRenderer.invoke(ipcChannels.chat.abort, id) as Promise<boolean>,
-    compact: (id: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.compact, id) as Promise<ChatCompactionOutcome>,
+      invoke<ChatRollbackPreview | null>(ipcChannels.chat.rollbackPreview, id, messageId),
+    abort: (id: string) => invoke<boolean>(ipcChannels.chat.abort, id),
+    compact: (id: string) => invoke<ChatCompactionOutcome>(ipcChannels.chat.compact, id),
     answerQuestion: (requestId: string, answers: ChatAnswers) =>
-      ipcRenderer.invoke(ipcChannels.chat.answerQuestion, requestId, answers) as Promise<boolean>,
+      invoke<boolean>(ipcChannels.chat.answerQuestion, requestId, answers),
     answerLimit: (requestId: string, decision: ChatLimitDecision) =>
-      ipcRenderer.invoke(ipcChannels.chat.answerLimit, requestId, decision) as Promise<boolean>,
+      invoke<boolean>(ipcChannels.chat.answerLimit, requestId, decision),
     answerApproval: (requestId: string, decision: ChatApprovalDecision, remember: boolean) =>
-      ipcRenderer.invoke(
-        ipcChannels.chat.answerApproval,
-        requestId,
-        decision,
-        remember,
-      ) as Promise<boolean>,
+      invoke<boolean>(ipcChannels.chat.answerApproval, requestId, decision, remember),
     setModel: (id: string, model: ChatModelRef) =>
-      ipcRenderer.invoke(ipcChannels.chat.setModel, id, model) as Promise<ChatSessionState>,
+      invoke<ChatSessionState>(ipcChannels.chat.setModel, id, model),
     setEffort: (id: string, effort: ChatThinkingLevel) =>
-      ipcRenderer.invoke(ipcChannels.chat.setEffort, id, effort) as Promise<ChatSessionState>,
-    refreshContext: (id: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.refreshContext, id) as Promise<void>,
+      invoke<ChatSessionState>(ipcChannels.chat.setEffort, id, effort),
+    refreshContext: (id: string) => invoke<void>(ipcChannels.chat.refreshContext, id),
     renameSession: (id: string, title: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.renameSession, id, title) as Promise<void>,
-    archive: (id: string) => ipcRenderer.invoke(ipcChannels.chat.archive, id) as Promise<void>,
+      invoke<void>(ipcChannels.chat.renameSession, id, title),
+    archive: (id: string) => invoke<void>(ipcChannels.chat.archive, id),
     duplicate: (id: string, untilSeq?: number) =>
-      ipcRenderer.invoke(ipcChannels.chat.duplicate, id, untilSeq) as Promise<{ id: string }>,
-    unarchive: (id: string) => ipcRenderer.invoke(ipcChannels.chat.unarchive, id) as Promise<void>,
-    deleteChat: (id: string) =>
-      ipcRenderer.invoke(ipcChannels.chat.deleteChat, id) as Promise<void>,
+      invoke<{ id: string }>(ipcChannels.chat.duplicate, id, untilSeq),
+    unarchive: (id: string) => invoke<void>(ipcChannels.chat.unarchive, id),
+    deleteChat: (id: string) => invoke<void>(ipcChannels.chat.deleteChat, id),
     onEvent: (callback: (event: ChatEvent) => void) => subscribe(ipcChannels.chat.event, callback),
   },
 }

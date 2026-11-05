@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import type { LanguageName } from './languages.js'
 import type { Diagnostic } from '@codemirror/lint'
 import type { Extension } from '@codemirror/state'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { json } from '@codemirror/lang-json'
 import {
   HighlightStyle,
   bracketMatching,
@@ -29,15 +29,7 @@ import {
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-
-type LanguageName = 'json' | 'markdown'
-
-// The editor owns the languages it renders, so a caller names one instead of wiring a parser. A
-// language whose parser is heavy is imported on demand, which keeps it out of the route chunk.
-const languages: Record<LanguageName, () => Extension | Promise<Extension>> = {
-  json: () => json(),
-  markdown: () => import('@codemirror/lang-markdown').then((module) => module.markdown()),
-}
+import { languages } from './languages.js'
 
 const model = defineModel<string>({ required: true })
 
@@ -72,26 +64,50 @@ const phrases = (): Extension =>
   })
 
 const highlightStyle = HighlightStyle.define([
-  { tag: tags.propertyName, color: 'var(--color-blue-600)' },
-  { tag: tags.string, color: 'var(--color-green-600)' },
-  { tag: tags.number, color: 'var(--color-amber-600)' },
-  { tag: [tags.bool, tags.null], color: 'var(--color-purple-600)' },
+  { tag: tags.propertyName, color: 'var(--color-blue-900)' },
+  { tag: tags.string, color: 'var(--color-green-900)' },
+  { tag: tags.number, color: 'var(--color-amber-900)' },
+  { tag: [tags.bool, tags.null], color: 'var(--color-purple-900)' },
   { tag: tags.comment, color: 'var(--color-foreground-secondary)' },
   {
     tag: [tags.brace, tags.squareBracket, tags.separator, tags.punctuation],
     color: 'var(--color-foreground-secondary)',
   },
+  { tag: tags.keyword, color: 'var(--color-purple-900)' },
+  { tag: [tags.typeName, tags.className], color: 'var(--color-blue-900)' },
+  {
+    tag: [tags.function(tags.variableName), tags.function(tags.propertyName)],
+    color: 'var(--color-teal-900)',
+  },
+  { tag: tags.tagName, color: 'var(--color-red-900)' },
+  { tag: tags.attributeName, color: 'var(--color-amber-900)' },
+  { tag: tags.operator, color: 'var(--color-foreground-secondary)' },
+  { tag: tags.heading, color: 'var(--color-foreground)', fontWeight: '600' },
+  { tag: tags.strong, fontWeight: '600' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: [tags.link, tags.url], color: 'var(--color-blue-900)', textDecoration: 'underline' },
+  { tag: tags.monospace, color: 'var(--color-green-900)' },
+  { tag: tags.invalid, color: 'var(--color-red-900)' },
 ])
 
 const host = ref<HTMLElement>()
 const editable = new Compartment()
+const presentation = new Compartment()
 const languageCompartment = new Compartment()
 
 let view: EditorView | undefined
 
-const editableOf = (readonly: boolean): Extension => [
-  EditorState.readOnly.of(readonly),
-  EditorView.editable.of(!readonly),
+// `editable: false` is deliberately not used for a read-only view: it takes focus and keyboard
+// selection away with it, and a preview nobody can select is a picture of the file rather than the
+// file. `EditorState.readOnly` alone refuses every change while Ctrl+A and Ctrl+C keep working.
+const editableOf = (readonly: boolean): Extension =>
+  readonly ? [EditorState.readOnly.of(true)] : []
+
+// Long lines wrap in both modes: the panels this editor fills are narrow. The active line is a caret
+// affordance, so a read-only view leaves it out rather than looking editable.
+const presentationOf = (readonly: boolean): Extension => [
+  EditorView.lineWrapping,
+  ...(readonly ? [] : [highlightActiveLine(), highlightActiveLineGutter()]),
 ]
 
 // Only a paste that replaces the whole document can be reformatted without moving the caret to a
@@ -130,17 +146,19 @@ const extensionsOf = (): Extension[] => [
   indentOnInput(),
   indentUnit.of('  '),
   EditorState.tabSize.of(2),
-  EditorView.lineWrapping,
   EditorView.editorAttributes.of({ class: 'pxd-editor' }),
   Placeholder(props.placeholder ?? ''),
   syntaxHighlighting(highlightStyle),
   editable.of(editableOf(props.readonly === true)),
+  presentation.of(presentationOf(props.readonly === true)),
   lineNumbers(),
   foldGutter(),
-  lintGutter(),
-  highlightActiveLine(),
-  highlightActiveLineGutter(),
-  linter((target) => props.validate?.(target.state.doc.toString()) ?? [], { delay: 250 }),
+  ...(props.validate
+    ? [
+        lintGutter(),
+        linter((target) => props.validate?.(target.state.doc.toString()) ?? [], { delay: 250 }),
+      ]
+    : []),
   search({ top: true }),
   phrases(),
   highlightSelectionMatches(),
@@ -183,7 +201,12 @@ const extensionsOf = (): Extension[] => [
 watch(
   () => props.readonly,
   (readonly) => {
-    view?.dispatch({ effects: editable.reconfigure(editableOf(readonly === true)) })
+    view?.dispatch({
+      effects: [
+        editable.reconfigure(editableOf(readonly === true)),
+        presentation.reconfigure(presentationOf(readonly === true)),
+      ],
+    })
   },
 )
 
@@ -227,7 +250,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="host" class="code-editor h-full" />
+  <div ref="host" class="code-editor h-full" :data-readonly="readonly || undefined" />
 </template>
 
 <style>
@@ -252,6 +275,14 @@ onBeforeUnmount(() => {
   caret-color: var(--color-foreground);
 }
 
+.code-editor[data-readonly] .pxd-editor .cm-content {
+  caret-color: transparent;
+}
+
+.code-editor[data-readonly] .pxd-editor .cm-cursorLayer {
+  display: none;
+}
+
 .code-editor .pxd-editor .cm-line {
   padding: 0 12px;
 }
@@ -260,7 +291,6 @@ onBeforeUnmount(() => {
   color: var(--color-foreground-secondary);
 }
 
-/* The light/dark variants of the gutter carry one class more than any prefix can reach */
 .code-editor .pxd-editor .cm-gutters {
   background-color: transparent !important;
   border: none !important;
@@ -268,7 +298,7 @@ onBeforeUnmount(() => {
 }
 
 .code-editor .pxd-editor .cm-activeLine {
-  background-color: color-mix(in lab, var(--color-primary) 8%, transparent);
+  background-color: transparent;
 }
 
 .code-editor .pxd-editor .cm-activeLineGutter {
@@ -277,6 +307,7 @@ onBeforeUnmount(() => {
 }
 
 .code-editor .pxd-editor .cm-foldPlaceholder {
+  padding-inline: 4px;
   background-color: color-mix(in lab, var(--color-foreground) 10%, transparent);
   border: none;
   color: inherit;

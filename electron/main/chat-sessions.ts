@@ -84,8 +84,11 @@ import {
   emitState,
   isBusy,
   listSummaries,
+  releaseRun,
+  reserveRun,
   setActiveSession,
   stateOf,
+  type ChatRun,
 } from './chat-run.js'
 import { applyRollback, collectSnapshots, planRollback } from './checkpoints.js'
 import { credentialStore, withCredentialError } from './credentials.js'
@@ -458,6 +461,22 @@ const catalog = (): ChatModelCatalog => {
   }
 }
 
+/**
+ * Claims the conversation for a turn before anything asynchronous happens, and gives the claim back
+ * when the turn never starts: a stop clicked while the model is resolved aborts this run, not the
+ * one after it.
+ */
+const claimRun = async <T>(id: string, start: (run: ChatRun) => Promise<T>): Promise<T> => {
+  const run = reserveRun(id)
+
+  try {
+    return await start(run)
+  } catch (error) {
+    releaseRun(id)
+    throw error
+  }
+}
+
 const send = async (id: string, text: unknown, images: unknown): Promise<ChatSessionState> => {
   const attached = asImages(images)
   const body = asPrompt(text, attached.length > 0)
@@ -467,18 +486,21 @@ const send = async (id: string, text: unknown, images: unknown): Promise<ChatSes
   }
 
   const session = load(id)
-  const { providers, provider } = await assertModel(session.model)
-  const runId = randomUUID()
 
-  try {
-    // The prompt and the lease are one transaction: from here on, a crash leaves a recoverable run
-    // instead of a question with no answer.
-    beginRun({ sessionId: id, runId, replyId: randomUUID(), prompt: body, images: attached })
-  } catch (error) {
-    throw failedFrom(error)
-  }
+  return claimRun(id, async (run) => {
+    const { providers, provider } = await assertModel(session.model)
+    const runId = randomUUID()
 
-  return beginTurn(load(id), runId, providers, provider, !session.title)
+    try {
+      // The prompt and the lease are one transaction: from here on, a crash leaves a recoverable run
+      // instead of a question with no answer.
+      beginRun({ sessionId: id, runId, replyId: randomUUID(), prompt: body, images: attached })
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    return beginTurn(load(id), runId, run, providers, provider)
+  })
 }
 
 /**
@@ -506,27 +528,29 @@ const start = async (
     return send(id, body, attached)
   }
 
-  const ref = asModelRef(model)
-  const level = asEffort(effort)
-  const { providers, provider } = await assertModel(ref)
-  const runId = randomUUID()
+  return claimRun(id, async (run) => {
+    const ref = asModelRef(model)
+    const level = asEffort(effort)
+    const { providers, provider } = await assertModel(ref)
+    const runId = randomUUID()
 
-  try {
-    startSession({
-      id,
-      containerId,
-      model: ref,
-      effort: level,
-      runId,
-      replyId: randomUUID(),
-      prompt: body,
-      images: attached,
-    })
-  } catch (error) {
-    throw failedFrom(error)
-  }
+    try {
+      startSession({
+        id,
+        containerId,
+        model: ref,
+        effort: level,
+        runId,
+        replyId: randomUUID(),
+        prompt: body,
+        images: attached,
+      })
+    } catch (error) {
+      throw failedFrom(error)
+    }
 
-  return beginTurn(load(id), runId, providers, provider, true)
+    return beginTurn(load(id), runId, run, providers, provider)
+  })
 }
 
 const regenerate = async (id: string): Promise<ChatSessionState> => {
@@ -535,16 +559,19 @@ const regenerate = async (id: string): Promise<ChatSessionState> => {
   }
 
   const session = load(id)
-  const { providers, provider } = await assertModel(session.model)
-  const runId = randomUUID()
 
-  try {
-    beginRegenerateRun({ sessionId: id, runId, replyId: randomUUID() })
-  } catch (error) {
-    throw failedFrom(error)
-  }
+  return claimRun(id, async (run) => {
+    const { providers, provider } = await assertModel(session.model)
+    const runId = randomUUID()
 
-  return beginTurn(load(id), runId, providers, provider)
+    try {
+      beginRegenerateRun({ sessionId: id, runId, replyId: randomUUID() })
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    return beginTurn(load(id), runId, run, providers, provider)
+  })
 }
 
 /** The conversation keeps its history; only what its next request is built from is dropped. */
@@ -578,24 +605,27 @@ const editResend = async (
   }
 
   const session = load(id)
-  const { providers, provider } = await assertModel(session.model)
-  const runId = randomUUID()
 
-  try {
-    beginEditRun({
-      sessionId: id,
-      messageId,
-      runId,
-      replyId: randomUUID(),
-      // The box holds the prompt's own images too, so the edit replaces the row's parts with these
-      text: asPrompt(text, attached.length > 0),
-      images: attached,
-    })
-  } catch (error) {
-    throw failedFrom(error)
-  }
+  return claimRun(id, async (run) => {
+    const { providers, provider } = await assertModel(session.model)
+    const runId = randomUUID()
 
-  return beginTurn(load(id), runId, providers, provider)
+    try {
+      beginEditRun({
+        sessionId: id,
+        messageId,
+        runId,
+        replyId: randomUUID(),
+        // The box holds the prompt's own images too, so the edit replaces the row's parts with these
+        text: asPrompt(text, attached.length > 0),
+        images: attached,
+      })
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    return beginTurn(load(id), runId, run, providers, provider)
+  })
 }
 
 /**
@@ -857,6 +887,11 @@ export const registerChatSessions = () => {
     const session = load(id)
     const { providers, provider } = await assertModel(session.model)
     const result = await compactChatSession(session, providers, provider)
+
+    // The user stopped it, which says nothing about the summary that was being written
+    if (result.status === 'failed' && result.reason === 'aborted') {
+      return 'cancelled'
+    }
 
     // The reason is already in the main-process log; the window only needs to know it failed. A
     // summary that could not be stored is reported the same way: replaying it once would lose it

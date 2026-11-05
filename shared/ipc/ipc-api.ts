@@ -21,6 +21,7 @@ import type {
 import type { MentionFile } from '../chat/file-mention.js'
 import type { CommandRow, CommandSourceInfo, CommandTemplate } from '../commands/commands.js'
 import type { CredentialInfo, ProtectorAvailability } from '../credentials/credentials.js'
+import type { FilePreviewResult } from '../files/file-preview.js'
 import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
 import type {
   ModelProvidersState,
@@ -158,6 +159,10 @@ export type ElectronApi = {
      * given. One that is gone is left out.
      */
     mention: (paths: string[]) => Promise<string[]>
+    /** The head of a file for the preview panel; the result says why it cannot be shown. */
+    read: (path: string) => Promise<FilePreviewResult>
+    /** Opens the native picker for one file. Empty when the user cancels. */
+    pick: () => Promise<string>
   }
   credentials: {
     status: () => Promise<CredentialStatus>
@@ -242,11 +247,12 @@ export type ElectronApi = {
     ) => Promise<ChatRollbackOutcome>
     /** What that rollback would do, for the confirmation dialog; null when the prompt is gone. */
     rollbackPreview: (id: string, messageId: string) => Promise<ChatRollbackPreview | null>
+    /** Stops the run in flight; `false` when no run took the stop. */
     abort: (id: string) => Promise<boolean>
     /**
      * Replaces the oldest part of the conversation with a summary, leaving every stored message in
-     * place. The two no-op results say which condition failed, so the window can explain it; a real
-     * failure rejects.
+     * place. Everything but `compacted` says which condition stopped it — nothing to fold, not worth
+     * the summary, or the user's stop — so the window can explain it; a real failure rejects.
      */
     compact: (id: string) => Promise<ChatCompactionOutcome>
     /**

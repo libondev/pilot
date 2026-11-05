@@ -4,10 +4,11 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import AppHeader from './components/layout/AppHeader.vue'
 import { effectiveLocale } from './composables/use-app-settings.js'
-import { provideSidebar } from './contexts/sidebar.js'
+import { providePanes } from './contexts/panes.js'
 
-// Provided once; the header injects it to offer the toggle and the layout injects it to show the tree.
-provideSidebar()
+// Provided once; the header injects it to offer the two toggles and the layout injects it to show the
+// columns.
+providePanes()
 
 const route = useRoute()
 

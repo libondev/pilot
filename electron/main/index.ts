@@ -25,6 +25,7 @@ import { sweepSnapshots } from './checkpoints.js'
 import { registerCliInstall } from './cli-install.js'
 import { registerCommands } from './commands.js'
 import { registerCredentials } from './credentials.js'
+import { registerFilePreview } from './file-preview.js'
 import { registerInstructions } from './instructions.js'
 import { logInfo, registerLogs } from './log.js'
 import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
@@ -220,7 +221,7 @@ async function createWindow() {
     show: false,
     // Windows paints uncovered pixels with this, so it follows the title bar instead of white
     backgroundColor: chrome.backgroundColor,
-    minWidth: 375,
+    minWidth: 420,
     minHeight: 667,
     webPreferences,
   }
@@ -342,6 +343,7 @@ void app.whenReady().then(async () => {
   registerSkills()
   registerCommands()
   registerWorkspaceFiles()
+  registerFilePreview()
   registerChatSessions()
 
   await createWindow()

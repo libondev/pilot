@@ -126,11 +126,12 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
       <PReasoning
         v-if="part.type === 'thinking'"
         variant="simple"
+        shimmer-variant="tonic"
         :title="titleOf(part)"
         :expand="false"
         :streaming="part.id === liveId"
       >
-        <div class="whitespace-pre-wrap">{{ part.text }}</div>
+        {{ part.text }}
       </PReasoning>
 
       <PApprovalCard

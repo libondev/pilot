@@ -1,0 +1,85 @@
+<script setup lang="ts">
+import { usePanesContext } from '../../contexts/panes.js'
+import { panelViews } from '../right-panel/views.js'
+
+const { panel, toggleRight } = usePanesContext()
+const { tabs, activeId, activate, close, openFromPicker } = panel
+</script>
+
+<template>
+  <aside class="size-full flex flex-col">
+    <div class="h-9 shrink-0 flex items-center gap-1 border-b p-1 bg-background-200">
+      <div
+        v-if="tabs.length"
+        class="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto scrollbar-none"
+      >
+        <div
+          v-for="tab in tabs"
+          :key="tab.id"
+          class="shrink-0 flex items-center rounded-md border"
+          :class="
+            tab.id === activeId ? 'bg-background-100' : 'hover:bg-gray-100 border-transparent'
+          "
+        >
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="tab.id === activeId"
+            :title="tab.target.path"
+            class="min-w-0 h-7 px-2 flex items-center outline-none self-focus-ring gap-1.5 text-xs truncate max-w-44 motion-safe:transition-colors"
+            :class="tab.id === activeId ? 'text-foreground' : 'text-foreground-secondary'"
+            @click="activate(tab.id)"
+            @click.middle.prevent="close(tab.id)"
+          >
+            <span>{{ tab.title }}</span>
+            <span
+              class="cursor-pointer p-1 rounded-sm -me-1 outline-none self-focus-ring hover:bg-background-hover active:bg-background-active motion-safe:transition-colors"
+              :aria-label="$t('rightPanel.closeTab')"
+              :title="$t('rightPanel.closeTab')"
+              tabindex="0"
+              @click.stop="close(tab.id)"
+            >
+              <ITablerX class="size-3" />
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <PButton
+        icon
+        size="xs"
+        variant="ghost"
+        class="ms-auto"
+        :aria-label="$t('rightPanel.hide')"
+        :title="$t('rightPanel.hide')"
+        @click="toggleRight()"
+      >
+        <ITablerX />
+      </PButton>
+    </div>
+
+    <div v-if="tabs.length" class="min-h-0 flex-1">
+      <component
+        v-for="tab in tabs"
+        :is="panelViews[tab.kind]"
+        v-show="tab.id === activeId"
+        :key="tab.id"
+        :target="tab.target"
+        class="size-full"
+      />
+    </div>
+
+    <div v-else class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+      <ITablerFileSearch class="text-2xl text-foreground-secondary" />
+
+      <PText secondary class="text-xs">{{ $t('rightPanel.empty') }}</PText>
+
+      <PButton size="xs" class="px-2" variant="ghost" @click="openFromPicker()">
+        <template #prefix>
+          <ITablerFolderOpen />
+        </template>
+        {{ $t('rightPanel.openFile') }}
+      </PButton>
+    </div>
+  </aside>
+</template>

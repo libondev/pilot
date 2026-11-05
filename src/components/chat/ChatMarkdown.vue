@@ -1,31 +1,9 @@
 <script setup lang="ts">
 import { Markdown } from '@comark/vue'
-import CodeBlock from 'pxd/components/code-block'
-import { defineComponent, h, onUnmounted, ref, watch } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
+import { markdownComponents } from './markdown/index.js'
 
 const props = defineProps<{ value: string; streaming?: boolean }>()
-
-type MarkdownNode = [string, Record<string, unknown>, ...unknown[]]
-
-const nodeText = (node: unknown): string =>
-  typeof node === 'string' ? node : Array.isArray(node) ? node.slice(2).map(nodeText).join('') : ''
-
-const ProsePre = defineComponent({
-  name: 'ProsePre',
-  props: { __node: { type: Array, default: () => [] } },
-  setup: (fence) => () => {
-    const [, attrs] = fence.__node as MarkdownNode
-
-    return h(CodeBlock, {
-      class: 'my-2',
-      copyBtn: 'hidden',
-      code: nodeText(fence.__node),
-      language: typeof attrs?.language === 'string' ? attrs.language : undefined,
-    })
-  },
-})
-
-const components = { pre: ProsePre }
 
 const caret = { class: 'chat-caret' }
 
@@ -58,7 +36,12 @@ onUnmounted(() => {
 <template>
   <div class="chat-markdown markdown-body prose leading-relaxed">
     <Suspense>
-      <Markdown :value="shown" :streaming="streaming" :caret="caret" :components="components" />
+      <Markdown
+        :value="shown"
+        :streaming="streaming"
+        :caret="caret"
+        :components="markdownComponents"
+      />
 
       <template #fallback>
         <span v-if="streaming" class="whitespace-pre-wrap">{{ shown }}</span>

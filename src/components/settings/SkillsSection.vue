@@ -8,6 +8,7 @@ import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
 import { useSectionRefresh } from '../../composables/settings/use-section-refresh.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
+import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
@@ -128,9 +129,13 @@ const sourceMetaOf = (path: string) => {
   return count > 0 ? t('settings.skills.sourceNames', count) : t('settings.skills.none')
 }
 
+const { panel } = usePanesContext()
+
 const reveal = (path: string) => {
   void api?.skills.reveal(path)
 }
+
+const preview = (path: string) => panel.open({ kind: 'file', path })
 </script>
 
 <template>
@@ -246,6 +251,17 @@ const reveal = (path: string) => {
                 @click="reveal(skill.path)"
               >
                 <ITablerFolderOpen />
+              </PButton>
+
+              <PButton
+                icon
+                size="xs"
+                variant="ghost"
+                :title="t('settings.preview')"
+                :aria-label="t('settings.preview')"
+                @click="preview(skill.path)"
+              >
+                <ITablerEye />
               </PButton>
             </template>
 

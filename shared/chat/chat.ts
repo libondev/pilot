@@ -19,7 +19,6 @@ export type WorkspaceRoot = {
   name: string | null
 }
 
-/** A provider/model pair saved on a chat. */
 export type ChatModelRef = {
   providerId: string
   modelId: string
@@ -155,6 +154,19 @@ export type ChatUsageContext = {
   messages: number
 }
 
+/**
+ * Totals of every request one reply made. A reply that runs tools asks the model several times, and
+ * `ChatUsage` itself describes only the last request — the one the context ended on.
+ */
+export type ChatUsageTotals = {
+  input: number
+  cacheRead: number
+  cacheWrite: number
+  output: number
+  /** The same split as `ChatUsage.context`, summed the same way: one fixed part per request. */
+  context?: ChatUsageContext
+}
+
 export type ChatUsage = {
   input: number
   output: number
@@ -164,6 +176,8 @@ export type ChatUsage = {
   totalTokens: number
   /** Absent on replies that measured no prompt, and on rows stored before the split was tracked. */
   context?: ChatUsageContext
+  /** Absent on replies stored before the rounds were summed; read `input` and the cache fields then. */
+  totals?: ChatUsageTotals
 }
 
 /**
@@ -364,13 +378,15 @@ export type ChatMessage = {
   /** A localized coded error string, set when this assistant turn failed. */
   error?: string
   usage?: ChatUsage
-  /** How long the model request that produced this reply took, as pi measured it. */
+  model?: ChatModelRef
   durationMs?: number
   /**
    * The process died while this reply was streaming. `content` is whatever the last snapshot
    * captured, which may be empty, and the turn is never replayed to the model as a finished answer.
    */
   interrupted?: boolean
+  /** The user stopped the run: `content` is what had streamed by then, and may be empty. */
+  stopped?: boolean
 }
 
 const chatTodoStatuses = ['pending', 'in_progress', 'completed', 'canceled'] as const
@@ -404,9 +420,9 @@ export type ChatContextCompaction = {
 /**
  * What a manual compaction did, so the window can tell a real summary from the two ways a no-op
  * happens: there is nothing above the newest turn to fold away, or a cut existed but the summary
- * would have cost more than it saved.
+ * would have cost more than it saved. A stop is its own answer, not a failure.
  */
-export type ChatCompactionOutcome = 'compacted' | 'nothing-to-cut' | 'not-worth-cutting'
+export type ChatCompactionOutcome = 'compacted' | 'nothing-to-cut' | 'not-worth-cutting' | 'cancelled'
 
 export type ChatSession = {
   id: string
@@ -533,8 +549,6 @@ export type ChatSessionState = {
   streaming: boolean
   /** A compaction request is in flight. Memory only, like `streaming`: it never reaches the database. */
   compacting: boolean
-  /** Assistant text accumulated for the run currently in flight. */
-  partial: string
   /**
    * The reply row that run is writing. Its parts are snapshotted as they are produced, so a window
    * that reloads mid-run can still read a picture out of a tool result by id.
@@ -720,35 +734,65 @@ export const parseChatTodos = (value: unknown): ChatTodo[] => {
   }
 }
 
-/** Stored context splits are JSON, so a hand-edited or truncated value is dropped, not shown. */
-export const parseChatUsageContext = (value: unknown): ChatUsageContext | undefined => {
+const isCount = (entry: unknown): entry is number =>
+  typeof entry === 'number' && Number.isFinite(entry) && entry >= 0
+
+const parseStored = (value: unknown): unknown => {
   if (typeof value !== 'string' || !value) {
     return undefined
   }
 
-  const isCount = (entry: unknown): entry is number =>
-    typeof entry === 'number' && Number.isFinite(entry) && entry >= 0
-
   try {
-    const parsed: unknown = JSON.parse(value)
-
-    if (
-      isRecord(parsed) &&
-      isCount(parsed.systemPrompt) &&
-      isCount(parsed.tools) &&
-      isCount(parsed.messages)
-    ) {
-      return {
-        systemPrompt: parsed.systemPrompt,
-        // Rows written before the skills slice existed counted it inside systemPrompt
-        skills: isCount(parsed.skills) ? parsed.skills : 0,
-        tools: parsed.tools,
-        messages: parsed.messages,
-      }
-    }
-
-    return undefined
+    return JSON.parse(value) as unknown
   } catch {
     return undefined
+  }
+}
+
+const contextOf = (parsed: unknown): ChatUsageContext | undefined => {
+  if (
+    !isRecord(parsed) ||
+    !isCount(parsed.systemPrompt) ||
+    !isCount(parsed.tools) ||
+    !isCount(parsed.messages)
+  ) {
+    return undefined
+  }
+
+  return {
+    systemPrompt: parsed.systemPrompt,
+    // Rows written before the skills slice existed counted it inside systemPrompt
+    skills: isCount(parsed.skills) ? parsed.skills : 0,
+    tools: parsed.tools,
+    messages: parsed.messages,
+  }
+}
+
+/** Stored context splits are JSON, so a hand-edited or truncated value is dropped, not shown. */
+export const parseChatUsageContext = (value: unknown): ChatUsageContext | undefined =>
+  contextOf(parseStored(value))
+
+/** Same rule for the summed rounds: absent means the row predates them, so the last request is read. */
+export const parseChatUsageTotals = (value: unknown): ChatUsageTotals | undefined => {
+  const parsed = parseStored(value)
+
+  if (
+    !isRecord(parsed) ||
+    !isCount(parsed.input) ||
+    !isCount(parsed.cacheRead) ||
+    !isCount(parsed.cacheWrite) ||
+    !isCount(parsed.output)
+  ) {
+    return undefined
+  }
+
+  const context = contextOf(parsed.context)
+
+  return {
+    input: parsed.input,
+    cacheRead: parsed.cacheRead,
+    cacheWrite: parsed.cacheWrite,
+    output: parsed.output,
+    ...(context ? { context } : {}),
   }
 }

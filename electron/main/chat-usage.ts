@@ -1,4 +1,4 @@
-import type { ChatUsage } from '../../shared/chat/chat.js'
+import type { ChatUsage, ChatUsageContext } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
@@ -52,15 +52,28 @@ export const estimateSkillsTokens = (roots: readonly NamedRoot[]) => {
   }
 }
 
+/** One prompt split into what it was made of; `times` repeats the fixed part a request paid again. */
+const splitOf = (prompt: number, fixed: PromptSizes, times = 1): ChatUsageContext => {
+  const skills = Math.min(fixed.skills, fixed.systemPrompt)
+
+  return {
+    systemPrompt: (fixed.systemPrompt - skills) * times,
+    skills: skills * times,
+    tools: fixed.tools * times,
+    messages: Math.max(0, prompt - (fixed.systemPrompt + fixed.tools) * times),
+  }
+}
+
 /**
- * Splits the measured prompt into its fixed part (estimated) and the conversation itself (the
- * remainder), so the parts add up to the exact prompt the provider reported. pi-ai's adapters keep
- * `input`, `cacheRead` and `cacheWrite` disjoint, so their sum is the whole prompt: system prompt,
- * tool schemas and messages together.
+ * Splits a prompt into its fixed part (estimated) and the conversation itself (the remainder), so the
+ * parts add up to the exact prompt the provider reported. pi-ai's adapters keep `input`, `cacheRead`
+ * and `cacheWrite` disjoint, so their sum is the whole prompt: system prompt, tool schemas and
+ * messages together. `requests` gives the same split for the reply's summed rounds.
  */
 export const withContextBreakdown = (
   usage: ChatUsage | undefined,
   fixed: PromptSizes | undefined,
+  requests = 1,
 ): ChatUsage | undefined => {
   if (!usage || !fixed) {
     return usage
@@ -72,15 +85,19 @@ export const withContextBreakdown = (
     return usage
   }
 
-  const skills = Math.min(fixed.skills, fixed.systemPrompt)
+  const context = splitOf(prompt, fixed)
+  const totals = usage.totals
+
+  if (!totals) {
+    return { ...usage, context }
+  }
 
   return {
     ...usage,
-    context: {
-      systemPrompt: fixed.systemPrompt - skills,
-      skills,
-      tools: fixed.tools,
-      messages: Math.max(0, prompt - fixed.systemPrompt - fixed.tools),
+    context,
+    totals: {
+      ...totals,
+      context: splitOf(totals.input + totals.cacheRead + totals.cacheWrite, fixed, requests),
     },
   }
 }

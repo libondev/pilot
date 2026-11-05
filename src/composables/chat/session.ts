@@ -121,9 +121,12 @@ const draftState = (
   },
   streaming: false,
   compacting: false,
-  partial: '',
   parts: [],
 })
+
+/** Total text of the parts, which is what grows while a reply streams. */
+const textLengthOf = (parts: readonly ChatPartRef[]) =>
+  parts.reduce((total, part) => total + (part.type === 'text' ? part.text.length : 0), 0)
 
 export const createChatSession = () => {
   const state = ref<ChatSessionState | null>(null)
@@ -155,7 +158,6 @@ export const createChatSession = () => {
   const chat = computed(() => state.value)
   const streaming = computed(() => state.value?.streaming ?? false)
   const compacting = computed(() => state.value?.compacting ?? false)
-  const partial = computed(() => state.value?.partial ?? '')
   const parts = computed<readonly ChatPartRef[]>(() => state.value?.parts ?? [])
   /** The reply row the run is writing: the streaming bubble reads its pictures back by this id. */
   const replyId = computed(() => state.value?.replyId)
@@ -392,8 +394,8 @@ export const createChatSession = () => {
     }
     composerEdit.value = { messageId: message.id }
     composerText.value = message.content
-    // A stored message is plain text: its chips would have to be re-derived, which the composer does
-    composerHtml.value = ''
+    // A stored message is plain text: the box needs the escaped markup it renders, not a chip form
+    composerHtml.value = escapePlainTextAsHtml(message.content)
 
     editImagesReady = Promise.all(
       imagePartsOf(message).map(async (part) => ({
@@ -477,9 +479,6 @@ export const createChatSession = () => {
             ? { ...part, text: part.text + event.delta }
             : part,
         ),
-        partial: current.parts.some((part) => part.id === event.partId && part.type === 'text')
-          ? current.partial + event.delta
-          : current.partial,
       }
     }
   }
@@ -685,8 +684,9 @@ export const createChatSession = () => {
 
     const current = state.value
     const model = current?.session.model
-    // The box's images travel with it even when there is nothing to say about them
-    const images = fromQueue ? queued : payloadImages(composerImages.value)
+    // The box's images travel with it even when there is nothing to say about them. A queued item
+    // comes out of a ref, and its arrays are Proxies the IPC clone cannot copy.
+    const images = payloadImages(fromQueue ? queued : composerImages.value)
 
     // A run cannot start without a model, so a draft needs one picked before its first message
     if (!api || !current || !model || (!value.trim() && !images.length)) {
@@ -756,7 +756,6 @@ export const createChatSession = () => {
     state.value = {
       ...current,
       streaming: true,
-      partial: '',
       parts: [],
       // A new message clears the previous run's failure and the question it may have been blocked on
       error: undefined,
@@ -781,29 +780,25 @@ export const createChatSession = () => {
 
       const latest = state.value
 
-      // The reply describes the state the run started from, so its `partial` is empty, and it can land
+      // The reply describes the state the run started from, so its parts are empty, and it can land
       // after the first delta. A run in flight only grows, which makes the longer of the two the newer
       // one; overwriting with the reply would drop the opening of the reply.
       const ahead =
         latest?.session.id === snapshot.session.id &&
         (latest.parts.length > snapshot.parts.length ||
-          latest.partial.length > snapshot.partial.length)
+          textLengthOf(latest.parts) > textLengthOf(snapshot.parts))
 
-      state.value =
-        ahead && latest ? { ...snapshot, partial: latest.partial, parts: latest.parts } : snapshot
+      state.value = ahead && latest ? { ...snapshot, parts: latest.parts } : snapshot
 
       return snapshot.session.id
     } catch (cause) {
       fail(cause)
       state.value = current
       draft.value = wasDraft
-      // The text left the box and the store before the call; a failed send must not lose it. The
+      // The text left the box — or the queue — before the call; a failed send must not lose it. The
       // markup wins when there is any: it is the box the user actually wrote, chips included.
       setComposer(html ? mentionHtmlToText(html) : value, html)
-
-      if (!fromQueue) {
-        addAttachments(images)
-      }
+      addAttachments(images)
 
       return null
     }
@@ -819,13 +814,15 @@ export const createChatSession = () => {
     }
 
     try {
+      // The answer is whether a run accepted the stop, not whether it has finished: the end of the
+      // run reaches this page as the next state event, which `streamingSettled` waits on.
       if (await api.chat.abort(current.session.id)) {
         return
       }
 
-      // Nothing was left to stop, so what is on screen belongs to a run that is already over: its end
-      // never reached this page. Reading the stored state back is the recovery — without it the view
-      // keeps streaming a reply the main process has finished, and every further click repeats this.
+      // What is on screen belongs to a run that is already over, whose end never reached this page.
+      // Reading the stored state back is the recovery — without it the view keeps streaming a reply
+      // the main process has finished, and every further click repeats this.
       await resync()
     } catch (cause) {
       fail(cause)
@@ -1014,6 +1011,8 @@ export const createChatSession = () => {
 
     error.value = ''
 
+    void setSetting('chatModel', modelValueOf(model))
+
     try {
       const nextEffort = rememberedChatEffort(model)
 
@@ -1029,9 +1028,6 @@ export const createChatSession = () => {
           state.value = await api.chat.setEffort(current.session.id, nextEffort)
         }
       }
-
-      // Also recorded from a draft, so the next new conversation starts with the same pick
-      void setSetting('chatModel', modelValueOf(model))
     } catch (cause) {
       fail(cause)
     }
@@ -1183,7 +1179,6 @@ export const createChatSession = () => {
     queue: readonly(queue),
     streaming,
     compacting,
-    partial,
     parts,
     todos,
     effort,

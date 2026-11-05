@@ -66,6 +66,7 @@
     "noModels": "No models are configured with an available key.",
     "configure": "Open settings",
     "interrupted": "This reply was cut off when the app closed unexpectedly. The text above is the last snapshot that was saved.",
+    "stopped": "You stopped this reply.",
     "tokens": "{count} token | {count} tokens",
     "contextUsage": "{used} / {limit} tokens · {percent}% left",
     "contextUsageEstimated": "≈ {used} / {limit} tokens · {percent}% left",
@@ -83,6 +84,7 @@
       "compacted": "History compacted. The messages stay in the conversation.",
       "compactNoCut": "Nothing to compact yet: a cut needs two complete exchanges to fold away.",
       "compactNotWorth": "Nothing to compact: a summary would cost more than it saves right now.",
+      "compactCancelled": "Compaction stopped. Nothing was changed.",
       "compactFailed": "The history could not be compacted. Nothing was changed."
     },
     "duration": "{seconds}s",
@@ -334,10 +336,27 @@
     "unknown": "Something went wrong. Try again; if it keeps happening, open the log from Settings."
   },
   "header": {
+    "hideRightPanel": "Hide right panel",
+    "hideRightPanelShortcut": "Hide right panel ({mod}+Alt+B)",
     "hideSidebar": "Hide sidebar",
     "hideSidebarShortcut": "Hide sidebar ({mod}+B)",
+    "showRightPanel": "Show right panel",
+    "showRightPanelShortcut": "Show right panel ({mod}+Alt+B)",
     "showSidebar": "Show sidebar",
     "showSidebarShortcut": "Show sidebar ({mod}+B)"
+  },
+  "rightPanel": {
+    "empty": "Files, code previews and the browser will open here.",
+    "openFile": "Open a file",
+    "hide": "Hide right panel",
+    "closeTab": "Close tab",
+    "binary": "This looks like a binary file, so there is nothing to preview.",
+    "truncated": "Large file: showing the first {size}.",
+    "failure": {
+      "missing": "This file no longer exists.",
+      "directory": "This path is a folder, not a file.",
+      "unreadable": "This file could not be read."
+    }
   },
   "settings": {
     "backHome": "Back Home",
@@ -356,21 +375,19 @@
       "installed": "Installation succeeded",
       "label": "Enable CLI"
     },
-    "collapse": "Show less",
     "customPrompt": {
       "description": "Standing instructions for every conversation: tone, language, how much the assistant explains, what it must never do. It ranks with the shared ~/.agents/AGENTS.md, and a workspace's AGENTS.md overrides both. Applies to new conversations; an open one keeps its prompt until you refresh it.",
       "label": "Custom prompt",
       "placeholder": "For example: answer in Chinese, keep it short, skip the bullet lists for a one-line answer…"
     },
-    "expand": "Show more",
     "fonts": {
       "code": {
-        "description": "Tried first in the editor and code blocks, with the default stack kept behind it for characters it lacks. Family names from this computer, separated by commas. Empty uses the default only.",
+        "description": "Tried first in the editor and code blocks, with the default stack kept behind it for characters it lacks. Family names from this computer, separated by commas.",
         "label": "Code font"
       },
       "default": "Default",
       "ui": {
-        "description": "Tried first across the interface, with the system stack kept behind it for characters it lacks. Family names from this computer, separated by commas. Empty uses the system font only.",
+        "description": "Tried first across the interface, with the system stack kept behind it for characters it lacks. Family names from this computer, separated by commas.",
         "label": "Interface font"
       }
     },
@@ -564,6 +581,7 @@
         "reasoningEffort": "reasoning_effort"
       }
     },
+    "preview": "Preview the file",
     "refresh": "Re-read from disk",
     "search": "Search settings…",
     "searchEmpty": "No settings match your search",
@@ -619,7 +637,7 @@
         "title": "Web search",
         "provider": {
           "label": "Search provider",
-          "description": "Which service web_search queries; queries are sent to that service. Exa works without a key on a rate-limited free endpoint; the others need their own API key. The selected provider is used strictly, with no silent fallback."
+          "description": "Which service web_search queries; queries are sent to that service. Exa works without a key on a rate-limited free endpoint; the others need their own API key."
         },
         "key": {
           "label": "API key",

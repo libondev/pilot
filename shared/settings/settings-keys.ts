@@ -6,6 +6,8 @@ export const settingsKeys = {
     codeFont: 'appearance.codeFont',
     sidebarWidth: 'appearance.sidebarWidth',
     sidebarCollapsed: 'appearance.sidebarCollapsed',
+    rightPanelWidth: 'appearance.rightPanelWidth',
+    rightPanelCollapsed: 'appearance.rightPanelCollapsed',
     zoom: 'appearance.zoom',
   },
   language: {

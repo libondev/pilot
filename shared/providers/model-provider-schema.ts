@@ -22,19 +22,19 @@ export type ModelProviderAuth = (typeof providerAuthValues)[number]
 export const defaultProviderAuth: ModelProviderAuth = 'api-key'
 
 /**
- * Arbitrary request-body parameters injected per thinking level on an `openai-completions`
- * endpoint. pi merges them into the body last, so they also override named fields: an endpoint
- * whose docs say `thinking: {"type": "disabled"}` gets exactly that as the `off` entry.
- */
-/**
  * The levels a thinking configuration can name. One scale for the whole app: a session's effort and
- * a provider's per-level request parameters are indexed by the same four values, so the list is
- * declared once (in shared/chat/chat.ts) and reused here.
+ * a provider's per-level request parameters are indexed by the same levels, so the list is declared
+ * once (in shared/chat/chat.ts) and reused here.
  */
 export const thinkingParamLevels = chatThinkingLevels
 
 export type ThinkingParamLevel = ChatThinkingLevel
 
+/**
+ * Arbitrary request-body parameters injected per thinking level on an `openai-completions`
+ * endpoint. pi merges them into the body last, so they also override named fields: an endpoint
+ * whose docs say `thinking: {"type": "disabled"}` gets exactly that as the `off` entry.
+ */
 export type ProviderThinkingParams = Partial<Record<ThinkingParamLevel, Record<string, unknown>>>
 
 /**

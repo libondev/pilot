@@ -10,7 +10,12 @@ import { approvalRulesCodec } from '../../shared/settings/approvals.js'
 import { pathSourceCodec } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { zoomPercents } from '../../shared/settings/zoom.js'
-import { toolLimitBounds, toolLimitDefaults } from '../../shared/tools/tool-limits.js'
+import {
+  clampToolLimit,
+  toolLimitBounds,
+  toolLimitDefaults,
+  type ToolLimit,
+} from '../../shared/tools/tool-limits.js'
 import {
   defaultWebSearchProvider,
   isWebSearchProvider,
@@ -54,14 +59,14 @@ const webSearchProviderCodec = z.codec(z.string(), z.enum(webSearchProviders), {
 })
 
 // Clamped rather than rejected: the engine clamps the same bounds, so both sides read one number
-const countIn = (value: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, Math.round(value)))
+const countCodec = (limit: ToolLimit) => {
+  const { min, max } = toolLimitBounds[limit]
 
-const countCodec = (min: number, max: number) =>
-  z.codec(z.number(), z.number().int().min(min).max(max), {
-    decode: (value) => countIn(value, min, max),
-    encode: (value) => countIn(value, min, max),
+  return z.codec(z.number(), z.number().int().min(min).max(max), {
+    decode: (value) => clampToolLimit(value, limit),
+    encode: (value) => clampToolLimit(value, limit),
   })
+}
 
 // A level belongs to a model, so the file keeps one entry per model and an entry that no longer
 // makes sense is dropped instead of invalidating the others.
@@ -93,6 +98,8 @@ export const settings = {
   settingsSection: define(settingsKeys.settings.section, z.enum(settingsSections), 'appearance'),
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
   sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
+  rightPanelWidth: define(settingsKeys.appearance.rightPanelWidth, pixelCodec, 400),
+  rightPanelCollapsed: define(settingsKeys.appearance.rightPanelCollapsed, z.boolean(), true),
   zoom: define(settingsKeys.appearance.zoom, z.literal(zoomPercents), 100),
   // Where a conversation without a folder of its own writes generated files; empty is downloads
   defaultWorkspaceDir: define(settingsKeys.workspace.defaultDir, z.string().max(4096), ''),
@@ -114,18 +121,18 @@ export const settings = {
   // A run that reaches either limit pauses and asks instead of stopping on its own
   toolMaxRounds: define(
     settingsKeys.tools.maxRounds,
-    countCodec(toolLimitBounds.maxRounds.min, toolLimitBounds.maxRounds.max),
+    countCodec('maxRounds'),
     toolLimitDefaults.maxRounds,
   ),
   toolMaxCalls: define(
     settingsKeys.tools.maxCalls,
-    countCodec(toolLimitBounds.maxCalls.min, toolLimitBounds.maxCalls.max),
+    countCodec('maxCalls'),
     toolLimitDefaults.maxCalls,
   ),
   // 0 means the run stops at the limit without asking, which is what a hard cap is for
   toolMaxExtensions: define(
     settingsKeys.tools.maxExtensions,
-    countCodec(toolLimitBounds.maxExtensions.min, toolLimitBounds.maxExtensions.max),
+    countCodec('maxExtensions'),
     toolLimitDefaults.maxExtensions,
   ),
   toolApprovalMode: define(

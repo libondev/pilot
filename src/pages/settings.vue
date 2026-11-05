@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
 import { asyncView } from '../components/common/async-view.js'
+import AppRightPanel from '../components/layout/AppRightPanel.vue'
 import { appSettings, appSettingsError, setSetting } from '../composables/use-app-settings.js'
-import { useSidebarContext } from '../contexts/sidebar.js'
+import { usePanesContext } from '../contexts/panes.js'
 import {
   isSettingsSection,
   sectionOfEntry,
@@ -14,7 +15,9 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
-const { sizes, collapsed, minSize, defaultSizes } = useSidebarContext()
+const { sidebar, right, sidebarMinSize, rightMinSize } = usePanesContext()
+const { sizes: sidebarSizes, collapsed: sidebarCollapsed, defaultSizes: sidebarDefaults } = sidebar
+const { sizes: rightSizes, collapsed: rightCollapsed, defaultSizes: rightDefaults } = right
 
 const sectionFromQuery = (value: unknown): SettingsSection | undefined =>
   isSettingsSection(value) ? value : undefined
@@ -104,10 +107,10 @@ const selectSection = (value: unknown) => {
 
 <template>
   <PResizable
-    v-model="sizes"
-    v-model:collapsed="collapsed"
-    :min-size="minSize"
-    :default-value="defaultSizes"
+    v-model="sidebarSizes"
+    v-model:collapsed="sidebarCollapsed"
+    :min-size="sidebarMinSize"
+    :default-value="sidebarDefaults"
     unit="px"
     class="size-full"
   >
@@ -139,13 +142,30 @@ const selectSection = (value: unknown) => {
     </template>
 
     <template #trailing>
-      <div class="h-full overflow-y-auto scrollbar-gutter-stable flex flex-col px-6 pbs-4 pbe-16">
-        <PNote v-if="appSettingsError" variant="error" :text="appSettingsError" />
+      <PResizable
+        v-model="rightSizes"
+        v-model:collapsed="rightCollapsed"
+        reverse
+        unit="px"
+        :min-size="rightMinSize"
+        :default-value="rightDefaults"
+      >
+        <template #leading>
+          <div
+            class="h-full overflow-y-auto overflow-x-clip scrollbar-gutter-stable flex flex-col px-4 pbs-4 pbe-12"
+          >
+            <PNote v-if="appSettingsError" variant="error" :text="appSettingsError" />
 
-        <div class="max-w-2xl">
-          <component :is="sectionViews[active]" />
-        </div>
-      </div>
+            <div class="w-full min-w-0 max-w-2xl">
+              <component :is="sectionViews[active]" />
+            </div>
+          </div>
+        </template>
+
+        <template #trailing>
+          <AppRightPanel />
+        </template>
+      </PResizable>
     </template>
   </PResizable>
 </template>
