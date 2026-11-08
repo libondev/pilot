@@ -49,19 +49,34 @@ const isPayload = (value: unknown): value is ErrorPayload => {
   )
 }
 
+/**
+ * The payload of one message. A rejection from the main process arrives wrapped in the channel it
+ * came from — "Error invoking remote method 'x': AppError: {...}" — so the object is also looked for
+ * after that prefix rather than only at the start.
+ */
+const payloadOf = (message: string): ErrorPayload | null => {
+  const start = message.indexOf('{')
+
+  for (const text of start > 0 ? [message, message.slice(start)] : [message]) {
+    try {
+      const parsed: unknown = JSON.parse(text)
+
+      if (isPayload(parsed)) {
+        return parsed
+      }
+    } catch {
+      // Not this shape; the other one still gets its turn
+    }
+  }
+
+  return null
+}
+
 /** Reads a coded error out of an Error, an IPC rejection or a stored error string. */
 export const errorPayload = (cause: unknown): ErrorPayload | null => {
   if (cause instanceof AppError) {
     return { code: cause.code, ...(cause.params ? { params: cause.params } : {}) }
   }
 
-  const message = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : ''
-
-  try {
-    const parsed: unknown = JSON.parse(message)
-
-    return isPayload(parsed) ? parsed : null
-  } catch {
-    return null
-  }
+  return payloadOf(cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '')
 }

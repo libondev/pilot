@@ -27,8 +27,6 @@ const props = defineProps<{
 // result when it builds the ProviderDraft payload.
 const models = defineModel<ModelDefinition[]>({ required: true })
 
-const { t } = useI18n()
-
 // Which rows have their limits open. Collapsed is the default because most models need no change,
 // and the catalog has already filled in a sane pair by the time the row is opened.
 const expanded = reactive(new Set<ModelDefinition>())
@@ -220,11 +218,11 @@ const setLimit = (
   <div class="space-y-2">
     <div class="flex items-center justify-between gap-2">
       <span class="text-xs font-medium text-foreground">
-        {{ t('settings.providers.form.models') }}
+        {{ $t('settings.providers.form.models') }}
       </span>
 
       <PButton variant="ghost" @click="addModel">
-        {{ t('settings.providers.form.addModel') }}
+        {{ $t('settings.providers.form.addModel') }}
       </PButton>
     </div>
 
@@ -235,9 +233,9 @@ const setLimit = (
         <PButton
           icon
           variant="ghost"
-          :aria-label="t('settings.providers.form.toggleLimits')"
+          :aria-label="$t('settings.providers.form.toggleLimits')"
           :aria-expanded="expanded.has(model)"
-          :title="t('settings.providers.form.toggleLimits')"
+          :title="$t('settings.providers.form.toggleLimits')"
           @click="toggleLimits(model)"
         >
           <ITablerChevronRight
@@ -249,15 +247,15 @@ const setLimit = (
         <div class="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
           <PInput
             v-model="model.id"
-            :placeholder="t('settings.providers.form.modelId')"
-            :aria-label="t('settings.providers.form.modelId')"
+            :placeholder="$t('settings.providers.form.modelId')"
+            :aria-label="$t('settings.providers.form.modelId')"
             @change="prefillLimits(model)"
           />
 
           <PInput
             v-model="model.name"
-            :placeholder="t('settings.providers.form.modelName')"
-            :aria-label="t('settings.providers.form.modelName')"
+            :placeholder="$t('settings.providers.form.modelName')"
+            :aria-label="$t('settings.providers.form.modelName')"
           />
         </div>
 
@@ -266,8 +264,8 @@ const setLimit = (
           variant="ghost"
           class="text-red-900"
           :disabled="models.length === 1"
-          :aria-label="t('settings.providers.form.removeModel')"
-          :title="t('settings.providers.form.removeModel')"
+          :aria-label="$t('settings.providers.form.removeModel')"
+          :title="$t('settings.providers.form.removeModel')"
           @click="removeModel(index)"
         >
           <ITablerTrash />
@@ -282,7 +280,7 @@ const setLimit = (
             :controls="false"
             thousands
             align="left"
-            :placeholder="t('settings.providers.form.contextWindow')"
+            :placeholder="$t('settings.providers.form.contextWindow')"
             @update:model-value="setLimit(model, 'contextWindow', $event)"
           />
         </label>
@@ -294,7 +292,7 @@ const setLimit = (
             :controls="false"
             thousands
             align="left"
-            :placeholder="t('settings.providers.form.maxTokens')"
+            :placeholder="$t('settings.providers.form.maxTokens')"
             @update:model-value="setLimit(model, 'maxTokens', $event)"
           />
         </label>
@@ -302,15 +300,15 @@ const setLimit = (
         <div class="flex items-center">
           <PToggle
             :model-value="thinks(model)"
-            :aria-label="t('settings.providers.form.thinking')"
-            :active-label="t('settings.providers.form.thinking')"
+            :aria-label="$t('settings.providers.form.thinking')"
+            :active-label="$t('settings.providers.form.thinking')"
             @change="setThinks(model, $event)"
           />
         </div>
 
         <div class="flex justify-end">
           <PButton size="xs" :disabled="!thinks(model)" @click="toggleAliases(model)">
-            {{ t('settings.providers.form.thinkingAlias') }}
+            {{ $t('settings.providers.form.thinkingAlias') }}
           </PButton>
         </div>
 
@@ -322,7 +320,7 @@ const setLimit = (
             :disabled="!thinks(model)"
             :model-value="checkedLevels(model)"
             :options="thinkingLevelOptions"
-            :aria-label="t('settings.providers.form.thinkingLevels')"
+            :aria-label="$t('settings.providers.form.thinkingLevels')"
             @update:model-value="setThinkingLevels(model, $event)"
           />
 
@@ -333,11 +331,11 @@ const setLimit = (
             <span />
 
             <span class="text-xs text-foreground-secondary">
-              {{ t('settings.providers.form.thinkingLabel') }}
+              {{ $t('settings.providers.form.thinkingLabel') }}
             </span>
 
             <span class="text-xs text-foreground-secondary">
-              {{ t('settings.providers.form.thinkingWire') }}
+              {{ $t('settings.providers.form.thinkingWire') }}
             </span>
 
             <template v-for="level in model.thinkingLevels" :key="level">
@@ -355,7 +353,7 @@ const setLimit = (
 
               <PInput
                 :model-value="aliasOf(model, level)?.wire ?? ''"
-                :placeholder="t('settings.providers.form.thinkingWirePlaceholder')"
+                :placeholder="$t('settings.providers.form.thinkingWirePlaceholder')"
                 autocomplete="off"
                 @update:model-value="setAlias(model, level, 'wire', $event)"
               />

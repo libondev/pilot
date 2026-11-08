@@ -173,7 +173,7 @@ const reveal = (path: string) => {
 <template>
   <SettingsSection
     :title="t('settings.sections.commands.title')"
-    :description="t('settings.sections.commands.description')"
+    :hint="t('settings.sections.commands.hint')"
   >
     <template #actions>
       <PButton
@@ -189,8 +189,6 @@ const reveal = (path: string) => {
         {{ t('settings.commands.add') }}
       </PButton>
     </template>
-
-    <p class="text-xs text-foreground-secondary">{{ t('settings.commands.hint') }}</p>
 
     <PNote v-if="error" variant="error" :text="error" />
 

@@ -21,6 +21,8 @@ export type ToolInfo = {
   enabled: boolean
   /** The app relies on the tool, so it cannot be turned off. */
   locked: boolean
+  /** Declared from the first turn even with on-demand loading on; the rest wait for `tool_search`. */
+  core: boolean
   serverId?: string
   displayName?: string
   description?: string

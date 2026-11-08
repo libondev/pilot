@@ -23,7 +23,7 @@
     "model": "模型",
     "modelSwitch": {
       "title": "切换模型会重建缓存",
-      "description": "当前会话已有 {count} 条消息。模型缓存按模型隔离，切换到 {model} 后需要重新建立缓存，下一轮可能按完整输入计费；切回原模型时，旧缓存仍可能在有效期内命中。",
+      "description": "缓存按模型分开保存，切换到 {model} 后需要重新建立，下一轮可能按完整输入计费；切回原模型时旧缓存仍可能命中。",
       "dontAsk": "不再提示",
       "confirm": "仍然切换",
       "cancel": "取消"
@@ -41,16 +41,15 @@
     "defaultWorkspace": "默认工作区",
     "defaultWorkspaceHint": "不属于任何文件夹的对话",
     "pickWorkspace": "选择工作区",
-    "pickWorkspaceHint": "对话会挂在工作区下，Pilot 之后可以在它的路径里工作",
     "createWorkspace": "创建工作区",
     "importWorkspaceFile": "导入工作区文件",
     "dropWorkspace": "拖入文件夹或 .code-workspace 文件以添加工作区",
-    "dropFiles": "拖入图片作为附件，文件或文件夹以提及",
+    "dropFiles": "拖入图片添加附件，拖入文件或文件夹以提及",
     "newSession": "新建对话",
     "renameChat": "重命名对话",
     "renameWorkspace": "重命名工作区",
     "removeWorkspace": "移除工作区",
-    "removeWorkspaceHint": "从侧边栏移除该工作区，其中的对话会移到「默认工作区」并保留",
+    "removeWorkspaceHint": "从侧边栏移除该工作区，其中的对话会移到「默认工作区」",
     "workspaceMissing": "这个文件夹已不存在，其中的对话仍可读取",
     "status": {
       "running": "运行中",
@@ -65,7 +64,7 @@
     },
     "noModels": "还没有配置可用密钥的模型",
     "configure": "打开设置",
-    "interrupted": "这条回复因应用意外关闭而中断，以上是最后一次保存的快照内容",
+    "interrupted": "这条回复因应用意外关闭而中断，以上是最后一次保存的快照",
     "stopped": "你停止了这条回复",
     "tokens": "{count} tokens",
     "contextUsage": "{used} / {limit} tokens · 剩余 {percent}%",
@@ -76,12 +75,12 @@
       "systemPrompt": "系统提示词",
       "skills": "技能",
       "tools": "工具定义",
-      "messages": "会话消息",
+      "messages": "对话消息",
       "output": "输出",
       "estimated": "这是上次压缩后的估算值，收到下一条回复后会换成实测值",
       "compact": "压缩历史",
       "compacting": "正在压缩…",
-      "compacted": "历史已压缩，原始消息仍保留在对话里",
+      "compacted": "历史已压缩，消息仍保留在对话里",
       "compactNoCut": "暂时无需压缩：至少要有两轮完整对话才能折叠出新的一层",
       "compactNotWorth": "暂时无需压缩：此刻生成摘要的开销比省下的更多",
       "compactCancelled": "已停止压缩，未做任何改动",
@@ -103,7 +102,7 @@
     },
     "refreshContext": {
       "title": "刷新提示词与工具集",
-      "description": "下一条消息将按当前设置重建本会话的系统提示词与工具集，模型侧已缓存的上下文前缀会失效并全量重新计费。",
+      "description": "下一条消息将按当前设置重建提示词与工具集，模型侧已缓存的上下文前缀会失效并全量重新计费。",
       "cancel": "取消",
       "confirm": "刷新"
     },
@@ -134,6 +133,7 @@
     "builtin": {
       "commit": "提交当前改动，提交信息跟随仓库历史风格",
       "debug": "从证据出发：复现、假设、验证，再说明根因",
+      "feat": "先找现有实现：优先复用仓库与社区的成熟方案，避免重复造轮子",
       "grill": "逐轮访谈需求，直到设计决策全部明确",
       "plan": "只做调研并给出实施计划，不修改任何内容",
       "refactor": "审计并重构指定功能：契约漂移、过度设计、历史债务与重复代码",
@@ -159,8 +159,8 @@
     "regenerate": "重新生成",
     "pause": {
       "title": "继续本次回复？",
-      "rounds": "本次回复已经回到模型 {used} 次，达到了设置中的上限",
-      "calls": "本次回复已经执行 {used} 次工具调用，上限是 {limit} 次",
+      "rounds": "本次回复已经回到模型 {used} 次，达到设置中的上限",
+      "calls": "本次回复已经执行 {used} 次工具调用，达到设置中的上限",
       "extensions": "还可继续 {left} 次",
       "continue": "继续",
       "stop": "停止"
@@ -172,7 +172,7 @@
         "pilot-config": "该操作会修改 Pilot 自身的配置，对所有对话生效",
         "dangerous": "该命令命中了危险命令模式，每次都需要确认",
         "outside": "目标路径在工作区文件夹之外",
-        "default": "该操作会写入文件或执行命令，执行前会先询问",
+        "default": "该操作会写入文件或执行命令",
         "guarded": "当前审批模式下每次工具调用都会先询问"
       }
     },
@@ -233,7 +233,7 @@
       "runFailed": "请求失败：{message}",
       "sessionIdInvalid": "对话 ID 无效",
       "storeFailed": "Pilot 无法保存这次改动。请重试；如果反复出现，请从设置里打开日志。",
-      "toolLimit": "本次回复用尽了工具预算且没有可用的继续次数，已停止"
+      "toolLimit": "本次回复用尽工具预算且没有继续次数，已停止"
     },
     "cli": {
       "entry": {
@@ -273,7 +273,7 @@
       },
       "oauth": {
         "denied": "授权没有完成（{error}）",
-        "onlyHttp": "只有远程 HTTP 服务需要授权",
+        "onlyHttp": "只有远程 HTTP 服务可以授权",
         "timeout": "浏览器没有返回结果，请重试"
       },
       "server": {
@@ -333,6 +333,19 @@
         "thinkingParamsInvalid": "思考参数必须把 \"off\"、\"minimal\"、\"low\"、\"medium\"、\"high\"、\"xhigh\" 或 \"max\" 映射到 JSON 对象"
       }
     },
+    "skills": {
+      "archiveTooLarge": "这个仓库超过 {limit} MB，未下载。请改用该技能自己的文件夹或页面链接。",
+      "archiveUnreadable": "下载到的压缩包无法读取。请重试。",
+      "downloadFailed": "{host} 返回了 HTTP {status}。请稍后重试。",
+      "installFailed": "{name} 写入失败。请检查该文件夹的权限后重试。",
+      "noSkills": "在 {repo} 中没有找到技能。技能是包含 SKILL.md 的文件夹。",
+      "packUnsupported": "暂不支持 skills.sh 的 pack。请打开单个技能页面或仓库本身。",
+      "repositoryMissing": "GitHub 上找不到名为 {repo} 的仓库。",
+      "requestInvalid": "安装请求不完整。",
+      "sourceInvalid": "这不是一个可下载的技能来源。请使用 owner/repo、GitHub 链接或 skills.sh 链接。",
+      "unreachable": "无法访问 {host}。请检查网络或代理设置后重试。",
+      "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入技能。"
+    },
     "unknown": "出了点问题。请重试；如果反复出现，请从设置里打开日志。"
   },
   "header": {
@@ -346,7 +359,7 @@
     "showSidebarShortcut": "显示侧边栏（{mod}+B）"
   },
   "rightPanel": {
-    "empty": "文件、代码预览和浏览器将在这里打开。",
+    "empty": "打开的文件会显示在这里。",
     "openFile": "打开文件",
     "hide": "隐藏右栏",
     "closeTab": "关闭标签",
@@ -362,32 +375,31 @@
     "backHome": "返回首页",
     "defaultWorkspace": {
       "label": "新文件的默认目录",
-      "description": "对话没有自己的工作区时，生成的文件保存在这里。",
+      "hint": "对话没有自己的工作区时，生成的文件保存在这里。",
       "change": "更改文件夹",
       "reset": "恢复默认"
     },
     "modelSwitchWarning": {
       "label": "切换模型时提示缓存影响",
-      "description": "当前会话有消息时，切换模型会先说明缓存重建与可能的费用变化；关闭后直接切换。"
+      "hint": "对话已有消息时会先询问，因为切换会重建缓存。"
     },
     "cli": {
-      "description": "在终端里使用 pilot 命令",
       "installed": "安装成功",
       "label": "启用 CLI"
     },
     "customPrompt": {
-      "description": "写给每个对话长期遵循的要求：语气、语言、解释多少、不要做什么。它和共享的 ~/.agents/AGENTS.md 处于同一层，工作区的 AGENTS.md 会覆盖两者。在新对话生效；已打开的对话会一直用它开始时的那份，直到你刷新",
+      "hint": "随每个对话读取，与共享的 ~/.agents/AGENTS.md 同层，工作区的 AGENTS.md 会覆盖两者。新对话生效，已打开的对话会一直用它开始时的那份，直到你刷新",
       "label": "自定义提示词",
       "placeholder": "例如：用中文回答，尽量简短，一句话能说清就不要列点……"
     },
     "fonts": {
       "code": {
-        "description": "优先用于代码编辑器与代码块，缺失的字符仍由默认字体补上。填写本机已安装的字体名，多个用逗号分隔。",
+        "hint": "填写本机已安装的字体名，多个用逗号分隔。留空则只用默认字体",
         "label": "代码字体"
       },
       "default": "默认",
       "ui": {
-        "description": "优先用于整个界面，缺失的字符仍由系统字体补上。填写本机已安装的字体名，多个用逗号分隔。",
+        "hint": "填写本机已安装的字体名，多个用逗号分隔。留空则只用系统字体",
         "label": "界面字体"
       }
     },
@@ -402,17 +414,15 @@
       "reveal": "在文件夹中显示",
       "shared": "所有工作区",
       "tokens": "≈ {count} tokens",
-      "priority": "注入顺序 — 数字大的覆盖数字小的",
+      "priority": "数字大的覆盖数字小的",
       "tier": {
         "ancestor": "祖先目录",
         "root": "工作区根目录"
-      },
-      "workspaceHint": "从工作区根目录向上，每级目录最多贡献一个文件：AGENTS.override.md，其次 AGENTS.md，再次 CLAUDE.md。共享的 ~/.agents/AGENTS.md 存在时也会加入。列在工作区分组下的文件只在该工作区的对话中生效，注入越靠后的文件覆盖越靠前的规则"
+      }
     },
     "commands": {
       "add": "添加命令",
       "builtin": "内置命令",
-      "hint": "上方的内置命令随应用发布，在 ~/.agents/commands 放一个同名文件即可覆盖。命令来自你导入的来源和 ~/.agents/commands（所有工作区通用），以及各工作区自己的 .agents/commands——按工作区分组列出，同名时工作区的优先。在输入框输入 / 插入命令，命令之后的内容会填进正文的占位符",
       "imported": "导入来源",
       "noMatch": "没有匹配的命令",
       "none": "没有找到有效命令——来源需要带 description 的 .md 文件",
@@ -424,15 +434,30 @@
     },
     "log": {
       "label": "日志文件",
-      "description": "失败与上下文压缩的记录都写在这里。反馈问题时可以附上它。",
+      "hint": "失败与上下文压缩的记录都写在这里。反馈问题时可以附上它。",
       "open": "打开日志文件夹"
     },
     "skills": {
       "add": "添加技能",
-      "discoverable": "模型可自动发现——关闭后仅能通过 /name 调用",
+      "discoverable": "模型可自动加载——关闭后仅能通过 /name 调用",
+      "download": {
+        "action": "下载技能",
+        "title": "下载技能",
+        "subtitle": "从 GitHub 仓库或 skills.sh 链接安装技能。在你选定要保留哪些之前，不会写入任何文件。",
+        "source": "下载源",
+        "sourcePlaceholder": "owner/repo、GitHub 链接或 skills.sh 链接",
+        "check": "检查",
+        "scope": "安装到",
+        "scopeGlobal": "全局",
+        "scopeWorkspace": "指定工作区",
+        "workspace": "工作区",
+        "workspaceMissing": "这个工作区没有已保存的文件夹，无处可写。请先在侧边栏添加一个。",
+        "found": "{repo}{'@'}{ref} 中有 1 个技能 | {count} 个技能在 {repo}{'@'}{ref} 中",
+        "install": "安装",
+        "cancel": "取消"
+      },
       "empty": "还没有技能。添加一个技能文件夹或单个技能文件，或把技能放进 ~/.agents/skills 或工作区的 .agents/skills",
       "global": "全局",
-      "hint": "技能按可见范围分组：先列出所有工作区都能用的，再按工作区列出各自的 .agents/skills。任务匹配时模型会读取技能正文。关闭开关的技能不再进入提示词，输入 /name 仍可调用",
       "manualOnly": "只能手动调用（/name）",
       "none": "未找到有效技能——来源需要包含 SKILL.md，或带 name 与 description frontmatter 的 .md 文件",
       "remove": "移除来源",
@@ -442,7 +467,6 @@
       "sourceNames": "1 个技能 | {count} 个技能"
     },
     "language": {
-      "description": "选择应用界面的显示语言",
       "label": "语言",
       "system": "跟随系统"
     },
@@ -454,11 +478,10 @@
       "deleteConfirm": "移除",
       "deleteDescription": "将移除 {name} 及其配置，它提供的工具也会从助手中消失",
       "deleteTitle": "移除服务",
-      "description": "为助手补充工具的 MCP 服务。服务连接成功后，它的工具会出现在「工具」页",
+      "hint": "为助手补充工具的 MCP 服务。服务连接成功后，它的工具会出现在「工具」页",
       "edit": "编辑服务",
       "editSubtitle": "以 JSON 编辑这一条。一级 key 就是服务名，同时作为工具名前缀，改 key 即重命名服务",
       "editTitle": "编辑 MCP 服务",
-      "emptyDescription": "添加一个服务，让助手用上内置功能之外的工具",
       "emptyTitle": "还没有 MCP 服务",
       "enable": "启用服务",
       "paste": {
@@ -486,21 +509,19 @@
       "title": "MCP"
     },
     "motion": {
-      "description": "关闭界面动画与过渡效果",
       "label": "减少动态效果",
       "locked": "系统要求减少动态效果，因此动画已关闭、开关已锁定。要恢复请在系统设置中修改"
     },
     "providers": {
       "title": "模型",
-      "description": "连接你想使用的服务商和模型。API 密钥会加密保存在本机",
+      "hint": "API 密钥会加密保存在本机",
       "add": "添加服务商",
       "edit": "编辑服务商",
       "delete": "删除服务商",
       "emptyTitle": "还没有配置服务商",
       "loading": "正在加载服务商…",
-      "emptyDescription": "添加一个服务商后，它的模型就可以在 Pilot 中使用",
       "noModels": "还没有添加模型",
-      "enable": "启用该服务商",
+      "enable": "启用服务商",
       "disabled": "已停用",
       "keyMissing": "未保存 API 密钥",
       "keyLost": "本机保存的密钥已丢失",
@@ -515,7 +536,7 @@
       "editTitle": "编辑服务商",
       "test": {
         "action": "测试连通性",
-        "failed": "没有连通：{message}",
+        "failed": "测试失败：{message}",
         "failedBecause": {
           "auth": "认证失败：{message}",
           "endpoint": "接口路径不可用：{message}",
@@ -531,20 +552,18 @@
         "testing": "测试中…"
       },
       "form": {
-        "subtitle": "连接 OpenAI 兼容、Anthropic 或 Google 接口",
         "preset": "从预设开始",
         "presetCustom": "自定义",
         "auth": "认证方式",
         "authApiKey": "API 密钥",
         "authNone": "无需密钥（本地）",
-        "keylessHint": "Ollama 等本地服务通常不需要密钥",
         "name": "名称",
         "namePlaceholder": "DeepSeek",
         "baseUrl": "API 基础地址",
         "baseUrlPlaceholder": "https://api.deepseek.com/v1",
         "protocol": "接口格式",
         "thinkingFormat": "思考参数格式",
-        "thinkingFormatHint": "把每个思考档位映射到端点期望的请求参数。自动识别覆盖已知端点；选择一种格式即填入对应映射；无法识别的端点用自定义 JSON 按档位手填",
+        "thinkingFormatHint": "把每个思考档位映射到端点要求的参数。自动识别覆盖已知端点；自定义 JSON 按档位逐个填写",
         "thinkingParamsInvalid": "思考参数 {level} 不是有效的 JSON 对象",
         "thinkingAlias": "自定义档位名称与发送值",
         "thinkingLabel": "显示名",
@@ -587,42 +606,38 @@
     "searchEmpty": "没有匹配的设置项",
     "sections": {
       "appearance": {
-        "description": "语言、字体、缩放与动态效果",
         "title": "外观"
       },
       "general": {
-        "description": "CLI、启动等基础行为",
         "title": "常规"
       },
       "instructions": {
-        "description": "你自己写的提示词，加上每个对话都会读取的 markdown 文件：你添加的文件和各工作区自带的 AGENTS.md",
+        "hint": "你自己写的提示词，加上每个对话都会读取的 markdown 文件。从工作区根目录向上，每级目录最多贡献一个文件：AGENTS.override.md，其次 AGENTS.md，再次 CLAUDE.md；共享的 ~/.agents/AGENTS.md 存在时也会加入，越靠后的文件覆盖越靠前的规则",
         "title": "指令"
       },
       "mcp": {
-        "description": "为助手补充工具的 MCP 服务。服务连接成功后，它的工具会出现在「工具」页",
         "title": "MCP"
       },
       "commands": {
-        "description": "输入框里的斜杠命令，发送前会展开成一条消息。导入和全局的命令对所有工作区生效，各工作区还会加入自己的命令",
+        "hint": "输入框里的斜杠命令，发送前会展开成一条消息。导入和全局来源对所有工作区生效；工作区自己的 .agents/commands 列在该工作区下，同名时它的优先",
         "title": "命令"
       },
       "skills": {
-        "description": "可复用的操作手册，任务匹配时助手会自己加载。工作区自带的技能只在该工作区生效",
+        "hint": "可复用的操作手册，任务匹配时助手会自己加载。关闭开关的技能不再进入提示词，输入 /name 仍可调用；工作区自带的技能只在该工作区生效",
         "title": "技能"
       },
       "tools": {
-        "description": "选择助手在这台电脑上可以使用什么。改动从新开的对话开始生效；关闭某个工具时，已打开的对话也会立即停止使用它",
+        "hint": "选择助手在这台电脑上可以使用什么。改动从新开的对话开始生效；关闭某个工具时，已打开的对话也会立即停止使用它",
         "title": "工具"
       }
     },
     "startup": {
-      "description": "启动 Pilot 时打开哪个页面",
       "homePage": "首页",
       "label": "启动时",
       "lastPage": "上次的页面"
     },
     "tray": {
-      "description": "关闭窗口后 Pilot 继续在托盘里运行，从托盘菜单退出应用",
+      "hint": "关闭窗口后 Pilot 继续在托盘里运行，从托盘菜单退出应用",
       "label": "关闭窗口后在托盘运行"
     },
     "tools": {
@@ -637,12 +652,12 @@
         "title": "联网搜索",
         "provider": {
           "label": "搜索服务",
-          "description": "web_search 使用哪家服务，查询会发送给该服务。Exa 可以不填 key，走限流的免费端点；其他服务需要各自的 API key。"
+          "hint": "web_search 使用哪家服务，查询会发送给该服务。Exa 可以不填 key，走限流的免费端点；其他服务需要各自的 API key。选定的服务会被严格使用，不会静默回退。"
         },
         "key": {
           "label": "API Key",
-          "description": "保存在系统钥匙串中，不写入 settings.json。",
-          "exaDescription": "可选。不填时走 Exa 免费端点，可能被限流；填了走 REST API。",
+          "hint": "保存在系统钥匙串中，不写入 settings.json。",
+          "exaHint": "可选。不填时走 Exa 免费端点，可能被限流；填了走 REST API。",
           "placeholder": "粘贴 API Key",
           "save": "保存 Key",
           "remove": "移除",
@@ -659,29 +674,30 @@
       },
       "subagentModel": {
         "label": "探索子代理模型",
-        "description": "explore 工具用它来跑代码搜索。它只读代码并返回结论，通常用更便宜的模型就够了。继承表示使用当前对话的模型；所选模型不可用时自动回退为继承",
+        "hint": "explore 工具用它来跑代码搜索。它只读代码并返回结论，通常用更便宜的模型就够了。所选模型不可用时自动回退为继承",
         "inherit": "继承当前模型"
       },
       "lazy": {
-        "description": "每个对话只带核心工具，助手需要时再加载其余工具。从新开的对话开始生效",
+        "badge": "按需加载：加载前提示词里只有它的名称和一行说明",
+        "hint": "每个对话只带核心工具，助手需要时再加载其余工具。从新开的对话开始生效",
         "label": "按需加载工具"
       },
       "lazySuggest": {
         "accept": "开启",
-        "description": "当前启用了 {count} 个工具。工具描述这么多时，模型更容易选错；按需加载只声明核心工具，其余工具搜一下就能用。随时可以在这里关掉",
+        "description": "当前启用了 {count} 个工具，工具描述这么多时模型更容易选错；按需加载只声明核心工具。随时可以在这里关掉",
         "dismiss": "暂不",
         "title": "改为按需加载工具？"
       },
       "maxCalls": {
-        "description": "一次回复中最多执行多少次工具调用。达到上限会暂停并询问是否继续",
+        "hint": "一次回复中最多执行多少次工具调用。达到上限会暂停并询问是否继续",
         "label": "单次回复工具调用数"
       },
       "maxExtensions": {
-        "description": "达到工具预算后允许你继续几次，填 0 则到达上限直接停止",
+        "hint": "达到工具预算后允许你继续几次，填 0 则到达上限直接停止",
         "label": "单次回复可继续次数"
       },
       "maxRounds": {
-        "description": "一次回复中最多在工具调用后再请求模型多少轮，并行的多个调用只算一轮。达到上限会暂停并询问是否继续",
+        "hint": "一次回复中最多在工具调用后再请求模型多少轮，并行的多个调用只算一轮",
         "label": "单次回复工具轮数"
       },
       "approvals": {
@@ -693,7 +709,6 @@
       }
     },
     "zoom": {
-      "description": "调整整个界面的显示大小",
       "label": "界面缩放"
     }
   },

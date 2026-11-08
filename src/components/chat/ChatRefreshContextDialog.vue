@@ -10,7 +10,6 @@ defineProps<{ open: boolean }>()
 
 const emit = defineEmits<{ close: [] }>()
 
-const { t } = useI18n()
 const chat = useChatSessionContext()
 
 const refreshing = ref(false)
@@ -35,17 +34,17 @@ const apply = async () => {
   <PModal
     width="440px"
     :model-value="open"
-    :title="t('chat.refreshContext.title')"
-    :subtitle="t('chat.refreshContext.description')"
+    :title="$t('chat.refreshContext.title')"
+    :subtitle="$t('chat.refreshContext.description')"
     @update:model-value="emit('close')"
   >
     <template #footer>
       <PButton :disabled="refreshing" @click="emit('close')">
-        {{ t('chat.refreshContext.cancel') }}
+        {{ $t('chat.refreshContext.cancel') }}
       </PButton>
 
       <PButton variant="primary" :disabled="refreshing" @click="apply">
-        {{ t('chat.refreshContext.confirm') }}
+        {{ $t('chat.refreshContext.confirm') }}
       </PButton>
     </template>
   </PModal>

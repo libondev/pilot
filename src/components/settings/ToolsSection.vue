@@ -7,6 +7,7 @@ import type { ApprovalRule } from '../../../shared/settings/approvals.js'
 import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import type { WebSearchProviderId } from '../../../shared/tools/web-search.js'
 import { computed, onMounted, ref } from 'vue'
+import ITablerPackage from '~icons/tabler/package'
 import { modelValueOf } from '../../../shared/chat/chat.js'
 import { lazySuggestionThreshold } from '../../../shared/tools/tool-catalog.js'
 import { toolLimitBounds } from '../../../shared/tools/tool-limits.js'
@@ -67,11 +68,11 @@ const searchCredential = computed(
 
 const searchNeedsKey = computed(() => webSearchNeedsKey(searchProvider.value))
 
-const searchKeyDescription = computed(() =>
+const searchKeyHint = computed(() =>
   t(
     searchProvider.value === 'exa'
-      ? 'settings.tools.webSearch.key.exaDescription'
-      : 'settings.tools.webSearch.key.description',
+      ? 'settings.tools.webSearch.key.exaHint'
+      : 'settings.tools.webSearch.key.hint',
   ),
 )
 
@@ -137,6 +138,8 @@ const descriptionOf = (row: ToolInfo) => {
 
   return te(key) ? t(key) : (row.description ?? '')
 }
+
+const loadsOnDemand = (row: ToolInfo) => appSettings.value.lazyTools && row.enabled && !row.core
 
 // MCP tools arrive with a handshake, and their copy comes from the server, so only the built-in ones
 // are expected in the locale catalogs
@@ -334,15 +337,12 @@ const revoke = (rule: ApprovalRule) => {
 <template>
   <SettingsSection
     :title="t('settings.sections.tools.title')"
-    :description="t('settings.sections.tools.description')"
+    :hint="t('settings.sections.tools.hint')"
   >
     <PNote v-if="error" variant="error" :text="error" />
 
     <div class="divide-y rounded-lg border bg-background-100">
-      <SettingRow
-        :label="t('settings.tools.lazy.label')"
-        :description="t('settings.tools.lazy.description')"
-      >
+      <SettingRow :label="t('settings.tools.lazy.label')" :hint="t('settings.tools.lazy.hint')">
         <template #default="{ labelId }">
           <PToggle
             :model-value="appSettings.lazyTools"
@@ -353,7 +353,7 @@ const revoke = (rule: ApprovalRule) => {
       </SettingRow>
       <SettingRow
         :label="t('settings.tools.subagentModel.label')"
-        :description="t('settings.tools.subagentModel.description')"
+        :hint="t('settings.tools.subagentModel.hint')"
       >
         <template #default="{ labelId }">
           <PSelect
@@ -368,7 +368,7 @@ const revoke = (rule: ApprovalRule) => {
       </SettingRow>
       <SettingRow
         :label="t('settings.tools.maxRounds.label')"
-        :description="t('settings.tools.maxRounds.description')"
+        :hint="t('settings.tools.maxRounds.hint')"
       >
         <template #default="{ labelId }">
           <PNumberInput
@@ -383,7 +383,7 @@ const revoke = (rule: ApprovalRule) => {
       </SettingRow>
       <SettingRow
         :label="t('settings.tools.maxCalls.label')"
-        :description="t('settings.tools.maxCalls.description')"
+        :hint="t('settings.tools.maxCalls.hint')"
       >
         <template #default="{ labelId }">
           <PNumberInput
@@ -398,7 +398,7 @@ const revoke = (rule: ApprovalRule) => {
       </SettingRow>
       <SettingRow
         :label="t('settings.tools.maxExtensions.label')"
-        :description="t('settings.tools.maxExtensions.description')"
+        :hint="t('settings.tools.maxExtensions.hint')"
       >
         <template #default="{ labelId }">
           <PNumberInput
@@ -421,7 +421,7 @@ const revoke = (rule: ApprovalRule) => {
       <div class="divide-y rounded-lg border bg-background-100">
         <SettingRow
           :label="t('settings.tools.webSearch.provider.label')"
-          :description="t('settings.tools.webSearch.provider.description')"
+          :hint="t('settings.tools.webSearch.provider.hint')"
         >
           <template #default="{ labelId }">
             <PSelect
@@ -437,9 +437,13 @@ const revoke = (rule: ApprovalRule) => {
 
         <div class="space-y-2 p-3">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-sm text-foreground">
-              {{ t('settings.tools.webSearch.key.label') }}
-            </span>
+            <div class="flex items-center gap-2">
+              <span class="text-sm text-foreground">
+                {{ t('settings.tools.webSearch.key.label') }}
+              </span>
+
+              <InfoHint :label="t('settings.tools.webSearch.key.label')" :text="searchKeyHint" />
+            </div>
 
             <PButton
               v-if="searchCredential"
@@ -451,8 +455,6 @@ const revoke = (rule: ApprovalRule) => {
               {{ t('settings.tools.webSearch.key.remove') }}
             </PButton>
           </div>
-
-          <p class="text-xs text-foreground-secondary">{{ searchKeyDescription }}</p>
 
           <div class="flex items-center gap-2">
             <div class="min-w-0 flex-1">
@@ -527,6 +529,16 @@ const revoke = (rule: ApprovalRule) => {
           :label-class="row.enabled ? '' : 'line-through text-foreground-secondary'"
           :description="descriptionOf(row)"
         >
+          <template #badge>
+            <PBadge
+              v-if="loadsOnDemand(row)"
+              variant="gray-subtle"
+              :title="t('settings.tools.lazy.badge')"
+            >
+              <ITablerPackage />
+            </PBadge>
+          </template>
+
           <template #default="{ labelId }">
             <PToggle
               :model-value="row.enabled"
@@ -555,6 +567,16 @@ const revoke = (rule: ApprovalRule) => {
             :description="descriptionOf(row)"
             :label-class="row.enabled ? '' : 'line-through text-foreground-secondary'"
           >
+            <template #badge>
+              <PBadge
+                v-if="loadsOnDemand(row)"
+                variant="gray-subtle"
+                :title="t('settings.tools.lazy.badge')"
+              >
+                <ITablerPackage />
+              </PBadge>
+            </template>
+
             <template #default="{ labelId }">
               <PToggle
                 :model-value="row.enabled"

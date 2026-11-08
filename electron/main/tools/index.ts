@@ -257,6 +257,7 @@ const toolCatalog = (): ToolInfo[] => {
     group: module.group,
     enabled: isEnabled(module, toggles),
     locked: module.locked === true,
+    core: module.core === true,
     ...(module.serverId ? { serverId: module.serverId } : {}),
     ...(module.displayName ? { displayName: module.displayName } : {}),
     ...(module.description ? { description: module.description } : {}),

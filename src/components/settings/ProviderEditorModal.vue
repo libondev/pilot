@@ -337,7 +337,6 @@ const save = async () => {
     width="36rem"
     content-class="scrollbar-gutter-stable"
     :title="provider ? t('settings.providers.editTitle') : t('settings.providers.addTitle')"
-    :subtitle="t('settings.providers.form.subtitle')"
     :close-on-click-overlay="false"
     :close-on-press-escape="!saving"
   >
@@ -405,11 +404,7 @@ const save = async () => {
         />
       </label>
 
-      <p v-if="draft.auth === 'none'" class="text-xs text-foreground-secondary">
-        {{ t('settings.providers.form.keylessHint') }}
-      </p>
-
-      <div v-else class="space-y-1.5">
+      <div v-if="draft.auth !== 'none'" class="space-y-1.5">
         <div class="flex items-center justify-between gap-2">
           <span class="text-xs font-medium text-foreground">
             {{ t('settings.providers.form.apiKey') }}
@@ -453,8 +448,13 @@ const save = async () => {
 
       <div v-if="draft.protocol === 'openai-completions'">
         <label class="block">
-          <span class="mbe-1.5 block text-xs font-medium text-foreground">
+          <span class="mbe-1.5 flex items-center gap-2 text-xs font-medium text-foreground">
             {{ t('settings.providers.form.thinkingFormat') }}
+
+            <InfoHint
+              :label="t('settings.providers.form.thinkingFormat')"
+              :text="t('settings.providers.form.thinkingFormatHint')"
+            />
           </span>
 
           <PSelect
@@ -463,10 +463,6 @@ const save = async () => {
             :options="thinkingFormatOptions"
             @update:model-value="changeThinkingFormat"
           />
-
-          <span class="mbs-1 block text-xs text-foreground-secondary">
-            {{ t('settings.providers.form.thinkingFormatHint') }}
-          </span>
         </label>
 
         <div

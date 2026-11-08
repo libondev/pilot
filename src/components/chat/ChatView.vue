@@ -434,6 +434,7 @@ onMounted(() => {
         class="text-gray-900"
         :disabled="chatStreaming"
         :title="t('chat.refreshContext.title')"
+        :aria-label="t('chat.refreshContext.title')"
         @click="refreshConfirm = true"
       >
         <ITablerReload />

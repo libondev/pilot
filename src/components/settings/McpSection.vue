@@ -146,7 +146,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <SettingsSection :title="t('settings.mcp.title')" :description="t('settings.mcp.description')">
+  <SettingsSection :title="t('settings.mcp.title')" :hint="t('settings.mcp.hint')">
     <template #actions>
       <PButton class="shrink-0" variant="primary" @click="openCreate">
         {{ t('settings.mcp.add') }}
@@ -162,11 +162,7 @@ onMounted(() => {
         {{ t('settings.mcp.loading') }}
       </p>
 
-      <PEmptyState
-        v-if="empty"
-        :title="t('settings.mcp.emptyTitle')"
-        :description="t('settings.mcp.emptyDescription')"
-      >
+      <PEmptyState v-if="empty" :title="t('settings.mcp.emptyTitle')">
         <template #icon>
           <ITablerPlug class="text-4xl" />
         </template>

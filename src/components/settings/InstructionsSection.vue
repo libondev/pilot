@@ -143,7 +143,7 @@ const headingOf = useGroupTitle()
 <template>
   <SettingsSection
     :title="t('settings.sections.instructions.title')"
-    :description="t('settings.sections.instructions.description')"
+    :hint="t('settings.sections.instructions.hint')"
   >
     <template #actions>
       <PButton
@@ -161,13 +161,15 @@ const headingOf = useGroupTitle()
     </template>
 
     <div class="space-y-2">
-      <div>
+      <div class="flex items-center gap-2">
         <div class="text-sm text-foreground">
           {{ t('settings.customPrompt.label') }}
         </div>
-        <p class="text-xs mbs-0.5 text-foreground-secondary">
-          {{ t('settings.customPrompt.description') }}
-        </p>
+
+        <InfoHint
+          :label="t('settings.customPrompt.label')"
+          :text="t('settings.customPrompt.hint')"
+        />
       </div>
 
       <PTextarea
@@ -180,10 +182,6 @@ const headingOf = useGroupTitle()
         @change="commitCustomPrompt"
       />
     </div>
-
-    <p class="text-xs text-foreground-secondary">
-      {{ t('settings.instructions.workspaceHint') }}
-    </p>
 
     <PNote v-if="error" variant="error" :text="error" />
 

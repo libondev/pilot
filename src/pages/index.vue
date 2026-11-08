@@ -39,23 +39,24 @@ const add = async (kind: 'folder' | 'workspace') => {
 <template>
   <section class="h-full min-h-0 overflow-y-auto">
     <div class="mx-auto max-w-2xl px-6 py-16">
-      <h1 class="text-lg font-medium text-foreground">{{ t('chat.pickWorkspace') }}</h1>
-      <p class="mbs-1 text-sm text-foreground-secondary">{{ t('chat.pickWorkspaceHint') }}</p>
+      <div class="mbe-4 flex flex-wrap items-center justify-between gap-2">
+        <h1 class="text-lg font-medium text-foreground">{{ t('chat.pickWorkspace') }}</h1>
 
-      <div class="my-3 flex items-center gap-2 -ms-2.5">
-        <PButton variant="ghost" @click="add('folder')">
-          <template #prefix>
-            <ITablerFolderPlus />
-          </template>
-          {{ t('chat.createWorkspace') }}
-        </PButton>
+        <div class="flex items-center gap-2">
+          <PButton variant="ghost" @click="add('workspace')">
+            <template #prefix>
+              <ITablerFileCode />
+            </template>
+            {{ t('chat.importWorkspaceFile') }}
+          </PButton>
 
-        <PButton variant="ghost" @click="add('workspace')">
-          <template #prefix>
-            <ITablerFileCode />
-          </template>
-          {{ t('chat.importWorkspaceFile') }}
-        </PButton>
+          <PButton variant="primary" @click="add('folder')">
+            <template #prefix>
+              <ITablerFolderPlus />
+            </template>
+            {{ t('chat.createWorkspace') }}
+          </PButton>
+        </div>
       </div>
 
       <div class="flex flex-col gap-1.5">

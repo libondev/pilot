@@ -11,8 +11,6 @@ import { LOCALE_LABELS, SUPPORTED_LOCALES, isLocalePreference } from '../../i18n
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
-const { t } = useI18n()
-
 const changeReduceMotion = (value: unknown) => {
   void setSetting('reduceMotion', Boolean(value))
 }
@@ -53,15 +51,9 @@ const changeFont = (name: 'uiFont' | 'codeFont', value: unknown) => {
 </script>
 
 <template>
-  <SettingsSection
-    :title="t('settings.sections.appearance.title')"
-    :description="t('settings.sections.appearance.description')"
-  >
+  <SettingsSection :title="$t('settings.sections.appearance.title')">
     <div class="divide-y rounded-lg border bg-background-100">
-      <SettingRow
-        :label="t('settings.motion.label')"
-        :description="t('settings.motion.description')"
-      >
+      <SettingRow :label="$t('settings.motion.label')">
         <template #default="{ labelId }">
           <PToggle
             :model-value="effectiveReduceMotion"
@@ -72,14 +64,11 @@ const changeFont = (name: 'uiFont' | 'codeFont', value: unknown) => {
         </template>
 
         <template v-if="systemReduceMotion" #note>
-          <PNote>{{ t('settings.motion.locked') }}</PNote>
+          <PNote>{{ $t('settings.motion.locked') }}</PNote>
         </template>
       </SettingRow>
 
-      <SettingRow
-        :label="t('settings.language.label')"
-        :description="t('settings.language.description')"
-      >
+      <SettingRow :label="$t('settings.language.label')">
         <template #default="{ labelId }">
           <PToggleButtonGroup
             size="xs"
@@ -88,7 +77,7 @@ const changeFont = (name: 'uiFont' | 'codeFont', value: unknown) => {
             :model-value="appSettings.locale"
             @update:model-value="changeLocale"
           >
-            <PToggleButton :label="t('settings.language.system')" value="system" />
+            <PToggleButton :label="$t('settings.language.system')" value="system" />
 
             <PToggleButton
               v-for="locale in SUPPORTED_LOCALES"
@@ -100,7 +89,7 @@ const changeFont = (name: 'uiFont' | 'codeFont', value: unknown) => {
         </template>
       </SettingRow>
 
-      <SettingRow :label="t('settings.zoom.label')" :description="t('settings.zoom.description')">
+      <SettingRow :label="$t('settings.zoom.label')">
         <template #default="{ labelId }">
           <PSelect
             class="min-w-24"
@@ -112,32 +101,26 @@ const changeFont = (name: 'uiFont' | 'codeFont', value: unknown) => {
         </template>
       </SettingRow>
 
-      <SettingRow
-        :label="t('settings.fonts.ui.label')"
-        :description="t('settings.fonts.ui.description')"
-      >
+      <SettingRow :label="$t('settings.fonts.ui.label')" :hint="$t('settings.fonts.ui.hint')">
         <template #default="{ labelId }">
           <PInput
             v-model="fontDrafts.uiFont"
             class="w-40"
             clearable
-            :placeholder="t('settings.fonts.default')"
+            :placeholder="$t('settings.fonts.default')"
             :aria-labelledby="labelId"
             @change="changeFont('uiFont', $event)"
           />
         </template>
       </SettingRow>
 
-      <SettingRow
-        :label="t('settings.fonts.code.label')"
-        :description="t('settings.fonts.code.description')"
-      >
+      <SettingRow :label="$t('settings.fonts.code.label')" :hint="$t('settings.fonts.code.hint')">
         <template #default="{ labelId }">
           <PInput
             v-model="fontDrafts.codeFont"
             class="w-40"
             clearable
-            :placeholder="t('settings.fonts.default')"
+            :placeholder="$t('settings.fonts.default')"
             :aria-labelledby="labelId"
             @change="changeFont('codeFont', $event)"
           />

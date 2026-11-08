@@ -145,7 +145,14 @@ onBeforeUnmount(() => observer?.disconnect())
     <PThemeSwitcher icon variant="ghost" />
 
     <Transition name="pxd-transition--fade-scale" mode="out-in">
-      <PLinkButton v-if="hasSidebar" icon href="/settings" variant="ghost">
+      <PLinkButton
+        v-if="hasSidebar"
+        icon
+        href="/settings"
+        variant="ghost"
+        :aria-label="$t('sidebar.settings')"
+        :title="$t('sidebar.settings')"
+      >
         <ITablerSettings />
       </PLinkButton>
 

@@ -14,8 +14,6 @@ const emit = defineEmits<{
   'update:modelValue': [value: ChatModelRef]
 }>()
 
-const { t } = useI18n()
-
 const chat = useChatSessionContext()
 const {
   chat: activeChat,
@@ -92,7 +90,7 @@ const change = (value: unknown) => {
     :model-value="current"
     :options="chatModelOptions"
     :fill-trigger-width="false"
-    :placeholder="t('chat.model')"
+    :placeholder="$t('chat.model')"
     @update:model-value="change"
   >
     <template #prefix>
@@ -111,7 +109,7 @@ const change = (value: unknown) => {
     <template v-if="chatEffortLevels.length" #footer>
       <div class="px-1 pb-1.5">
         <div class="text-xs mbe-1.5 text-foreground-secondary">
-          {{ t('chat.effort.label') }}
+          {{ $t('chat.effort.label') }}
         </div>
 
         <PEffortSlider

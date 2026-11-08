@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { useId } from 'vue'
+import InfoHint from '../common/InfoHint.vue'
 
 defineProps<{
   label: string
   labelSuffix?: string
+  // Content the row exists to show, such as a file path or a skill's own description.
   description?: string
+  // An explanation of why the setting behaves this way; shown on demand, never inline.
+  hint?: string
   labelClass?: string
 }>()
 
@@ -22,6 +26,8 @@ const labelId = useId()
           <span v-if="labelSuffix" class="font-mono font-normal text-xs text-foreground-secondary">
             {{ labelSuffix }}
           </span>
+
+          <InfoHint v-if="hint" :label="label" :text="hint" />
 
           <slot name="badge" />
         </div>

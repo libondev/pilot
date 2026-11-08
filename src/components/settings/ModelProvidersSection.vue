@@ -182,10 +182,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <SettingsSection
-    :title="t('settings.providers.title')"
-    :description="t('settings.providers.description')"
-  >
+  <SettingsSection :title="t('settings.providers.title')" :hint="t('settings.providers.hint')">
     <template #actions>
       <PButton class="shrink-0" variant="primary" @click="openCreate">
         {{ t('settings.providers.add') }}
@@ -209,7 +206,6 @@ onMounted(() => {
       <PEmptyState
         v-if="!modelProviders.length && !modelProvidersError && !modelProvidersLoading"
         :title="t('settings.providers.emptyTitle')"
-        :description="t('settings.providers.emptyDescription')"
       >
         <template #icon>
           <ITablerServer class="text-4xl" />

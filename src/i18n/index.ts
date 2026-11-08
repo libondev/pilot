@@ -4,8 +4,8 @@ import zhCN from '../locales/zh-CN.json'
 import { DEFAULT_LOCALE, type AppLocale } from './locales.js'
 
 // legacy: false drops the Options API flavour, so the bundler can tree-shake it; globalInjection
-// then still exposes `$t` in every template, which is what the pages here use. A component that
-// needs `locale`, `d` or `n` calls useI18n() instead.
+// then still exposes `$t` in every template, which is what templates here use. A component calls
+// useI18n() only when it needs `t` outside a template, or `te`, `locale`, `d` or `n`.
 //
 // The messages are pre-compiled at build time by @intlify/unplugin-vue-i18n (see vite.config.ts), so
 // nothing compiles messages at runtime and the app needs no 'unsafe-eval' in its CSP.

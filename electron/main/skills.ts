@@ -14,6 +14,7 @@ import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
 import { builtinSkillsDir } from './builtin-assets.js'
 import { pickMarkdownSources } from './dialogs.js'
 import { enabledPathSources } from './path-sources.js'
+import { installRemoteSkills, remoteSkillCatalog } from './skill-remote.js'
 
 // Workspace folders first: `loadSkills` keeps the first skill of a name, so the nearer one wins —
 // the same precedence templates and instruction files have. The app's own skills come last, so any
@@ -55,16 +56,14 @@ const escapeXml = (value: string) =>
 // The body is what the read tool loads; five long descriptions used to cost more than the bodies
 const skillSummary = (description: string) => {
   const text = description.trim().replace(/\s+/g, ' ')
-  const chars = [...text]
+  const chars = Array.from(text)
 
   return chars.length > skillDescriptionLimit
     ? `${chars.slice(0, skillDescriptionLimit).join('')}…`
     : text
 }
 
-const skillsPrompt = (
-  skills: readonly { name: string; description: string; filePath: string }[],
-) =>
+const skillsPrompt = (skills: readonly { name: string; description: string; filePath: string }[]) =>
   [
     'The following skills provide specialized instructions for specific tasks.',
     "Use the read tool to load a skill's file when the task matches its description.",
@@ -264,4 +263,10 @@ export const registerSkills = () => {
       shell.showItemInFolder(path)
     }
   })
+  ipcMain.handle(ipcChannels.skills.preview, (_event, source: unknown) =>
+    remoteSkillCatalog(source),
+  )
+  ipcMain.handle(ipcChannels.skills.install, (_event, request: unknown) =>
+    installRemoteSkills(request),
+  )
 }

@@ -17,7 +17,6 @@ const emit = defineEmits<{
   rename: [value: string]
 }>()
 
-const { t } = useI18n()
 const router = useRouter()
 
 const session = computed(() => sessionOf(props.node.value))
@@ -48,8 +47,8 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
         size="xxs"
         variant="ghost"
         class="hover:bg-gray-alpha-200"
-        :aria-label="t('chat.renameChat')"
-        :title="t('chat.renameChat')"
+        :aria-label="$t('chat.renameChat')"
+        :title="$t('chat.renameChat')"
         @click.stop="emit('rename', String(node.value))"
       >
         <ITablerPencil />
@@ -62,8 +61,8 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
         variant="ghost"
         class="text-red-900 hover:bg-gray-alpha-200"
         data-remove-session
-        :aria-label="t('chat.deleteChat')"
-        :title="t('chat.deleteChat')"
+        :aria-label="$t('chat.deleteChat')"
+        :title="$t('chat.deleteChat')"
         @click.stop="emit('remove-session', session.id)"
       >
         <ITablerTrash />
@@ -74,8 +73,8 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
         size="xxs"
         variant="ghost"
         class="hover:bg-gray-alpha-200"
-        :aria-label="session.archived ? t('chat.unarchive') : t('chat.archive')"
-        :title="session.archived ? t('chat.unarchive') : t('chat.archive')"
+        :aria-label="session.archived ? $t('chat.unarchive') : $t('chat.archive')"
+        :title="session.archived ? $t('chat.unarchive') : $t('chat.archive')"
         @click.stop="setChatArchived(session.id, !session.archived)"
       >
         <ITablerArchiveOff v-if="session.archived" />
@@ -100,8 +99,8 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
           variant="ghost"
           data-remove-workspace
           class="text-red-900 hover:bg-gray-alpha-200"
-          :aria-label="t('chat.removeWorkspace')"
-          :title="t('chat.removeWorkspace')"
+          :aria-label="$t('chat.removeWorkspace')"
+          :title="$t('chat.removeWorkspace')"
           @click.stop="emit('remove-workspace', container.id)"
         >
           <ITablerTrash />
@@ -112,8 +111,8 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
           size="xxs"
           variant="ghost"
           class="hover:bg-gray-alpha-200"
-          :aria-label="t('chat.renameWorkspace')"
-          :title="t('chat.renameWorkspace')"
+          :aria-label="$t('chat.renameWorkspace')"
+          :title="$t('chat.renameWorkspace')"
           @click.stop="emit('rename', String(node.value))"
         >
           <ITablerPencil />
@@ -125,8 +124,8 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
         size="xxs"
         variant="ghost"
         class="hover:bg-gray-alpha-200"
-        :aria-label="t('chat.newSession')"
-        :title="t('chat.newSession')"
+        :aria-label="$t('chat.newSession')"
+        :title="$t('chat.newSession')"
         @click.stop="newSession(container)"
       >
         <ITablerPlusFilled />

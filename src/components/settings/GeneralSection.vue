@@ -8,8 +8,6 @@ import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
-const { t } = useI18n()
-
 const {
   installed: cliInstalled,
   busy: cliBusy,
@@ -59,17 +57,14 @@ const openLogs = () => {
 </script>
 
 <template>
-  <SettingsSection
-    :title="t('settings.sections.general.title')"
-    :description="t('settings.sections.general.description')"
-  >
+  <SettingsSection :title="$t('settings.sections.general.title')">
     <div class="divide-y rounded-lg border bg-background-100">
       <SettingRow
-        :label="t('settings.defaultWorkspace.label')"
-        :description="t('settings.defaultWorkspace.description')"
+        :label="$t('settings.defaultWorkspace.label')"
+        :hint="$t('settings.defaultWorkspace.hint')"
       >
         <PButton @click="chooseDefaultDir">
-          {{ t('settings.defaultWorkspace.change') }}
+          {{ $t('settings.defaultWorkspace.change') }}
         </PButton>
 
         <template #note>
@@ -84,7 +79,7 @@ const openLogs = () => {
               size="xs"
               @click="resetDefaultDir"
             >
-              {{ t('settings.defaultWorkspace.reset') }}
+              {{ $t('settings.defaultWorkspace.reset') }}
             </PButton>
           </div>
 
@@ -92,10 +87,7 @@ const openLogs = () => {
         </template>
       </SettingRow>
 
-      <SettingRow
-        :label="t('settings.startup.label')"
-        :description="t('settings.startup.description')"
-      >
+      <SettingRow :label="$t('settings.startup.label')">
         <template #default="{ labelId }">
           <PToggleButtonGroup
             size="xs"
@@ -104,13 +96,13 @@ const openLogs = () => {
             :model-value="appSettings.restoreRoute"
             @update:model-value="changeRestoreRoute"
           >
-            <PToggleButton :label="t('settings.startup.lastPage')" value="last" />
-            <PToggleButton :label="t('settings.startup.homePage')" value="home" />
+            <PToggleButton :label="$t('settings.startup.lastPage')" value="last" />
+            <PToggleButton :label="$t('settings.startup.homePage')" value="home" />
           </PToggleButtonGroup>
         </template>
       </SettingRow>
 
-      <SettingRow :label="t('settings.cli.label')" :description="t('settings.cli.description')">
+      <SettingRow :label="$t('settings.cli.label')">
         <template #default="{ labelId }">
           <PToggle
             :model-value="cliInstalled"
@@ -125,11 +117,11 @@ const openLogs = () => {
         </template>
 
         <template v-else-if="cliInstalled" #note>
-          <PNote variant="success" :text="t('settings.cli.installed')" />
+          <PNote variant="success" :text="$t('settings.cli.installed')" />
         </template>
       </SettingRow>
 
-      <SettingRow :label="t('settings.tray.label')" :description="t('settings.tray.description')">
+      <SettingRow :label="$t('settings.tray.label')" :hint="$t('settings.tray.hint')">
         <template #default="{ labelId }">
           <PToggle
             :model-value="appSettings.keepInTray"
@@ -140,8 +132,8 @@ const openLogs = () => {
       </SettingRow>
 
       <SettingRow
-        :label="t('settings.modelSwitchWarning.label')"
-        :description="t('settings.modelSwitchWarning.description')"
+        :label="$t('settings.modelSwitchWarning.label')"
+        :hint="$t('settings.modelSwitchWarning.hint')"
       >
         <template #default="{ labelId }">
           <PToggle
@@ -152,8 +144,8 @@ const openLogs = () => {
         </template>
       </SettingRow>
 
-      <SettingRow :label="t('settings.log.label')" :description="t('settings.log.description')">
-        <PButton @click="openLogs">{{ t('settings.log.open') }}</PButton>
+      <SettingRow :label="$t('settings.log.label')" :hint="$t('settings.log.hint')">
+        <PButton @click="openLogs">{{ $t('settings.log.open') }}</PButton>
       </SettingRow>
     </div>
   </SettingsSection>

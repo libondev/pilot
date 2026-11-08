@@ -31,6 +31,7 @@ import { logInfo, registerLogs } from './log.js'
 import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
 import { registerModelProviders } from './model-providers.js'
 import { registerSettings } from './settings.js'
+import { cleanupSkillDownloads } from './skill-remote.js'
 import { registerSkills } from './skills.js'
 import { prepareToolPath } from './tool-path.js'
 import { registerTools } from './tools/index.js'
@@ -328,6 +329,8 @@ ipcMain.on(ipcChannels.window.setTrayText, (_event, text: unknown) => {
 void app.whenReady().then(async () => {
   prepareToolPath()
   registerLogs()
+  // Whatever a previous session previewed and never installed is unpacked under the temp folder
+  cleanupSkillDownloads()
   logInfo('app', 'started', {
     version: app.getVersion(),
     platform: process.platform,

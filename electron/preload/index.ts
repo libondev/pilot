@@ -39,7 +39,13 @@ import type {
 } from '../../shared/providers/model-provider-schema.js'
 import type { InstructionChain, InstructionFileInfo } from '../../shared/settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../../shared/settings/settings-schema.js'
-import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
+import type {
+  RemoteSkillCatalog,
+  SkillInstallRequest,
+  SkillInstallResult,
+  SkillRow,
+  SkillSourceInfo,
+} from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
 import type { WebSearchProviderId } from '../../shared/tools/web-search.js'
@@ -115,6 +121,9 @@ const api: ElectronApi = {
     discoverable: (path: string, discoverable: boolean) =>
       invoke<void>(ipcChannels.skills.discoverable, path, discoverable),
     reveal: (path: string) => invoke<void>(ipcChannels.skills.reveal, path),
+    preview: (source: string) => invoke<RemoteSkillCatalog>(ipcChannels.skills.preview, source),
+    install: (request: SkillInstallRequest) =>
+      invoke<SkillInstallResult[]>(ipcChannels.skills.install, request),
   },
   commands: {
     list: (roots: string[]) => invoke<CommandTemplate[]>(ipcChannels.commands.list, roots),

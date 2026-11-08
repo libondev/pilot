@@ -12,6 +12,7 @@ import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
+import SkillDownloadModal from './SkillDownloadModal.vue'
 
 /**
  * Three layers: the sources the user imported (with their switches), then every skill the prompt can
@@ -29,6 +30,7 @@ const { entries, paths, error, run, add, remove, toggle } = usePathSources(
 const info = ref<Record<string, SkillSourceInfo>>({})
 const rows = ref<SkillRow[]>([])
 const query = ref('')
+const downloading = ref(false)
 
 const workspaces = useSettingsWorkspaces()
 
@@ -141,7 +143,7 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
 <template>
   <SettingsSection
     :title="t('settings.sections.skills.title')"
-    :description="t('settings.sections.skills.description')"
+    :hint="t('settings.sections.skills.hint')"
   >
     <template #actions>
       <PButton
@@ -153,14 +155,14 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
         <ITablerRefresh />
       </PButton>
 
+      <PButton :disabled="!api" @click="downloading = true">
+        {{ t('settings.skills.download.action') }}
+      </PButton>
+
       <PButton variant="primary" @click="add">
         {{ t('settings.skills.add') }}
       </PButton>
     </template>
-
-    <p class="text-xs text-foreground-secondary">
-      {{ t('settings.skills.hint') }}
-    </p>
 
     <PNote v-if="error" variant="error" :text="error" />
 
@@ -275,4 +277,6 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
       <PNote v-if="!filteredRows.length" :text="t('settings.skills.noMatch')" />
     </div>
   </SettingsSection>
+
+  <SkillDownloadModal v-model="downloading" @installed="refresh" />
 </template>

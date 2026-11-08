@@ -30,7 +30,13 @@ import type {
 } from '../providers/model-provider-schema.js'
 import type { InstructionChain, InstructionFileInfo } from '../settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../settings/settings-schema.js'
-import type { SkillRow, SkillSourceInfo } from '../settings/skills.js'
+import type {
+  RemoteSkillCatalog,
+  SkillInstallRequest,
+  SkillInstallResult,
+  SkillRow,
+  SkillSourceInfo,
+} from '../settings/skills.js'
 import type { SettingsWorkspace } from '../settings/workspaces.js'
 import type { ToolInfo } from '../tools/tool-catalog.js'
 import type { WebSearchProviderId } from '../tools/web-search.js'
@@ -133,6 +139,13 @@ export type ElectronApi = {
     discoverable: (path: string, discoverable: boolean) => Promise<void>
     /** Shows a source selected in the OS file manager. */
     reveal: (path: string) => Promise<void>
+    /**
+     * Reads a GitHub repository or a skills.sh link and answers with the skills it offers, without
+     * writing anything. A repository holding several is a list to choose from, not an error.
+     */
+    preview: (source: string) => Promise<RemoteSkillCatalog>
+    /** Downloads the chosen skills into `~/.agents/skills` or one workspace's `.agents/skills`. */
+    install: (request: SkillInstallRequest) => Promise<SkillInstallResult[]>
   }
   commands: {
     /** Every `/` command the workspace chain offers, imported sources included. */

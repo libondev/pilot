@@ -23,3 +23,44 @@ export type SkillRow = {
   /** The skills the build ships live inside the app bundle, so their switch cannot be written. */
   readonly: boolean
 }
+
+/**
+ * One skill a download source offers, before anything is written. `id` is the skill's folder inside
+ * the source — the name the install call hands back — so two skills of one repository never collide.
+ */
+export type RemoteSkillInfo = {
+  id: string
+  name: string
+  description: string
+  /** Files the skill's own folder holds, which is what the dialog counts as "how much comes". */
+  files: number
+}
+
+/** What a source resolved to: one repository at one ref, and the skills it offers. */
+export type RemoteSkillCatalog = {
+  /** `owner/repo`, as the source named it. */
+  repo: string
+  /** The branch, tag or commit the archive was read at. */
+  ref: string
+  skills: RemoteSkillInfo[]
+}
+
+/** Where a download lands: the folder every workspace reads, or one workspace's own. */
+export type SkillInstallScope = 'global' | 'workspace'
+
+export type SkillInstallRequest = {
+  /** Exactly what the user typed in the dialog; the main process parses it again. */
+  source: string
+  /** The ids the catalog offered and the user kept. */
+  ids: string[]
+  scope: SkillInstallScope
+  /** The workspace to write into when the scope is `workspace`. */
+  root?: string
+}
+
+/** One skill that was written: where it landed, and whether it replaced an earlier copy. */
+export type SkillInstallResult = {
+  name: string
+  path: string
+  replaced: boolean
+}

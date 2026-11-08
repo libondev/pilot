@@ -49,6 +49,8 @@ export const ipcChannels = {
     list: 'skills:list',
     discoverable: 'skills:discoverable',
     reveal: 'skills:reveal',
+    preview: 'skills:preview',
+    install: 'skills:install',
   },
   commands: {
     list: 'commands:list',
