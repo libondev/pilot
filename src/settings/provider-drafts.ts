@@ -62,7 +62,7 @@ export const draftFromProvider = (provider: DeepReadonly<ModelProvider>): Provid
   protocol: provider.protocol,
   auth: provider.auth,
   ...(provider.thinkingParams ? { thinkingParams: provider.thinkingParams } : {}),
-  // Carried through the form so saving an edit leaves the switch where the list put it
+  ...(provider.headers ? { headers: { ...provider.headers } } : {}),
   ...(provider.disabled === true ? { disabled: true } : {}),
   models: provider.models.map(cloneModel),
   apiKey: '',

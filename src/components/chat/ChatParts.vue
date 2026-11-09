@@ -8,8 +8,10 @@ import PCodeBlock from 'pxd/components/code-block'
 import PImagePreview from 'pxd/components/image-preview'
 import { isNil } from 'pxd/utils/is'
 import { computed, ref } from 'vue'
+import { isRecord } from '../../../shared/core/guards.js'
 import { previewItemsOf } from '../../composables/chat/images.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+import { usePanesContext } from '../../contexts/panes.js'
 import ChatMarkdown from './ChatMarkdown.vue'
 
 const props = defineProps<{
@@ -24,9 +26,13 @@ type ThinkingPart = Extract<ChatPartRef, { type: 'thinking' }>
 const { t } = useI18n()
 
 const chat = useChatSessionContext()
+const { panel } = usePanesContext()
 
 const shown = computed<readonly ChatPartRef[]>(
-  () => props.parts?.filter((part) => part.type !== 'context' && part.type !== 'tools') ?? [],
+  () =>
+    props.parts?.filter(
+      (part) => part.type !== 'context' && part.type !== 'tools' && part.type !== 'suggestions',
+    ) ?? [],
 )
 
 // A step this fast rounds to "0.1s" and says nothing, so its duration is left out of the header
@@ -81,6 +87,25 @@ const codeOf = (output: string) => {
     return { text: JSON.stringify(JSON.parse(output), null, 2), language: 'json' }
   } catch {
     return { text: output, language: undefined }
+  }
+}
+
+/** The patch alone does not say which file it belongs to; the call's own arguments do. */
+const pathOf = (part: ToolPart) => {
+  try {
+    const args: unknown = JSON.parse(part.input)
+
+    return isRecord(args) && typeof args.path === 'string' ? args.path : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const openDiff = (part: ToolPart) => {
+  const path = pathOf(part)
+
+  if (path && part.patch) {
+    panel.open({ kind: 'diff', path, patch: part.patch })
   }
 }
 
@@ -147,33 +172,47 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
       />
 
       <!-- A result with pictures opens itself: the call row alone would hide what came back -->
-      <PToolCall
-        v-else-if="part.type === 'tool'"
-        variant="simple"
-        :title="toolNameOf(part)"
-        :status="statusOf(part)"
-        :input="part.input"
-        :output="part.output"
-        :expand="Boolean(part.images?.length)"
-      >
-        <template v-if="part.images?.length" #output>
-          <PCodeBlock
-            v-if="part.output"
-            :code="codeOf(part.output).text"
-            :language="codeOf(part.output).language"
-            copy-btn="hidden"
-            size="sm"
-          />
+      <div v-else-if="part.type === 'tool'" class="flex flex-col items-start gap-1">
+        <PToolCall
+          variant="simple"
+          :title="toolNameOf(part)"
+          :status="statusOf(part)"
+          :input="part.input"
+          :output="part.output"
+          :expand="Boolean(part.images?.length)"
+        >
+          <template v-if="part.images?.length" #output>
+            <PCodeBlock
+              v-if="part.output"
+              :code="codeOf(part.output).text"
+              :language="codeOf(part.output).language"
+              copy-btn="hidden"
+              size="sm"
+            />
 
-          <PImagePreview :data="previewItemsOf(messageId, part.images)">
-            <template #error>
-              <span class="text-sm text-white/70 flex size-full items-center justify-center">
-                {{ t('chat.imageUnavailable') }}
-              </span>
-            </template>
-          </PImagePreview>
-        </template>
-      </PToolCall>
+            <PImagePreview :data="previewItemsOf(messageId, part.images)">
+              <template #error>
+                <span class="text-sm text-white/70 flex size-full items-center justify-center">
+                  {{ t('chat.imageUnavailable') }}
+                </span>
+              </template>
+            </PImagePreview>
+          </template>
+        </PToolCall>
+
+        <PButton
+          v-if="part.patch"
+          size="xs"
+          variant="ghost"
+          class="px-1.5"
+          @click="openDiff(part)"
+        >
+          <template #prefix>
+            <ITablerFileDiff />
+          </template>
+          {{ t('chat.viewDiff') }}
+        </PButton>
+      </div>
 
       <!-- A `tools` part carries declarations, not words: it has no branch, and draws nothing -->
       <ChatMarkdown

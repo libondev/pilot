@@ -10,7 +10,7 @@ defineProps<{
 
 <template>
   <section class="space-y-4 min-w-0">
-    <div class="flex flex-wrap items-start justify-between gap-4">
+    <div class="flex flex-wrap items-center justify-between gap-4">
       <div class="min-w-0 flex-1 flex items-center gap-2">
         <h2 class="text-base font-medium text-foreground">{{ title }}</h2>
 

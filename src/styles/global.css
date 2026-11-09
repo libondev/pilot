@@ -11,10 +11,14 @@
     var(--font-user-mono, 'MonoLisa'), 'Geist Mono', 'JetBrains Mono', 'Input Mono', 'Fira Code',
     Menlo, Consolas, 'Courier New', ui-monospace, monospace;
 
+  scrollbar-color: var(--color-gray-500) transparent;
   font-family: var(--font-sans);
 }
 
-/* pxd inlines its mono stack into the utility, so the variable alone would not reach it */
+code,
+kbd,
+samp,
+pre,
 .font-mono {
   font-family: var(--font-mono);
 }

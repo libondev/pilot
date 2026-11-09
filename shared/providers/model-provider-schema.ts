@@ -21,6 +21,9 @@ export type ModelProviderAuth = (typeof providerAuthValues)[number]
 
 export const defaultProviderAuth: ModelProviderAuth = 'api-key'
 
+/** Extra headers sent with every request to a provider; a header here wins over its protocol default. */
+export type ProviderHeaders = Record<string, string>
+
 /**
  * The levels a thinking configuration can name. One scale for the whole app: a session's effort and
  * a provider's per-level request parameters are indexed by the same levels, so the list is declared
@@ -107,6 +110,8 @@ export type ModelProviderConfig = {
   protocol: ModelProviderProtocol
   /** `none` is for keyless local servers such as Ollama and LM Studio. */
   auth: ModelProviderAuth
+  /** Stored in providers.json as written: endpoints that demand a tenant or version header live here. */
+  headers?: ProviderHeaders
   /**
    * Parameters injected into the request body for each thinking level; only read for the
    * `openai-completions` protocol. Unset falls back to endpoint auto-detection in
@@ -168,6 +173,7 @@ export type ProviderDraft = {
   protocol: ModelProviderProtocol
   auth: ModelProviderAuth
   thinkingParams?: ProviderThinkingParams
+  headers?: ProviderHeaders
   /** Copied from the edited provider so an edit does not switch a disabled provider back on. */
   disabled?: boolean
   models: ModelDefinition[]

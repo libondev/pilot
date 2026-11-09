@@ -43,10 +43,11 @@ import { redactSecrets } from '../../shared/core/redact.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import {
   createModelRuntime,
+  providerHeaderOverride,
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readSettings } from '../../shared/settings/settings.js'
+import { readSettings, readSettingsOr } from '../../shared/settings/settings.js'
 import { broadcastToWindows } from './broadcast.js'
 import { askApproval, approvalPauseOf, reviewToolCall } from './chat-approval.js'
 import {
@@ -59,6 +60,7 @@ import {
 import { createDeltaBuffer } from './chat-delta.js'
 import { askLimitContinue, limitPauseOf } from './chat-limits.js'
 import { pruneToolResults, toolResultText } from './chat-prune.js'
+import { suggestReplies } from './chat-suggestions.js'
 import { askUser, questionnaireOf } from './chat-questions.js'
 import {
   deniedOutput,
@@ -67,6 +69,7 @@ import {
   toolConcurrency,
   toolImagesOf,
   toolOutputOf,
+  toolPatchOf,
   type PlannedCall,
 } from './chat-tools.js'
 import {
@@ -114,6 +117,8 @@ export type ChatRun = {
 
 const runs = new Map<string, ChatRun>()
 const runErrors = new Map<string, string>()
+// Follow-up proposals in flight, one per conversation: the next turn cancels the previous proposal
+const suggesting = new Map<string, AbortController>()
 // Compaction is memory state, like `runs`: it never reaches the database status column. The
 // controller is what a deleted conversation aborts.
 const compacting = new Map<string, AbortController>()
@@ -177,6 +182,8 @@ export const dropRun = (id: string) => {
   runs.delete(id)
   compacting.get(id)?.abort()
   compacting.delete(id)
+  suggesting.get(id)?.abort()
+  suggesting.delete(id)
   runErrors.delete(id)
   forgetLoadedTools(id)
 }
@@ -411,6 +418,8 @@ const executeRun = async (
   let limitStop: string | undefined
   let text = ''
   let partSeq = 0
+  // Kept for the suggestion request that runs after the reply is stored
+  let opened: ReturnType<typeof openModel> | undefined
   // Shared with the state the renderer polls, so a state event always describes the same run
   const parts = run.parts
 
@@ -484,7 +493,10 @@ const executeRun = async (
     const declaredLevels =
       provider.models.find((entry) => entry.id === session.model.modelId)?.thinkingLevels ?? []
     const effort = clampThinkingLevel(session.effort, declaredLevels)
-    const { models, model } = openModel(session, providers, provider)
+    const runtime = openModel(session, providers, provider)
+    const { models, model } = runtime
+
+    opened = runtime
 
     const roots = workspaceOf(session)
     const cwd = roots[0].path
@@ -712,6 +724,7 @@ const executeRun = async (
       // wrapper is where the network-level reason is still on hand to be logged
       fetch: providerFetch,
       ...(effort === 'off' ? {} : { reasoning: effort }),
+      ...providerHeaderOverride(provider.headers),
     }
 
     // Replay keeps a thinking block only when the protocol accepts it and its signature was stored;
@@ -1045,6 +1058,7 @@ const executeRun = async (
 
           entry.output = toolOutputOf(result)
           entry.images = cappedToolImages(toolImagesOf(result))
+          entry.patch = toolPatchOf(result)
           entry.isError = result.isError === true
         } catch (error) {
           // A throwing tool still gets its time recorded, and its message is what the model reads
@@ -1090,6 +1104,10 @@ const executeRun = async (
 
           if (images.length) {
             part.images = images
+          }
+
+          if (entry.patch) {
+            part.patch = entry.patch
           }
 
           emit(part)
@@ -1185,13 +1203,15 @@ const executeRun = async (
   )
   const durationMs = final?.durationMs
 
+  const outcome = wasAborted ? 'aborted' : error ? 'error' : 'done'
+
   try {
     // One transaction: the reply, the closed lease and the session timestamp either all land or none
     // do, so recovery can never see a stored reply that still looks like it is in flight.
     finishRun({
       runId,
       parts,
-      outcome: wasAborted ? 'aborted' : error ? 'error' : 'done',
+      outcome,
       ...(error ? { error } : {}),
       ...(usage ? { usage } : {}),
       ...(typeof durationMs === 'number' ? { durationMs } : {}),
@@ -1213,6 +1233,67 @@ const executeRun = async (
   // The renderer is about to render whatever is stored, so the state is re-read rather than patched
   // together from the objects this function happens to hold.
   settle(readChatSession(id) ?? session, error)
+
+  // Chips for the next turn, proposed after the reply is already on screen: a second short request
+  // keeps them out of the transcript and out of the run's tool budget.
+  if (outcome === 'done' && !error && content && opened) {
+    const settings = readSettingsOr()
+    const runtime = opened
+
+    if (settings[settingsKeys.chat.followUpSuggestions] === true) {
+      const answer = content
+      const prompt =
+        [...session.messages].reverse().find((message) => message.role === 'user')?.content ?? ''
+      // Same rule as the sub-agent: a stored model wins while it resolves, else the conversation's
+      const model = subagentModelOf({
+        providers,
+        models: runtime.models,
+        fallback: runtime.model,
+        stored: settings[settingsKeys.chat.suggestionModel],
+      })
+      const controller = new AbortController()
+
+      suggesting.get(id)?.abort()
+      suggesting.set(id, controller)
+
+      void suggestReplies({
+        prompt,
+        answer,
+        models: runtime.models,
+        model,
+        provider: providers.find((entry) => entry.id === model.provider) ?? provider,
+        signal: controller.signal,
+      }).then((items) => {
+        if (suggesting.get(id) === controller) {
+          suggesting.delete(id)
+        }
+
+        // The next turn took over, or the user stopped this reply before the proposal landed
+        if (controller.signal.aborted || !items.length) {
+          return
+        }
+
+        try {
+          saveReplyParts(runId, [...parts, { id: 'suggestions', type: 'suggestions', items }])
+        } catch (writeError) {
+          logError('chat', 'failed to store the suggested replies', writeError)
+
+          return
+        }
+
+        // A run that started meanwhile hides the chips anyway; its own end will carry them
+        if (isBusy(id)) {
+          return
+        }
+
+        const latest = readChatSession(id)
+
+        if (latest) {
+          emitState(latest)
+        }
+      })
+    }
+  }
 }
 
 /**
@@ -1233,6 +1314,8 @@ export const beginTurn = (
   }
 
   runErrors.delete(session.id)
+  // The user moved on: a proposal still being written for the previous reply is no longer wanted
+  suggesting.get(session.id)?.abort()
   emitState(session)
   // After the run is claimed: the list's `running` flag is read from that map.
   broadcastSessions()

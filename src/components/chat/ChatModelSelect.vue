@@ -85,7 +85,7 @@ const change = (value: unknown) => {
   <PSelect
     variant="ghost"
     :suffix-icon="false"
-    position="top-end"
+    position="top-start"
     class="chat-model-select"
     :model-value="current"
     :options="chatModelOptions"

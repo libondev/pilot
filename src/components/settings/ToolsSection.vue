@@ -246,7 +246,7 @@ const toggleLazy = (value: unknown) => {
 }
 
 const subagentModelOptions = computed(() => [
-  { value: '', label: t('settings.tools.subagentModel.inherit') },
+  { value: '', label: t('settings.modelInherit') },
   ...availableModels.value.map((model) => ({
     value: modelValueOf(model),
     label: `${model.providerName}/${model.modelName}`,

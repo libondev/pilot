@@ -923,9 +923,9 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
     <div class="flex items-center gap-1">
       <ChatApprovalSelect />
 
-      <div class="flex-1" />
-
       <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
+
+      <div class="flex-1" />
 
       <ChatContextUsage />
 

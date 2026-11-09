@@ -676,6 +676,7 @@ export const createChatSession = () => {
     html = '',
     fromQueue = false,
     queued: readonly ChatImage[] = [],
+    fromSuggestion = false,
   ): Promise<string | null> => {
     // An edit reads the prompt's images back before it starts; sending first would drop them
     if (composerEdit.value) {
@@ -685,8 +686,9 @@ export const createChatSession = () => {
     const current = state.value
     const model = current?.session.model
     // The box's images travel with it even when there is nothing to say about them. A queued item
-    // comes out of a ref, and its arrays are Proxies the IPC clone cannot copy.
-    const images = payloadImages(fromQueue ? queued : composerImages.value)
+    // comes out of a ref, and its arrays are Proxies the IPC clone cannot copy. A chip is not the
+    // box: it sends its own text and leaves both the draft and the pictures where they are.
+    const images = fromSuggestion ? [] : payloadImages(fromQueue ? queued : composerImages.value)
 
     // A run cannot start without a model, so a draft needs one picked before its first message
     if (!api || !current || !model || (!value.trim() && !images.length)) {
@@ -700,7 +702,7 @@ export const createChatSession = () => {
         await abort()
         await streamingSettled()
 
-        return send(value, html, fromQueue, images)
+        return send(value, html, fromQueue, images, fromSuggestion)
       }
 
       queue.value = [...queue.value, { id: crypto.randomUUID(), text: value.trim(), images }]
@@ -742,7 +744,7 @@ export const createChatSession = () => {
 
     const wasDraft = draft.value
 
-    if (!fromQueue) {
+    if (!fromQueue && !fromSuggestion) {
       // The box is cleared as soon as the message is on its way, and the stored copy has to go with
       // it: a queued save would write the sent text back, and the next open would show it again.
       composerText.value = ''
@@ -796,9 +798,12 @@ export const createChatSession = () => {
       state.value = current
       draft.value = wasDraft
       // The text left the box — or the queue — before the call; a failed send must not lose it. The
-      // markup wins when there is any: it is the box the user actually wrote, chips included.
-      setComposer(html ? mentionHtmlToText(html) : value, html)
-      addAttachments(images)
+      // markup wins when there is any: it is the box the user actually wrote, chips included. A chip
+      // never took the box, so it has nothing to put back.
+      if (!fromSuggestion) {
+        setComposer(html ? mentionHtmlToText(html) : value, html)
+        addAttachments(images)
+      }
 
       return null
     }

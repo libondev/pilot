@@ -154,6 +154,7 @@
     "imageAlt": "Attached image {index}",
     "imageUnavailable": "Image unavailable",
     "imageModelHint": "This model is listed as text-only, so images may make the request fail.",
+    "viewDiff": "View diff",
     "editCancel": "Cancel",
     "editingNotice": "Editing an earlier message. Sending replaces it and everything after.",
     "regenerate": "Regenerate",
@@ -325,6 +326,9 @@
         "baseUrlScheme": "The base URL \"{url}\" must start with http:// or https://.",
         "credentialInvalid": "A provider credential must be a valid credential id.",
         "disabledInvalid": "The \"disabled\" field must be true or false.",
+        "headerNameInvalid": "The header name \"{name}\" contains characters HTTP does not allow.",
+        "headerValueInvalid": "The value of header \"{name}\" must be a string.",
+        "headersInvalid": "Custom headers must be a JSON object of header names to values.",
         "nameRequired": "Every provider needs a name.",
         "notFound": "No provider with id \"{id}\" is configured.",
         "notObject": "Each provider must be a JSON object.",
@@ -373,6 +377,7 @@
   },
   "settings": {
     "backHome": "Back Home",
+    "modelInherit": "Conversation model",
     "defaultWorkspace": {
       "label": "Default folder for new files",
       "hint": "Where files a chat generates go when it has no folder.",
@@ -382,6 +387,14 @@
     "modelSwitchWarning": {
       "label": "Warn when switching models",
       "hint": "A chat that already has messages asks first, because switching rebuilds its cache."
+    },
+    "followUpSuggestions": {
+      "label": "Follow-up suggestions",
+      "hint": "Show next-step buttons under a finished reply. Each reply costs one short extra request.",
+      "model": {
+        "label": "Suggestion model",
+        "hint": "Used to propose the buttons. The chat's own model by default."
+      }
     },
     "cli": {
       "installed": "Installation succeeded",
@@ -561,6 +574,11 @@
         "namePlaceholder": "DeepSeek",
         "baseUrl": "API base URL",
         "baseUrlPlaceholder": "https://api.deepseek.com/v1",
+        "headers": "Custom request headers",
+        "headersHint": "Sent with every request to this provider.",
+        "headersStored": "Stored as plain text in providers.json; a header here overrides every header the app sends, of the same name.",
+        "headersJsonInvalid": "The headers are not valid JSON: {message}",
+        "headersShapeInvalid": "Headers must be a JSON object of names to string values.",
         "protocol": "API format",
         "thinkingFormat": "Thinking parameter format",
         "thinkingFormatHint": "Maps each thinking level to the parameters the endpoint expects. Auto-detect covers known endpoints; custom JSON exposes one field per level.",
@@ -664,7 +682,7 @@
           "saved": "Saved key {hint}"
         },
         "providers": {
-          "exa": "Exa (free / API key)",
+          "exa": "Exa",
           "deepseek": "DeepSeek",
           "zhipu": "Zhipu AI",
           "volcano": "Volcano Engine",
@@ -674,8 +692,7 @@
       },
       "subagentModel": {
         "label": "Explore sub-agent model",
-        "hint": "The model the explore tool searches with. It only reads code and returns a conclusion, so a cheaper model is often enough. A model that no longer exists falls back to the chat's model.",
-        "inherit": "Conversation model"
+        "hint": "The model the explore tool searches with. It only reads code and returns a conclusion, so a cheaper model is often enough. A model that no longer exists falls back to the chat's model."
       },
       "lazy": {
         "badge": "Loads on demand: the prompt carries its name and one line until the assistant loads it",

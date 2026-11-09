@@ -28,6 +28,7 @@ import {
 import { updateSessionCompaction } from '../../shared/chat/chat-store.js'
 import { imagesOf } from '../../shared/chat/chat.js'
 import { messageOf } from '../../shared/core/guards.js'
+import { providerHeaderOverride } from '../../shared/providers/model-runtime.js'
 import { toolResultText } from './chat-prune.js'
 import { logError, logInfo } from './log.js'
 import { textOf } from './message-text.js'
@@ -572,6 +573,7 @@ const requestSummary = async (
       fetch: providerFetch,
       // Without an explicit cap a long summary is cut at the model default and lands in `length`
       maxTokens: Math.min(input.budget.summaryBudget, input.model.maxTokens),
+      ...providerHeaderOverride(input.provider.headers),
     })
 
     for await (const event of stream) {

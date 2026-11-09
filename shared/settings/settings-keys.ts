@@ -34,6 +34,9 @@ export const settingsKeys = {
     sendMode: 'chat.sendMode',
     // Warn before a model switch rebuilds the cache on a conversation with history
     modelSwitchWarning: 'chat.modelSwitchWarning',
+    // Chips under a finished reply; each reply costs one short extra request when on
+    followUpSuggestions: 'chat.followUpSuggestions',
+    suggestionModel: 'chat.suggestionModel',
     // The empty conversation each workspace is on its way to, so its URL survives a reload
     drafts: 'chat.drafts',
   },

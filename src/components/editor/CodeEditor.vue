@@ -2,7 +2,13 @@
 import type { LanguageName } from './languages.js'
 import type { Diagnostic } from '@codemirror/lint'
 import type { Extension } from '@codemirror/state'
-import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completeAnyWord,
+  completionKeymap,
+} from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import {
   HighlightStyle,
@@ -40,6 +46,8 @@ const props = defineProps<{
   language?: LanguageName
   validate?: (text: string) => Diagnostic[]
   formatPaste?: (text: string) => string | undefined
+  /** Read at mount only: a panel tab rebuilds its view instead of reconfiguring it. */
+  extensions?: Extension
 }>()
 
 const emit = defineEmits<{ submit: [] }>()
@@ -83,10 +91,22 @@ const highlightStyle = HighlightStyle.define([
   { tag: tags.attributeName, color: 'var(--color-amber-900)' },
   { tag: tags.operator, color: 'var(--color-foreground-secondary)' },
   { tag: tags.heading, color: 'var(--color-foreground)', fontWeight: '600' },
+  { tag: tags.heading1, fontSize: '1.35em' },
+  { tag: tags.heading2, fontSize: '1.2em' },
+  { tag: tags.heading3, fontSize: '1.08em' },
   { tag: tags.strong, fontWeight: '600' },
   { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: tags.quote, color: 'var(--color-foreground-secondary)', fontStyle: 'italic' },
+  { tag: tags.contentSeparator, color: 'var(--color-foreground-secondary)' },
+  { tag: tags.processingInstruction, color: 'var(--color-foreground-secondary)' },
+  { tag: tags.labelName, color: 'var(--color-amber-900)' },
   { tag: [tags.link, tags.url], color: 'var(--color-blue-900)', textDecoration: 'underline' },
   { tag: tags.monospace, color: 'var(--color-green-900)' },
+  { tag: tags.escape, color: 'var(--color-amber-900)' },
+  { tag: tags.character, color: 'var(--color-amber-900)' },
+  { tag: tags.inserted, color: 'var(--color-green-900)' },
+  { tag: tags.deleted, color: 'var(--color-red-900)' },
   { tag: tags.invalid, color: 'var(--color-red-900)' },
 ])
 
@@ -138,10 +158,13 @@ const onPaste = (event: ClipboardEvent, target: EditorView): boolean => {
 
 const extensionsOf = (): Extension[] => [
   languageCompartment.of([]),
+  ...(props.extensions ? [props.extensions] : []),
   history(),
   drawSelection(),
   bracketMatching(),
   closeBrackets(),
+  // No installed parser ships a completion source, so the document's own words are the source
+  autocompletion({ override: [completeAnyWord] }),
   codeFolding(),
   indentOnInput(),
   indentUnit.of('  '),
@@ -184,6 +207,7 @@ const extensionsOf = (): Extension[] => [
       },
     },
     ...closeBracketsKeymap,
+    ...completionKeymap,
     ...searchKeymap,
     ...foldKeymap,
     ...defaultKeymap,
@@ -256,7 +280,7 @@ onBeforeUnmount(() => {
 <style>
 .code-editor .pxd-editor {
   height: 100%;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   color: var(--color-foreground);
   background-color: transparent;
 }

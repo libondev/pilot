@@ -18,7 +18,10 @@ import {
   saveModelProvider,
   setModelProviderDisabled,
 } from '../../shared/providers/model-providers.js'
-import { createModelRuntime } from '../../shared/providers/model-runtime.js'
+import {
+  createModelRuntime,
+  providerHeaderOverride,
+} from '../../shared/providers/model-runtime.js'
 import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
@@ -110,8 +113,9 @@ export const saveProviderDraft = async (
         protocol: draft.protocol,
         auth: draft.auth,
         models: draft.models,
+        ...(draft.thinkingParams ? { thinkingParams: draft.thinkingParams } : {}),
+        ...(draft.headers ? { headers: draft.headers } : {}),
         ...(storedCredentialId ? { credentialId: storedCredentialId } : {}),
-        // Only a disabled provider carries the field, so an enabled one writes nothing
         ...(draft.disabled === true ? { disabled: true } : {}),
       })
     } catch (error) {
@@ -171,11 +175,17 @@ const testFailureReason = (message: string): ModelProviderTestFailure | undefine
   const text = message.toLowerCase()
   const status = statusIn(text)
 
-  if (/unsupported_country_region_territory|country, region, or territory not supported/.test(text)) {
+  if (
+    /unsupported_country_region_territory|country, region, or territory not supported/.test(text)
+  ) {
     return 'region'
   }
 
-  if (/insufficient_quota|exceeded your current quota|credit balance|billing|out of credits/.test(text)) {
+  if (
+    /insufficient_quota|exceeded your current quota|credit balance|billing|out of credits/.test(
+      text,
+    )
+  ) {
     return 'quota'
   }
 
@@ -183,7 +193,9 @@ const testFailureReason = (message: string): ModelProviderTestFailure | undefine
     return 'rate'
   }
 
-  if (/model[_ ]not[_ ]found|no such model|model .*(not found|does not exist|not exist)/.test(text)) {
+  if (
+    /model[_ ]not[_ ]found|no such model|model .*(not found|does not exist|not exist)/.test(text)
+  ) {
     return 'model'
   }
 
@@ -264,6 +276,7 @@ export const testProviderById = async (id: string): Promise<ModelProviderTestRes
         maxTokens: Math.min(probeTokens, model.maxTokens),
         signal: controller.signal,
         fetch: providerFetch,
+        ...providerHeaderOverride(provider.headers),
       },
     )
 

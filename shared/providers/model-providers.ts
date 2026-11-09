@@ -5,6 +5,7 @@ import type {
   ModelProvider,
   ModelProviderConfig,
   ProviderDraft,
+  ProviderHeaders,
   ProviderThinkingParams,
   ThinkingLevelAliases,
 } from './model-provider-schema.js'
@@ -228,6 +229,51 @@ const parseThinkingParams = (value: unknown): ProviderThinkingParams | undefined
   return Object.keys(params).length > 0 ? params : undefined
 }
 
+/** RFC 9110 token: the only header names a fetch implementation takes without quoting. */
+const headerNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+
+/**
+ * Header names have no case, so a second spelling replaces the first entry instead of being sent
+ * twice; the last spelling wins because it is the one the user typed most recently.
+ */
+const parseProviderHeaders = (value: unknown): ProviderHeaders | undefined => {
+  if (value === undefined) {
+    return undefined
+  }
+
+  if (!isRecord(value)) {
+    throw new AppError('models.provider.headersInvalid')
+  }
+
+  const headers: ProviderHeaders = {}
+
+  for (const [name, entry] of Object.entries(value)) {
+    const key = name.trim()
+
+    if (!key) {
+      throw new AppError('models.provider.headersInvalid')
+    }
+
+    if (!headerNamePattern.test(key)) {
+      throw new AppError('models.provider.headerNameInvalid', { name: key })
+    }
+
+    if (typeof entry !== 'string') {
+      throw new AppError('models.provider.headerValueInvalid', { name: key })
+    }
+
+    for (const existing of Object.keys(headers)) {
+      if (existing.toLowerCase() === key.toLowerCase()) {
+        delete headers[existing]
+      }
+    }
+
+    headers[key] = entry.trim()
+  }
+
+  return Object.keys(headers).length > 0 ? headers : undefined
+}
+
 const parseProvider = (value: unknown): ModelProviderConfig => {
   if (!isRecord(value)) {
     throw new AppError('models.provider.notObject')
@@ -266,6 +312,7 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
   }
 
   const thinkingParams = parseThinkingParams(value.thinkingParams)
+  const headers = parseProviderHeaders(value.headers)
 
   if (value.disabled !== undefined && typeof value.disabled !== 'boolean') {
     throw new AppError('models.provider.disabledInvalid')
@@ -289,6 +336,7 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
     auth,
     models: parseModels(value.models),
     ...(thinkingParams ? { thinkingParams } : {}),
+    ...(headers ? { headers } : {}),
     ...(credentialId ? { credentialId } : {}),
     // Only `true` is stored: enabling a provider removes the field instead of writing `false`
     ...(value.disabled === true ? { disabled: true } : {}),

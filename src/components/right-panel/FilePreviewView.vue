@@ -12,8 +12,10 @@ const { t } = useI18n()
 
 // An extension with no parser is previewed as plain text: line numbers and folding still work
 const LANGUAGES: Record<string, LanguageName> = {
+  bash: 'shell',
   cjs: 'javascript',
   css: 'css',
+  diff: 'diff',
   htm: 'html',
   html: 'html',
   js: 'javascript',
@@ -25,10 +27,16 @@ const LANGUAGES: Record<string, LanguageName> = {
   md: 'markdown',
   mdx: 'markdown',
   mjs: 'javascript',
+  patch: 'diff',
   scss: 'css',
+  sh: 'shell',
+  toml: 'toml',
   ts: 'typescript',
   tsx: 'tsx',
   vue: 'html',
+  yaml: 'yaml',
+  yml: 'yaml',
+  zsh: 'shell',
 }
 
 const content = ref('')

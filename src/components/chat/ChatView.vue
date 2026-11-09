@@ -20,6 +20,7 @@ import {
   sessions,
 } from '../../composables/chat/state.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
+import { appSettings } from '../../composables/use-app-settings.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
@@ -50,6 +51,7 @@ const {
   loading: chatLoading,
   error: chatError,
   draft: isDraft,
+  editing: composerEditing,
 } = chat
 
 // The conversation's own failure first, then one from a list-level action, which has no other place
@@ -290,6 +292,19 @@ const send = (text: string, html: string) => {
   void chat.send(text, html)
 }
 
+// A chip is sent as the user's own message; the box, its draft and its pictures are left alone
+const sendSuggestion = (text: string) => {
+  if (chatStreaming.value || composerEditing.value) {
+    return
+  }
+
+  void chat.send(text, '', false, [], true)
+}
+
+/** The follow-ups stored on a finished reply; anything else on its parts is a step, not a button. */
+const suggestionsFor = (item: ChatMessageRef) =>
+  (item.parts ?? []).flatMap((part) => (part.type === 'suggestions' ? part.items : []))
+
 // --- regenerate and edit -------------------------------------------------------------------------
 
 // Only the last reply can be regenerated and only a prompt edited: both cut the conversation, and a
@@ -524,6 +539,30 @@ onMounted(() => {
               </PNote>
 
               <template v-if="item.role === 'assistant'" #footer>
+                <div
+                  v-if="
+                    appSettings.followUpSuggestions &&
+                    !archived &&
+                    !composerEditing &&
+                    item.id === lastReplyId &&
+                    !item.error &&
+                    !item.stopped &&
+                    !item.interrupted &&
+                    suggestionsFor(item).length
+                  "
+                  class="flex flex-wrap gap-1.5 ps-2 -mbs-1 mbe-3"
+                >
+                  <PButton
+                    v-for="suggestion in suggestionsFor(item)"
+                    :key="suggestion.text"
+                    size="xs"
+                    shape="rounded"
+                    @click="sendSuggestion(suggestion.text)"
+                  >
+                    {{ suggestion.label }}
+                  </PButton>
+                </div>
+
                 <div class="flex items-center gap-1 text-foreground-secondary ps-2 -mbs-2">
                   <PCopyButton
                     v-if="!item.error && item.content"
@@ -559,7 +598,7 @@ onMounted(() => {
                     <ITablerGitFork class="text-gray-900" />
                   </PButton>
 
-                  <span v-if="item.usage?.totalTokens">
+                  <span v-if="item.usage?.totalTokens" class="meta-info-item">
                     {{
                       $t(
                         'chat.tokens',
@@ -569,18 +608,15 @@ onMounted(() => {
                     }}
                   </span>
 
-                  <template v-if="item.durationMs">
-                    <span class="first:hidden mx-1">·</span>
-                    <span>{{ durationText(item.durationMs) }}</span>
-                  </template>
+                  <span v-if="item.durationMs" class="meta-info-item">
+                    {{ durationText(item.durationMs) }}
+                  </span>
 
-                  <template v-if="item.model">
-                    <span class="first:hidden mx-1">·</span>
-                    <span>{{ item.model.modelId }}</span>
-                  </template>
+                  <span v-if="item.model" class="meta-info-item">
+                    {{ item.model.providerId }}/{{ item.model.modelId }}
+                  </span>
 
-                  <span class="first:hidden mx-1">·</span>
-                  <span>{{ completedText(item.createdAt) }}</span>
+                  <span class="meta-info-item">{{ completedText(item.createdAt) }}</span>
                 </div>
               </template>
 
@@ -667,5 +703,12 @@ onMounted(() => {
 
 .pxd-mention--chip {
   max-width: 16rem;
+}
+
+.meta-info-item + .meta-info-item::before {
+  content: '·';
+  display: inline-block;
+  margin-inline-start: 2px;
+  margin-inline-end: 6px;
 }
 </style>

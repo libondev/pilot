@@ -2,7 +2,9 @@ import { ref } from 'vue'
 import { electronApi } from '../../ipc/electron-api.js'
 
 /** What the panel shows. A new view adds a kind here and one entry to the registry. */
-export type PanelTarget = { kind: 'file'; path: string }
+export type PanelTarget =
+  | { kind: 'file'; path: string }
+  | { kind: 'diff'; path: string; patch: string }
 
 export type PanelKind = PanelTarget['kind']
 
@@ -35,6 +37,8 @@ export const useRightPanel = (options: { reveal: () => void; conceal: () => void
     const existing = tabs.value.find((tab) => tab.key === key)
 
     if (existing) {
+      // A diff tab stands for the newest patch of that file, not the one it opened with
+      existing.target = target
       activate(existing.id)
 
       return existing

@@ -280,6 +280,8 @@ export type ChatPart =
       durationMs?: number
       /** Images the call returned (`read` on a png); replayed as blocks on the tool result. */
       images?: ChatToolImage[]
+      /** Unified diff of an edit, kept for the panel: the model already got the same text as output. */
+      patch?: string
     }
   | {
       /** An image the user attached to a prompt; the text of the prompt stays in `content`. */
@@ -306,9 +308,21 @@ export type ChatPart =
       type: 'context'
       text: string
     }
+  | {
+      /** Follow-ups for a finished reply; written after the run, never replayed to the model. */
+      id: string
+      type: 'suggestions'
+      items: ChatSuggestion[]
+    }
 
 export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
 export type ChatToolPart = Extract<ChatPart, { type: 'tool' }>
+
+/** A follow-up offered under a finished reply: `label` is the button, `text` what it sends. */
+export type ChatSuggestion = {
+  label: string
+  text: string
+}
 
 /**
  * The same part as the renderer receives it. The bytes stay in the database and are fetched by id
@@ -667,6 +681,15 @@ const isPart = (value: unknown): value is ChatPart => {
     return Array.isArray(value.declarations)
   }
 
+  if (value.type === 'suggestions') {
+    return (
+      Array.isArray(value.items) &&
+      value.items.every(
+        (item) => isRecord(item) && typeof item.label === 'string' && typeof item.text === 'string',
+      )
+    )
+  }
+
   return (
     value.type === 'tool' &&
     typeof value.name === 'string' &&
@@ -674,6 +697,7 @@ const isPart = (value: unknown): value is ChatPart => {
     (value.output === undefined || typeof value.output === 'string') &&
     (value.isError === undefined || typeof value.isError === 'boolean') &&
     (value.durationMs === undefined || typeof value.durationMs === 'number') &&
+    (value.patch === undefined || typeof value.patch === 'string') &&
     (value.images === undefined ||
       (Array.isArray(value.images) &&
         value.images.every(

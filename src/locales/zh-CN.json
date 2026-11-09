@@ -154,6 +154,7 @@
     "imageAlt": "附件图片 {index}",
     "imageUnavailable": "图片无法加载",
     "imageModelHint": "当前模型被标注为纯文本，带图片发送可能失败",
+    "viewDiff": "查看 diff",
     "editCancel": "取消",
     "editingNotice": "正在编辑历史消息，发送后会替换该消息及其之后的内容",
     "regenerate": "重新生成",
@@ -325,6 +326,9 @@
         "baseUrlScheme": "基础地址 \"{url}\" 必须以 http:// 或 https:// 开头",
         "credentialInvalid": "服务商密钥必须是一个有效的凭据 ID",
         "disabledInvalid": "\"disabled\" 字段必须是 true 或 false",
+        "headerNameInvalid": "请求头名称 \"{name}\" 含有 HTTP 不允许的字符",
+        "headerValueInvalid": "请求头 \"{name}\" 的值必须是字符串",
+        "headersInvalid": "自定义请求头必须是「名称到值」的 JSON 对象",
         "nameRequired": "每个服务商都需要一个名称",
         "notFound": "没有配置 ID 为 \"{id}\" 的服务商",
         "notObject": "每个服务商必须是一个 JSON 对象",
@@ -373,6 +377,7 @@
   },
   "settings": {
     "backHome": "返回首页",
+    "modelInherit": "继承当前模型",
     "defaultWorkspace": {
       "label": "新文件的默认目录",
       "hint": "对话没有自己的工作区时，生成的文件保存在这里。",
@@ -382,6 +387,14 @@
     "modelSwitchWarning": {
       "label": "切换模型时提示缓存影响",
       "hint": "对话已有消息时会先询问，因为切换会重建缓存。"
+    },
+    "followUpSuggestions": {
+      "label": "后续建议",
+      "hint": "在完成的回复下显示下一步按钮。每条回复会多一次很短的模型请求。",
+      "model": {
+        "label": "建议生成模型",
+        "hint": "用于生成这些按钮。默认跟随当前对话的模型。"
+      }
     },
     "cli": {
       "installed": "安装成功",
@@ -561,6 +574,11 @@
         "namePlaceholder": "DeepSeek",
         "baseUrl": "API 基础地址",
         "baseUrlPlaceholder": "https://api.deepseek.com/v1",
+        "headers": "自定义请求头",
+        "headersHint": "每次请求这个服务商时都会带上",
+        "headersStored": "以明文保存在 providers.json；同名请求头会覆盖应用发送的所有同名头",
+        "headersJsonInvalid": "请求头不是有效的 JSON：{message}",
+        "headersShapeInvalid": "请求头必须是「名称到字符串值」的 JSON 对象",
         "protocol": "接口格式",
         "thinkingFormat": "思考参数格式",
         "thinkingFormatHint": "把每个思考档位映射到端点要求的参数。自动识别覆盖已知端点；自定义 JSON 按档位逐个填写",
@@ -664,7 +682,7 @@
           "saved": "已保存 {hint}"
         },
         "providers": {
-          "exa": "Exa（免费 / API Key）",
+          "exa": "Exa",
           "deepseek": "DeepSeek",
           "zhipu": "智谱 AI",
           "volcano": "火山引擎",
@@ -674,8 +692,7 @@
       },
       "subagentModel": {
         "label": "探索子代理模型",
-        "hint": "explore 工具用它来跑代码搜索。它只读代码并返回结论，通常用更便宜的模型就够了。所选模型不可用时自动回退为继承",
-        "inherit": "继承当前模型"
+        "hint": "explore 工具用它来跑代码搜索。它只读代码并返回结论，通常用更便宜的模型就够了。所选模型不可用时自动回退为继承"
       },
       "lazy": {
         "badge": "按需加载：加载前提示词里只有它的名称和一行说明",

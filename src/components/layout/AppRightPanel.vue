@@ -26,11 +26,12 @@ const { tabs, activeId, activate, close, openFromPicker } = panel
             role="tab"
             :aria-selected="tab.id === activeId"
             :title="tab.target.path"
-            class="min-w-0 h-7 px-2 flex items-center outline-none self-focus-ring gap-1.5 text-xs truncate max-w-44 motion-safe:transition-colors"
+            class="min-w-0 h-7 px-2 flex items-center font-medium outline-none self-focus-ring gap-1 text-xs truncate max-w-44 motion-safe:transition-colors"
             :class="tab.id === activeId ? 'text-foreground' : 'text-foreground-secondary'"
             @click="activate(tab.id)"
             @click.middle.prevent="close(tab.id)"
           >
+            <ITablerFileDiff v-if="tab.kind === 'diff'" class="size-3 shrink-0" />
             <span>{{ tab.title }}</span>
             <span
               class="cursor-pointer p-1 rounded-sm -me-1 outline-none self-focus-ring hover:bg-background-hover active:bg-background-active motion-safe:transition-colors"

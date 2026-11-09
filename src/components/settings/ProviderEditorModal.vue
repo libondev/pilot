@@ -2,9 +2,11 @@
 import type {
   ModelProvider,
   ProviderDraft,
+  ProviderHeaders,
   ProviderThinkingParams,
   ThinkingParamLevel,
 } from '../../../shared/providers/model-provider-schema.js'
+import type { Diagnostic } from '@codemirror/lint'
 import type { DeepReadonly } from 'vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { isRecord } from '../../../shared/core/guards.js'
@@ -23,6 +25,7 @@ import {
   useKeyringMessage,
 } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
+import { prettyJson } from '../../settings/json-text.js'
 import { useProtocolLabel } from '../../settings/protocol-labels.js'
 import {
   authLabelKey,
@@ -33,6 +36,7 @@ import {
 } from '../../settings/provider-drafts.js'
 import { loadProviderPreset, providerPresets } from '../../settings/provider-presets.js'
 import { thinkingFormatIdOf, useThinkingFormatOptions } from '../../settings/thinking-params.js'
+import CodeEditor from '../editor/CodeEditor.vue'
 import ProviderModelRows from './ProviderModelRows.vue'
 
 const props = defineProps<{ provider: DeepReadonly<ModelProvider> | null }>()
@@ -98,6 +102,26 @@ const thinkingParamsText = reactive<Record<ThinkingParamLevel, string>>({
   max: '',
 })
 
+// JSON while editing; it becomes `headers` only when the draft is saved, so a half-typed map is kept
+const headersText = ref('')
+// Folded away unless the provider already carries headers, because most endpoints need none
+const headersOpen = ref(false)
+
+// PCollapse is heading-sized by default (1.5rem/600); the trigger sits among 12px form labels
+const headersStyle = {
+  '--collapse-padding': '0.5rem',
+  '--collapse-font-size': '0.75rem',
+  '--collapse-font-weight': '500',
+}
+
+// Locale-independent on purpose: it is the JSON shape itself, not prose
+const headersPlaceholder = '{"X-Api-Version": "2024-06-01"}'
+
+const syncHeadersText = () => {
+  headersText.value = draft.value.headers ? JSON.stringify(draft.value.headers, null, 2) : ''
+  headersOpen.value = Boolean(draft.value.headers)
+}
+
 // Picking "custom" has to keep the grid open even while the fields still equal a preset, so the
 // selection is the derived match unless the user is editing the JSON by hand.
 const customEditing = ref(false)
@@ -158,6 +182,7 @@ const reset = () => {
   error.value = ''
   customEditing.value = false
   syncThinkingParamsText(draft.value.thinkingParams)
+  syncHeadersText()
 }
 
 watch(
@@ -236,6 +261,7 @@ const applyPreset = async (value: unknown) => {
     removeKey.value = false
     customEditing.value = false
     syncThinkingParamsText(undefined)
+    syncHeadersText()
     return
   }
 
@@ -249,6 +275,7 @@ const applyPreset = async (value: unknown) => {
   removeKey.value = false
   customEditing.value = false
   syncThinkingParamsText(draft.value.thinkingParams)
+  syncHeadersText()
 }
 
 // One control, two states: the row reads as a removal until it is pressed, then offers the way back,
@@ -291,6 +318,75 @@ const thinkingParamsOfForm = (): ProviderThinkingParams | null => {
   return params
 }
 
+/** Where an editor underline goes: the JSON offset, or the key whose value is not a string. */
+type HeaderIssue = { error: string; from: number; to: number }
+
+const headerIssueOf = (raw: string): HeaderIssue | undefined => {
+  const text = raw.trim()
+
+  if (!text) {
+    return undefined
+  }
+
+  let value: unknown
+
+  try {
+    value = JSON.parse(text)
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause)
+    const reported = /position (\d+)/.exec(message)
+    const from = Math.min(reported ? Number(reported[1]) : 0, raw.length)
+
+    return {
+      error: t('settings.providers.form.headersJsonInvalid', { message }),
+      from,
+      to: Math.min(from + 1, raw.length),
+    }
+  }
+
+  if (!isRecord(value)) {
+    return { error: t('settings.providers.form.headersShapeInvalid'), from: 0, to: raw.length }
+  }
+
+  for (const [name, entry] of Object.entries(value)) {
+    if (typeof entry !== 'string') {
+      const from = Math.max(raw.indexOf(name), 0)
+
+      return {
+        error: t('settings.providers.form.headersShapeInvalid'),
+        from,
+        to: Math.min(from + name.length, raw.length),
+      }
+    }
+  }
+
+  return undefined
+}
+
+const headersOfText = (): ProviderHeaders | undefined => {
+  const text = headersText.value.trim()
+
+  return text ? (JSON.parse(text) as ProviderHeaders) : undefined
+}
+
+// Recomputed per keystroke: the map is small, and the count has to follow the text, not the draft
+const headerIssue = computed(() => headerIssueOf(headersText.value))
+const headerCount = computed(() =>
+  headerIssue.value ? 0 : Object.keys(headersOfText() ?? {}).length,
+)
+
+const headerDiagnostics = (text: string): Diagnostic[] => {
+  const issue = headerIssueOf(text)
+
+  return issue ? [{ from: issue.from, to: issue.to, message: issue.error, severity: 'error' }] : []
+}
+
+const formatHeadersPaste = (raw: string) => {
+  const formatted = prettyJson(raw)
+
+  return 'text' in formatted ? formatted.text : undefined
+}
+
 // The main process owns the rules (shared/providers/model-providers.ts) and rejects with a coded error, which
 // errorText translates, so the form does not repeat the checks.
 const save = async () => {
@@ -306,6 +402,14 @@ const save = async () => {
       return
     }
 
+    // The note sits inside the editor, so a collapsed section has to open for it to be read
+    if (headerIssue.value) {
+      headersOpen.value = true
+      return
+    }
+
+    const headers = headersOfText()
+
     await saveModelProvider({
       ...(props.provider ? { id: props.provider.id } : {}),
       name: draft.value.name,
@@ -313,6 +417,7 @@ const save = async () => {
       protocol: draft.value.protocol,
       auth: draft.value.auth,
       ...(Object.keys(thinkingParams).length > 0 ? { thinkingParams } : {}),
+      ...(headers ? { headers } : {}),
       ...(draft.value.disabled === true ? { disabled: true } : {}),
       models: draft.value.models,
       ...(draft.value.auth === 'api-key' && !removeKey.value && draft.value.apiKey
@@ -482,6 +587,50 @@ const save = async () => {
           </template>
         </div>
       </div>
+
+      <PCollapse
+        class="border-t"
+        :style="headersStyle"
+        :expand="headersOpen"
+        @toggle="headersOpen = !headersOpen"
+      >
+        <template #title>
+          <span class="ps-1 me-2">{{ t('settings.providers.form.headers') }}</span>
+
+          <PBadge v-if="headerCount" variant="gray-subtle">
+            {{ headerCount }}
+          </PBadge>
+        </template>
+
+        <div class="space-y-2 pbe-3 px-1">
+          <div class="flex items-center gap-2 text-xs text-foreground-secondary">
+            {{ t('settings.providers.form.headersHint') }}
+
+            <InfoHint
+              :label="t('settings.providers.form.headers')"
+              :text="t('settings.providers.form.headersStored')"
+            />
+          </div>
+
+          <div class="relative pxd-input--border h-60 overflow-hidden rounded-md bg-background-100">
+            <CodeEditor
+              v-model="headersText"
+              :placeholder="headersPlaceholder"
+              :readonly="saving"
+              language="json"
+              :validate="headerDiagnostics"
+              :format-paste="formatHeadersPaste"
+            />
+
+            <PNote
+              v-if="headerIssue"
+              variant="error"
+              class="absolute inset-x-1 bottom-1 z-1"
+              :text="headerIssue.error"
+            />
+          </div>
+        </div>
+      </PCollapse>
 
       <PNote v-if="error" variant="error">{{ error }}</PNote>
     </div>

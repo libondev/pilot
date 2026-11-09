@@ -26,6 +26,8 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
     'settings.startup.label',
     'settings.tray.label',
     'settings.modelSwitchWarning.label',
+    'settings.followUpSuggestions.label',
+    'settings.followUpSuggestions.model.label',
   ],
   appearance: [
     'settings.motion.label',

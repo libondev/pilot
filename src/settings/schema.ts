@@ -111,6 +111,8 @@ export const settings = {
   chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),
   sendMode: define(settingsKeys.chat.sendMode, z.enum(['queue', 'interject']), 'queue'),
   modelSwitchWarning: define(settingsKeys.chat.modelSwitchWarning, z.boolean(), true),
+  followUpSuggestions: define(settingsKeys.chat.followUpSuggestions, z.boolean(), false),
+  suggestionModel: define(settingsKeys.chat.suggestionModel, z.string().max(200), ''),
   draftIds: define(settingsKeys.chat.drafts, z.record(z.string(), z.string()), {}),
   // Only the tools the user changed, so a tool added later keeps its own default
   toolToggles: define(settingsKeys.tools.toggles, z.record(z.string(), z.boolean()), {}),

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { modelValueOf } from '../../../shared/chat/chat.js'
+import { availableModels } from '../../composables/chat/catalog.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useCliInstaller } from '../../composables/use-cli-installer.js'
 import { defaultWorkspaceDir } from '../../composables/use-default-workspace.js'
@@ -14,6 +16,8 @@ const {
   error: cliError,
   toggle: toggleCli,
 } = useCliInstaller()
+
+const { t } = useI18n()
 
 const defaultDirError = ref('')
 
@@ -51,6 +55,33 @@ const changeModelSwitchWarning = (value: unknown) => {
   }
 }
 
+const changeFollowUpSuggestions = (value: unknown) => {
+  if (typeof value === 'boolean') {
+    void setSetting('followUpSuggestions', value)
+  }
+}
+
+const suggestionModelOptions = computed(() => [
+  { value: '', label: t('settings.modelInherit') },
+  ...availableModels.value.map((model) => ({
+    value: modelValueOf(model),
+    label: `${model.providerName}/${model.modelName}`,
+  })),
+])
+
+// A stored model that no longer resolves falls back to the chat's own, which is what the select shows
+const suggestionModelValue = computed(() => {
+  const stored = appSettings.value.suggestionModel
+
+  return suggestionModelOptions.value.some((option) => option.value === stored) ? stored : ''
+})
+
+const setSuggestionModel = (value: unknown) => {
+  if (typeof value === 'string') {
+    void setSetting('suggestionModel', value)
+  }
+}
+
 const openLogs = () => {
   void api?.log.openFolder()
 }
@@ -63,25 +94,22 @@ const openLogs = () => {
         :label="$t('settings.defaultWorkspace.label')"
         :hint="$t('settings.defaultWorkspace.hint')"
       >
-        <PButton @click="chooseDefaultDir">
+        <PButton
+          v-if="appSettings.defaultWorkspaceDir"
+          size="xs"
+          variant="ghost"
+          @click="resetDefaultDir"
+        >
+          {{ $t('settings.defaultWorkspace.reset') }}
+        </PButton>
+        <PButton size="xs" @click="chooseDefaultDir">
           {{ $t('settings.defaultWorkspace.change') }}
         </PButton>
 
         <template #note>
-          <div class="mbs-1.5 flex flex-wrap items-center gap-2">
-            <span class="text-xs break-all text-foreground-secondary">
-              {{ defaultWorkspaceDir }}
-            </span>
-
-            <PButton
-              v-if="appSettings.defaultWorkspaceDir"
-              variant="ghost"
-              size="xs"
-              @click="resetDefaultDir"
-            >
-              {{ $t('settings.defaultWorkspace.reset') }}
-            </PButton>
-          </div>
+          <span class="text-xs break-all text-foreground-secondary">
+            {{ defaultWorkspaceDir }}
+          </span>
 
           <PNote v-if="defaultDirError" variant="error" :text="defaultDirError" />
         </template>
@@ -144,8 +172,37 @@ const openLogs = () => {
         </template>
       </SettingRow>
 
+      <SettingRow
+        :label="$t('settings.followUpSuggestions.label')"
+        :hint="$t('settings.followUpSuggestions.hint')"
+      >
+        <template #default="{ labelId }">
+          <PToggle
+            :model-value="appSettings.followUpSuggestions"
+            :aria-labelledby="labelId"
+            @change="changeFollowUpSuggestions"
+          />
+        </template>
+      </SettingRow>
+
+      <SettingRow
+        :label="$t('settings.followUpSuggestions.model.label')"
+        :hint="$t('settings.followUpSuggestions.model.hint')"
+      >
+        <template #default="{ labelId }">
+          <PSelect
+            class="w-40"
+            position="bottom-end"
+            :model-value="suggestionModelValue"
+            :options="suggestionModelOptions"
+            :aria-labelledby="labelId"
+            @update:model-value="setSuggestionModel"
+          />
+        </template>
+      </SettingRow>
+
       <SettingRow :label="$t('settings.log.label')" :hint="$t('settings.log.hint')">
-        <PButton @click="openLogs">{{ $t('settings.log.open') }}</PButton>
+        <PButton size="xs" @click="openLogs">{{ $t('settings.log.open') }}</PButton>
       </SettingRow>
     </div>
   </SettingsSection>

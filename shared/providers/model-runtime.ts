@@ -11,6 +11,7 @@ import type {
   ModelCost,
   Models,
   ProviderAuth,
+  ProviderHeaders,
   ProviderStreams,
   ThinkingLevelMap,
 } from '@earendil-works/pi-ai'
@@ -166,6 +167,40 @@ const providerAuth = (provider: ModelProvider, resolveKey: ProviderKeyResolver):
   },
 })
 
+/**
+ * pi's last hook before dispatch: it runs after auth and request headers, and adapters merge the result
+ * above their own identity, model and session-affinity headers, so a provider value wins over all of
+ * them. Only body headers the SDK writes afterwards (`content-type`) still win. Names are compared
+ * case-insensitively, like pi does.
+ */
+export const providerHeaderOverride = (
+  headers: ProviderHeaders | undefined,
+): { transformHeaders?: (assembled: ProviderHeaders) => ProviderHeaders } => {
+  if (!headers) {
+    return {}
+  }
+
+  return {
+    transformHeaders: (assembled) => {
+      const merged: ProviderHeaders = { ...assembled }
+
+      for (const [name, value] of Object.entries(headers)) {
+        const lower = name.toLowerCase()
+
+        for (const existing of Object.keys(merged)) {
+          if (existing.toLowerCase() === lower) {
+            delete merged[existing]
+          }
+        }
+
+        merged[name] = value
+      }
+
+      return merged
+    },
+  }
+}
+
 export const createModelRuntime = (
   providers: ModelProvider[],
   resolveKey: ProviderKeyResolver,
@@ -185,6 +220,7 @@ export const createModelRuntime = (
         id: provider.id,
         name: provider.name,
         baseUrl: provider.baseUrl,
+        ...(provider.headers ? { headers: provider.headers } : {}),
         auth: providerAuth(provider, resolveKey),
         models: provider.models.map((model) => toPiModel(provider, model, thinkingParams)),
         api: providerStreams(provider.protocol),
