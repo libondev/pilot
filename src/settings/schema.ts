@@ -11,6 +11,11 @@ import { pathSourceCodec } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { zoomPercents } from '../../shared/settings/zoom.js'
 import {
+  advisorTurnsBounds,
+  advisorTurnsDefault,
+  clampAdvisorTurns,
+} from '../../shared/tools/advisor-context.js'
+import {
   clampToolLimit,
   toolLimitBounds,
   toolLimitDefaults,
@@ -67,6 +72,17 @@ const countCodec = (limit: ToolLimit) => {
     encode: (value) => clampToolLimit(value, limit),
   })
 }
+
+// The advisor reads the newest turns; 0 sends everything, which is also what a hand-edited file
+// means when the number makes no sense
+const advisorTurnsCodec = z.codec(
+  z.number(),
+  z.number().int().min(advisorTurnsBounds.min).max(advisorTurnsBounds.max),
+  {
+    decode: clampAdvisorTurns,
+    encode: clampAdvisorTurns,
+  },
+)
 
 // A level belongs to a model, so the file keeps one entry per model and an entry that no longer
 // makes sense is dropped instead of invalidating the others.
@@ -146,6 +162,14 @@ export const settings = {
   toolApprovals: define(settingsKeys.tools.approvals, approvalRulesCodec, []),
   // The model the explore sub-agent runs on, spelled "provider/model"; empty is "inherit"
   toolsSubagentModel: define(settingsKeys.tools.subagentModel, z.string().max(200), ''),
+  // The model the advisor consults; empty falls back to the chat's own model
+  toolsAdvisorModel: define(settingsKeys.tools.advisorModel, z.string().max(200), ''),
+  // How many of the newest turns the advisor reads; one turn is one user message with its reply
+  toolsAdvisorTurns: define(
+    settingsKeys.tools.advisorTurns,
+    advisorTurnsCodec,
+    advisorTurnsDefault,
+  ),
   // Which service web_search queries; Exa works without a key
   webSearchProvider: define(
     settingsKeys.tools.webSearchProvider,

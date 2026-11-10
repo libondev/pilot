@@ -1,8 +1,10 @@
 import type { ChatContainer, ChatEvent } from '../../../shared/chat/chat.js'
 import type { ElectronApi } from '../../../shared/ipc/ipc-api.js'
+import { defaultChatContainerId } from '../../../shared/chat/chat.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { refreshChatCatalog } from './catalog.js'
+import { adoptDraftOf } from './drafts.js'
 import { dispatchChatEvent, dispatchSessionsChanged } from './session.js'
 import { containers, refreshChatState, requestError, sessions } from './state.js'
 
@@ -109,6 +111,8 @@ export const removeChatContainer = async (id: string) => {
 
   try {
     await api.chat.removeContainer(id)
+    // The store moves the unsent text to the built-in workspace; its id follows it there
+    adoptDraftOf(id, defaultChatContainerId)
   } catch (cause) {
     requestError.value = errorText(cause)
   }

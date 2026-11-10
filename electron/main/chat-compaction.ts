@@ -275,9 +275,16 @@ const replayFrom = (
  * `Date.now()`: the bytes of a request have to be identical between turns, and a usage anchor older
  * than this prefix stops counting as an anchor in the estimate below.
  */
+/**
+ * The wrapper is a fixed string, and the advisor recognises it to keep the summary when it cuts the
+ * conversation down to its newest turns.
+ */
+export const compactionSummaryPrefix =
+  'The conversation history before this point was compacted into the following summary:'
+
 const summaryMessage = (compaction: ChatContextCompaction): UserMessage => ({
   role: 'user',
-  content: `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${compaction.summary}\n</summary>`,
+  content: `${compactionSummaryPrefix}\n\n<summary>\n${compaction.summary}\n</summary>`,
   timestamp: Date.parse(compaction.compactedAt) || 0,
 })
 

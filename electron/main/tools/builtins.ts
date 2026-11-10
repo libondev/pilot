@@ -18,6 +18,7 @@ type BuiltinDefinition = {
   name: string
   create: (cwd: string) => AgentTool<any>
   locked?: boolean
+  core?: boolean
 }
 
 const definitions: BuiltinDefinition[] = [
@@ -28,7 +29,8 @@ const definitions: BuiltinDefinition[] = [
   { name: 'write', create: createWriteTool },
   { name: 'grep', create: createGrepTool },
   // `find` is ours (tools/find.ts): pi's shells out to `fd`, which it has to download
-  { name: 'ls', create: createLsTool },
+  // On demand: a single folder listing is one search away, and `find` covers the rest
+  { name: 'ls', create: createLsTool, core: false },
 ]
 
 /**
@@ -91,11 +93,11 @@ const withResolvedPath = (
   }
 }
 
-// Core: pi's file tools are few and almost always useful, so lazy loading should not defer them
+// Core by default: pi's file tools are few and almost always useful
 export const builtinModules: ToolModule[] = definitions.map((definition) => ({
   name: definition.name,
   group: 'workspace',
   locked: definition.locked === true,
-  core: true,
+  core: definition.core !== false,
   create: (host) => withResolvedPath(definition.create(host.cwd), host.resolvePath),
 }))

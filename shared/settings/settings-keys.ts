@@ -59,6 +59,10 @@ export const settingsKeys = {
     approvals: 'tools.approvals',
     // The model the explore sub-agent runs on, encoded "provider/model"; empty is "inherit"
     subagentModel: 'tools.subagentModel',
+    // The model the advisor tool consults, same encoding; empty consults the chat's own model
+    advisorModel: 'tools.advisorModel',
+    // How many of the newest turns the advisor reads; 0 sends the whole conversation
+    advisorTurns: 'tools.advisorTurns',
     // Which service web_search queries; "exa" is the keyless default
     webSearchProvider: 'tools.webSearchProvider',
   },

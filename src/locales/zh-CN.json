@@ -67,8 +67,8 @@
     "interrupted": "这条回复因应用意外关闭而中断，以上是最后一次保存的快照",
     "stopped": "你停止了这条回复",
     "tokens": "{count} tokens",
-    "contextUsage": "{used} / {limit} tokens · 剩余 {percent}%",
-    "contextUsageEstimated": "≈ {used} / {limit} tokens · 剩余 {percent}%",
+    "contextUsage": "{used} / {limit} tokens · 已用 {percent}%",
+    "contextUsageEstimated": "≈ {used} / {limit} tokens · 已用 {percent}%",
     "contextUsageUnknown": "— / {limit} tokens",
     "cacheHitRate": "缓存命中率 {percent}%",
     "context": {
@@ -87,6 +87,7 @@
       "compactFailed": "历史压缩失败，未做任何改动"
     },
     "duration": "{seconds} 秒",
+    "outputSpeed": "{rate} tok/s",
     "editMessage": "编辑消息",
     "fork": "从此处分叉",
     "rollback": "回滚到此消息",
@@ -102,7 +103,7 @@
     },
     "refreshContext": {
       "title": "刷新提示词与工具集",
-      "description": "下一条消息将按当前设置重建提示词与工具集，模型侧已缓存的上下文前缀会失效并全量重新计费。",
+      "description": "下一条消息将按当前设置重建提示词与工具集，模型侧已缓存的上下文前缀会失效并全量重新计费。提示词与工具集在会话开始时冻结；规则文件（AGENTS.md、skills 或自定义指令）变化后，需要在这里手动刷新才会生效。",
       "cancel": "取消",
       "confirm": "刷新"
     },
@@ -130,12 +131,19 @@
       "skills": "技能",
       "noMatch": "没有匹配项"
     },
+    "insert": {
+      "label": "添加",
+      "files": "文件…",
+      "commands": "命令",
+      "context": "上下文"
+    },
     "builtin": {
       "commit": "提交当前改动，提交信息跟随仓库历史风格",
       "debug": "从证据出发：复现、假设、验证，再说明根因",
       "feat": "先找现有实现：优先复用仓库与社区的成熟方案，避免重复造轮子",
       "grill": "逐轮访谈需求，直到设计决策全部明确",
       "plan": "只做调研并给出实施计划，不修改任何内容",
+      "ping": "以最小请求测试当前选中的模型能否正常调用",
       "refactor": "审计并重构指定功能：契约漂移、过度设计、历史债务与重复代码",
       "pull": "拉取远端的最新改动",
       "push": "推送当前分支到远端",
@@ -694,6 +702,14 @@
         "label": "探索子代理模型",
         "hint": "explore 工具用它来跑代码搜索。它只读代码并返回结论，通常用更便宜的模型就够了。所选模型不可用时自动回退为继承"
       },
+      "advisorModel": {
+        "label": "顾问模型",
+        "hint": "advisor 工具咨询的模型。选一个至少和当前对话一样强的：它只在值得复核的决策点被问到，但每次都会重发它读取的那几轮。留空则使用当前对话的模型"
+      },
+      "advisorTurns": {
+        "label": "顾问读取轮数",
+        "hint": "顾问读取最近 N 轮：一轮是一条用户消息加上助理对它的全部回复（含其中的工具调用，不是一次工具调用算一轮）。0 表示整段对话，当前进行中的这一轮始终包含在内"
+      },
       "lazy": {
         "badge": "按需加载：加载前提示词里只有它的名称和一行说明",
         "hint": "每个对话只带核心工具，助手需要时再加载其余工具。从新开的对话开始生效",
@@ -764,6 +780,10 @@
     "explore": {
       "description": "在独立的上下文里搜索和阅读代码，只返回结论",
       "label": "探索（子代理）"
+    },
+    "advisor": {
+      "description": "在关键决策点咨询更强的模型；它读取整个对话，只返回建议",
+      "label": "顾问（第二意见）"
     },
     "read": {
       "description": "打开文件，可指定行范围",

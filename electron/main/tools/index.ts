@@ -64,13 +64,15 @@ export const toolLimits = () => {
 const isEnabled = (module: ToolModule, toggles: ToolToggles) =>
   module.locked === true || (toggles[module.name] ?? module.defaultEnabled ?? true)
 
-/** The index lists names, so one sentence per tool is enough; the schema arrives on load. */
+/** The index carries one line per tool, so its first sentence and a hard cap are enough. */
 const summaryLimit = 200
 
 const summaryOf = (description: string) => {
-  const end = description.indexOf('. ')
+  // One entry is one line, and an MCP server is free to send its description with line breaks
+  const text = description.replace(/\s+/g, ' ').trim()
+  const end = text.indexOf('. ')
   // A description with no sentence break would otherwise reach the prompt whole
-  const sentence = end === -1 ? description : description.slice(0, end + 1)
+  const sentence = end === -1 ? text : text.slice(0, end + 1)
 
   return sentence.length > summaryLimit ? `${sentence.slice(0, summaryLimit)}…` : sentence
 }
@@ -124,8 +126,12 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
   const byName = new Map(modules.map((module) => [module.name, module]))
   const previouslyLoaded = lazy ? loadedBySession.get(options.sessionId) : undefined
 
+  // A sub-agent's whitelist is the whole declaration: it has no way to load anything later
   const isDeclared = (module: ToolModule) =>
-    !lazy || module.core === true || previouslyLoaded?.has(module.name) === true
+    options.only !== undefined ||
+    !lazy ||
+    module.core === true ||
+    previouslyLoaded?.has(module.name) === true
 
   // A frozen list is the whole answer, disabled tools included: they stay declared so the prefix is
   // unchanged, and `disabled` is what refuses the call when the model asks for one anyway.
@@ -149,8 +155,19 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     const added: Toolset['tools'] = []
     const already: string[] = []
     const unknown: string[] = []
+    // Pull in companions that are still loadable; a set keeps a name asked for twice from being
+    // reported as both added and already loaded
+    const requests = [
+      ...new Set(
+        names.flatMap((name) => {
+          const companions = pending.has(name) ? (byName.get(name)?.loadsWith ?? []) : []
 
-    for (const name of names) {
+          return [name, ...companions.filter((companion) => pending.has(companion))]
+        }),
+      ),
+    ]
+
+    for (const name of requests) {
       const tool = pending.get(name)
 
       if (!tool) {
@@ -177,9 +194,18 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
   }
 
   const catalog = (): DeferredTool[] =>
-    [...pending.values()]
-      .map((tool) => ({ name: tool.name, description: summaryOf(tool.description) }))
-      .sort((left, right) => left.name.localeCompare(right.name))
+    [...pending.entries()]
+      .map(([name, tool]) => ({
+        name,
+        description: summaryOf(tool.description),
+        serverId: byName.get(name)?.serverId,
+      }))
+      // Built-ins first, so a server's tools cannot crowd the summarised part of the index
+      .sort(
+        (left, right) =>
+          Number(Boolean(left.serverId)) - Number(Boolean(right.serverId)) ||
+          left.name.localeCompare(right.name),
+      )
   const tools = declared.map((module) => module.create(host))
   // A frozen conversation keeps `tool_search` exactly where it was: it is the last declaration on
   // the first turn, so its presence is decided by that list rather than by what is left to load.

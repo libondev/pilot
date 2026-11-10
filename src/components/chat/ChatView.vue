@@ -54,8 +54,14 @@ const {
   editing: composerEditing,
 } = chat
 
-// The conversation's own failure first, then one from a list-level action, which has no other place
-const bannerError = computed(() => chatError.value || rollbackFailure.value || requestError.value)
+// The conversation's own failure first, then one from a list-level action, which has no other place.
+const bannerError = computed(
+  () =>
+    chatError.value ||
+    (activeChat.value?.error ? errorText(activeChat.value.error) : '') ||
+    rollbackFailure.value ||
+    requestError.value,
+)
 
 const router = useRouter()
 const { t, d } = useI18n()
@@ -170,13 +176,22 @@ useHotkey('Mod+W', switchConversation, { preventDefault: true })
 
 const modelUnavailable = computed(() => !chatCatalogLoading.value && !availableModels.value.length)
 
-// The streamed reply has no message row yet, so it rides as a synthetic last item: the virtual list then owns every bubble, and its growth keeps the view pinned to the bottom.
+// The reply being written has no finished row yet, so it rides as a synthetic last item.
 const streamingItem = { id: '__streaming__', kind: 'streaming' as const }
 
 const chatItems = computed(() => {
   const messages = activeChat.value?.session.messages ?? []
 
-  return chatStreaming.value ? [...messages, streamingItem] : messages
+  if (!chatStreaming.value) {
+    return messages
+  }
+
+  // The finished reply can land one event before `streaming` clears; hide it until then
+  const pending = chatReplyId.value
+    ? messages.filter((item) => item.id !== chatReplyId.value)
+    : messages
+
+  return [...pending, streamingItem]
 })
 
 const tocEntries = computed<ChatTocEntry[]>(() => {
@@ -279,6 +294,10 @@ const imagesFor = (parts?: readonly ChatPartRef[]): ChatImagePartRef[] =>
 
 const durationText = (ms: number) => t('chat.duration', { seconds: (ms / 1000).toFixed(1) })
 
+// `ms` is the token span, not the request: the wait for the first token is not part of the rate
+const speedText = (output: number, ms: number) =>
+  t('chat.outputSpeed', { rate: (output / (ms / 1000)).toFixed(1) })
+
 const completedText = (iso: string) => {
   const at = new Date(iso)
   const format =
@@ -337,6 +356,7 @@ const regenerate = (messageId: string) => {
   }
 
   regenerating.value = true
+  bubbleGroupRef.value?.forceStickToBottom()
   void chat.regenerate().finally(() => {
     regenerating.value = false
   })
@@ -484,7 +504,6 @@ onMounted(() => {
           <template #item="{ item }">
             <PBubble
               v-if="item.kind === 'streaming'"
-              v-memo="[item]"
               role="assistant"
               variant="ghost"
               class="min-h-[4.25rem]"
@@ -505,7 +524,7 @@ onMounted(() => {
 
             <PBubble
               v-else
-              v-memo="[item]"
+              v-memo="[item.id]"
               :role="item.role"
               :variant="item.role === 'user' ? 'secondary' : 'ghost'"
               class="min-h-[4.25rem]"
@@ -564,16 +583,6 @@ onMounted(() => {
                 </div>
 
                 <div class="flex items-center gap-1 text-foreground-secondary ps-2 -mbs-2">
-                  <PCopyButton
-                    v-if="!item.error && item.content"
-                    icon
-                    size="xxs"
-                    variant="ghost"
-                    class="text-gray-900"
-                    :text="item.content"
-                    :title="t('chat.copy')"
-                  />
-
                   <PButton
                     v-if="lastReplyId === item.id && !archived"
                     icon
@@ -585,6 +594,16 @@ onMounted(() => {
                   >
                     <ITablerRefresh class="text-gray-900" />
                   </PButton>
+
+                  <PCopyButton
+                    v-if="!item.error && item.content"
+                    icon
+                    size="xxs"
+                    variant="ghost"
+                    class="text-gray-900"
+                    :text="item.content"
+                    :title="t('chat.copy')"
+                  />
 
                   <PButton
                     v-if="!item.error && item.content && !archived"
@@ -610,6 +629,10 @@ onMounted(() => {
 
                   <span v-if="item.durationMs" class="meta-info-item">
                     {{ durationText(item.durationMs) }}
+                  </span>
+
+                  <span v-if="item.usage?.output && item.decodeMs" class="meta-info-item">
+                    {{ speedText(item.usage.output, item.decodeMs) }}
                   </span>
 
                   <span v-if="item.model" class="meta-info-item">

@@ -290,6 +290,7 @@ onBeforeUnmount(() => {
 }
 
 .code-editor .pxd-editor .cm-scroller {
+  scrollbar-gutter: stable;
   font-family: var(--font-mono, ui-monospace, Menlo, monospace);
   line-height: 1.6;
 }
@@ -316,6 +317,9 @@ onBeforeUnmount(() => {
 }
 
 .code-editor .pxd-editor .cm-gutters {
+  min-width: 3rem;
+  flex-shrink: 0;
+  flex-direction: row-reverse;
   background-color: transparent !important;
   border: none !important;
   color: var(--color-foreground-secondary);

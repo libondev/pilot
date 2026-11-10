@@ -53,6 +53,21 @@ export const mentionChatFiles = async (
   }
 }
 
+/** The native picker, for paths a person cannot type. Empty when the dialog was cancelled. */
+export const pickChatFiles = async (): Promise<readonly string[]> => {
+  if (!api) {
+    return []
+  }
+
+  try {
+    return await api.files.pickMany()
+  } catch (cause) {
+    api.log.error('files:pickMany failed', String(cause))
+
+    return []
+  }
+}
+
 /** A mention was inserted: the main process counts it, and later searches lift the file. */
 export const recordChatFileUse = (roots: readonly WorkspaceRoot[], path: string) => {
   if (!api || !path) {

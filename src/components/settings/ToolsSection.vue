@@ -9,6 +9,7 @@ import type { WebSearchProviderId } from '../../../shared/tools/web-search.js'
 import { computed, onMounted, ref } from 'vue'
 import ITablerPackage from '~icons/tabler/package'
 import { modelValueOf } from '../../../shared/chat/chat.js'
+import { advisorTurnsBounds, clampAdvisorTurns } from '../../../shared/tools/advisor-context.js'
 import { lazySuggestionThreshold } from '../../../shared/tools/tool-catalog.js'
 import { toolLimitBounds } from '../../../shared/tools/tool-limits.js'
 import {
@@ -245,7 +246,7 @@ const toggleLazy = (value: unknown) => {
   }
 }
 
-const subagentModelOptions = computed(() => [
+const modelOptions = computed(() => [
   { value: '', label: t('settings.modelInherit') },
   ...availableModels.value.map((model) => ({
     value: modelValueOf(model),
@@ -253,17 +254,23 @@ const subagentModelOptions = computed(() => [
   })),
 ])
 
-// The sub-agent's model. A stored value that no longer resolves — the model was removed, its
-// provider disabled — falls back to inherit, and the select shows that rather than a dead entry.
-const subagentModelValue = computed(() => {
-  const stored = appSettings.value.toolsSubagentModel
+// A stored value that no longer resolves — the model was removed, its provider disabled — falls
+// back to inherit, and the select shows that rather than a dead entry.
+const knownModel = (stored: string) =>
+  modelOptions.value.some((option) => option.value === stored) ? stored : ''
 
-  return subagentModelOptions.value.some((option) => option.value === stored) ? stored : ''
-})
+const subagentModelValue = computed(() => knownModel(appSettings.value.toolsSubagentModel))
+const advisorModelValue = computed(() => knownModel(appSettings.value.toolsAdvisorModel))
 
-const setSubagentModel = (value: unknown) => {
+const setModelSetting = (key: 'toolsSubagentModel' | 'toolsAdvisorModel', value: unknown) => {
   if (typeof value === 'string') {
-    void setSetting('toolsSubagentModel', value)
+    void setSetting(key, value)
+  }
+}
+
+const setAdvisorTurns = (value: unknown) => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    void setSetting('toolsAdvisorTurns', clampAdvisorTurns(value))
   }
 }
 
@@ -360,9 +367,39 @@ const revoke = (rule: ApprovalRule) => {
             class="w-40"
             position="bottom-end"
             :model-value="subagentModelValue"
-            :options="subagentModelOptions"
+            :options="modelOptions"
             :aria-labelledby="labelId"
-            @update:model-value="setSubagentModel"
+            @update:model-value="(value) => setModelSetting('toolsSubagentModel', value)"
+          />
+        </template>
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.tools.advisorModel.label')"
+        :hint="t('settings.tools.advisorModel.hint')"
+      >
+        <template #default="{ labelId }">
+          <PSelect
+            class="w-40"
+            position="bottom-end"
+            :model-value="advisorModelValue"
+            :options="modelOptions"
+            :aria-labelledby="labelId"
+            @update:model-value="(value) => setModelSetting('toolsAdvisorModel', value)"
+          />
+        </template>
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.tools.advisorTurns.label')"
+        :hint="t('settings.tools.advisorTurns.hint')"
+      >
+        <template #default="{ labelId }">
+          <PNumberInput
+            :model-value="appSettings.toolsAdvisorTurns"
+            :min="advisorTurnsBounds.min"
+            :max="advisorTurnsBounds.max"
+            class="w-40"
+            :aria-labelledby="labelId"
+            @change="setAdvisorTurns"
           />
         </template>
       </SettingRow>

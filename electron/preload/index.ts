@@ -141,6 +141,7 @@ const api: ElectronApi = {
     mention: (paths: string[]) => invoke<string[]>(ipcChannels.files.mention, paths),
     read: (path: string) => invoke<FilePreviewResult>(ipcChannels.files.read, path),
     pick: () => invoke<string>(ipcChannels.files.pick),
+    pickMany: () => invoke<string[]>(ipcChannels.files.pickMany),
   },
   credentials: {
     status: () => invoke<CredentialStatus>(ipcChannels.credentials.status),

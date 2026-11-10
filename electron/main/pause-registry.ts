@@ -1,28 +1,29 @@
+import type { ChatWaitingKind } from '../../shared/chat/chat.js'
 import { randomUUID } from 'node:crypto'
 
 /**
- * A request a run is parked on until the user answers: a questionnaire, a budget extension or a tool
- * approval. A session has at most one run in flight, so it has at most one pending request; the
- * registry is keyed twice because the renderer answers by request id while the state the sidebar
- * draws is read by session id.
- *
- * Nothing here survives the process: a request that outlived its run has no answer to give, and the
- * recovery that marks that run interrupted is the right outcome for it.
+ * A request a run is parked on: a question, a budget extension or a tool approval. One per session,
+ * answered by request id and read by session id. Nothing survives the process.
  */
 
-/** What an aborted run settles with: it must not be left waiting on a card nobody can answer. */
+/** The kind of pause each session is holding; the one place exclusivity is enforced and read. */
+const occupied = new Map<string, ChatWaitingKind>()
+
+/** The kind of pause a session is holding, if any. */
+export const pauseKindOf = (sessionId: string) => occupied.get(sessionId)
+
+/** What an aborted run settles with. */
 export type AbortOutcome<A> = { resolve: A } | { reject: Error }
 
 export type PauseEntry<P, A, M> = {
   sessionId: string
   pause: P
-  /** Whatever acting on the answer needs, kept out of `pause` so it never reaches the renderer. */
+  /** What acting on the answer needs; never reaches the renderer. */
   meta: M | undefined
   answer: (value: A) => void
 }
 
 export type PauseRegistry<P extends { requestId: string }, A, M = undefined> = {
-  /** The request a session is waiting on, or undefined when its run needs nothing from the user. */
   pauseOf: (sessionId: string) => P | undefined
   /** Publishes the request; `notify` runs as it appears and again as it goes. */
   ask: (input: {
@@ -37,6 +38,7 @@ export type PauseRegistry<P extends { requestId: string }, A, M = undefined> = {
 }
 
 export const createPauseRegistry = <P extends { requestId: string }, A, M = undefined>(
+  kind: ChatWaitingKind,
   onAbort: () => AbortOutcome<A>,
 ): PauseRegistry<P, A, M> => {
   const pending = new Map<string, PauseEntry<P, A, M>>()
@@ -51,9 +53,12 @@ export const createPauseRegistry = <P extends { requestId: string }, A, M = unde
 
     pending.delete(requestId)
 
-    // A newer request in the same session may have taken the slot over already
     if (waiting.get(entry.sessionId) === requestId) {
       waiting.delete(entry.sessionId)
+    }
+
+    if (occupied.get(entry.sessionId) === kind) {
+      occupied.delete(entry.sessionId)
     }
   }
 
@@ -65,7 +70,18 @@ export const createPauseRegistry = <P extends { requestId: string }, A, M = unde
 
   const ask: PauseRegistry<P, A, M>['ask'] = (input) =>
     new Promise<A>((resolve, reject) => {
+      const held = occupied.get(input.sessionId)
+
+      // Two pauses at once is a bug; reject instead of replacing the card on screen
+      if (held) {
+        reject(new Error(`The conversation is already waiting on a ${held} answer.`))
+
+        return
+      }
+
       const requestId = randomUUID()
+
+      occupied.set(input.sessionId, kind)
 
       const settle = () => {
         release(requestId)

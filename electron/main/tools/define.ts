@@ -62,6 +62,8 @@ type ToolDefinition<TSchema extends z.ZodType> = {
   locked?: boolean
   /** Declared from the start even while lazy loading is on. */
   core?: boolean
+  /** Loaded alongside this tool; see `ToolModule`. */
+  loadsWith?: readonly string[]
   /** Receives the arguments already parsed against `schema`. */
   execute: (
     params: z.infer<TSchema>,
@@ -78,6 +80,7 @@ export const defineTool = <TSchema extends z.ZodType>(
   defaultEnabled: definition.defaultEnabled,
   locked: definition.locked,
   core: definition.core,
+  loadsWith: definition.loadsWith,
   guideline: definition.guideline,
   create: (host) => ({
     name: definition.name,

@@ -59,12 +59,13 @@ const systemPromptOf = (roots: readonly NamedRoot[]) =>
     .join('\n\n')
 
 /**
- * The model the sub-agent runs on. The user's pick wins while it still resolves; a model that was
- * removed, or whose provider is disabled, falls back to the conversation's own model. A provider
- * that exists but has no key is *not* fallen back from: that failure surfaces, because silently
- * switching models would hide a broken configuration.
+ * The model a side job runs on — the explore sub-agent, the advisor, the follow-up suggestions. The
+ * user's pick wins while it still resolves; a model that was removed, or whose provider is disabled,
+ * falls back to the conversation's own model. A provider that exists but has no key is *not* fallen
+ * back from: that failure surfaces, because silently switching models would hide a broken
+ * configuration.
  */
-export const subagentModelOf = (input: {
+export const configuredModelOf = (input: {
   providers: readonly ModelProvider[]
   models: Models
   fallback: Model<Api>

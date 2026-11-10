@@ -369,8 +369,10 @@ const readableHtml = (html: string, url: string) => {
   }
 }
 
+export const webFetchName = 'web_fetch'
+
 export const webFetchModule = defineTool({
-  name: 'web_fetch',
+  name: webFetchName,
   label: 'Fetch a web page',
   description: [
     'Download a web page and return its readable content as Markdown.',

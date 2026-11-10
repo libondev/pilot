@@ -12,10 +12,15 @@ import { builtinSystemPromptDir } from './builtin-assets.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last.
 // Bump this when a generated block changes too: the fingerprint below only covers the static files.
-export const systemPromptVersion = 4
+export const systemPromptVersion = 5
 
-// Past this the index costs more than the schemas it spares; the rest is reachable through tool_search.
-const deferredIndexLimit = 12
+// Past this many entries a one-line summary costs more than the schema it spares; the rest is
+// reachable through tool_search.
+const deferredDetailLimit = 12
+
+// Bare names are cheap, and a name the model never sees is a tool it cannot search for: only a
+// pathological set reaches this cap.
+const deferredNameLimit = 120
 
 export type PromptBlocks = {
   identity: string
@@ -161,18 +166,22 @@ const searchableHint = (deferred: Toolset['deferred']) => {
     return ''
   }
 
-  const listed = deferred
-    .slice(0, deferredIndexLimit)
-    .map((tool) => tool.name)
-    .join(', ')
-  const rest = deferred.length - deferredIndexLimit
+  // A summary line is what lets the model pick the right tool without a search; names past that
+  // are still listed, because a tool the model has never heard of is one it will not search for
+  const detailed = deferred
+    .slice(0, deferredDetailLimit)
+    .map((tool) => (tool.description ? `- ${tool.name}: ${tool.description}` : `- ${tool.name}`))
+  const named = deferred.slice(deferredDetailLimit, deferredNameLimit).map((tool) => tool.name)
+  const rest = deferred.length - deferredNameLimit
 
   // A frozen prompt replays this list for the whole conversation, so it must stay true once a tool
   // has been loaded: describe the start of the conversation and point at the current request.
   return tag(
     'deferred-tools',
     [
-      `At the start of this conversation these tools were available but not declared: ${listed}.`,
+      'At the start of this conversation these tools were available but not declared:',
+      ...detailed,
+      named.length ? `Also available: ${named.join(', ')}.` : '',
       rest > 0 ? `${rest} more were not listed here.` : '',
       'When you need a tool you do not see declared in this request, search a keyword with `tool_search`; the best matches load automatically and are callable from your next step.',
       'A search that finds nothing is not a dead end: try other English words.',

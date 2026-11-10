@@ -16,7 +16,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 32
+const schemaVersion = 33
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
@@ -70,7 +70,7 @@ export const sessionsColumns =
 
 // Shared by the live insert and the copy: a column added to the table has one list to join, not two.
 export const messagesColumns =
-  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, finished'
+  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms, finished'
 
 const schema = `
 create table if not exists containers (
@@ -114,7 +114,10 @@ create table if not exists messages (
   -- 0 while a run is still writing this reply: the row exists from the first token, so a request
   -- rebuilt at any moment is the whole conversation
   finished           integer not null default 1,
+  -- From the request going out to the answer ending, so it also counts the wait for the first token
   duration_ms        integer,
+  -- First token out to last token in: the rate of what the model wrote, not of the wait before it
+  decode_ms          integer,
   unique (session_id, seq)
 ) strict;
 
@@ -222,6 +225,8 @@ const addedColumns = [
   },
   // Null on every reply written before the duration was recorded.
   { table: 'messages', column: 'duration_ms', definition: 'integer' },
+  // Null on every reply written before the decode clock was kept.
+  { table: 'messages', column: 'decode_ms', definition: 'integer' },
   { table: 'messages', column: 'cache_read_tokens', definition: 'integer' },
   { table: 'messages', column: 'cache_write_tokens', definition: 'integer' },
   // Null on every reply written before the prompt was split into its parts.

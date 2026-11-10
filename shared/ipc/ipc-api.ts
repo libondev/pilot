@@ -176,6 +176,8 @@ export type ElectronApi = {
     read: (path: string) => Promise<FilePreviewResult>
     /** Opens the native picker for one file. Empty when the user cancels. */
     pick: () => Promise<string>
+    /** Opens it for several, for the composer to mention. Empty when the user cancels. */
+    pickMany: () => Promise<string[]>
   }
   credentials: {
     status: () => Promise<CredentialStatus>

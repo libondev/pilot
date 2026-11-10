@@ -4,23 +4,33 @@ import { i18n } from '../../i18n/index.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { attachmentSrc } from './attachments.js'
 
-/**
- * Image bytes by part id. A state event carries an image part without its bytes — the state holds
- * the whole conversation, and every emit would otherwise clone every picture into the window — so a
- * picture is read from the database the first time it is drawn and kept while the window lives.
- */
+/** Image bytes by part id; events carry the id only, so bytes are read on first draw. */
 const cache = new Map<string, ChatImage>()
+
+/** Cached pictures before the least recently used one is dropped. */
+const maxCachedImages = 32
+
+/** Re-inserted on access, so the first key is the least recently used. */
+const keep = (id: string, image: ChatImage) => {
+  cache.delete(id)
+  cache.set(id, image)
+
+  if (cache.size > maxCachedImages) {
+    const oldest = cache.keys().next().value
+
+    if (oldest !== undefined) {
+      cache.delete(oldest)
+    }
+  }
+}
 
 // Two draws of the same picture (the bubble and the preview it opens) share one request
 const pending = new Map<string, Promise<ChatImage | undefined>>()
 
-/**
- * Seeds the cache from bytes that arrived with a part. A tool part is broadcast whole when its call
- * finishes, so the picture is in hand before the first state snapshot strips it.
- */
+/** Seeds the cache from bytes that arrived with a part. */
 export const rememberImage = (image: { id: string; mimeType: string; data?: string }) => {
-  if (image.data && !cache.has(image.id)) {
-    cache.set(image.id, { mimeType: image.mimeType, data: image.data })
+  if (image.data) {
+    keep(image.id, { mimeType: image.mimeType, data: image.data })
   }
 }
 
@@ -28,6 +38,8 @@ export const ensureImage = (messageId: string, partId: string): Promise<ChatImag
   const cached = cache.get(partId)
 
   if (cached) {
+    keep(partId, cached)
+
     return Promise.resolve(cached)
   }
 
@@ -40,7 +52,7 @@ export const ensureImage = (messageId: string, partId: string): Promise<ChatImag
   const request = (api?.chat.image(messageId, partId) ?? Promise.resolve(null))
     .then((image) => {
       if (image) {
-        cache.set(partId, image)
+        keep(partId, image)
       }
 
       return image ?? undefined
@@ -54,15 +66,12 @@ export const ensureImage = (messageId: string, partId: string): Promise<ChatImag
 }
 
 const loaders = new Map<string, () => Promise<string>>()
-/** How often one picture was asked for and not there yet; a part drawn mid-run has no row at all. */
+/** Retry budget for a part drawn before its row exists; the loader is rebuilt on demand. */
 const attempts = new Map<string, number>()
 const maxAttempts = 3
+const maxLoaders = 128
 
-/**
- * A loader for the preview component, stable per picture: it compares loaders by identity to decide
- * whether a picture has to be read again. Bytes that arrived with the part are moved into the cache
- * first, so a tool result drawn while it streams needs no read at all.
- */
+/** A stable loader per picture; bytes already in the part are moved into the cache first. */
 export const imageLoader = (
   messageId: string,
   part: { id: string; mimeType: string; data?: string },
@@ -74,15 +83,21 @@ export const imageLoader = (
     return known
   }
 
-  const loader = async () => {
-    rememberImage(part)
+  // Seeded before the closure exists, so the closure captures the id and not the bytes it arrived
+  // with: a tool part is broadcast whole, and keeping it here would keep a copy outside the cache
+  rememberImage(part)
 
+  const partId = part.id
+
+  const loader = async () => {
     try {
-      const image = await ensureImage(messageId, part.id)
+      const image = await ensureImage(messageId, partId)
 
       if (!image) {
         throw new Error('image unavailable')
       }
+
+      attempts.delete(key)
 
       return attachmentSrc(image)
     } catch (error) {
@@ -101,6 +116,14 @@ export const imageLoader = (
   }
 
   loaders.set(key, loader)
+
+  if (loaders.size > maxLoaders) {
+    const oldest = loaders.keys().next().value
+
+    if (oldest !== undefined) {
+      loaders.delete(oldest)
+    }
+  }
 
   return loader
 }

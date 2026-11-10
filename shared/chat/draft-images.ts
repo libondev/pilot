@@ -3,11 +3,11 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { dataDir } from '../storage/json-file.js'
 import { chatSessionIdPattern } from './chat.js'
@@ -54,9 +54,9 @@ const isRef = (value: unknown): value is DraftImageRef => {
 }
 
 /** A hand-edited or truncated index reads as "no pictures", which the box can still be typed into. */
-const readIndex = (draftId: string): DraftImageRef[] => {
+const readIndex = async (draftId: string): Promise<DraftImageRef[]> => {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(indexPath(draftId), 'utf8'))
+    const parsed: unknown = JSON.parse(await readFile(indexPath(draftId), 'utf8'))
 
     return Array.isArray(parsed) ? parsed.filter(isRef) : []
   } catch {
@@ -64,27 +64,36 @@ const readIndex = (draftId: string): DraftImageRef[] => {
   }
 }
 
-const readBase64 = (file: string): string | undefined => {
+const readBase64 = async (file: string): Promise<string | undefined> => {
   try {
-    return readFileSync(file).toString('base64')
+    return (await readFile(file)).toString('base64')
   } catch {
     return undefined
   }
 }
 
-/** The pictures an unsent prompt holds, in the order the box shows them. */
-export const readDraftImages = (draftId: string): ChatDraftImage[] => {
+/**
+ * The pictures an unsent prompt holds, in the order the box shows them. Asynchronous because these
+ * are files: the IPC handler used to read them synchronously in the main process, where the disk
+ * delay blocked every other reply the window was waiting for.
+ */
+export const readDraftImages = async (draftId: string): Promise<ChatDraftImage[]> => {
   if (!usableId(draftId)) {
     return []
   }
 
-  return readIndex(draftId).flatMap((ref) => {
-    const data = readBase64(path.join(dirOf(draftId), `${ref.id}.${extensionOf[ref.mimeType]}`))
+  const refs = await readIndex(draftId)
+  const images = await Promise.all(
+    refs.map(async (ref) => {
+      const data = await readBase64(path.join(dirOf(draftId), `${ref.id}.${extensionOf[ref.mimeType]}`))
 
-    return data
-      ? [{ id: ref.id, mimeType: ref.mimeType, data, ...(ref.name ? { name: ref.name } : {}) }]
-      : []
-  })
+      return data
+        ? [{ id: ref.id, mimeType: ref.mimeType, data, ...(ref.name ? { name: ref.name } : {}) }]
+        : []
+    }),
+  )
+
+  return images.flat()
 }
 
 /**

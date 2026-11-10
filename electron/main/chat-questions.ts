@@ -5,7 +5,7 @@ import { createPauseRegistry } from './pause-registry.js'
  * The questions a run is blocked on. Nothing is persisted: a question that outlived its process has
  * no answer to give, and the recovery that marks its run interrupted is the right outcome for it.
  */
-const pending = createPauseRegistry<ChatQuestionnaire, ChatAnswers>(() => ({
+const pending = createPauseRegistry<ChatQuestionnaire, ChatAnswers>('question', () => ({
   reject: new Error('The user stopped the run before answering.'),
 }))
 

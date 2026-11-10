@@ -71,6 +71,11 @@ export type ToolHost = {
    * one with, which is how the explore tool knows it cannot work here.
    */
   explore?: (prompt: string) => Promise<{ text: string; steps: number }>
+  /**
+   * Consults the advisor model with the conversation so far. Absent outside a run, which is how the
+   * advisor tool knows it has nothing to consult.
+   */
+  advise?: (question: string) => Promise<{ text: string; trimmed: boolean }>
 }
 
 export type ToolModule = {
@@ -94,6 +99,11 @@ export type ToolModule = {
   core?: boolean
   /** One sentence appended to the system prompt while the tool is enabled. */
   guideline?: string
+  /**
+   * Tools that are useless without this one, loaded alongside it. One-directional: `web_search`
+   * needs `web_fetch` to read what it found, not the other way around.
+   */
+  loadsWith?: readonly string[]
   create: (host: ToolHost) => AgentTool<any>
 }
 
@@ -102,6 +112,8 @@ export type DeferredTool = {
   name: string
   /** One line derived from the tool's own description, for the index in the system prompt. */
   description: string
+  /** Set for a tool that came from an MCP server, so the index can list the built-ins first. */
+  serverId?: string
 }
 
 /** One run's tools, already filtered by the user's toggles. */

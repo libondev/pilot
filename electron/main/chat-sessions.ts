@@ -79,13 +79,15 @@ import {
   beginTurn,
   broadcastContainers,
   broadcastSessions,
+  claimRun,
   compactChatSession,
   dropRun,
+  emitMessagesReset,
+  emitSession,
   emitState,
   isBusy,
   listSummaries,
   releaseRun,
-  reserveRun,
   setActiveSession,
   stateOf,
   type ChatRun,
@@ -461,18 +463,14 @@ const catalog = (): ChatModelCatalog => {
   }
 }
 
-/**
- * Claims the conversation for a turn before anything asynchronous happens, and gives the claim back
- * when the turn never starts: a stop clicked while the model is resolved aborts this run, not the
- * one after it.
- */
-const claimRun = async <T>(id: string, start: (run: ChatRun) => Promise<T>): Promise<T> => {
-  const run = reserveRun(id)
+/** Claims the turn before any await; a failed start gives the claim back. */
+const withRunClaim = async <T>(id: string, start: (run: ChatRun) => Promise<T>): Promise<T> => {
+  const run = claimRun(id)
 
   try {
     return await start(run)
   } catch (error) {
-    releaseRun(id)
+    releaseRun(id, run)
     throw error
   }
 }
@@ -487,7 +485,7 @@ const send = async (id: string, text: unknown, images: unknown): Promise<ChatSes
 
   const session = load(id)
 
-  return claimRun(id, async (run) => {
+  return withRunClaim(id, async (run) => {
     const { providers, provider } = await assertModel(session.model)
     const runId = randomUUID()
 
@@ -499,7 +497,7 @@ const send = async (id: string, text: unknown, images: unknown): Promise<ChatSes
       throw failedFrom(error)
     }
 
-    return beginTurn(load(id), runId, run, providers, provider)
+    return beginTurn(load(id), runId, run, providers, provider, 'append')
   })
 }
 
@@ -528,7 +526,7 @@ const start = async (
     return send(id, body, attached)
   }
 
-  return claimRun(id, async (run) => {
+  return withRunClaim(id, async (run) => {
     const ref = asModelRef(model)
     const level = asEffort(effort)
     const { providers, provider } = await assertModel(ref)
@@ -549,7 +547,7 @@ const start = async (
       throw failedFrom(error)
     }
 
-    return beginTurn(load(id), runId, run, providers, provider)
+    return beginTurn(load(id), runId, run, providers, provider, 'append')
   })
 }
 
@@ -560,7 +558,7 @@ const regenerate = async (id: string): Promise<ChatSessionState> => {
 
   const session = load(id)
 
-  return claimRun(id, async (run) => {
+  return withRunClaim(id, async (run) => {
     const { providers, provider } = await assertModel(session.model)
     const runId = randomUUID()
 
@@ -570,7 +568,7 @@ const regenerate = async (id: string): Promise<ChatSessionState> => {
       throw failedFrom(error)
     }
 
-    return beginTurn(load(id), runId, run, providers, provider)
+    return beginTurn(load(id), runId, run, providers, provider, 'reset')
   })
 }
 
@@ -606,7 +604,7 @@ const editResend = async (
 
   const session = load(id)
 
-  return claimRun(id, async (run) => {
+  return withRunClaim(id, async (run) => {
     const { providers, provider } = await assertModel(session.model)
     const runId = randomUUID()
 
@@ -624,7 +622,7 @@ const editResend = async (
       throw failedFrom(error)
     }
 
-    return beginTurn(load(id), runId, run, providers, provider)
+    return beginTurn(load(id), runId, run, providers, provider, 'reset')
   })
 }
 
@@ -662,6 +660,7 @@ const rollback = (id: string, messageId: string, restore: unknown): ChatRollback
   collectSnapshots()
 
   const next = load(id)
+  emitMessagesReset(next)
   emitState(next)
   broadcastSessions()
 
@@ -691,10 +690,16 @@ const setModel = async (id: string, ref: ChatModelRef): Promise<ChatSessionState
   }
 
   await assertModel(ref)
+
+  // The key read above yields: a send that arrived meanwhile has already claimed the conversation
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
   const session = load(id)
   session.model = ref
   updateSessionModel(id, ref)
-  emitState(session)
+  emitSession(session)
   broadcastSessions()
 
   return stateOf(session)
@@ -709,7 +714,7 @@ const setEffort = (id: string, value: unknown): ChatSessionState => {
   const session = load(id)
   session.effort = effort
   updateSessionEffort(id, effort)
-  emitState(session)
+  emitSession(session)
 
   return stateOf(session)
 }
@@ -939,7 +944,7 @@ export const registerChatSessions = () => {
     broadcastSessions()
     // The window that has the renamed conversation on screen reads the title from its state, not
     // from the list
-    emitState(session)
+    emitSession(session)
   })
 
   ipcMain.handle(ipcChannels.chat.duplicate, (_event, value: unknown, untilSeq: unknown) => {

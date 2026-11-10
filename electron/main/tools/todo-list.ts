@@ -54,7 +54,8 @@ const summaryText = (todos: readonly ChatTodo[]) => {
 export const todoListModule = defineTool({
   name: 'todo_list',
   label: 'Update the plan',
-  core: true,
+  // On demand: the guideline still names it, so a plan costs one search and only when it is wanted
+  core: false,
   description: [
     'Keep the plan for the current task as a checklist the user watches while you work.',
     'Send the whole list on every call: a step keeps its place by position and only its status changes.',

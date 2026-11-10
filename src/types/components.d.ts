@@ -93,6 +93,7 @@ declare module 'vue' {
     PInput: typeof import('pxd/components/input')['default']
     PLinkButton: typeof import('pxd/components/link-button')['default']
     PLoadingMask: typeof import('pxd/components/loading-mask')['default']
+    PMenu: typeof import('pxd/components/menu')['default']
     PModal: typeof import('pxd/components/modal')['default']
     PNote: typeof import('pxd/components/note')['default']
     PNumberInput: typeof import('pxd/components/number-input')['default']

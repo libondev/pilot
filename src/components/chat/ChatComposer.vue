@@ -21,6 +21,7 @@ import ITablerFolder from '~icons/tabler/folder'
 import ITablerHourglass from '~icons/tabler/hourglass'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
+import ITablerPlus from '~icons/tabler/plus'
 import ITablerSend from '~icons/tabler/send'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import { maxChatImages, maxChatImagesTotalBytes } from '../../../shared/chat/chat.js'
@@ -38,6 +39,7 @@ import {
   chatFiles,
   loadChatFiles,
   mentionChatFiles,
+  pickChatFiles,
   recordChatFileUse,
   searchChatFiles,
 } from '../../composables/chat/files.js'
@@ -63,6 +65,7 @@ const chat = useChatSessionContext()
 const {
   chat: activeChat,
   streaming: chatStreaming,
+  stopping: chatStopping,
   compacting: chatCompacting,
   queue: chatQueue,
   composer: chatComposer,
@@ -628,6 +631,41 @@ const onSelect = (payload: MentionSelectPayload) => {
   }
 }
 
+const mentionRef = shallowRef<InstanceType<typeof PMention>>()
+
+/** Picked paths become chips exactly as a drop does: same resolution, same recording. */
+const pickFiles = async () => {
+  await addDroppedPaths(await pickChatFiles())
+}
+
+/**
+ * The `+` menu: the two subjects the triggers open, plus the native picker for a file someone cannot
+ * name. A path picked outside the workspace is still a mention; the tools take absolute paths.
+ */
+const insertEntries = computed(() => [
+  { label: t('chat.insert.files'), value: 'files' },
+  { label: t('chat.insert.commands'), value: '/' },
+  { label: t('chat.insert.context'), value: '@' },
+])
+
+/** The keystroke that opens the same list, for the entries that have one. */
+const insertHint = (value: unknown) => (value === '/' || value === '@' ? value : '')
+
+const openInsert = (value: unknown) => {
+  if (value === 'files') {
+    void pickFiles()
+
+    return
+  }
+
+  if (value !== '/' && value !== '@') {
+    return
+  }
+
+  // The suggest popover that was open is still closing on this tick and refuses to open twice
+  setTimeout(() => mentionRef.value?.openSuggest(value))
+}
+
 /** The label split where the query matched, so the list can show why an entry is there. */
 const segmentsOf = (text: string) => {
   const match = mentionQuery.value ? fuzzyMatch(text, mentionQuery.value) : null
@@ -659,17 +697,18 @@ const sendBtnDisabled = computed(() => {
     return true
   }
 
-  // Images alone are a prompt too: a screenshot often needs no words
   return !chatComposer.value.trim() && !chatAttachments.value.length
 })
 
 const mainButtonProps = computed(() => ({
   icon: true,
+  // The spinner is the answer to the first click; the run's end clears it
+  loading: chatStopping.value,
   class:
     chatStreaming.value || chatCompacting.value
       ? 'text-red-900 bg-red-200 active:bg-red-500 border-red-300 hover:bg-red-400'
       : '',
-  disabled: mainIsStop.value ? false : sendBtnDisabled.value,
+  disabled: mainIsStop.value ? chatStopping.value : sendBtnDisabled.value,
 }))
 
 const actionIcon = computed(() =>
@@ -730,10 +769,7 @@ const submit = () => {
   emit('send', text, composerHtml.value)
 }
 
-// While a reply streams and the box is empty, the primary button is Stop; typing turns it back into
-// a send, which goes by the chosen mode
-// Images being staged are something to send, so the button stays a send even with no text
-// A summary is the exception: nothing can be sent while it is written, so the button stays Stop
+// Stop while a reply streams and the box is empty, or while a summary is being written.
 const mainIsStop = computed(
   () =>
     chatCompacting.value ||
@@ -742,7 +778,9 @@ const mainIsStop = computed(
 
 const onMainClick = () => {
   if (mainIsStop.value) {
-    void chat.abort()
+    if (!chatStopping.value) {
+      void chat.abort()
+    }
 
     return
   }
@@ -885,6 +923,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
     </p>
 
     <PMention
+      ref="mentionRef"
       :model-value="composerHtml"
       :triggers="['@', '/']"
       :rows="3"
@@ -921,6 +960,25 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
     </PMention>
 
     <div class="flex items-center gap-1">
+      <PMenu
+        position="top-start"
+        :fill-trigger-width="false"
+        :options="insertEntries"
+        @change="openInsert"
+      >
+        <PButton icon variant="ghost" :title="t('chat.insert.label')">
+          <ITablerPlus />
+        </PButton>
+
+        <template #item="{ item }">
+          <span class="flex-1 truncate pe-4">{{ item.label }}</span>
+
+          <span v-if="insertHint(item.value)" class="text-xs text-foreground-secondary">
+            {{ insertHint(item.value) }}
+          </span>
+        </template>
+      </PMenu>
+
       <ChatApprovalSelect />
 
       <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
@@ -937,7 +995,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         @change="onModeChange"
         @main-click="onMainClick"
       >
-        <component :is="mainIsStop ? ITablerPlayerStopFilled : actionIcon" />
+        <component v-if="!chatStopping" :is="mainIsStop ? ITablerPlayerStopFilled : actionIcon" />
       </PSplitButton>
     </div>
 
@@ -949,3 +1007,12 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
     />
   </div>
 </template>
+
+<style scoped>
+:deep([data-split-button-trigger]) {
+  border-end-end-radius: var(--radius-lg);
+}
+:deep(.pxd-mention-editor.pxd-input--border):focus-within {
+  box-shadow: none;
+}
+</style>

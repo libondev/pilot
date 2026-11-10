@@ -37,3 +37,23 @@ export const forgetDraft = (containerId: string) => {
   delete next[containerId]
   void setSetting('draftIds', next)
 }
+
+/** Moves a draft id to the workspace its row was moved to, unless that one already has a draft. */
+export const adoptDraftOf = (containerId: string, targetId: string) => {
+  const current = drafts()
+  const id = current[containerId]
+
+  if (!id) {
+    return
+  }
+
+  const next = { ...current }
+
+  delete next[containerId]
+
+  if (!next[targetId]) {
+    next[targetId] = id
+  }
+
+  void setSetting('draftIds', next)
+}

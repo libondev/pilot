@@ -3,6 +3,7 @@ import * as z from 'zod'
 import { messageOf } from '../../../shared/core/guards.js'
 import { searchWeb, type WebSearchResult } from '../search/index.js'
 import { defineTool } from './define.js'
+import { webFetchName } from './web-fetch.js'
 
 const defaultLimit = 5
 const maxLimit = 10
@@ -44,6 +45,8 @@ export const webSearchModule = defineTool({
   ].join(' '),
   group: 'web',
   core: false,
+  // A result is a summary; the page it names is the next call, and one search should bring both
+  loadsWith: [webFetchName],
   schema: z.object({
     query: z.string().min(1).max(200).describe('Search keywords, not a full question.'),
     limit: z

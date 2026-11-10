@@ -22,38 +22,26 @@ const { limit, estimated, used, percent, breakdown, output, cachePercent } = use
   () => chatCatalog.value.models,
 )
 
-/**
- * Whether to offer the action at all. This is a necessary condition, not the verdict: the cut keeps
- * the newest turn, pays the summary out of the budget and refuses a cut that saves less than it
- * costs, and that plan lives in the main process. Offering the click costs one round trip; the
- * answer it comes back with is exact.
- */
+/** A necessary condition only; whether the cut is worth it is decided by the main process. */
 const canOfferCompact = computed(() => {
   const session = activeChat.value?.session
   const point = session?.compaction
   const prompts = (session?.messages ?? []).filter(
-    (message) =>
-      message.role === 'user' &&
-      (!point || Date.parse(message.createdAt) > Date.parse(point.compactedAt)),
+    (message) => message.role === 'user' && (!point || message.seq > point.compactedSeq),
   )
 
-  return prompts.length > 1
+  return prompts.length > 2
 })
 
-// The arc climbs with the running total, which never comes back down; the number beside it is what
-// is left of the window, held at zero once the total passes it
-const remainingPercent = computed(() => Math.max(0, 100 - percent.value))
-
-// Translated here rather than in the composer: this is the only reader of the sentence, and the
-// numbers it interpolates are the same ones the gauge draws
+// Reads as used, so it matches the provider and drops again after a compaction.
 const contextText = computed(() => {
   const values = {
     used: n(used.value, 'tokens'),
     limit: n(limit.value, 'tokens'),
-    percent: remainingPercent.value.toFixed(1),
+    percent: percent.value.toFixed(1),
   }
 
-  // A conversation whose replies measured nothing has no figure to show, and 0 would read as empty
+  // No measured reply yet: 0 would read as an empty window
   if (!used.value) {
     return t('chat.contextUsageUnknown', values)
   }
@@ -70,13 +58,15 @@ const contextGaugeColors = {
   90: 'var(--color-red-900)',
 }
 
-const data = computed(() => [
-  { name: t('chat.context.systemPrompt'), tokens: breakdown.value.systemPrompt },
-  { name: t('chat.context.skills'), tokens: breakdown.value.skills },
-  { name: t('chat.context.tools'), tokens: breakdown.value.tools },
-  { name: t('chat.context.messages'), tokens: breakdown.value.messages },
-  { name: t('chat.context.output'), tokens: output.value },
-].filter((segment) => segment.tokens > 0))
+const data = computed(() =>
+  [
+    { name: t('chat.context.systemPrompt'), tokens: breakdown.value.systemPrompt },
+    { name: t('chat.context.skills'), tokens: breakdown.value.skills },
+    { name: t('chat.context.tools'), tokens: breakdown.value.tools },
+    { name: t('chat.context.messages'), tokens: breakdown.value.messages },
+    { name: t('chat.context.output'), tokens: output.value },
+  ].filter((segment) => segment.tokens > 0),
+)
 
 const cacheHitRate = computed(() => cachePercent.value?.toFixed(1))
 

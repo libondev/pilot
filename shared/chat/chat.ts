@@ -394,6 +394,8 @@ export type ChatMessage = {
   usage?: ChatUsage
   model?: ChatModelRef
   durationMs?: number
+  /** First token out to last token in; the wait before the first one is not part of it. */
+  decodeMs?: number
   /**
    * The process died while this reply was streaming. `content` is whatever the last snapshot
    * captured, which may be empty, and the turn is never replayed to the model as a finished answer.
@@ -436,7 +438,11 @@ export type ChatContextCompaction = {
  * happens: there is nothing above the newest turn to fold away, or a cut existed but the summary
  * would have cost more than it saved. A stop is its own answer, not a failure.
  */
-export type ChatCompactionOutcome = 'compacted' | 'nothing-to-cut' | 'not-worth-cutting' | 'cancelled'
+export type ChatCompactionOutcome =
+  | 'compacted'
+  | 'nothing-to-cut'
+  | 'not-worth-cutting'
+  | 'cancelled'
 
 export type ChatSession = {
   id: string
@@ -554,38 +560,43 @@ export type ChatApprovalPause = {
   rememberable: boolean
 }
 
-export type ChatSessionState = {
-  /** Messages are the renderer's copy: image bytes are left out and fetched by part id instead. */
-  session: Omit<ChatSession, 'model' | 'messages'> & {
-    model: ChatModelRef | null
-    messages: ChatMessageRef[]
-  }
+/** Everything about a conversation except its transcript; a `session` event carries only this. */
+export type ChatSessionMeta = Omit<ChatSession, 'model' | 'messages'> & {
+  model: ChatModelRef | null
+}
+
+/** The run's slice of the state: everything that changes while a reply is being written. */
+export type ChatRunState = {
   streaming: boolean
-  /** A compaction request is in flight. Memory only, like `streaming`: it never reaches the database. */
+  /** A compaction is in flight; memory only, never stored. */
   compacting: boolean
-  /**
-   * The reply row that run is writing. Its parts are snapshotted as they are produced, so a window
-   * that reloads mid-run can still read a picture out of a tool result by id.
-   */
+  /** The reply row being written, so a reload can read its pictures by id. */
   replyId?: string
-  /** Everything the run has produced so far, in order; empty until it starts and when it settles. */
+  /** What the run has produced so far; empty before it starts and after it settles. */
   parts: ChatPartRef[]
-  /** Run-level failure, already coded for the renderer's error translator; absent while it is fine. */
+  /** Coded run-level failure, for the renderer's translator. */
   error?: string
-  /**
-   * The question the run is waiting on; absent when it does not need the user. It lives in the state
-   * rather than in its own event, so a window that reloads mid-question still finds the form the run
-   * is blocked on.
-   */
+  /** The question the run is parked on, kept here so a reload still finds it. */
   questionnaire?: ChatQuestionnaire
-  /**
-   * The tool budget the run is waiting on an answer for. Same reasoning as `questionnaire`: a window
-   * that reloads while the run is paused must still find the prompt it is blocked on.
-   */
+  /** The budget prompt the run is parked on. */
   pause?: ChatLimitPause
-  /** The tool call the run is holding until the user allows or refuses it. Same carrier as `pause`. */
+  /** The tool call the run is holding for approval. */
   approval?: ChatApprovalPause
 }
+
+/** One change to the renderer's transcript; `reset` is what a cut, a fork or a new turn sends. */
+export type ChatMessageOp =
+  | { op: 'append'; message: ChatMessageRef }
+  | { op: 'replace'; message: ChatMessageRef }
+  | { op: 'remove'; id: string }
+  | { op: 'reset'; messages: ChatMessageRef[] }
+
+export type ChatSessionState = {
+  /** The renderer's copy: image bytes are fetched by part id instead. */
+  session: ChatSessionMeta & { messages: ChatMessageRef[] }
+  /** Monotonic per conversation; orders a snapshot against the events sent while it was read. */
+  revision: number
+} & ChatRunState
 
 /** What a rollback puts back: the conversation, the files, or both. */
 export type ChatRollbackRestore = 'conversation' | 'code' | 'both'
@@ -639,11 +650,16 @@ export type ChatModelCatalog = {
 }
 
 export type ChatEvent =
-  | { type: 'state'; state: ChatSessionState }
-  /** One chunk of text or thinking, appended to the part it names; `state` carries the full run. */
-  | { type: 'delta'; sessionId: string; partId: string; delta: string }
+  /** The durable half: title, model, effort, plan, compaction point. Carries no transcript. */
+  | { type: 'session'; sessionId: string; revision: number; session: ChatSessionMeta }
+  /** The transcript changed: a prompt appended, a reply finished, a cut, a fork. */
+  | { type: 'messages'; sessionId: string; revision: number; ops: ChatMessageOp[] }
+  /** The transient half: streaming, the reply row, its parts and the pause it is holding. */
+  | { type: 'run'; sessionId: string; revision: number; run: ChatRunState }
+  /** One chunk of text or thinking, appended to the part it names. */
+  | { type: 'delta'; sessionId: string; revision: number; partId: string; delta: string }
   /** A part that started or reached its final content; the renderer replaces the one with the same id. */
-  | { type: 'part'; sessionId: string; part: ChatPart }
+  | { type: 'part'; sessionId: string; revision: number; part: ChatPart }
   | { type: 'sessions'; sessions: ChatSessionSummary[] }
   | { type: 'containers'; containers: ChatContainer[] }
 

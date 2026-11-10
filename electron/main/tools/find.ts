@@ -47,9 +47,7 @@ const depthOf = (path: string) => path.split('/').length
 
 /** Shallow first, then by path: the same order whichever way the files were found. */
 const sortPaths = (paths: string[]) =>
-  paths.sort(
-    (left, right) => depthOf(left) - depthOf(right) || left.localeCompare(right),
-  )
+  paths.sort((left, right) => depthOf(left) - depthOf(right) || left.localeCompare(right))
 
 /** The folder whose rules govern the search: the workspace folder holding it, else itself. */
 const baseOf = (roots: readonly { path: string }[], target: string) =>
@@ -87,8 +85,7 @@ export const findModule = defineTool({
   name: 'find',
   label: 'Find files',
   description: [
-    'Find files whose path matches a glob pattern.',
-    "Use it to locate files by name or shape — '*.ts', '**/*.json', 'src/**/*.test.ts'.",
+    "Find files by name or glob pattern, at any depth in the workspace — '*.ts', '**/*.json', 'src/**/*.test.ts'.",
     'Returns paths relative to the searched folder, one per line, shallowest first, at most 300 — pass a larger limit or a narrower path when you need more.',
     'Skips generated and ignored folders.',
   ].join(' '),

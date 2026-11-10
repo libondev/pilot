@@ -65,6 +65,7 @@ export const ipcChannels = {
     mention: 'files:mention',
     read: 'files:read',
     pick: 'files:pick',
+    pickMany: 'files:pickMany',
   },
   credentials: {
     status: 'credentials:status',

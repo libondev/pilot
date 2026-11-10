@@ -49,7 +49,6 @@ const durationText = (ms?: number) => {
   return t('chat.duration', { seconds: (ms / 1000).toFixed(1) })
 }
 
-// PToolCall shows nothing but the name in its header, so the duration rides along in that string
 const toolNameOf = (part: ToolPart) =>
   hasNotableDuration(part.durationMs)
     ? `${part.name} · ${durationText(part.durationMs)}`
@@ -58,8 +57,6 @@ const toolNameOf = (part: ToolPart) =>
 // Only the trailing part can still be growing, and only while the run is in flight
 const liveId = computed(() => (props.streaming ? (shown.value.at(-1)?.id ?? '') : ''))
 
-// The header is title-only, so the part's state is spelled out there: in flight, done with a
-// duration worth reading, and done without one (too fast, or persisted before it was recorded).
 const titleOf = (part: ThinkingPart) => {
   if (part.id === liveId.value) {
     return t('chat.thinking')
@@ -200,13 +197,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
           </template>
         </PToolCall>
 
-        <PButton
-          v-if="part.patch"
-          size="xs"
-          variant="ghost"
-          class="px-1.5"
-          @click="openDiff(part)"
-        >
+        <PButton v-if="part.patch" size="xs" variant="ghost" class="px-1.5" @click="openDiff(part)">
           <template #prefix>
             <ITablerFileDiff />
           </template>

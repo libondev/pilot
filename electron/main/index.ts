@@ -19,7 +19,11 @@ import { titleBarHeight, type ChromeColors, type TrayText } from '../../shared/i
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettings } from '../../shared/settings/settings.js'
 import { pilotHome } from '../../shared/storage/json-file.js'
-import { setActiveSession } from './chat-run.js'
+import {
+  resumeActiveSession,
+  setActiveSession,
+  suspendActiveSession,
+} from './chat-run.js'
 import { registerChatSessions } from './chat-sessions.js'
 import { sweepSnapshots } from './checkpoints.js'
 import { registerCliInstall } from './cli-install.js'
@@ -27,7 +31,7 @@ import { registerCommands } from './commands.js'
 import { registerCredentials } from './credentials.js'
 import { registerFilePreview } from './file-preview.js'
 import { registerInstructions } from './instructions.js'
-import { logInfo, registerLogs } from './log.js'
+import { logError, logInfo, registerLogs } from './log.js'
 import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
 import { registerModelProviders } from './model-providers.js'
 import { registerSettings } from './settings.js'
@@ -44,6 +48,17 @@ process.env.APP_ROOT = path.join(__dirname, '../..')
 // Not userData: the installer owns that directory and wipes it on uninstall, and an update runs the
 // uninstaller on the way through. Pinned here so the CLI, which cannot call app.getPath(), agrees.
 process.env.PILOT_HOME ??= pilotHome(app.getPath('home'))
+
+// The log is the only place a packaged build can leave these. The monitor keeps Electron's own
+// handling of an exception; a rejected promise is logged and the app keeps running, which is what a
+// background task failing should cost. Both write to the same file as everything else.
+process.on('uncaughtExceptionMonitor', (error) => {
+  logError('app', 'uncaught exception in the main process', error)
+})
+
+process.on('unhandledRejection', (reason) => {
+  logError('app', 'unhandled rejection in the main process', reason)
+})
 
 const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
 const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
@@ -255,6 +270,10 @@ async function createWindow() {
   // In the tray the window shows nothing, so a reply that finishes meanwhile stays unread
   mainWindow.on('hide', () => setActiveSession(windowId, null))
 
+  // Minimized is not hidden: the window keeps its page, but nobody is reading it
+  mainWindow.on('minimize', () => suspendActiveSession(windowId))
+  mainWindow.on('restore', () => resumeActiveSession(windowId))
+
   mainWindow.on('closed', () => {
     setActiveSession(windowId, null)
 
@@ -361,12 +380,32 @@ void app.whenReady().then(async () => {
   setInterval(sweepSnapshots, 6 * 60 * 60 * 1000).unref()
 })
 
-// Checkpointed and closed on the way out: the next launch then finds no journal to recover from
-app.on('before-quit', () => {
+// Electron does not await an async listener; the wait is bounded so a hung close cannot block quit.
+let cleanedUp = false
+
+app.on('before-quit', (event) => {
   quitting = true
   closeTray()
-  void stopMcpServers()
-  closeChatDatabase()
+
+  if (cleanedUp) {
+    return
+  }
+
+  event.preventDefault()
+
+  void Promise.race([
+    stopMcpServers().catch((error) => logError('mcp', 'failed to stop servers on quit', error)),
+    new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+  ]).finally(() => {
+    cleanedUp = true
+
+    // A database that cannot close must not leave the quit prevented forever
+    try {
+      closeChatDatabase()
+    } finally {
+      app.quit()
+    }
+  })
 })
 
 app.on('window-all-closed', () => {

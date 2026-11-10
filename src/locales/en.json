@@ -67,8 +67,8 @@
     "interrupted": "This reply was cut off when the app closed unexpectedly; the text above is the last saved snapshot.",
     "stopped": "You stopped this reply.",
     "tokens": "{count} token | {count} tokens",
-    "contextUsage": "{used} / {limit} tokens · {percent}% left",
-    "contextUsageEstimated": "≈ {used} / {limit} tokens · {percent}% left",
+    "contextUsage": "{used} / {limit} tokens · {percent}% used",
+    "contextUsageEstimated": "≈ {used} / {limit} tokens · {percent}% used",
     "contextUsageUnknown": "— / {limit} tokens",
     "cacheHitRate": "Cache hit rate: {percent}%",
     "context": {
@@ -87,6 +87,7 @@
       "compactFailed": "The history could not be compacted. Nothing was changed."
     },
     "duration": "{seconds}s",
+    "outputSpeed": "{rate} tok/s",
     "editMessage": "Edit message",
     "fork": "Fork from here",
     "rollback": "Roll back to here",
@@ -102,7 +103,7 @@
     },
     "refreshContext": {
       "title": "Refresh prompt & tools",
-      "description": "The next message rebuilds the prompt and tools from the current settings, and the provider's cached context is discarded and billed again in full.",
+      "description": "The next message rebuilds the prompt and tools from the current settings, and the provider's cached context is discarded and billed again in full. The prompt and tools are frozen when the conversation starts; changes to rules (AGENTS.md, skills or custom instructions) take effect only after refreshing here.",
       "cancel": "Cancel",
       "confirm": "Refresh"
     },
@@ -130,12 +131,19 @@
       "skills": "Skills",
       "noMatch": "Nothing matches."
     },
+    "insert": {
+      "label": "Add",
+      "files": "Files…",
+      "commands": "Commands",
+      "context": "Context"
+    },
     "builtin": {
       "commit": "Commit the changes, with a message in the style of the repository's history",
       "debug": "Work from evidence: reproduce, hypothesize, verify, then state the root cause",
       "feat": "Look for an existing implementation first: reuse the repository or the community before writing new code",
       "grill": "Interview the user until the design decisions are settled",
       "plan": "Research the workspace and design a plan without changing anything",
+      "ping": "Check that the selected model can be called, with a minimal probe",
       "refactor": "Audit a feature for contract drift, over-design, legacy debt and duplication",
       "pull": "Pull the latest changes from the remote",
       "push": "Push the current branch to its remote",
@@ -694,6 +702,14 @@
         "label": "Explore sub-agent model",
         "hint": "The model the explore tool searches with. It only reads code and returns a conclusion, so a cheaper model is often enough. A model that no longer exists falls back to the chat's model."
       },
+      "advisorModel": {
+        "label": "Advisor model",
+        "hint": "The model the advisor tool consults. Pick one at least as strong as the chat's model: it is asked only at the decisions worth a second opinion, but every call resends the turns it reads. Empty uses the chat's own model."
+      },
+      "advisorTurns": {
+        "label": "Advisor context turns",
+        "hint": "How much of the conversation the advisor reads: the newest N turns, where one turn is a user message plus everything the assistant did in reply — tool calls included, not one turn each. 0 sends the whole conversation; the turn in progress is always included."
+      },
       "lazy": {
         "badge": "Loads on demand: the prompt carries its name and one line until the assistant loads it",
         "hint": "Start each chat with the core tools and let the assistant load the rest when it needs them. Applies from a new chat.",
@@ -764,6 +780,10 @@
     "explore": {
       "description": "Search and read the codebase in a separate context, and return only the conclusion.",
       "label": "Explore (sub-agent)"
+    },
+    "advisor": {
+      "description": "Consult a stronger model at a decision point; it reads the whole conversation and answers with guidance.",
+      "label": "Advisor (second opinion)"
     },
     "read": {
       "description": "Open a file, optionally a range of lines.",

@@ -215,9 +215,10 @@ export const saveApprovalRule = (rule: ApprovalRule) => {
  * The tool call a run is holding until the user decides. The `scope` rides along as meta rather than
  * in the pause, so the rule an "always" answer stores never has to reach the renderer.
  */
-const pending = createPauseRegistry<ChatApprovalPause, ChatApprovalDecision, string | null>(() => ({
-  resolve: 'rejected',
-}))
+const pending = createPauseRegistry<ChatApprovalPause, ChatApprovalDecision, string | null>(
+  'approval',
+  () => ({ resolve: 'rejected' }),
+)
 
 /** The ask a session is waiting on, or undefined when its run is not asking anything. */
 export const approvalPauseOf = pending.pauseOf

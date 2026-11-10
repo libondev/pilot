@@ -108,6 +108,7 @@ type MessageRow = {
   context_breakdown: string | null
   usage_totals: string | null
   duration_ms: number | null
+  decode_ms: number | null
 }
 
 type RunRow = {
@@ -193,6 +194,7 @@ const messageOf = (row: MessageRow): ChatMessage => {
       ? { model: { providerId: row.provider_id, modelId: row.model_id } }
       : {}),
     ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
+    ...(typeof row.decode_ms === 'number' ? { decodeMs: row.decode_ms } : {}),
   }
 }
 
@@ -406,6 +408,7 @@ type NewMessage = {
   usage?: ChatUsage
   model?: ChatModelRef
   durationMs?: number
+  decodeMs?: number
   interrupted?: boolean
   /** False for the reply a run is still writing; finished by `finishRun`, by default. */
   finished?: boolean
@@ -422,7 +425,7 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
   db.prepare(
     `insert into messages (${messagesColumns})
      values (?, ?, (select coalesce(max(seq), 0) + 1 from messages where session_id = ?),
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.sessionId,
@@ -443,6 +446,7 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     message.usage?.context ? JSON.stringify(message.usage.context) : null,
     message.usage?.totals ? JSON.stringify(message.usage.totals) : null,
     message.durationMs ?? null,
+    message.decodeMs ?? null,
     message.finished === false ? 0 : 1,
   )
 }
@@ -490,7 +494,7 @@ export const readChatSession = (
     .prepare(
       `select id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped,
               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-              total_tokens, context_breakdown, usage_totals, duration_ms
+              total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms
          from messages where session_id = ? and (finished = 1 or ? = 1) order by seq`,
     )
     .all(id, options.unfinished === true ? 1 : 0) as MessageRow[]
@@ -1007,7 +1011,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       .all(sourceId, untilSeq) as MessageRow[]
     const insert = db.prepare(
       `insert into messages (${messagesColumns})
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
 
     for (const row of rows) {
@@ -1031,6 +1035,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
         row.context_breakdown,
         row.usage_totals,
         row.duration_ms,
+        row.decode_ms,
         // The select only takes finished rows, so the copy writes the same value the default would
         1,
       )
@@ -1201,7 +1206,10 @@ export type FinishRunInput = {
   error?: string
   usage?: ChatUsage
   durationMs?: number
+  decodeMs?: number
   outcome: RunOutcome
+  /** A window had the conversation on screen, so the reply that landed is already read. */
+  read?: boolean
 }
 
 /**
@@ -1230,7 +1238,8 @@ export const finishRun = (input: FinishRunInput) =>
       db.prepare(
         `update messages set parts = ?, error = ?, interrupted = 0, stopped = ?,
              input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
-             total_tokens = ?, context_breakdown = ?, usage_totals = ?, duration_ms = ?, finished = 1
+             total_tokens = ?, context_breakdown = ?, usage_totals = ?, duration_ms = ?,
+             decode_ms = ?, finished = 1
            where id = ? and session_id = ?`,
       ).run(
         parts.length ? JSON.stringify(parts) : null,
@@ -1244,6 +1253,7 @@ export const finishRun = (input: FinishRunInput) =>
         input.usage?.context ? JSON.stringify(input.usage.context) : null,
         input.usage?.totals ? JSON.stringify(input.usage.totals) : null,
         input.durationMs ?? null,
+        input.decodeMs ?? null,
         run.message_id,
         run.session_id,
       )
@@ -1266,11 +1276,11 @@ export const finishRun = (input: FinishRunInput) =>
       input.outcome,
       input.runId,
     )
-    // A run the user stopped is one they were watching: no outcome to report and nothing unseen
+    // The read mark lands with the outcome, so a reply in an open window is never briefly unread.
     db.prepare('update sessions set updated_at = ?, run_status = ?, unread = ? where id = ?').run(
       now,
       stopped ? null : input.outcome,
-      stopped ? 0 : 1,
+      stopped || input.read ? 0 : 1,
       run.session_id,
     )
   })

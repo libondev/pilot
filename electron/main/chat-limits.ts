@@ -5,7 +5,9 @@ import { createPauseRegistry } from './pause-registry.js'
  * The tool budget a run ran out of, held until the user decides. An aborted run resolves with `stop`
  * rather than staying parked on a prompt nobody can answer.
  */
-const pending = createPauseRegistry<ChatLimitPause, ChatLimitDecision>(() => ({ resolve: 'stop' }))
+const pending = createPauseRegistry<ChatLimitPause, ChatLimitDecision>('limit', () => ({
+  resolve: 'stop',
+}))
 
 /** The pause a session is waiting on, or undefined when its run is not asking anything. */
 export const limitPauseOf = pending.pauseOf

@@ -5,6 +5,7 @@ import type {
   ChatEvent,
   ChatImage,
   ChatLimitDecision,
+  ChatMessageOp,
   ChatMessageRef,
   ChatModelRef,
   ChatPart,
@@ -51,7 +52,10 @@ export type ChatAttachment = ChatImage & { id: string }
 export type ChatQueueItem = { id: string; text: string; images: readonly ChatImage[] }
 
 /** The events a page applies itself; the ones about the lists are handled app-wide. */
-export type ChatSessionEvent = Extract<ChatEvent, { type: 'state' | 'delta' | 'part' }>
+export type ChatSessionEvent = Extract<
+  ChatEvent,
+  { type: 'session' | 'messages' | 'run' | 'delta' | 'part' }
+>
 
 // Every live instance, so the one app-wide subscription can hand each event to the page it belongs to
 const instances = new Set<ReturnType<typeof createChatSession>>()
@@ -61,7 +65,7 @@ const DRAFT_SAVE_DELAY = 400
 /** How long a running conversation may go without an event before the page reads the run back. */
 const STALL_MS = 20_000
 
-/** A part that is already there is replaced, which is what lets a finished block land on its card. */
+/** Replaces a part by id, or appends it when it is new. */
 const withPart = (state: ChatSessionState, part: ChatPart): ChatSessionState => ({
   ...state,
   parts: state.parts.some((entry) => entry.id === part.id)
@@ -69,10 +73,7 @@ const withPart = (state: ChatSessionState, part: ChatPart): ChatSessionState => 
     : [...state.parts, part],
 })
 
-/**
- * The remembered model outlives the provider it names, so one that is no longer configured is dropped
- * here rather than failing the first message. A model that exists but lost its key still comes back.
- */
+/** Drops a remembered model whose provider is gone; one that lost its key still comes back. */
 const rememberedChatModel = (): ChatModelRef | null => {
   const remembered = parseModelValue(appSettings.value.chatModel)
 
@@ -81,11 +82,7 @@ const rememberedChatModel = (): ChatModelRef | null => {
     : null
 }
 
-/**
- * A model keeps the level it was last given, because its levels are not the other model's levels.
- * A level the model no longer offers falls to the nearest one it does, so a curated-away tier
- * cannot come back through the memory.
- */
+/** A model keeps its own last level, clamped to what it currently offers. */
 const rememberedChatEffort = (model: ChatModelRef | null): ChatThinkingLevel =>
   clampThinkingLevel(
     (model ? appSettings.value.chatEfforts[modelValueOf(model)] : undefined) ??
@@ -119,20 +116,19 @@ const draftState = (
     messages: [],
     todos: [],
   },
+  revision: 0,
   streaming: false,
   compacting: false,
   parts: [],
 })
-
-/** Total text of the parts, which is what grows while a reply streams. */
-const textLengthOf = (parts: readonly ChatPartRef[]) =>
-  parts.reduce((total, part) => total + (part.type === 'text' ? part.text.length : 0), 0)
 
 export const createChatSession = () => {
   const state = ref<ChatSessionState | null>(null)
   /** The open conversation has no stored session yet; its first message creates one. */
   const draft = ref(false)
   const loading = ref(false)
+  /** A stop was sent and its end has not reached this page yet; one click is enough. */
+  const stopping = ref(false)
   // A failure of the call itself (transport, IPC) rather than of the run; the run reports its own
   // error inside `state`.
   const error = ref('')
@@ -154,6 +150,7 @@ export const createChatSession = () => {
   let editImagesReady: Promise<void> = Promise.resolve()
   let pendingSave: { id: string; html: string; containerId: string } | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
+  let stopTimer: ReturnType<typeof setTimeout> | undefined
 
   const chat = computed(() => state.value)
   const streaming = computed(() => state.value?.streaming ?? false)
@@ -193,11 +190,25 @@ export const createChatSession = () => {
       return
     }
 
+    const generation = openGeneration
     const next = await api.chat.get(current.session.id).catch(() => undefined)
 
     // The page may have moved on while the read was in flight, and a reply that landed meanwhile is
-    // newer than a state assembled before it
-    if (!next || state.value?.session.id !== next.session.id) {
+    // newer than a state assembled before it. The id alone cannot tell A read twice apart from A
+    // read once: reopening the same conversation bumps the generation.
+    const latest = state.value
+
+    if (
+      !next ||
+      generation !== openGeneration ||
+      !latest ||
+      latest.session.id !== next.session.id
+    ) {
+      return
+    }
+
+    // Deltas that arrived during the read are newer than the snapshot it was built from
+    if (next.revision < latest.revision) {
       return
     }
 
@@ -431,30 +442,38 @@ export const createChatSession = () => {
 
   // --- events -------------------------------------------------------------------------------------
 
+  /** Applies a message patch; an id the list already holds is replaced rather than duplicated. */
+  const applyOps = (
+    messages: readonly ChatMessageRef[],
+    ops: readonly ChatMessageOp[],
+  ): ChatMessageRef[] => {
+    let next = [...messages]
+
+    for (const op of ops) {
+      if (op.op === 'reset') {
+        next = [...op.messages]
+        continue
+      }
+
+      if (op.op === 'remove') {
+        next = next.filter((message) => message.id !== op.id)
+        continue
+      }
+
+      const index = next.findIndex((message) => message.id === op.message.id)
+
+      if (index < 0) {
+        next.push(op.message)
+      } else {
+        next[index] = op.message
+      }
+    }
+
+    return next
+  }
+
   const handleEvent = (event: ChatSessionEvent) => {
     const current = state.value
-
-    if (event.type === 'state') {
-      if (!current || current.session.id !== event.state.session.id) {
-        return
-      }
-
-      lastEventAt = Date.now()
-      state.value = event.state
-
-      // The run of the conversation on screen just ended: the view that rendered the reply is the one
-      // report that cannot be stale, so it clears the mark the main process may have missed. Judged off
-      // the focused id, not the cache: a reply that lands while the user is on another page stays unread.
-      if (
-        focusedId.value === event.state.session.id &&
-        current.streaming &&
-        !event.state.streaming
-      ) {
-        void api?.chat.markRead(event.state.session.id).catch(() => undefined)
-      }
-
-      return
-    }
 
     if (!current || current.session.id !== event.sessionId) {
       return
@@ -462,24 +481,59 @@ export const createChatSession = () => {
 
     lastEventAt = Date.now()
 
+    if (event.type === 'session') {
+      state.value = {
+        ...current,
+        session: { ...event.session, messages: current.session.messages },
+        revision: event.revision,
+      }
+
+      return
+    }
+
+    if (event.type === 'messages') {
+      state.value = {
+        ...current,
+        session: {
+          ...current.session,
+          messages: applyOps(current.session.messages, event.ops),
+        },
+        revision: event.revision,
+      }
+
+      return
+    }
+
+    if (event.type === 'run') {
+      state.value = { ...current, ...event.run, revision: event.revision }
+
+      // The run of the conversation on screen just ended: the view that rendered the reply is the one
+      // report that cannot be stale, so it clears the mark the main process may have missed. Judged off
+      // the focused id, not the cache: a reply that lands while the user is on another page stays unread.
+      if (current.streaming && !event.run.streaming && focusedId.value === current.session.id) {
+        void api?.chat.markRead(current.session.id).catch(() => undefined)
+      }
+
+      return
+    }
+
     if (event.type === 'part') {
-      state.value = withPart(current, event.part)
+      state.value = { ...withPart(current, event.part), revision: event.revision }
 
       return
     }
 
     // A delta carries one chunk, so it is appended rather than replacing the accumulated text. The
-    // next state event re-sends the authoritative run, so a chunk that arrives out of order is
+    // next run event re-sends the authoritative parts, so a chunk that arrives out of order is
     // corrected instead of corrupting the bubble.
-    if (event.type === 'delta') {
-      state.value = {
-        ...current,
-        parts: current.parts.map((part) =>
-          part.id === event.partId && (part.type === 'text' || part.type === 'thinking')
-            ? { ...part, text: part.text + event.delta }
-            : part,
-        ),
-      }
+    state.value = {
+      ...current,
+      revision: event.revision,
+      parts: current.parts.map((part) =>
+        part.id === event.partId && (part.type === 'text' || part.type === 'thinking')
+          ? { ...part, text: part.text + event.delta }
+          : part,
+      ),
     }
   }
 
@@ -529,11 +583,12 @@ export const createChatSession = () => {
     clearRequestError()
 
     try {
-      const [next, stored, images] = await Promise.all([
+      const images = api.chat.draftImages(id).catch(() => [])
+
+      const [next, stored] = await Promise.all([
         // A known draft cannot be a stored conversation, so it needs no read of its own
         draftContainer ? Promise.resolve(null) : api.chat.get(id),
         api.chat.draft(id),
-        api.chat.draftImages(id).catch(() => []),
       ])
 
       if (generation !== openGeneration) {
@@ -548,8 +603,7 @@ export const createChatSession = () => {
         // Being on screen is the read receipt; the dot clears now rather than on the next open
         void api.chat.markRead(id).catch(() => undefined)
       } else if (draftContainer) {
-        // A New chat has no stored session: its state comes from its id, and the row that holds
-        // its text only refines when it was last touched
+        // A New chat has no stored session; its id is the state, the row only refines timestamps
         state.value = draftState(
           id,
           draftContainer ?? stored?.containerId ?? defaultChatContainerId,
@@ -566,7 +620,20 @@ export const createChatSession = () => {
 
       composerHtml.value = stored?.html ?? ''
       composerText.value = mentionHtmlToText(composerHtml.value)
-      composerImages.value = images
+
+      // Whatever the user attached in the meantime wins over the stored draft
+      void images.then((value) => {
+        if (
+          generation !== openGeneration ||
+          !state.value ||
+          composerEdit.value ||
+          composerImages.value.length
+        ) {
+          return
+        }
+
+        composerImages.value = value
+      })
     } catch (cause) {
       if (generation === openGeneration) {
         state.value = null
@@ -582,11 +649,7 @@ export const createChatSession = () => {
     }
   }
 
-  /**
-   * Adopts the conversation already in memory for a route that names it, and invalidates an open
-   * still in flight: the newest route wins even when it needs no load, or a slow earlier reply would
-   * land on it.
-   */
+  /** Adopts the conversation in memory and invalidates any open still in flight. */
   const adopt = (id: string) => {
     openGeneration += 1
     loading.value = false
@@ -595,19 +658,19 @@ export const createChatSession = () => {
     focus(id)
   }
 
-  /** Re-reads the conversation already on screen without a loading state; the store may have moved. */
+  /** Re-reads the conversation already on screen without a loading state. */
   const revalidate = async (id: string) => {
     if (!api) {
       return
     }
 
-    // An unset result is a failed call, which leaves the cached copy as the best there is
+    const generation = openGeneration
     const next = await api.chat.get(id).catch(() => undefined)
     const current = state.value
 
-    // A run in flight is ahead of the store: its partial text is not written yet. A draft has nothing
-    // stored to compare against — its text lives in the box
+    // A run in flight is ahead of the store; a draft's text lives in the box, not the store
     if (
+      generation !== openGeneration ||
       !current ||
       next === undefined ||
       current.session.id !== id ||
@@ -624,7 +687,11 @@ export const createChatSession = () => {
       return
     }
 
-    if (next.session.updatedAt !== current.session.updatedAt) {
+    if (next.revision < current.revision) {
+      return
+    }
+
+    if (next.revision > current.revision || next.session.updatedAt !== current.session.updatedAt) {
       state.value = next
     }
   }
@@ -650,27 +717,40 @@ export const createChatSession = () => {
 
   // --- sending ------------------------------------------------------------------------------------
 
-  /** Resolves once the open conversation's run is over (or there was none). */
-  const streamingSettled = () =>
-    new Promise<void>((resolve) => {
+  /** True once the run ends; after `ms` it reads the state back and answers whether it did. */
+  const streamingSettled = (ms = 15_000) =>
+    new Promise<boolean>((resolve) => {
       if (!streaming.value) {
-        resolve()
+        resolve(true)
 
         return
       }
 
+      let done = false
+
+      const finish = (settled: boolean) => {
+        if (done) {
+          return
+        }
+
+        done = true
+        clearTimeout(timer)
+        stop()
+        resolve(settled)
+      }
+
       const stop = watch(streaming, (value) => {
         if (!value) {
-          stop()
-          resolve()
+          finish(true)
         }
       })
+
+      const timer = setTimeout(() => {
+        void resync().finally(() => finish(!streaming.value))
+      }, ms)
     })
 
-  /**
-   * Returns the id of the conversation the message went to, or null when nothing was sent.
-   * `fromQueue` marks a text that was never in the box, so the box keeps the draft being typed.
-   */
+  /** Returns the conversation id, or null when nothing was sent. */
   const send = async (
     value: string,
     html = '',
@@ -695,20 +775,26 @@ export const createChatSession = () => {
       return null
     }
 
-    // While a reply streams the send button acts by the chosen mode: hold the text until the run ends,
-    // or stop the run right away and send as the next message
+    // While streaming, the send mode decides between queuing the text and stopping the run first
     if (current.streaming) {
       if (appSettings.value.sendMode === 'interject') {
         await abort()
-        await streamingSettled()
 
-        return send(value, html, fromQueue, images, fromSuggestion)
+        if (await streamingSettled()) {
+          return send(value, html, fromQueue, images, fromSuggestion)
+        }
+
+        // The run outlived the wait; the text never left the box, so it is still there to resend
+        fail(new AppError('chat.busy'))
+
+        return null
       }
 
       queue.value = [...queue.value, { id: crypto.randomUUID(), text: value.trim(), images }]
-      setComposer('')
 
+      // A queued item never was in the box: clearing it would wipe what the user is typing meanwhile
       if (!fromQueue) {
+        setComposer('')
         clearAttachments(true)
       }
 
@@ -782,25 +868,22 @@ export const createChatSession = () => {
 
       const latest = state.value
 
-      // The reply describes the state the run started from, so its parts are empty, and it can land
-      // after the first delta. A run in flight only grows, which makes the longer of the two the newer
-      // one; overwriting with the reply would drop the opening of the reply.
+      // The reply can land after the first delta; a higher revision means that delta is newer
       const ahead =
-        latest?.session.id === snapshot.session.id &&
-        (latest.parts.length > snapshot.parts.length ||
-          textLengthOf(latest.parts) > textLengthOf(snapshot.parts))
+        latest?.session.id === snapshot.session.id && latest.revision > snapshot.revision
 
-      state.value = ahead && latest ? { ...snapshot, parts: latest.parts } : snapshot
+      state.value =
+        ahead && latest ? { ...snapshot, revision: latest.revision, parts: latest.parts } : snapshot
 
       return snapshot.session.id
     } catch (cause) {
       fail(cause)
       state.value = current
       draft.value = wasDraft
-      // The text left the box — or the queue — before the call; a failed send must not lose it. The
-      // markup wins when there is any: it is the box the user actually wrote, chips included. A chip
-      // never took the box, so it has nothing to put back.
-      if (!fromSuggestion) {
+      // The text left the box before the call; a failed send must not lose it. The markup wins when
+      // there is any: it is the box the user actually wrote, chips included. A chip never took the
+      // box, and a queued item goes back to the queue, so neither has anything to put back here.
+      if (!fromSuggestion && !fromQueue) {
         setComposer(html ? mentionHtmlToText(html) : value, html)
         addAttachments(images)
       }
@@ -814,9 +897,17 @@ export const createChatSession = () => {
   const abort = async () => {
     const current = state.value
 
-    if (!api || !current) {
+    if (!api || !current || stopping.value) {
       return
     }
+
+    // One click is enough; the run's end clears this, with a timer as the fallback
+    stopping.value = true
+
+    clearTimeout(stopTimer)
+    stopTimer = setTimeout(() => {
+      stopping.value = false
+    }, 10_000)
 
     try {
       // The answer is whether a run accepted the stop, not whether it has finished: the end of the
@@ -831,6 +922,10 @@ export const createChatSession = () => {
       await resync()
     } catch (cause) {
       fail(cause)
+    } finally {
+      if (!streaming.value) {
+        stopping.value = false
+      }
     }
   }
 
@@ -1007,7 +1102,10 @@ export const createChatSession = () => {
     }
   }
 
-  const setModel = async (model: ChatModelRef) => {
+  // One switch at a time: two overlapping writes could leave the older model in place
+  let modelSwitch: Promise<void> = Promise.resolve()
+
+  const switchModel = async (model: ChatModelRef) => {
     const current = state.value
 
     if (!api || !current || current.streaming) {
@@ -1015,8 +1113,6 @@ export const createChatSession = () => {
     }
 
     error.value = ''
-
-    void setSetting('chatModel', modelValueOf(model))
 
     try {
       const nextEffort = rememberedChatEffort(model)
@@ -1033,9 +1129,20 @@ export const createChatSession = () => {
           state.value = await api.chat.setEffort(current.session.id, nextEffort)
         }
       }
+
+      // Remembered only once the switch landed: a rejected model must not become the next default
+      void setSetting('chatModel', modelValueOf(model))
     } catch (cause) {
       fail(cause)
     }
+  }
+
+  const setModel = (model: ChatModelRef) => {
+    const next = modelSwitch.then(() => switchModel(model))
+
+    modelSwitch = next.catch(() => undefined)
+
+    return next
   }
 
   /**
@@ -1090,7 +1197,10 @@ export const createChatSession = () => {
     if (!streaming.value) {
       // Only a failed send leaves a queue with no run to cut, and it has to be drained by hand
       queue.value = queue.value.filter((entry) => entry.id !== id)
-      await send(item.text, '', true, item.images)
+
+      if (!(await send(item.text, '', true, item.images)) && !streaming.value) {
+        queue.value = [item, ...queue.value]
+      }
 
       return
     }
@@ -1124,29 +1234,44 @@ export const createChatSession = () => {
         armWatchdog()
       } else {
         disarmWatchdog()
+        clearTimeout(stopTimer)
+        stopping.value = false
       }
     },
     { immediate: true },
   )
 
-  // One message per run — the next one waits for its own end, which keeps the transcript in the
-  // user's sending order.
+  // One message per run, in send order; `draining` keeps a failed send from re-entering the loop
+  let draining = false
+
   const stopQueue = watch(
     streaming,
     async (value, was) => {
-      if (!was || value || !queue.value.length) {
+      if (!was || value || draining || !queue.value.length) {
         return
       }
 
-      while (queue.value.length && !streaming.value) {
-        const [next] = queue.value
+      draining = true
 
-        queue.value = queue.value.slice(1)
+      try {
+        while (queue.value.length && !streaming.value) {
+          const [next] = queue.value
 
-        // A failed send puts the text back into the box, which is where a queued message belongs
-        if (!(await send(next.text, '', true, next.images))) {
+          queue.value = queue.value.slice(1)
+
+          if (await send(next.text, '', true, next.images)) {
+            continue
+          }
+
+          // A send that queued the item itself leaves the run streaming; only a real failure is put back
+          if (!streaming.value) {
+            queue.value = [next, ...queue.value]
+          }
+
           break
         }
+      } finally {
+        draining = false
       }
     },
     { flush: 'post' },
@@ -1156,6 +1281,7 @@ export const createChatSession = () => {
     instances.delete(session)
     stopRemember()
     stopWatchdog()
+    clearTimeout(stopTimer)
     disarmWatchdog()
     stopQueue()
     document.removeEventListener('visibilitychange', onVisible)
@@ -1180,6 +1306,7 @@ export const createChatSession = () => {
     chat,
     draft: readonly(draft),
     loading: readonly(loading),
+    stopping: readonly(stopping),
     error: readonly(error),
     queue: readonly(queue),
     streaming,

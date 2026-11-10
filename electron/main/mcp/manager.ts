@@ -76,8 +76,18 @@ const maxToolDescriptionChars = 4000
 
 const connections = new Map<string, Connection>()
 const states = new Map<string, ServerState>()
-/** One attempt per server at a time: a restart during a start must not spawn a second process. */
+/** One attempt per server; a restart replaces it and leaves the old one to discard itself. */
 const attempts = new Map<string, Promise<void>>()
+/** Bumped on every start and disconnect; older work checks this before installing anything. */
+const generations = new Map<string, number>()
+
+const bumpGeneration = (id: string) => {
+  const next = (generations.get(id) ?? 0) + 1
+
+  generations.set(id, next)
+
+  return next
+}
 
 const setState = (id: string, state: ServerState) => {
   states.set(id, state)
@@ -226,7 +236,11 @@ const toolEntries = (serverId: string, tools: readonly McpServerTool[]): McpTool
     inputSchema: isRecord(entry.inputSchema) ? entry.inputSchema : { type: 'object' },
   }))
 
-const disconnect = async (id: string) => {
+/**
+ * Closes what is connected without invalidating an attempt: `connect` uses it to start from a clean
+ * slate. Bumping the generation here would make the caller's own attempt look stale.
+ */
+const closeConnection = async (id: string) => {
   const connection = connections.get(id)
 
   if (!connection) {
@@ -237,6 +251,12 @@ const disconnect = async (id: string) => {
   // pi's stdio transport kills the whole process tree on close (taskkill /T /F on Windows, a
   // process-group SIGTERM then SIGKILL elsewhere), so no process bookkeeping is kept here
   await connection.client.close().catch(() => undefined)
+}
+
+/** Closes and invalidates any handshake still in flight. */
+const disconnect = async (id: string) => {
+  bumpGeneration(id)
+  await closeConnection(id)
 }
 
 /** A removed or renamed server leaves its tool switches behind, where they can never apply again. */
@@ -269,34 +289,50 @@ const forgetToolToggles = (serverId: string) => {
   }
 }
 
-const connect = (server: McpServer): Promise<void> => {
+/** `fresh` starts a new attempt; the old one finishes into a stale generation and discards itself. */
+const connect = (server: McpServer, fresh = false): Promise<void> => {
   const running = attempts.get(server.id)
 
-  if (running) {
+  if (running && !fresh) {
     return running
   }
 
+  const generation = bumpGeneration(server.id)
+  const current = () => generations.get(server.id) === generation
   const tail: string[] = []
   const attempt = (async () => {
-    await disconnect(server.id)
+    await closeConnection(server.id)
+
+    if (!current()) {
+      return
+    }
+
     setState(server.id, { status: 'connecting', error: null })
 
     try {
       const connection = await backoffRetry(() => open(server, tail), {
         maxRetries: 1,
         baseDelay: 2000,
-        // A stdio failure is a bad command or a missing dependency, which no retry fixes. A remote
-        // server that is briefly unreachable, rate-limiting or slow is worth one more try before
-        // the row turns red
+        // Only a remote server worth retrying: a stdio failure is a bad command, not a hiccup.
         retryable: (error) =>
           server.type === 'http' &&
           !needsAuthorization(error) &&
           !(error instanceof AppError && error.code !== 'mcp.connection.timeout'),
       })
 
+      if (!current()) {
+        await connection.client.close().catch(() => undefined)
+
+        return
+      }
+
       connections.set(server.id, connection)
       setState(server.id, { status: 'ready', error: null })
     } catch (error) {
+      if (!current()) {
+        return
+      }
+
       setState(
         server.id,
         needsAuthorization(error)
@@ -304,7 +340,12 @@ const connect = (server: McpServer): Promise<void> => {
           : { status: 'error', error: failureText(error, tail) },
       )
     }
-  })().finally(() => attempts.delete(server.id))
+  })().finally(() => {
+    // A fresh attempt may already have replaced this one in the map
+    if (attempts.get(server.id) === attempt) {
+      attempts.delete(server.id)
+    }
+  })
 
   attempts.set(server.id, attempt)
 
@@ -524,7 +565,7 @@ const reconcileServers = async (servers: readonly McpServer[]) => {
       continue
     }
 
-    void connect(server)
+    void connect(server, true)
   }
 }
 
@@ -534,12 +575,14 @@ export const stopMcpServers = async () => {
 }
 
 const restart = async (id: string) => {
+  // `disconnect` bumps the generation, so a pending attempt can no longer report ready; `fresh`
+  // starts a new one instead of handing back that same promise
   await disconnect(id)
 
   const server = readMcpServers().find((entry) => entry.id === id)
 
   if (server && server.disabled !== true) {
-    await connect(server)
+    await connect(server, true)
   }
 
   return snapshot()
@@ -565,7 +608,7 @@ export const applyMcpServer = async (draft: McpServerDraft) => {
   }
 
   if (draft.config.disabled !== true) {
-    await connect({ id: draft.id, ...draft.config })
+    await connect({ id: draft.id, ...draft.config }, true)
   } else {
     states.delete(draft.id)
   }
@@ -639,7 +682,7 @@ export const registerMcp = () => {
 
     await authorizeServer(id, server.url)
     await disconnect(id)
-    await connect(server)
+    await connect(server, true)
 
     return snapshot()
   })

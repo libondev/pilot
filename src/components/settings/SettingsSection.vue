@@ -2,15 +2,14 @@
 import InfoHint from '../common/InfoHint.vue'
 
 defineProps<{
-  title: string
-  // Optional explanation of how the whole section behaves; shown on demand only.
   hint?: string
+  title: string
 }>()
 </script>
 
 <template>
   <section class="space-y-4 min-w-0">
-    <div class="flex flex-wrap items-center justify-between gap-4">
+    <div class="flex min-h-8 flex-wrap items-center justify-between gap-4">
       <div class="min-w-0 flex-1 flex items-center gap-2">
         <h2 class="text-base font-medium text-foreground">{{ title }}</h2>
 
