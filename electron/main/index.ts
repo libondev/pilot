@@ -19,11 +19,7 @@ import { titleBarHeight, type ChromeColors, type TrayText } from '../../shared/i
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettings } from '../../shared/settings/settings.js'
 import { pilotHome } from '../../shared/storage/json-file.js'
-import {
-  resumeActiveSession,
-  setActiveSession,
-  suspendActiveSession,
-} from './chat-run.js'
+import { resumeActiveSession, setActiveSession, suspendActiveSession } from './chat-run.js'
 import { registerChatSessions } from './chat-sessions.js'
 import { sweepSnapshots } from './checkpoints.js'
 import { registerCliInstall } from './cli-install.js'
@@ -35,7 +31,7 @@ import { logError, logInfo, registerLogs } from './log.js'
 import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
 import { registerModelProviders } from './model-providers.js'
 import { registerSettings } from './settings.js'
-import { cleanupSkillDownloads } from './skill-remote.js'
+import { disposeSkillSources } from './skill-remote.js'
 import { registerSkills } from './skills.js'
 import { prepareToolPath } from './tool-path.js'
 import { registerTools } from './tools/index.js'
@@ -348,8 +344,6 @@ ipcMain.on(ipcChannels.window.setTrayText, (_event, text: unknown) => {
 void app.whenReady().then(async () => {
   prepareToolPath()
   registerLogs()
-  // Whatever a previous session previewed and never installed is unpacked under the temp folder
-  cleanupSkillDownloads()
   logInfo('app', 'started', {
     version: app.getVersion(),
     platform: process.platform,
@@ -394,7 +388,10 @@ app.on('before-quit', (event) => {
   event.preventDefault()
 
   void Promise.race([
-    stopMcpServers().catch((error) => logError('mcp', 'failed to stop servers on quit', error)),
+    Promise.all([
+      stopMcpServers().catch((error) => logError('mcp', 'failed to stop servers on quit', error)),
+      disposeSkillSources(),
+    ]),
     new Promise<void>((resolve) => setTimeout(resolve, 3000)),
   ]).finally(() => {
     cleanedUp = true

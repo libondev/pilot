@@ -5,12 +5,8 @@ import { markdownComponents } from './markdown/index.js'
 
 const props = defineProps<{ value: string; streaming?: boolean }>()
 
-const caret = { class: 'chat-caret' }
-
-// Deltas arrive per token and comark serialises its parses, so parsing every delta would queue work
-// faster than it drains and leave the visible text behind the stream. One parse per frame instead.
-const shown = ref(props.value)
 let frame = 0
+const shown = ref(props.value)
 
 watch(
   () => props.value,
@@ -36,12 +32,7 @@ onUnmounted(() => {
 <template>
   <div class="chat-markdown markdown-body prose leading-relaxed">
     <Suspense>
-      <Markdown
-        :value="shown"
-        :streaming="streaming"
-        :caret="caret"
-        :components="markdownComponents"
-      />
+      <Markdown :value="shown" :streaming="streaming" :components="markdownComponents" />
 
       <template #fallback>
         <span v-if="streaming" class="whitespace-pre-wrap">{{ shown }}</span>
@@ -51,16 +42,6 @@ onUnmounted(() => {
 </template>
 
 <style lang="postcss">
-.chat-caret {
-  inline-size: 0.125rem;
-  block-size: 1em;
-  vertical-align: -0.125em;
-  border-radius: 999px;
-  background: linear-gradient(to top, transparent, var(--color-background-100)) !important;
-  filter: blur(0.75px)
-    drop-shadow(0 0 0.1875rem color-mix(in srgb, var(--color-background-100) 55%, transparent));
-}
-
 .chat-markdown .comark-content {
   white-space: normal;
   word-break: normal;
@@ -119,13 +100,13 @@ onUnmounted(() => {
     display: inline-flex;
     align-items: center;
     padding: 0 0.25rem;
-    line-height: 1rem;
+    line-height: 150%;
     font-weight: 400;
     margin-inline-start: 0.125rem;
     background: var(--color-gray-100);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
-    font-size: 0.8125rem;
+    font-size: 0.8125em;
   }
 
   blockquote {

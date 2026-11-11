@@ -582,7 +582,9 @@ onMounted(() => {
                   </PButton>
                 </div>
 
-                <div class="flex items-center gap-1 text-foreground-secondary ps-2 -mbs-2">
+                <div
+                  class="flex items-center gap-1 text-foreground-secondary flex-wrap ps-2 -mbs-2"
+                >
                   <PButton
                     v-if="lastReplyId === item.id && !archived"
                     icon
@@ -709,6 +711,10 @@ onMounted(() => {
 </template>
 
 <style>
+.pxd-stick-to-bottom {
+  padding-block-end: 2rem;
+}
+
 .pxd-stick-to-bottom--content {
   --container-max-width: 960px;
   max-width: var(--container-max-width);

@@ -950,7 +950,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
             >
           </div>
 
-          <div v-if="item.description" class="text-[0.8125rem] truncate text-foreground-secondary">
+          <div v-if="item.description" class="text-xs truncate text-foreground-secondary">
             {{ item.description }}
           </div>
         </div>

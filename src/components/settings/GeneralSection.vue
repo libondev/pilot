@@ -192,6 +192,7 @@ const openLogs = () => {
         <template #default="{ labelId }">
           <PSelect
             class="w-40"
+            filterable
             position="bottom-end"
             :model-value="suggestionModelValue"
             :options="suggestionModelOptions"

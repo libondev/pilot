@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { RemoteSkillCatalog, SkillInstallRequest } from '../../../shared/settings/skills.js'
 import { computed, ref, watch } from 'vue'
+import { errorPayload } from '../../../shared/core/app-error.js'
 import { lastChat } from '../../composables/chat/state.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
 import { errorText } from '../../i18n/errors.js'
@@ -28,6 +29,22 @@ const picked = ref<string[]>([])
 const scanning = ref(false)
 const installing = ref(false)
 const error = ref('')
+// The exact request the user was warned about; only a repeat of it may replace installed skills
+const overwriteFor = ref('')
+
+const foundParams = computed(() => ({
+  count: catalog.value?.skills.length ?? 0,
+  source: catalog.value?.source.input ?? '',
+  ref: catalog.value?.source.ref ?? catalog.value?.source.commit ?? 'HEAD',
+}))
+
+const choiceOptions = computed(() =>
+  (catalog.value?.skills ?? []).map((skill) => ({
+    label: skill.name,
+    value: skill.id,
+    description: skill.description,
+  })),
+)
 
 const scopeOptions = computed(() => [
   { value: 'global', label: t('settings.skills.download.scopeGlobal') },
@@ -38,11 +55,11 @@ const workspaceOptions = computed(() =>
   workspaces.value.map((entry) => ({ value: entry.id, label: entry.name })),
 )
 
-const root = computed(
-  () => workspaces.value.find((entry) => entry.id === workspaceId.value)?.roots[0] ?? '',
+const roots = computed(
+  () => workspaces.value.find((entry) => entry.id === workspaceId.value)?.roots ?? [],
 )
 
-const workspaceMissing = computed(() => scope.value === 'workspace' && !root.value)
+const workspaceMissing = computed(() => scope.value === 'workspace' && !roots.value.length)
 
 // The conversation last opened is the workspace the user means; the first saved one is the fallback
 watch(open, (visible) => {
@@ -54,6 +71,7 @@ watch(open, (visible) => {
   catalog.value = null
   picked.value = []
   error.value = ''
+  overwriteFor.value = ''
   scope.value = 'global'
 
   const recent = lastChat.value?.containerId
@@ -80,6 +98,7 @@ const scan = async () => {
   error.value = ''
   catalog.value = null
   picked.value = []
+  overwriteFor.value = ''
 
   try {
     const result = await api.skills.preview(text)
@@ -93,12 +112,6 @@ const scan = async () => {
   }
 }
 
-const toggle = (id: string) => {
-  picked.value = picked.value.includes(id)
-    ? picked.value.filter((entry) => entry !== id)
-    : [...picked.value, id]
-}
-
 const install = async () => {
   const text = source.value.trim()
 
@@ -109,18 +122,24 @@ const install = async () => {
   installing.value = true
   error.value = ''
 
-  try {
-    const request: SkillInstallRequest = {
-      source: text,
-      ids: [...picked.value],
-      scope: scope.value,
-      ...(scope.value === 'workspace' ? { root: root.value } : {}),
-    }
+  const request: SkillInstallRequest = {
+    source: text,
+    ids: [...picked.value],
+    scope: scope.value,
+    ...(scope.value === 'workspace' ? { roots: [...roots.value] } : {}),
+  }
+  const key = JSON.stringify(request)
 
-    await api.skills.install(request)
+  try {
+    await api.skills.install({ ...request, overwrite: overwriteFor.value === key })
     emit('installed')
     open.value = false
   } catch (cause) {
+    // The main process named the installed skills this request would replace
+    if (errorPayload(cause)?.code === 'skills.exists') {
+      overwriteFor.value = key
+    }
+
     error.value = errorText(cause)
   } finally {
     installing.value = false
@@ -178,40 +197,28 @@ const install = async () => {
         </label>
       </div>
 
+      <p v-if="scope === 'workspace' && roots.length > 1" class="text-xs text-foreground-secondary">
+        {{ t('settings.skills.download.roots', { count: roots.length }, roots.length) }}
+      </p>
+
       <PNote v-if="workspaceMissing" :text="t('settings.skills.download.workspaceMissing')" />
 
       <div v-if="catalog" class="space-y-2">
         <p class="text-xs text-foreground-secondary">
-          {{
-            t(
-              'settings.skills.download.found',
-              { count: catalog.skills.length, repo: catalog.repo, ref: catalog.ref },
-              catalog.skills.length,
-            )
-          }}
+          {{ t('settings.skills.download.found', foundParams, catalog.skills.length) }}
         </p>
 
-        <div class="max-h-64 divide-y overflow-auto rounded-lg border bg-background-100">
-          <div
-            v-for="skill in catalog.skills"
-            :key="skill.id"
-            class="flex items-start gap-2.5 p-2.5"
-          >
-            <PCheckbox
-              :model-value="picked.includes(skill.id)"
-              :aria-label="skill.name"
-              @change="toggle(skill.id)"
-            />
+        <p v-if="catalog.skipped" class="text-xs text-foreground-secondary">
+          {{ t('settings.skills.download.skipped', { count: catalog.skipped }, catalog.skipped) }}
+        </p>
 
-            <div class="min-w-0">
-              <p class="text-sm text-foreground">{{ skill.name }}</p>
-
-              <p v-if="skill.description" class="text-xs text-foreground-secondary">
-                {{ skill.description }}
-              </p>
-            </div>
-          </div>
-        </div>
+        <PChoicebox
+          v-model="picked"
+          :options="choiceOptions"
+          :aria-label="t('settings.skills.download.title')"
+          direction="vertical"
+          multiple
+        />
       </div>
 
       <PNote v-if="error" variant="error" :text="error" />

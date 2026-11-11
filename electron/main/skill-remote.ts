@@ -1,510 +1,205 @@
-import type { SkillSourceRef } from '../../shared/settings/skill-source.js'
 import type {
   RemoteSkillCatalog,
   RemoteSkillInfo,
   SkillInstallRequest,
-  SkillInstallResult,
 } from '../../shared/settings/skills.js'
-import type { LockTarget } from './skill-lock.js'
-import type { Dirent } from 'node:fs'
-import { parseFrontmatter } from '@earendil-works/pi-coding-agent'
-import { session } from 'electron'
-import { randomUUID } from 'node:crypto'
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { dirname, join, relative, resolve, sep } from 'node:path'
-import { gunzipSync } from 'node:zlib'
+import type { DiagnosticCode, SkillsConfig, SkillSource } from 'skills'
+import { existsSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { diagnostics, getSupportedAgents, installSkills, isDiagnostic, resolveSource } from 'skills'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord } from '../../shared/core/guards.js'
-import { narrowSkills, parseSkillSource } from '../../shared/settings/skill-source.js'
-import { SKIP_DIRS } from './file-walk.js'
-import { recordGlobalInstall, recordProjectInstall } from './skill-lock.js'
+import { logWarn } from './log.js'
 
-/**
- * Downloading a skill from GitHub or skills.sh.
- *
- * A repository is fetched once as its own tarball — one request, no API quota, no git binary — and
- * unpacked into the temp folder, where the skills are the folders holding a `SKILL.md`. The preview
- * and the install share that unpacked copy, so pressing "install" after looking at the list writes
- * what was looked at rather than whatever the branch holds by then.
- *
- * Chromium's stack is what makes a system proxy and the OS certificate store work here; a plain Node
- * fetch would ignore both, which is exactly the setup that needs them.
- */
+// The preview and the install share one fetch; this layer only translates ids and errors.
 
-const requestTimeoutMs = 60_000
-const maxArchiveBytes = 32 * 1024 * 1024
-const maxExtractedBytes = 256 * 1024 * 1024
-const blockSize = 512
-const skillFileName = 'skill.md'
-const maxScanDepth = 6
-const maxCountedFiles = 500
 const maxPrepared = 4
-const descriptionLimit = 200
 
-const userAgent = 'Pilot/0.0.1 (+https://github.com/libondev/pilot)'
+// The app does not maintain lock files, so an install must not leave one in the user's folder
+const config: SkillsConfig = { mode: 'copy', lockfile: false, telemetry: false }
 
-let downloadSession: ReturnType<typeof session.fromPartition> | undefined
+/** A fetched source, and how many SKILL.md files in it were skipped as invalid. */
+type Prepared = { handle: SkillSource; skipped: number }
 
-const netSession = () => {
-  if (!downloadSession) {
-    downloadSession = session.fromPartition('skill-download', { cache: false })
-    downloadSession.setUserAgent(userAgent, 'en-US,en;q=0.9')
+// Promises, not handles: a second preview of one source joins the fetch instead of cloning again
+const prepared = new Map<string, Promise<Prepared>>()
+
+const forget = async (key: string) => {
+  const pending = prepared.get(key)
+
+  if (!pending) {
+    return
   }
 
-  return downloadSession
-}
-
-const fetchOf = async (url: string, accept: string) => {
-  try {
-    return await netSession().fetch(url, {
-      headers: { accept },
-      signal: AbortSignal.timeout(requestTimeoutMs),
-      redirect: 'follow',
-    })
-  } catch (error) {
-    throw new AppError('skills.unreachable', { host: new URL(url).hostname }, { cause: error })
-  }
-}
-
-/**
- * The body of a response. Reading it is where a connection that drops mid-download surfaces, which
- * on a weak network is the likely failure — it belongs in the same coded error as never connecting.
- */
-const bodyOf = async (response: Response, url: string) => {
-  try {
-    return Buffer.from(await response.arrayBuffer())
-  } catch (error) {
-    throw new AppError('skills.unreachable', { host: new URL(url).hostname }, { cause: error })
-  }
-}
-
-/** The repository's default branch, or undefined when the API is rate-limited or blocked. */
-const defaultBranchOf = async (ref: SkillSourceRef) => {
-  try {
-    const response = await fetchOf(
-      `https://api.github.com/repos/${ref.owner}/${ref.repo}`,
-      'application/vnd.github+json',
-    )
-
-    if (!response.ok) {
-      return undefined
-    }
-
-    const body: unknown = await response.json()
-
-    const branch =
-      isRecord(body) && typeof body.default_branch === 'string' ? body.default_branch.trim() : ''
-
-    return branch || undefined
-  } catch {
-    // A rate-limited API only costs the branch name: the two usual defaults are tried next
-    return undefined
-  }
-}
-
-const tooLarge = () =>
-  new AppError('skills.archiveTooLarge', { limit: Math.round(maxArchiveBytes / 1024 / 1024) })
-
-const archiveOf = async (ref: SkillSourceRef) => {
-  const repo = `${ref.owner}/${ref.repo}`
-  const fallback = [await defaultBranchOf(ref), 'main', 'master'].filter((entry): entry is string =>
-    Boolean(entry),
+  prepared.delete(key)
+  await pending.then(
+    ({ handle }) => handle.dispose().catch(() => undefined),
+    () => undefined,
   )
-  const candidates = ref.ref ? [ref.ref] : [...new Set(fallback)]
+}
 
-  for (const candidate of candidates) {
-    const url = `https://codeload.github.com/${ref.owner}/${ref.repo}/tar.gz/${encodeURIComponent(candidate)}`
-    const response = await fetchOf(url, 'application/octet-stream')
+const diagnosticCodes = Object.keys(diagnostics) as DiagnosticCode[]
 
-    if (response.status === 404) {
-      continue
-    }
+const codeOf = (cause: unknown) => (isDiagnostic(cause, ...diagnosticCodes) ? cause.code : '')
 
-    if (!response.ok) {
-      throw new AppError('skills.downloadFailed', {
-        host: 'codeload.github.com',
-        status: response.status,
-      })
-    }
-
-    if (Number(response.headers.get('content-length') ?? 0) > maxArchiveBytes) {
-      throw tooLarge()
-    }
-
-    const buffer = await bodyOf(response, url)
-
-    if (buffer.byteLength > maxArchiveBytes) {
-      throw tooLarge()
-    }
-
-    return { buffer, ref: candidate }
+const failureOf = (cause: unknown, source: string): AppError => {
+  if (cause instanceof AppError) {
+    return cause
   }
 
-  throw new AppError('skills.repositoryMissing', { repo })
-}
+  const code = codeOf(cause)
+  const options = { cause }
 
-/** A NUL-terminated header field, read as UTF-8 because a path may hold more than ASCII. */
-const fieldOf = (data: Buffer, start: number, length: number) => {
-  const slice = data.subarray(start, start + length)
-  const end = slice.indexOf(0)
-
-  return slice.subarray(0, end === -1 ? slice.length : end).toString('utf8')
-}
-
-const sizeOf = (data: Buffer, start: number, length: number) => {
-  const text = fieldOf(data, start, length).trim()
-
-  return text ? Number.parseInt(text, 8) || 0 : 0
-}
-
-/** `path=` of a pax extended header, which is how a long name survives a 100-byte field. */
-const paxPathOf = (text: string) => {
-  for (const line of text.split('\n')) {
-    const matched = /^\d+ path=(.*)$/.exec(line)
-
-    if (matched) {
-      return matched[1]
-    }
+  if (code === 'SKILLS_NO_VALID_SKILLS' || code === 'SKILLS_NO_MATCHING_SKILLS') {
+    return new AppError('skills.noSkills', { source }, options)
   }
 
-  return undefined
-}
-
-type ArchiveFile = { path: string; body: Buffer }
-
-/** The regular files of a tar stream. Links, devices and directories carry nothing to write. */
-const filesOf = (data: Buffer): ArchiveFile[] => {
-  const files: ArchiveFile[] = []
-  let offset = 0
-  let pending: string | undefined
-
-  while (offset + blockSize <= data.length) {
-    const header = data.subarray(offset, offset + blockSize)
-    offset += blockSize
-
-    if (header.every((byte) => byte === 0)) {
-      break
-    }
-
-    const size = sizeOf(header, 124, 12)
-    const flag = String.fromCharCode(header.at(156) ?? 0)
-    const prefix = fieldOf(header, 345, 155)
-    const name =
-      pending ?? (prefix ? `${prefix}/${fieldOf(header, 0, 100)}` : fieldOf(header, 0, 100))
-    const body = data.subarray(offset, offset + size)
-
-    pending = undefined
-    offset += Math.ceil(size / blockSize) * blockSize
-
-    if (flag === 'L') {
-      pending = body
-        .toString('utf8')
-        .replace(/\0[\s\S]*$/, '')
-        .trim()
-    } else if (flag === 'x' || flag === 'X') {
-      pending = paxPathOf(body.toString('utf8')) ?? undefined
-    } else if (flag === '0' || flag === '\0') {
-      files.push({ path: name, body })
-    }
+  if (/^SKILLS_(INSTALL_FAILED|LOCK_WRITE_FAILED|REMOVE_FAILED)$/.test(code)) {
+    return new AppError('skills.installFailed', undefined, options)
   }
 
-  return files
-}
-
-/** The path under `root`, or undefined for an absolute one or one that climbs out of it. */
-const withinRoot = (root: string, path: string) => {
-  const target = resolve(root, path)
-  const base = root.endsWith(sep) ? root : `${root}${sep}`
-
-  return target.startsWith(base) ? target : undefined
-}
-
-/**
- * A GitHub tarball wraps everything in one `owner-repo-sha/` folder: that segment is dropped so the
- * repository's own layout is what the scan walks.
- */
-const extract = (data: Buffer, root: string) => {
-  const raw = gunzipSync(data, { maxOutputLength: maxExtractedBytes })
-  const files = filesOf(raw)
-
-  for (const file of files) {
-    const path = file.path.replace(/\\/g, '/')
-    const inside = path.slice(path.indexOf('/') + 1)
-
-    if (!inside || inside === path) {
-      continue
-    }
-
-    const target = withinRoot(root, inside)
-
-    if (!target) {
-      continue
-    }
-
-    mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, file.body)
-  }
-}
-
-const readText = (file: string) => {
-  try {
-    return readFileSync(file, 'utf-8')
-  } catch {
-    return ''
-  }
-}
-
-/** The first sentence the body offers, for a SKILL.md whose frontmatter declares no description. */
-const firstLineOf = (body: string) => {
-  for (const line of body.split('\n')) {
-    const text = line.trim()
-
-    if (!text || text.startsWith('#') || text.startsWith('```')) {
-      continue
-    }
-
-    return text.length > descriptionLimit ? `${text.slice(0, descriptionLimit)}…` : text
+  if (code === 'SKILLS_GIT_SAML_SSO_BLOCKED') {
+    return new AppError('skills.ssoBlocked', undefined, options)
   }
 
-  return ''
-}
-
-const metaOf = (text: string) => {
-  try {
-    const { frontmatter, body } = parseFrontmatter<Record<string, unknown>>(text)
-    const name = typeof frontmatter.name === 'string' ? frontmatter.name.trim() : ''
-    const description =
-      typeof frontmatter.description === 'string' ? frontmatter.description.trim() : ''
-
-    return { name, description: description || firstLineOf(body) }
-  } catch {
-    // Broken frontmatter is not a reason to hide the skill: its folder name still identifies it
-    return { name: '', description: firstLineOf(text) }
-  }
-}
-
-const countFiles = (dir: string) => {
-  let count = 0
-  const queue = [dir]
-
-  while (queue.length && count < maxCountedFiles) {
-    const next = queue.pop()
-
-    if (!next) {
-      break
-    }
-
-    let entries: Dirent[]
-
-    try {
-      entries = readdirSync(next, { withFileTypes: true })
-    } catch {
-      continue
-    }
-
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name)) {
-          queue.push(join(next, entry.name))
-        }
-      } else if (entry.isFile()) {
-        count += 1
-      }
-    }
+  // GitHub answers "Repository not found" for a missing repo and for a private one alike
+  if (code === 'SKILLS_GIT_AUTH_FAILED') {
+    return new AppError('skills.sourceInaccessible', undefined, options)
   }
 
-  return count
-}
-
-type ScannedSkill = RemoteSkillInfo & {
-  /** The folder the skill is copied from, and the name it takes where it is installed. */
-  dir: string
-  folder: string
-  /** The folder's path inside the source, `/`-separated and empty at the repository root. */
-  path: string
-}
-
-/**
- * The skills a checked-out repository holds: every folder with a `SKILL.md`, and none of their
- * subfolders — a skill owns its own tree, so a nested `SKILL.md` belongs to the outer one. A skill
- * at the repository's own root has no folder name of its own, so the repository's name stands in.
- */
-const scanSkills = (root: string, fallbackFolder: string): ScannedSkill[] => {
-  const found: ScannedSkill[] = []
-  const queue: { dir: string; depth: number }[] = [{ dir: root, depth: 0 }]
-
-  while (queue.length) {
-    const next = queue.shift()
-
-    if (!next) {
-      break
-    }
-
-    let entries: Dirent[]
-
-    try {
-      entries = readdirSync(next.dir, { withFileTypes: true })
-    } catch {
-      continue
-    }
-
-    const marker = entries.find(
-      (entry) => entry.isFile() && entry.name.toLowerCase() === skillFileName,
+  if (
+    /^SKILLS_(LOCAL_PATH_NOT_FOUND|WELLKNOWN_INDEX_NOT_FOUND|WELLKNOWN_SCOPE_NOT_FOUND|DOWNLOAD_NOT_A_SKILL|UNSAFE_SUBPATH)$/.test(
+      code,
     )
-
-    if (marker) {
-      const text = readText(join(next.dir, marker.name))
-      const meta = metaOf(text)
-      const segments = relative(root, next.dir).split(sep).filter(Boolean)
-      const folder = segments.at(-1) ?? fallbackFolder
-      const path = segments.join('/')
-
-      found.push({
-        id: path || fallbackFolder,
-        name: meta.name || folder,
-        description: meta.description,
-        files: countFiles(next.dir),
-        dir: next.dir,
-        folder,
-        path,
-      })
-
-      continue
-    }
-
-    if (next.depth >= maxScanDepth) {
-      continue
-    }
-
-    for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) {
-        continue
-      }
-
-      queue.push({ dir: join(next.dir, entry.name), depth: next.depth + 1 })
-    }
+  ) {
+    return new AppError('skills.sourceNotFound', undefined, options)
   }
 
-  return found
-}
-
-type Prepared = {
-  key: string
-  repo: string
-  ref: string
-  root: string
-  skills: Map<string, ScannedSkill>
-  at: number
-}
-
-const prepared = new Map<string, Prepared>()
-
-const keyOf = (ref: SkillSourceRef) =>
-  [ref.owner, ref.repo, ref.ref ?? '', ref.path ?? '', ref.skill ?? ''].join('|')
-
-const forget = (key: string) => {
-  const entry = prepared.get(key)
-
-  if (entry) {
-    prepared.delete(key)
-    rmSync(entry.root, { recursive: true, force: true })
-  }
-}
-
-const remember = (entry: Prepared) => {
-  while (prepared.size >= maxPrepared) {
-    const oldest = [...prepared.values()].sort((left, right) => left.at - right.at)[0]
-
-    if (!oldest) {
-      break
-    }
-
-    forget(oldest.key)
+  if (
+    /^SKILLS_(INVALID|AMBIGUOUS|DUPLICATE|CONFLICTING|UNSAFE|NO_TARGET|AGENT_|GLOBAL_INSTALL|SKILL_CONTAINS)/.test(
+      code,
+    )
+  ) {
+    return new AppError('skills.selectionFailed', undefined, options)
   }
 
-  prepared.set(entry.key, entry)
-
-  return entry
+  return new AppError('skills.fetchFailed', undefined, options)
 }
 
-const prepare = async (ref: SkillSourceRef): Promise<Prepared> => {
-  const key = keyOf(ref)
-  const repo = `${ref.owner}/${ref.repo}`
-  const archive = await archiveOf(ref)
-  const root = join(tmpdir(), 'pilot-skills', randomUUID())
-
+const guarded = async <T>(work: () => Promise<T>, source: string): Promise<T> => {
   try {
-    mkdirSync(root, { recursive: true })
-    extract(archive.buffer, root)
-  } catch (error) {
-    rmSync(root, { recursive: true, force: true })
-
-    throw error instanceof AppError
-      ? error
-      : new AppError('skills.archiveUnreadable', undefined, { cause: error })
+    return await work()
+  } catch (cause) {
+    throw failureOf(cause, source)
   }
-
-  const skills = new Map<string, ScannedSkill>()
-
-  for (const skill of narrowSkills(scanSkills(root, ref.repo), ref)) {
-    skills.set(skill.id, skill)
-  }
-
-  if (skills.size === 0) {
-    rmSync(root, { recursive: true, force: true })
-
-    throw new AppError('skills.noSkills', { repo })
-  }
-
-  return remember({ key, repo, ref: archive.ref, root, skills, at: Date.now() })
 }
 
-/** A preview that was never installed leaves its unpacked copy behind: removed once, at startup. */
-export const cleanupSkillDownloads = () => {
-  rmSync(join(tmpdir(), 'pilot-skills'), { recursive: true, force: true })
+/**
+ * One row per name: `installSkills` selects by name, so a second folder declaring a name already
+ * listed would either install the first one anyway or fail the whole selection as ambiguous.
+ */
+const catalogOf = (handle: SkillSource): RemoteSkillInfo[] => {
+  const names = new Set<string>()
+  const rows: RemoteSkillInfo[] = []
+
+  for (const skill of handle.skills) {
+    const key = skill.name.toLowerCase()
+
+    if (names.has(key)) {
+      continue
+    }
+
+    names.add(key)
+    rows.push({ ...skill, id: skill.path ?? skill.name })
+  }
+
+  return rows
 }
 
-const preparedFor = async (ref: SkillSourceRef) => {
-  const key = keyOf(ref)
-  const cached = prepared.get(key)
+// Mirrors the library's unexported `sanitizeName`, which names the folder an install writes into
+const folderOf = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9._]+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .slice(0, 255) || 'unnamed-skill'
+
+const prepare = async (input: string): Promise<Prepared> => {
+  let skipped = 0
+  const handle = await guarded(
+    () =>
+      resolveSource(input, {
+        cwd: homedir(),
+        fullDepth: true,
+        onWarning: (warning) => {
+          // Dropped files are the only trace of a source that lists less than it holds
+          logWarn('skills', warning.message, { source: input })
+
+          if (isDiagnostic(warning, 'SKILLS_SKILL_SKIPPED')) {
+            skipped += 1
+          }
+        },
+      }),
+    input,
+  )
+
+  return { handle, skipped }
+}
+
+/** One fetch per distinct input: the second caller joins the first and gets the same handle. */
+const preparedFor = (input: string) => {
+  const cached = prepared.get(input)
 
   if (cached) {
-    cached.at = Date.now()
+    prepared.delete(input)
+    prepared.set(input, cached)
 
     return cached
   }
 
-  return prepare(ref)
+  const oldest = prepared.keys().next().value
+
+  if (prepared.size >= maxPrepared && oldest !== undefined) {
+    void forget(oldest)
+  }
+
+  const created = prepare(input)
+
+  // A failed fetch is not a cache entry: the next attempt has to start over
+  void created.catch(() => {
+    if (prepared.get(input) === created) {
+      prepared.delete(input)
+    }
+  })
+
+  prepared.set(input, created)
+
+  return created
 }
 
 /** What a source offers, as the dialog lists it: one row per skill, nothing written yet. */
-export const remoteSkillCatalog = async (source: unknown): Promise<RemoteSkillCatalog> => {
-  const ref = parseSkillSource(typeof source === 'string' ? source : '')
-  const entry = await preparedFor(ref)
+export const remoteSkillCatalog = async (input: unknown): Promise<RemoteSkillCatalog> => {
+  const source = typeof input === 'string' ? input.trim() : ''
+
+  if (!source) {
+    throw new AppError('skills.requestInvalid')
+  }
+
+  const { handle, skipped } = await preparedFor(source)
 
   return {
-    repo: entry.repo,
-    ref: entry.ref,
-    skills: [...entry.skills.values()].map(
-      ({ dir: _dir, folder: _folder, path: _path, ...info }) => info,
-    ),
+    source: handle.source,
+    skipped,
+    skills: catalogOf(handle),
   }
 }
 
-const isScope = (value: unknown): value is SkillInstallRequest['scope'] =>
-  value === 'global' || value === 'workspace'
+/** Sources own temp clones until disposed, including ones whose preview was never installed. */
+export const disposeSkillSources = async () => {
+  await Promise.all([...prepared.keys()].map((key) => forget(key)))
+}
 
 /**
  * The request, checked field by field: everything here names a file to write, so a payload the
@@ -519,140 +214,149 @@ const installRequestOf = (value: unknown): SkillInstallRequest => {
   const ids = Array.isArray(value.ids)
     ? value.ids.filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
     : []
-  const scope = isScope(value.scope) ? value.scope : 'global'
-  const root = typeof value.root === 'string' ? value.root.trim() : ''
+  const scope = value.scope === 'workspace' || value.scope === 'global' ? value.scope : null
+  const roots = Array.isArray(value.roots)
+    ? value.roots
+        .filter((root): root is string => typeof root === 'string' && Boolean(root.trim()))
+        .map((root) => root.trim())
+    : []
 
-  if (!source || !ids.length) {
+  if (!source || !ids.length || !scope) {
     throw new AppError('skills.requestInvalid')
   }
 
-  if (scope === 'workspace' && !root) {
-    throw new AppError('skills.workspaceMissing')
+  return {
+    source,
+    ids,
+    scope,
+    ...(scope === 'workspace' ? { roots } : {}),
+    ...(value.overwrite === true ? { overwrite: true } : {}),
   }
-
-  return { source, ids, scope, ...(scope === 'workspace' ? { root } : {}) }
 }
 
-/**
- * `~/.agents/skills`, or one workspace's own `.agents/skills` — and the workspace root itself, which
- * is where its lock file belongs.
- */
-const installBase = (request: SkillInstallRequest) => {
+const globalSkillsDir = () => join(homedir(), '.agents', 'skills')
+
+// `universal` writes under the XDG config dir; `pi` is pinned to ~/.agents/skills.
+const globalAgentId = () => {
+  const agent = getSupportedAgents().find((entry) => entry.id === 'pi')
+
+  if (agent?.globalSkillsDir !== globalSkillsDir()) {
+    throw new AppError('skills.globalDirUnsupported')
+  }
+
+  return agent.id
+}
+
+type InstallTarget = {
+  cwd: string
+  scope: 'global' | 'project'
+  agents: string[]
+  dir: string
+}
+
+/** Where one install lands: the global folder once, or every folder of the workspace. */
+const targetsOf = (request: SkillInstallRequest): InstallTarget[] => {
   if (request.scope === 'global') {
-    return { base: join(homedir(), '.agents', 'skills'), root: undefined }
+    return [{ cwd: homedir(), scope: 'global', agents: [globalAgentId()], dir: globalSkillsDir() }]
   }
 
-  const root = canonicalPath(request.root ?? '')
+  const targets: InstallTarget[] = []
 
-  if (!existsSync(root) || !statSync(root).isDirectory()) {
-    throw new AppError('skills.workspaceMissing')
-  }
+  for (const path of request.roots ?? []) {
+    const cwd = canonicalPath(path)
 
-  return { base: join(root, '.agents', 'skills'), root }
-}
-
-/**
- * The GitHub tree sha of every folder at `branch`, which is what the global lock records so that
- * `skills update` can tell an unchanged skill from an edited one. One request for the whole
- * repository; without it the entries carry an empty hash, exactly as the CLI writes for a source it
- * cannot hash.
- */
-const treeHashesOf = async (ref: SkillSourceRef, branch: string) => {
-  const hashes = new Map<string, string>()
-
-  try {
-    const response = await fetchOf(
-      `https://api.github.com/repos/${ref.owner}/${ref.repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
-      'application/vnd.github+json',
-    )
-
-    if (!response.ok) {
-      return hashes
-    }
-
-    const body: unknown = await response.json()
-
-    if (!isRecord(body)) {
-      return hashes
-    }
-
-    // The repository's own root has no entry in its own listing
-    if (typeof body.sha === 'string') {
-      hashes.set('', body.sha)
-    }
-
-    for (const entry of Array.isArray(body.tree) ? body.tree : []) {
-      if (
-        isRecord(entry) &&
-        entry.type === 'tree' &&
-        typeof entry.path === 'string' &&
-        typeof entry.sha === 'string'
-      ) {
-        hashes.set(entry.path, entry.sha)
-      }
-    }
-  } catch {
-    // The hash only feeds the CLI's update check: a skill installs the same without it
-  }
-
-  return hashes
-}
-
-/**
- * Writes the chosen skills where every reader finds them. Each one is copied beside its destination
- * first and then renamed into place, so a half-copied skill never appears in a list.
- */
-export const installRemoteSkills = async (request: unknown): Promise<SkillInstallResult[]> => {
-  const parsed = installRequestOf(request)
-  const ref = parseSkillSource(parsed.source)
-  const entry = await preparedFor(ref)
-  const { base, root } = installBase(parsed)
-  const hashes = root ? undefined : await treeHashesOf(ref, entry.ref)
-
-  mkdirSync(base, { recursive: true })
-
-  const results: SkillInstallResult[] = []
-
-  for (const id of parsed.ids) {
-    const skill = entry.skills.get(id)
-
-    if (!skill) {
+    if (targets.some((target) => target.cwd === cwd)) {
       continue
     }
 
-    const target = join(base, skill.folder)
-    const staging = join(base, `.${skill.folder}.installing`)
-    const replaced = existsSync(target)
-
-    try {
-      rmSync(staging, { recursive: true, force: true })
-      cpSync(skill.dir, staging, { recursive: true })
-      rmSync(target, { recursive: true, force: true })
-      renameSync(staging, target)
-    } catch (error) {
-      rmSync(staging, { recursive: true, force: true })
-
-      throw new AppError('skills.installFailed', { name: skill.name }, { cause: error })
+    // A root that is gone has nowhere to write; the others still get their copy
+    if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+      continue
     }
 
-    const locked: LockTarget = {
-      name: skill.name,
-      folder: skill.path,
-      repo: entry.repo,
-      ...(ref.ref ? { ref: ref.ref } : {}),
-      dir: target,
-    }
-
-    if (root) {
-      recordProjectInstall(root, locked)
-    } else {
-      recordGlobalInstall({ ...locked, folderHash: hashes?.get(skill.path) })
-    }
-
-    results.push({ name: skill.name, path: target, replaced })
+    targets.push({
+      cwd,
+      scope: 'project',
+      agents: ['universal'],
+      dir: join(cwd, '.agents', 'skills'),
+    })
   }
 
-  forget(entry.key)
+  if (!targets.length) {
+    throw new AppError('skills.workspaceMissing')
+  }
 
-  return results
+  return targets
+}
+
+export const installRemoteSkills = async (request: unknown): Promise<void> => {
+  const parsed = installRequestOf(request)
+  const targets = targetsOf(parsed)
+  const { handle } = await preparedFor(parsed.source)
+  const rows = catalogOf(handle)
+  const names = parsed.ids
+    .map((id) => rows.find((row) => row.id === id)?.name)
+    .filter((name): name is string => name !== undefined)
+
+  // Installing fewer than the dialog showed would report success for skills nobody picked
+  if (names.length !== parsed.ids.length) {
+    throw new AppError('skills.requestInvalid')
+  }
+
+  const selected = [...new Set(names)]
+  const existing = selected.filter((name) =>
+    targets.some((target) => existsSync(join(target.dir, folderOf(name)))),
+  )
+
+  // The library deletes a skill folder before writing it, so replacing one takes a second click
+  if (existing.length && parsed.overwrite !== true) {
+    throw new AppError('skills.exists', { names: existing.join(', ') })
+  }
+
+  try {
+    const written = new Map<string, number>()
+    const failed = new Set<string>()
+
+    for (const target of targets) {
+      const result = await guarded(
+        () =>
+          installSkills(handle, {
+            cwd: target.cwd,
+            scope: target.scope,
+            skills: selected,
+            agents: target.agents,
+            config,
+            // A copy that skipped a link is a skill that will half work, and nothing else says so
+            onWarning: (warning) =>
+              logWarn('skills', warning.message, { source: parsed.source, cwd: target.cwd }),
+          }),
+        parsed.source,
+      )
+
+      for (const entry of result.installed) {
+        written.set(entry.skill, (written.get(entry.skill) ?? 0) + 1)
+      }
+
+      for (const failure of result.failed) {
+        failed.add(failure.skill)
+      }
+    }
+
+    const incomplete = selected.filter(
+      (name) => written.get(name) !== targets.length || failed.has(name),
+    )
+
+    if (incomplete.length) {
+      const done = selected.length - incomplete.length
+      const failedNames = incomplete.join(', ')
+
+      if ([...written.values()].some((count) => count > 0)) {
+        throw new AppError('skills.installPartial', { done, names: failedNames })
+      }
+
+      throw new AppError('skills.installFailedNames', { names: failedNames })
+    }
+  } finally {
+    await forget(parsed.source)
+  }
 }

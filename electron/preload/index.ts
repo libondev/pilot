@@ -42,7 +42,6 @@ import type { FileState, Settings, SettingsPatch } from '../../shared/settings/s
 import type {
   RemoteSkillCatalog,
   SkillInstallRequest,
-  SkillInstallResult,
   SkillRow,
   SkillSourceInfo,
 } from '../../shared/settings/skills.js'
@@ -122,8 +121,7 @@ const api: ElectronApi = {
       invoke<void>(ipcChannels.skills.discoverable, path, discoverable),
     reveal: (path: string) => invoke<void>(ipcChannels.skills.reveal, path),
     preview: (source: string) => invoke<RemoteSkillCatalog>(ipcChannels.skills.preview, source),
-    install: (request: SkillInstallRequest) =>
-      invoke<SkillInstallResult[]>(ipcChannels.skills.install, request),
+    install: (request: SkillInstallRequest) => invoke<void>(ipcChannels.skills.install, request),
   },
   commands: {
     list: (roots: string[]) => invoke<CommandTemplate[]>(ipcChannels.commands.list, roots),

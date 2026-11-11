@@ -346,16 +346,18 @@
       }
     },
     "skills": {
-      "archiveTooLarge": "这个仓库超过 {limit} MB，未下载。请改用该技能自己的文件夹或页面链接。",
-      "archiveUnreadable": "下载到的压缩包无法读取。请重试。",
-      "downloadFailed": "{host} 返回了 HTTP {status}。请稍后重试。",
-      "installFailed": "{name} 写入失败。请检查该文件夹的权限后重试。",
-      "noSkills": "在 {repo} 中没有找到技能。技能是包含 SKILL.md 的文件夹。",
-      "packUnsupported": "暂不支持 skills.sh 的 pack。请打开单个技能页面或仓库本身。",
-      "repositoryMissing": "GitHub 上找不到名为 {repo} 的仓库。",
+      "exists": "这些技能已存在：{names}。再次点击安装即可覆盖。",
+      "fetchFailed": "无法读取该技能来源。请检查地址、网络或代理设置后重试。",
+      "globalDirUnsupported": "当前版本的 skills 无法安装到 ~/.agents/skills。",
+      "installFailed": "技能写入失败。请检查该文件夹的权限后重试。",
+      "installFailedNames": "这些技能未能写入：{names}。请检查该文件夹的权限后重试。",
+      "installPartial": "已写入 {done} 个技能；{names} 失败或只写入了一部分。",
+      "noSkills": "在 {source} 中没有找到技能。技能是包含 SKILL.md 的文件夹。",
       "requestInvalid": "安装请求不完整。",
-      "sourceInvalid": "这不是一个可下载的技能来源。请使用 owner/repo、GitHub 链接或 skills.sh 链接。",
-      "unreachable": "无法访问 {host}。请检查网络或代理设置后重试。",
+      "selectionFailed": "无法从该来源安装所选技能。请检查选择后重试。",
+      "sourceInaccessible": "无法访问该来源。可能是仓库名或路径写错，也可能是私有仓库需要凭据。请先确认地址；若确实是私有仓库，请配置 git 凭据（或 SSH 密钥）后重试。",
+      "sourceNotFound": "没有从该地址找到技能。请检查仓库名、链接或本地路径。",
+      "ssoBlocked": "该来源所在组织启用了 SAML SSO，HTTPS 访问被拒绝。请重新授权 GitHub 凭据，或改用 SSH 地址。",
       "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入技能。"
     },
     "unknown": "出了点问题。请重试；如果反复出现，请从设置里打开日志。"
@@ -424,7 +426,7 @@
         "label": "界面字体"
       }
     },
-    "groupTitle": "{title}（{count}）",
+    "groupTitle": "{title}({count})",
     "instructions": {
       "add": "添加文件",
       "empty": "还没有指令文件。添加一个 markdown 文件，让助手长期遵循其中的规则",
@@ -464,16 +466,18 @@
       "download": {
         "action": "下载技能",
         "title": "下载技能",
-        "subtitle": "从 GitHub 仓库或 skills.sh 链接安装技能。在你选定要保留哪些之前，不会写入任何文件。",
+        "subtitle": "从 Git 仓库、URL 或本地路径安装技能。在你选定要保留哪些之前，不会写入任何文件。",
         "source": "下载源",
-        "sourcePlaceholder": "owner/repo、GitHub 链接或 skills.sh 链接",
+        "sourcePlaceholder": "owner/repo、Git 链接或本地路径",
         "check": "检查",
         "scope": "安装到",
         "scopeGlobal": "全局",
         "scopeWorkspace": "指定工作区",
         "workspace": "工作区",
+        "roots": "会写入该工作区的全部 {count} 个文件夹。",
         "workspaceMissing": "这个工作区没有已保存的文件夹，无处可写。请先在侧边栏添加一个。",
-        "found": "{repo}{'@'}{ref} 中有 1 个技能 | {count} 个技能在 {repo}{'@'}{ref} 中",
+        "found": "{source}{'@'}{ref} 中有 1 个技能 | {count} 个技能在 {source}{'@'}{ref} 中",
+        "skipped": "另有 {count} 个 SKILL.md 无效，已跳过",
         "install": "安装",
         "cancel": "取消"
       },

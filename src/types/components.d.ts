@@ -82,6 +82,7 @@ declare module 'vue' {
     PBubbleGroup: typeof import('pxd/components/bubble-group')['default']
     PButton: typeof import('pxd/components/button')['default']
     PCheckbox: typeof import('pxd/components/checkbox')['default']
+    PChoicebox: typeof import('pxd/components/choicebox')['default']
     PCollapse: typeof import('pxd/components/collapse')['default']
     PConfigProvider: typeof import('pxd/components/config-provider')['default']
     PConfirmPopover: typeof import('pxd/components/confirm-popover')['default']

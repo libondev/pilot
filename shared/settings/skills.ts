@@ -1,3 +1,5 @@
+import type { SkillInfo, SourceInfo } from 'skills'
+
 /** What the settings page needs per row: which skills a source holds, or why it holds none. */
 export type SkillSourceInfo = {
   path: string
@@ -24,24 +26,14 @@ export type SkillRow = {
   readonly: boolean
 }
 
-/**
- * One skill a download source offers, before anything is written. `id` is the skill's folder inside
- * the source — the name the install call hands back — so two skills of one repository never collide.
- */
-export type RemoteSkillInfo = {
-  id: string
-  name: string
-  description: string
-  /** Files the skill's own folder holds, which is what the dialog counts as "how much comes". */
-  files: number
-}
+/** One skill a download source offers. `id` is its path inside the source, or its name. */
+export type RemoteSkillInfo = SkillInfo & { id: string }
 
-/** What a source resolved to: one repository at one ref, and the skills it offers. */
+/** What a source resolved to, and the skills it offers, one row per name: one name is one folder. */
 export type RemoteSkillCatalog = {
-  /** `owner/repo`, as the source named it. */
-  repo: string
-  /** The branch, tag or commit the archive was read at. */
-  ref: string
+  source: SourceInfo
+  /** SKILL.md files the walk skipped as invalid, so the list is shorter than the tree suggests. */
+  skipped: number
   skills: RemoteSkillInfo[]
 }
 
@@ -49,18 +41,13 @@ export type RemoteSkillCatalog = {
 export type SkillInstallScope = 'global' | 'workspace'
 
 export type SkillInstallRequest = {
-  /** Exactly what the user typed in the dialog; the main process parses it again. */
+  /** Exactly what the user typed in the dialog. */
   source: string
   /** The ids the catalog offered and the user kept. */
   ids: string[]
   scope: SkillInstallScope
-  /** The workspace to write into when the scope is `workspace`. */
-  root?: string
-}
-
-/** One skill that was written: where it landed, and whether it replaced an earlier copy. */
-export type SkillInstallResult = {
-  name: string
-  path: string
-  replaced: boolean
+  /** The workspace folders to write into when the scope is `workspace`: every one gets a copy. */
+  roots?: string[]
+  /** Set only after the dialog showed which installed skills the same request would replace. */
+  overwrite?: boolean
 }

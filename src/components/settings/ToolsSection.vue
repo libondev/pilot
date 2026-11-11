@@ -365,6 +365,7 @@ const revoke = (rule: ApprovalRule) => {
         <template #default="{ labelId }">
           <PSelect
             class="w-40"
+            filterable
             position="bottom-end"
             :model-value="subagentModelValue"
             :options="modelOptions"
@@ -380,6 +381,7 @@ const revoke = (rule: ApprovalRule) => {
         <template #default="{ labelId }">
           <PSelect
             class="w-40"
+            filterable
             position="bottom-end"
             :model-value="advisorModelValue"
             :options="modelOptions"

@@ -33,7 +33,6 @@ import type { FileState, Settings, SettingsPatch } from '../settings/settings-sc
 import type {
   RemoteSkillCatalog,
   SkillInstallRequest,
-  SkillInstallResult,
   SkillRow,
   SkillSourceInfo,
 } from '../settings/skills.js'
@@ -140,12 +139,12 @@ export type ElectronApi = {
     /** Shows a source selected in the OS file manager. */
     reveal: (path: string) => Promise<void>
     /**
-     * Reads a GitHub repository or a skills.sh link and answers with the skills it offers, without
-     * writing anything. A repository holding several is a list to choose from, not an error.
+     * Resolves a source through `skills` and answers with the skills it offers, without writing
+     * anything. A source holding several is a list to choose from, not an error.
      */
     preview: (source: string) => Promise<RemoteSkillCatalog>
-    /** Downloads the chosen skills into `~/.agents/skills` or one workspace's `.agents/skills`. */
-    install: (request: SkillInstallRequest) => Promise<SkillInstallResult[]>
+    /** Installs the chosen skills into `~/.agents/skills` or one workspace's `.agents/skills`. */
+    install: (request: SkillInstallRequest) => Promise<void>
   }
   commands: {
     /** Every `/` command the workspace chain offers, imported sources included. */
