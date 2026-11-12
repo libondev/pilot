@@ -8,10 +8,8 @@ import PCodeBlock from 'pxd/components/code-block'
 import PImagePreview from 'pxd/components/image-preview'
 import { isNil } from 'pxd/utils/is'
 import { computed, ref } from 'vue'
-import { isRecord } from '../../../shared/core/guards.js'
 import { previewItemsOf } from '../../composables/chat/images.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
-import { usePanesContext } from '../../contexts/panes.js'
 import ChatMarkdown from './ChatMarkdown.vue'
 
 const props = defineProps<{
@@ -26,7 +24,6 @@ type ThinkingPart = Extract<ChatPartRef, { type: 'thinking' }>
 const { t } = useI18n()
 
 const chat = useChatSessionContext()
-const { panel } = usePanesContext()
 
 const shown = computed<readonly ChatPartRef[]>(
   () =>
@@ -84,25 +81,6 @@ const codeOf = (output: string) => {
     return { text: JSON.stringify(JSON.parse(output), null, 2), language: 'json' }
   } catch {
     return { text: output, language: undefined }
-  }
-}
-
-/** The patch alone does not say which file it belongs to; the call's own arguments do. */
-const pathOf = (part: ToolPart) => {
-  try {
-    const args: unknown = JSON.parse(part.input)
-
-    return isRecord(args) && typeof args.path === 'string' ? args.path : undefined
-  } catch {
-    return undefined
-  }
-}
-
-const openDiff = (part: ToolPart) => {
-  const path = pathOf(part)
-
-  if (path && part.patch) {
-    panel.open({ kind: 'diff', path, patch: part.patch })
   }
 }
 
@@ -196,13 +174,6 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
             </PImagePreview>
           </template>
         </PToolCall>
-
-        <PButton v-if="part.patch" size="xs" variant="ghost" class="px-1.5" @click="openDiff(part)">
-          <template #prefix>
-            <ITablerFileDiff />
-          </template>
-          {{ t('chat.viewDiff') }}
-        </PButton>
       </div>
 
       <!-- A `tools` part carries declarations, not words: it has no branch, and draws nothing -->

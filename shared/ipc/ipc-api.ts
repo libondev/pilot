@@ -22,7 +22,7 @@ import type { MentionFile } from '../chat/file-mention.js'
 import type { CommandRow, CommandSourceInfo, CommandTemplate } from '../commands/commands.js'
 import type { CredentialInfo, ProtectorAvailability } from '../credentials/credentials.js'
 import type { FilePreviewResult } from '../files/file-preview.js'
-import type { GitFileText, GitWorkspaceChanges } from '../git/changes.js'
+import type { GitFileRequest, GitFileText, GitWorkspaceChanges } from '../git/changes.js'
 import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
 import type {
   ModelProvidersState,
@@ -183,7 +183,7 @@ export type ElectronApi = {
     /** Every changed file of the container's roots, grouped per root, as HEAD sees the worktree. */
     changes: (containerId: string) => Promise<GitWorkspaceChanges>
     /** One file's two versions, read when the panel opens it rather than with the list. */
-    file: (project: string, path: string) => Promise<GitFileText>
+    file: (project: string, change: GitFileRequest) => Promise<GitFileText>
   }
   credentials: {
     status: () => Promise<CredentialStatus>

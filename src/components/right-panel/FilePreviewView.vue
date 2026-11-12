@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { FilePreview } from '../../../shared/files/file-preview.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
+import { appSettings } from '../../composables/use-app-settings.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import { languageOfPath } from '../editor/language-of.js'
 import CodeEditor from '../editor/CodeEditor.vue'
+import PanelToolbar from './PanelToolbar.vue'
 
 const props = defineProps<{ target: PanelTarget }>()
 
@@ -56,27 +58,36 @@ watch(() => path.value, load, { immediate: true })
 </script>
 
 <template>
-  <div class="size-full flex flex-col gap-2 ps-2">
-    <div v-if="loading" class="flex flex-1 items-center justify-center">
-      <PSpinner />
-    </div>
+  <div class="size-full flex flex-col">
+    <PanelToolbar :title="path" :busy="loading" @refresh="load" />
 
-    <PNote v-else-if="failure" variant="error" :text="failure" />
+    <div class="min-h-0 flex-1 flex flex-col gap-2 ps-2">
+      <div v-if="loading" class="flex flex-1 items-center justify-center">
+        <PSpinner />
+      </div>
 
-    <template v-else-if="file">
-      <PNote v-if="file.binary" variant="warning" :text="t('rightPanel.binary')" />
+      <PNote v-else-if="failure" variant="error" :text="failure" />
 
-      <template v-else>
-        <PNote
-          v-if="file.truncated"
-          variant="warning"
-          :text="t('rightPanel.truncated', { size: sizeText })"
-        />
+      <template v-else-if="file">
+        <PNote v-if="file.binary" variant="warning" :text="t('rightPanel.binary')" />
 
-        <div class="min-h-0 flex-1">
-          <CodeEditor v-model="content" readonly :language="language" />
-        </div>
+        <template v-else>
+          <PNote
+            v-if="file.truncated"
+            variant="warning"
+            :text="t('rightPanel.truncated', { size: sizeText })"
+          />
+
+          <div class="min-h-0 flex-1">
+            <CodeEditor
+              v-model="content"
+              readonly
+              :language="language"
+              :wrap="appSettings.wrapPreview"
+            />
+          </div>
+        </template>
       </template>
-    </template>
+    </div>
   </div>
 </template>

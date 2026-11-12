@@ -12,7 +12,7 @@ defineProps<{
     max-width="220"
     position="right"
     trigger-selector="[data-toc-rail-item]"
-    class="w-5 shrink-0 hidden! sm:flex! ms-1 items-center"
+    class="absolute left-0 top-1/2 -translate-y-1/2 z-1 shrink-0 hidden! sm:flex! ms-1 items-center"
   >
     <PToc
       v-show="data.length > 1"

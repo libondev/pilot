@@ -139,6 +139,7 @@
     },
     "builtin": {
       "commit": "Commit the changes, with a message in the style of the repository's history",
+      "continue": "Carry the current task through what is left: take stock, then finish it without asking again",
       "debug": "Work from evidence: reproduce, hypothesize, verify, then state the root cause",
       "feat": "Look for an existing implementation first: reuse the repository or the community before writing new code",
       "grill": "Interview the user until the design decisions are settled",
@@ -147,7 +148,7 @@
       "refactor": "Audit a feature for contract drift, over-design, legacy debt and duplication",
       "pull": "Pull the latest changes from the remote",
       "push": "Push the current branch to its remote",
-      "retry": "Resume the last task from where it was interrupted or failed"
+      "retry": "Resume the task an interruption or failure cut short, with the same scope"
     },
     "queueRemove": "Remove from queue",
     "queueSendNow": "Send now",
@@ -162,7 +163,6 @@
     "imageAlt": "Attached image {index}",
     "imageUnavailable": "Image unavailable",
     "imageModelHint": "This model is listed as text-only, so images may make the request fail.",
-    "viewDiff": "View diff",
     "viewChanges": "Workspace changes",
     "editCancel": "Cancel",
     "editingNotice": "Editing an earlier message. Sending replaces it and everything after.",
@@ -378,16 +378,17 @@
     "openFile": "Open a file",
     "hide": "Hide right panel",
     "closeTab": "Close tab",
+    "wrap": "Wrap long lines",
+    "refresh": "Refresh",
+    "openCurrent": "Open the current file",
     "binary": "This looks like a binary file, so there is nothing to preview.",
     "truncated": "Large file: showing the first {size}.",
     "view": {
       "file": "File",
-      "diff": "Diff",
       "changes": "Changes"
     },
     "changes": {
-      "summary": "{count} changed file | {count} changed files",
-      "refresh": "Refresh changes",
+      "search": "Filter files",
       "truncated": "Showing the first {count} changed files.",
       "empty": "No changes in this workspace.",
       "pick": "Select a changed file to see its diff.",

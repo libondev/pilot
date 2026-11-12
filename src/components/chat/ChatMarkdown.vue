@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Markdown } from '@comark/vue'
 import { onUnmounted, ref, watch } from 'vue'
-import { markdownComponents } from './markdown/index.js'
+import { markdownComponents, markdownPlugins } from './markdown/index.js'
 
 const props = defineProps<{ value: string; streaming?: boolean }>()
 
@@ -32,7 +32,12 @@ onUnmounted(() => {
 <template>
   <div class="chat-markdown markdown-body prose leading-relaxed">
     <Suspense>
-      <Markdown :value="shown" :streaming="streaming" :components="markdownComponents" />
+      <Markdown
+        :value="shown"
+        :streaming="streaming"
+        :components="markdownComponents"
+        :plugins="markdownPlugins"
+      />
 
       <template #fallback>
         <span v-if="streaming" class="whitespace-pre-wrap">{{ shown }}</span>
@@ -110,8 +115,9 @@ onUnmounted(() => {
   }
 
   blockquote {
-    padding-inline-start: 1rem;
-    border-inline-start: 0.25rem solid var(--color-gray-300);
+    margin-block: 0.5rem;
+    padding-inline-start: 0.625rem;
+    border-inline-start: 0.1875rem solid var(--color-gray-300);
   }
 
   pre {

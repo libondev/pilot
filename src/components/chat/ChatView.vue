@@ -459,7 +459,7 @@ onMounted(() => {
       {{ t('chat.dropFiles') }}
     </div>
 
-    <header class="flex shrink-0 items-center gap-2 border-b py-2 px-4">
+    <header class="flex shrink-0 items-center gap-1 border-b py-2 px-4">
       <h1
         class="min-w-0 flex-1 flex items-center min-h-8 truncate text-sm font-medium text-foreground"
       >
@@ -499,201 +499,122 @@ onMounted(() => {
       </PButton>
     </header>
 
-    <div class="flex flex-1 min-h-0">
+    <div class="relative flex flex-1 min-h-0">
       <ChatTocRail :data="tocData" :source="scrollSource" />
 
-      <div class="h-full min-h-0 min-w-0 flex-1">
-        <PNote v-if="isDraft && chatCatalog.error" variant="error" class="mx-2 mbs-2">
-          {{ errorText(chatCatalog.error) }}
-        </PNote>
+      <PNote v-if="isDraft && chatCatalog.error" variant="error" class="mx-2 mbs-2">
+        {{ errorText(chatCatalog.error) }}
+      </PNote>
 
-        <PNote v-else-if="isDraft && modelUnavailable" variant="warning" class="mx-2 mbs-2">
-          {{ t('chat.noModels') }}
+      <PNote v-else-if="isDraft && modelUnavailable" variant="warning" class="mx-2 mbs-2">
+        {{ t('chat.noModels') }}
 
-          <template #action>
-            <PLinkButton href="/settings">{{ t('chat.configure') }}</PLinkButton>
-          </template>
-        </PNote>
+        <template #action>
+          <PLinkButton href="/settings">{{ t('chat.configure') }}</PLinkButton>
+        </template>
+      </PNote>
 
-        <PNote v-if="bannerError" variant="error" class="mx-2 mbs-2">{{ bannerError }}</PNote>
+      <PNote v-if="bannerError" variant="error" class="mx-2 mbs-2">{{ bannerError }}</PNote>
 
-        <PBubbleGroup
-          ref="bubbleGroupRef"
-          class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
-          data-key="id"
-          :item-size="80"
-          :data="chatItems"
-        >
-          <template #item="{ item }">
-            <PBubble
-              v-if="item.kind === 'streaming'"
-              role="assistant"
-              variant="ghost"
-              class="min-h-[4.25rem]"
-            >
-              <ChatParts
-                v-if="chatParts.length"
-                :message-id="chatReplyId ?? '__streaming__'"
-                :parts="chatParts"
-                streaming
-              />
-              <PShimmerText
-                v-else
-                variant="tonic"
-                :text="t('chat.waiting')"
-                class="text-foreground-secondary text-sm"
-              />
-            </PBubble>
-
-            <PBubble
+      <PBubbleGroup
+        ref="bubbleGroupRef"
+        class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
+        data-key="id"
+        :item-size="80"
+        :data="chatItems"
+      >
+        <template #item="{ item }">
+          <PBubble
+            v-if="item.kind === 'streaming'"
+            role="assistant"
+            variant="ghost"
+            class="min-h-[4.25rem]"
+          >
+            <ChatParts
+              v-if="chatParts.length"
+              :message-id="chatReplyId ?? '__streaming__'"
+              :parts="chatParts"
+              streaming
+            />
+            <PShimmerText
               v-else
-              v-memo="[item.id]"
-              :role="item.role"
-              :variant="item.role === 'user' ? 'secondary' : 'ghost'"
-              class="min-h-[4.25rem]"
-            >
-              <ChatParts
-                v-if="item.role === 'assistant'"
+              variant="tonic"
+              :text="t('chat.waiting')"
+              class="text-foreground-secondary text-sm"
+            />
+          </PBubble>
+
+          <PBubble
+            v-else
+            v-memo="[item.id]"
+            :role="item.role"
+            :variant="item.role === 'user' ? 'secondary' : 'ghost'"
+            class="min-h-[4.25rem]"
+          >
+            <ChatParts v-if="item.role === 'assistant'" :message-id="item.id" :parts="item.parts" />
+
+            <div v-else class="flex flex-col gap-2">
+              <template v-if="item.content">{{ item.content }}</template>
+
+              <ChatImageChips
+                v-if="imagesFor(item.parts).length"
                 :message-id="item.id"
-                :parts="item.parts"
+                :parts="imagesFor(item.parts)"
               />
+            </div>
 
-              <div v-else class="flex flex-col gap-2">
-                <template v-if="item.content">{{ item.content }}</template>
+            <PNote v-if="item.stopped" variant="default" class="not-first:mbs-2">
+              {{ t('chat.stopped') }}
+            </PNote>
 
-                <ChatImageChips
-                  v-if="imagesFor(item.parts).length"
-                  :message-id="item.id"
-                  :parts="imagesFor(item.parts)"
-                />
+            <PNote v-else-if="item.interrupted" variant="warning" class="not-first:mbs-2">
+              {{ t('chat.interrupted') }}
+            </PNote>
+
+            <PNote v-else-if="item.error" variant="error" class="not-first:mbs-2">
+              {{ errorText(item.error) }}
+            </PNote>
+
+            <template v-if="item.role === 'assistant'" #footer>
+              <div
+                v-if="
+                  appSettings.followUpSuggestions &&
+                  !archived &&
+                  !composerEditing &&
+                  item.id === lastReplyId &&
+                  !item.error &&
+                  !item.stopped &&
+                  !item.interrupted &&
+                  suggestionsFor(item).length
+                "
+                class="flex flex-wrap gap-1.5 ps-2 -mbs-1 mbe-3"
+              >
+                <PButton
+                  v-for="suggestion in suggestionsFor(item)"
+                  :key="suggestion.text"
+                  size="xs"
+                  shape="rounded"
+                  @click="sendSuggestion(suggestion.text)"
+                >
+                  {{ suggestion.label }}
+                </PButton>
               </div>
 
-              <PNote v-if="item.stopped" variant="default" class="not-first:mbs-2">
-                {{ t('chat.stopped') }}
-              </PNote>
-
-              <PNote v-else-if="item.interrupted" variant="warning" class="not-first:mbs-2">
-                {{ t('chat.interrupted') }}
-              </PNote>
-
-              <PNote v-else-if="item.error" variant="error" class="not-first:mbs-2">
-                {{ errorText(item.error) }}
-              </PNote>
-
-              <template v-if="item.role === 'assistant'" #footer>
-                <div
-                  v-if="
-                    appSettings.followUpSuggestions &&
-                    !archived &&
-                    !composerEditing &&
-                    item.id === lastReplyId &&
-                    !item.error &&
-                    !item.stopped &&
-                    !item.interrupted &&
-                    suggestionsFor(item).length
-                  "
-                  class="flex flex-wrap gap-1.5 ps-2 -mbs-1 mbe-3"
-                >
-                  <PButton
-                    v-for="suggestion in suggestionsFor(item)"
-                    :key="suggestion.text"
-                    size="xs"
-                    shape="rounded"
-                    @click="sendSuggestion(suggestion.text)"
-                  >
-                    {{ suggestion.label }}
-                  </PButton>
-                </div>
-
-                <div
-                  class="flex items-center gap-1 text-foreground-secondary flex-wrap ps-2 -mbs-2"
-                >
-                  <PButton
-                    v-if="lastReplyId === item.id && !archived"
-                    icon
-                    size="xxs"
-                    variant="ghost"
-                    :disabled="regenerating"
-                    :title="t('chat.regenerate')"
-                    @click="regenerate(item.id)"
-                  >
-                    <ITablerRefresh class="text-gray-900" />
-                  </PButton>
-
-                  <PCopyButton
-                    v-if="!item.error && item.content"
-                    icon
-                    size="xxs"
-                    variant="ghost"
-                    class="text-gray-900"
-                    :text="item.content"
-                    :title="t('chat.copy')"
-                  />
-
-                  <PButton
-                    v-if="!item.error && item.content && !archived"
-                    icon
-                    size="xxs"
-                    variant="ghost"
-                    :disabled="forkingSeq !== undefined"
-                    :title="t('chat.fork')"
-                    @click="fork(item.seq)"
-                  >
-                    <ITablerGitFork class="text-gray-900" />
-                  </PButton>
-
-                  <span v-if="item.usage?.totalTokens" class="meta-info-item">
-                    {{
-                      $t(
-                        'chat.tokens',
-                        { count: $n(item.usage.totalTokens, 'tokens') },
-                        item.usage.totalTokens,
-                      )
-                    }}
-                  </span>
-
-                  <span v-if="item.durationMs" class="meta-info-item">
-                    {{ durationText(item.durationMs) }}
-                  </span>
-
-                  <span v-if="item.usage?.output && item.decodeMs" class="meta-info-item">
-                    {{ speedText(item.usage.output, item.decodeMs) }}
-                  </span>
-
-                  <span v-if="item.model" class="meta-info-item">
-                    {{ item.model.providerId }}/{{ item.model.modelId }}
-                  </span>
-
-                  <span class="meta-info-item">{{ completedText(item.createdAt) }}</span>
-                </div>
-              </template>
-
-              <template v-else-if="item.role === 'user'" #footer>
+              <div class="flex items-center gap-1 text-foreground-secondary flex-wrap ps-2 -mbs-2">
                 <PButton
-                  v-if="!chatStreaming && !archived"
+                  v-if="lastReplyId === item.id && !archived"
                   icon
                   size="xxs"
                   variant="ghost"
-                  class="text-gray-900"
-                  :title="t('chat.rollback')"
-                  @click="openRollback({ id: item.id, content: item.content })"
+                  :disabled="regenerating"
+                  :title="t('chat.regenerate')"
+                  @click="regenerate(item.id)"
                 >
-                  <ITablerArrowBackUp />
-                </PButton>
-
-                <PButton
-                  v-if="lastPromptId === item.id && !archived"
-                  icon
-                  size="xxs"
-                  variant="ghost"
-                  class="text-gray-900"
-                  :title="t('chat.editMessage')"
-                  @click="beginEdit(item)"
-                >
-                  <ITablerPencil />
+                  <ITablerRefresh class="text-gray-900" />
                 </PButton>
 
                 <PCopyButton
+                  v-if="!item.error && item.content"
                   icon
                   size="xxs"
                   variant="ghost"
@@ -701,14 +622,85 @@ onMounted(() => {
                   :text="item.content"
                   :title="t('chat.copy')"
                 />
-              </template>
-            </PBubble>
-          </template>
-        </PBubbleGroup>
-      </div>
+
+                <PButton
+                  v-if="!item.error && item.content && !archived"
+                  icon
+                  size="xxs"
+                  variant="ghost"
+                  :disabled="forkingSeq !== undefined"
+                  :title="t('chat.fork')"
+                  @click="fork(item.seq)"
+                >
+                  <ITablerGitFork class="text-gray-900" />
+                </PButton>
+
+                <span v-if="item.usage?.totalTokens" class="meta-info-item">
+                  {{
+                    $t(
+                      'chat.tokens',
+                      { count: $n(item.usage.totalTokens, 'tokens') },
+                      item.usage.totalTokens,
+                    )
+                  }}
+                </span>
+
+                <span v-if="item.durationMs" class="meta-info-item">
+                  {{ durationText(item.durationMs) }}
+                </span>
+
+                <span v-if="item.usage?.output && item.decodeMs" class="meta-info-item">
+                  {{ speedText(item.usage.output, item.decodeMs) }}
+                </span>
+
+                <span v-if="item.model" class="meta-info-item">
+                  {{ item.model.providerId }}/{{ item.model.modelId }}
+                </span>
+
+                <span class="meta-info-item">{{ completedText(item.createdAt) }}</span>
+              </div>
+            </template>
+
+            <template v-else-if="item.role === 'user'" #footer>
+              <PButton
+                v-if="!chatStreaming && !archived"
+                icon
+                size="xxs"
+                variant="ghost"
+                class="text-gray-900"
+                :title="t('chat.rollback')"
+                @click="openRollback({ id: item.id, content: item.content })"
+              >
+                <ITablerArrowBackUp />
+              </PButton>
+
+              <PButton
+                v-if="lastPromptId === item.id && !archived"
+                icon
+                size="xxs"
+                variant="ghost"
+                class="text-gray-900"
+                :title="t('chat.editMessage')"
+                @click="beginEdit(item)"
+              >
+                <ITablerPencil />
+              </PButton>
+
+              <PCopyButton
+                icon
+                size="xxs"
+                variant="ghost"
+                class="text-gray-900"
+                :text="item.content"
+                :title="t('chat.copy')"
+              />
+            </template>
+          </PBubble>
+        </template>
+      </PBubbleGroup>
     </div>
 
-    <div class="max-w-[960px] flex flex-col px-2 pbe-2 gap-2 mx-auto w-full">
+    <div class="max-w-[60rem] max-w- flex flex-col px-2 pbe-2 gap-2 mx-auto w-full">
       <PNote v-if="archived" :text="t('chat.archivedNotice')">
         <template #action>
           <PButton size="xs" @click="restoreChat">{{ t('chat.unarchive') }}</PButton>
@@ -735,11 +727,12 @@ onMounted(() => {
 
 <style>
 .pxd-stick-to-bottom {
+  padding-inline: 0.5rem;
   padding-block-end: 2rem;
 }
 
 .pxd-stick-to-bottom--content {
-  --container-max-width: 960px;
+  --container-max-width: 58rem;
   max-width: var(--container-max-width);
   margin-inline: auto;
 }

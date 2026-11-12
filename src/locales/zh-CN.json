@@ -139,6 +139,7 @@
     },
     "builtin": {
       "commit": "提交当前改动，提交信息跟随仓库历史风格",
+      "continue": "把当前任务推到底：先盘点剩余，再逐项做完，不再反问",
       "debug": "从证据出发：复现、假设、验证，再说明根因",
       "feat": "先找现有实现：优先复用仓库与社区的成熟方案，避免重复造轮子",
       "grill": "逐轮访谈需求，直到设计决策全部明确",
@@ -147,7 +148,7 @@
       "refactor": "审计并重构指定功能：契约漂移、过度设计、历史债务与重复代码",
       "pull": "拉取远端的最新改动",
       "push": "推送当前分支到远端",
-      "retry": "任务被中断或失败后，从停下的地方继续"
+      "retry": "任务被中断或失败后原地续跑：只补没跑完的部分，不扩大范围"
     },
     "queueRemove": "从队列移除",
     "queueSendNow": "立即发送",
@@ -162,7 +163,6 @@
     "imageAlt": "附件图片 {index}",
     "imageUnavailable": "图片无法加载",
     "imageModelHint": "当前模型被标注为纯文本，带图片发送可能失败",
-    "viewDiff": "查看 diff",
     "viewChanges": "查看工作区变更",
     "editCancel": "取消",
     "editingNotice": "正在编辑历史消息，发送后会替换该消息及其之后的内容",
@@ -378,16 +378,17 @@
     "openFile": "打开文件",
     "hide": "隐藏右栏",
     "closeTab": "关闭标签",
+    "wrap": "自动换行",
+    "refresh": "刷新",
+    "openCurrent": "打开当前文件",
     "binary": "这看起来是二进制文件，无法预览。",
     "truncated": "文件较大，仅显示前 {size}。",
     "view": {
       "file": "文件",
-      "diff": "变更",
       "changes": "工作区变更"
     },
     "changes": {
-      "summary": "{count} 个文件有变更",
-      "refresh": "刷新变更",
+      "search": "筛选文件",
       "truncated": "仅显示前 {count} 个变更文件。",
       "empty": "这个工作区没有变更。",
       "pick": "选择一个变更文件查看 diff。",

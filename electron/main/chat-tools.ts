@@ -2,7 +2,6 @@ import type { ChatImage, ChatUsage } from '../../shared/chat/chat.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
 import { maxChatImageBytes, maxChatImages } from '../../shared/chat/chat.js'
-import { isRecord } from '../../shared/core/guards.js'
 
 /**
  * The pieces of a tool batch that do not depend on the conversation: how many run at once, how a
@@ -23,8 +22,6 @@ export type PlannedCall = {
   usage?: ChatUsage
   /** Images the call returned; the words of the result are in `output`. */
   images?: ChatImage[]
-  /** Unified diff, when the tool produced one; the panel shows it instead of the summary text. */
-  patch?: string
 }
 
 /**
@@ -58,13 +55,6 @@ export const toolOutputOf = (result: AgentToolResult<unknown>) =>
     .map((block) => (block.type === 'text' ? block.text : `[${block.mimeType} image]`))
     .join('\n')
     .trim()
-
-/** pi's edit tool puts the patch in `details`, which the model never reads; only the panel wants it. */
-export const toolPatchOf = (result: AgentToolResult<unknown>) => {
-  const details = result.details
-
-  return isRecord(details) && typeof details.patch === 'string' ? details.patch : undefined
-}
 
 /**
  * The pictures a call returned, kept beside the text: they travel to the model as content blocks and

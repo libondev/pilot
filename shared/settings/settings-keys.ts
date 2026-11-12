@@ -8,6 +8,7 @@ export const settingsKeys = {
     sidebarCollapsed: 'appearance.sidebarCollapsed',
     rightPanelWidth: 'appearance.rightPanelWidth',
     rightPanelCollapsed: 'appearance.rightPanelCollapsed',
+    wrapPreview: 'appearance.wrapPreview',
     zoom: 'appearance.zoom',
   },
   language: {

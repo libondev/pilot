@@ -805,7 +805,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 <template>
   <div
     ref="composerEl"
-    class="border flex flex-col bg-background-200 rounded-xl p-1 gap-1 relative z-1"
+    class="chat-composer border flex flex-col bg-background-200 rounded-xl p-1 gap-1 relative z-1"
     @paste.capture="onPaste"
   >
     <div v-if="chatQueue.length" class="flex flex-col gap-1">
@@ -1008,11 +1008,21 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
   </div>
 </template>
 
-<style scoped>
-:deep([data-split-button-trigger]) {
+<style>
+.chat-composer [data-split-button-trigger] {
   border-end-end-radius: var(--radius-lg);
 }
-:deep(.pxd-mention-editor.pxd-input--border):focus-within {
+.chat-composer .pxd-mention-editor.pxd-input--border:focus-within {
   box-shadow: none;
+}
+
+.chat-composer {
+  container-type: inline-size;
+}
+
+@container (max-width: 395px) {
+  .chat-model-select .min-w-0.flex {
+    width: 2rem;
+  }
 }
 </style>

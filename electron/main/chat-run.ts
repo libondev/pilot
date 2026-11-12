@@ -73,7 +73,6 @@ import {
   toolConcurrency,
   toolImagesOf,
   toolOutputOf,
-  toolPatchOf,
   type PlannedCall,
 } from './chat-tools.js'
 import {
@@ -1212,7 +1211,6 @@ const executeRun = async (
 
           entry.output = toolOutputOf(result)
           entry.images = cappedToolImages(toolImagesOf(result))
-          entry.patch = toolPatchOf(result)
           entry.isError = result.isError === true
         } catch (error) {
           // A throwing tool still gets its time recorded, and its message is what the model reads
@@ -1257,10 +1255,6 @@ const executeRun = async (
 
           if (images.length) {
             part.images = images
-          }
-
-          if (entry.patch) {
-            part.patch = entry.patch
           }
 
           emit(part)

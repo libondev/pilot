@@ -2,6 +2,7 @@ import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type {
   GitChangeStatus,
   GitFileChange,
+  GitFileRequest,
   GitFileText,
   GitProjectChanges,
   GitWorkspaceChanges,
@@ -12,6 +13,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { listChatContainers } from '../../shared/chat/chat-store.js'
+import { isRecord } from '../../shared/core/guards.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { defaultWorkspacePath } from './default-workspace.js'
@@ -49,34 +51,75 @@ const git = async (cwd: string, args: string[]) => {
 const isInside = (path: string, parent: string) =>
   path === parent || path.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`)
 
+/** The two-column prefixes `git status` uses for an unmerged path, plus the same-side add/delete pair. */
+const isConflict = (xy: string) => xy.includes('U') || xy === 'AA' || xy === 'DD'
+
 const statusOf = (xy: string): GitChangeStatus | null => {
   if (xy === '!!') {
     return null
   }
 
-  if (xy === '??' || xy.includes('A')) {
+  if (xy === '??') {
+    return 'added'
+  }
+
+  if (xy.startsWith('R') || xy.startsWith('C')) {
+    return 'renamed'
+  }
+
+  if (xy.includes('A')) {
     return 'added'
   }
 
   return xy.includes('D') ? 'deleted' : 'modified'
 }
 
-/** One `XY path` record per file: renames are disabled, so no entry owns a second path. */
-const readStatus = (stdout: string) =>
-  stdout
-    .split('\0')
-    .flatMap((entry) => {
-      const status = entry.length > 3 ? statusOf(entry.slice(0, 2)) : null
-      const path = entry.slice(3)
+/**
+ * `XY path` records, NUL terminated. A rename owns two fields — the destination first, then the
+ * source — so the fields cannot be read one by one.
+ */
+const readStatus = (stdout: string) => {
+  const fields = stdout.split('\0')
+  const entries: {
+    path: string
+    from: string | null
+    status: GitChangeStatus
+    conflict: boolean
+  }[] = []
 
-      return status && path ? [{ path, status }] : []
-    })
+  for (let index = 0; index < fields.length; index++) {
+    const entry = fields[index]
 
-/** `added\tremoved\tpath`, `-` instead of a number for a binary file. */
+    if (entry.length < 4) {
+      continue
+    }
+
+    const xy = entry.slice(0, 2)
+    const status = statusOf(xy)
+    const path = entry.slice(3)
+
+    if (!status || !path) {
+      continue
+    }
+
+    const from = status === 'renamed' ? (fields[++index] || null) : null
+
+    entries.push({ path, from, status, conflict: isConflict(xy) })
+  }
+
+  return entries
+}
+
+/**
+ * `added\tremoved\tpath`, `-` instead of a number for a binary file. A rename leaves the path
+ * empty and carries the source and the destination after it, in that order.
+ */
 const readNumstat = (stdout: string) => {
+  const parts = stdout.split('\0')
   const counts = new Map<string, Count>()
 
-  for (const entry of stdout.split('\0')) {
+  for (let index = 0; index < parts.length; index++) {
+    const entry = parts[index]
     const first = entry.indexOf('\t')
     const second = entry.indexOf('\t', first + 1)
 
@@ -85,17 +128,23 @@ const readNumstat = (stdout: string) => {
     }
 
     const added = entry.slice(0, first)
-    const path = entry.slice(second + 1)
+    const removed = entry.slice(first + 1, second)
+    let path = entry.slice(second + 1)
+
+    if (!path) {
+      path = parts[index + 2] ?? ''
+      index += 2
+    }
 
     if (!path) {
       continue
     }
 
-    const binary = added === '-' || entry[first + 1] === '-'
+    const binary = added === '-' || removed === '-'
 
     counts.set(path, {
       added: binary ? 0 : Number(added),
-      removed: binary ? 0 : Number(entry.slice(first + 1, second)),
+      removed: binary ? 0 : Number(removed),
       binary,
     })
   }
@@ -146,15 +195,11 @@ const countOnDisk = (path: string): Count => {
 
 const numstatOf = async (cwd: string) => {
   try {
-    return readNumstat(
-      await git(cwd, ['diff', '--numstat', '-z', '--no-renames', '--no-color', 'HEAD']),
-    )
+    return readNumstat(await git(cwd, ['diff', '--numstat', '-z', '--no-color', 'HEAD']))
   } catch {
     // A repository without a commit has no HEAD; the index is all the first commit will hold
     try {
-      return readNumstat(
-        await git(cwd, ['diff', '--numstat', '-z', '--no-renames', '--no-color', '--cached']),
-      )
+      return readNumstat(await git(cwd, ['diff', '--numstat', '-z', '--no-color', '--cached']))
     } catch {
       return new Map<string, Count>()
     }
@@ -169,18 +214,14 @@ const projectOf = async (root: NamedRoot): Promise<GitProjectChanges> => {
   }
 
   try {
-    const status = await git(root.path, [
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '--untracked-files=all',
-      '--no-renames',
-    ])
+    const status = await git(root.path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
     const counts = await numstatOf(root.path)
     const files: GitFileChange[] = readStatus(status)
-      .map(({ path, status: change }) => ({
+      .map(({ path, from, status: change, conflict }) => ({
         path,
+        from,
         status: change,
+        conflict,
         ...(counts.get(path) ??
           (change === 'added'
             ? countOnDisk(resolve(root.path, path))
@@ -231,9 +272,6 @@ const changesOf = async (containerId: string): Promise<GitWorkspaceChanges> => {
   return { projects, truncated }
 }
 
-/** The two-column prefixes `git diff` uses for an unmerged path, plus the same-side add/delete pair. */
-const isConflict = (code: string) => code.includes('U') || code === 'AA' || code === 'DD'
-
 const showAtHead = async (cwd: string, path: string) => {
   try {
     return await git(cwd, ['show', `HEAD:${path}`])
@@ -244,50 +282,36 @@ const showAtHead = async (cwd: string, path: string) => {
 }
 
 /**
- * Both sides of one file. A conflict is not a special case: the worktree side already holds the
- * markers, so the flag only lets the panel say why the file looks like that.
+ * The worktree may hold CRLF where the blob holds LF — `core.autocrlf` is what would make that
+ * legal — and an unnormalized pair marks every line as changed.
  */
-const fileOf = async (project: string, path: string): Promise<GitFileText> => {
+const normalize = (text: string) => text.replace(/\r\n/g, '\n')
+
+/**
+ * Both sides of one file, named by the list entry so a rename reads the old path out of HEAD. A
+ * conflict is not a special case: the worktree side already holds the markers.
+ */
+const fileOf = async (project: string, change: GitFileRequest): Promise<GitFileText> => {
   const root = resolve(project)
-  const target = resolve(root, path)
+  const target = resolve(root, change.path)
 
   if (!isInside(target, root)) {
     return { ok: false, reason: 'missing' }
   }
 
-  let code: string
-
-  try {
-    const status = await git(root, [
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '--untracked-files=all',
-      '--no-renames',
-      '--',
-      path,
-    ])
-
-    code = status.slice(0, 2)
-  } catch {
-    return { ok: false, reason: 'unreadable' }
-  }
-
-  const untracked = code === '??'
-  const conflict = isConflict(code)
   const info = statOf(target)
 
   if (info && info.size > MAX_FILE_BYTES) {
     return { ok: false, reason: 'tooLarge' }
   }
 
-  const original = untracked ? '' : await showAtHead(root, path)
+  const original = change.status === 'added' ? '' : await showAtHead(root, change.from ?? change.path)
 
   if (Buffer.byteLength(original, 'utf8') > MAX_FILE_BYTES) {
     return { ok: false, reason: 'tooLarge' }
   }
 
-  const bytes = info ? readFileSync(target) : undefined
+  const bytes = change.status === 'deleted' ? undefined : info ? readFileSync(target) : undefined
 
   if (!bytes && !original) {
     return { ok: false, reason: 'missing' }
@@ -296,8 +320,25 @@ const fileOf = async (project: string, path: string): Promise<GitFileText> => {
   const binary = original.includes('\u0000') || (bytes?.includes(0) ?? false)
 
   return binary
-    ? { ok: true, original: '', current: '', binary: true, conflict }
-    : { ok: true, original, current: bytes?.toString('utf8') ?? '', binary: false, conflict }
+    ? { ok: true, original: '', current: '', binary: true }
+    : { ok: true, original: normalize(original), current: normalize(bytes?.toString('utf8') ?? ''), binary: false }
+}
+
+const statusValues: readonly GitChangeStatus[] = ['added', 'modified', 'deleted', 'renamed']
+
+const isChangeRequest = (value: unknown): value is GitFileRequest => {
+  if (!isRecord(value)) {
+    return false
+  }
+
+  const { path, from, status } = value
+
+  return (
+    typeof path === 'string' &&
+    path !== '' &&
+    (from === null || typeof from === 'string') &&
+    statusValues.includes(status as GitChangeStatus)
+  )
 }
 
 export const registerGitDiff = () => {
@@ -307,9 +348,9 @@ export const registerGitDiff = () => {
       : Promise.resolve<GitWorkspaceChanges>({ projects: [], truncated: false }),
   )
 
-  ipcMain.handle(ipcChannels.git.file, (_event, project: unknown, path: unknown) =>
-    typeof project === 'string' && project && typeof path === 'string' && path
-      ? fileOf(project, path)
+  ipcMain.handle(ipcChannels.git.file, (_event, project: unknown, change: unknown) =>
+    typeof project === 'string' && project && isChangeRequest(change)
+      ? fileOf(project, change)
       : Promise.resolve<GitFileText>({ ok: false, reason: 'missing' }),
   )
 }

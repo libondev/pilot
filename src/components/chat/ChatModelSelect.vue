@@ -94,7 +94,7 @@ const change = (value: unknown) => {
     @update:model-value="change"
   >
     <template #prefix>
-      <ITablerCodeAi class="size-3.5" />
+      <ITablerCodeAi />
     </template>
 
     <template #suffix>

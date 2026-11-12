@@ -66,11 +66,6 @@ export const usePanes = () => {
       right.collapsed.value = true
       fitAll()
     },
-    ensureWidth: (min) => {
-      if (right.width.value < min) {
-        right.width.value = min
-      }
-    },
   })
 
   return {

@@ -39,7 +39,6 @@ const pathOf = (tab: PanelTab) => (tab.target.kind === 'changes' ? '' : tab.targ
             @click.middle.prevent="close(tab.id)"
           >
             <ITablerGitCompare v-if="tab.kind === 'changes'" class="size-3 shrink-0" />
-            <ITablerFileDiff v-else-if="tab.kind === 'diff'" class="size-3 shrink-0" />
             <span class="min-w-0 truncate">{{ titleOf(tab) }}</span>
             <span
               class="cursor-pointer p-1 rounded-sm -me-1 outline-none self-focus-ring hover:bg-background-hover active:bg-background-active motion-safe:transition-colors"
@@ -48,7 +47,7 @@ const pathOf = (tab: PanelTab) => (tab.target.kind === 'changes' ? '' : tab.targ
               tabindex="0"
               @click.stop="close(tab.id)"
             >
-              <ITablerX class="size-3" />
+              <ITablerX />
             </span>
           </button>
         </div>

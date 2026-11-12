@@ -116,6 +116,7 @@ export const settings = {
   sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
   rightPanelWidth: define(settingsKeys.appearance.rightPanelWidth, pixelCodec, 400),
   rightPanelCollapsed: define(settingsKeys.appearance.rightPanelCollapsed, z.boolean(), true),
+  wrapPreview: define(settingsKeys.appearance.wrapPreview, z.boolean(), true),
   zoom: define(settingsKeys.appearance.zoom, z.literal(zoomPercents), 100),
   // Where a conversation without a folder of its own writes generated files; empty is downloads
   defaultWorkspaceDir: define(settingsKeys.workspace.defaultDir, z.string().max(4096), ''),

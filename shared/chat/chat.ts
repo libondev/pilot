@@ -280,8 +280,6 @@ export type ChatPart =
       durationMs?: number
       /** Images the call returned (`read` on a png); replayed as blocks on the tool result. */
       images?: ChatToolImage[]
-      /** Unified diff of an edit, kept for the panel: the model already got the same text as output. */
-      patch?: string
     }
   | {
       /** An image the user attached to a prompt; the text of the prompt stays in `content`. */
@@ -323,6 +321,7 @@ export type ChatSuggestion = {
   label: string
   text: string
 }
+
 
 /**
  * The same part as the renderer receives it. The bytes stay in the database and are fetched by id
@@ -713,7 +712,6 @@ const isPart = (value: unknown): value is ChatPart => {
     (value.output === undefined || typeof value.output === 'string') &&
     (value.isError === undefined || typeof value.isError === 'boolean') &&
     (value.durationMs === undefined || typeof value.durationMs === 'number') &&
-    (value.patch === undefined || typeof value.patch === 'string') &&
     (value.images === undefined ||
       (Array.isArray(value.images) &&
         value.images.every(

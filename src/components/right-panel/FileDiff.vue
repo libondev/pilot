@@ -2,6 +2,7 @@
 import type { Extension } from '@codemirror/state'
 import { unifiedMergeView } from '@codemirror/merge'
 import { computed } from 'vue'
+import { appSettings } from '../../composables/use-app-settings.js'
 import CodeEditor from '../editor/CodeEditor.vue'
 import { languageOfPath } from '../editor/language-of.js'
 
@@ -23,7 +24,13 @@ const merge = computed<Extension>(() =>
 
 <template>
   <div class="file-diff min-h-0">
-    <CodeEditor :model-value="current" readonly :language="language" :extensions="merge" />
+    <CodeEditor
+      :model-value="current"
+      readonly
+      :language="language"
+      :wrap="appSettings.wrapPreview"
+      :extensions="merge"
+    />
   </div>
 </template>
 
@@ -38,6 +45,7 @@ const merge = computed<Extension>(() =>
 }
 
 .file-diff .cm-deletedChunk {
+  padding: 0 12px;
   background-color: color-mix(in lab, var(--color-red-900) 20%, transparent) !important;
 }
 

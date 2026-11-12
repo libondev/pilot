@@ -36,6 +36,7 @@ import {
 import { tags } from '@lezer/highlight'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { languages } from './languages.js'
+import { highlightedLinesEffect, lineHighlight } from './line-highlight.js'
 
 const model = defineModel<string>({ required: true })
 
@@ -43,11 +44,15 @@ const props = defineProps<{
   placeholder?: string
   autofocus?: boolean
   readonly?: boolean
+  /** Long lines wrap by default: the panels this editor fills are narrow. */
+  wrap?: boolean
   language?: LanguageName
   validate?: (text: string) => Diagnostic[]
   formatPaste?: (text: string) => string | undefined
   /** Read at mount only: a panel tab rebuilds its view instead of reconfiguring it. */
   extensions?: Extension
+  /** 1-based line numbers, updatable while the view is alive. */
+  highlightedLines?: number[]
 }>()
 
 const emit = defineEmits<{ submit: [] }>()
@@ -120,10 +125,10 @@ let view: EditorView | undefined
 const editableOf = (readonly: boolean): Extension =>
   readonly ? [EditorState.readOnly.of(true)] : []
 
-// Long lines wrap in both modes: the panels this editor fills are narrow. The active line is a caret
-// affordance, so a read-only view leaves it out rather than looking editable.
-const presentationOf = (readonly: boolean): Extension => [
-  EditorView.lineWrapping,
+// The active line is a caret affordance, so a read-only view leaves it out rather than looking
+// editable.
+const presentationOf = (readonly: boolean, wrap: boolean): Extension => [
+  ...(wrap ? [EditorView.lineWrapping] : []),
   ...(readonly ? [] : [highlightActiveLine(), highlightActiveLineGutter()]),
 ]
 
@@ -156,6 +161,7 @@ const onPaste = (event: ClipboardEvent, target: EditorView): boolean => {
 const extensionsOf = (): Extension[] => [
   languageCompartment.of([]),
   ...(props.extensions ? [props.extensions] : []),
+  lineHighlight(props.highlightedLines ?? []),
   history(),
   drawSelection(),
   bracketMatching(),
@@ -170,7 +176,7 @@ const extensionsOf = (): Extension[] => [
   Placeholder(props.placeholder ?? ''),
   syntaxHighlighting(highlightStyle),
   editable.of(editableOf(props.readonly === true)),
-  presentation.of(presentationOf(props.readonly === true)),
+  presentation.of(presentationOf(props.readonly === true, props.wrap !== false)),
   lineNumbers(),
   foldGutter(),
   ...(props.validate
@@ -220,12 +226,12 @@ const extensionsOf = (): Extension[] => [
 ]
 
 watch(
-  () => props.readonly,
-  (readonly) => {
+  () => [props.readonly, props.wrap] as const,
+  ([readonly, wrap]) => {
     view?.dispatch({
       effects: [
         editable.reconfigure(editableOf(readonly === true)),
-        presentation.reconfigure(presentationOf(readonly === true)),
+        presentation.reconfigure(presentationOf(readonly === true, wrap !== false)),
       ],
     })
   },
@@ -242,6 +248,12 @@ watch(
 
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } })
   },
+)
+
+watch(
+  () => props.highlightedLines,
+  (lines) => view?.dispatch({ effects: highlightedLinesEffect.of(lines ?? []) }),
+  { deep: true },
 )
 
 onMounted(() => {
@@ -316,13 +328,18 @@ onBeforeUnmount(() => {
 .code-editor .pxd-editor .cm-gutters {
   min-width: 4rem;
   flex-shrink: 0;
-  background-color: transparent !important;
+  background-color: var(--color-background-100) !important;
   border: none !important;
   color: var(--color-foreground-secondary);
 }
 
 .code-editor .pxd-editor .cm-lineNumbers {
   flex: 1;
+}
+
+.code-editor .pxd-editor .cm-highlightedLine {
+  background-color: color-mix(in lab, var(--color-primary) 14%, transparent);
+  box-shadow: inset 2px 0 0 var(--color-primary);
 }
 
 .code-editor .pxd-editor .cm-activeLine {

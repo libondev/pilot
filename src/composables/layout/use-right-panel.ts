@@ -4,7 +4,6 @@ import { electronApi } from '../../ipc/electron-api.js'
 /** What the panel shows. A new view adds a kind here and one entry to the registry. */
 export type PanelTarget =
   | { kind: 'file'; path: string }
-  | { kind: 'diff'; path: string; patch: string }
   | { kind: 'changes'; containerId: string }
 
 export type PanelKind = PanelTarget['kind']
@@ -28,17 +27,7 @@ const titleOf = (target: PanelTarget) => (target.kind === 'changes' ? '' : baseN
 
 let nextId = 0
 
-/** A list beside a patch needs more than the width an empty column is opened at; narrower, it stacks. */
-const CHANGES_MIN_WIDTH = 560
-
-interface RightPanelOptions {
-  reveal: () => void
-  conceal: () => void
-  /** Grows the column to at least this many pixels; never shrinks one the user widened. */
-  ensureWidth?: (min: number) => void
-}
-
-export const useRightPanel = (options: RightPanelOptions) => {
+export const useRightPanel = (options: { reveal: () => void; conceal: () => void }) => {
   const tabs = ref<PanelTab[]>([])
   const activeId = ref('')
 
@@ -50,10 +39,6 @@ export const useRightPanel = (options: RightPanelOptions) => {
   const open = (target: PanelTarget) => {
     const key = keyOf(target)
     const existing = tabs.value.find((tab) => tab.key === key)
-
-    if (target.kind === 'changes') {
-      options.ensureWidth?.(CHANGES_MIN_WIDTH)
-    }
 
     if (existing) {
       // A diff tab stands for the newest patch of that file, not the one it opened with
