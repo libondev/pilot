@@ -29,10 +29,7 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
 
 <template>
   <template v-if="session">
-    <PTimeAgo
-      :value="session.updatedAt"
-      class="text-xs pe-0.5 text-foreground-secondary text-trim-both"
-    />
+    <PTimeAgo :value="session.updatedAt" class="text-xs text-foreground-secondary text-trim-both" />
 
     <div
       class="shrink-0 flex items-center gap-0.5 p-1 ps-2 absolute right-0 inset-y-0 rounded-r-inherit bg-background-200 before:pointer-events-none before:absolute before:inset-y-0 before:-start-3 before:w-3 before:content-[''] before:bg-linear-to-r before:from-transparent before:to-background-200 motion-safe:transition-opacity"

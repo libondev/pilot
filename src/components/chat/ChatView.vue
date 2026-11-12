@@ -22,6 +22,7 @@ import {
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { appSettings } from '../../composables/use-app-settings.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
+import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import ChatComposer from './ChatComposer.vue'
@@ -249,6 +250,15 @@ const container = computed(() =>
   chatContainers.value.find((entry) => entry.id === currentContainerId.value),
 )
 const containerName = useContainerName()
+const { panel } = usePanesContext()
+
+// The panel lists the workspace's own roots, which the main process resolves from this id
+const openChanges = () => {
+  if (currentContainerId.value) {
+    panel.open({ kind: 'changes', containerId: currentContainerId.value })
+  }
+}
+
 const title = computed(() => {
   const name = container.value
 
@@ -467,12 +477,25 @@ onMounted(() => {
         size="xs"
         variant="ghost"
         class="text-gray-900"
+        :title="t('chat.viewChanges')"
+        :aria-label="t('chat.viewChanges')"
+        @click="openChanges"
+      >
+        <ITablerFileDiff class="text-sm" />
+      </PButton>
+
+      <PButton
+        v-if="!isDraft && !archived"
+        icon
+        size="xs"
+        variant="ghost"
+        class="text-gray-900"
         :disabled="chatStreaming"
         :title="t('chat.refreshContext.title')"
         :aria-label="t('chat.refreshContext.title')"
         @click="refreshConfirm = true"
       >
-        <ITablerReload />
+        <ITablerReload class="text-sm" />
       </PButton>
     </header>
 

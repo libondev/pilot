@@ -4,9 +4,12 @@ import type { Extension } from '@codemirror/state'
 import type { DecorationSet, EditorView, ViewUpdate } from '@codemirror/view'
 import { RangeSetBuilder } from '@codemirror/state'
 import { Decoration, ViewPlugin } from '@codemirror/view'
+import { computed } from 'vue'
 import CodeEditor from '../editor/CodeEditor.vue'
 
-const props = defineProps<{ target: Extract<PanelTarget, { kind: 'diff' }> }>()
+const props = defineProps<{ target: PanelTarget }>()
+
+const patch = computed(() => (props.target.kind === 'diff' ? props.target.patch : ''))
 
 // `---`/`+++` are file headers, not removed/added lines, and would otherwise paint the first two
 // lines of every patch in the change colors
@@ -66,7 +69,7 @@ const lineStyles: Extension = ViewPlugin.fromClass(
 <template>
   <div class="diff-view h-full">
     <CodeEditor
-      :model-value="props.target.patch"
+      :model-value="patch"
       language="diff"
       readonly
       :extensions="lineStyles"

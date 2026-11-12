@@ -67,6 +67,10 @@ export const ipcChannels = {
     pick: 'files:pick',
     pickMany: 'files:pickMany',
   },
+  git: {
+    changes: 'git:changes',
+    file: 'git:file',
+  },
   credentials: {
     status: 'credentials:status',
   },

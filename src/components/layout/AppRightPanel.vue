@@ -1,9 +1,16 @@
 <script setup lang="ts">
+import type { PanelTab } from '../../composables/layout/use-right-panel.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { panelViews } from '../right-panel/views.js'
 
 const { panel, toggleRight } = usePanesContext()
 const { tabs, activeId, activate, close, openFromPicker } = panel
+
+const { t } = useI18n()
+
+// A file or a patch is named by its path; the changes list names itself
+const titleOf = (tab: PanelTab) => tab.title || t(`rightPanel.view.${tab.kind}`)
+const pathOf = (tab: PanelTab) => (tab.target.kind === 'changes' ? '' : tab.target.path)
 </script>
 
 <template>
@@ -25,14 +32,15 @@ const { tabs, activeId, activate, close, openFromPicker } = panel
             type="button"
             role="tab"
             :aria-selected="tab.id === activeId"
-            :title="tab.target.path"
+            :title="pathOf(tab)"
             class="min-w-0 h-7 px-2 flex items-center font-medium outline-none self-focus-ring gap-1 text-xs truncate max-w-44 motion-safe:transition-colors"
             :class="tab.id === activeId ? 'text-foreground' : 'text-foreground-secondary'"
             @click="activate(tab.id)"
             @click.middle.prevent="close(tab.id)"
           >
-            <ITablerFileDiff v-if="tab.kind === 'diff'" class="size-3 shrink-0" />
-            <span>{{ tab.title }}</span>
+            <ITablerGitCompare v-if="tab.kind === 'changes'" class="size-3 shrink-0" />
+            <ITablerFileDiff v-else-if="tab.kind === 'diff'" class="size-3 shrink-0" />
+            <span class="min-w-0 truncate">{{ titleOf(tab) }}</span>
             <span
               class="cursor-pointer p-1 rounded-sm -me-1 outline-none self-focus-ring hover:bg-background-hover active:bg-background-active motion-safe:transition-colors"
               :aria-label="$t('rightPanel.closeTab')"

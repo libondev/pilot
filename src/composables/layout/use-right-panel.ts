@@ -5,6 +5,7 @@ import { electronApi } from '../../ipc/electron-api.js'
 export type PanelTarget =
   | { kind: 'file'; path: string }
   | { kind: 'diff'; path: string; patch: string }
+  | { kind: 'changes'; containerId: string }
 
 export type PanelKind = PanelTarget['kind']
 
@@ -19,11 +20,25 @@ export interface PanelTab {
 
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path
 
-const keyOf = (target: PanelTarget) => `${target.kind}:${target.path}`
+const keyOf = (target: PanelTarget) =>
+  target.kind === 'changes' ? `changes:${target.containerId}` : `${target.kind}:${target.path}`
+
+/** A view named by the resource it shows; the changes list has no such name and titles its tab in the panel. */
+const titleOf = (target: PanelTarget) => (target.kind === 'changes' ? '' : baseName(target.path))
 
 let nextId = 0
 
-export const useRightPanel = (options: { reveal: () => void; conceal: () => void }) => {
+/** A list beside a patch needs more than the width an empty column is opened at; narrower, it stacks. */
+const CHANGES_MIN_WIDTH = 560
+
+interface RightPanelOptions {
+  reveal: () => void
+  conceal: () => void
+  /** Grows the column to at least this many pixels; never shrinks one the user widened. */
+  ensureWidth?: (min: number) => void
+}
+
+export const useRightPanel = (options: RightPanelOptions) => {
   const tabs = ref<PanelTab[]>([])
   const activeId = ref('')
 
@@ -35,6 +50,10 @@ export const useRightPanel = (options: { reveal: () => void; conceal: () => void
   const open = (target: PanelTarget) => {
     const key = keyOf(target)
     const existing = tabs.value.find((tab) => tab.key === key)
+
+    if (target.kind === 'changes') {
+      options.ensureWidth?.(CHANGES_MIN_WIDTH)
+    }
 
     if (existing) {
       // A diff tab stands for the newest patch of that file, not the one it opened with
@@ -48,7 +67,7 @@ export const useRightPanel = (options: { reveal: () => void; conceal: () => void
       id: `panel-tab-${++nextId}`,
       key,
       kind: target.kind,
-      title: baseName(target.path),
+      title: titleOf(target),
       target,
     }
 

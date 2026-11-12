@@ -163,6 +163,7 @@
     "imageUnavailable": "图片无法加载",
     "imageModelHint": "当前模型被标注为纯文本，带图片发送可能失败",
     "viewDiff": "查看 diff",
+    "viewChanges": "查看工作区变更",
     "editCancel": "取消",
     "editingNotice": "正在编辑历史消息，发送后会替换该消息及其之后的内容",
     "regenerate": "重新生成",
@@ -379,6 +380,31 @@
     "closeTab": "关闭标签",
     "binary": "这看起来是二进制文件，无法预览。",
     "truncated": "文件较大，仅显示前 {size}。",
+    "view": {
+      "file": "文件",
+      "diff": "变更",
+      "changes": "工作区变更"
+    },
+    "changes": {
+      "summary": "{count} 个文件有变更",
+      "refresh": "刷新变更",
+      "truncated": "仅显示前 {count} 个变更文件。",
+      "empty": "这个工作区没有变更。",
+      "pick": "选择一个变更文件查看 diff。",
+      "noDiff": "这个文件没有文本变更。",
+      "binary": "二进制文件，没有可显示的 diff。",
+      "conflict": "这个文件还有未解决的冲突，下方的工作区版本仍带有冲突标记。",
+      "state": {
+        "missing": "文件夹不存在",
+        "notRepository": "不是 git 仓库",
+        "noGit": "未安装 git"
+      },
+      "failure": {
+        "missing": "文件已不存在。",
+        "unreadable": "无法读取该 diff。",
+        "tooLarge": "diff 过大，无法显示。"
+      }
+    },
     "failure": {
       "missing": "文件已不存在。",
       "directory": "这个路径是文件夹，不是文件。",

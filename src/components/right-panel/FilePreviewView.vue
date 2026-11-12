@@ -1,55 +1,24 @@
 <script setup lang="ts">
 import type { FilePreview } from '../../../shared/files/file-preview.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
-import type { LanguageName } from '../editor/languages.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
+import { languageOfPath } from '../editor/language-of.js'
 import CodeEditor from '../editor/CodeEditor.vue'
 
 const props = defineProps<{ target: PanelTarget }>()
 
 const { t } = useI18n()
 
-// An extension with no parser is previewed as plain text: line numbers and folding still work
-const LANGUAGES: Record<string, LanguageName> = {
-  bash: 'shell',
-  cjs: 'javascript',
-  css: 'css',
-  diff: 'diff',
-  htm: 'html',
-  html: 'html',
-  js: 'javascript',
-  json: 'json',
-  jsonc: 'json',
-  jsx: 'jsx',
-  less: 'css',
-  markdown: 'markdown',
-  md: 'markdown',
-  mdx: 'markdown',
-  mjs: 'javascript',
-  patch: 'diff',
-  scss: 'css',
-  sh: 'shell',
-  toml: 'toml',
-  ts: 'typescript',
-  tsx: 'tsx',
-  vue: 'html',
-  yaml: 'yaml',
-  yml: 'yaml',
-  zsh: 'shell',
-}
+// The panel dispatches on the kind it already carries; this is the one view that reads a path
+const path = computed(() => (props.target.kind === 'file' ? props.target.path : ''))
 
 const content = ref('')
 const file = ref<FilePreview>()
 const failure = ref('')
 const loading = ref(false)
 
-const language = computed(() => {
-  const name = props.target.path.split(/[\\/]/).pop() ?? ''
-  const dot = name.lastIndexOf('.')
-
-  return dot < 0 ? undefined : LANGUAGES[name.slice(dot + 1).toLowerCase()]
-})
+const language = computed(() => languageOfPath(path.value))
 
 const sizeText = computed(() => {
   const size = file.value?.size ?? 0
@@ -66,7 +35,7 @@ const load = async () => {
   content.value = ''
 
   try {
-    const result = await electronApi?.files.read(props.target.path)
+    const result = await electronApi?.files.read(path.value)
 
     if (!result) {
       failure.value = t('rightPanel.failure.unreadable')
@@ -83,7 +52,7 @@ const load = async () => {
   }
 }
 
-watch(() => props.target.path, load, { immediate: true })
+watch(() => path.value, load, { immediate: true })
 </script>
 
 <template>

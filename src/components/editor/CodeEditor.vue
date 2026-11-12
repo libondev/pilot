@@ -314,12 +314,15 @@ onBeforeUnmount(() => {
 }
 
 .code-editor .pxd-editor .cm-gutters {
-  min-width: 3rem;
+  min-width: 4rem;
   flex-shrink: 0;
-  flex-direction: row-reverse;
   background-color: transparent !important;
   border: none !important;
   color: var(--color-foreground-secondary);
+}
+
+.code-editor .pxd-editor .cm-lineNumbers {
+  flex: 1;
 }
 
 .code-editor .pxd-editor .cm-activeLine {
@@ -352,15 +355,6 @@ onBeforeUnmount(() => {
 .code-editor .pxd-editor.cm-focused .cm-matchingBracket {
   background-color: color-mix(in lab, var(--color-primary) 18%, transparent);
   outline: 1px solid var(--color-foreground-secondary);
-}
-
-.code-editor .pxd-editor .cm-content .cm-searchMatch {
-  background-color: color-mix(in lab, var(--color-primary) 22%, transparent);
-  border-radius: 2px;
-}
-
-.code-editor .pxd-editor .cm-content .cm-searchMatch-selected {
-  background-color: color-mix(in lab, var(--color-primary) 42%, transparent);
 }
 
 .code-editor .pxd-editor .cm-panel.cm-search {
@@ -409,15 +403,20 @@ onBeforeUnmount(() => {
 
 .code-editor .pxd-editor .cm-panel.cm-search [name='close'] {
   position: absolute;
-  top: 7px;
-  right: 8px;
+  top: 11px;
+  right: 6px;
   padding: 2px 4px;
   border: none;
+  border-radius: var(--radius-sm);
   background-color: transparent;
   color: var(--color-foreground-secondary);
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
+}
+
+.code-editor .pxd-editor .cm-panel.cm-search [name='close']:hover {
+  background-color: var(--color-background-hover);
 }
 
 .code-editor .pxd-editor .cm-panel.cm-search .cm-textfield {

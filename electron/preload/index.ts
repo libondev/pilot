@@ -25,6 +25,7 @@ import type {
   CommandTemplate,
 } from '../../shared/commands/commands.js'
 import type { FilePreviewResult } from '../../shared/files/file-preview.js'
+import type { GitFileText, GitWorkspaceChanges } from '../../shared/git/changes.js'
 import type {
   ChromeColors,
   CredentialStatus,
@@ -140,6 +141,12 @@ const api: ElectronApi = {
     read: (path: string) => invoke<FilePreviewResult>(ipcChannels.files.read, path),
     pick: () => invoke<string>(ipcChannels.files.pick),
     pickMany: () => invoke<string[]>(ipcChannels.files.pickMany),
+  },
+  git: {
+    changes: (containerId: string) =>
+      invoke<GitWorkspaceChanges>(ipcChannels.git.changes, containerId),
+    file: (project: string, path: string) =>
+      invoke<GitFileText>(ipcChannels.git.file, project, path),
   },
   credentials: {
     status: () => invoke<CredentialStatus>(ipcChannels.credentials.status),

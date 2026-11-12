@@ -26,6 +26,7 @@ import { registerCliInstall } from './cli-install.js'
 import { registerCommands } from './commands.js'
 import { registerCredentials } from './credentials.js'
 import { registerFilePreview } from './file-preview.js'
+import { registerGitDiff } from './git-diff.js'
 import { registerInstructions } from './instructions.js'
 import { logError, logInfo, registerLogs } from './log.js'
 import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
@@ -360,6 +361,7 @@ void app.whenReady().then(async () => {
   registerCommands()
   registerWorkspaceFiles()
   registerFilePreview()
+  registerGitDiff()
   registerChatSessions()
 
   await createWindow()

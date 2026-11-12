@@ -163,6 +163,7 @@
     "imageUnavailable": "Image unavailable",
     "imageModelHint": "This model is listed as text-only, so images may make the request fail.",
     "viewDiff": "View diff",
+    "viewChanges": "Workspace changes",
     "editCancel": "Cancel",
     "editingNotice": "Editing an earlier message. Sending replaces it and everything after.",
     "regenerate": "Regenerate",
@@ -379,6 +380,31 @@
     "closeTab": "Close tab",
     "binary": "This looks like a binary file, so there is nothing to preview.",
     "truncated": "Large file: showing the first {size}.",
+    "view": {
+      "file": "File",
+      "diff": "Diff",
+      "changes": "Changes"
+    },
+    "changes": {
+      "summary": "{count} changed file | {count} changed files",
+      "refresh": "Refresh changes",
+      "truncated": "Showing the first {count} changed files.",
+      "empty": "No changes in this workspace.",
+      "pick": "Select a changed file to see its diff.",
+      "noDiff": "This file has no textual changes.",
+      "binary": "Binary file: there is no diff to show.",
+      "conflict": "This file has unresolved conflicts; the worktree side below still holds the markers.",
+      "state": {
+        "missing": "Folder is missing",
+        "notRepository": "Not a git repository",
+        "noGit": "Git is not installed"
+      },
+      "failure": {
+        "missing": "This file is gone.",
+        "unreadable": "The diff could not be read.",
+        "tooLarge": "This diff is too large to show."
+      }
+    },
     "failure": {
       "missing": "This file no longer exists.",
       "directory": "This path is a folder, not a file.",

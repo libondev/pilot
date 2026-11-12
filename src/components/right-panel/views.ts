@@ -6,4 +6,5 @@ import { defineAsyncComponent } from 'vue'
 export const panelViews = {
   file: defineAsyncComponent(() => import('./FilePreviewView.vue')),
   diff: defineAsyncComponent(() => import('./DiffView.vue')),
+  changes: defineAsyncComponent(() => import('./ChangesView.vue')),
 } satisfies Record<PanelKind, Component>
