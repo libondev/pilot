@@ -161,7 +161,15 @@
     "imageLimit": "A message holds up to {max} images; the extra ones were skipped",
     "imageTotal": "A message holds up to {max} MB of images; the extra ones were skipped",
     "imageAlt": "Attached image {index}",
+    "outputImageAlt": "Image {index} returned by the model",
     "imageUnavailable": "Image unavailable",
+    "retryImage": "Retry",
+    "saveImage": "Save image",
+    "copyImage": "Copy image",
+    "loadRemoteImage": "Load remote image",
+    "notice": {
+      "imageOmitted": "{count} picture this reply returned could not be kept | {count} pictures this reply returned could not be kept"
+    },
     "imageModelHint": "This model is listed as text-only, so images may make the request fail.",
     "viewChanges": "Workspace changes",
     "editCancel": "Cancel",

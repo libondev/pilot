@@ -1,31 +1,34 @@
 <script setup lang="ts">
 import type {
   ChatApprovalDecision,
-  ChatPartRef,
-  ChatToolPartRef,
+  ChatPart,
+  ChatPicture,
+  ChatToolPart,
 } from '../../../shared/chat/chat.js'
 import PCodeBlock from 'pxd/components/code-block'
-import PImagePreview from 'pxd/components/image-preview'
 import { isNil } from 'pxd/utils/is'
 import { computed, ref } from 'vue'
 import { previewItemsOf } from '../../composables/chat/images.js'
+import { openImageViewer } from '../../composables/chat/image-viewer.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import ChatMarkdown from './ChatMarkdown.vue'
+import ChatOutputImage from './ChatOutputImage.vue'
+import ChatStoredImage from './ChatStoredImage.vue'
 
 const props = defineProps<{
-  parts?: readonly ChatPartRef[]
+  parts?: readonly ChatPart[]
   messageId: string
   streaming?: boolean
 }>()
 
-type ToolPart = ChatToolPartRef
-type ThinkingPart = Extract<ChatPartRef, { type: 'thinking' }>
+type ToolPart = ChatToolPart
+type ThinkingPart = Extract<ChatPart, { type: 'thinking' }>
 
 const { t } = useI18n()
 
 const chat = useChatSessionContext()
 
-const shown = computed<readonly ChatPartRef[]>(
+const shown = computed<readonly ChatPart[]>(
   () =>
     props.parts?.filter(
       (part) => part.type !== 'context' && part.type !== 'tools' && part.type !== 'suggestions',
@@ -53,6 +56,13 @@ const toolNameOf = (part: ToolPart) =>
 
 // Only the trailing part can still be growing, and only while the run is in flight
 const liveId = computed(() => (props.streaming ? (shown.value.at(-1)?.id ?? '') : ''))
+
+const imageOrdinal = (index: number) =>
+  shown.value.slice(0, index).filter((entry) => entry.type === 'output-image').length + 1
+
+// A call's pictures open as one set, so the arrows walk through what that call returned
+const openToolImages = (images: readonly ChatPicture[], index: number) =>
+  void openImageViewer(previewItemsOf(props.messageId, images), index)
 
 const titleOf = (part: ThinkingPart) => {
   if (part.id === liveId.value) {
@@ -85,7 +95,7 @@ const codeOf = (output: string) => {
 }
 
 // The card replaces the call it names; once the answer lands, the part carries its output again.
-const approvalFor = (part: ChatPartRef) =>
+const approvalFor = (part: ChatPart) =>
   props.streaming &&
   part.type === 'tool' &&
   part.output === undefined &&
@@ -122,7 +132,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
 
 <template>
   <div class="flex flex-col gap-1">
-    <template v-for="part in shown" :key="part.id">
+    <template v-for="(part, index) in shown" :key="part.id">
       <PReasoning
         v-if="part.type === 'thinking'"
         variant="simple"
@@ -165,16 +175,29 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
               size="sm"
             />
 
-            <PImagePreview :data="previewItemsOf(messageId, part.images)">
-              <template #error>
-                <span class="text-sm text-white/70 flex size-full items-center justify-center">
-                  {{ t('chat.imageUnavailable') }}
-                </span>
-              </template>
-            </PImagePreview>
+            <div class="flex flex-wrap gap-2">
+              <ChatStoredImage
+                v-for="(image, at) in part.images"
+                :key="image.id"
+                :message-id="messageId"
+                :image="image"
+                :alt="t('chat.imageAlt', { index: at + 1 })"
+                variant="thumb"
+                class="size-20"
+                :open-with="() => openToolImages(part.images ?? [], at)"
+              />
+            </div>
           </template>
         </PToolCall>
       </div>
+
+      <div v-else-if="part.type === 'output-image'" class="max-w-md">
+        <ChatOutputImage :message-id="messageId" :image="part" :index="imageOrdinal(index)" />
+      </div>
+
+      <p v-else-if="part.type === 'notice'" class="text-sm text-foreground-secondary">
+        {{ t(`chat.notice.${part.code}`, { count: part.count }) }}
+      </p>
 
       <!-- A `tools` part carries declarations, not words: it has no branch, and draws nothing -->
       <ChatMarkdown

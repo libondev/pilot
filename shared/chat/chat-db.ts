@@ -16,7 +16,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 33
+const schemaVersion = 34
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
@@ -122,6 +122,18 @@ create table if not exists messages (
 ) strict;
 
 create index if not exists messages_by_session on messages (session_id, seq);
+
+-- The bytes of the pictures a message carries, keyed by the part that names them. A row rather than
+-- a field of the parts JSON: that column is rewritten whole on every snapshot, so a reply holding
+-- megabytes of base64 would rewrite all of it once a second, and reading one picture would parse it.
+-- A copy of a conversation keeps the part ids and only needs the message id rewritten.
+create table if not exists message_images (
+  message_id text not null references messages (id) on delete cascade,
+  part_id    text not null,
+  mime_type  text not null,
+  bytes      blob not null,
+  primary key (message_id, part_id)
+) strict;
 
 create table if not exists runs (
   id         text primary key,
@@ -412,6 +424,37 @@ const migrate = (db: DatabaseSync) => {
 
     throw error
   }
+}
+
+/** Pages left on the free list before a reclaim is worth its own write. Each is 4 KiB by default. */
+const reclaimMinPages = 256
+
+/**
+ * Returns the pages of deleted rows to the file system. The first call on an older database rewrites
+ * it once to switch on incremental mode — the same `vacuum` hands back every page already free.
+ * After that a reclaim is cheap, and one below `reclaimMinPages` costs nothing at all.
+ */
+export const reclaimSpace = () => {
+  const db = chatDatabase()
+  const free = db.prepare('pragma freelist_count').get() as { freelist_count: number } | undefined
+
+  // Below the threshold the write costs more than the pages are worth, whichever mode is on
+  if ((free?.freelist_count ?? 0) < reclaimMinPages) {
+    return
+  }
+
+  const mode = db.prepare('pragma auto_vacuum').get() as { auto_vacuum: number } | undefined
+
+  if (mode?.auto_vacuum === 2) {
+    db.exec('pragma incremental_vacuum')
+  } else {
+    // A file that never opted in has to be rewritten whole before it can hand pages back at all
+    db.exec('pragma auto_vacuum = incremental')
+    db.exec('vacuum')
+  }
+
+  // The pages go to the end of the file, which only gets shorter once the log is folded back into it
+  db.exec('pragma wal_checkpoint(truncate)')
 }
 
 const connect = (file: string) => {

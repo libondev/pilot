@@ -1,8 +1,8 @@
 import type {
   ChatEvent,
+  ChatImage,
   ChatMessage,
   ChatMessageOp,
-  ChatMessageRef,
   ChatPart,
   ChatRunState,
   ChatSession,
@@ -37,7 +37,13 @@ import {
   updateSessionTodos,
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
-import { clampThinkingLevel, partRefOf } from '../../shared/chat/chat.js'
+import {
+  chatImageBytesOf,
+  clampThinkingLevel,
+  maxChatImagesTotalBytes,
+  maxChatOutputImages,
+  partRefOf,
+} from '../../shared/chat/chat.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
@@ -63,6 +69,7 @@ import {
 } from './chat-compaction.js'
 import { createDeltaBuffer } from './chat-delta.js'
 import { askLimitContinue, limitPauseOf } from './chat-limits.js'
+import { outputImagesOf } from './chat-output-images.js'
 import { pruneToolResults, toolResultText } from './chat-prune.js'
 import { askUser, questionnaireOf } from './chat-questions.js'
 import { suggestReplies } from './chat-suggestions.js'
@@ -87,7 +94,7 @@ import { contextMessageOf } from './context-message.js'
 import { credentialStore } from './credentials.js'
 import { defaultWorkspacePath } from './default-workspace.js'
 import { instructionFiles } from './instructions.js'
-import { logError } from './log.js'
+import { logError, logWarn } from './log.js'
 import { whenMcpReady } from './mcp/manager.js'
 import { textOf } from './message-text.js'
 import { pauseKindOf } from './pause-registry.js'
@@ -290,7 +297,7 @@ export const broadcastContainers = () => {
 }
 
 /** Drops an image's bytes: the renderer asks for them by part id when it first draws the picture. */
-const messageRefOf = (message: ChatMessage): ChatMessageRef => ({
+const messageRefOf = (message: ChatMessage): ChatMessage => ({
   ...message,
   ...(message.parts ? { parts: message.parts.map(partRefOf) } : {}),
 })
@@ -628,6 +635,76 @@ const executeRun = async (
     deltas.push(part.id, delta)
   }
 
+  // A generated picture exists only in the raw chunk: pi's normalized stream has no block for it
+  const outputImages: ChatImage[] = []
+  const seenOutputImages = new Set<string>()
+  let outputImageBytes = 0
+  let appendedOutputImages = 0
+  let droppedOutputImages = 0
+  let warnedRemoteImage = false
+
+  // A Set of full payloads would keep a second copy of every multi-megabyte picture
+  const imageKeyOf = (data: string) => `${data.length}:${data.slice(0, 32)}:${data.slice(-32)}`
+
+  // Once per run, not once per process: a stream repeats the same chunk shape for every picture
+  const warnRemoteImage = () => {
+    if (warnedRemoteImage) {
+      return
+    }
+
+    warnedRemoteImage = true
+    logWarn('chat', 'a provider returned a remote image URL; only inline base64 pictures are stored')
+  }
+
+  const collectOutputImages = (chunk: unknown) => {
+    for (const image of outputImagesOf(chunk, warnRemoteImage)) {
+      const key = imageKeyOf(image.data)
+      const bytes = chatImageBytesOf(image.data)
+
+      if (seenOutputImages.has(key)) {
+        continue
+      }
+
+      if (
+        outputImages.length >= maxChatOutputImages ||
+        outputImageBytes + bytes > maxChatImagesTotalBytes
+      ) {
+        droppedOutputImages += 1
+        seenOutputImages.add(key)
+        continue
+      }
+
+      seenOutputImages.add(key)
+      outputImageBytes += bytes
+      outputImages.push(image)
+    }
+  }
+
+  // A generated picture is a part of its own: it is not words, and the transcript cannot replay it
+  const appendOutputImages = () => {
+    for (const image of outputImages.slice(appendedOutputImages)) {
+      const part: ChatPart = {
+        id: randomUUID(),
+        type: 'output-image',
+        data: image.data,
+        mimeType: image.mimeType,
+      }
+
+      parts.push(part)
+      emit(part)
+    }
+
+    appendedOutputImages = outputImages.length
+  }
+
+  // An overflow replays the same prompt, so its pictures arrive again with the new stream
+  const dropPendingOutputImages = () => {
+    for (const image of outputImages.splice(appendedOutputImages)) {
+      seenOutputImages.delete(imageKeyOf(image.data))
+      outputImageBytes -= chatImageBytesOf(image.data)
+    }
+  }
+
   try {
     // A stored level may no longer exist on the model; the request uses the curated list.
     const declaredLevels =
@@ -863,6 +940,7 @@ const executeRun = async (
       sessionId: session.id,
       // The fetch wrapper is the only place the network-level failure is still on hand
       fetch: providerFetch,
+      onProviderStreamEvent: collectOutputImages,
       ...(effort === 'off' ? {} : { reasoning: effort }),
       ...providerHeaderOverride(provider.headers),
     }
@@ -1106,14 +1184,17 @@ const executeRun = async (
           (await compact(estimate)).status === 'compacted'
         ) {
           overflowRetried = true
+          dropPendingOutputImages()
           continue
         }
 
+        appendOutputImages()
         final = current
         decodeMs = decodeSpan()
         break
       }
 
+      appendOutputImages()
       final = current
       decodeMs = decodeSpan()
       messages.push(forModel(current))
@@ -1296,6 +1377,8 @@ const executeRun = async (
       round += 1
     }
   } catch (error) {
+    // A failed request still keeps the pictures it returned before it failed
+    appendOutputImages()
     detail = messageOf(error)
     logError('chat', 'the run threw', error)
   }
@@ -1334,6 +1417,17 @@ const executeRun = async (
 
   if (content && !parts.some((part) => part.type === 'text')) {
     parts.push({ id: `p${partSeq++}`, type: 'text', text: content })
+  }
+
+  // A picture the run had to drop leaves a line behind: the reply would otherwise look complete
+  if (droppedOutputImages) {
+    logWarn('chat', `dropped ${droppedOutputImages} picture(s) over the per-reply budget`)
+    parts.push({
+      id: `p${partSeq++}`,
+      type: 'notice',
+      code: 'imageOmitted',
+      count: droppedOutputImages,
+    })
   }
 
   const usage = withContextBreakdown(

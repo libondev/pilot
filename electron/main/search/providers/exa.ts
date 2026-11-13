@@ -1,4 +1,5 @@
 import type { SearchHit, SearchRequest } from '../types.js'
+import { searchQueryLimits } from '../types.js'
 import { isRecord, messageOf } from '../../../../shared/core/guards.js'
 import { failureOf, hitOf, isAbort, postJson, snippetOf, stringOf, truncate } from '../http.js'
 
@@ -10,7 +11,6 @@ import { failureOf, hitOf, isAbort, postJson, snippetOf, stringOf, truncate } fr
 
 const restUrl = 'https://api.exa.ai/search'
 const mcpUrl = 'https://mcp.exa.ai/mcp'
-const maxQueryLength = 200
 
 const freeLimitMessage =
   "Exa's free search is rate-limited right now. Add an Exa API key in Settings → Tools → Web search, or choose another provider."
@@ -39,7 +39,7 @@ const searchRest = async (request: SearchRequest, apiKey: string) => {
     url: restUrl,
     headers: { 'x-api-key': apiKey },
     body: {
-      query: truncate(request.query, maxQueryLength),
+      query: truncate(request.query, searchQueryLimits.exa),
       numResults: request.limit,
       type: 'auto',
       contents: { highlights: true },
@@ -190,7 +190,7 @@ export const searchExa = async (request: SearchRequest): Promise<SearchHit[]> =>
     return searchRest(request, request.apiKey)
   }
 
-  const query = truncate(request.query, maxQueryLength)
+  const query = truncate(request.query, searchQueryLimits.exa)
 
   try {
     const text = await callMcp(

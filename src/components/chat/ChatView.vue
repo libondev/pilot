@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import type {
-  ChatImagePartRef,
-  ChatMessageRef,
-  ChatPartRef,
+  ChatMessage,
+  ChatPart,
   ChatRollbackOutcome,
   ChatRollbackRestore,
 } from '../../../shared/chat/chat.js'
+import { imagesOf } from '../../../shared/chat/chat.js'
 import type { BubbleGroup, TocItem, VirtualListScrollSource } from 'pxd'
 import { useHotkey } from '@tanstack/vue-hotkeys'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -13,6 +13,7 @@ import { useRouter } from 'vue-router'
 import { isAttachableImage } from '../../composables/chat/attachments.js'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
 import { renameChatSession, setChatArchived } from '../../composables/chat/conversations.js'
+import { bindImageViewer, imageViewerItems } from '../../composables/chat/image-viewer.js'
 import {
   chatContainers,
   chatSessions,
@@ -177,6 +178,20 @@ useHotkey('Mod+W', switchConversation, { preventDefault: true })
 
 const modelUnavailable = computed(() => !chatCatalogLoading.value && !availableModels.value.length)
 
+// The one viewer of this window: a picture anywhere in the chat opens through it, so no bubble has
+// to carry an overlay of its own
+const imageViewer = ref<{ open: (index?: number) => void }>()
+
+watch(
+  imageViewer,
+  (viewer, _previous, onCleanup) => {
+    if (viewer) {
+      onCleanup(bindImageViewer(viewer))
+    }
+  },
+  { flush: 'post' },
+)
+
 // The reply being written has no finished row yet, so it rides as a synthetic last item.
 const streamingItem = { id: '__streaming__', kind: 'streaming' as const }
 
@@ -200,7 +215,7 @@ const tocEntries = computed<ChatTocEntry[]>(() => {
 
   chatItems.value.forEach((item, index) => {
     if (!('kind' in item) && item.role === 'user') {
-      const images = imagesFor(item.parts).length
+      const images = imagesOf(item).length
       entries.push({
         id: item.id,
         label: item.content || t('chat.imageCount', { count: images }),
@@ -299,9 +314,6 @@ const open = (id: string | undefined) => {
 }
 
 /** A prompt's images: they sit below its text, in the order they were attached. */
-const imagesFor = (parts?: readonly ChatPartRef[]): ChatImagePartRef[] =>
-  (parts ?? []).filter((part): part is ChatImagePartRef => part.type === 'image')
-
 const durationText = (ms: number) => t('chat.duration', { seconds: (ms / 1000).toFixed(1) })
 
 // `ms` is the token span, not the request: the wait for the first token is not part of the rate
@@ -331,7 +343,7 @@ const sendSuggestion = (text: string) => {
 }
 
 /** The follow-ups stored on a finished reply; anything else on its parts is a step, not a button. */
-const suggestionsFor = (item: ChatMessageRef) =>
+const suggestionsFor = (item: ChatMessage) =>
   (item.parts ?? []).flatMap((part) => (part.type === 'suggestions' ? part.items : []))
 
 // --- regenerate and edit -------------------------------------------------------------------------
@@ -421,7 +433,7 @@ const rolledBack = (outcome: ChatRollbackOutcome, restore: ChatRollbackRestore) 
   composerRef.value?.focus()
 }
 
-const beginEdit = (item: ChatMessageRef) => {
+const beginEdit = (item: ChatMessage) => {
   void chat.beginEdit(item).then(() => composerRef.value?.focus())
 }
 
@@ -557,9 +569,9 @@ onMounted(() => {
               <template v-if="item.content">{{ item.content }}</template>
 
               <ChatImageChips
-                v-if="imagesFor(item.parts).length"
+                v-if="imagesOf(item).length"
                 :message-id="item.id"
-                :parts="imagesFor(item.parts)"
+                :parts="imagesOf(item)"
               />
             </div>
 
@@ -722,6 +734,8 @@ onMounted(() => {
     <ChatRefreshContextDialog :open="refreshConfirm" @close="refreshConfirm = false" />
 
     <PLoadingMask v-if="chatLoading" :text="t('chat.loading')" />
+
+    <PImagePreview ref="imageViewer" variant="viewer" :data="imageViewerItems" />
   </section>
 </template>
 

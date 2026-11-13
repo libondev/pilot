@@ -49,6 +49,7 @@ import {
   beginRegenerateRun,
   rollbackToPrompt,
 } from '../../shared/chat/chat-store.js'
+import { reclaimSpace } from '../../shared/chat/chat-db.js'
 import {
   chatSessionIdPattern,
   isChatImageMimeType,
@@ -72,6 +73,7 @@ import {
 import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
 import { answerApproval } from './chat-approval.js'
+import { copyChatImage, saveChatImage } from './downloads.js'
 import { answerLimit } from './chat-limits.js'
 import { answerQuestion } from './chat-questions.js'
 import {
@@ -658,6 +660,7 @@ const rollback = (id: string, messageId: string, restore: unknown): ChatRollback
 
   // The cut took the checkpoints with it; their blobs are what the disk can have back right away
   collectSnapshots()
+  reclaimSpace()
 
   const next = load(id)
   emitMessagesReset(next)
@@ -785,6 +788,18 @@ export const registerChatSessions = () => {
     typeof messageId === 'string' && typeof partId === 'string'
       ? (readMessageImage(messageId, partId) ?? null)
       : null,
+  )
+
+  ipcMain.handle(ipcChannels.chat.saveImage, async (_event, messageId: unknown, partId: unknown) =>
+    typeof messageId === 'string' && typeof partId === 'string'
+      ? saveChatImage(messageId, partId)
+      : false,
+  )
+
+  ipcMain.handle(ipcChannels.chat.copyImage, (_event, messageId: unknown, partId: unknown) =>
+    typeof messageId === 'string' && typeof partId === 'string'
+      ? copyChatImage(messageId, partId)
+      : false,
   )
 
   ipcMain.handle(ipcChannels.chat.markRead, (_event, value: unknown) => {
@@ -1002,6 +1017,8 @@ export const registerChatSessions = () => {
       throw failedFrom(error)
     }
 
+    // Its messages and pictures are gone from the table; the pages go back to the file system
+    reclaimSpace()
     broadcastSessions()
   })
 }

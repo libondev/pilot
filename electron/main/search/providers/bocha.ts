@@ -1,9 +1,9 @@
 import type { SearchHit, SearchRequest } from '../types.js'
+import { searchQueryLimits } from '../types.js'
 import { isRecord } from '../../../../shared/core/guards.js'
 import { failureOf, hitOf, postJson, snippetOf, stringOf, truncate } from '../http.js'
 
 const endpoint = 'https://api.bochaai.com/v1/web-search'
-const maxQueryLength = 200
 
 const codeOf = (value: unknown) =>
   typeof value === 'string' || typeof value === 'number' ? String(value) : ''
@@ -13,7 +13,7 @@ export const searchBocha = async (request: SearchRequest): Promise<SearchHit[]> 
     url: endpoint,
     headers: { authorization: `Bearer ${request.apiKey ?? ''}` },
     body: {
-      query: truncate(request.query, maxQueryLength),
+      query: truncate(request.query, searchQueryLimits.bocha),
       count: request.limit,
       freshness: 'noLimit',
       summary: true,

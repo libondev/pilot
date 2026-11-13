@@ -25,6 +25,7 @@ import { sweepSnapshots } from './checkpoints.js'
 import { registerCliInstall } from './cli-install.js'
 import { registerCommands } from './commands.js'
 import { registerCredentials } from './credentials.js'
+import { registerDownloads } from './downloads.js'
 import { registerFilePreview } from './file-preview.js'
 import { registerGitDiff } from './git-diff.js'
 import { registerInstructions } from './instructions.js'
@@ -351,6 +352,7 @@ void app.whenReady().then(async () => {
     arch: process.arch,
   })
   registerCliInstall()
+  registerDownloads()
   registerSettings()
   registerCredentials()
   registerModelProviders()

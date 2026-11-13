@@ -1,9 +1,9 @@
 import type { SearchHit, SearchRequest } from '../types.js'
+import { searchQueryLimits } from '../types.js'
 import { isRecord } from '../../../../shared/core/guards.js'
 import { failureOf, hitOf, postJson, snippetOf, stringOf, truncate } from '../http.js'
 
 const endpoint = 'https://open.bigmodel.cn/api/paas/v4/web_search'
-const maxQueryLength = 70
 
 const codeOf = (value: unknown) =>
   typeof value === 'string' || typeof value === 'number' ? String(value) : ''
@@ -13,7 +13,7 @@ export const searchZhipu = async (request: SearchRequest): Promise<SearchHit[]> 
     url: endpoint,
     headers: { authorization: `Bearer ${request.apiKey ?? ''}` },
     body: {
-      search_query: truncate(request.query, maxQueryLength),
+      search_query: truncate(request.query, searchQueryLimits.zhipu),
       search_engine: 'search_std',
       search_intent: false,
       count: request.limit,

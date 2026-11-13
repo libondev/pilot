@@ -16,6 +16,20 @@ export const pickPaths = async (options: OpenDialogOptions): Promise<string[]> =
   return picked.canceled ? [] : picked.filePaths.map(canonicalPath)
 }
 
+/** Where a file should be written; null when the dialog was closed without an answer. */
+export const pickSavePath = async (
+  defaultPath: string,
+  filters: { name: string; extensions: string[] }[],
+): Promise<string | null> => {
+  const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  const options = { defaultPath, filters }
+  const picked = parent
+    ? await dialog.showSaveDialog(parent, options)
+    : await dialog.showSaveDialog(options)
+
+  return picked.canceled || !picked.filePath ? null : picked.filePath
+}
+
 /**
  * A Markdown source: a folder to scan, or the files themselves. Instructions are the one list that
  * takes no folder, and the one that also accepts `.mdx`, so the caller says what its list holds.

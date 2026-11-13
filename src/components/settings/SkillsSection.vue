@@ -117,7 +117,6 @@ const setDiscoverable = async (path: string, value: unknown) => {
   }
 }
 
-const nameOf = (path: string) => fileNameOf(path)
 
 const sourceMetaOf = (path: string) => {
   const row = info.value[path]
@@ -170,7 +169,7 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
       <SettingRow
         v-for="entry in entries"
         :key="entry.path"
-        :label="nameOf(entry.path)"
+        :label="fileNameOf(entry.path)"
         :description="sourceMetaOf(entry.path)"
       >
         <template #default>

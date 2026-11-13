@@ -92,6 +92,8 @@ export const ipcChannels = {
     catalog: 'chat:catalog',
     get: 'chat:get',
     image: 'chat:image',
+    saveImage: 'chat:saveImage',
+    copyImage: 'chat:copyImage',
     markRead: 'chat:markRead',
     setActive: 'chat:setActive',
     draft: 'chat:draft',

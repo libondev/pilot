@@ -1016,6 +1016,11 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
   box-shadow: none;
 }
 
+.pxd-mention-editor--placeholder,
+.pxd-mention-editor {
+  padding-inline: 0.5rem;
+}
+
 .chat-composer {
   container-type: inline-size;
 }

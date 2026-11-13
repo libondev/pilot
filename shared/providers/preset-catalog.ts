@@ -49,17 +49,16 @@ const familyNameOf = (name: string) => {
   }
 }
 
-/** Only a conversational endpoint can answer a chat: image, speech and embedding models cannot. */
+/** A chat needs a text answer: pure image, speech and embedding endpoints cannot provide one. */
 const isOffering = (model: Model) => {
-  const [output, ...rest] = model.modalities.output
+  const outputs = model.modalities.output
 
   return (
     (model.type === undefined || model.type === 'chat') &&
     // A retired model is not served any more, so it cannot be a sensible default
     model.status !== 'deprecated' &&
-    // The chat renders text and nothing else, so a model that answers with images is not a default
-    output === 'text' &&
-    rest.length === 0
+    outputs.includes('text') &&
+    outputs.every((output) => output === 'text' || output === 'image')
   )
 }
 

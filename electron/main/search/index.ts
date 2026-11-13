@@ -12,7 +12,8 @@ import {
 import { credentialStore } from '../credentials.js'
 import { cachedHits, rememberHits } from './cache.js'
 import { truncate } from './http.js'
-import { searchAdapters, searchQueryLimits } from './providers/index.js'
+import { searchAdapters } from './providers/index.js'
+import { searchQueryLimits } from './types.js'
 
 /** What the tool reports: the service actually used, and nothing it had to guess. */
 export type WebSearchResult = {

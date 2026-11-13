@@ -161,7 +161,15 @@
     "imageLimit": "一条消息最多 {max} 张图片，多余的已跳过",
     "imageTotal": "一条消息的图片合计最多 {max} MB，多余的已跳过",
     "imageAlt": "附件图片 {index}",
+    "outputImageAlt": "模型返回的第 {index} 张图片",
     "imageUnavailable": "图片无法加载",
+    "retryImage": "重试",
+    "saveImage": "保存图片",
+    "copyImage": "复制图片",
+    "loadRemoteImage": "加载远程图片",
+    "notice": {
+      "imageOmitted": "本次回复返回的 {count} 张图片未能保留"
+    },
     "imageModelHint": "当前模型被标注为纯文本，带图片发送可能失败",
     "viewChanges": "查看工作区变更",
     "editCancel": "取消",

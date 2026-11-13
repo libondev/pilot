@@ -151,7 +151,6 @@ const toggleBuiltin = (name: string, value: unknown) => {
   void setSetting('commandToggles', next)
 }
 
-const nameOf = (path: string) => fileNameOf(path)
 
 const sourceMetaOf = (path: string) => {
   const row = info.value[path]
@@ -229,7 +228,7 @@ const reveal = (path: string) => {
         <SettingRow
           v-for="entry in entryMatches"
           :key="entry.path"
-          :label="nameOf(entry.path)"
+          :label="fileNameOf(entry.path)"
           :label-class="entry.enabled ? '' : 'line-through text-foreground-secondary'"
           :description="sourceMetaOf(entry.path)"
         >

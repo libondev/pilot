@@ -5,11 +5,10 @@ import type {
   ChatEvent,
   ChatImage,
   ChatLimitDecision,
+  ChatMessage,
   ChatMessageOp,
-  ChatMessageRef,
   ChatModelRef,
   ChatPart,
-  ChatPartRef,
   ChatRollbackRestore,
   ChatSessionState,
   ChatSessionSummary,
@@ -21,7 +20,7 @@ import {
   clampThinkingLevel,
   defaultChatContainerId,
   defaultChatThinkingLevel,
-  imagePartsOf,
+  imagesOf,
   maxChatImages,
   modelValueOf,
   parseModelValue,
@@ -155,7 +154,7 @@ export const createChatSession = () => {
   const chat = computed(() => state.value)
   const streaming = computed(() => state.value?.streaming ?? false)
   const compacting = computed(() => state.value?.compacting ?? false)
-  const parts = computed<readonly ChatPartRef[]>(() => state.value?.parts ?? [])
+  const parts = computed<readonly ChatPart[]>(() => state.value?.parts ?? [])
   /** The reply row the run is writing: the streaming bubble reads its pictures back by this id. */
   const replyId = computed(() => state.value?.replyId)
   const todos = computed(() => state.value?.session.todos ?? [])
@@ -397,7 +396,7 @@ export const createChatSession = () => {
    * Borrows the box for one stored prompt. Its images come with it, so resending can drop one; their
    * bytes may still be in the database, which is what `ensureImage` reads them back from.
    */
-  const beginEdit = async (message: ChatMessageRef) => {
+  const beginEdit = async (message: ChatMessage) => {
     draftBeforeEdit = {
       text: composerText.value,
       html: composerHtml.value,
@@ -409,7 +408,7 @@ export const createChatSession = () => {
     composerHtml.value = escapePlainTextAsHtml(message.content)
 
     editImagesReady = Promise.all(
-      imagePartsOf(message).map(async (part) => ({
+      imagesOf(message).map(async (part) => ({
         id: part.id,
         mimeType: part.mimeType,
         data: (await ensureImage(message.id, part.id))?.data ?? '',
@@ -444,9 +443,9 @@ export const createChatSession = () => {
 
   /** Applies a message patch; an id the list already holds is replaced rather than duplicated. */
   const applyOps = (
-    messages: readonly ChatMessageRef[],
+    messages: readonly ChatMessage[],
     ops: readonly ChatMessageOp[],
-  ): ChatMessageRef[] => {
+  ): ChatMessage[] => {
     let next = [...messages]
 
     for (const op of ops) {

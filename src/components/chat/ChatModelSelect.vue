@@ -1,74 +1,66 @@
 <script setup lang="ts">
 import type { ChatModelRef, ChatThinkingLevel } from '../../../shared/chat/chat.js'
-import { computed, ref, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { clampThinkingLevel, isChatThinkingLevel } from '../../../shared/chat/chat.js'
 import { modelValueOf, parseModelValue } from '../../../shared/chat/chat.js'
 import { chatModelOptions } from '../../composables/chat/catalog.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 
-const props = defineProps<{
+defineProps<{
   modelValue: ChatModelRef | null | undefined
 }>()
 
-const emit = defineEmits<{
+const emits = defineEmits<{
   'update:modelValue': [value: ChatModelRef]
 }>()
 
-const chat = useChatSessionContext()
 const {
+  setEffort,
   chat: activeChat,
   effort: chatEffort,
   effortLevels: chatEffortLevels,
   effortLabels: chatEffortLabels,
-} = chat
-
-const current = computed(() => modelValueOf(props.modelValue) || null)
+} = useChatSessionContext()
 
 const effortLabel = (level: ChatThinkingLevel) => chatEffortLabels.value[level] ?? level
 
-const effortOptions = computed(() =>
-  chatEffortLevels.value.map((level) => ({ label: effortLabel(level), value: level })),
-)
 const effectiveEffort = computed<ChatThinkingLevel>(() =>
   clampThinkingLevel(chatEffort.value, chatEffortLevels.value),
 )
-const effectiveEffortLabel = computed(() => effortLabel(effectiveEffort.value))
 
-// The slider is driven controlled (`model-value`, not `default-value`): its inner value only
-// initializes from `default-value` on mount, so a model switch that re-mounts it between the model
-// write and the effort write would freeze the thumb on the old level. The drag value rides on top
-// while the pointer is down.
-const draggedEffort = ref<ChatThinkingLevel | null>(null)
+const draggedEffort = shallowRef<ChatThinkingLevel | null>(null)
+
+const particlesEffort = ['ultra', 'max']
+
+const effortColors: Record<ChatThinkingLevel, string> = {
+  off: 'var(--color-gray-700)',
+  minimal: 'var(--color-green-700)',
+  low: 'var(--color-teal-700)',
+  medium: 'var(--color-blue-700)',
+  high: 'var(--color-purple-700)',
+  xhigh: 'var(--color-red-800)',
+  max: 'linear-gradient(45deg, var(--color-teal-700), var(--color-blue-700), var(--color-pink-700), var(--color-red-800), var(--color-amber-700))',
+}
+const effortView = computed(() => {
+  const levels = chatEffortLevels.value
+  const color = effortColors[effectiveEffort.value]
+
+  return {
+    options: levels.map((level) => ({ label: effortLabel(level), value: level })),
+    colors: Object.fromEntries(levels.map((level, index) => [index, effortColors[level]])),
+    textStyle: color.startsWith('linear-gradient(')
+      ? { backgroundImage: color }
+      : { backgroundColor: color },
+  }
+})
 
 const setDraggedEffort = (value: string | number) => {
   draggedEffort.value = isChatThinkingLevel(value) ? value : null
 }
 
-// Once the committed level moves, a leftover drag value would outvote it
-watch(effectiveEffort, () => {
-  draggedEffort.value = null
-})
-
-const effortSliderKey = computed(
-  () => `${activeChat.value?.session.id}:${modelValueOf(props.modelValue)}`,
-)
-
-const effortColors: Record<ChatThinkingLevel, string> = {
-  off: 'var(--color-gray-700)',
-  minimal: 'var(--color-green-600)',
-  low: 'var(--color-teal-700)',
-  medium: 'var(--color-blue-700)',
-  high: 'var(--color-amber-700)',
-  xhigh: 'var(--color-red-800)',
-  max: 'linear-gradient(90deg, var(--color-blue-600), var(--color-amber-700), var(--color-red-800))',
-}
-const effortSliderColors = computed(() =>
-  Object.fromEntries(chatEffortLevels.value.map((level, index) => [index, effortColors[level]])),
-)
-
 const changeEffort = (value: string | number) => {
   if (isChatThinkingLevel(value)) {
-    void chat.setEffort(value)
+    void setEffort(value)
   }
 }
 
@@ -76,9 +68,16 @@ const change = (value: unknown) => {
   const model = parseModelValue(value)
 
   if (model) {
-    emit('update:modelValue', model)
+    emits('update:modelValue', model)
   }
 }
+
+watch(
+  () => effectiveEffort.value,
+  () => {
+    draggedEffort.value = null
+  },
+)
 </script>
 
 <template>
@@ -87,7 +86,7 @@ const change = (value: unknown) => {
     :suffix-icon="false"
     position="top-start"
     class="chat-model-select"
-    :model-value="current"
+    :model-value="modelValueOf(modelValue)"
     :options="chatModelOptions"
     :fill-trigger-width="false"
     :placeholder="$t('chat.model')"
@@ -100,9 +99,10 @@ const change = (value: unknown) => {
     <template #suffix>
       <span
         v-if="chatEffortLevels.length"
-        class="flex items-center gap-1 text-foreground-secondary capitalize"
+        class="font-medium bg-clip-text text-transparent flex items-center gap-1 capitalize"
+        :style="effortView.textStyle"
       >
-        {{ effectiveEffortLabel }}
+        {{ effortLabel(effectiveEffort) }}
       </span>
     </template>
 
@@ -113,11 +113,11 @@ const change = (value: unknown) => {
         </div>
 
         <PEffortSlider
-          :key="effortSliderKey"
+          :key="`${activeChat?.session.id}:${modelValueOf(modelValue)}`"
           class="capitalize"
-          :colors="effortSliderColors"
-          :options="effortOptions"
-          :particles="(draggedEffort ?? effectiveEffort) === 'max'"
+          :colors="effortView.colors"
+          :options="effortView.options"
+          :particles="particlesEffort.includes(draggedEffort ?? effectiveEffort)"
           :model-value="draggedEffort ?? effectiveEffort"
           @update:model-value="setDraggedEffort"
           @change="changeEffort"

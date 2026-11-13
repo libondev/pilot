@@ -25,7 +25,13 @@ import {
   useKeyringMessage,
 } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
-import { prettyJson } from '../../settings/json-text.js'
+import {
+  diagnosticsOf,
+  formattedJsonOf,
+  problemAt,
+  problemIn,
+  type JsonProblem,
+} from '../../settings/json-text.js'
 import { useProtocolLabel } from '../../settings/protocol-labels.js'
 import {
   authLabelKey,
@@ -318,10 +324,7 @@ const thinkingParamsOfForm = (): ProviderThinkingParams | null => {
   return params
 }
 
-/** Where an editor underline goes: the JSON offset, or the key whose value is not a string. */
-type HeaderIssue = { error: string; from: number; to: number }
-
-const headerIssueOf = (raw: string): HeaderIssue | undefined => {
+const headerIssueOf = (raw: string): JsonProblem | undefined => {
   const text = raw.trim()
 
   if (!text) {
@@ -334,14 +337,8 @@ const headerIssueOf = (raw: string): HeaderIssue | undefined => {
     value = JSON.parse(text)
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause)
-    const reported = /position (\d+)/.exec(message)
-    const from = Math.min(reported ? Number(reported[1]) : 0, raw.length)
 
-    return {
-      error: t('settings.providers.form.headersJsonInvalid', { message }),
-      from,
-      to: Math.min(from + 1, raw.length),
-    }
+    return problemAt(raw, t('settings.providers.form.headersJsonInvalid', { message }))
   }
 
   if (!isRecord(value)) {
@@ -350,13 +347,7 @@ const headerIssueOf = (raw: string): HeaderIssue | undefined => {
 
   for (const [name, entry] of Object.entries(value)) {
     if (typeof entry !== 'string') {
-      const from = Math.max(raw.indexOf(name), 0)
-
-      return {
-        error: t('settings.providers.form.headersShapeInvalid'),
-        from,
-        to: Math.min(from + name.length, raw.length),
-      }
+      return problemIn(raw, name, t('settings.providers.form.headersShapeInvalid'))
     }
   }
 
@@ -375,17 +366,8 @@ const headerCount = computed(() =>
   headerIssue.value ? 0 : Object.keys(headersOfText() ?? {}).length,
 )
 
-const headerDiagnostics = (text: string): Diagnostic[] => {
-  const issue = headerIssueOf(text)
-
-  return issue ? [{ from: issue.from, to: issue.to, message: issue.error, severity: 'error' }] : []
-}
-
-const formatHeadersPaste = (raw: string) => {
-  const formatted = prettyJson(raw)
-
-  return 'text' in formatted ? formatted.text : undefined
-}
+const headerDiagnostics = (text: string): Diagnostic[] =>
+  diagnosticsOf(headerIssueOf(text))
 
 // The main process owns the rules (shared/providers/model-providers.ts) and rejects with a coded error, which
 // errorText translates, so the form does not repeat the checks.
@@ -619,7 +601,7 @@ const save = async () => {
               :readonly="saving"
               language="json"
               :validate="headerDiagnostics"
-              :format-paste="formatHeadersPaste"
+              :format-paste="formattedJsonOf"
             />
 
             <PNote

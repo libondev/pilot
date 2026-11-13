@@ -7,7 +7,14 @@ import { isRecord } from '../../../shared/core/guards.js'
 import { parseMcpServerConfig } from '../../../shared/mcp/mcp-schema.js'
 import { mcpServers, saveMcpServer } from '../../composables/use-mcp-servers.js'
 import { errorText } from '../../i18n/errors.js'
-import { prettyJson } from '../../settings/json-text.js'
+import {
+  diagnosticsOf,
+  formattedJsonOf,
+  prettyJson,
+  problemAt,
+  problemIn,
+  type JsonProblem,
+} from '../../settings/json-text.js'
 import CodeEditor from '../editor/CodeEditor.vue'
 
 const props = defineProps<{ server: DeepReadonly<McpServerInfo> | null }>()
@@ -38,23 +45,7 @@ watch(open, (visible) => {
   error.value = ''
 })
 
-/** Where a problem sits in the text, so it can be underlined instead of only described. */
-type Problem = { error: string; from: number; to: number }
-
-const problemAt = (raw: string, message: string): Problem => {
-  const reported = /position (\d+)/.exec(message)
-  const from = Math.min(reported ? Number(reported[1]) : 0, raw.length)
-
-  return { error: message, from, to: Math.min(from + 1, raw.length) }
-}
-
-const problemIn = (raw: string, id: string, message: string): Problem => {
-  const from = Math.max(raw.indexOf(id), 0)
-
-  return { error: message, from, to: Math.min(from + id.length, raw.length) }
-}
-
-const configsOf = (raw: string): { configs: Record<string, McpServerConfig> } | Problem => {
+const configsOf = (raw: string): { configs: Record<string, McpServerConfig> } | JsonProblem => {
   let value: unknown
 
   try {
@@ -95,15 +86,7 @@ const validate = (raw: string): Diagnostic[] => {
 
   const parsed = configsOf(raw)
 
-  return 'error' in parsed
-    ? [{ from: parsed.from, to: parsed.to, message: parsed.error, severity: 'error' }]
-    : []
-}
-
-const formatPaste = (raw: string) => {
-  const formatted = prettyJson(raw)
-
-  return 'text' in formatted ? formatted.text : undefined
+  return diagnosticsOf('error' in parsed ? parsed : undefined)
 }
 
 let settled: ReturnType<typeof setTimeout> | undefined
@@ -217,7 +200,7 @@ const save = async () => {
         :placeholder="TEMPLATE"
         :readonly="saving"
         :validate="validate"
-        :format-paste="formatPaste"
+        :format-paste="formattedJsonOf"
         autofocus
         @submit="save"
       />

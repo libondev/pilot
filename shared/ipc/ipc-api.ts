@@ -218,6 +218,10 @@ export type ElectronApi = {
      * what fills a bubble the first time the picture is drawn.
      */
     image: (messageId: string, partId: string) => Promise<ChatImage | null>
+    /** Writes one picture to a file the user picks; false when it was cancelled or the row is gone. */
+    saveImage: (messageId: string, partId: string) => Promise<boolean>
+    /** Puts one picture on the clipboard. */
+    copyImage: (messageId: string, partId: string) => Promise<boolean>
     /** Clears the conversation's unread mark, which is what the sidebar's dot shows. */
     markRead: (id: string) => Promise<void>
     /**

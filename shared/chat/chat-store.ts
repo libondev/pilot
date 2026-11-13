@@ -7,6 +7,7 @@ import type {
   ChatMessage,
   ChatModelRef,
   ChatPart,
+  ChatPicture,
   ChatRole,
   ChatRunStatus,
   ChatSession,
@@ -31,6 +32,7 @@ import {
   parseChatTodos,
   parseChatUsageContext,
   parseChatUsageTotals,
+  partRefOf,
 } from './chat.js'
 import { dropCheckpointsFrom } from './checkpoints.js'
 import { forgetDraftImages, pruneDraftImages } from './draft-images.js'
@@ -169,6 +171,49 @@ const usageOf = (row: MessageRow): ChatUsage | undefined => {
 // The plain text of a message, joined from its text parts — the only place the text is stored
 const textContentOf = (parts: ChatPart[]) =>
   parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
+
+/**
+ * The parts of a message as its row stores them: a picture's bytes move to `message_images` and the
+ * JSON keeps the reference. `replace` drops the rows the message no longer has, which is what an edit
+ * needs; a snapshot only adds what is new, so a picture is written once per run rather than per tick.
+ */
+const storeParts = (
+  db: DatabaseSync,
+  messageId: string,
+  parts: readonly ChatPart[],
+  mode: 'merge' | 'replace',
+): string | null => {
+  if (mode === 'replace') {
+    db.prepare('delete from message_images where message_id = ?').run(messageId)
+  }
+
+  const known = db.prepare('select 1 from message_images where message_id = ? and part_id = ?')
+  const insert = db.prepare(
+    'insert into message_images (message_id, part_id, mime_type, bytes) values (?, ?, ?, ?)',
+  )
+
+  for (const part of parts) {
+    // A prompt's own picture, a reply's, or the ones a tool returned
+    const pictures: readonly ChatPicture[] =
+      part.type === 'tool'
+        ? (part.images ?? [])
+        : part.type === 'image' || part.type === 'output-image'
+          ? [part]
+          : []
+
+    for (const picture of pictures) {
+      if (picture.data === undefined || known.get(messageId, picture.id)) {
+        continue
+      }
+
+      insert.run(messageId, picture.id, picture.mimeType, Buffer.from(picture.data, 'base64'))
+    }
+  }
+
+  const refs = parts.map(partRefOf)
+
+  return refs.length ? JSON.stringify(refs) : null
+}
 
 const messageOf = (row: MessageRow): ChatMessage => {
   const usage = usageOf(row)
@@ -433,7 +478,7 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     message.role,
     message.model?.providerId ?? null,
     message.model?.modelId ?? null,
-    parts.length ? JSON.stringify(parts) : null,
+    storeParts(db, message.id, parts, 'merge'),
     message.createdAt,
     message.error ?? null,
     message.interrupted ? 1 : 0,
@@ -523,31 +568,23 @@ export const replyMessageIdOf = (runId: string): string | undefined => {
   return row?.message_id
 }
 
-/**
- * One image of a stored message. The renderer holds image parts without their bytes, so this is how
- * a picture reaches the screen; an id that names no image answers nothing rather than failing.
- */
+/** How a picture reaches the screen and how the replay reads one back. */
 export const readMessageImage = (messageId: string, partId: string): ChatImage | undefined => {
-  const row = chatDatabase().prepare('select parts from messages where id = ?').get(messageId) as
-    | { parts: string | null }
-    | undefined
+  const row = chatDatabase()
+    .prepare('select mime_type, bytes from message_images where message_id = ? and part_id = ?')
+    .get(messageId, partId) as { mime_type: string; bytes: Uint8Array } | undefined
 
-  for (const part of parseChatParts(row?.parts) ?? []) {
-    if (part.type === 'image' && part.id === partId) {
-      return { data: part.data, mimeType: part.mimeType }
-    }
-
-    if (part.type === 'tool') {
-      const image = part.images?.find((entry) => entry.id === partId)
-
-      if (image) {
-        return { data: image.data, mimeType: image.mimeType }
-      }
-    }
-  }
-
-  return undefined
+  return row ? { mimeType: row.mime_type, data: Buffer.from(row.bytes).toString('base64') } : undefined
 }
+
+/**
+ * The bytes of one of a message's pictures. A part read back from a row names the picture; the one
+ * the run is still holding carries it, so no read is needed for a picture that never reached disk yet.
+ */
+export const readPartImage = (messageId: string, part: ChatPicture): ChatImage | undefined =>
+  part.data === undefined
+    ? readMessageImage(messageId, part.id)
+    : { data: part.data, mimeType: part.mimeType }
 
 // Ordered by creation, not by activity: a conversation keeps its place when it is answered, which is
 // what makes a long list stay navigable.
@@ -1013,10 +1050,17 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       `insert into messages (${messagesColumns})
        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
+    // The copy keeps the part ids its parts JSON names, so only the message id has to change
+    const copyImages = db.prepare(
+      `insert into message_images (message_id, part_id, mime_type, bytes)
+       select ?, part_id, mime_type, bytes from message_images where message_id = ?`,
+    )
 
     for (const row of rows) {
+      const copyId = randomUUID()
+
       insert.run(
-        randomUUID(),
+        copyId,
         input.newId,
         row.seq,
         row.role,
@@ -1039,6 +1083,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
         // The select only takes finished rows, so the copy writes the same value the default would
         1,
       )
+      copyImages.run(copyId, row.id)
     }
 
     return input.newId
@@ -1098,7 +1143,7 @@ export const beginEditRun = (input: {
     ]
 
     db.prepare('update messages set parts = ? where id = ?').run(
-      parts.length ? JSON.stringify(parts) : null,
+      storeParts(db, input.messageId, parts, 'replace'),
       input.messageId,
     )
     db.prepare('delete from messages where session_id = ? and seq > ?').run(sessionId, row.seq)
@@ -1193,9 +1238,19 @@ export const startSession = (input: StartSessionInput) => {
  * the whole story, and thinking and tool steps are not append-only.
  */
 export const saveReplyParts = (runId: string, parts: readonly ChatPart[]) => {
-  chatDatabase()
-    .prepare('update messages set parts = ? where id = (select message_id from runs where id = ?)')
-    .run(parts.length ? JSON.stringify(parts) : null, runId)
+  const db = chatDatabase()
+  const row = db.prepare('select message_id from runs where id = ?').get(runId) as
+    | { message_id: string }
+    | undefined
+
+  if (!row) {
+    return
+  }
+
+  db.prepare('update messages set parts = ? where id = ?').run(
+    storeParts(db, row.message_id, parts, 'merge'),
+    row.message_id,
+  )
 }
 
 export type RunOutcome = 'done' | 'error' | 'aborted'
@@ -1242,7 +1297,7 @@ export const finishRun = (input: FinishRunInput) =>
              decode_ms = ?, finished = 1
            where id = ? and session_id = ?`,
       ).run(
-        parts.length ? JSON.stringify(parts) : null,
+        storeParts(db, run.message_id, parts, 'merge'),
         input.error ?? null,
         stopped ? 1 : 0,
         input.usage?.input ?? null,

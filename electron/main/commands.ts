@@ -5,8 +5,6 @@ import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
 import { allCommandRows, commandRows, inspectCommandSources } from './command-discovery.js'
 import { pickMarkdownSources } from './dialogs.js'
 
-const pickCommandSources = () => pickMarkdownSources()
-
 export const registerCommands = () => {
   ipcMain.handle(ipcChannels.commands.list, (_event, roots: unknown) =>
     commandRows(
@@ -21,7 +19,7 @@ export const registerCommands = () => {
   ipcMain.handle(ipcChannels.commands.all, (_event, workspaces: unknown) =>
     allCommandRows(parseSettingsWorkspaces(workspaces)),
   )
-  ipcMain.handle(ipcChannels.commands.pick, () => pickCommandSources())
+  ipcMain.handle(ipcChannels.commands.pick, () => pickMarkdownSources())
   ipcMain.handle(ipcChannels.commands.inspect, (_event, paths: unknown) =>
     inspectCommandSources(
       Array.isArray(paths)

@@ -2,6 +2,7 @@ import type { ContextBudget } from '../../shared/chat/chat-budget.js'
 import type {
   ChatContextCompaction,
   ChatMessage,
+  ChatPicture,
   ChatSession,
   ChatUsage,
 } from '../../shared/chat/chat.js'
@@ -10,6 +11,7 @@ import type {
   Api,
   AssistantMessage,
   Context,
+  ImageContent,
   JsonObject,
   Message,
   Model,
@@ -25,8 +27,9 @@ import {
   estimateMessageTokens,
   estimateTextTokens,
 } from '@earendil-works/pi-ai/utils/estimate'
-import { updateSessionCompaction } from '../../shared/chat/chat-store.js'
-import { imagesOf } from '../../shared/chat/chat.js'
+import { readPartImage, updateSessionCompaction } from '../../shared/chat/chat-store.js'
+import { imagesOf, outputImagePartsOf } from '../../shared/chat/chat.js'
+import { defaultModelInput } from '../../shared/providers/model-provider-schema.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { providerHeaderOverride } from '../../shared/providers/model-runtime.js'
 import { toolResultText } from './chat-prune.js'
@@ -94,6 +97,23 @@ export const withContext = (
   return content ? `${content}\n\n${context}` : context
 }
 
+type ReplayOptions = {
+  /** Whether the model takes pictures at all: a text-only one rejects a request that carries any. */
+  images: boolean
+  /** The pictures the reply before this prompt returned, with the row that owns their bytes. */
+  leading?: { messageId: string; parts: readonly ChatPicture[] }
+}
+
+const imageBlocks = (messageId: string, parts: readonly ChatPicture[]): ImageContent[] =>
+  parts.flatMap((part) => {
+    const image = readPartImage(messageId, part)
+
+    return image ? [{ type: 'image', data: image.data, mimeType: image.mimeType }] : []
+  })
+
+// Sent with the next prompt, which is how "make it blue" reaches the model that drew the picture
+const returnedImageNote = '[the image you returned in the previous reply]'
+
 /**
  * One stored message becomes the pi messages of the turn it recorded. An assistant row is a whole
  * run, so a round that called a tool is closed where its call is: the assistant message, then its
@@ -109,11 +129,22 @@ const piMessagesOf = (
   message: ChatMessage,
   provider: ModelProvider,
   modelId: string,
+  options: ReplayOptions = { images: false },
 ): Message[] => {
   const timestamp = Date.parse(message.createdAt) || Date.now()
 
   if (message.role === 'user') {
-    const images = imagesOf(message)
+    const own = options.images ? imageBlocks(message.id, imagesOf(message)) : []
+    const earlier = options.leading
+    const leading =
+      options.images && earlier ? imageBlocks(earlier.messageId, earlier.parts) : []
+    const blocks = [
+      ...(leading.length
+        ? [{ type: 'text' as const, text: returnedImageNote }, ...leading]
+        : []),
+      ...(message.content ? [{ type: 'text' as const, text: message.content }] : []),
+      ...own,
+    ]
     const contextText = (message.parts ?? []).flatMap((part) =>
       part.type === 'context' ? [part.text] : [],
     )[0]
@@ -121,19 +152,7 @@ const piMessagesOf = (
     return [
       {
         role: 'user',
-        content: withContext(
-          images.length
-            ? [
-                ...(message.content ? [{ type: 'text' as const, text: message.content }] : []),
-                ...images.map((image) => ({
-                  type: 'image' as const,
-                  data: image.data,
-                  mimeType: image.mimeType,
-                })),
-              ]
-            : message.content,
-          contextText,
-        ),
+        content: withContext(blocks.length ? blocks : '', contextText),
         timestamp,
       },
     ]
@@ -151,6 +170,7 @@ const piMessagesOf = (
   const content: AssistantMessage['content'] = []
   const results: ToolResultMessage[] = []
   let declarations: Tool[] | undefined
+  let producedPicture = false
 
   for (const part of message.parts ?? []) {
     if (part.type === 'thinking') {
@@ -174,6 +194,10 @@ const piMessagesOf = (
     }
 
     if (part.type === 'tool' && part.output !== undefined) {
+      // The stored bytes come back as they were written: re-encoding them would change the bytes the
+      // provider's prefix cache was built on
+      const pictures = options.images ? imageBlocks(message.id, part.images ?? []) : []
+
       content.push({
         type: 'toolCall',
         id: part.id,
@@ -184,25 +208,27 @@ const piMessagesOf = (
         role: 'toolResult',
         toolCallId: part.id,
         toolName: part.name,
-        // The stored bytes are replayed as they are: re-encoding them would change the bytes the
-        // provider's prefix cache was built on
-        content: [
-          { type: 'text', text: toolResultText(part.name, part.output) },
-          ...(part.images ?? []).map((image) => ({
-            type: 'image' as const,
-            data: image.data,
-            mimeType: image.mimeType,
-          })),
-        ],
+        content: [{ type: 'text', text: toolResultText(part.name, part.output) }, ...pictures],
         isError: part.isError === true,
         timestamp,
       })
       continue
     }
 
+    // A picture is named here and sent with the next prompt; a notice about one the run had to drop
+    // counts the same way, or that reply would vanish and leave two prompts in a row
+    if (part.type === 'output-image' || part.type === 'notice') {
+      producedPicture = true
+    }
+
     if (part.type === 'tools') {
       declarations = part.declarations
     }
+  }
+
+  // Dropping the row would leave two prompts in a row, which some providers reject outright
+  if (producedPicture && !content.length && !results.length) {
+    content.push({ type: 'text', text: '[image]' })
   }
 
   // A row that produced no text, no results and no declarations has nothing to replay
@@ -247,17 +273,28 @@ const replayFrom = (
   session: ChatSession,
   provider: ModelProvider,
   fromSeq: number,
-  toSeq = Number.POSITIVE_INFINITY,
+  toSeq: number,
+  options: ReplayOptions,
 ): Replay => {
   const messages: Message[] = []
   const tokensBySeq = new Map<number, number>()
+  // The reply that just ended, whose pictures the prompt after it sends back
+  let returned: ReplayOptions['leading']
 
   for (const message of session.messages) {
     if (message.seq <= fromSeq || message.seq > toSeq) {
       continue
     }
 
-    const replayed = piMessagesOf(message, provider, session.model.modelId)
+    const replayed = piMessagesOf(message, provider, session.model.modelId, {
+      ...options,
+      ...(message.role === 'user' && returned ? { leading: returned } : {}),
+    })
+
+    returned =
+      message.role === 'assistant'
+        ? { messageId: message.id, parts: outputImagePartsOf(message) }
+        : undefined
 
     tokensBySeq.set(
       message.seq,
@@ -330,6 +367,16 @@ const repairUnansweredPrompts = (
 }
 
 /**
+ * Whether a picture may travel to this conversation's model at all: one that never declared its
+ * modalities keeps the permissive default, the same one the request itself is built from.
+ */
+const modelReadsImages = (provider: ModelProvider, modelId: string) => {
+  const declared = provider.models.find((entry) => entry.id === modelId)?.modalities?.input
+
+  return (declared?.length ? declared : defaultModelInput).includes('image')
+}
+
+/**
  * The messages a request sends: the compaction summary, then everything above its seq. `upToSeq`
  * gives the summary request the same bytes the run sent, cut at its compaction point.
  */
@@ -339,7 +386,9 @@ export const contextMessages = (
   upToSeq = Number.POSITIVE_INFINITY,
 ): Message[] => {
   const compaction = session.compaction
-  const replay = replayFrom(session, provider, compaction?.compactedSeq ?? 0, upToSeq)
+  const replay = replayFrom(session, provider, compaction?.compactedSeq ?? 0, upToSeq, {
+    images: modelReadsImages(provider, session.model.modelId),
+  })
   const messages = repairUnansweredPrompts(replay.messages, provider, session.model.modelId)
 
   return compaction ? [summaryMessage(compaction), ...messages] : messages
@@ -672,7 +721,9 @@ const runSummary = async (input: CompactionInput, plan: CutPlan): Promise<Summar
       return result
     }
 
-    const shorterReplay = replayFrom(session, provider, from, shorter)
+    const shorterReplay = replayFrom(session, provider, from, shorter, {
+      images: modelReadsImages(provider, session.model.modelId),
+    })
     const estimateAfter =
       input.fixed.systemPrompt +
       input.fixed.tools +
@@ -722,7 +773,13 @@ type CompactionInput = {
 export const compactContext = async (input: CompactionInput): Promise<CompactionResult> => {
   const { session, provider, budget } = input
   const compaction = session.compaction
-  const replay = replayFrom(session, provider, compaction?.compactedSeq ?? 0)
+  const replay = replayFrom(
+    session,
+    provider,
+    compaction?.compactedSeq ?? 0,
+    Number.POSITIVE_INFINITY,
+    { images: modelReadsImages(provider, session.model.modelId) },
+  )
   const plan = planCut({
     messages: session.messages,
     tokensBySeq: replay.tokensBySeq,

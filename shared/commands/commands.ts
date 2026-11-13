@@ -33,9 +33,6 @@ export type CommandSourceInfo = {
   error?: string
 }
 
-/** The name a message would invoke, without its slash. */
-export const commandNameOf = (value: string): string => value.replace(/^\/+/, '')
-
 /**
  * Split an argument string the way a shell would, so a quoted phrase stays one argument. An empty
  * quoted string counts as an argument rather than as nothing.

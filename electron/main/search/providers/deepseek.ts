@@ -1,16 +1,16 @@
 import type { SearchHit, SearchRequest } from '../types.js'
+import { searchQueryLimits } from '../types.js'
 import { isRecord } from '../../../../shared/core/guards.js'
 import { failureOf, hitOf, postJson, snippetOf, stringOf, truncate } from '../http.js'
 
 const endpoint = 'https://api.deepseek.com/v1/tools/search'
-const maxQueryLength = 128
 
 export const searchDeepSeek = async (request: SearchRequest): Promise<SearchHit[]> => {
   const { response, body, text } = await postJson({
     url: endpoint,
     headers: { authorization: `Bearer ${request.apiKey ?? ''}` },
     body: {
-      query: truncate(request.query, maxQueryLength),
+      query: truncate(request.query, searchQueryLimits.deepseek),
       count: request.limit,
       need_content: false,
     },

@@ -1,14 +1,7 @@
 <script setup lang="ts">
-import PImagePreview from 'pxd/components/image-preview'
-import { computed, ref } from 'vue'
-import ITablerPhoto from '~icons/tabler/photo'
-import { imageLoader } from '../../composables/chat/images.js'
+import { previewItemsOf } from '../../composables/chat/images.js'
+import { openImageViewer } from '../../composables/chat/image-viewer.js'
 
-/**
- * The pictures of one message — a prompt's or a tool's — as chips: the file name is the content, and
- * the picture itself is one click away in the viewer, which reads the bytes by id the first time it
- * shows one.
- */
 const props = defineProps<{
   messageId: string
   parts: readonly { id: string; mimeType: string; name?: string }[]
@@ -16,19 +9,11 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-const preview = ref<InstanceType<typeof PImagePreview>>()
-
-const items = computed(() =>
-  props.parts.map((part, index) => ({
-    src: imageLoader(props.messageId, part),
-    alt: part.name ?? t('chat.imageAlt', { index: index + 1 }),
-  })),
-)
-
 const labelOf = (index: number) =>
   props.parts[index]?.name ?? t('chat.imageAlt', { index: index + 1 })
 
-const open = (index: number) => preview.value?.open(index)
+const open = (index: number) =>
+  void openImageViewer(previewItemsOf(props.messageId, props.parts), index)
 </script>
 
 <template>
@@ -43,13 +28,5 @@ const open = (index: number) => preview.value?.open(index)
       <ITablerPhoto class="size-3.5 shrink-0 text-foreground-secondary" />
       <span class="truncate">{{ labelOf(index) }}</span>
     </button>
-
-    <PImagePreview ref="preview" variant="viewer" :data="items">
-      <template #error>
-        <span class="flex size-full items-center justify-center text-sm text-white/70">
-          {{ t('chat.imageUnavailable') }}
-        </span>
-      </template>
-    </PImagePreview>
   </div>
 </template>

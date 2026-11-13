@@ -40,7 +40,7 @@ defineProps<{
     </PToc>
 
     <template #content="{ activeTrigger }">
-      {{ activeTrigger?.dataset.label }}
+      {{ activeTrigger?.dataset.label?.slice(0, 25) }}
     </template>
   </PTooltip>
 </template>

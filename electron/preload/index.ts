@@ -175,6 +175,10 @@ const api: ElectronApi = {
     get: (id: string) => invoke<ChatSessionState | null>(ipcChannels.chat.get, id),
     image: (messageId: string, partId: string) =>
       invoke<ChatImage | null>(ipcChannels.chat.image, messageId, partId),
+    saveImage: (messageId: string, partId: string) =>
+      invoke<boolean>(ipcChannels.chat.saveImage, messageId, partId),
+    copyImage: (messageId: string, partId: string) =>
+      invoke<boolean>(ipcChannels.chat.copyImage, messageId, partId),
     markRead: (id: string) => invoke<void>(ipcChannels.chat.markRead, id),
     setActive: (id: string | null) => ipcRenderer.send(ipcChannels.chat.setActive, id),
     draft: (id: string) => invoke<ChatDraft | undefined>(ipcChannels.chat.draft, id),

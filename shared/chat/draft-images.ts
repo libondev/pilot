@@ -10,7 +10,7 @@ import {
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { dataDir } from '../storage/json-file.js'
-import { chatSessionIdPattern } from './chat.js'
+import { chatImageExtensionOf, chatSessionIdPattern } from './chat.js'
 
 /**
  * The pictures of an unsent prompt, kept as files rather than as part of the draft row: that row is
@@ -18,13 +18,6 @@ import { chatSessionIdPattern } from './chat.js'
  * draft, with an index that names its pictures, so a draft and its pictures cannot go out of step —
  * a file the index does not list is deleted on the next write.
  */
-
-const extensionOf: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-}
 
 /** Ids become file names here, so anything else never reaches the file system. */
 const usableId = (id: string) => chatSessionIdPattern.test(id)
@@ -48,7 +41,7 @@ const isRef = (value: unknown): value is DraftImageRef => {
   return (
     typeof ref.id === 'string' &&
     typeof ref.mimeType === 'string' &&
-    ref.mimeType in extensionOf &&
+    ref.mimeType in chatImageExtensionOf &&
     (ref.name === undefined || typeof ref.name === 'string')
   )
 }
@@ -85,7 +78,7 @@ export const readDraftImages = async (draftId: string): Promise<ChatDraftImage[]
   const refs = await readIndex(draftId)
   const images = await Promise.all(
     refs.map(async (ref) => {
-      const data = await readBase64(path.join(dirOf(draftId), `${ref.id}.${extensionOf[ref.mimeType]}`))
+      const data = await readBase64(path.join(dirOf(draftId), `${ref.id}.${chatImageExtensionOf[ref.mimeType]}`))
 
       return data
         ? [{ id: ref.id, mimeType: ref.mimeType, data, ...(ref.name ? { name: ref.name } : {}) }]
@@ -118,7 +111,7 @@ export const writeDraftImages = (draftId: string, images: readonly ChatDraftImag
   const refs: DraftImageRef[] = []
 
   for (const image of images) {
-    const file = `${image.id}.${extensionOf[image.mimeType]}`
+    const file = `${image.id}.${chatImageExtensionOf[image.mimeType]}`
 
     refs.push({
       id: image.id,
@@ -131,7 +124,7 @@ export const writeDraftImages = (draftId: string, images: readonly ChatDraftImag
     }
   }
 
-  const keep = new Set(refs.map((ref) => `${ref.id}.${extensionOf[ref.mimeType]}`))
+  const keep = new Set(refs.map((ref) => `${ref.id}.${chatImageExtensionOf[ref.mimeType]}`))
 
   for (const entry of readdirSync(dir)) {
     if (entry !== 'index.json' && !keep.has(entry)) {

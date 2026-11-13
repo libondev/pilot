@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { Markdown } from '@comark/vue'
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { provideMarkdownStreaming } from '../../contexts/markdown.js'
 import { markdownComponents, markdownPlugins } from './markdown/index.js'
 
 const props = defineProps<{ value: string; streaming?: boolean }>()
+
+provideMarkdownStreaming(computed(() => props.streaming === true))
 
 let frame = 0
 const shown = ref(props.value)
