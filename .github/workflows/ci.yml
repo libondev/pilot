@@ -2,26 +2,75 @@ name: CI
 
 on:
   pull_request:
-    branches:
-      - main
-    paths:
-      - '*.md'
-      - '**/*.md'
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # `pxd` is linked from a sibling checkout (`link:../pxd`) while it is being developed, so a
+      # runner has to provide that sibling — with its `dist/` built, since the link points at the
+      # package root rather than at a published tarball.
+      - name: Checkout pxd
+        uses: actions/checkout@v7
+        with:
+          repository: libondev/pxd
+          path: .pxd
+
+      - name: Link pxd where package.json expects it
+        run: ln -s "$GITHUB_WORKSPACE/.pxd" "$GITHUB_WORKSPACE/../pxd"
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          node-version: '24'
+          cache: true
+        env:
+          VP_GIT_HOOKS: '0'
+
+      - name: Build pxd
+        working-directory: ${{ github.workspace }}/.pxd
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm build:core
+          pnpm build:style
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: vp lint
+
+      - name: Format
+        run: vp fmt --check
+
   lint-markdown:
     name: Lint Markdown
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
