@@ -54,10 +54,14 @@ type SessionRow = {
   model_id: string
   effort: string
   todos: string | null
+  system_prompt: string | null
+  prompt_stamp: string | null
+  tool_names: string | null
   context_summary: string | null
   context_compacted_seq: number | null
   context_compacted_at: string | null
   context_estimated_tokens: number | null
+  prune_before_seq: number | null
 }
 
 type SummaryRow = {
@@ -102,6 +106,7 @@ type MessageRow = {
   error: string | null
   interrupted: number
   stopped: number
+  finished: number
   input_tokens: number | null
   output_tokens: number | null
   cache_read_tokens: number | null
@@ -111,6 +116,8 @@ type MessageRow = {
   usage_totals: string | null
   duration_ms: number | null
   decode_ms: number | null
+  variant_index: number
+  variant_count: number
 }
 
 type RunRow = {
@@ -240,6 +247,9 @@ const messageOf = (row: MessageRow): ChatMessage => {
       : {}),
     ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
     ...(typeof row.decode_ms === 'number' ? { decodeMs: row.decode_ms } : {}),
+    ...(row.role === 'assistant'
+      ? { variantIndex: row.variant_index ?? 0, variantCount: row.variant_count ?? 1 }
+      : {}),
   }
 }
 
@@ -455,8 +465,13 @@ type NewMessage = {
   durationMs?: number
   decodeMs?: number
   interrupted?: boolean
+  /** The user stopped this reply; it is still part of the conversation. */
+  stopped?: boolean
   /** False for the reply a run is still writing; finished by `finishRun`, by default. */
   finished?: boolean
+  /** Set on a regenerated reply: which answer it is, and how many the prompt has. */
+  variantIndex?: number
+  variantCount?: number
 }
 
 // `seq` is assigned inside the statement so two writers cannot read the same maximum and then both
@@ -466,11 +481,14 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     ...(message.text ? [{ id: randomUUID(), type: 'text' as const, text: message.text }] : []),
     ...(message.parts ?? []),
   ]
+  // The row names the picture parts, but the bytes can only be written once that row exists: their
+  // foreign key points at it. So the insert lands first and the blobs follow.
+  const refs = parts.map(partRefOf)
 
   db.prepare(
     `insert into messages (${messagesColumns})
      values (?, ?, (select coalesce(max(seq), 0) + 1 from messages where session_id = ?),
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.sessionId,
@@ -478,11 +496,11 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     message.role,
     message.model?.providerId ?? null,
     message.model?.modelId ?? null,
-    storeParts(db, message.id, parts, 'merge'),
+    refs.length ? JSON.stringify(refs) : null,
     message.createdAt,
     message.error ?? null,
     message.interrupted ? 1 : 0,
-    0,
+    message.stopped ? 1 : 0,
     message.usage?.input ?? null,
     message.usage?.output ?? null,
     message.usage?.cacheRead ?? null,
@@ -493,7 +511,11 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     message.durationMs ?? null,
     message.decodeMs ?? null,
     message.finished === false ? 0 : 1,
+    message.variantIndex ?? 0,
+    message.variantCount ?? 1,
   )
+
+  storeParts(db, message.id, parts, 'merge')
 }
 
 /**
@@ -539,7 +561,8 @@ export const readChatSession = (
     .prepare(
       `select id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped,
               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-              total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms
+              total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms,
+              variant_index, variant_count
          from messages where session_id = ? and (finished = 1 or ? = 1) order by seq`,
     )
     .all(id, options.unfinished === true ? 1 : 0) as MessageRow[]
@@ -574,7 +597,9 @@ export const readMessageImage = (messageId: string, partId: string): ChatImage |
     .prepare('select mime_type, bytes from message_images where message_id = ? and part_id = ?')
     .get(messageId, partId) as { mime_type: string; bytes: Uint8Array } | undefined
 
-  return row ? { mimeType: row.mime_type, data: Buffer.from(row.bytes).toString('base64') } : undefined
+  return row
+    ? { mimeType: row.mime_type, data: Buffer.from(row.bytes).toString('base64') }
+    : undefined
 }
 
 /**
@@ -747,6 +772,30 @@ export const updateSessionCompaction = (id: string, compaction: ChatContextCompa
     )
 
   return Number(result.changes) > 0
+}
+
+/**
+ * Where the replay stops keeping tool output whole, as the last seq it replaces; 0 means nothing is
+ * pruned yet. It is stored rather than recomputed per turn so the rewrite stays at the same place:
+ * providers cache a request by prefix, and moving the placeholder one turn forward would change
+ * bytes in the middle of every following request.
+ */
+export const readSessionPruneBefore = (id: string): number => {
+  const row = chatDatabase()
+    .prepare('select prune_before_seq from sessions where id = ?')
+    .get(assertSessionId(id)) as { prune_before_seq: number | null } | undefined
+
+  return row?.prune_before_seq ?? 0
+}
+
+/** Forward only: a boundary never has to move back, and a smaller one would un-prune bytes. */
+export const updateSessionPruneBefore = (id: string, seq: number) => {
+  chatDatabase()
+    .prepare(
+      `update sessions set prune_before_seq = ?
+        where id = ? and (prune_before_seq is null or prune_before_seq < ?)`,
+    )
+    .run(seq, assertSessionId(id), seq)
 }
 
 /** A rename is not a message either: the conversation keeps its place in the list. */
@@ -949,6 +998,28 @@ const dropStaleCompaction = (db: DatabaseSync, sessionId: string) => {
   ).run(sessionId, sessionId)
 }
 
+/**
+ * Drops a summary that covers `seq`: the text it replaced is no longer what the row holds. A summary
+ * ending above the message still describes a prefix the change never touched, so it stays.
+ */
+const dropCompactionCovering = (db: DatabaseSync, sessionId: string, seq: number) => {
+  db.prepare(
+    `update sessions set context_summary = null, context_compacted_seq = null,
+        context_compacted_at = null, context_estimated_tokens = null
+      where id = ? and context_compacted_seq is not null and context_compacted_seq >= ?`,
+  ).run(sessionId, seq)
+}
+
+/** Keeps the prune boundary inside what a cut left behind; a boundary of 0 prunes nothing. */
+const clampPruneBefore = (db: DatabaseSync, sessionId: string, seq: number) => {
+  const boundary = Math.max(0, seq)
+
+  db.prepare(
+    `update sessions set prune_before_seq = ?
+      where id = ? and prune_before_seq is not null and prune_before_seq > ?`,
+  ).run(boundary, sessionId, boundary)
+}
+
 /** Marks the conversation live again, the way a fresh message would; a todo list is left as it is. */
 const touchSession = (db: DatabaseSync, sessionId: string) => {
   db.prepare('update sessions set updated_at = ?, archived_at = null, unread = 0 where id = ?').run(
@@ -1021,7 +1092,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
 
     db.prepare(
       `insert into sessions (${sessionsColumns})
-       values (?, ?, ?, ?, null, null, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       values (?, ?, ?, ?, null, null, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       input.newId,
       title,
@@ -1039,6 +1110,8 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       keepCompaction ? source.context_compacted_seq : null,
       keepCompaction ? source.context_compacted_at : null,
       keepCompaction ? source.context_estimated_tokens : null,
+      // The fork replays the same messages, so a pruned prefix stays pruned — up to what it kept
+      source.prune_before_seq === null ? null : Math.min(source.prune_before_seq, untilSeq),
     )
 
     const rows = db
@@ -1048,16 +1121,20 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       .all(sourceId, untilSeq) as MessageRow[]
     const insert = db.prepare(
       `insert into messages (${messagesColumns})
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     // The copy keeps the part ids its parts JSON names, so only the message id has to change
     const copyImages = db.prepare(
       `insert into message_images (message_id, part_id, mime_type, bytes)
        select ?, part_id, mime_type, bytes from message_images where message_id = ?`,
     )
+    // A variant names the prompt it answers, so the copy's snapshots have to point at copied rows
+    const copied = new Map<string, string>()
 
     for (const row of rows) {
       const copyId = randomUUID()
+
+      copied.set(row.id, copyId)
 
       insert.run(
         copyId,
@@ -1082,34 +1159,666 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
         row.decode_ms,
         // The select only takes finished rows, so the copy writes the same value the default would
         1,
+        row.variant_index,
+        row.variant_count,
       )
       copyImages.run(copyId, row.id)
+    }
+
+    const variants = db
+      .prepare('select * from reply_variants where session_id = ?')
+      .all(sourceId) as {
+      prompt_id: string
+      variant_index: number
+      variant_count: number
+      archived_at: string
+      snapshot: string
+    }[]
+    const insertVariant = db.prepare(
+      `insert into reply_variants
+         (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
+       values (?, ?, ?, ?, ?, ?)`,
+    )
+
+    for (const variant of variants) {
+      const promptId = copied.get(variant.prompt_id)
+
+      if (promptId) {
+        insertVariant.run(
+          input.newId,
+          promptId,
+          variant.variant_index,
+          variant.variant_count,
+          variant.archived_at,
+          variant.snapshot,
+        )
+      }
     }
 
     return input.newId
   })
 
+type ReplySnapshot = {
+  createdAt: string
+  variantCount: number
+  providerId?: string
+  modelId?: string
+  parts?: ChatPart[]
+  error?: string
+  interrupted?: boolean
+  stopped?: boolean
+  usage?: ChatUsage
+  durationMs?: number
+  decodeMs?: number
+}
+
+/** One conversation as a file; ids are left behind, seq is kept so variants can name their prompt. */
+export type ChatArchive = {
+  format: 'pilot.chat'
+  version: 1
+  exportedAt: string
+  session: {
+    title: string
+    providerId: string
+    modelId: string
+    effort: ChatThinkingLevel
+    todos?: ChatTodo[]
+    systemPrompt?: string
+    promptStamp?: string
+    toolNames?: string
+  }
+  messages: {
+    seq: number
+    role: ChatRole
+    providerId?: string
+    modelId?: string
+    parts: ChatPart[]
+    createdAt: string
+    error?: string
+    interrupted?: boolean
+    stopped?: boolean
+    usage?: ChatUsage
+    durationMs?: number
+    decodeMs?: number
+    variantIndex: number
+    variantCount: number
+  }[]
+  variants: {
+    promptSeq: number
+    variantIndex: number
+    variantCount: number
+    archivedAt: string
+    snapshot: ReplySnapshot
+  }[]
+}
+
+/** The bytes of every picture in a conversation, keyed by the part that names them. */
+type ArchiveImage = { mimeType: string; data: string }
+
+const archiveImagesOf = (db: DatabaseSync, sessionId: string) => {
+  const rows = db
+    .prepare(
+      `select message_id, part_id, mime_type, bytes from message_images
+       where message_id in (select id from messages where session_id = ?)`,
+    )
+    .all(sessionId) as {
+    message_id: string
+    part_id: string
+    mime_type: string
+    bytes: Uint8Array
+  }[]
+  const byMessage = new Map<string, Map<string, ArchiveImage>>()
+
+  for (const row of rows) {
+    let map = byMessage.get(row.message_id)
+
+    if (!map) {
+      map = new Map()
+      byMessage.set(row.message_id, map)
+    }
+
+    map.set(row.part_id, {
+      mimeType: row.mime_type,
+      data: Buffer.from(row.bytes).toString('base64'),
+    })
+  }
+
+  return byMessage
+}
+
+/** Puts the bytes back into the parts that reference them, since stored parts keep only the ids. */
+const attachImages = (
+  parts: readonly ChatPart[],
+  images: ReadonlyMap<string, ArchiveImage> | undefined,
+): ChatPart[] => {
+  if (!images?.size) {
+    return [...parts]
+  }
+
+  return parts.map((part) => {
+    if (part.type === 'tool') {
+      if (!part.images?.length) {
+        return part
+      }
+
+      return {
+        ...part,
+        images: part.images.map((image) => {
+          const stored = images.get(image.id)
+
+          return stored && image.data === undefined
+            ? { ...image, data: stored.data, mimeType: image.mimeType || stored.mimeType }
+            : image
+        }),
+      }
+    }
+
+    if ((part.type === 'image' || part.type === 'output-image') && part.data === undefined) {
+      const stored = images.get(part.id)
+
+      return stored ? { ...part, data: stored.data } : part
+    }
+
+    return part
+  })
+}
+
 /**
- * Regenerate: the last reply is cut and the prompt before it runs again. The cut and the new run
- * lease are one transaction, like `beginRunIn` — a crash leaves either the old reply or a recoverable
- * run, never a prompt with nothing after it and no lease.
+ * Writes one conversation as plain JSON: ids are dropped and seq is kept, so a variant can still name
+ * the prompt it answers. Picture bytes travel inside the parts that reference them, which is the one
+ * shape both a stored message and a snapshot can restore from.
  */
-export const beginRegenerateRun = (input: { sessionId: string; runId: string; replyId: string }) =>
+export const exportChatSession = (sessionId: string): ChatArchive => {
+  const db = chatDatabase()
+  const id = assertSessionId(sessionId)
+  const session = db.prepare('select * from sessions where id = ?').get(id) as
+    | SessionRow
+    | undefined
+
+  if (!session) {
+    throw new AppError('chat.notFound')
+  }
+
+  const rows = db
+    .prepare('select * from messages where session_id = ? order by seq')
+    .all(id) as MessageRow[]
+  const images = archiveImagesOf(db, id)
+  const prompts = new Map(rows.map((row) => [row.id, row]))
+
+  const messages = rows.map((row) => {
+    const usage = usageOf(row)
+
+    return {
+      seq: row.seq,
+      role: roleOf(row.role),
+      ...(row.provider_id ? { providerId: row.provider_id } : {}),
+      ...(row.model_id ? { modelId: row.model_id } : {}),
+      parts: attachImages(parseChatParts(row.parts) ?? [], images.get(row.id)),
+      createdAt: row.created_at,
+      ...(row.error ? { error: row.error } : {}),
+      ...(row.interrupted ? { interrupted: true } : {}),
+      ...(row.stopped ? { stopped: true } : {}),
+      ...(usage ? { usage } : {}),
+      ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
+      ...(typeof row.decode_ms === 'number' ? { decodeMs: row.decode_ms } : {}),
+      variantIndex: row.variant_index ?? 0,
+      variantCount: row.variant_count ?? 1,
+    }
+  })
+
+  const stored = db.prepare('select * from reply_variants where session_id = ?').all(id) as {
+    prompt_id: string
+    variant_index: number
+    variant_count: number
+    archived_at: string
+    snapshot: string
+  }[]
+  const variants: ChatArchive['variants'] = []
+
+  for (const row of stored) {
+    const prompt = prompts.get(row.prompt_id)
+    const snapshot = parseSnapshot(row.snapshot)
+
+    if (!prompt || !snapshot) {
+      continue
+    }
+
+    // A snapshot's pictures live under the reply row it was taken from
+    const reply = rows.find((item) => item.seq > prompt.seq && item.role === 'assistant')
+
+    if (reply && snapshot.parts) {
+      snapshot.parts = attachImages(snapshot.parts, images.get(reply.id))
+    }
+
+    variants.push({
+      promptSeq: prompt.seq,
+      variantIndex: row.variant_index,
+      variantCount: row.variant_count,
+      archivedAt: row.archived_at,
+      snapshot,
+    })
+  }
+
+  const todos = parseChatTodos(session.todos)
+
+  return {
+    format: 'pilot.chat',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    session: {
+      title: session.title,
+      providerId: session.provider_id,
+      modelId: session.model_id,
+      effort: effortOf(session.effort),
+      ...(todos?.length ? { todos } : {}),
+      ...(session.system_prompt ? { systemPrompt: session.system_prompt } : {}),
+      ...(session.prompt_stamp ? { promptStamp: session.prompt_stamp } : {}),
+      ...(session.tool_names ? { toolNames: session.tool_names } : {}),
+    },
+    messages,
+    variants,
+  }
+}
+
+/**
+ * Creates a conversation from a file: every id is fresh, seq is reassigned in file order, and the
+ * variants' prompt names are remapped. Pictures are written back from the parts that carry them.
+ */
+export const importChatSession = (archive: ChatArchive, fallbackTitle: string): string =>
+  transaction(() => {
+    const db = chatDatabase()
+    const id = randomUUID()
+    const now = new Date().toISOString()
+    const title = archive.session.title.trim() || fallbackTitle
+
+    db.prepare(
+      `insert into sessions
+         (id, container_id, title, created_at, updated_at, archived_at, run_status, unread,
+          provider_id, model_id, effort, todos, system_prompt, prompt_stamp, tool_names,
+          context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens)
+       values (?, ?, ?, ?, ?, null, null, 0, ?, ?, ?, ?, ?, ?, ?, null, null, null, null)`,
+    ).run(
+      id,
+      defaultChatContainerId,
+      title,
+      now,
+      now,
+      archive.session.providerId,
+      archive.session.modelId,
+      effortOf(archive.session.effort),
+      archive.session.todos ? JSON.stringify(archive.session.todos) : null,
+      archive.session.systemPrompt ?? null,
+      archive.session.promptStamp ?? null,
+      archive.session.toolNames ?? null,
+    )
+
+    const bySeq = new Map<number, string>()
+
+    for (const message of archive.messages) {
+      const messageId = randomUUID()
+      bySeq.set(message.seq, messageId)
+
+      insertMessage(db, {
+        id: messageId,
+        sessionId: id,
+        role: message.role,
+        text: '',
+        createdAt: message.createdAt || now,
+        parts: message.parts,
+        ...(message.error ? { error: message.error } : {}),
+        ...(message.interrupted ? { interrupted: true } : {}),
+        ...(message.stopped ? { stopped: true } : {}),
+        ...(message.usage ? { usage: message.usage } : {}),
+        ...(message.providerId && message.modelId
+          ? { model: { providerId: message.providerId, modelId: message.modelId } }
+          : {}),
+        ...(typeof message.durationMs === 'number' ? { durationMs: message.durationMs } : {}),
+        ...(typeof message.decodeMs === 'number' ? { decodeMs: message.decodeMs } : {}),
+        variantIndex: Math.max(0, message.variantIndex),
+        variantCount: Math.max(1, message.variantCount),
+      })
+    }
+
+    const insertVariant = db.prepare(
+      `insert into reply_variants
+         (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
+       values (?, ?, ?, ?, ?, ?)`,
+    )
+
+    for (const variant of archive.variants) {
+      const promptId = bySeq.get(variant.promptSeq)
+
+      if (promptId) {
+        insertVariant.run(
+          id,
+          promptId,
+          Math.max(0, variant.variantIndex),
+          Math.max(1, variant.variantCount),
+          variant.archivedAt,
+          JSON.stringify(variant.snapshot),
+        )
+      }
+    }
+
+    return id
+  })
+
+const parseSnapshot = (text: string): ReplySnapshot | undefined => {
+  try {
+    const value = JSON.parse(text) as Partial<ReplySnapshot>
+
+    if (typeof value?.createdAt !== 'string') {
+      return undefined
+    }
+
+    return {
+      createdAt: value.createdAt,
+      variantCount: typeof value.variantCount === 'number' ? value.variantCount : 1,
+      ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
+      ...(typeof value.modelId === 'string' ? { modelId: value.modelId } : {}),
+      ...(Array.isArray(value.parts) ? { parts: value.parts as ChatPart[] } : {}),
+      ...(typeof value.error === 'string' ? { error: value.error } : {}),
+      ...(value.interrupted ? { interrupted: true } : {}),
+      ...(value.stopped ? { stopped: true } : {}),
+      ...(value.usage && typeof value.usage === 'object'
+        ? { usage: value.usage as ChatUsage }
+        : {}),
+      ...(typeof value.durationMs === 'number' ? { durationMs: value.durationMs } : {}),
+      ...(typeof value.decodeMs === 'number' ? { decodeMs: value.decodeMs } : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/** The prompt a reply answers: the nearest user row above it, which survives a regenerate. */
+const promptIdOf = (db: DatabaseSync, sessionId: string, seq: number) => {
+  const row = db
+    .prepare(
+      `select id from messages where session_id = ? and seq < ? and role = 'user'
+       order by seq desc limit 1`,
+    )
+    .get(sessionId, seq) as { id: string } | undefined
+
+  return row?.id
+}
+
+const snapshotOf = (row: MessageRow): ReplySnapshot => {
+  const usage = usageOf(row)
+
+  return {
+    createdAt: row.created_at,
+    variantCount: row.variant_count ?? 1,
+    ...(row.provider_id ? { providerId: row.provider_id } : {}),
+    ...(row.model_id ? { modelId: row.model_id } : {}),
+    ...(row.parts ? { parts: parseChatParts(row.parts) ?? [] } : {}),
+    ...(row.error ? { error: row.error } : {}),
+    ...(row.interrupted ? { interrupted: true } : {}),
+    ...(row.stopped ? { stopped: true } : {}),
+    ...(usage ? { usage } : {}),
+    ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
+    ...(typeof row.decode_ms === 'number' ? { decodeMs: row.decode_ms } : {}),
+  }
+}
+
+/**
+ * Keeps the answer a regenerate or a switch is about to replace. An empty answer is not worth a
+ * snapshot: there is nothing to go back to, and a blank variant would render as a broken version.
+ */
+const archiveReply = (db: DatabaseSync, sessionId: string, promptId: string, row: MessageRow) => {
+  if (!row.parts && !row.error && !row.stopped && !row.interrupted) {
+    return
+  }
+
+  db.prepare(
+    `insert into reply_variants
+       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
+     values (?, ?, ?, ?, ?, ?)
+     on conflict (session_id, prompt_id, variant_index) do update set
+       variant_count = excluded.variant_count,
+       archived_at = excluded.archived_at,
+       snapshot = excluded.snapshot`,
+  ).run(
+    sessionId,
+    promptId,
+    row.variant_index ?? 0,
+    row.variant_count ?? 1,
+    new Date().toISOString(),
+    JSON.stringify(snapshotOf(row)),
+  )
+}
+
+/** Writes a snapshot back into the live row; its picture rows are kept, so `merge` is the mode. */
+const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnapshot) => {
+  const usage = snapshot.usage
+
+  db.prepare(
+    `update messages set parts = ?, provider_id = ?, model_id = ?, error = ?, interrupted = ?,
+         stopped = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
+         cache_write_tokens = ?, total_tokens = ?, context_breakdown = ?, usage_totals = ?,
+         duration_ms = ?, decode_ms = ?, created_at = ?, finished = 1
+       where id = ?`,
+  ).run(
+    storeParts(db, messageId, snapshot.parts ?? [], 'merge'),
+    snapshot.providerId ?? null,
+    snapshot.modelId ?? null,
+    snapshot.error ?? null,
+    snapshot.interrupted ? 1 : 0,
+    snapshot.stopped ? 1 : 0,
+    usage?.input ?? null,
+    usage?.output ?? null,
+    usage?.cacheRead ?? null,
+    usage?.cacheWrite ?? null,
+    usage?.totalTokens ?? null,
+    usage?.context ? JSON.stringify(usage.context) : null,
+    usage?.totals ? JSON.stringify(usage.totals) : null,
+    snapshot.durationMs ?? null,
+    snapshot.decodeMs ?? null,
+    snapshot.createdAt,
+    messageId,
+  )
+}
+
+/**
+ * A run that produced nothing after a regenerate still has the answer it replaced archived. Putting
+ * it back is better than an empty bubble or a missing reply, which would leave the prompt unanswered.
+ */
+const restoreArchivedReply = (db: DatabaseSync, run: RunRow) => {
+  const row = db
+    .prepare('select id, seq from messages where id = ? and session_id = ?')
+    .get(run.message_id, run.session_id) as { id: string; seq: number } | undefined
+
+  if (!row) {
+    return false
+  }
+
+  const promptId = promptIdOf(db, run.session_id, row.seq)
+
+  if (!promptId) {
+    return false
+  }
+
+  const archived = db
+    .prepare(
+      `select variant_index, snapshot from reply_variants
+       where session_id = ? and prompt_id = ? order by archived_at desc limit 1`,
+    )
+    .get(run.session_id, promptId) as { variant_index: number; snapshot: string } | undefined
+  const snapshot = archived ? parseSnapshot(archived.snapshot) : undefined
+
+  if (!archived || !snapshot) {
+    return false
+  }
+
+  applySnapshot(db, row.id, snapshot)
+  db.prepare('update messages set variant_index = ?, variant_count = ? where id = ?').run(
+    archived.variant_index,
+    snapshot.variantCount,
+    row.id,
+  )
+  db.prepare(
+    'delete from reply_variants where session_id = ? and prompt_id = ? and variant_index = ?',
+  ).run(run.session_id, promptId, archived.variant_index)
+
+  return true
+}
+
+/**
+ * Regenerate: the last reply runs again and the answer it held is archived first. The row is reused
+ * rather than cut and re-inserted, so its pictures, seq and checkpoints stay put and the new answer
+ * becomes the next version. Archived answers are keyed by the prompt, which a regenerate keeps.
+ */
+export const beginRegenerateRun = (input: { sessionId: string; runId: string }) =>
   transaction(() => {
     const db = chatDatabase()
     const sessionId = assertSessionId(input.sessionId)
     const last = db
-      .prepare('select id, seq, role from messages where session_id = ? order by seq desc limit 1')
-      .get(sessionId) as { id: string; seq: number; role: string } | undefined
+      .prepare('select * from messages where session_id = ? order by seq desc limit 1')
+      .get(sessionId) as MessageRow | undefined
 
     if (!last || last.role !== 'assistant') {
       throw new AppError('chat.regenerateMissingReply')
     }
 
-    db.prepare('delete from messages where id = ?').run(last.id)
+    const promptId = promptIdOf(db, sessionId, last.seq)
+
+    if (promptId) {
+      archiveReply(db, sessionId, promptId, last)
+    }
+
+    const index = last.variant_count ?? 1
+    const count = index + 1
+    const now = new Date().toISOString()
+
+    db.prepare(
+      `update messages set parts = null, error = null, interrupted = 0, stopped = 0,
+           input_tokens = null, output_tokens = null, cache_read_tokens = null,
+           cache_write_tokens = null, total_tokens = null, context_breakdown = null,
+           usage_totals = null, duration_ms = null, decode_ms = null, finished = 0,
+           created_at = ?, variant_index = ?, variant_count = ?,
+           provider_id = (select provider_id from sessions where id = ?),
+           model_id = (select model_id from sessions where id = ?)
+         where id = ? and session_id = ?`,
+    ).run(now, index, count, sessionId, sessionId, last.id, sessionId)
+
+    db.prepare('insert into runs (id, session_id, message_id, started_at) values (?, ?, ?, ?)').run(
+      input.runId,
+      sessionId,
+      last.id,
+      now,
+    )
+
     touchSession(db, sessionId)
     dropStaleCompaction(db, sessionId)
-    openRunLease(db, input)
+
+    return last.id
+  })
+
+/**
+ * Moves the live row to the previous or next archived answer. The row stays the same, so the
+ * conversation keeps its order and a run started afterwards still writes into it.
+ */
+export const switchReplyVariant = (input: {
+  sessionId: string
+  messageId: string
+  direction: -1 | 1
+}) =>
+  transaction(() => {
+    const db = chatDatabase()
+    const sessionId = assertSessionId(input.sessionId)
+    const row = db
+      .prepare('select * from messages where id = ? and session_id = ?')
+      .get(input.messageId, sessionId) as MessageRow | undefined
+
+    if (!row || row.role !== 'assistant') {
+      throw new AppError('chat.regenerateMissingReply')
+    }
+
+    const promptId = promptIdOf(db, sessionId, row.seq)
+
+    if (!promptId) {
+      return
+    }
+
+    const count = row.variant_count ?? 1
+    let index = (row.variant_index ?? 0) + input.direction
+    let snapshot: ReplySnapshot | undefined
+
+    while (index >= 0 && index < count) {
+      const archived = db
+        .prepare(
+          `select snapshot from reply_variants
+           where session_id = ? and prompt_id = ? and variant_index = ?`,
+        )
+        .get(sessionId, promptId, index) as { snapshot: string } | undefined
+
+      snapshot = archived ? parseSnapshot(archived.snapshot) : undefined
+
+      if (snapshot) {
+        break
+      }
+
+      index += input.direction
+    }
+
+    if (!snapshot) {
+      return
+    }
+
+    // The answer being left becomes the archived one for its index
+    archiveReply(db, sessionId, promptId, row)
+    applySnapshot(db, row.id, snapshot)
+    db.prepare('update messages set variant_index = ?, variant_count = ? where id = ?').run(
+      index,
+      count,
+      row.id,
+    )
+    db.prepare(
+      'delete from reply_variants where session_id = ? and prompt_id = ? and variant_index = ?',
+    ).run(sessionId, promptId, index)
+
+    // An answer inside the summarized prefix was written into the summary as it stood then; the
+    // summary would keep describing a reply the conversation no longer shows
+    dropCompactionCovering(db, sessionId, row.seq)
+    touchSession(db, sessionId)
+  })
+
+/**
+ * Continue: the last reply keeps its row and its text; the run appends what comes next. A run lease
+ * is opened against the existing row, so recovery and the live state read the same reply.
+ *
+ * A stopped reply is the ordinary case here: the reader stopped it and now wants the rest. One cut
+ * short by the app closing is not, since its text may end mid-token and nobody chose to end it.
+ */
+export const beginContinueRun = (input: { sessionId: string; runId: string }) =>
+  transaction(() => {
+    const db = chatDatabase()
+    const sessionId = assertSessionId(input.sessionId)
+    const last = db
+      .prepare('select * from messages where session_id = ? order by seq desc limit 1')
+      .get(sessionId) as MessageRow | undefined
+
+    if (!last || last.role !== 'assistant' || !last.finished || last.error || last.interrupted) {
+      throw new AppError('chat.continueMissingReply')
+    }
+
+    const now = new Date().toISOString()
+
+    db.prepare('insert into runs (id, session_id, message_id, started_at) values (?, ?, ?, ?)').run(
+      input.runId,
+      sessionId,
+      last.id,
+      now,
+    )
+
+    touchSession(db, sessionId)
+
+    // The usage comes along so the reply keeps one set of totals across both halves of its text
+    return {
+      replyId: last.id,
+      parts: parseChatParts(last.parts) ?? [],
+      usage: usageOf(last),
+    }
   })
 
 /**
@@ -1147,8 +1856,15 @@ export const beginEditRun = (input: {
       input.messageId,
     )
     db.prepare('delete from messages where session_id = ? and seq > ?').run(sessionId, row.seq)
+    // The prompt survives the edit, so its own variants are not caught by the message cascade
+    db.prepare('delete from reply_variants where session_id = ? and prompt_id = ?').run(
+      sessionId,
+      input.messageId,
+    )
     // The turns above this prompt are gone, so their snapshots have nothing left to roll back to
     dropCheckpointsFrom(sessionId, row.seq + 1)
+    // New messages reuse the seqs this cut freed; a boundary past them would prune them on arrival
+    clampPruneBefore(db, sessionId, row.seq)
     touchSession(db, sessionId)
     dropStaleCompaction(db, sessionId)
     openRunLease(db, input)
@@ -1168,6 +1884,8 @@ export const rollbackToPrompt = (input: { sessionId: string; messageId: string }
     }
 
     db.prepare('delete from messages where session_id = ? and seq >= ?').run(sessionId, row.seq)
+    // New messages reuse the seqs this cut freed; a boundary past them would prune them on arrival
+    clampPruneBefore(db, sessionId, row.seq - 1)
     // The prompt itself is gone: nothing can be rewound to these snapshots any more
     dropCheckpointsFrom(sessionId, row.seq)
     touchSession(db, sessionId)
@@ -1312,6 +2030,8 @@ export const finishRun = (input: FinishRunInput) =>
         run.message_id,
         run.session_id,
       )
+    } else if (restoreArchivedReply(db, run)) {
+      // The regenerate produced nothing; the answer it replaced comes back instead of a gap
     } else if (stopped) {
       // Nothing was said, but the reader still has to see that the prompt was stopped rather than
       // left hanging: the row keeps the mark and replays as nothing, so the transcript is unchanged

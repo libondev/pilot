@@ -94,22 +94,17 @@ const openLogs = () => {
         :label="$t('settings.defaultWorkspace.label')"
         :hint="$t('settings.defaultWorkspace.hint')"
       >
-        <PButton
-          v-if="appSettings.defaultWorkspaceDir"
-          size="xs"
-          variant="ghost"
-          @click="resetDefaultDir"
-        >
+        <PButton v-if="appSettings.defaultWorkspaceDir" variant="ghost" @click="resetDefaultDir">
           {{ $t('settings.defaultWorkspace.reset') }}
         </PButton>
-        <PButton size="xs" @click="chooseDefaultDir">
+        <PButton @click="chooseDefaultDir">
           {{ $t('settings.defaultWorkspace.change') }}
         </PButton>
 
         <template #note>
-          <span class="text-xs break-all text-foreground-secondary">
+          <div class="text-xs break-all text-foreground-secondary">
             {{ defaultWorkspaceDir }}
-          </span>
+          </div>
 
           <PNote v-if="defaultDirError" variant="error" :text="defaultDirError" />
         </template>
@@ -203,7 +198,7 @@ const openLogs = () => {
       </SettingRow>
 
       <SettingRow :label="$t('settings.log.label')" :hint="$t('settings.log.hint')">
-        <PButton size="xs" @click="openLogs">{{ $t('settings.log.open') }}</PButton>
+        <PButton @click="openLogs">{{ $t('settings.log.open') }}</PButton>
       </SettingRow>
     </div>
   </SettingsSection>

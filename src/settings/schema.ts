@@ -114,7 +114,7 @@ export const settings = {
   settingsSection: define(settingsKeys.settings.section, z.enum(settingsSections), 'appearance'),
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
   sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
-  rightPanelWidth: define(settingsKeys.appearance.rightPanelWidth, pixelCodec, 400),
+  rightPanelWidth: define(settingsKeys.appearance.rightPanelWidth, pixelCodec, 520),
   rightPanelCollapsed: define(settingsKeys.appearance.rightPanelCollapsed, z.boolean(), true),
   wrapPreview: define(settingsKeys.appearance.wrapPreview, z.boolean(), true),
   zoom: define(settingsKeys.appearance.zoom, z.literal(zoomPercents), 100),

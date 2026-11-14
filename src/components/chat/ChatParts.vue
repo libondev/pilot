@@ -8,11 +8,13 @@ import type {
 import PCodeBlock from 'pxd/components/code-block'
 import { isNil } from 'pxd/utils/is'
 import { computed, ref } from 'vue'
-import { previewItemsOf } from '../../composables/chat/images.js'
+import { sourcesOf } from '../../../shared/chat/tool-sources.js'
 import { openImageViewer } from '../../composables/chat/image-viewer.js'
+import { previewItemsOf } from '../../composables/chat/images.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import ChatMarkdown from './ChatMarkdown.vue'
 import ChatOutputImage from './ChatOutputImage.vue'
+import ChatSources from './ChatSources.vue'
 import ChatStoredImage from './ChatStoredImage.vue'
 
 const props = defineProps<{
@@ -53,6 +55,9 @@ const toolNameOf = (part: ToolPart) =>
   hasNotableDuration(part.durationMs)
     ? `${part.name} · ${durationText(part.durationMs)}`
     : part.name
+
+/** A stored part carries its cards; one saved before they existed is read from the output it kept. */
+const sourcesFor = (part: ToolPart) => part.sources ?? sourcesOf(part.name, part.output)
 
 // Only the trailing part can still be growing, and only while the run is in flight
 const liveId = computed(() => (props.streaming ? (shown.value.at(-1)?.id ?? '') : ''))
@@ -189,6 +194,8 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
             </div>
           </template>
         </PToolCall>
+
+        <ChatSources v-if="sourcesFor(part)?.length" :sources="sourcesFor(part) ?? []" />
       </div>
 
       <div v-else-if="part.type === 'output-image'" class="max-w-md">

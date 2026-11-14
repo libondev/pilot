@@ -207,6 +207,12 @@ const api: ElectronApi = {
     send: (id: string, text: string, images: readonly ChatImage[]) =>
       invoke<ChatSessionState>(ipcChannels.chat.send, id, text, images),
     regenerate: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.regenerate, id),
+    continueReply: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.continueReply, id),
+    switchVariant: (id: string, messageId: string, direction: -1 | 1) =>
+      invoke<ChatSessionState>(ipcChannels.chat.switchVariant, id, messageId, direction),
+    exportChat: (id: string) => invoke<string | null>(ipcChannels.chat.exportChat, id),
+    importChat: (fallbackTitle: string) =>
+      invoke<string | null>(ipcChannels.chat.importChat, fallbackTitle),
     editResend: (id: string, messageId: string, text: string, images: readonly ChatImage[]) =>
       invoke<ChatSessionState>(ipcChannels.chat.editResend, id, messageId, text, images),
     rollback: (id: string, messageId: string, restore: ChatRollbackRestore) =>

@@ -19,7 +19,12 @@ import { titleBarHeight, type ChromeColors, type TrayText } from '../../shared/i
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettings } from '../../shared/settings/settings.js'
 import { pilotHome } from '../../shared/storage/json-file.js'
-import { resumeActiveSession, setActiveSession, suspendActiveSession } from './chat-run.js'
+import {
+  flushRuns,
+  resumeActiveSession,
+  setActiveSession,
+  suspendActiveSession,
+} from './chat-run.js'
 import { registerChatSessions } from './chat-sessions.js'
 import { sweepSnapshots } from './checkpoints.js'
 import { registerCliInstall } from './cli-install.js'
@@ -399,6 +404,10 @@ app.on('before-quit', (event) => {
     new Promise<void>((resolve) => setTimeout(resolve, 3000)),
   ]).finally(() => {
     cleanedUp = true
+
+    // A reply in flight is snapshotted once a second, and quitting is the one moment that can be
+    // forced: without this the text after the last snapshot dies with the process
+    flushRuns()
 
     // A database that cannot close must not leave the quit prevented forever
     try {

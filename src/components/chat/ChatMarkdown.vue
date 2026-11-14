@@ -1,35 +1,18 @@
 <script setup lang="ts">
 import { Markdown } from '@comark/vue'
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { provideMarkdownStreaming } from '../../contexts/markdown.js'
 import { markdownComponents, markdownPlugins } from './markdown/index.js'
+import { useThrottleMarkdownRender } from './useThrottleMarkdownRender.js'
 
 const props = defineProps<{ value: string; streaming?: boolean }>()
 
 provideMarkdownStreaming(computed(() => props.streaming === true))
 
-let frame = 0
-const shown = ref(props.value)
-
-watch(
+const shown = useThrottleMarkdownRender(
   () => props.value,
-  () => {
-    if (frame) {
-      return
-    }
-
-    frame = requestAnimationFrame(() => {
-      frame = 0
-      shown.value = props.value
-    })
-  },
+  () => props.streaming === true,
 )
-
-onUnmounted(() => {
-  if (frame) {
-    cancelAnimationFrame(frame)
-  }
-})
 </script>
 
 <template>

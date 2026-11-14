@@ -1,8 +1,6 @@
 import type { ChatUsage, ChatUsageContext } from '../../shared/chat/chat.js'
-import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
-import { skillsHint } from './skills.js'
 
 /**
  * What a request cost and what it was made of. Split out of the run engine because none of it touches
@@ -37,19 +35,6 @@ export type PromptSizes = {
   systemPrompt: number
   skills: number
   tools: number
-}
-
-/**
- * The skills block is part of the prompt text, and a frozen prompt is replayed without rebuilding
- * it, so the estimate is taken again here for the split. Unreadable sources cost the slice, not the
- * run.
- */
-export const estimateSkillsTokens = (roots: readonly NamedRoot[]) => {
-  try {
-    return estimateTextTokens(skillsHint(roots))
-  } catch {
-    return 0
-  }
 }
 
 /** One prompt split into what it was made of; `times` repeats the fixed part a request paid again. */
@@ -98,6 +83,45 @@ export const withContextBreakdown = (
     totals: {
       ...totals,
       context: splitOf(totals.input + totals.cacheRead + totals.cacheWrite, fixed, requests),
+    },
+  }
+}
+
+const sumContext = (a: ChatUsageContext, b: ChatUsageContext): ChatUsageContext => ({
+  systemPrompt: a.systemPrompt + b.systemPrompt,
+  skills: a.skills + b.skills,
+  tools: a.tools + b.tools,
+  messages: a.messages + b.messages,
+})
+
+/**
+ * A continued reply's row already holds the rounds of the answer it extends, and the run that
+ * appends to it only knows its own. The totals describe every request the reply made, so the earlier
+ * ones are added; the last-request fields stay those of the request that just finished.
+ *
+ * A row stored before the rounds were summed has no totals, and its own fields are the fallback the
+ * reader uses too.
+ */
+export const withEarlierTotals = (
+  usage: ChatUsage | undefined,
+  earlier: ChatUsage | undefined,
+): ChatUsage | undefined => {
+  const prior = earlier?.totals ?? earlier
+
+  if (!usage?.totals || !prior) {
+    return usage
+  }
+
+  return {
+    ...usage,
+    totals: {
+      input: usage.totals.input + prior.input,
+      cacheRead: usage.totals.cacheRead + prior.cacheRead,
+      cacheWrite: usage.totals.cacheWrite + prior.cacheWrite,
+      output: usage.totals.output + prior.output,
+      ...(usage.totals.context && prior.context
+        ? { context: sumContext(usage.totals.context, prior.context) }
+        : {}),
     },
   }
 }

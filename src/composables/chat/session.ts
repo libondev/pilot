@@ -947,6 +947,38 @@ export const createChatSession = () => {
     }
   }
 
+  /** Appends to the last reply; the main process keeps its row and seeds the run with its parts. */
+  const continueReply = async () => {
+    const current = state.value
+
+    if (!api || !current) {
+      return
+    }
+
+    try {
+      state.value = await api.chat.continueReply(current.session.id)
+      error.value = ''
+    } catch (cause) {
+      fail(cause)
+    }
+  }
+
+  /** Moves a reply between its archived versions; the message keeps its place in the conversation. */
+  const switchVariant = async (messageId: string, direction: -1 | 1) => {
+    const current = state.value
+
+    if (!api || !current) {
+      return
+    }
+
+    try {
+      state.value = await api.chat.switchVariant(current.session.id, messageId, direction)
+      error.value = ''
+    } catch (cause) {
+      fail(cause)
+    }
+  }
+
   /** What a rollback would cut and restore, for the confirmation dialog. */
   const previewRollback = async (messageId: string) => {
     const current = state.value
@@ -1331,6 +1363,8 @@ export const createChatSession = () => {
     revalidate,
     send,
     regenerate,
+    continueReply,
+    switchVariant,
     rollback,
     previewRollback,
     refreshContext,

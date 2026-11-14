@@ -151,7 +151,6 @@ const toggleBuiltin = (name: string, value: unknown) => {
   void setSetting('commandToggles', next)
 }
 
-
 const sourceMetaOf = (path: string) => {
   const row = info.value[path]
 

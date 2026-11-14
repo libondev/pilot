@@ -5,11 +5,16 @@ import type {
   ChatRollbackOutcome,
   ChatRollbackRestore,
 } from '../../../shared/chat/chat.js'
-import { imagesOf } from '../../../shared/chat/chat.js'
 import type { BubbleGroup, TocItem, VirtualListScrollSource } from 'pxd'
 import { useHotkey } from '@tanstack/vue-hotkeys'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import ITablerChevronLeft from '~icons/tabler/chevron-left'
+import ITablerChevronRight from '~icons/tabler/chevron-right'
+import ITablerDownload from '~icons/tabler/download'
+import ITablerPlayerPlay from '~icons/tabler/player-play'
+import ITablerUpload from '~icons/tabler/upload'
+import { imagesOf } from '../../../shared/chat/chat.js'
 import { isAttachableImage } from '../../composables/chat/attachments.js'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
 import { renameChatSession, setChatArchived } from '../../composables/chat/conversations.js'
@@ -384,6 +389,109 @@ const regenerate = (messageId: string) => {
   })
 }
 
+const continuing = ref(false)
+
+const continueReply = (messageId: string) => {
+  if (continuing.value || messageId !== lastReplyId.value) {
+    return
+  }
+
+  continuing.value = true
+  bubbleGroupRef.value?.forceStickToBottom()
+  void chat.continueReply().finally(() => {
+    continuing.value = false
+  })
+}
+
+const switchingVariant = ref(false)
+
+/** The box a bubble scrolls in: the nearest ancestor that actually scrolls. */
+const scrollParentOf = (element: HTMLElement) => {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    const overflow = getComputedStyle(node).overflowY
+
+    if ((overflow === 'auto' || overflow === 'scroll') && node.scrollHeight > node.clientHeight) {
+      return node
+    }
+  }
+
+  return undefined
+}
+
+const switchVariant = async (messageId: string, direction: -1 | 1, event?: MouseEvent) => {
+  if (switchingVariant.value || chatStreaming.value) {
+    return
+  }
+
+  switchingVariant.value = true
+
+  // Two answers to one question rarely have the same length, so the bubble changes height under the
+  // pointer. When its start is already scrolled past, the reader is looking at the end of it — the
+  // row this button lives in — so that end is what has to stay put; the list itself keeps scrollTop,
+  // which would otherwise move the row out from under the click.
+  const bubble = (event?.currentTarget as HTMLElement | null)?.closest<HTMLElement>('[data-index]')
+  const container = bubble ? scrollParentOf(bubble) : undefined
+  const before = bubble?.getBoundingClientRect()
+  const pastTop = before && container ? before.top < container.getBoundingClientRect().top : false
+
+  try {
+    await chat.switchVariant(messageId, direction)
+
+    if (bubble && container && before && pastTop) {
+      await nextTick()
+      container.scrollTop += bubble.getBoundingClientRect().height - before.height
+    }
+  } finally {
+    switchingVariant.value = false
+  }
+}
+
+// --- export and import ---------------------------------------------------------------------------
+
+const archiveError = ref('')
+const exporting = ref(false)
+const importing = ref(false)
+
+const exportChat = async () => {
+  const id = activeChat.value?.session.id
+
+  if (!id || exporting.value) {
+    return
+  }
+
+  archiveError.value = ''
+  exporting.value = true
+
+  try {
+    await electronApi?.chat.exportChat(id)
+  } catch (cause) {
+    archiveError.value = errorText(cause)
+  } finally {
+    exporting.value = false
+  }
+}
+
+const importChat = async () => {
+  if (importing.value) {
+    return
+  }
+
+  archiveError.value = ''
+  importing.value = true
+
+  try {
+    const id = await electronApi?.chat.importChat(t('chat.importedTitle'))
+
+    if (id) {
+      await router.push(`/sessions/${id}`)
+    }
+  } catch (cause) {
+    archiveError.value = errorText(cause)
+  } finally {
+    importing.value = false
+  }
+}
+
 // A fork copies the conversation up to this message and opens the copy; the original stays as it is
 const forkingSeq = ref<number | undefined>()
 
@@ -509,6 +617,33 @@ onMounted(() => {
       >
         <ITablerReload class="text-sm" />
       </PButton>
+
+      <PButton
+        v-if="!isDraft"
+        icon
+        size="xs"
+        variant="ghost"
+        class="text-gray-900"
+        :disabled="exporting"
+        :title="t('chat.exportChat')"
+        :aria-label="t('chat.exportChat')"
+        @click="exportChat"
+      >
+        <ITablerDownload class="text-sm" />
+      </PButton>
+
+      <PButton
+        icon
+        size="xs"
+        variant="ghost"
+        class="text-gray-900"
+        :disabled="importing"
+        :title="t('chat.importChat')"
+        :aria-label="t('chat.importChat')"
+        @click="importChat"
+      >
+        <ITablerUpload class="text-sm" />
+      </PButton>
     </header>
 
     <div class="relative flex flex-1 min-h-0">
@@ -527,6 +662,8 @@ onMounted(() => {
       </PNote>
 
       <PNote v-if="bannerError" variant="error" class="mx-2 mbs-2">{{ bannerError }}</PNote>
+
+      <PNote v-if="archiveError" variant="error" class="mx-2 mbs-2">{{ archiveError }}</PNote>
 
       <PBubbleGroup
         ref="bubbleGroupRef"
@@ -613,6 +750,34 @@ onMounted(() => {
               </div>
 
               <div class="flex items-center gap-1 text-foreground-secondary flex-wrap ps-2 -mbs-2">
+                <template v-if="(item.variantCount ?? 1) > 1">
+                  <PButton
+                    icon
+                    size="xxs"
+                    variant="ghost"
+                    :disabled="switchingVariant || chatStreaming"
+                    :title="t('chat.previousVersion')"
+                    @click="switchVariant(item.id, -1, $event)"
+                  >
+                    <ITablerChevronLeft class="text-gray-900" />
+                  </PButton>
+
+                  <span class="meta-info-item">
+                    {{ (item.variantIndex ?? 0) + 1 }} / {{ item.variantCount }}
+                  </span>
+
+                  <PButton
+                    icon
+                    size="xxs"
+                    variant="ghost"
+                    :disabled="switchingVariant || chatStreaming"
+                    :title="t('chat.nextVersion')"
+                    @click="switchVariant(item.id, 1, $event)"
+                  >
+                    <ITablerChevronRight class="text-gray-900" />
+                  </PButton>
+                </template>
+
                 <PButton
                   v-if="lastReplyId === item.id && !archived"
                   icon
@@ -623,6 +788,24 @@ onMounted(() => {
                   @click="regenerate(item.id)"
                 >
                   <ITablerRefresh class="text-gray-900" />
+                </PButton>
+
+                <PButton
+                  v-if="
+                    lastReplyId === item.id &&
+                    !archived &&
+                    item.content &&
+                    !item.error &&
+                    !item.interrupted
+                  "
+                  icon
+                  size="xxs"
+                  variant="ghost"
+                  :disabled="continuing"
+                  :title="t('chat.continue')"
+                  @click="continueReply(item.id)"
+                >
+                  <ITablerPlayerPlay class="text-gray-900" />
                 </PButton>
 
                 <PCopyButton

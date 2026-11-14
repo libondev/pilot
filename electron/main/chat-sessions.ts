@@ -22,8 +22,9 @@ import type {
 } from '../../shared/providers/model-provider-schema.js'
 import { ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
+import { reclaimSpace } from '../../shared/chat/chat-db.js'
 import {
   addChatContainer,
   archiveChatSession,
@@ -46,10 +47,14 @@ import {
   updateSessionEffort,
   updateSessionModel,
   beginEditRun,
+  beginContinueRun,
   beginRegenerateRun,
+  exportChatSession,
+  importChatSession,
   rollbackToPrompt,
+  switchReplyVariant,
+  type ChatArchive,
 } from '../../shared/chat/chat-store.js'
-import { reclaimSpace } from '../../shared/chat/chat-db.js'
 import {
   chatSessionIdPattern,
   isChatImageMimeType,
@@ -73,7 +78,6 @@ import {
 import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
 import { answerApproval } from './chat-approval.js'
-import { copyChatImage, saveChatImage } from './downloads.js'
 import { answerLimit } from './chat-limits.js'
 import { answerQuestion } from './chat-questions.js'
 import {
@@ -96,7 +100,8 @@ import {
 } from './chat-run.js'
 import { applyRollback, collectSnapshots, planRollback } from './checkpoints.js'
 import { credentialStore, withCredentialError } from './credentials.js'
-import { pickPaths } from './dialogs.js'
+import { pickPaths, pickSavePath } from './dialogs.js'
+import { copyChatImage, saveChatImage } from './downloads.js'
 import { logError, logWarn } from './log.js'
 import { forgetLoadedTools } from './tools/index.js'
 
@@ -565,13 +570,70 @@ const regenerate = async (id: string): Promise<ChatSessionState> => {
     const runId = randomUUID()
 
     try {
-      beginRegenerateRun({ sessionId: id, runId, replyId: randomUUID() })
+      beginRegenerateRun({ sessionId: id, runId })
     } catch (error) {
       throw failedFrom(error)
     }
 
     return beginTurn(load(id), runId, run, providers, provider, 'reset')
   })
+}
+
+const continueReply = async (id: string): Promise<ChatSessionState> => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const session = load(id)
+
+  return withRunClaim(id, async (run) => {
+    const { providers, provider } = await assertModel(session.model)
+    const runId = randomUUID()
+    let begun: Awaited<ReturnType<typeof beginContinueRun>>
+
+    try {
+      begun = beginContinueRun({ sessionId: id, runId })
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    // The row is the one already on screen; the run appends to its parts rather than starting empty.
+    // Follow-ups belong to the answer that just ended, so they are dropped before the new text lands.
+    run.parts = begun.parts.filter((part) => part.type !== 'suggestions')
+    run.continuing = true
+
+    if (begun.usage) {
+      run.resumeUsage = begun.usage
+    }
+
+    return beginTurn(load(id), runId, run, providers, provider, 'append')
+  })
+}
+
+const switchVariant = (id: string, messageId: string, direction: unknown): ChatSessionState => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  try {
+    switchReplyVariant({
+      sessionId: id,
+      messageId,
+      direction: direction === -1 ? -1 : 1,
+    })
+  } catch (error) {
+    throw failedFrom(error)
+  }
+
+  // The answer changed under every window that has this conversation on screen, and its row now
+  // carries a different timestamp for the list
+  const next = load(id)
+
+  emitMessagesReset(next)
+  emitState(next)
+  broadcastSessions()
+
+  return stateOf(next)
 }
 
 /** The conversation keeps its history; only what its next request is built from is dropped. */
@@ -720,6 +782,137 @@ const setEffort = (id: string, value: unknown): ChatSessionState => {
   emitSession(session)
 
   return stateOf(session)
+}
+
+const archiveFileName = (title: string) => {
+  const name = title
+    .trim()
+    // Control characters are never valid in a file name and some file systems reject them outright
+    .replace(/\p{Cc}/gu, '')
+    .replace(/[<>:"/\\|?*]/g, '_')
+    .slice(0, 80)
+
+  return `${name || 'chat'}.json`
+}
+
+const isChatArchive = (value: unknown): value is ChatArchive => {
+  if (!value || typeof value !== 'object') {
+    return false
+  }
+
+  const archive = value as Partial<ChatArchive>
+  const session = archive.session
+
+  if (
+    archive.format !== 'pilot.chat' ||
+    archive.version !== 1 ||
+    !session ||
+    typeof session.title !== 'string' ||
+    typeof session.providerId !== 'string' ||
+    typeof session.modelId !== 'string' ||
+    typeof session.effort !== 'string' ||
+    !Array.isArray(archive.messages) ||
+    archive.messages.length > 100_000 ||
+    !Array.isArray(archive.variants) ||
+    archive.variants.length > 10_000
+  ) {
+    return false
+  }
+
+  return (
+    archive.messages.every(
+      (message) =>
+        typeof message === 'object' &&
+        message !== null &&
+        typeof message.seq === 'number' &&
+        (message.role === 'user' || message.role === 'assistant') &&
+        typeof message.createdAt === 'string' &&
+        Array.isArray(message.parts),
+    ) &&
+    archive.variants.every(
+      (variant) =>
+        typeof variant === 'object' &&
+        variant !== null &&
+        typeof variant.promptSeq === 'number' &&
+        typeof variant.variantIndex === 'number' &&
+        typeof variant.variantCount === 'number' &&
+        typeof variant.archivedAt === 'string' &&
+        typeof variant.snapshot === 'object' &&
+        variant.snapshot !== null,
+    )
+  )
+}
+
+/** Writes the conversation the user picked; null when the save dialog was closed. */
+const exportChat = async (id: string): Promise<string | null> => {
+  load(id)
+
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const archive = exportChatSession(id)
+  const target = await pickSavePath(archiveFileName(archive.session.title), [
+    { name: 'Pilot chat', extensions: ['json'] },
+  ])
+
+  if (!target) {
+    return null
+  }
+
+  try {
+    writeFileSync(target, JSON.stringify(archive, null, 2), 'utf8')
+  } catch (error) {
+    throw failedFrom(error)
+  }
+
+  return target
+}
+
+/** Reads a conversation from a file into a new session; null when the open dialog was closed. */
+const importChat = async (fallbackTitle: unknown): Promise<string | null> => {
+  const [file] = await pickPaths({
+    properties: ['openFile'],
+    filters: [{ name: 'Pilot chat', extensions: ['json'] }],
+  })
+
+  if (!file) {
+    return null
+  }
+
+  // A conversation is text and a bounded set of pictures, so an enormous file is a mistake
+  if (statSync(file).size > 64 * 1024 * 1024) {
+    throw new AppError('chat.importTooLarge')
+  }
+
+  let parsed: unknown
+
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    throw new AppError('chat.importInvalid')
+  }
+
+  if (!isChatArchive(parsed)) {
+    throw new AppError('chat.importInvalid')
+  }
+
+  const title =
+    typeof fallbackTitle === 'string' && fallbackTitle.trim() ? fallbackTitle : 'Imported chat'
+
+  let newId: string
+
+  try {
+    newId = importChatSession(parsed, title)
+  } catch (error) {
+    throw failedFrom(error)
+  }
+
+  // A conversation that exists but is missing from the list until the next restart reads as a
+  // failed import
+  broadcastSessions()
+
+  return newId
 }
 
 export const registerChatSessions = () => {
@@ -874,6 +1067,22 @@ export const registerChatSessions = () => {
   )
 
   ipcMain.handle(ipcChannels.chat.regenerate, (_event, value: unknown) => regenerate(asId(value)))
+
+  ipcMain.handle(ipcChannels.chat.continueReply, (_event, value: unknown) =>
+    continueReply(asId(value)),
+  )
+
+  ipcMain.handle(
+    ipcChannels.chat.switchVariant,
+    (_event, value: unknown, messageId: unknown, direction: unknown) =>
+      switchVariant(asId(value), asId(messageId, 'message id'), direction),
+  )
+
+  ipcMain.handle(ipcChannels.chat.exportChat, (_event, value: unknown) => exportChat(asId(value)))
+
+  ipcMain.handle(ipcChannels.chat.importChat, (_event, fallbackTitle: unknown) =>
+    importChat(fallbackTitle),
+  )
 
   ipcMain.handle(
     ipcChannels.chat.editResend,

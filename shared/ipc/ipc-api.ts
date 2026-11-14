@@ -254,6 +254,14 @@ export type ElectronApi = {
     send: (id: string, text: string, images: readonly ChatImage[]) => Promise<ChatSessionState>
     /** Cuts the last reply and runs the prompt before it again. */
     regenerate: (id: string) => Promise<ChatSessionState>
+    /** Appends to the last reply instead of writing a new one. */
+    continueReply: (id: string) => Promise<ChatSessionState>
+    /** Moves a reply to the archived answer before (-1) or after (1) it. */
+    switchVariant: (id: string, messageId: string, direction: -1 | 1) => Promise<ChatSessionState>
+    /** Saves a conversation as JSON; null when the save dialog was closed. */
+    exportChat: (id: string) => Promise<string | null>
+    /** Reads a conversation from JSON into a new session; null when the dialog was closed. */
+    importChat: (fallbackTitle: string) => Promise<string | null>
     /** Replaces a prompt with new text, cuts everything after it, and runs it again. */
     editResend: (
       id: string,

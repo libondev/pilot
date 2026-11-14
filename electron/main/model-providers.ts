@@ -18,10 +18,8 @@ import {
   saveModelProvider,
   setModelProviderDisabled,
 } from '../../shared/providers/model-providers.js'
-import {
-  createModelRuntime,
-  providerHeaderOverride,
-} from '../../shared/providers/model-runtime.js'
+import { createModelRuntime, providerHeaderOverride } from '../../shared/providers/model-runtime.js'
+import { providerFailureOf } from '../../shared/providers/provider-failure.js'
 import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
@@ -157,76 +155,11 @@ export const deleteProviderById = async (id: string): Promise<ModelProvidersStat
   })
 
 /**
- * pi keeps the provider's HTTP status in the sentence, as `<status>: <body>` or with a provider
- * prefix, so the first four-hundred code is the status the request ended with.
+ * The provider's own sentence is what the user reads; `providerFailureOf` only says whose problem it
+ * is. A failed chat asks the same question of the same sentence and answers it in the catalog.
  */
-const statusIn = (text: string) => {
-  const match = /[^\d]?([45]\d{2})(?=[\s:)]|$)/.exec(text)
-
-  return match ? Number(match[1]) : undefined
-}
-
-/**
- * The provider's own sentence is what the user reads; this only says whose problem it is. A
- * region block or an exhausted quota is named because no field in the form can fix it, while an
- * unclassified failure stays on the raw sentence instead of guessing.
- */
-const testFailureReason = (message: string): ModelProviderTestFailure | undefined => {
-  const text = message.toLowerCase()
-  const status = statusIn(text)
-
-  if (
-    /unsupported_country_region_territory|country, region, or territory not supported/.test(text)
-  ) {
-    return 'region'
-  }
-
-  if (
-    /insufficient_quota|exceeded your current quota|credit balance|billing|out of credits/.test(
-      text,
-    )
-  ) {
-    return 'quota'
-  }
-
-  if (status === 429 || /rate limit|too many requests/.test(text)) {
-    return 'rate'
-  }
-
-  if (
-    /model[_ ]not[_ ]found|no such model|model .*(not found|does not exist|not exist)/.test(text)
-  ) {
-    return 'model'
-  }
-
-  if (
-    status === 401 ||
-    status === 403 ||
-    /invalid[_ ]api[_ ]key|incorrect api key|unauthorized|authentication|permission denied|not authorized/.test(
-      text,
-    )
-  ) {
-    return 'auth'
-  }
-
-  if (status === 404) {
-    return 'endpoint'
-  }
-
-  if (status !== undefined && status >= 500) {
-    return 'provider'
-  }
-
-  if (
-    /econnrefused|enotfound|econnreset|etimedout|fetch failed|network error|socket hang up|getaddrinfo|certificate/.test(
-      text,
-    )
-  ) {
-    return 'network'
-  }
-
-  return undefined
-}
+const testFailureReason = (message: string): ModelProviderTestFailure | undefined =>
+  providerFailureOf(message)
 
 /** Enough of a reply to prove the path works, and small enough that the bill is invisible. */
 const probeTokens = 16

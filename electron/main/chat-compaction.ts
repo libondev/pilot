@@ -29,10 +29,10 @@ import {
 } from '@earendil-works/pi-ai/utils/estimate'
 import { readPartImage, updateSessionCompaction } from '../../shared/chat/chat-store.js'
 import { imagesOf, outputImagePartsOf } from '../../shared/chat/chat.js'
-import { defaultModelInput } from '../../shared/providers/model-provider-schema.js'
 import { messageOf } from '../../shared/core/guards.js'
+import { defaultModelInput } from '../../shared/providers/model-provider-schema.js'
 import { providerHeaderOverride } from '../../shared/providers/model-runtime.js'
-import { toolResultText } from './chat-prune.js'
+import { prunedToolOutput, toolResultText } from './chat-prune.js'
 import { logError, logInfo } from './log.js'
 import { textOf } from './message-text.js'
 import { providerFetch } from './provider-fetch.js'
@@ -102,6 +102,12 @@ type ReplayOptions = {
   images: boolean
   /** The pictures the reply before this prompt returned, with the row that owns their bytes. */
   leading?: { messageId: string; parts: readonly ChatPicture[] }
+  /**
+   * Messages at or below this seq replay their tool output as a placeholder. The boundary is stored
+   * per conversation, so the same history always loses the same bytes at the same place — a rewrite
+   * that moved would end the provider's cached prefix on every request.
+   */
+  pruneBefore?: number
 }
 
 const imageBlocks = (messageId: string, parts: readonly ChatPicture[]): ImageContent[] =>
@@ -136,12 +142,9 @@ const piMessagesOf = (
   if (message.role === 'user') {
     const own = options.images ? imageBlocks(message.id, imagesOf(message)) : []
     const earlier = options.leading
-    const leading =
-      options.images && earlier ? imageBlocks(earlier.messageId, earlier.parts) : []
+    const leading = options.images && earlier ? imageBlocks(earlier.messageId, earlier.parts) : []
     const blocks = [
-      ...(leading.length
-        ? [{ type: 'text' as const, text: returnedImageNote }, ...leading]
-        : []),
+      ...(leading.length ? [{ type: 'text' as const, text: returnedImageNote }, ...leading] : []),
       ...(message.content ? [{ type: 'text' as const, text: message.content }] : []),
       ...own,
     ]
@@ -197,6 +200,11 @@ const piMessagesOf = (
       // The stored bytes come back as they were written: re-encoding them would change the bytes the
       // provider's prefix cache was built on
       const pictures = options.images ? imageBlocks(message.id, part.images ?? []) : []
+      // The call itself stays: the model still reads what it ran, and only the bulk goes
+      const output =
+        message.seq <= (options.pruneBefore ?? 0)
+          ? prunedToolOutput
+          : toolResultText(part.name, part.output)
 
       content.push({
         type: 'toolCall',
@@ -208,7 +216,7 @@ const piMessagesOf = (
         role: 'toolResult',
         toolCallId: part.id,
         toolName: part.name,
-        content: [{ type: 'text', text: toolResultText(part.name, part.output) }, ...pictures],
+        content: [{ type: 'text', text: output }, ...pictures],
         isError: part.isError === true,
         timestamp,
       })
@@ -379,15 +387,21 @@ const modelReadsImages = (provider: ModelProvider, modelId: string) => {
 /**
  * The messages a request sends: the compaction summary, then everything above its seq. `upToSeq`
  * gives the summary request the same bytes the run sent, cut at its compaction point.
+ *
+ * `pruneBefore` is the conversation's stored prune boundary: everything at or below it replays its
+ * tool output as a placeholder. Passing the stored value, rather than working one out from the
+ * history, is what keeps a long conversation's prompt byte-identical from turn to turn.
  */
 export const contextMessages = (
   session: ChatSession,
   provider: ModelProvider,
   upToSeq = Number.POSITIVE_INFINITY,
+  pruneBefore = 0,
 ): Message[] => {
   const compaction = session.compaction
   const replay = replayFrom(session, provider, compaction?.compactedSeq ?? 0, upToSeq, {
     images: modelReadsImages(provider, session.model.modelId),
+    pruneBefore,
   })
   const messages = repairUnansweredPrompts(replay.messages, provider, session.model.modelId)
 

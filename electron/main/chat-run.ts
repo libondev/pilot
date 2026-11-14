@@ -9,6 +9,7 @@ import type {
   ChatSessionMeta,
   ChatSessionState,
   ChatSessionSummary,
+  ChatUsage,
   ChatWaitingKind,
 } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
@@ -16,7 +17,7 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { FixedTokens } from './chat-compaction.js'
 import type { ToolHost, Toolset } from './tools/types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
-import type { AssistantMessage, Context, ToolCall } from '@earendil-works/pi-ai'
+import type { AssistantMessage, Context, Message, ToolCall } from '@earendil-works/pi-ai'
 import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
@@ -30,9 +31,11 @@ import {
   readSessionSystemPrompt,
   readSessionPromptStamp,
   replyMessageIdOf,
+  readSessionPruneBefore,
   readSessionToolNames,
   saveReplyParts,
   setMessageContext,
+  updateSessionPruneBefore,
   updateSessionSystemPrompt,
   updateSessionTodos,
   updateSessionToolNames,
@@ -44,6 +47,7 @@ import {
   maxChatOutputImages,
   partRefOf,
 } from '../../shared/chat/chat.js'
+import { sourcesOf } from '../../shared/chat/tool-sources.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
@@ -68,9 +72,22 @@ import {
   type CompactionResult,
 } from './chat-compaction.js'
 import { createDeltaBuffer } from './chat-delta.js'
+import { chatFailureOf } from './chat-failure.js'
 import { askLimitContinue, limitPauseOf } from './chat-limits.js'
 import { outputImagesOf } from './chat-output-images.js'
-import { pruneToolResults, toolResultText } from './chat-prune.js'
+import {
+  withNewPart,
+  withOpenToolsClosed,
+  withPart,
+  withTextDelta,
+  withThinkingDelta,
+  withThinkingDuration,
+  withThinkingEnd,
+  withThinkingStart,
+  withToolCall,
+  withToolOutput,
+} from './chat-parts.js'
+import { keepToolTurns, pruneBoundaryOf, toolResultText } from './chat-prune.js'
 import { askUser, questionnaireOf } from './chat-questions.js'
 import { suggestReplies } from './chat-suggestions.js'
 import {
@@ -83,10 +100,10 @@ import {
   type PlannedCall,
 } from './chat-tools.js'
 import {
-  estimateSkillsTokens,
   estimateToolsTokens,
   usageOf,
   withContextBreakdown,
+  withEarlierTotals,
   type PromptSizes,
 } from './chat-usage.js'
 import { captureBefore, checkpointWindow, commitTurn, openTurn } from './checkpoints.js'
@@ -99,7 +116,7 @@ import { whenMcpReady } from './mcp/manager.js'
 import { textOf } from './message-text.js'
 import { pauseKindOf } from './pause-registry.js'
 import { lastNetworkFailure, providerFetch } from './provider-fetch.js'
-import { skillsHint } from './skills.js'
+import { estimateSkillsTokens, skillsHint } from './skills.js'
 import { runExplore, configuredModelOf } from './subagent.js'
 import {
   buildSystemPrompt,
@@ -117,6 +134,10 @@ import { createPathResolver } from './tools/paths.js'
  * keeps the durable half; the IPC surface stays in chat-sessions.ts.
  */
 
+/** The turn a continue sends; it asks for the next words without becoming a stored message. */
+const continueInstruction =
+  'Continue from exactly where the previous reply stopped. Do not repeat anything already written; begin with the next word or sentence.'
+
 /** One turn in flight. */
 export type ChatRun = {
   controller: AbortController
@@ -127,6 +148,10 @@ export type ChatRun = {
   flushDeltas?: () => void
   /** A summary paid by this run; the claim is still the run's. */
   compacting?: boolean
+  /** This run appends to the last reply instead of writing a new one. */
+  continuing?: boolean
+  /** What the reply cost before this run appended to it, so its totals stay the reply's own. */
+  resumeUsage?: ChatUsage
 }
 
 /** One slot per conversation: a run and a compaction cannot overlap. */
@@ -268,8 +293,7 @@ export const dropRun = (id: string) => {
 const broadcast = (event: ChatEvent) => broadcastToWindows(ipcChannels.chat.event, event)
 
 /** What the conversation's run is parked on, if anything; the pause itself stays in the window. */
-const waitingKindOf = (sessionId: string): ChatWaitingKind | null =>
-  pauseKindOf(sessionId) ?? null
+const waitingKindOf = (sessionId: string): ChatWaitingKind | null => pauseKindOf(sessionId) ?? null
 
 // A run is a lease held in memory, so the list the sidebar reads has to be assembled here rather
 // than in the store: a run left behind in another container must still show as busy.
@@ -391,8 +415,27 @@ export const emitState = (session: ChatSession) => {
   emitRun(session)
 }
 
+/**
+ * The forced write of each in-flight reply, so a quit can keep the text written since the last
+ * snapshot. Empty at rest: a run registers in `executeRun` and is removed when it settles.
+ */
+const partFlushers = new Map<string, () => void>()
+
+/** Writes every reply still streaming. Called once on quit, before the database closes. */
+export const flushRuns = () => {
+  for (const flush of partFlushers.values()) {
+    try {
+      flush()
+    } catch (error) {
+      logError('chat', 'failed to flush a reply before quitting', error)
+    }
+  }
+}
+
 // The one place a run ends: drop the claim, record the outcome, tell the renderer.
 const settle = (session: ChatSession, run: ChatRun, error: string | undefined) => {
+  partFlushers.delete(session.id)
+
   if (error) {
     runErrors.set(session.id, error)
   } else {
@@ -430,11 +473,6 @@ const whenAborted = (signal: AbortSignal) =>
 
     signal.addEventListener('abort', () => resolve(), { once: true })
   })
-
-const runFailure = (detail?: string) =>
-  new AppError('chat.runFailed', {
-    message: redactSecrets(detail?.trim() || 'Unknown provider error'),
-  }).message
 
 // Both the openai and the anthropic SDKs reduce every network failure to this one fixed sentence,
 // whatever actually happened to the socket
@@ -568,10 +606,15 @@ const executeRun = async (
   let detail: string | undefined
   let limitStop: string | undefined
   let text = ''
-  let partSeq = 0
   let opened: ReturnType<typeof openModel> | undefined
-  // Shared with the state the renderer reads, so both describe the same run
-  const parts = run.parts
+  // Shared with the state the renderer reads, so both describe the same run. Folds replace the list,
+  // which is why every one of them writes back through `setParts`.
+  let parts = run.parts
+
+  const setParts = (next: ChatPart[]) => {
+    parts = next
+    run.parts = next
+  }
 
   const deltas = createDeltaBuffer((partId, delta) =>
     broadcast({ type: 'delta', sessionId: id, partId, delta, revision: bumpRevision(id) }),
@@ -602,6 +645,8 @@ const executeRun = async (
     }
   }
 
+  partFlushers.set(id, () => snapshotParts(true))
+
   // The renderer replaces a part by id, so a part that grows or gets its result is sent again whole
   const emit = (part: ChatPart) => {
     flushDelta()
@@ -612,27 +657,34 @@ const executeRun = async (
   const appendText = (delta: string) => {
     text += delta
 
-    let last = parts.at(-1)
+    const folded = withTextDelta(parts, delta)
 
-    if (last?.type !== 'text') {
-      last = { id: `p${partSeq++}`, type: 'text', text: '' }
-      parts.push(last)
-      emit(last)
-    }
+    setParts(folded.parts)
 
-    last.text += delta
-    snapshotParts()
-    // Only the new chunk crosses IPC: sending the accumulated text would be quadratic in bytes
-    deltas.push(last.id, delta)
-  }
+    if (folded.added) {
+      // The first chunk arrives with the part that carries it, so it is not sent twice
+      emit(folded.added)
 
-  const appendThinking = (delta: string, part: ChatPart) => {
-    if (part.type !== 'thinking') {
       return
     }
 
-    part.text += delta
-    deltas.push(part.id, delta)
+    if (!folded.grown) {
+      return
+    }
+
+    snapshotParts()
+    // Only the new chunk crosses IPC: sending the accumulated text would be quadratic in bytes
+    deltas.push(folded.grown.id, delta)
+  }
+
+  const appendThinking = (delta: string) => {
+    const folded = withThinkingDelta(parts, delta)
+
+    setParts(folded.parts)
+
+    if (folded.grown) {
+      deltas.push(folded.grown.id, delta)
+    }
   }
 
   // A generated picture exists only in the raw chunk: pi's normalized stream has no block for it
@@ -653,7 +705,10 @@ const executeRun = async (
     }
 
     warnedRemoteImage = true
-    logWarn('chat', 'a provider returned a remote image URL; only inline base64 pictures are stored')
+    logWarn(
+      'chat',
+      'a provider returned a remote image URL; only inline base64 pictures are stored',
+    )
   }
 
   const collectOutputImages = (chunk: unknown) => {
@@ -683,15 +738,18 @@ const executeRun = async (
   // A generated picture is a part of its own: it is not words, and the transcript cannot replay it
   const appendOutputImages = () => {
     for (const image of outputImages.slice(appendedOutputImages)) {
-      const part: ChatPart = {
+      const folded = withPart(parts, {
         id: randomUUID(),
         type: 'output-image',
         data: image.data,
         mimeType: image.mimeType,
-      }
+      })
 
-      parts.push(part)
-      emit(part)
+      setParts(folded.parts)
+
+      if (folded.added) {
+        emit(folded.added)
+      }
     }
 
     appendedOutputImages = outputImages.length
@@ -825,28 +883,50 @@ const executeRun = async (
 
     const promptMessage = [...session.messages].reverse().find((message) => message.role === 'user')
 
-    // A regenerate reuses the prompt row; its previous context part must not be replayed as well
-    if (promptMessage) {
+    // A regenerate reuses the prompt row; its previous context part must not be replayed as well. A
+    // continue leaves it alone: that prompt was already stored with the reminder it was sent with.
+    if (promptMessage && !run.continuing) {
       promptMessage.parts = promptMessage.parts?.filter((part) => part.type !== 'context')
     }
 
-    let messages = contextMessages(session, provider)
     const contextText = contextMessageOf(new Date(), {
       name: model.name,
       id: model.id,
       provider: provider.name,
     })
 
-    // Stored on the prompt, so a replay rebuilds the same bytes instead of re-announcing it
-    if (promptMessage) {
+    // A continue has no new prompt row: this turn rides on the existing reply and is never stored. The
+    // reminder goes here rather than on the original prompt, whose bytes the cache already holds.
+    const continueTurn: Message | undefined = run.continuing
+      ? {
+          role: 'user',
+          content: withContext(continueInstruction, contextText),
+          timestamp: Date.now(),
+        }
+      : undefined
+    const withContinueTurn = (context: Message[]) =>
+      continueTurn ? [...context, continueTurn] : context
+
+    // The stored boundary, not one worked out from the history: recomputing it per turn would move
+    // the rewrite and end the provider's cached prefix every time.
+    let pruneBeforeSeq = readSessionPruneBefore(id)
+
+    /** The bytes this conversation's next request carries, boundary and continue turn included. */
+    const replayOf = (live: ChatSession) =>
+      withContinueTurn(contextMessages(live, provider, Number.POSITIVE_INFINITY, pruneBeforeSeq))
+
+    let messages = replayOf(session)
+
+    if (!run.continuing && promptMessage) {
+      // Stored on the prompt, so a replay rebuilds the same bytes instead of re-announcing it
       setMessageContext(session.id, promptMessage.id, contextText)
-    }
 
-    // The reminder rides on this turn's prompt: a system message would move every byte after it
-    const livePrompt = messages[messages.length - 1]
+      // The reminder rides on this turn's prompt: a system message would move every byte after it
+      const livePrompt = messages[messages.length - 1]
 
-    if (livePrompt?.role === 'user') {
-      livePrompt.content = withContext(livePrompt.content, contextText)
+      if (livePrompt?.role === 'user') {
+        livePrompt.content = withContext(livePrompt.content, contextText)
+      }
     }
 
     let estimate = estimateContextTokensFromAnchor(messages, fixed)
@@ -879,7 +959,7 @@ const executeRun = async (
           const live = readChatSession(session.id, { unfinished: true })
 
           if (live) {
-            messages = contextMessages(live, provider)
+            messages = replayOf(live)
           }
 
           estimate = estimateContextTokensFromAnchor(messages, fixed)
@@ -897,7 +977,8 @@ const executeRun = async (
 
     /**
      * Keeps the next request inside the window. The summary replaces the prefix wholesale, so it is
-     * tried first; pruning rewrites the middle of the prompt and is only the fallback.
+     * tried first; pruning is the fallback. Pruning costs nothing but bytes, so it is not held back
+     * by the summary's cooldown: only the model call is.
      */
     const makeRoom = async () => {
       if (controller.signal.aborted || budget.inputBudget <= 0 || estimate < budget.trigger) {
@@ -905,29 +986,42 @@ const executeRun = async (
       }
 
       // A summary costs a model call, so it repeats only after the history grew back by minReduction
-      if (estimate - lastCompactAt < budget.minReduction) {
+      if (estimate - lastCompactAt >= budget.minReduction) {
+        lastCompactAt = estimate
+
+        // The replay below reads this row, so what the run has written has to be in it
+        snapshotParts(true)
+
+        const result = await compact(estimate)
+
+        if (result.status === 'compacted') {
+          // `compact` replaced the replay with the summary; there is nothing left to prune
+          return
+        }
+      }
+
+      // The boundary moves only when the turn it protects has aged out of the kept window. Moving it
+      // further, or working it out afresh each turn, would rewrite the middle of the prompt and
+      // invalidate everything a provider had cached after that point.
+      const boundary = pruneBoundaryOf(session.messages, keepToolTurns)
+
+      if (boundary <= pruneBeforeSeq) {
         return
       }
 
-      lastCompactAt = estimate
+      pruneBeforeSeq = boundary
+      updateSessionPruneBefore(id, boundary)
 
-      // The replay below reads this row, so what the run has written has to be in it
+      // The boundary changes the replay, and this run's own rounds live in the reply row by now
       snapshotParts(true)
 
-      const result = await compact(estimate)
+      const live = readChatSession(id, { unfinished: true })
 
-      if (result.status === 'compacted') {
-        // `compact` replaced the replay with the summary; there is nothing left to prune
-        return
+      if (live) {
+        messages = replayOf(live)
       }
 
-      // No cut, or the summary did not shrink enough: pruning is the last way to stay inside.
-      const pruned = pruneToolResults(messages)
-
-      if (pruned.saved > 0) {
-        messages = pruned.messages
-        estimate = Math.max(0, estimate - pruned.saved)
-      }
+      estimate = estimateContextTokensFromAnchor(messages, fixed)
     }
 
     if (!controller.signal.aborted) {
@@ -1046,7 +1140,8 @@ const executeRun = async (
       const stream = models.streamSimple(model, context, options)
       const calls: ToolCall[] = []
       let current: AssistantMessage | undefined
-      let thinking: ChatPart | undefined
+      // Whether the reply's tail is a thinking block that has not been closed yet
+      let thinkingOpen = false
       let thinkingStartedAt = 0
       let thinkingLastDeltaAt = 0
       // First token out to last token in; the wait before the first one is not charged to it
@@ -1060,14 +1155,21 @@ const executeRun = async (
 
       // Some adapters emit `thinking_end` only at the end; the first non-thinking event closes it.
       const closeThinking = () => {
-        if (!thinking || thinking.type !== 'thinking' || thinking.durationMs !== undefined) {
+        if (!thinkingOpen) {
           return
         }
 
-        thinking.durationMs = Math.round(
-          (thinkingLastDeltaAt || performance.now()) - thinkingStartedAt,
+        const folded = withThinkingDuration(
+          parts,
+          Math.round((thinkingLastDeltaAt || performance.now()) - thinkingStartedAt),
         )
-        emit(thinking)
+
+        setParts(folded.parts)
+        thinkingOpen = false
+
+        if (folded.grown) {
+          emit(folded.grown)
+        }
       }
 
       for await (const event of stream) {
@@ -1088,62 +1190,70 @@ const executeRun = async (
         }
 
         if (event.type === 'thinking_start') {
-          thinking = { id: `p${partSeq++}`, type: 'thinking', text: '' }
+          const folded = withThinkingStart(parts)
+
+          setParts(folded.parts)
+          thinkingOpen = true
           thinkingStartedAt = performance.now()
           thinkingLastDeltaAt = 0
-          parts.push(thinking)
-          emit(thinking)
+
+          if (folded.added) {
+            emit(folded.added)
+          }
+
           continue
         }
 
         if (event.type === 'thinking_delta') {
-          if (thinking) {
+          if (thinkingOpen) {
             thinkingLastDeltaAt = performance.now()
-            appendThinking(event.delta, thinking)
+            appendThinking(event.delta)
           }
 
           continue
         }
 
         if (event.type === 'thinking_end') {
-          if (thinking && thinking.type === 'thinking') {
-            thinking.text = event.content
+          if (thinkingOpen) {
             const blocks = event.partial.content
             const block =
               blocks[event.contentIndex]?.type === 'thinking'
                 ? blocks[event.contentIndex]
                 : [...blocks].reverse().find((entry) => entry.type === 'thinking')
+            const folded = withThinkingEnd(parts, {
+              text: event.content,
+              durationMs: Math.round(
+                (thinkingLastDeltaAt || performance.now()) - thinkingStartedAt,
+              ),
+              ...(block?.type === 'thinking' && block.thinkingSignature
+                ? { signature: block.thinkingSignature }
+                : {}),
+              ...(block?.type === 'thinking' && block.redacted ? { redacted: true } : {}),
+            })
 
-            if (block?.type === 'thinking') {
-              if (block.thinkingSignature) {
-                thinking.signature = block.thinkingSignature
-              }
+            setParts(folded.parts)
 
-              if (block.redacted) {
-                thinking.redacted = true
-              }
+            if (folded.grown) {
+              emit(folded.grown)
             }
-
-            closeThinking()
-            emit(thinking)
           }
 
-          thinking = undefined
+          thinkingOpen = false
           continue
         }
 
         if (event.type === 'toolcall_end') {
           closeThinking()
-          const part: ChatPart = {
-            id: event.toolCall.id,
-            type: 'tool',
-            name: event.toolCall.name,
-            input: JSON.stringify(event.toolCall.arguments, null, 2),
+
+          const folded = withToolCall(parts, event.toolCall)
+
+          setParts(folded.parts)
+          calls.push(event.toolCall)
+
+          if (folded.added) {
+            emit(folded.added)
           }
 
-          parts.push(part)
-          calls.push(event.toolCall)
-          emit(part)
           continue
         }
 
@@ -1325,20 +1435,21 @@ const executeRun = async (
       // Results are recorded in call order, whatever order they finished in: a transcript only reads
       // back if every call is followed by its own result
       for (const entry of planned) {
-        const part = parts.find((piece) => piece.type === 'tool' && piece.id === entry.call.id)
         const output = entry.output ?? ''
         const images = (entry.images ?? []).map((image) => ({ id: randomUUID(), ...image }))
+        const sources = entry.isError ? undefined : sourcesOf(entry.call.name, output)
+        const folded = withToolOutput(parts, entry.call.id, {
+          output,
+          ...(entry.isError ? { isError: true } : {}),
+          ...(typeof entry.durationMs === 'number' ? { durationMs: entry.durationMs } : {}),
+          ...(sources ? { sources } : {}),
+          ...(images.length ? { images } : {}),
+        })
 
-        if (part?.type === 'tool') {
-          part.output = output
-          part.isError = entry.isError
-          part.durationMs = entry.durationMs
+        setParts(folded.parts)
 
-          if (images.length) {
-            part.images = images
-          }
-
-          emit(part)
+        if (folded.grown) {
+          emit(folded.grown)
         }
 
         messages.push({
@@ -1371,7 +1482,13 @@ const executeRun = async (
           toolsAdded: declarations,
           timestamp: Date.now(),
         })
-        parts.push({ id: `p${partSeq++}`, type: 'tools', declarations })
+        const folded = withNewPart(parts, (partId) => ({
+          id: partId,
+          type: 'tools',
+          declarations,
+        }))
+
+        setParts(folded.parts)
       }
 
       round += 1
@@ -1387,12 +1504,12 @@ const executeRun = async (
   flushDelta()
 
   // Close tools that never returned, so the card stops spinning and the replay has a result
-  for (const part of parts) {
-    if (part.type === 'tool' && part.output === undefined) {
-      part.output = '[aborted before the tool returned a result]'
-      part.isError = true
-      emit(part)
-    }
+  const closed = withOpenToolsClosed(parts)
+
+  setParts(closed.parts)
+
+  for (const part of closed.closed) {
+    emit(part)
   }
 
   const wasAborted = controller.signal.aborted || final?.stopReason === 'aborted'
@@ -1403,37 +1520,51 @@ const executeRun = async (
     if (final?.stopReason === 'error') {
       const reported = failureDetailOf(final.errorMessage ?? detail, controller.signal)
       logError('chat', 'the provider reported a failed request', reported)
-      error = runFailure(reported)
+      error = chatFailureOf(reported, provider.name)
     } else if (limitStop) {
       error = limitStop
     } else if (!final) {
       logError('chat', 'the run ended without a result', detail)
-      error = runFailure(detail)
+      error = chatFailureOf(detail, provider.name)
     }
   }
 
-  // Adapters that emit no deltas still put their text in the final message
+  // Adapters that emit no deltas still put their text in the final message. A continued reply already
+  // has a text part, so its output is appended to that part rather than dropped as a duplicate; one
+  // that ends in a tool block gets a part of its own instead.
   const content = text || (final ? textOf(final) : '')
 
-  if (content && !parts.some((part) => part.type === 'text')) {
-    parts.push({ id: `p${partSeq++}`, type: 'text', text: content })
+  if (content && !text) {
+    const folded = withTextDelta(parts, content)
+
+    setParts(folded.parts)
+
+    if (folded.grown) {
+      emit(folded.grown)
+    }
   }
 
   // A picture the run had to drop leaves a line behind: the reply would otherwise look complete
   if (droppedOutputImages) {
     logWarn('chat', `dropped ${droppedOutputImages} picture(s) over the per-reply budget`)
-    parts.push({
-      id: `p${partSeq++}`,
+
+    const folded = withNewPart(parts, (partId) => ({
+      id: partId,
       type: 'notice',
       code: 'imageOmitted',
       count: droppedOutputImages,
-    })
+    }))
+
+    setParts(folded.parts)
   }
 
-  const usage = withContextBreakdown(
-    final ? { ...usageOf(final), totals: { ...totals } } : undefined,
-    fixedPromptTokens,
-    requests,
+  const usage = withEarlierTotals(
+    withContextBreakdown(
+      final ? { ...usageOf(final), totals: { ...totals } } : undefined,
+      fixedPromptTokens,
+      requests,
+    ),
+    run.resumeUsage,
   )
   const durationMs = final?.durationMs
 
@@ -1455,7 +1586,12 @@ const executeRun = async (
     // The reply row carries the reason, so the state does not repeat it as a banner over the page
     error = undefined
   } catch (writeError) {
-    error = runFailure(messageOf(writeError))
+    // The run itself may have been fine: what failed is the write, and the answer exists only in
+    // memory once this returns. Saying "request failed" would blame the provider for a full disk.
+    logError('chat', 'failed to store the finished reply', writeError)
+    error = new AppError('chat.replyNotSaved', undefined, {
+      detail: redactSecrets(messageOf(writeError)),
+    }).message
   }
 
   // Outside the transaction: a failed checkpoint must not fail the turn
@@ -1576,7 +1712,7 @@ export const beginTurn = (
 
   void executeRun(session, runId, run, providers, provider).catch((error) => {
     logError('chat', 'the run crashed outside its own guard', error)
-    settle(session, run, runFailure(messageOf(error)))
+    settle(session, run, chatFailureOf(messageOf(error), provider.name))
   })
 
   return stateOf(session)
@@ -1616,7 +1752,16 @@ export const compactChatSession = async (
       fixed,
       budget: contextBudgetOf(model.contextWindow, model.maxTokens),
       signal: controller.signal,
-      estimateBefore: estimateContextTokensFromAnchor(contextMessages(session, provider), fixed),
+      // The same bytes the run sends, boundary included: the estimate has to describe them
+      estimateBefore: estimateContextTokensFromAnchor(
+        contextMessages(
+          session,
+          provider,
+          Number.POSITIVE_INFINITY,
+          readSessionPruneBefore(session.id),
+        ),
+        fixed,
+      ),
       automatic: false,
     })
   } finally {

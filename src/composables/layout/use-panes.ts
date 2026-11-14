@@ -5,7 +5,7 @@ import { useRightPanel } from './use-right-panel.js'
 import { useStoredPane } from './use-stored-pane.js'
 
 const SIDEBAR_MIN = 180
-const RIGHT_MIN = 280
+const RIGHT_MIN = 320
 const MIDDLE_MIN = 420
 
 export const usePanes = () => {

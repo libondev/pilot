@@ -1,6 +1,7 @@
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
+import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { loadSkills } from '@earendil-works/pi-coding-agent'
 import { ipcMain, shell } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -93,6 +94,19 @@ export const skillsHint = (roots: readonly NamedRoot[]): string => {
   ])
 
   return skills.length ? skillsPrompt(skills) : ''
+}
+
+/**
+ * How much of the prompt the block costs. The block is part of the prompt text, and a frozen prompt
+ * is replayed without rebuilding it, so the estimate is taken again wherever it is split apart.
+ * Unreadable sources cost the slice, not the run.
+ */
+export const estimateSkillsTokens = (roots: readonly NamedRoot[]) => {
+  try {
+    return estimateTextTokens(skillsHint(roots))
+  } catch {
+    return 0
+  }
 }
 
 /**

@@ -16,7 +16,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 34
+const schemaVersion = 36
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
@@ -60,17 +60,21 @@ const sessionsBody = `
   context_summary          text,
   context_compacted_seq    integer,
   context_compacted_at     text,
-  context_estimated_tokens integer
+  context_estimated_tokens integer,
+  -- The last message whose tool output is replaced by a placeholder when the transcript is replayed.
+  -- Kept so the rewrite stays put: moving it every turn would change bytes in the middle of the
+  -- prompt, which ends a provider's cached prefix on every request.
+  prune_before_seq         integer
 `
 
 // The copy statement names columns explicitly: an `insert ... select *` breaks once a column lands
 // mid-table in the schema but sits at the end of an older database that got it via ALTER.
 export const sessionsColumns =
-  'id, title, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, todos, system_prompt, prompt_stamp, tool_names, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens'
+  'id, title, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, todos, system_prompt, prompt_stamp, tool_names, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens, prune_before_seq'
 
 // Shared by the live insert and the copy: a column added to the table has one list to join, not two.
 export const messagesColumns =
-  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms, finished'
+  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms, finished, variant_index, variant_count'
 
 const schema = `
 create table if not exists containers (
@@ -118,10 +122,26 @@ create table if not exists messages (
   duration_ms        integer,
   -- First token out to last token in: the rate of what the model wrote, not of the wait before it
   decode_ms          integer,
+  -- Which answer to this prompt the row holds, and how many answers exist. Only the selected one
+  -- lives here; the others are snapshots in reply_variants.
+  variant_index      integer not null default 0,
+  variant_count      integer not null default 1,
   unique (session_id, seq)
 ) strict;
 
 create index if not exists messages_by_session on messages (session_id, seq);
+
+-- The answers a regenerate or a version switch replaced. Keyed by the prompt they answer rather
+-- than by the message id, because regenerating still writes a new row: the prompt is what survives.
+create table if not exists reply_variants (
+  session_id    text    not null references sessions (id) on delete cascade,
+  prompt_id     text    not null references messages (id) on delete cascade,
+  variant_index integer not null,
+  variant_count integer not null,
+  archived_at   text    not null,
+  snapshot      text    not null,
+  primary key (session_id, prompt_id, variant_index)
+) strict;
 
 -- The bytes of the pictures a message carries, keyed by the part that names them. A row rather than
 -- a field of the parts JSON: that column is rewritten whole on every snapshot, so a reply holding
@@ -251,6 +271,9 @@ const addedColumns = [
   { table: 'messages', column: 'model_id', definition: 'text' },
   // Every row written before this column existed is a finished reply.
   { table: 'messages', column: 'finished', definition: 'integer not null default 1' },
+  // Every reply written before versions existed is the only answer to its prompt.
+  { table: 'messages', column: 'variant_index', definition: 'integer not null default 0' },
+  { table: 'messages', column: 'variant_count', definition: 'integer not null default 1' },
   // Replies from before a stop was recorded keep showing as they did: nothing was stopped then.
   { table: 'messages', column: 'stopped', definition: 'integer not null default 0' },
   // Null on every conversation written before the todoList tool existed: no plan to show.
@@ -266,6 +289,8 @@ const addedColumns = [
   { table: 'sessions', column: 'context_compacted_seq', definition: 'integer' },
   { table: 'sessions', column: 'context_compacted_at', definition: 'text' },
   { table: 'sessions', column: 'context_estimated_tokens', definition: 'integer' },
+  // Null on every conversation that never had a tool output pruned: it replays its outputs whole.
+  { table: 'sessions', column: 'prune_before_seq', definition: 'integer' },
 ]
 
 const missingColumns = (db: DatabaseSync) =>

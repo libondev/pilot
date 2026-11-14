@@ -264,6 +264,14 @@ export const chatImageBytesOf = (data: string): number => Math.ceil((data.length
 export const isChatImageMimeType = (value: unknown): value is ChatImageMimeType =>
   typeof value === 'string' && (chatImageMimeTypes as readonly string[]).includes(value)
 
+/** One page a web tool returned, as the renderer draws it; the text output stays the source of truth. */
+export type ChatSource = {
+  title: string
+  url: string
+  snippet?: string
+  publishedAt?: string
+}
+
 /** One run can hold several of these in order: a reply may think, answer, call a tool and answer again. */
 export type ChatPart =
   | { id: string; type: 'text'; text: string }
@@ -291,6 +299,11 @@ export type ChatPart =
       durationMs?: number
       /** Images the call returned (`read` on a png); replayed as blocks on the tool result. */
       images?: ChatPicture[]
+      /**
+       * Pages a web tool found, kept beside the text output so the renderer can draw cards. Only a
+       * display aid: the model reads `output`, and the transcript never replays these.
+       */
+      sources?: ChatSource[]
     }
   | {
       /** An image the user attached to a prompt; the text of the prompt stays in `content`. */
@@ -415,6 +428,10 @@ export type ChatMessage = {
   interrupted?: boolean
   /** The user stopped the run: `content` is what had streamed by then, and may be empty. */
   stopped?: boolean
+  /** Which answer to its prompt this reply is, from 0; only replies have versions. */
+  variantIndex?: number
+  /** How many answers to that prompt exist, selected one included. */
+  variantCount?: number
 }
 
 const chatTodoStatuses = ['pending', 'in_progress', 'completed', 'canceled'] as const
@@ -677,8 +694,14 @@ export type ChatEvent =
 
 /** A stored part names its picture, a live one still carries it; both are valid, a third is not. */
 const isPictureData = (data: unknown) =>
-  data === undefined ||
-  (typeof data === 'string' && chatImageBytesOf(data) <= maxChatImageBytes)
+  data === undefined || (typeof data === 'string' && chatImageBytesOf(data) <= maxChatImageBytes)
+
+const isChatSource = (value: unknown): value is ChatSource =>
+  isRecord(value) &&
+  typeof value.title === 'string' &&
+  typeof value.url === 'string' &&
+  (value.snippet === undefined || typeof value.snippet === 'string') &&
+  (value.publishedAt === undefined || typeof value.publishedAt === 'string')
 
 const isPart = (value: unknown): value is ChatPart => {
   if (!isRecord(value) || typeof value.id !== 'string') {
@@ -738,6 +761,8 @@ const isPart = (value: unknown): value is ChatPart => {
     (value.output === undefined || typeof value.output === 'string') &&
     (value.isError === undefined || typeof value.isError === 'boolean') &&
     (value.durationMs === undefined || typeof value.durationMs === 'number') &&
+    (value.sources === undefined ||
+      (Array.isArray(value.sources) && value.sources.every(isChatSource))) &&
     (value.images === undefined ||
       (Array.isArray(value.images) &&
         value.images.every(

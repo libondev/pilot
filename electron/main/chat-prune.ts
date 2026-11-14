@@ -1,3 +1,4 @@
+import type { ChatMessage } from '../../shared/chat/chat.js'
 import type { Message } from '@earendil-works/pi-ai'
 import { estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate'
 
@@ -20,15 +21,34 @@ export const toolResultText = (name: string, output: string) =>
 const pruneMinChars = 500
 
 /** How many of the newest turns keep their tool output in full. */
-const keepToolTurns = 2
+export const keepToolTurns = 2
 
-const prunedPlaceholder =
+/** What a pruned output is replaced with; a replay writes the same line for the same reason. */
+export const prunedToolOutput =
   '[tool output omitted to save context — call the tool again if you need it]'
 
 type PrunedContext = {
   messages: Message[]
   /** What the placeholders took out, by the same estimate the budget uses. */
   saved: number
+}
+
+/**
+ * The last seq whose tool output may be replaced: everything below the newest `keepTurns` prompts.
+ *
+ * The run stores this rather than working it out per turn. A boundary that follows the newest turns
+ * moves on every request, and every request then differs from the last one somewhere in the middle
+ * of the prompt, which is where a provider's cached prefix ends.
+ */
+export const pruneBoundaryOf = (messages: readonly ChatMessage[], keepTurns: number) => {
+  const prompts = messages.flatMap((message, index) => (message.role === 'user' ? [index] : []))
+
+  if (prompts.length <= keepTurns) {
+    return 0
+  }
+
+  // The message right before the oldest prompt that keeps its output whole
+  return messages[prompts[prompts.length - keepTurns] - 1].seq
 }
 
 /**
@@ -60,7 +80,7 @@ export const pruneToolResults = (
 
     const pruned: Message = {
       ...message,
-      content: [{ type: 'text', text: prunedPlaceholder }],
+      content: [{ type: 'text', text: prunedToolOutput }],
     }
     saved += estimateMessageTokens(message) - estimateMessageTokens(pruned)
 
