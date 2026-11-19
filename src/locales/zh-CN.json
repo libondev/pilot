@@ -13,9 +13,9 @@
     "noSessions": "还没有对话",
     "pickModel": "选择一个模型开始对话",
     "send": "发送",
+    "sendConfirm": "会发送输入框里的内容，或中止正在生成的回复",
     "thinking": "思考中…",
     "thought": "思考过程",
-    "thoughtFor": "已思考 {duration}",
     "waiting": "等待模型响应…",
     "effort": {
       "label": "思考强度"
@@ -71,6 +71,7 @@
     "contextUsageEstimated": "≈ {used} / {limit} tokens · 已用 {percent}%",
     "contextUsageUnknown": "— / {limit} tokens",
     "cacheHitRate": "缓存命中率 {percent}%",
+    "estimatedCost": "预估费用：{cost}",
     "context": {
       "systemPrompt": "系统提示词",
       "skills": "技能",
@@ -87,6 +88,16 @@
       "compactFailed": "历史压缩失败，未做任何改动"
     },
     "duration": "{seconds} 秒",
+    "durationMinutes": "{minutes} 分 {seconds} 秒",
+    "durationHours": "{hours} 小时 {minutes} 分 {seconds} 秒",
+    "steps": {
+      "count": "{count} 个步骤",
+      "tools": "{count} 次工具调用",
+      "thoughts": "{count} 段思考",
+      "failed": "{count} 个失败",
+      "images": "{count} 张图片",
+      "running": "运行中"
+    },
     "outputSpeed": "{rate} tok/s",
     "editMessage": "编辑消息",
     "fork": "从此处分叉",
@@ -103,7 +114,7 @@
     },
     "refreshContext": {
       "title": "刷新提示词与工具集",
-      "description": "下一条消息将按当前设置重建提示词与工具集，模型侧已缓存的上下文前缀会失效并全量重新计费。提示词与工具集在会话开始时冻结；规则文件（AGENTS.md、skills 或自定义指令）变化后，需要在这里手动刷新才会生效。",
+      "description": "下一条消息将按当前设置重建提示词与工具集，模型侧已缓存的上下文前缀会失效并全量重新计费。提示词与工具集在对话开始时冻结；规则文件（AGENTS.md、skills 或自定义指令）变化后，需要在这里手动刷新才会生效。",
       "cancel": "取消",
       "confirm": "刷新"
     },
@@ -173,6 +184,11 @@
     "notice": {
       "imageOmitted": "本次回复返回的 {count} 张图片未能保留"
     },
+    "hookNotice": {
+      "background": "后台 hook 需要处理：{reason}",
+      "taskCompletedBlocked": "任务完成被阻止：{reason}",
+      "taskCreatedBlocked": "任务创建被阻止：{reason}"
+    },
     "imageModelHint": "当前模型被标注为纯文本，带图片发送可能失败",
     "viewChanges": "查看工作区变更",
     "editCancel": "取消",
@@ -183,6 +199,7 @@
     "nextVersion": "下一版本",
     "exportChat": "导出对话",
     "importChat": "导入对话",
+    "copySessionId": "复制对话 ID",
     "importedTitle": "导入的对话",
     "pause": {
       "title": "继续本次回复？",
@@ -195,6 +212,7 @@
     "approval": {
       "title": "执行此操作？",
       "always": "始终允许",
+      "confirm": "批准后这次工具调用会在你的机器上执行",
       "reasons": {
         "pilot-config": "该操作会修改 Pilot 自身的配置，对所有对话生效",
         "dangerous": "该命令命中了危险命令模式，每次都需要确认",
@@ -205,6 +223,7 @@
     },
     "approvalMode": {
       "label": "工具审批",
+      "confirm": "选「全部放行」后，工具调用不再逐个询问",
       "modes": {
         "partial": {
           "label": "写入时询问",
@@ -225,7 +244,9 @@
     },
     "todos": {
       "title": "执行计划"
-    }
+    },
+    "hookBlocked": "hook 阻止了这条消息：{reason}",
+    "moreActions": "更多操作"
   },
   "editor": {
     "search": {
@@ -349,6 +370,7 @@
       },
       "model": {
         "contextWindowInvalid": "上下文窗口必须是正数",
+        "costInvalid": "价格必须是以美元/百万 token 计的非负数",
         "idDuplicate": "模型 ID \"{id}\" 重复",
         "idRequired": "每个模型都需要一个非空 ID",
         "maxEffortInvalid": "Max 档标记必须是 true 或 false",
@@ -390,7 +412,42 @@
       "ssoBlocked": "该来源所在组织启用了 SAML SSO，HTTPS 访问被拒绝。请重新授权 GitHub 凭据，或改用 SSH 地址。",
       "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入技能。"
     },
-    "unknown": "出了点问题。请重试；如果反复出现，请从设置里打开日志。"
+    "unknown": "出了点问题。请重试；如果反复出现，请从设置里打开日志。",
+    "hooks": {
+      "compactBlocked": "hook 阻止了压缩：{reason}",
+      "config": {
+        "hooksInvalid": "hooks.json 的 hooks 字段必须是对象。",
+        "notObject": "hooks.json 必须包含一个 JSON 对象。",
+        "version": "不支持 hooks.json 版本 {version}，请使用版本 1。"
+      },
+      "draft": {
+        "notObject": "hook 设置无效。"
+      },
+      "http": {
+        "urlNotAllowed": "hook 的 URL 不在 hooks.allowedHttpHookUrls 中。"
+      },
+      "mcp": {
+        "toolError": "hook 调用的 MCP 工具返回了错误。",
+        "toolNotFound": "未找到 hook 指定的 MCP 工具 {server}/{tool}。"
+      },
+      "model": {
+        "noDecision": "hook 模型未返回决策。",
+        "noUserInput": "hook agent 无法询问用户。",
+        "unavailable": "未配置用于 hook 判定的模型。"
+      },
+      "modelSwitchBlocked": "hook 阻止了切换模型：{reason}",
+      "output": {
+        "hookEventInvalid": "hook 返回的 hookSpecificOutput 中 hookEventName 无效。",
+        "invalidJson": "hook 输出不是合法 JSON。"
+      },
+      "promptBlocked": "hook 阻止了这次提问：{reason}",
+      "promptStopped": "hook 停止了这次提问：{reason}",
+      "test": {
+        "invalidId": "hook id 必须是文本。",
+        "invalidSample": "样例输入必须是 JSON 对象。",
+        "notFound": "没有找到该 hook。"
+      }
+    }
   },
   "header": {
     "hideRightPanel": "隐藏右栏",
@@ -442,7 +499,9 @@
     }
   },
   "settings": {
-    "backHome": "返回首页",
+    "back": "返回",
+    "pickerConfirm": "会打开系统的文件选择框，需要你来选",
+    "keySaveConfirm": "会把密钥加密保存到这台机器",
     "modelInherit": "继承当前模型",
     "defaultWorkspace": {
       "label": "新文件的默认目录",
@@ -463,6 +522,7 @@
       }
     },
     "cli": {
+      "confirm": "会在这台机器上安装或卸载 Pilot 的命令行工具",
       "installed": "安装成功",
       "label": "启用 CLI"
     },
@@ -542,6 +602,7 @@
       "manualOnly": "只能手动调用（/name）",
       "none": "未找到有效技能——来源需要包含 SKILL.md，或带 name 与 description frontmatter 的 .md 文件",
       "remove": "移除来源",
+      "removeConfirm": "不再使用这个来源，磁盘上的目录会保留",
       "reveal": "在文件夹中显示",
       "search": "按名称、描述或路径筛选技能",
       "noMatch": "没有匹配的技能",
@@ -666,9 +727,13 @@
         "modelName": "显示名称（可选）",
         "contextWindow": "上下文窗口",
         "maxTokens": "最大输出",
+        "costInput": "输入(美元/百万 token)",
+        "costOutput": "输出(美元/百万 token)",
+        "costCacheRead": "缓存读取",
+        "costCacheWrite": "缓存写入",
         "thinking": "支持思考",
         "thinkingLevels": "思考档位",
-        "toggleLimits": "上下文与输出上限",
+        "toggleLimits": "限制与费用",
         "removeModel": "移除模型"
       },
       "protocols": {
@@ -715,6 +780,9 @@
       "tools": {
         "hint": "选择助手在这台电脑上可以使用什么。改动从新开的对话开始生效；关闭某个工具时，已打开的对话也会立即停止使用它",
         "title": "工具"
+      },
+      "hooks": {
+        "title": "Hooks"
       }
     },
     "startup": {
@@ -741,8 +809,8 @@
           "hint": "web_search 使用哪家服务，查询会发送给该服务。Exa 可以不填 key，走限流的免费端点；其他服务需要各自的 API key。选定的服务会被严格使用，不会静默回退。"
         },
         "key": {
-          "label": "API Key",
-          "hint": "保存在系统钥匙串中，不写入 settings.json。",
+          "label": "搜索 API Key",
+          "hint": "保存在系统钥匙串中，不写入 settings.json。同一厂商的搜索与读取共用一把 key。",
           "exaHint": "可选。不填时走 Exa 免费端点，可能被限流；填了走 REST API。",
           "placeholder": "粘贴 API Key",
           "save": "保存 Key",
@@ -799,10 +867,117 @@
         "entry": "{tool}",
         "entireTool": "整个工具",
         "revoke": "撤销"
+      },
+      "web": {
+        "title": "联网服务"
+      },
+      "webFetch": {
+        "key": {
+          "hint": "保存在系统钥匙串中，不写入 settings.json。",
+          "jinaHint": "可选。不填时走 Jina Reader 的免费端点，每分钟约 20 次，可能被限流。",
+          "label": "读取 API Key",
+          "placeholder": "粘贴 API Key",
+          "remove": "移除",
+          "save": "保存 Key",
+          "shared": "与联网搜索共用同一把 API Key：这个厂商的搜索和读取都认它，在上面填写一次即可。"
+        },
+        "provider": {
+          "hint": "web_fetch 用哪家服务读取网页。内置服务由本机直接访问目标站点，需要登录、需要 JavaScript 或封锁本机地址的页面会读不到；换成在线服务后，页面由对方读取，再以 Markdown 返回。选定的服务会被严格使用，不会静默回退。",
+          "label": "读取服务"
+        },
+        "providers": {
+          "deepseek": "DeepSeek",
+          "exa": "Exa",
+          "firecrawl": "Firecrawl",
+          "jina": "Jina Reader",
+          "local": "内置（本机读取）",
+          "tavily": "Tavily"
+        }
       }
     },
     "zoom": {
       "label": "界面缩放"
+    },
+    "hooks": {
+      "delete": "删除",
+      "disableAll": {
+        "hint": "临时关闭全部已配置 hook，不删除任何配置。",
+        "label": "启用 hooks"
+      },
+      "empty": "尚未配置 hook。可编写 hooks.json，或在下方粘贴 目标 hook 规范 风格的配置。",
+      "guide": {
+        "fields": {
+          "command": {
+            "args": "参数列表，优先用它而不是把参数写进 command。",
+            "command": "要执行的命令或可执行文件。",
+            "shell": "命令是字符串时使用的 shell。"
+          },
+          "common": {
+            "async": "后台执行，不阻塞当前流程。",
+            "asyncRewake": "后台 hook 阻塞后在下一轮提醒。",
+            "if": "可选规则，例如 bash(rm *) 或 write(*.ts)。",
+            "onFailure": "hook 报告失败时如何处理。",
+            "once": "成功后每个对话只执行一次。",
+            "statusMessage": "hook 执行时显示的简短状态。",
+            "timeout": "超时时间，单位是秒。",
+            "type": "处理器类型。"
+          },
+          "group": {
+            "hooks": "该 matcher 分组下的处理器。",
+            "matcher": "可选工具名模式，例如 bash|write 或 *。"
+          },
+          "http": {
+            "allowedEnvVars": "允许插值到 header 中的环境变量。",
+            "headers": "额外的请求头。",
+            "url": "接收 hook 输入 JSON 的 HTTP 地址。"
+          },
+          "mcp_tool": {
+            "input": "传给 MCP 工具的参数。",
+            "server": "已配置的 MCP server id。",
+            "tool": "该 server 上的工具名。"
+          },
+          "model": {
+            "model": "可选的 provider/model 覆盖。",
+            "prompt": "prompt / agent 处理器的指令。"
+          },
+          "root": {
+            "hooks": "事件名到 matcher 分组数组的映射。",
+            "version": "配置版本，填 1。"
+          }
+        }
+      },
+      "hint": "在生命周期节点（如工具调用前后）自动执行的命令。JSON 结构遵循 Pilot 的 hook 配置格式；项目级 hook 需要显式信任工作区后才会运行。",
+      "notice": "Hook {kind}：{message}",
+      "recordsEmpty": "还没有 hook 执行记录。",
+      "recordsTitle": "最近执行",
+      "clearRecords": "清除",
+      "refresh": "刷新",
+      "test": "试运行",
+      "title": "Hooks",
+      "trust": "信任工作区",
+      "trustHint": "工作区中的 hook 在信任该工作区前不会执行。",
+      "noWorkspaces": "暂无已知工作区。",
+      "untrusted": "未信任",
+      "form": {
+        "addGroup": "添加 hook",
+        "removeGroup": "移除",
+        "addHandler": "添加处理器",
+        "removeHandler": "移除处理器",
+        "event": "事件",
+        "handlerType": "处理器类型",
+        "empty": "还没有配置 hook。",
+        "defaultShell": "默认 shell",
+        "edit": "编辑",
+        "addTitle": "添加 hook",
+        "editTitle": "编辑 hook",
+        "cancel": "取消",
+        "save": "保存",
+        "invalid": "请先填写必填字段。",
+        "requiredHint": "带 * 的字段为必填项。",
+        "confirm": "hook 会在匹配的事件上执行 shell 命令或提示词",
+        "removeConfirm": "删除这条 hook 以及它执行的全部内容"
+      },
+      "otherSources": "其他来源的 hook（只读）"
     }
   },
   "sidebar": {
@@ -811,7 +986,11 @@
   "tools": {
     "pilot_config": {
       "description": "读写 Pilot 自身的设置、斜杠命令与 MCP 服务",
-      "label": "配置 Pilot"
+      "label": "配置应用"
+    },
+    "pilot_ui": {
+      "description": "查看 Pilot 自身窗口上的控件，并通过控件修改设置",
+      "label": "读取并操作界面"
     },
     "ask_user": {
       "description": "需要做决定时暂停并显示一份问卷",

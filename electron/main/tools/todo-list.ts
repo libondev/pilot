@@ -74,7 +74,7 @@ export const todoListModule = defineTool({
       status: todo.status,
     }))
 
-    host.setTodos(todos)
+    await host.setTodos(todos)
 
     // `details` is required by pi's result type; the list itself reaches the user through the state
     return { content: [{ type: 'text', text: summaryText(todos) }], details: { todos } }

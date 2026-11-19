@@ -23,6 +23,7 @@ import { providerFailureOf } from '../../shared/providers/provider-failure.js'
 import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
+import { emitConfigChange } from './hooks/emit.js'
 import { providerFetch } from './provider-fetch.js'
 
 let store: FileStore<ModelProvider[]> | undefined
@@ -259,12 +260,13 @@ export const registerModelProviders = () => {
 
   ipcMain.handle(ipcChannels.models.get, snapshot)
 
-  models.subscribe((state) =>
+  models.subscribe((state) => {
     broadcastToWindows(ipcChannels.models.changed, {
       providers: state.value,
       error: state.error,
-    } satisfies ModelProvidersState),
-  )
+    } satisfies ModelProvidersState)
+    emitConfigChange(modelProvidersFile())
+  })
 
   ipcMain.handle(
     ipcChannels.models.save,

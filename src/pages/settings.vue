@@ -60,6 +60,7 @@ const sectionViews: Record<SettingsSection, Component> = {
   instructions: asyncView(() => import('../components/settings/InstructionsSection.vue')),
   skills: asyncView(() => import('../components/settings/SkillsSection.vue')),
   commands: asyncView(() => import('../components/settings/CommandsSection.vue')),
+  hooks: asyncView(() => import('../components/settings/HooksSection.vue')),
   providers: asyncView(() => import('../components/settings/ModelProvidersSection.vue')),
 }
 
@@ -86,6 +87,7 @@ const navNodes = computed<SettingsNavNode[]>(() => [
   sectionNode('instructions', t('settings.sections.instructions.title')),
   sectionNode('skills', t('settings.sections.skills.title')),
   sectionNode('commands', t('settings.sections.commands.title')),
+  sectionNode('hooks', t('settings.sections.hooks.title')),
   sectionNode('providers', t('settings.providers.title')),
 ])
 
@@ -103,6 +105,18 @@ const selectSection = (value: unknown) => {
     active.value = section
   }
 }
+
+const goBack = () => {
+  const previous = router.options.history.state.back
+  const path = typeof previous === 'string' ? previous.split(/[?#]/)[0] : undefined
+
+  if (path && path.startsWith('/') && path !== '/settings') {
+    router.back()
+    return
+  }
+
+  void router.replace('/')
+}
 </script>
 
 <template>
@@ -117,11 +131,18 @@ const selectSection = (value: unknown) => {
     <template #leading>
       <aside class="flex size-full flex-col bg-background-200">
         <div class="border-b p-2">
-          <PLinkButton full-width variant="ghost" :text="t('settings.backHome')" href="/">
+          <PButton
+            full-width
+            variant="ghost"
+            align="left"
+            :text="t('settings.back')"
+            data-press-ok
+            @click="goBack"
+          >
             <template #prefix>
               <ITablerCornerUpLeft />
             </template>
-          </PLinkButton>
+          </PButton>
         </div>
 
         <PScrollable class="flex-1 min-h-0" content-class="p-2" fader-direction="vertical">

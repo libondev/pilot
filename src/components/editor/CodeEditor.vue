@@ -204,6 +204,10 @@ const extensionsOf = (): Extension[] => [
     {
       key: 'Mod-s',
       run: () => {
+        if (props.readonly) {
+          return false
+        }
+
         emit('submit')
 
         return true

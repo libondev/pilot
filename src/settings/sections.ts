@@ -8,6 +8,7 @@ export const settingsSections = [
   'instructions',
   'skills',
   'commands',
+  'hooks',
   'providers',
 ] as const
 

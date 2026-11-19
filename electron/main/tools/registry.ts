@@ -6,6 +6,7 @@ import { builtinModules } from './builtins.js'
 import { exploreModule } from './explore.js'
 import { findModule } from './find.js'
 import { pilotConfigModule } from './pilot-config.js'
+import { pilotUiModule } from './pilot-ui.js'
 import { todoListModule } from './todo-list.js'
 import { webFetchModule } from './web-fetch.js'
 import { webSearchModule } from './web-search.js'
@@ -25,6 +26,7 @@ const builtinToolModules: readonly ToolModule[] = [
   askUserModule,
   todoListModule,
   pilotConfigModule,
+  pilotUiModule,
   exploreModule,
   advisorModule,
 ]

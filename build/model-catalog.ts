@@ -1,10 +1,11 @@
-import type {
-  ModelCatalog,
-  ModelCatalogEntry,
-  ModelCatalogProvider,
-} from '../shared/providers/model-catalog.js'
 import type { ModelDefinition } from '../shared/providers/model-provider-schema.js'
 import type { Plugin } from 'vite-plus'
+import {
+  modelCostRatesOf,
+  type ModelCatalog,
+  type ModelCatalogEntry,
+  type ModelCatalogProvider,
+} from '../shared/providers/model-catalog.js'
 import { pickPresetModels, presetCatalogProviders } from '../shared/providers/preset-catalog.js'
 
 /** The renderer imports this id; the plugin below is its only producer. */
@@ -33,6 +34,7 @@ const project = async (): Promise<Projection> => {
       models[modelId] = {
         context: model.limit?.context,
         output: model.limit?.output,
+        cost: modelCostRatesOf(model.cost),
         modalities: model.modalities,
       }
     }

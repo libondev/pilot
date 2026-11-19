@@ -304,18 +304,6 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
         size="xs"
         variant="ghost"
         class="text-gray-900"
-        :title="t('chat.createWorkspace')"
-        :aria-label="t('chat.createWorkspace')"
-        @click="addContainer('folder')"
-      >
-        <ITablerFolderPlus />
-      </PButton>
-
-      <PButton
-        icon
-        size="xs"
-        variant="ghost"
-        class="text-gray-900"
         :title="t('chat.importWorkspaceFile')"
         :aria-label="t('chat.importWorkspaceFile')"
         @click="addContainer('workspace')"
@@ -323,10 +311,23 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
         <ITablerFileCode />
       </PButton>
 
+      <PButton
+        icon
+        size="xs"
+        variant="ghost"
+        class="text-gray-900"
+        :title="t('chat.createWorkspace')"
+        :aria-label="t('chat.createWorkspace')"
+        @click="addContainer('folder')"
+      >
+        <ITablerFolderPlus />
+      </PButton>
+
       <PToggleButton
         icon
         size="xs"
         variant="ghost"
+        data-press-ok
         v-model="showArchived"
         :class="{ 'text-gray-900': !showArchived }"
         :aria-pressed="showArchived"

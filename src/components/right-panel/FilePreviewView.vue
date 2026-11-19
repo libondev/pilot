@@ -4,8 +4,8 @@ import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { appSettings } from '../../composables/use-app-settings.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
-import { languageOfPath } from '../editor/language-of.js'
 import CodeEditor from '../editor/CodeEditor.vue'
+import { languageOfPath } from '../editor/language-of.js'
 import PanelToolbar from './PanelToolbar.vue'
 
 const props = defineProps<{ target: PanelTarget }>()

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { previewItemsOf } from '../../composables/chat/images.js'
 import { openImageViewer } from '../../composables/chat/image-viewer.js'
+import { previewItemsOf } from '../../composables/chat/images.js'
 
 const props = defineProps<{
   messageId: string

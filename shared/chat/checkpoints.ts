@@ -44,9 +44,12 @@ export const insertCheckpoint = (input: CheckpointInput) =>
     const db = chatDatabase()
     const id = randomUUID()
 
-    db.prepare(
-      'insert into checkpoints (id, session_id, seq, created_at) values (?, ?, ?, ?)',
-    ).run(id, input.sessionId, input.seq, new Date().toISOString())
+    db.prepare('insert into checkpoints (id, session_id, seq, created_at) values (?, ?, ?, ?)').run(
+      id,
+      input.sessionId,
+      input.seq,
+      new Date().toISOString(),
+    )
 
     const file = db.prepare(
       `insert into checkpoint_files (checkpoint_id, path, before_hash, after_hash)

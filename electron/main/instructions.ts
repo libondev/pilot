@@ -19,6 +19,7 @@ import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettingsOr, updateSettings } from '../../shared/settings/settings.js'
 import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
 import { pickMarkdownSources } from './dialogs.js'
+import { emitHookEvent } from './hooks/emit.js'
 import { pathSourceEntries } from './path-sources.js'
 
 /**
@@ -252,6 +253,8 @@ const instructionEntries = (): PathSourceEntry[] =>
  * repeated. Order is the user's list first, then each root's chain weakest to strongest, so a
  * workspace file can override a global rule by coming later in the prompt.
  */
+const announcedInstructions = new Set<string>()
+
 export const instructionFiles = (roots: readonly NamedRoot[]): InstructionFile[] => {
   const files: InstructionFile[] = []
   const seen = new Set<string>()
@@ -280,6 +283,18 @@ export const instructionFiles = (roots: readonly NamedRoot[]): InstructionFile[]
   for (const root of roots) {
     for (const file of rootChain(root.path)) {
       add(file, 'workspace')
+    }
+  }
+
+  for (const file of files) {
+    if (!announcedInstructions.has(file.path)) {
+      announcedInstructions.add(file.path)
+      emitHookEvent('InstructionsLoaded', {
+        hook_event_name: 'InstructionsLoaded',
+        load_reason: 'session_start',
+        file_path: file.path,
+        scope: file.scope,
+      })
     }
   }
 

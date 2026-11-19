@@ -5,6 +5,8 @@ import type {
 } from '../../../shared/credentials/credentials.js'
 import type { ApprovalRule } from '../../../shared/settings/approvals.js'
 import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
+import type { WebFetchProviderId } from '../../../shared/tools/web-fetch.js'
+import type { WebKeyProviderId } from '../../../shared/tools/web-keys.js'
 import type { WebSearchProviderId } from '../../../shared/tools/web-search.js'
 import { computed, onMounted, ref } from 'vue'
 import ITablerPackage from '~icons/tabler/package'
@@ -13,10 +15,14 @@ import { advisorTurnsBounds, clampAdvisorTurns } from '../../../shared/tools/adv
 import { lazySuggestionThreshold } from '../../../shared/tools/tool-catalog.js'
 import { toolLimitBounds } from '../../../shared/tools/tool-limits.js'
 import {
+  defaultWebFetchProvider,
+  isWebFetchProvider,
+  webFetchProviders,
+} from '../../../shared/tools/web-fetch.js'
+import { webKeyCredentialIds } from '../../../shared/tools/web-keys.js'
+import {
   defaultWebSearchProvider,
   isWebSearchProvider,
-  webSearchCredentialId,
-  webSearchNeedsKey,
   webSearchProviders,
 } from '../../../shared/tools/web-search.js'
 import { availableModels } from '../../composables/chat/catalog.js'
@@ -46,9 +52,6 @@ const enabledCount = computed(() => rows.value.filter((row) => row.enabled).leng
 
 const credentialEntries = ref<Record<string, CredentialInfo>>({})
 const credentialAvailability = ref<ProtectorAvailability>({ available: true })
-const searchKeyDraft = ref('')
-const searchKeyError = ref('')
-const searchKeySaving = ref(false)
 
 const searchProvider = computed<WebSearchProviderId>(() =>
   isWebSearchProvider(appSettings.value.webSearchProvider)
@@ -63,11 +66,13 @@ const searchProviderOptions = computed(() =>
   })),
 )
 
-const searchCredential = computed(
-  () => credentialEntries.value[webSearchCredentialId(searchProvider.value)],
-)
+/** The entry a vendor's key is in: the shared one, or the per-tool one an older build wrote. */
+const credentialOf = (provider: WebKeyProviderId) =>
+  webKeyCredentialIds(provider)
+    .map((id) => credentialEntries.value[id])
+    .find(Boolean)
 
-const searchNeedsKey = computed(() => webSearchNeedsKey(searchProvider.value))
+const searchCredential = computed(() => credentialOf(searchProvider.value))
 
 const searchKeyHint = computed(() =>
   t(
@@ -77,25 +82,35 @@ const searchKeyHint = computed(() =>
   ),
 )
 
-const searchKeyPlaceholder = computed(() =>
-  searchCredential.value
-    ? searchCredential.value.hint
-    : t('settings.tools.webSearch.key.placeholder'),
+const fetchProvider = computed<WebFetchProviderId>(() =>
+  isWebFetchProvider(appSettings.value.webFetchProvider)
+    ? appSettings.value.webFetchProvider
+    : defaultWebFetchProvider,
 )
 
-const searchKeyringMessage = computed(() => {
-  const state = credentialAvailability.value
+const fetchProviderOptions = computed(() =>
+  webFetchProviders.map((provider) => ({
+    value: provider,
+    label: t(`settings.tools.webFetch.providers.${provider}`),
+  })),
+)
 
-  if (state.available) {
-    return ''
-  }
+const fetchCredential = computed(() => credentialOf(fetchProvider.value))
 
-  return t(
-    state.reason === 'insecure'
-      ? 'settings.providers.keyUnavailableInsecure'
-      : 'settings.providers.keyUnavailable',
-  )
-})
+// One key per vendor: when both tools name the same one, the fetch row says so instead of asking again
+const fetchSharesSearchKey = computed(() => fetchProvider.value === searchProvider.value)
+
+const fetchKeyNote = computed(() =>
+  fetchSharesSearchKey.value ? t('settings.tools.webFetch.key.shared') : '',
+)
+
+const fetchKeyHint = computed(() =>
+  t(
+    fetchProvider.value === 'jina'
+      ? 'settings.tools.webFetch.key.jinaHint'
+      : 'settings.tools.webFetch.key.hint',
+  ),
+)
 
 const grouped = computed(() =>
   groups
@@ -160,7 +175,7 @@ const warnMissingCopy = () => {
   }
 }
 
-const refreshSearchCredentials = async () => {
+const refreshCredentials = async () => {
   if (!api) {
     return
   }
@@ -170,7 +185,7 @@ const refreshSearchCredentials = async () => {
     credentialAvailability.value = status.availability
     credentialEntries.value = Object.fromEntries(status.entries.map((entry) => [entry.id, entry]))
   } catch (cause) {
-    searchKeyError.value = errorText(cause)
+    error.value = errorText(cause)
   }
 }
 
@@ -217,7 +232,7 @@ let unsubscribe: (() => void) | undefined
 
 onMounted(() => {
   void loadTools()
-  void refreshSearchCredentials()
+  void refreshCredentials()
   unsubscribe = api?.mcp.onChange(() => void loadTools())
 })
 
@@ -288,48 +303,39 @@ const setSearchProvider = (value: unknown) => {
     return
   }
 
-  searchKeyDraft.value = ''
-  searchKeyError.value = ''
   void setSetting('webSearchProvider', value)
 }
 
-const saveSearchKey = async () => {
+const setFetchProvider = (value: unknown) => {
+  if (typeof value !== 'string' || !isWebFetchProvider(value)) {
+    return
+  }
+
+  void setSetting('webFetchProvider', value)
+}
+
+// Both handlers let the failure through: the block that called them shows its own message
+const saveSearchKey = async (apiKey: string) => {
   if (!api) {
     return
   }
 
-  searchKeySaving.value = true
-  searchKeyError.value = ''
-
-  try {
-    await api.tools.saveSearchKey(searchProvider.value, searchKeyDraft.value.trim())
-    searchKeyDraft.value = ''
-    await refreshSearchCredentials()
-  } catch (cause) {
-    searchKeyError.value = errorText(cause)
-  } finally {
-    searchKeySaving.value = false
-  }
+  await api.tools.saveSearchKey(searchProvider.value, apiKey)
+  await refreshCredentials()
 }
 
-const clearSearchKey = async () => {
+const saveFetchKey = async (apiKey: string) => {
   if (!api) {
     return
   }
 
-  searchKeySaving.value = true
-  searchKeyError.value = ''
-
-  try {
-    await api.tools.saveSearchKey(searchProvider.value, '')
-    searchKeyDraft.value = ''
-    await refreshSearchCredentials()
-  } catch (cause) {
-    searchKeyError.value = errorText(cause)
-  } finally {
-    searchKeySaving.value = false
-  }
+  await api.tools.saveFetchKey(fetchProvider.value, apiKey)
+  await refreshCredentials()
 }
+
+// An empty key is how the main process removes one
+const clearSearchKey = () => saveSearchKey('')
+const clearFetchKey = () => saveFetchKey('')
 
 const revoke = (rule: ApprovalRule) => {
   void setSetting(
@@ -454,75 +460,46 @@ const revoke = (rule: ApprovalRule) => {
 
     <div class="space-y-2">
       <h3 class="text-xs font-medium text-foreground-secondary">
-        {{ t('settings.tools.webSearch.title') }}
+        {{ t('settings.tools.web.title') }}
       </h3>
 
       <div class="divide-y rounded-lg border bg-background-100">
-        <SettingRow
-          :label="t('settings.tools.webSearch.provider.label')"
-          :hint="t('settings.tools.webSearch.provider.hint')"
-        >
-          <template #default="{ labelId }">
-            <PSelect
-              class="w-40"
-              position="bottom-end"
-              :model-value="searchProvider"
-              :options="searchProviderOptions"
-              :aria-labelledby="labelId"
-              @update:model-value="setSearchProvider"
-            />
-          </template>
-        </SettingRow>
+        <WebProviderSettings
+          :provider-label="t('settings.tools.webSearch.provider.label')"
+          :provider-hint="t('settings.tools.webSearch.provider.hint')"
+          :options="searchProviderOptions"
+          :provider="searchProvider"
+          :key-label="t('settings.tools.webSearch.key.label')"
+          :key-hint="searchKeyHint"
+          :key-placeholder="t('settings.tools.webSearch.key.placeholder')"
+          :show-key="true"
+          :credential="searchCredential"
+          :availability="credentialAvailability"
+          :save-key="saveSearchKey"
+          :clear-key="clearSearchKey"
+          :save-label="t('settings.tools.webSearch.key.save')"
+          :remove-label="t('settings.tools.webSearch.key.remove')"
+          @update:provider="setSearchProvider"
+        />
 
-        <div class="space-y-2 p-3">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <span class="text-sm text-foreground">
-                {{ t('settings.tools.webSearch.key.label') }}
-              </span>
-
-              <InfoHint :label="t('settings.tools.webSearch.key.label')" :text="searchKeyHint" />
-            </div>
-
-            <PButton
-              v-if="searchCredential"
-              variant="ghost"
-              size="xxs"
-              :disabled="searchKeySaving"
-              @click="clearSearchKey"
-            >
-              {{ t('settings.tools.webSearch.key.remove') }}
-            </PButton>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <div class="min-w-0 flex-1">
-              <PInput
-                v-model.trim="searchKeyDraft"
-                password
-                :disabled="!credentialAvailability.available"
-                :placeholder="searchKeyPlaceholder"
-                autocomplete="off"
-              />
-            </div>
-
-            <PButton
-              variant="primary"
-              :loading="searchKeySaving"
-              :disabled="!searchKeyDraft.trim() || !credentialAvailability.available"
-              @click="saveSearchKey"
-            >
-              {{ t('settings.tools.webSearch.key.save') }}
-            </PButton>
-          </div>
-
-          <p v-if="searchCredential" class="text-xs text-foreground-secondary">
-            {{ t('settings.tools.webSearch.key.saved', { hint: searchCredential.hint }) }}
-          </p>
-
-          <PNote v-if="searchKeyringMessage" variant="warning" :text="searchKeyringMessage" />
-          <PNote v-if="searchKeyError" variant="error" :text="searchKeyError" />
-        </div>
+        <WebProviderSettings
+          :provider-label="t('settings.tools.webFetch.provider.label')"
+          :provider-hint="t('settings.tools.webFetch.provider.hint')"
+          :options="fetchProviderOptions"
+          :provider="fetchProvider"
+          :key-label="t('settings.tools.webFetch.key.label')"
+          :key-hint="fetchKeyHint"
+          :key-placeholder="t('settings.tools.webFetch.key.placeholder')"
+          :show-key="fetchProvider !== 'local'"
+          :note="fetchKeyNote"
+          :credential="fetchCredential"
+          :availability="credentialAvailability"
+          :save-key="saveFetchKey"
+          :clear-key="clearFetchKey"
+          :save-label="t('settings.tools.webFetch.key.save')"
+          :remove-label="t('settings.tools.webFetch.key.remove')"
+          @update:provider="setFetchProvider"
+        />
       </div>
     </div>
 

@@ -50,6 +50,8 @@ export type ToolHost = {
    * A file tool gets it here instead of from a global.
    */
   cwd: string
+  /** Environment overlay for spawned tools, built from the session's hook env file. */
+  env?: Record<string, string> | (() => Record<string, string>)
   /**
    * Resolves a path the model sent: a leading folder label picks one of the workspace's folders, and
    * the rest is relative to it. Without it a tool could only ever reach the primary folder.
@@ -65,7 +67,7 @@ export type ToolHost = {
   /** Blocks the run until the user answers; rejects when the run is stopped. */
   ask: (questions: ChatQuestion[]) => Promise<ChatAnswers>
   /** Replaces the conversation's plan, stores it and pushes the new state to the renderer. */
-  setTodos: (todos: ChatTodo[]) => void
+  setTodos: (todos: ChatTodo[]) => void | Promise<void>
   /**
    * Runs a read-only sub-agent and returns its conclusion. Absent where there is no model to run
    * one with, which is how the explore tool knows it cannot work here.

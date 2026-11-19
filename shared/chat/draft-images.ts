@@ -1,12 +1,5 @@
 import type { ChatDraftImage } from './chat.js'
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { dataDir } from '../storage/json-file.js'
@@ -78,7 +71,9 @@ export const readDraftImages = async (draftId: string): Promise<ChatDraftImage[]
   const refs = await readIndex(draftId)
   const images = await Promise.all(
     refs.map(async (ref) => {
-      const data = await readBase64(path.join(dirOf(draftId), `${ref.id}.${chatImageExtensionOf[ref.mimeType]}`))
+      const data = await readBase64(
+        path.join(dirOf(draftId), `${ref.id}.${chatImageExtensionOf[ref.mimeType]}`),
+      )
 
       return data
         ? [{ id: ref.id, mimeType: ref.mimeType, data, ...(ref.name ? { name: ref.name } : {}) }]

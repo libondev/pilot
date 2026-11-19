@@ -1,8 +1,8 @@
 import type { ChatSuggestion } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { Api, Model, Models } from '@earendil-works/pi-ai'
-import { providerHeaderOverride } from '../../shared/providers/model-runtime.js'
 import { isRecord } from '../../shared/core/guards.js'
+import { providerHeaderOverride } from '../../shared/providers/model-runtime.js'
 import { textOf } from './message-text.js'
 import { providerFetch } from './provider-fetch.js'
 

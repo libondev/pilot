@@ -22,6 +22,11 @@ import {
   type ToolLimit,
 } from '../../shared/tools/tool-limits.js'
 import {
+  defaultWebFetchProvider,
+  isWebFetchProvider,
+  webFetchProviders,
+} from '../../shared/tools/web-fetch.js'
+import {
   defaultWebSearchProvider,
   isWebSearchProvider,
   webSearchProviders,
@@ -60,6 +65,12 @@ const pixelCodec = z.codec(z.number(), z.number().int().min(0).max(99_999), {
 // A hand-edited or older value falls back to the keyless provider instead of breaking the page
 const webSearchProviderCodec = z.codec(z.string(), z.enum(webSearchProviders), {
   decode: (raw) => (isWebSearchProvider(raw) ? raw : defaultWebSearchProvider),
+  encode: (value) => value,
+})
+
+// Same treatment, and the fallback is the fetcher that needs no service and no key
+const webFetchProviderCodec = z.codec(z.string(), z.enum(webFetchProviders), {
+  decode: (raw) => (isWebFetchProvider(raw) ? raw : defaultWebFetchProvider),
   encode: (value) => value,
 })
 
@@ -177,6 +188,12 @@ export const settings = {
     webSearchProviderCodec,
     defaultWebSearchProvider,
   ),
+  // Which service web_fetch reads pages with; the built-in fetcher is the default
+  webFetchProvider: define(
+    settingsKeys.tools.webFetchProvider,
+    webFetchProviderCodec,
+    defaultWebFetchProvider,
+  ),
   // The user's own block of the system prompt: behavior and tone for every conversation, on top of
   // the built-in prompt rather than instead of it
   customPrompt: define(settingsKeys.prompt.custom, z.string().max(20_000), ''),
@@ -188,6 +205,19 @@ export const settings = {
   commandSources: define(settingsKeys.commands.files, pathSourceCodec, []),
   // Only the built-in commands the user switched off, so one added later stays available
   commandToggles: define(settingsKeys.commands.toggles, z.record(z.string(), z.boolean()), {}),
+  // A temporary master switch; configured hooks stay in place while it is on
+  hooksDisableAll: define(settingsKeys.hooks.disableAll, z.boolean(), false),
+  // Workspace roots allowed to contribute project and local hook files
+  hooksTrustedWorkspaces: define(settingsKeys.hooks.trustedWorkspaces, z.array(z.string()), []),
+  // "provider/model" for prompt and agent hooks; empty follows the chat model
+  hooksBackgroundModel: define(settingsKeys.hooks.backgroundModel, z.string().max(200), ''),
+  // Empty means every URL is allowed; a non-empty list is the only allowlist for HTTP hooks
+  hooksAllowedHttpHookUrls: define(settingsKeys.hooks.allowedHttpHookUrls, z.array(z.string()), []),
+  hooksHttpHookAllowedEnvVars: define(
+    settingsKeys.hooks.httpHookAllowedEnvVars,
+    z.array(z.string()),
+    [],
+  ),
 }
 
 export type SettingName = keyof typeof settings

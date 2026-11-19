@@ -2,9 +2,7 @@ import { ref } from 'vue'
 import { electronApi } from '../../ipc/electron-api.js'
 
 /** What the panel shows. A new view adds a kind here and one entry to the registry. */
-export type PanelTarget =
-  | { kind: 'file'; path: string }
-  | { kind: 'changes'; containerId: string }
+export type PanelTarget = { kind: 'file'; path: string } | { kind: 'changes'; containerId: string }
 
 export type PanelKind = PanelTarget['kind']
 

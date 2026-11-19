@@ -17,8 +17,9 @@
     'Noto Sans CJK SC', 'Noto Sans SC', 'Source Han Sans SC', 'WenQuanYi Micro Hei',
     'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', Arial, sans-serif;
   --font-mono:
-    var(--font-user-mono, 'MonoLisa'), 'Geist Mono', 'JetBrains Mono', 'Input Mono', 'Fira Code',
-    Menlo, Consolas, 'Courier New', 'Mono CJK', ui-monospace, monospace;
+    var(--font-user-mono, 'Berkeley Mono Variable'), 'Berkeley Mono', 'MonoLisa', 'Geist Mono',
+    'JetBrains Mono', 'Input Mono', 'Fira Code', Menlo, Consolas, 'Courier New', 'Mono CJK',
+    ui-monospace, monospace;
 
   scrollbar-color: var(--color-gray-500) transparent;
   font-family: var(--font-sans);

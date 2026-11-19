@@ -3,13 +3,7 @@ import type { ChatModelRef, WorkspaceRoot } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { ChatAttachment } from '../../composables/chat/session.js'
-import type {
-  ListOption,
-  ListOptionEntry,
-  ListOptionGroup,
-  ListOptions,
-  MentionSelectPayload,
-} from 'pxd'
+import type { ListOption, ListOptionEntry, ListOptions, MentionSelectPayload } from 'pxd'
 import PImagePreview from 'pxd/components/image-preview'
 import PMention from 'pxd/components/mention'
 import { mentionHtmlToText } from 'pxd/utils/mention-html'
@@ -47,11 +41,13 @@ import { chatSkills, loadChatSkills } from '../../composables/chat/skills.js'
 import { chatContainers } from '../../composables/chat/state.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+import { electronApi as api } from '../../ipc/electron-api.js'
 import { lookupModelVision } from '../../settings/model-limits.js'
 import ChatApprovalSelect from './ChatApprovalSelect.vue'
 import ChatContextUsage from './ChatContextUsage.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
 import ChatModelSwitchDialog from './ChatModelSwitchDialog.vue'
+import { filterCommandGroups } from './composer-completion.js'
 
 /** The composer is the input surface of the open conversation: the message box, the model picker
  * (which carries the effort slider) and the context gauge. Sending is emitted, so the page owns
@@ -429,6 +425,7 @@ const attachImages = async (files: readonly File[]) => {
 
 /** What the last paste or drop left behind: unreadable files, images past a cap, or ones already there. */
 const attachNotice = ref({ unreadable: 0, over: 0, total: false, duplicate: 0 })
+const hookNotice = ref('')
 
 const dismissAttachNotice = () => {
   attachNotice.value = { unreadable: 0, over: 0, total: false, duplicate: 0 }
@@ -458,9 +455,6 @@ const onPaste = (event: ClipboardEvent) => {
   event.stopPropagation()
   void attachImages(files)
 }
-
-const isGroup = (entry: ListOptionEntry): entry is ListOptionGroup =>
-  (entry as { type?: unknown }).type === 'group'
 
 /**
  * A built-in is a row in the same list as a user's commands, so one of those with the same name has
@@ -575,39 +569,6 @@ const optionsFor = (trigger: string): ListOptions => {
   return trigger === '@' ? fileOptions.value : commandGroups.value
 }
 
-const scoreOf = (option: ListOption, needle: string) => {
-  const match = fuzzyMatch(String(option.label ?? ''), needle)
-
-  if (match) {
-    return match.score
-  }
-
-  // A command can also be found by what it does, which only beats no match at all
-  return option.description?.toLowerCase().includes(needle) ? 1 : 0
-}
-
-const filterGroups = (query: string): ListOptions => {
-  const needle = query.trim().toLowerCase()
-
-  if (!needle) {
-    return commandGroups.value
-  }
-
-  return commandGroups.value.flatMap<ListOptionEntry>((entry) => {
-    if (!isGroup(entry)) {
-      return scoreOf(entry, needle) > 0 ? [entry] : []
-    }
-
-    const options = entry.options
-      .map((option) => ({ option, score: scoreOf(option, needle) }))
-      .filter((scored) => scored.score > 0)
-      .sort((left, right) => right.score - left.score)
-      .map((scored) => scored.option)
-
-    return options.length ? [{ ...entry, options }] : []
-  })
-}
-
 // Files are searched in the main process, which holds the index: a workspace is far too big to
 // filter here. Commands answer with an array so the list updates in the same tick as the keystroke.
 const filterOptions = (query: string, trigger: string): ListOptions | Promise<ListOptions> => {
@@ -622,7 +583,7 @@ const filterOptions = (query: string, trigger: string): ListOptions | Promise<Li
     )
   }
 
-  return filterGroups(query)
+  return filterCommandGroups(commandGroups.value, query)
 }
 
 const onSelect = (payload: MentionSelectPayload) => {
@@ -740,17 +701,27 @@ const onModeChange = (value: unknown) => {
   }
 }
 
-const submit = () => {
+const submit = async () => {
   if (sendBtnDisabled.value) {
     return
   }
 
+  hookNotice.value = ''
+
   // A built-in command and a file the user wrote are the same thing here: a template, expanded as
   // the message is sent
-  const text = expandComposerText(composerHtml.value, {
+  const expanded = expandComposerText(composerHtml.value, {
     templates: expandableTemplates.value,
     skills: chatSkills.value,
   }).trim()
+  const hook = (await api?.hooks.expandPrompt(expanded)) ?? { text: expanded }
+
+  if (hook.blockReason) {
+    hookNotice.value = hook.blockReason
+    return
+  }
+
+  const text = hook.text.trim()
 
   if (!text && !chatAttachments.value.length) {
     return
@@ -808,7 +779,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
     class="chat-composer border flex flex-col bg-background-200 rounded-xl p-1 gap-1 relative z-1"
     @paste.capture="onPaste"
   >
-    <div v-if="chatQueue.length" class="flex flex-col gap-1">
+    <div v-if="chatQueue.length" class="flex flex-col gap-1 max-w-full">
       <div
         v-for="item in chatQueue"
         :key="item.id"
@@ -899,6 +870,9 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       <PImagePreview ref="previewRef" variant="viewer" :data="previewItems" />
     </div>
 
+    <p v-if="hookNotice" class="px-1 text-xs text-red-900">
+      {{ t('chat.hookBlocked', { reason: hookNotice }) }}
+    </p>
     <p v-if="attachNotice.unreadable" class="px-1 text-xs text-red-900">
       {{ t('chat.imageUnreadable', { count: attachNotice.unreadable }, attachNotice.unreadable) }}
     </p>
@@ -966,14 +940,17 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         :options="insertEntries"
         @change="openInsert"
       >
-        <PButton icon variant="ghost" :title="t('chat.insert.label')">
+        <PButton icon variant="ghost" class="rounded-bl-lg" :title="t('chat.insert.label')">
           <ITablerPlus />
         </PButton>
 
         <template #item="{ item }">
           <span class="flex-1 truncate pe-4">{{ item.label }}</span>
 
-          <span v-if="insertHint(item.value)" class="text-xs text-foreground-secondary">
+          <span
+            v-if="insertHint(item.value)"
+            class="text-xs text-foreground-secondary translate-x-2"
+          >
             {{ insertHint(item.value) }}
           </span>
         </template>
@@ -992,6 +969,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         :options="modeOptions"
         :model-value="appSettings.sendMode"
         :main-button-props="mainButtonProps"
+        :data-agent-confirm="t('chat.sendConfirm')"
         @change="onModeChange"
         @main-click="onMainClick"
       >
@@ -1014,6 +992,11 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 }
 .chat-composer .pxd-mention-editor.pxd-input--border:focus-within {
   box-shadow: none;
+}
+
+.pxd-mention-editor {
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
 }
 
 .pxd-mention-editor--placeholder,

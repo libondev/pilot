@@ -139,7 +139,8 @@ const googleImages = (chunk: Record<string, unknown>): ChatImage[] => {
       }
 
       const declared = inline.mimeType ?? inline.mime_type
-      const mime = typeof declared === 'string' ? declared.split(';')[0].trim() : mimeOfBytes(inline.data)
+      const mime =
+        typeof declared === 'string' ? declared.split(';')[0].trim() : mimeOfBytes(inline.data)
       const image = accepted(mime, inline.data)
 
       if (image) {
@@ -156,7 +157,11 @@ const responsesImages = (chunk: Record<string, unknown>): ChatImage[] => {
   const images: ChatImage[] = []
 
   const take = (item: unknown) => {
-    if (!isRecord(item) || item.type !== 'image_generation_call' || typeof item.result !== 'string') {
+    if (
+      !isRecord(item) ||
+      item.type !== 'image_generation_call' ||
+      typeof item.result !== 'string'
+    ) {
       return
     }
 
@@ -184,7 +189,10 @@ const responsesImages = (chunk: Record<string, unknown>): ChatImage[] => {
  * `onRemoteImage` fires when a provider hands back a link instead of bytes — the caller decides
  * whether that is worth a log line, since a streaming response repeats the same chunk shape.
  */
-export const outputImagesOf = (chunk: unknown, onRemoteImage: () => void = () => {}): ChatImage[] => {
+export const outputImagesOf = (
+  chunk: unknown,
+  onRemoteImage: () => void = () => {},
+): ChatImage[] => {
   if (!isRecord(chunk)) {
     return []
   }

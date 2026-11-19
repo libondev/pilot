@@ -1,6 +1,7 @@
 import type { ChatUsage, ChatUsageContext } from '../../shared/chat/chat.js'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
+import { promptTokensOf } from '../../shared/chat/chat.js'
 
 /**
  * What a request cost and what it was made of. Split out of the run engine because none of it touches
@@ -64,7 +65,7 @@ export const withContextBreakdown = (
     return usage
   }
 
-  const prompt = usage.input + usage.cacheRead + usage.cacheWrite
+  const prompt = promptTokensOf(usage)
 
   if (prompt <= 0) {
     return usage
@@ -82,7 +83,7 @@ export const withContextBreakdown = (
     context,
     totals: {
       ...totals,
-      context: splitOf(totals.input + totals.cacheRead + totals.cacheWrite, fixed, requests),
+      context: splitOf(promptTokensOf(totals), fixed, requests),
     },
   }
 }

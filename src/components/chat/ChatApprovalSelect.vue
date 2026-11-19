@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, markRaw } from 'vue'
+import ITablerShieldCheck from '~icons/tabler/shield-check'
+import ITablerShieldHalf from '~icons/tabler/shield-half'
+import ITablerShieldQuestion from '~icons/tabler/shield-question'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 
 /**
@@ -10,7 +13,13 @@ import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 
 type ApprovalMode = 'partial' | 'ask' | 'allow'
 
-const modes: readonly ApprovalMode[] = ['partial', 'ask', 'allow']
+const icons = {
+  partial: markRaw(ITablerShieldHalf),
+  ask: markRaw(ITablerShieldQuestion),
+  allow: markRaw(ITablerShieldCheck),
+}
+
+const modes = Object.keys(icons) as readonly ApprovalMode[]
 
 const { t } = useI18n()
 
@@ -18,9 +27,12 @@ const options = computed(() =>
   modes.map((mode) => ({
     label: t(`chat.approvalMode.modes.${mode}.label`),
     value: mode,
+    icon: icons[mode],
     description: t(`chat.approvalMode.modes.${mode}.description`),
   })),
 )
+
+const currentIcon = computed(() => icons[appSettings.value.toolApprovalMode])
 
 const change = (value: unknown) => {
   if (modes.includes(value as ApprovalMode)) {
@@ -39,16 +51,11 @@ const change = (value: unknown) => {
     :options="options"
     :fill-trigger-width="false"
     :placeholder="t('chat.approvalMode.label')"
+    :data-agent-confirm="t('chat.approvalMode.confirm')"
     @update:model-value="change"
   >
     <template #prefix>
-      <ITablerShieldLock class="size-3.5" />
+      <component :is="currentIcon" class="size-3.5" />
     </template>
   </PSelect>
 </template>
-
-<style>
-.chat-approval-select > .pxd-button {
-  border-end-start-radius: var(--radius-lg);
-}
-</style>

@@ -233,5 +233,16 @@ export const providerFetch: typeof fetch = async (input, init) => {
 
   watchdog.beat()
 
+  // The SDK keeps the sentence but not the address that answered it, and the address is what tells a
+  // 404 from a wrong base URL or a route the gateway does not serve. The run's own log line names
+  // the provider and model that were asked for.
+  if (!response.ok) {
+    const status = response.statusText
+      ? `${response.status} ${response.statusText}`
+      : response.status
+
+    logWarn('provider', `the provider answered ${status} for ${url}`)
+  }
+
   return watchStream(response, url, caller, watchdog)
 }

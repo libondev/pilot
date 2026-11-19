@@ -21,12 +21,13 @@
   "main": "dist-electron/main/index.js",
   "scripts": {
     "dev": "vp dev",
-    "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.node.json",
+    "test": "vp test run",
     "build": "vue-tsc --noEmit && tsc -p tsconfig.node.json && vp pack && vp build && electron-builder",
+    "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.node.json",
     "preview": "vp preview",
     "prepare": "vp config",
-    "check": "vp check --fix",
     "lint": "vp lint --fix",
+    "fix": "vp check --fix",
     "fmt": "vp fmt"
   },
   "dependencies": {

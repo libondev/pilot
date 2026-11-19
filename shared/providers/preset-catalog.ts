@@ -2,6 +2,7 @@ import type { ChatThinkingLevel } from '../chat/chat.js'
 import type { ModelDefinition } from './model-provider-schema.js'
 import type { Model, Provider } from '@opencode-ai/models'
 import { modelThinkingLevels } from '../chat/chat.js'
+import { modelCostRatesOf } from './model-catalog.js'
 
 /**
  * Where a built-in preset gets its models. The list is not written by hand: a vendor renames and
@@ -24,6 +25,7 @@ export const presetCatalogProviders: Readonly<Record<string, string>> = {
   mimo: 'xiaomi-token-plan-cn',
   openai: 'openai',
   opencode: 'opencode',
+  'opencode-go': 'opencode-go',
   openrouter: 'openrouter',
 }
 
@@ -106,6 +108,7 @@ type Candidate = {
 
 const candidateOf = (id: string, model: Model): Candidate => {
   const levels = thinkingLevelsOf(model)
+  const cost = modelCostRatesOf(model.cost)
 
   return {
     id,
@@ -116,6 +119,7 @@ const candidateOf = (id: string, model: Model): Candidate => {
       name: model.name,
       ...(model.limit.context > 0 ? { contextWindow: model.limit.context } : {}),
       ...(model.limit.output > 0 ? { maxTokens: model.limit.output } : {}),
+      ...(cost ? { cost } : {}),
       ...(levels.length > 0 ? { thinkingLevels: levels } : {}),
       modalities: { input: [...model.modalities.input], output: [...model.modalities.output] },
     },

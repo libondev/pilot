@@ -9,6 +9,7 @@ import {
   createReadTool,
   createWriteTool,
 } from '@earendil-works/pi-coding-agent'
+import { bashToolOptions } from './bash-windows.js'
 
 /**
  * pi's file tools, one module each so they sit in the same list and the same toggles as the custom
@@ -99,5 +100,19 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
   group: 'workspace',
   locked: definition.locked === true,
   core: definition.core !== false,
-  create: (host) => withResolvedPath(definition.create(host.cwd), host.resolvePath),
+  create: (host) => {
+    // The run hands either a record or a function of its own; the hook reads it once per spawn
+    const env = host.env
+    const tool =
+      definition.name === 'bash'
+        ? createBashTool(
+            host.cwd,
+            // Windows hands the shell a script through the command line, which rewrites its
+            // backslashes; this reads it from a file instead, and fixes the output code page
+            bashToolOptions(typeof env === 'function' ? env : () => env ?? {}),
+          )
+        : definition.create(host.cwd)
+
+    return withResolvedPath(tool, host.resolvePath)
+  },
 }))

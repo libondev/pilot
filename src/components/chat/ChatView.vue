@@ -5,17 +5,19 @@ import type {
   ChatRollbackOutcome,
   ChatRollbackRestore,
 } from '../../../shared/chat/chat.js'
-import type { BubbleGroup, TocItem, VirtualListScrollSource } from 'pxd'
+import type { BubbleGroup, ListOptionEntry, TocItem, VirtualListScrollSource } from 'pxd'
 import { useHotkey } from '@tanstack/vue-hotkeys'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ITablerChevronLeft from '~icons/tabler/chevron-left'
 import ITablerChevronRight from '~icons/tabler/chevron-right'
+import ITablerCopy from '~icons/tabler/copy'
+import ITablerDots from '~icons/tabler/dots'
 import ITablerDownload from '~icons/tabler/download'
 import ITablerPlayerPlay from '~icons/tabler/player-play'
+import ITablerReload from '~icons/tabler/reload'
 import ITablerUpload from '~icons/tabler/upload'
-import { imagesOf } from '../../../shared/chat/chat.js'
-import { isAttachableImage } from '../../composables/chat/attachments.js'
+import { imagesOf, outputRateOf } from '../../../shared/chat/chat.js'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
 import { renameChatSession, setChatArchived } from '../../composables/chat/conversations.js'
 import { bindImageViewer, imageViewerItems } from '../../composables/chat/image-viewer.js'
@@ -25,19 +27,22 @@ import {
   requestError,
   sessions,
 } from '../../composables/chat/state.js'
+import { useChatDrop } from '../../composables/chat/use-chat-drop.js'
+import { useChatTransfer } from '../../composables/chat/use-chat-transfer.js'
+import { useReplyActions } from '../../composables/chat/use-reply-actions.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { appSettings } from '../../composables/use-app-settings.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
-import { electronApi } from '../../ipc/electron-api.js'
 import ChatComposer from './ChatComposer.vue'
 import ChatImageChips from './ChatImageChips.vue'
-import ChatParts from './ChatParts.vue'
 import ChatRefreshContextDialog from './ChatRefreshContextDialog.vue'
+import ChatReply from './ChatReply.vue'
 import ChatRollbackDialog from './ChatRollbackDialog.vue'
 import ChatRunPanels from './ChatRunPanels.vue'
 import ChatTocRail from './ChatTocRail.vue'
+import { createMessageCapabilities, suggestionsFor } from './message-capabilities.js'
 
 interface ChatTocEntry {
   id: string
@@ -87,77 +92,12 @@ const restoreChat = () => {
   }
 }
 
-// Drops are counted rather than flagged: every child the pointer crosses sends its own enter/leave
-const dragDepth = ref(0)
-const dragActive = computed(() => dragDepth.value > 0)
-
-const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes('Files') === true
-
-const onDragEnter = (event: DragEvent) => {
-  if (archived.value || !isFileDrag(event)) {
-    return
-  }
-
-  event.preventDefault()
-  dragDepth.value += 1
-}
-
-const onDragOver = (event: DragEvent) => {
-  if (!isFileDrag(event)) {
-    return
-  }
-
-  // Only a target that cancelled the drag receives the drop
-  event.preventDefault()
-
-  if (event.dataTransfer) {
-    event.dataTransfer.dropEffect = 'copy'
-  }
-}
-
-const onDragLeave = (event: DragEvent) => {
-  if (isFileDrag(event)) {
-    dragDepth.value = Math.max(0, dragDepth.value - 1)
-  }
-}
-
-/**
- * A drop lands in the composer as the picture itself for an image, and as a mention for anything
- * else — the same split a paste makes.
- */
-const onDrop = (event: DragEvent) => {
-  dragDepth.value = 0
-
-  if (!isFileDrag(event)) {
-    return
-  }
-
-  event.preventDefault()
-
-  if (archived.value) {
-    return
-  }
-
-  const dropped = Array.from(event.dataTransfer?.items ?? []).flatMap((item) => {
-    const file = item.kind === 'file' ? item.getAsFile() : null
-
-    return file ? [file] : []
-  })
-
-  // The path has to be read while the drop is handled: a File in the sandboxed renderer carries none
-  const paths = dropped.flatMap((file) => {
-    if (isAttachableImage(file)) {
-      return []
-    }
-
-    const path = electronApi?.getPathForFile(file) ?? ''
-
-    return path ? [path] : []
-  })
-
-  void composerRef.value?.addDroppedImages(dropped.filter(isAttachableImage))
-  void composerRef.value?.addDroppedPaths(paths)
-}
+// Dropping onto the chat is a rule of its own, in use-chat-drop.ts
+const { dragActive, onDragEnter, onDragOver, onDragLeave, onDrop } = useChatDrop({
+  disabled: () => archived.value,
+  addImages: (files) => void composerRef.value?.addDroppedImages(files),
+  addPaths: (paths) => void composerRef.value?.addDroppedPaths(paths),
+})
 
 // The sidebar knows every stored conversation; a draft is only in the open instance, which is why
 // the container falls back to it when the list has nothing yet.
@@ -318,12 +258,29 @@ const open = (id: string | undefined) => {
   return chat.open(id)
 }
 
-/** A prompt's images: they sit below its text, in the order they were attached. */
-const durationText = (ms: number) => t('chat.duration', { seconds: (ms / 1000).toFixed(1) })
+const durationText = (ms: number) => {
+  const seconds = ms / 1000
 
-// `ms` is the token span, not the request: the wait for the first token is not part of the rate
-const speedText = (output: number, ms: number) =>
-  t('chat.outputSpeed', { rate: (output / (ms / 1000)).toFixed(1) })
+  if (seconds < 60) {
+    return t('chat.duration', { seconds: seconds.toFixed(1) })
+  }
+
+  const total = Math.floor(seconds)
+  const minutes = Math.floor(total / 60) % 60
+  const rest = total % 60
+  const hours = Math.floor(total / 3600)
+
+  return hours
+    ? t('chat.durationHours', { hours, minutes, seconds: rest })
+    : t('chat.durationMinutes', { minutes, seconds: rest })
+}
+
+/** The reply's stored rate, localised; nothing to show when it recorded no generation time. */
+const rateText = (message: ChatMessage) => {
+  const rate = outputRateOf(message)
+
+  return rate === undefined ? undefined : t('chat.outputSpeed', { rate: rate.toFixed(1) })
+}
 
 const completedText = (iso: string) => {
   const at = new Date(iso)
@@ -347,148 +304,106 @@ const sendSuggestion = (text: string) => {
   void chat.send(text, '', false, [], true)
 }
 
-/** The follow-ups stored on a finished reply; anything else on its parts is a step, not a button. */
-const suggestionsFor = (item: ChatMessage) =>
-  (item.parts ?? []).flatMap((part) => (part.type === 'suggestions' ? part.items : []))
+// --- what a message offers ----------------------------------------------------------------------
 
-// --- regenerate and edit -------------------------------------------------------------------------
+const hasStoredSession = computed(() => !isDraft.value)
 
-// Only the last reply can be regenerated and only a prompt edited: both cut the conversation, and a
-// reply in flight would be cut by a run the main process is still holding.
-const lastReplyId = computed(() => {
-  if (chatStreaming.value) {
-    return undefined
-  }
+const isWritable = computed(() => !archived.value)
 
-  const last = chatItems.value.at(-1)
+const canInspectSession = computed(() => hasStoredSession.value && isWritable.value)
 
-  return last && !('kind' in last) && last.role === 'assistant' ? last.id : undefined
+const draftCatalogFailed = computed(() => isDraft.value && Boolean(chatCatalog.value.error))
+const draftWithoutModel = computed(() => isDraft.value && modelUnavailable.value)
+
+// --- what a message offers ----------------------------------------------------------------------
+//
+// The rules live in message-capabilities.ts; the page supplies the facts they read.
+
+const {
+  lastReplyId,
+  canRegenerate,
+  canContinue,
+  canForkReply,
+  canShowSuggestions,
+  canRewind,
+  canEditPrompt,
+  hasReplyText,
+  hasVariants,
+} = createMessageCapabilities({
+  items: chatItems,
+  streaming: chatStreaming,
+  writable: isWritable,
+  editing: composerEditing,
+  followUps: computed(() => appSettings.value.followUpSuggestions),
 })
 
-const lastPromptId = computed(() => {
-  if (chatStreaming.value) {
-    return undefined
-  }
+// --- reply actions ------------------------------------------------------------------------------
 
-  return chatItems.value.findLast((item) => !('kind' in item) && item.role === 'user')?.id
+const { regenerating, regenerate, continuing, continueReply, switchingVariant, switchVariant } =
+  useReplyActions({
+    chat,
+    sessionId: () => activeChat.value?.session.id,
+    lastReplyId,
+    streaming: chatStreaming,
+    stickToBottom: () => bubbleGroupRef.value?.forceStickToBottom(),
+  })
+
+// --- header menu actions -------------------------------------------------------------------------
+
+const { menuError, exporting, importing, copySessionId, exportChat, importChat } = useChatTransfer({
+  sessionId: () => props.sessionId ?? activeChat.value?.session.id,
 })
 
-const regenerating = ref(false)
+/**
+ * The header holds one menu for the occasional actions, so a new one costs an entry instead of
+ * another icon. Each keeps the condition that used to decide its button.
+ */
+const headerActions = computed<ListOptionEntry[]>(() => {
+  const entries: ListOptionEntry[] = []
 
-const regenerate = (messageId: string) => {
-  const sessionId = activeChat.value?.session.id
-
-  if (!sessionId || regenerating.value || messageId !== lastReplyId.value) {
-    return
+  if (canInspectSession.value) {
+    entries.push({
+      label: t('chat.refreshContext.title'),
+      value: 'refresh',
+      icon: markRaw(ITablerReload),
+      disabled: chatStreaming.value,
+    })
   }
 
-  regenerating.value = true
-  bubbleGroupRef.value?.forceStickToBottom()
-  void chat.regenerate().finally(() => {
-    regenerating.value = false
+  if (hasStoredSession.value) {
+    entries.push({
+      label: t('chat.copySessionId'),
+      value: 'copy-id',
+      icon: markRaw(ITablerCopy),
+    })
+
+    entries.push({
+      label: t('chat.exportChat'),
+      value: 'export',
+      icon: markRaw(ITablerDownload),
+      disabled: exporting.value,
+    })
+  }
+
+  entries.push({
+    label: t('chat.importChat'),
+    value: 'import',
+    icon: markRaw(ITablerUpload),
+    disabled: importing.value,
   })
-}
 
-const continuing = ref(false)
+  return entries
+})
 
-const continueReply = (messageId: string) => {
-  if (continuing.value || messageId !== lastReplyId.value) {
-    return
-  }
-
-  continuing.value = true
-  bubbleGroupRef.value?.forceStickToBottom()
-  void chat.continueReply().finally(() => {
-    continuing.value = false
-  })
-}
-
-const switchingVariant = ref(false)
-
-/** The box a bubble scrolls in: the nearest ancestor that actually scrolls. */
-const scrollParentOf = (element: HTMLElement) => {
-  for (let node = element.parentElement; node; node = node.parentElement) {
-    const overflow = getComputedStyle(node).overflowY
-
-    if ((overflow === 'auto' || overflow === 'scroll') && node.scrollHeight > node.clientHeight) {
-      return node
-    }
-  }
-
-  return undefined
-}
-
-const switchVariant = async (messageId: string, direction: -1 | 1, event?: MouseEvent) => {
-  if (switchingVariant.value || chatStreaming.value) {
-    return
-  }
-
-  switchingVariant.value = true
-
-  // Two answers to one question rarely have the same length, so the bubble changes height under the
-  // pointer. When its start is already scrolled past, the reader is looking at the end of it — the
-  // row this button lives in — so that end is what has to stay put; the list itself keeps scrollTop,
-  // which would otherwise move the row out from under the click.
-  const bubble = (event?.currentTarget as HTMLElement | null)?.closest<HTMLElement>('[data-index]')
-  const container = bubble ? scrollParentOf(bubble) : undefined
-  const before = bubble?.getBoundingClientRect()
-  const pastTop = before && container ? before.top < container.getBoundingClientRect().top : false
-
-  try {
-    await chat.switchVariant(messageId, direction)
-
-    if (bubble && container && before && pastTop) {
-      await nextTick()
-      container.scrollTop += bubble.getBoundingClientRect().height - before.height
-    }
-  } finally {
-    switchingVariant.value = false
-  }
-}
-
-// --- export and import ---------------------------------------------------------------------------
-
-const archiveError = ref('')
-const exporting = ref(false)
-const importing = ref(false)
-
-const exportChat = async () => {
-  const id = activeChat.value?.session.id
-
-  if (!id || exporting.value) {
-    return
-  }
-
-  archiveError.value = ''
-  exporting.value = true
-
-  try {
-    await electronApi?.chat.exportChat(id)
-  } catch (cause) {
-    archiveError.value = errorText(cause)
-  } finally {
-    exporting.value = false
-  }
-}
-
-const importChat = async () => {
-  if (importing.value) {
-    return
-  }
-
-  archiveError.value = ''
-  importing.value = true
-
-  try {
-    const id = await electronApi?.chat.importChat(t('chat.importedTitle'))
-
-    if (id) {
-      await router.push(`/sessions/${id}`)
-    }
-  } catch (cause) {
-    archiveError.value = errorText(cause)
-  } finally {
-    importing.value = false
+const runHeaderAction = (value: unknown) => {
+  if (value === 'refresh') {
+    refreshConfirm.value = true
+  } else if (value === 'copy-id') {
+    void copySessionId()
+  } else if (value === 'export') {
+    void exportChat()
+  } else if (value === 'import') {
+    void importChat()
   }
 }
 
@@ -592,7 +507,7 @@ onMounted(() => {
       </h1>
 
       <PButton
-        v-if="!isDraft && !archived"
+        v-if="canInspectSession"
         icon
         size="xs"
         variant="ghost"
@@ -604,56 +519,28 @@ onMounted(() => {
         <ITablerFileDiff class="text-sm" />
       </PButton>
 
-      <PButton
-        v-if="!isDraft && !archived"
-        icon
-        size="xs"
-        variant="ghost"
-        class="text-gray-900"
-        :disabled="chatStreaming"
-        :title="t('chat.refreshContext.title')"
-        :aria-label="t('chat.refreshContext.title')"
-        @click="refreshConfirm = true"
-      >
-        <ITablerReload class="text-sm" />
-      </PButton>
-
-      <PButton
-        v-if="!isDraft"
-        icon
-        size="xs"
-        variant="ghost"
-        class="text-gray-900"
-        :disabled="exporting"
-        :title="t('chat.exportChat')"
-        :aria-label="t('chat.exportChat')"
-        @click="exportChat"
-      >
-        <ITablerDownload class="text-sm" />
-      </PButton>
-
-      <PButton
-        icon
-        size="xs"
-        variant="ghost"
-        class="text-gray-900"
-        :disabled="importing"
-        :title="t('chat.importChat')"
-        :aria-label="t('chat.importChat')"
-        @click="importChat"
-      >
-        <ITablerUpload class="text-sm" />
-      </PButton>
+      <PMenu position="bottom-end" :options="headerActions" @change="runHeaderAction">
+        <PButton
+          icon
+          size="xs"
+          variant="ghost"
+          class="text-gray-900"
+          :title="t('chat.moreActions')"
+          :aria-label="t('chat.moreActions')"
+        >
+          <ITablerDots class="text-sm" />
+        </PButton>
+      </PMenu>
     </header>
 
-    <div class="relative flex flex-1 min-h-0">
+    <div class="relative flex-1 min-h-0">
       <ChatTocRail :data="tocData" :source="scrollSource" />
 
-      <PNote v-if="isDraft && chatCatalog.error" variant="error" class="mx-2 mbs-2">
+      <PNote v-if="draftCatalogFailed" variant="error" class="mx-2 mbs-2">
         {{ errorText(chatCatalog.error) }}
       </PNote>
 
-      <PNote v-else-if="isDraft && modelUnavailable" variant="warning" class="mx-2 mbs-2">
+      <PNote v-else-if="draftWithoutModel" variant="warning" class="mx-2 mbs-2">
         {{ t('chat.noModels') }}
 
         <template #action>
@@ -663,7 +550,7 @@ onMounted(() => {
 
       <PNote v-if="bannerError" variant="error" class="mx-2 mbs-2">{{ bannerError }}</PNote>
 
-      <PNote v-if="archiveError" variant="error" class="mx-2 mbs-2">{{ archiveError }}</PNote>
+      <PNote v-if="menuError" variant="error" class="mx-2 mbs-2">{{ menuError }}</PNote>
 
       <PBubbleGroup
         ref="bubbleGroupRef"
@@ -679,7 +566,7 @@ onMounted(() => {
             variant="ghost"
             class="min-h-[4.25rem]"
           >
-            <ChatParts
+            <ChatReply
               v-if="chatParts.length"
               :message-id="chatReplyId ?? '__streaming__'"
               :parts="chatParts"
@@ -693,14 +580,14 @@ onMounted(() => {
             />
           </PBubble>
 
+          <!-- Not memoized by id: a variant switch rewrites this row's parts under the same id -->
           <PBubble
             v-else
-            v-memo="[item.id]"
             :role="item.role"
             :variant="item.role === 'user' ? 'secondary' : 'ghost'"
             class="min-h-[4.25rem]"
           >
-            <ChatParts v-if="item.role === 'assistant'" :message-id="item.id" :parts="item.parts" />
+            <ChatReply v-if="item.role === 'assistant'" :message-id="item.id" :parts="item.parts" />
 
             <div v-else class="flex flex-col gap-2">
               <template v-if="item.content">{{ item.content }}</template>
@@ -725,19 +612,7 @@ onMounted(() => {
             </PNote>
 
             <template v-if="item.role === 'assistant'" #footer>
-              <div
-                v-if="
-                  appSettings.followUpSuggestions &&
-                  !archived &&
-                  !composerEditing &&
-                  item.id === lastReplyId &&
-                  !item.error &&
-                  !item.stopped &&
-                  !item.interrupted &&
-                  suggestionsFor(item).length
-                "
-                class="flex flex-wrap gap-1.5 ps-2 -mbs-1 mbe-3"
-              >
+              <div v-if="canShowSuggestions(item)" class="flex flex-wrap gap-1.5 ps-2 -mbs-1 mbe-3">
                 <PButton
                   v-for="suggestion in suggestionsFor(item)"
                   :key="suggestion.text"
@@ -749,8 +624,10 @@ onMounted(() => {
                 </PButton>
               </div>
 
-              <div class="flex items-center gap-1 text-foreground-secondary flex-wrap ps-2 -mbs-2">
-                <template v-if="(item.variantCount ?? 1) > 1">
+              <div
+                class="flex items-center gap-1 text-foreground-secondary flex-wrap ps-2.5 -mbs-2"
+              >
+                <template v-if="hasVariants(item)">
                   <PButton
                     icon
                     size="xxs"
@@ -778,8 +655,18 @@ onMounted(() => {
                   </PButton>
                 </template>
 
+                <PCopyButton
+                  v-if="hasReplyText(item)"
+                  icon
+                  size="xxs"
+                  variant="ghost"
+                  class="text-gray-900"
+                  :title="t('chat.copy')"
+                  :content="item.content"
+                />
+
                 <PButton
-                  v-if="lastReplyId === item.id && !archived"
+                  v-if="canRegenerate(item)"
                   icon
                   size="xxs"
                   variant="ghost"
@@ -791,13 +678,7 @@ onMounted(() => {
                 </PButton>
 
                 <PButton
-                  v-if="
-                    lastReplyId === item.id &&
-                    !archived &&
-                    item.content &&
-                    !item.error &&
-                    !item.interrupted
-                  "
+                  v-if="canContinue(item)"
                   icon
                   size="xxs"
                   variant="ghost"
@@ -808,18 +689,8 @@ onMounted(() => {
                   <ITablerPlayerPlay class="text-gray-900" />
                 </PButton>
 
-                <PCopyButton
-                  v-if="!item.error && item.content"
-                  icon
-                  size="xxs"
-                  variant="ghost"
-                  class="text-gray-900"
-                  :text="item.content"
-                  :title="t('chat.copy')"
-                />
-
                 <PButton
-                  v-if="!item.error && item.content && !archived"
+                  v-if="canForkReply(item)"
                   icon
                   size="xxs"
                   variant="ghost"
@@ -830,22 +701,12 @@ onMounted(() => {
                   <ITablerGitFork class="text-gray-900" />
                 </PButton>
 
-                <span v-if="item.usage?.totalTokens" class="meta-info-item">
-                  {{
-                    $t(
-                      'chat.tokens',
-                      { count: $n(item.usage.totalTokens, 'tokens') },
-                      item.usage.totalTokens,
-                    )
-                  }}
-                </span>
-
-                <span v-if="item.durationMs" class="meta-info-item">
+                <span v-if="item.durationMs" class="meta-info-item ms-1">
                   {{ durationText(item.durationMs) }}
                 </span>
 
-                <span v-if="item.usage?.output && item.decodeMs" class="meta-info-item">
-                  {{ speedText(item.usage.output, item.decodeMs) }}
+                <span v-if="rateText(item)" class="meta-info-item">
+                  {{ rateText(item) }}
                 </span>
 
                 <span v-if="item.model" class="meta-info-item">
@@ -858,7 +719,7 @@ onMounted(() => {
 
             <template v-else-if="item.role === 'user'" #footer>
               <PButton
-                v-if="!chatStreaming && !archived"
+                v-if="canRewind"
                 icon
                 size="xxs"
                 variant="ghost"
@@ -870,7 +731,7 @@ onMounted(() => {
               </PButton>
 
               <PButton
-                v-if="lastPromptId === item.id && !archived"
+                v-if="canEditPrompt(item)"
                 icon
                 size="xxs"
                 variant="ghost"
@@ -886,7 +747,7 @@ onMounted(() => {
                 size="xxs"
                 variant="ghost"
                 class="text-gray-900"
-                :text="item.content"
+                :content="item.content"
                 :title="t('chat.copy')"
               />
             </template>
@@ -895,7 +756,7 @@ onMounted(() => {
       </PBubbleGroup>
     </div>
 
-    <div class="max-w-[60rem] max-w- flex flex-col px-2 pbe-2 gap-2 mx-auto w-full">
+    <div class="max-w-[60rem] max-w- flex flex-col px-2 pbe-2 gap-1 mx-auto w-full">
       <PNote v-if="archived" :text="t('chat.archivedNotice')">
         <template #action>
           <PButton size="xs" @click="restoreChat">{{ t('chat.unarchive') }}</PButton>
@@ -923,11 +784,12 @@ onMounted(() => {
 </template>
 
 <style>
-.pxd-stick-to-bottom {
+.pxd-stick-to-bottom--wrapper {
   padding-inline: 0.5rem;
   padding-block-end: 2rem;
 }
 
+.pxd-stick-to-bottom .pxd-fader--item,
 .pxd-stick-to-bottom--content {
   --container-max-width: 58rem;
   max-width: var(--container-max-width);
@@ -937,10 +799,6 @@ onMounted(() => {
 [data-role='assistant'] .pxd-bubble--content,
 [data-role='assistant'] .pxd-bubble--wrapper {
   width: 100%;
-}
-
-.pxd-bubble--content {
-  font-size: 0.9375rem;
 }
 
 .pxd-mention--chip {

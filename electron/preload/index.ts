@@ -27,6 +27,14 @@ import type {
 import type { FilePreviewResult } from '../../shared/files/file-preview.js'
 import type { GitFileRequest, GitFileText, GitWorkspaceChanges } from '../../shared/git/changes.js'
 import type {
+  HookConfig,
+  HookInput,
+  HookNotice,
+  HookRunRecord,
+  HookState,
+} from '../../shared/hooks/types.js'
+import type { AgentUiCall, AgentUiReply } from '../../shared/ipc/agent-ui.js'
+import type {
   ChromeColors,
   CredentialStatus,
   ElectronApi,
@@ -48,6 +56,7 @@ import type {
 } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
+import type { WebFetchProviderId } from '../../shared/tools/web-fetch.js'
 import type { WebSearchProviderId } from '../../shared/tools/web-search.js'
 import { ipcRenderer, contextBridge, webUtils, type IpcRendererEvent } from 'electron'
 import { ipcChannels } from '../../shared/ipc/channels.js'
@@ -96,6 +105,12 @@ const api: ElectronApi = {
     list: () => invoke<ToolInfo[]>(ipcChannels.tools.list),
     saveSearchKey: (provider: WebSearchProviderId, apiKey: string) =>
       invoke<void>(ipcChannels.tools.searchKey, provider, apiKey),
+    saveFetchKey: (provider: WebFetchProviderId, apiKey: string) =>
+      invoke<void>(ipcChannels.tools.fetchKey, provider, apiKey),
+  },
+  ui: {
+    onCall: (callback: (call: AgentUiCall) => void) => subscribe(ipcChannels.ui.call, callback),
+    reply: (reply: AgentUiReply) => ipcRenderer.send(ipcChannels.ui.reply, reply),
   },
   mcp: {
     get: () => invoke<McpState>(ipcChannels.mcp.get),
@@ -104,6 +119,25 @@ const api: ElectronApi = {
     restart: (id: string) => invoke<McpState>(ipcChannels.mcp.restart, id),
     authorize: (id: string) => invoke<McpState>(ipcChannels.mcp.authorize, id),
     onChange: (callback: (state: McpState) => void) => subscribe(ipcChannels.mcp.changed, callback),
+  },
+  hooks: {
+    get: () => invoke<FileState<HookState>>(ipcChannels.hooks.get),
+    save: (config: HookConfig) => invoke<FileState<HookState>>(ipcChannels.hooks.save, config),
+    delete: (id: string) => invoke<FileState<HookState>>(ipcChannels.hooks.delete, id),
+    onChange: (callback: (state: FileState<HookState>) => void) =>
+      subscribe(ipcChannels.hooks.changed, callback),
+    onRecord: (callback: (records: HookRunRecord[]) => void) =>
+      subscribe(ipcChannels.hooks.records, callback),
+    onNotice: (callback: (notice: HookNotice) => void) =>
+      subscribe(ipcChannels.hooks.notice, callback),
+    runs: () => invoke<HookRunRecord[]>(ipcChannels.hooks.runs),
+    clearRecords: () => invoke<FileState<HookState>>(ipcChannels.hooks.clearRecords),
+    trust: (root: string) => invoke<FileState<HookState>>(ipcChannels.hooks.trust, root),
+    untrust: (root: string) => invoke<FileState<HookState>>(ipcChannels.hooks.untrust, root),
+    test: (id: string, sample: HookInput) =>
+      invoke<HookRunRecord>(ipcChannels.hooks.test, id, sample),
+    expandPrompt: (text: string) =>
+      invoke<{ text: string; blockReason?: string }>(ipcChannels.hooks.expandPrompt, text),
   },
   instructions: {
     pick: () => invoke<string[]>(ipcChannels.instructions.pick),

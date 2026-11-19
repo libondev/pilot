@@ -3,8 +3,8 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { chatImageExtensionOf } from '../../shared/chat/chat.js'
 import { readMessageImage } from '../../shared/chat/chat-store.js'
+import { chatImageExtensionOf } from '../../shared/chat/chat.js'
 import { pickSavePath } from './dialogs.js'
 
 /**

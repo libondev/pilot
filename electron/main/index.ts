@@ -33,6 +33,10 @@ import { registerCredentials } from './credentials.js'
 import { registerDownloads } from './downloads.js'
 import { registerFilePreview } from './file-preview.js'
 import { registerGitDiff } from './git-diff.js'
+import { dispatch } from './hooks/dispatch.js'
+import { stopHookWatchers } from './hooks/file-watch.js'
+import { registerHooks, stopHooks } from './hooks/index.js'
+import { clearAllSessionHooks } from './hooks/session-hooks.js'
 import { registerInstructions } from './instructions.js'
 import { logError, logInfo, registerLogs } from './log.js'
 import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
@@ -41,7 +45,9 @@ import { registerSettings } from './settings.js'
 import { disposeSkillSources } from './skill-remote.js'
 import { registerSkills } from './skills.js'
 import { prepareToolPath } from './tool-path.js'
+import { sweepBashScripts } from './tools/bash-windows.js'
 import { registerTools } from './tools/index.js'
+import { registerAgentUi } from './ui-bridge.js'
 import { registerWorkspaceFiles } from './workspace-files.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -350,6 +356,7 @@ ipcMain.on(ipcChannels.window.setTrayText, (_event, text: unknown) => {
 
 void app.whenReady().then(async () => {
   prepareToolPath()
+  sweepBashScripts()
   registerLogs()
   logInfo('app', 'started', {
     version: app.getVersion(),
@@ -363,12 +370,14 @@ void app.whenReady().then(async () => {
   registerModelProviders()
   registerMcp()
   registerTools()
+  registerAgentUi()
   registerInstructions()
   registerSkills()
   registerCommands()
   registerWorkspaceFiles()
   registerFilePreview()
   registerGitDiff()
+  registerHooks()
   registerChatSessions()
 
   await createWindow()
@@ -400,10 +409,25 @@ app.on('before-quit', (event) => {
     Promise.all([
       stopMcpServers().catch((error) => logError('mcp', 'failed to stop servers on quit', error)),
       disposeSkillSources(),
+      dispatch(
+        'SessionEnd',
+        { hook_event_name: 'SessionEnd', reason: 'other' },
+        {
+          signal: new AbortController().signal,
+          sessionId: '',
+          runId: '',
+          cwd: process.cwd(),
+          roots: [],
+        },
+      ),
     ]),
     new Promise<void>((resolve) => setTimeout(resolve, 3000)),
   ]).finally(() => {
     cleanedUp = true
+
+    stopHooks()
+    stopHookWatchers()
+    clearAllSessionHooks()
 
     // A reply in flight is snapshotted once a second, and quitting is the one moment that can be
     // forced: without this the text after the last snapshot dies with the process

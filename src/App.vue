@@ -37,16 +37,6 @@ const hasSidebar = computed(() => route.meta.layout !== false)
   zoom: var(--app-zoom, 1);
 }
 
-body .pxd-modal {
-  zoom: var(--app-zoom, 1);
-  max-height: min(calc(800px / var(--app-zoom, 1)), calc(80dvh / var(--app-zoom, 1)));
-}
-
-body .pxd-popover--wrapper .pxd-popover--container {
-  zoom: var(--app-zoom, 1);
-  max-height: min(calc(800px / var(--app-zoom, 1)), calc(80dvh / var(--app-zoom, 1)));
-}
-
 body .pxd-message {
   zoom: var(--app-zoom, 1);
 }

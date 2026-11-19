@@ -20,7 +20,7 @@ import type {
 import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { AppError, errorPayload } from '../core/app-error.js'
+import { AppError } from '../core/app-error.js'
 import { chatDatabase, messagesColumns, sessionsColumns, transaction } from './chat-db.js'
 import { titleFromPrompt } from './chat-title.js'
 import {
@@ -32,7 +32,7 @@ import {
   parseChatTodos,
   parseChatUsageContext,
   parseChatUsageTotals,
-  partRefOf,
+  persistedPartOf,
 } from './chat.js'
 import { dropCheckpointsFrom } from './checkpoints.js'
 import { forgetDraftImages, pruneDraftImages } from './draft-images.js'
@@ -102,6 +102,7 @@ type MessageRow = {
   provider_id: string | null
   model_id: string | null
   parts: string | null
+  transcript: string | null
   created_at: string
   error: string | null
   interrupted: number
@@ -116,6 +117,7 @@ type MessageRow = {
   usage_totals: string | null
   duration_ms: number | null
   decode_ms: number | null
+  ttft_ms: number | null
   variant_index: number
   variant_count: number
 }
@@ -217,7 +219,7 @@ const storeParts = (
     }
   }
 
-  const refs = parts.map(partRefOf)
+  const refs = parts.map(persistedPartOf)
 
   return refs.length ? JSON.stringify(refs) : null
 }
@@ -225,10 +227,9 @@ const storeParts = (
 const messageOf = (row: MessageRow): ChatMessage => {
   const usage = usageOf(row)
   const parts = parseChatParts(row.parts)
-  // A stopped run is not a failure. Rows from before the mark existed carry `chat.aborted` as their
-  // error, so that code is read as the mark rather than dropped
-  const stopped =
-    Boolean(row.stopped) || Boolean(row.error && errorPayload(row.error)?.code === 'chat.aborted')
+  // A stopped run is not a failure, and the migration turned the rows that said so in their error
+  // into the mark, so the column is the only place a stop is read from
+  const stopped = Boolean(row.stopped)
   const error = row.error && !stopped ? row.error : undefined
 
   return {
@@ -247,6 +248,7 @@ const messageOf = (row: MessageRow): ChatMessage => {
       : {}),
     ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
     ...(typeof row.decode_ms === 'number' ? { decodeMs: row.decode_ms } : {}),
+    ...(typeof row.ttft_ms === 'number' ? { ttftMs: row.ttft_ms } : {}),
     ...(row.role === 'assistant'
       ? { variantIndex: row.variant_index ?? 0, variantCount: row.variant_count ?? 1 }
       : {}),
@@ -464,9 +466,12 @@ type NewMessage = {
   model?: ChatModelRef
   durationMs?: number
   decodeMs?: number
+  ttftMs?: number
   interrupted?: boolean
   /** The user stopped this reply; it is still part of the conversation. */
   stopped?: boolean
+  /** What this row sends to the model; null when it contributes no message of its own. */
+  transcript?: string
   /** False for the reply a run is still writing; finished by `finishRun`, by default. */
   finished?: boolean
   /** Set on a regenerated reply: which answer it is, and how many the prompt has. */
@@ -483,12 +488,12 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
   ]
   // The row names the picture parts, but the bytes can only be written once that row exists: their
   // foreign key points at it. So the insert lands first and the blobs follow.
-  const refs = parts.map(partRefOf)
+  const refs = parts.map(persistedPartOf)
 
   db.prepare(
     `insert into messages (${messagesColumns})
      values (?, ?, (select coalesce(max(seq), 0) + 1 from messages where session_id = ?),
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.sessionId,
@@ -510,9 +515,11 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     message.usage?.totals ? JSON.stringify(message.usage.totals) : null,
     message.durationMs ?? null,
     message.decodeMs ?? null,
+    message.ttftMs ?? null,
     message.finished === false ? 0 : 1,
     message.variantIndex ?? 0,
     message.variantCount ?? 1,
+    message.transcript ?? null,
   )
 
   storeParts(db, message.id, parts, 'merge')
@@ -561,7 +568,7 @@ export const readChatSession = (
     .prepare(
       `select id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped,
               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-              total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms,
+              total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms, ttft_ms,
               variant_index, variant_count
          from messages where session_id = ? and (finished = 1 or ? = 1) order by seq`,
     )
@@ -580,6 +587,15 @@ export const readChatSession = (
     todos: parseChatTodos(row.todos),
     ...(compaction ? { compaction } : {}),
   }
+}
+
+/** Just the timestamp a transcript export keys its cache on; no message rows are read. */
+export const sessionUpdatedAt = (id: string): string | undefined => {
+  const row = chatDatabase()
+    .prepare('select updated_at from sessions where id = ?')
+    .get(assertSessionId(id)) as { updated_at: string } | undefined
+
+  return row?.updated_at
 }
 
 /** The reply row a run writes into; its parts exist before the run ends, which is what a live window reads. */
@@ -679,6 +695,19 @@ export const readSessionSystemPrompt = (id: string): string | null => {
     .get(assertSessionId(id)) as { system_prompt: string | null } | undefined
 
   return row?.system_prompt ?? null
+}
+
+/**
+ * Every stored transcript of a conversation, keyed by the row that owns it. Read separately from
+ * `readChatSession` because the renderer never needs it: it is what the model is sent, not what the
+ * conversation shows.
+ */
+export const readSessionTranscript = (sessionId: string): Map<string, string | null> => {
+  const rows = chatDatabase()
+    .prepare('select id, transcript from messages where session_id = ?')
+    .all(assertSessionId(sessionId)) as { id: string; transcript: string | null }[]
+
+  return new Map(rows.map((row) => [row.id, row.transcript]))
 }
 
 /** Which build wrote the frozen prompt. Null on a conversation from before the stamp was tracked. */
@@ -894,23 +923,6 @@ const partsOfImages = (images: readonly ChatImage[] | undefined): ChatPart[] =>
     ...(image.name ? { name: image.name } : {}),
   }))
 
-/** Replaces a prompt's dynamic context part; a retry or an edit must not carry the old one. */
-export const setMessageContext = (sessionId: string, messageId: string, text: string) => {
-  const db = chatDatabase()
-  const row = db
-    .prepare('select parts from messages where id = ? and session_id = ?')
-    .get(messageId, assertSessionId(sessionId)) as { parts: string | null } | undefined
-
-  if (!row) {
-    return
-  }
-
-  const kept = (parseChatParts(row.parts) ?? []).filter((part) => part.type !== 'context')
-  const parts: ChatPart[] = [...kept, { id: randomUUID(), type: 'context', text }]
-
-  db.prepare('update messages set parts = ? where id = ?').run(JSON.stringify(parts), messageId)
-}
-
 // Stamped from the session row at open: that is the model this run reads and uses
 const openReply = (
   db: DatabaseSync,
@@ -1121,7 +1133,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       .all(sourceId, untilSeq) as MessageRow[]
     const insert = db.prepare(
       `insert into messages (${messagesColumns})
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     // The copy keeps the part ids its parts JSON names, so only the message id has to change
     const copyImages = db.prepare(
@@ -1157,10 +1169,13 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
         row.usage_totals,
         row.duration_ms,
         row.decode_ms,
+        row.ttft_ms,
         // The select only takes finished rows, so the copy writes the same value the default would
         1,
         row.variant_index,
         row.variant_count,
+        // The copy replays the same messages: its part ids are kept, so the refs still resolve
+        row.transcript,
       )
       copyImages.run(copyId, row.id)
     }
@@ -1204,12 +1219,15 @@ type ReplySnapshot = {
   providerId?: string
   modelId?: string
   parts?: ChatPart[]
+  /** The messages this answer sent; an archived answer comes back with the history it had. */
+  transcript?: string
   error?: string
   interrupted?: boolean
   stopped?: boolean
   usage?: ChatUsage
   durationMs?: number
   decodeMs?: number
+  ttftMs?: number
 }
 
 /** One conversation as a file; ids are left behind, seq is kept so variants can name their prompt. */
@@ -1233,6 +1251,8 @@ export type ChatArchive = {
     providerId?: string
     modelId?: string
     parts: ChatPart[]
+    /** What the row sends to the model; absent from a file written before it was stored. */
+    transcript?: string
     createdAt: string
     error?: string
     interrupted?: boolean
@@ -1240,6 +1260,7 @@ export type ChatArchive = {
     usage?: ChatUsage
     durationMs?: number
     decodeMs?: number
+    ttftMs?: number
     variantIndex: number
     variantCount: number
   }[]
@@ -1354,6 +1375,7 @@ export const exportChatSession = (sessionId: string): ChatArchive => {
       ...(row.provider_id ? { providerId: row.provider_id } : {}),
       ...(row.model_id ? { modelId: row.model_id } : {}),
       parts: attachImages(parseChatParts(row.parts) ?? [], images.get(row.id)),
+      ...(row.transcript ? { transcript: row.transcript } : {}),
       createdAt: row.created_at,
       ...(row.error ? { error: row.error } : {}),
       ...(row.interrupted ? { interrupted: true } : {}),
@@ -1361,6 +1383,7 @@ export const exportChatSession = (sessionId: string): ChatArchive => {
       ...(usage ? { usage } : {}),
       ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
       ...(typeof row.decode_ms === 'number' ? { decodeMs: row.decode_ms } : {}),
+      ...(typeof row.ttft_ms === 'number' ? { ttftMs: row.ttft_ms } : {}),
       variantIndex: row.variant_index ?? 0,
       variantCount: row.variant_count ?? 1,
     }
@@ -1465,6 +1488,7 @@ export const importChatSession = (archive: ChatArchive, fallbackTitle: string): 
         text: '',
         createdAt: message.createdAt || now,
         parts: message.parts,
+        ...(message.transcript ? { transcript: message.transcript } : {}),
         ...(message.error ? { error: message.error } : {}),
         ...(message.interrupted ? { interrupted: true } : {}),
         ...(message.stopped ? { stopped: true } : {}),
@@ -1474,6 +1498,7 @@ export const importChatSession = (archive: ChatArchive, fallbackTitle: string): 
           : {}),
         ...(typeof message.durationMs === 'number' ? { durationMs: message.durationMs } : {}),
         ...(typeof message.decodeMs === 'number' ? { decodeMs: message.decodeMs } : {}),
+        ...(typeof message.ttftMs === 'number' ? { ttftMs: message.ttftMs } : {}),
         variantIndex: Math.max(0, message.variantIndex),
         variantCount: Math.max(1, message.variantCount),
       })
@@ -1517,6 +1542,7 @@ const parseSnapshot = (text: string): ReplySnapshot | undefined => {
       ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
       ...(typeof value.modelId === 'string' ? { modelId: value.modelId } : {}),
       ...(Array.isArray(value.parts) ? { parts: value.parts as ChatPart[] } : {}),
+      ...(typeof value.transcript === 'string' ? { transcript: value.transcript } : {}),
       ...(typeof value.error === 'string' ? { error: value.error } : {}),
       ...(value.interrupted ? { interrupted: true } : {}),
       ...(value.stopped ? { stopped: true } : {}),
@@ -1525,6 +1551,7 @@ const parseSnapshot = (text: string): ReplySnapshot | undefined => {
         : {}),
       ...(typeof value.durationMs === 'number' ? { durationMs: value.durationMs } : {}),
       ...(typeof value.decodeMs === 'number' ? { decodeMs: value.decodeMs } : {}),
+      ...(typeof value.ttftMs === 'number' ? { ttftMs: value.ttftMs } : {}),
     }
   } catch {
     return undefined
@@ -1552,12 +1579,14 @@ const snapshotOf = (row: MessageRow): ReplySnapshot => {
     ...(row.provider_id ? { providerId: row.provider_id } : {}),
     ...(row.model_id ? { modelId: row.model_id } : {}),
     ...(row.parts ? { parts: parseChatParts(row.parts) ?? [] } : {}),
+    ...(row.transcript ? { transcript: row.transcript } : {}),
     ...(row.error ? { error: row.error } : {}),
     ...(row.interrupted ? { interrupted: true } : {}),
     ...(row.stopped ? { stopped: true } : {}),
     ...(usage ? { usage } : {}),
     ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
     ...(typeof row.decode_ms === 'number' ? { decodeMs: row.decode_ms } : {}),
+    ...(typeof row.ttft_ms === 'number' ? { ttftMs: row.ttft_ms } : {}),
   }
 }
 
@@ -1593,13 +1622,14 @@ const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnaps
   const usage = snapshot.usage
 
   db.prepare(
-    `update messages set parts = ?, provider_id = ?, model_id = ?, error = ?, interrupted = ?,
-         stopped = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
+    `update messages set parts = ?, transcript = ?, provider_id = ?, model_id = ?, error = ?,
+         interrupted = ?, stopped = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
          cache_write_tokens = ?, total_tokens = ?, context_breakdown = ?, usage_totals = ?,
-         duration_ms = ?, decode_ms = ?, created_at = ?, finished = 1
+         duration_ms = ?, decode_ms = ?, ttft_ms = ?, created_at = ?, finished = 1
        where id = ?`,
   ).run(
     storeParts(db, messageId, snapshot.parts ?? [], 'merge'),
+    snapshot.transcript ?? null,
     snapshot.providerId ?? null,
     snapshot.modelId ?? null,
     snapshot.error ?? null,
@@ -1614,6 +1644,7 @@ const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnaps
     usage?.totals ? JSON.stringify(usage.totals) : null,
     snapshot.durationMs ?? null,
     snapshot.decodeMs ?? null,
+    snapshot.ttftMs ?? null,
     snapshot.createdAt,
     messageId,
   )
@@ -1691,10 +1722,10 @@ export const beginRegenerateRun = (input: { sessionId: string; runId: string }) 
     const now = new Date().toISOString()
 
     db.prepare(
-      `update messages set parts = null, error = null, interrupted = 0, stopped = 0,
-           input_tokens = null, output_tokens = null, cache_read_tokens = null,
+      `update messages set parts = null, transcript = null, error = null, interrupted = 0,
+           stopped = 0, input_tokens = null, output_tokens = null, cache_read_tokens = null,
            cache_write_tokens = null, total_tokens = null, context_breakdown = null,
-           usage_totals = null, duration_ms = null, decode_ms = null, finished = 0,
+           usage_totals = null, duration_ms = null, decode_ms = null, ttft_ms = null, finished = 0,
            created_at = ?, variant_index = ?, variant_count = ?,
            provider_id = (select provider_id from sessions where id = ?),
            model_id = (select model_id from sessions where id = ?)
@@ -1813,11 +1844,13 @@ export const beginContinueRun = (input: { sessionId: string; runId: string }) =>
 
     touchSession(db, sessionId)
 
-    // The usage comes along so the reply keeps one set of totals across both halves of its text
+    // The usage and the clock come along so the reply keeps one set of totals and one rate across
+    // both halves of its text
     return {
       replyId: last.id,
       parts: parseChatParts(last.parts) ?? [],
       usage: usageOf(last),
+      ...(typeof last.decode_ms === 'number' ? { decodeMs: last.decode_ms } : {}),
     }
   })
 
@@ -1851,7 +1884,7 @@ export const beginEditRun = (input: {
       ...partsOfImages(input.images),
     ]
 
-    db.prepare('update messages set parts = ? where id = ?').run(
+    db.prepare('update messages set parts = ?, transcript = null where id = ?').run(
       storeParts(db, input.messageId, parts, 'replace'),
       input.messageId,
     )
@@ -1971,15 +2004,56 @@ export const saveReplyParts = (runId: string, parts: readonly ChatPart[]) => {
   )
 }
 
+/**
+ * What the run has sent so far, as one column on the reply row. Written at every round boundary and
+ * once more when the answer ends: the row's transcript is the history the next turn replays, so it
+ * has to be complete before the request that needs it, never rebuilt from the parts afterwards.
+ */
+export const saveReplyTranscript = (runId: string, transcript: string | null) => {
+  const db = chatDatabase()
+  const row = db.prepare('select message_id from runs where id = ?').get(runId) as
+    | { message_id: string }
+    | undefined
+
+  if (!row) {
+    return
+  }
+
+  db.prepare('update messages set transcript = ? where id = ?').run(transcript, row.message_id)
+}
+
+/** The messages a reply has sent so far. A continue reads them back and appends to them. */
+export const readReplyTranscript = (runId: string): string | null => {
+  const row = chatDatabase()
+    .prepare(
+      `select m.transcript as transcript from runs r
+         join messages m on m.id = r.message_id
+        where r.id = ?`,
+    )
+    .get(runId) as { transcript: string | null } | undefined
+
+  return row?.transcript ?? null
+}
+
+/** A prompt's own turn, written before the first request so the run reads back what it sends. */
+export const savePromptTranscript = (messageId: string, transcript: string | null) => {
+  chatDatabase()
+    .prepare('update messages set transcript = ? where id = ?')
+    .run(transcript, messageId)
+}
+
 export type RunOutcome = 'done' | 'error' | 'aborted'
 
 export type FinishRunInput = {
   runId: string
   parts?: ChatPart[]
+  /** The messages this reply sent, ending with the answer it produced. */
+  transcript?: string | null
   error?: string
   usage?: ChatUsage
   durationMs?: number
   decodeMs?: number
+  ttftMs?: number
   outcome: RunOutcome
   /** A window had the conversation on screen, so the reply that landed is already read. */
   read?: boolean
@@ -2009,13 +2083,14 @@ export const finishRun = (input: FinishRunInput) =>
       const parts = input.parts?.length ? input.parts : []
 
       db.prepare(
-        `update messages set parts = ?, error = ?, interrupted = 0, stopped = ?,
+        `update messages set parts = ?, transcript = ?, error = ?, interrupted = 0, stopped = ?,
              input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
              total_tokens = ?, context_breakdown = ?, usage_totals = ?, duration_ms = ?,
-             decode_ms = ?, finished = 1
+             decode_ms = ?, ttft_ms = ?, finished = 1
            where id = ? and session_id = ?`,
       ).run(
         storeParts(db, run.message_id, parts, 'merge'),
+        input.transcript ?? null,
         input.error ?? null,
         stopped ? 1 : 0,
         input.usage?.input ?? null,
@@ -2027,6 +2102,7 @@ export const finishRun = (input: FinishRunInput) =>
         input.usage?.totals ? JSON.stringify(input.usage.totals) : null,
         input.durationMs ?? null,
         input.decodeMs ?? null,
+        input.ttftMs ?? null,
         run.message_id,
         run.session_id,
       )
@@ -2046,11 +2122,7 @@ export const finishRun = (input: FinishRunInput) =>
       )
     }
 
-    db.prepare('update runs set ended_at = ?, outcome = ? where id = ?').run(
-      now,
-      input.outcome,
-      input.runId,
-    )
+    db.prepare('update runs set ended_at = ? where id = ?').run(now, input.runId)
     // The read mark lands with the outcome, so a reply in an open window is never briefly unread.
     db.prepare('update sessions set updated_at = ?, run_status = ?, unread = ? where id = ?').run(
       now,
@@ -2086,15 +2158,16 @@ export const recoverInterruptedRuns = () =>
       db.prepare('update messages set interrupted = 1, finished = 1 where id = ?').run(
         run.message_id,
       )
-      db.prepare(`update runs set ended_at = ?, outcome = 'interrupted' where id = ?`).run(
-        now,
-        run.id,
-      )
+      db.prepare('update runs set ended_at = ? where id = ?').run(now, run.id)
       db.prepare(
         `update sessions set updated_at = ?, run_status = 'interrupted', unread = 1 where id = ?`,
       ).run(now, run.session_id)
       recovered.push(run.session_id)
     }
+
+    // A settled lease has no reader left: the reply is finished and carries its own outcome. Keeping
+    // the table to what a live process is holding is what makes an open row the whole recovery signal.
+    db.prepare('delete from runs where ended_at is not null').run()
 
     return recovered
   })

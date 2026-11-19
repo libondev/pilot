@@ -13,8 +13,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { listChatContainers } from '../../shared/chat/chat-store.js'
-import { isRecord } from '../../shared/core/guards.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
+import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { defaultWorkspacePath } from './default-workspace.js'
 
@@ -38,12 +38,16 @@ type Count = { added: number; removed: number; binary: boolean }
  * is what leaves a CJK path spelled as itself instead of as an octal escape.
  */
 const git = async (cwd: string, args: string[]) => {
-  const { stdout } = await run('git', ['--no-optional-locks', '-c', 'core.quotepath=false', ...args], {
-    cwd,
-    timeout: GIT_TIMEOUT_MS,
-    maxBuffer: 32 * 1024 * 1024,
-    windowsHide: true,
-  })
+  const { stdout } = await run(
+    'git',
+    ['--no-optional-locks', '-c', 'core.quotepath=false', ...args],
+    {
+      cwd,
+      timeout: GIT_TIMEOUT_MS,
+      maxBuffer: 32 * 1024 * 1024,
+      windowsHide: true,
+    },
+  )
 
   return stdout
 }
@@ -102,7 +106,7 @@ const readStatus = (stdout: string) => {
       continue
     }
 
-    const from = status === 'renamed' ? (fields[++index] || null) : null
+    const from = status === 'renamed' ? fields[++index] || null : null
 
     entries.push({ path, from, status, conflict: isConflict(xy) })
   }
@@ -305,7 +309,8 @@ const fileOf = async (project: string, change: GitFileRequest): Promise<GitFileT
     return { ok: false, reason: 'tooLarge' }
   }
 
-  const original = change.status === 'added' ? '' : await showAtHead(root, change.from ?? change.path)
+  const original =
+    change.status === 'added' ? '' : await showAtHead(root, change.from ?? change.path)
 
   if (Buffer.byteLength(original, 'utf8') > MAX_FILE_BYTES) {
     return { ok: false, reason: 'tooLarge' }
@@ -321,7 +326,12 @@ const fileOf = async (project: string, change: GitFileRequest): Promise<GitFileT
 
   return binary
     ? { ok: true, original: '', current: '', binary: true }
-    : { ok: true, original: normalize(original), current: normalize(bytes?.toString('utf8') ?? ''), binary: false }
+    : {
+        ok: true,
+        original: normalize(original),
+        current: normalize(bytes?.toString('utf8') ?? ''),
+        binary: false,
+      }
 }
 
 const statusValues: readonly GitChangeStatus[] = ['added', 'modified', 'deleted', 'renamed']

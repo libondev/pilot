@@ -82,10 +82,12 @@ watch(
 
 <template>
   <PSelect
+    filterable
     variant="ghost"
     :suffix-icon="false"
     position="top-start"
     class="chat-model-select"
+    :filter-placeholder="$t('chat.mention.search')"
     :model-value="modelValueOf(modelValue)"
     :options="chatModelOptions"
     :fill-trigger-width="false"

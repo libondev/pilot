@@ -1,7 +1,7 @@
-import type { JsonResponse } from '../http.js'
+import type { JsonResponse } from '../../web/http.js'
 import type { SearchHit, SearchRequest } from '../types.js'
 import { isRecord } from '../../../../shared/core/guards.js'
-import { failureOf, hitOf, postJson, snippetOf, stringOf } from '../http.js'
+import { failureOf, hitOf, postJson, snippetOf, stringOf } from '../../web/http.js'
 
 const endpoint = 'https://qianfan.baidubce.com/v2/ai_search/web_search'
 

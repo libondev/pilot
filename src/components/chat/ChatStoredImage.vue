@@ -65,7 +65,11 @@ watch([() => props.messageId, () => props.image.id, () => props.image.data], loa
       </button>
     </span>
 
-    <span v-else class="block animate-pulse rounded-md bg-background-200" :class="placeholderClass" />
+    <span
+      v-else
+      class="block animate-pulse rounded-md bg-background-200"
+      :class="placeholderClass"
+    />
 
     <slot v-if="src" name="overlay" />
   </div>

@@ -40,6 +40,9 @@ const unchanged = (parts: readonly ChatPart[]): Folded => ({ parts: [...parts] }
  * Text extends the part the reply ends with when that part is text, and starts one otherwise: an
  * answer carries on across a second round of the same turn, and across a continue that appended to
  * the reply it was asked to extend.
+ *
+ * The parts describe the reply for the reader. What the model is sent is the row's transcript, so a
+ * round boundary is nothing this fold has to preserve.
  */
 export const withTextDelta = (parts: readonly ChatPart[], text: string): Folded => {
   const last = parts.at(-1)

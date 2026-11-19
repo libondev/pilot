@@ -20,6 +20,7 @@ import { broadcastToWindows } from './broadcast.js'
 import { pickPaths } from './dialogs.js'
 import { downloadsDir } from './downloads.js'
 import { createFileStore } from './file-store.js'
+import { emitConfigChange } from './hooks/emit.js'
 
 // Everything crossing IPC is treated as unknown, including a patch from our own renderer: a value
 // settings.json cannot hold would be written in a form the next read cannot parse. Exported because
@@ -105,6 +106,7 @@ export const registerSettings = () => {
 
   settings.subscribe((state) => {
     broadcastToWindows(ipcChannels.settings.changed, state)
+    emitConfigChange(settingsFile())
 
     const next = state.value[settingsKeys.workspace.defaultDir]
 

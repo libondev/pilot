@@ -60,6 +60,7 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
         data-remove-session
         :aria-label="$t('chat.deleteChat')"
         :title="$t('chat.deleteChat')"
+        :data-agent-confirm="$t('chat.deleteChatDescription')"
         @click.stop="emit('remove-session', session.id)"
       >
         <ITablerTrash />
@@ -98,6 +99,7 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
           class="text-red-900 hover:bg-gray-alpha-200"
           :aria-label="$t('chat.removeWorkspace')"
           :title="$t('chat.removeWorkspace')"
+          :data-agent-confirm="$t('chat.removeWorkspaceHint')"
           @click.stop="emit('remove-workspace', container.id)"
         >
           <ITablerTrash />

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { Markdown } from '@comark/vue'
 import { computed } from 'vue'
+import { useThrottleMarkdownRender } from '../../composables/use-throttle-markdown-render.js'
 import { provideMarkdownStreaming } from '../../contexts/markdown.js'
 import { markdownComponents, markdownPlugins } from './markdown/index.js'
-import { useThrottleMarkdownRender } from './useThrottleMarkdownRender.js'
 
-const props = defineProps<{ value: string; streaming?: boolean }>()
+const props = defineProps<{ value: string; streaming?: boolean; compact?: boolean }>()
 
 provideMarkdownStreaming(computed(() => props.streaming === true))
 
@@ -16,7 +16,10 @@ const shown = useThrottleMarkdownRender(
 </script>
 
 <template>
-  <div class="chat-markdown markdown-body prose leading-relaxed">
+  <div
+    class="chat-markdown markdown-body prose leading-relaxed not-first:mbs-1 not-last:mbe-1"
+    :class="{ 'chat-markdown--compact': compact }"
+  >
     <Suspense>
       <Markdown
         :value="shown"
@@ -36,17 +39,35 @@ const shown = useThrottleMarkdownRender(
 .chat-markdown .comark-content {
   white-space: normal;
   word-break: normal;
+  margin-trim: block;
   overflow-wrap: break-word;
+}
+
+/* A thinking trace goes through the same stack, at the size of the trace it sits in */
+.chat-markdown--compact {
+  line-height: 1.6;
+
+  &.prose :is(h1, h2, h3, h4, h5, h6) {
+    font-size: 1em;
+    font-weight: 500;
+    margin-block: 0.75em 0;
+  }
+
+  &.prose p:not(:first-child) {
+    margin-block-start: 0.5em;
+  }
+
+  &.prose :is(ul, ol) {
+    margin-block: 0.375rem;
+  }
+
+  &.prose pre {
+    font-size: 0.75rem;
+  }
 }
 
 .prose {
   b,
-  h1,
-  h2,
-  h3,
-  h4,
-  h5,
-  h6,
   strong {
     font-weight: 500;
   }
@@ -57,16 +78,28 @@ const shown = useThrottleMarkdownRender(
   h4,
   h5,
   h6 {
-    margin-block-start: 0.5em;
-    margin-block-end: 0.25em;
+    font-weight: 600;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    margin-block: 1em 0;
+  }
+
+  p:not(:first-child) {
+    margin-block-start: 0.75em;
   }
 
   h1 {
-    font-size: 1.5rem;
+    font-size: 1.25rem;
   }
 
   h2 {
-    font-size: 1.25rem;
+    font-size: 1.125rem;
   }
 
   h3 {
@@ -74,7 +107,7 @@ const shown = useThrottleMarkdownRender(
   }
 
   h4 {
-    font-size: 1.05rem;
+    font-size: 1.1rem;
   }
 
   a {
@@ -101,9 +134,12 @@ const shown = useThrottleMarkdownRender(
   }
 
   blockquote {
-    margin-block: 0.5rem;
-    padding-inline-start: 0.625rem;
+    margin-trim: block;
+    margin-block: 0.5em;
+    padding-block: 0.25em;
+    padding-inline-start: 0.75rem;
     border-inline-start: 0.1875rem solid var(--color-gray-300);
+    color: var(--color-gray-900);
   }
 
   pre {
@@ -112,8 +148,8 @@ const shown = useThrottleMarkdownRender(
 
   ul,
   ol {
-    margin-block: 0.25rem;
-    padding-inline-start: 1.375rem;
+    margin-block: 0.5rem;
+    padding-inline-start: 1.5rem;
     list-style-position: outside;
   }
 
@@ -126,15 +162,11 @@ const shown = useThrottleMarkdownRender(
   }
 
   li::marker {
-    color: var(--color-gray-600);
-  }
-
-  li {
-    margin-block-end: 0.125rem;
+    color: var(--color-gray-700);
   }
 
   table {
-    margin-block: 0.75rem;
+    margin-block: 0.5em;
     border: 1px solid var(--color-border);
 
     th {

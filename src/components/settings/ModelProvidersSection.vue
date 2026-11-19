@@ -283,6 +283,9 @@ onMounted(() => {
                 data-remove-provider
                 :title="t('settings.providers.delete')"
                 :aria-label="t('settings.providers.delete')"
+                :data-agent-confirm="
+                  t('settings.providers.deleteDescription', { name: provider.name })
+                "
                 @click="removing = provider"
               >
                 <ITablerTrash />

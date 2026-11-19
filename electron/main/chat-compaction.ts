@@ -7,17 +7,14 @@ import type {
   ChatUsage,
 } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
+import type { TranscriptReadOptions } from './chat-transcript.js'
 import type {
   Api,
   AssistantMessage,
   Context,
-  ImageContent,
-  JsonObject,
   Message,
   Model,
   Models,
-  Tool,
-  ToolResultMessage,
   Usage,
   UserMessage,
 } from '@earendil-works/pi-ai'
@@ -27,12 +24,17 @@ import {
   estimateMessageTokens,
   estimateTextTokens,
 } from '@earendil-works/pi-ai/utils/estimate'
-import { readPartImage, updateSessionCompaction } from '../../shared/chat/chat-store.js'
-import { imagesOf, outputImagePartsOf } from '../../shared/chat/chat.js'
+import { updateSessionCompaction } from '../../shared/chat/chat-store.js'
+import { outputImagePartsOf } from '../../shared/chat/chat.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { defaultModelInput } from '../../shared/providers/model-provider-schema.js'
 import { providerHeaderOverride } from '../../shared/providers/model-runtime.js'
-import { prunedToolOutput, toolResultText } from './chat-prune.js'
+import {
+  messagesOfTranscript,
+  promptMessageOf,
+  replyFallbackOf,
+  transcriptsOf,
+} from './chat-transcript.js'
 import { logError, logInfo } from './log.js'
 import { textOf } from './message-text.js'
 import { providerFetch } from './provider-fetch.js'
@@ -65,206 +67,31 @@ const replayUsage = (usage: ChatUsage | undefined): Usage => ({
   cost: zeroCost(),
 })
 
-const toolArguments = (input: string): JsonObject => {
-  try {
-    const parsed: unknown = JSON.parse(input)
-
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as JsonObject)
-      : {}
-  } catch {
-    return {}
-  }
-}
-
 /**
- * The per-turn reminder rides the user turn it belongs to. An adapter with no mid-conversation
- * system message folds every system message into the leading prompt, so a reminder sent as one
- * would move the whole transcript — and end the provider's cached prefix — on every turn.
- */
-export const withContext = (
-  content: UserMessage['content'],
-  context: string | undefined,
-): UserMessage['content'] => {
-  if (!context) {
-    return content
-  }
-
-  if (typeof content !== 'string') {
-    return [...content, { type: 'text', text: context }]
-  }
-
-  return content ? `${content}\n\n${context}` : context
-}
-
-type ReplayOptions = {
-  /** Whether the model takes pictures at all: a text-only one rejects a request that carries any. */
-  images: boolean
-  /** The pictures the reply before this prompt returned, with the row that owns their bytes. */
-  leading?: { messageId: string; parts: readonly ChatPicture[] }
-  /**
-   * Messages at or below this seq replay their tool output as a placeholder. The boundary is stored
-   * per conversation, so the same history always loses the same bytes at the same place — a rewrite
-   * that moved would end the provider's cached prefix on every request.
-   */
-  pruneBefore?: number
-}
-
-const imageBlocks = (messageId: string, parts: readonly ChatPicture[]): ImageContent[] =>
-  parts.flatMap((part) => {
-    const image = readPartImage(messageId, part)
-
-    return image ? [{ type: 'image', data: image.data, mimeType: image.mimeType }] : []
-  })
-
-// Sent with the next prompt, which is how "make it blue" reaches the model that drew the picture
-const returnedImageNote = '[the image you returned in the previous reply]'
-
-/**
- * One stored message becomes the pi messages of the turn it recorded. An assistant row is a whole
- * run, so a round that called a tool is closed where its call is: the assistant message, then its
- * tool results, then the next round. Gluing every round's text into one assistant message put the
- * answer ahead of the result it answered, and the model went on writing the other side of a
- * conversation that never happened. A call the model made and never got a result for is dropped
- * rather than replayed unanswered.
+ * What a conversation sends, read back from the messages each row stored.
  *
- * Thinking is dropped: without the provider's signature it is either rejected (Anthropic) or billed
- * again for nothing.
+ * Nothing here turns parts into messages: rounds, continue turns, parallel tool batches and whatever
+ * a later feature adds are written to `messages.transcript` at the moment they are sent, so a replay
+ * cannot reconstruct them differently. The parts a reply is made of stay a description of the reply
+ * for the reader; the request is not derived from them.
+ *
+ * A row from before that column existed (or one whose run died before it stored anything) falls back
+ * to its plain text, which is all it can still say.
  */
-const piMessagesOf = (
-  message: ChatMessage,
+
+const readOptionsOf = (
   provider: ModelProvider,
-  modelId: string,
-  options: ReplayOptions = { images: false },
-): Message[] => {
-  const timestamp = Date.parse(message.createdAt) || Date.now()
+  options: { images: boolean; pruneBefore: number },
+): TranscriptReadOptions => ({
+  images: options.images,
+  pruneBefore: options.pruneBefore,
+  // The adapters that strip a thinking block do it on the way out; a stored block would come back
+  stripThinking: provider.protocol === 'openai-completions',
+})
 
-  if (message.role === 'user') {
-    const own = options.images ? imageBlocks(message.id, imagesOf(message)) : []
-    const earlier = options.leading
-    const leading = options.images && earlier ? imageBlocks(earlier.messageId, earlier.parts) : []
-    const blocks = [
-      ...(leading.length ? [{ type: 'text' as const, text: returnedImageNote }, ...leading] : []),
-      ...(message.content ? [{ type: 'text' as const, text: message.content }] : []),
-      ...own,
-    ]
-    const contextText = (message.parts ?? []).flatMap((part) =>
-      part.type === 'context' ? [part.text] : [],
-    )[0]
-
-    return [
-      {
-        role: 'user',
-        content: withContext(blocks.length ? blocks : '', contextText),
-        timestamp,
-      },
-    ]
-  }
-
-  // A stopped or failed run is still part of what happened: the prompt before it must not sit
-  // unanswered, so a reply cut mid-sentence replays as what it was. Only a message with nothing at
-  // all — a request that died before producing a byte — has nothing to replay.
-  if (!message.content && !message.parts?.length) {
-    return []
-  }
-
-  // One stored assistant message becomes one assistant message again: splitting a parallel tool
-  // batch into several would change the bytes the provider cached
-  const content: AssistantMessage['content'] = []
-  const results: ToolResultMessage[] = []
-  let declarations: Tool[] | undefined
-  let producedPicture = false
-
-  for (const part of message.parts ?? []) {
-    if (part.type === 'thinking') {
-      // OpenAI-compatible adapters strip thinking before sending, so replay strips it too; the
-      // others need the stored signature to accept the block back
-      if (provider.protocol !== 'openai-completions' && part.signature) {
-        content.push({
-          type: 'thinking',
-          thinking: part.text,
-          thinkingSignature: part.signature,
-          ...(part.redacted ? { redacted: true } : {}),
-        })
-      }
-
-      continue
-    }
-
-    if (part.type === 'text' && part.text) {
-      content.push({ type: 'text', text: part.text })
-      continue
-    }
-
-    if (part.type === 'tool' && part.output !== undefined) {
-      // The stored bytes come back as they were written: re-encoding them would change the bytes the
-      // provider's prefix cache was built on
-      const pictures = options.images ? imageBlocks(message.id, part.images ?? []) : []
-      // The call itself stays: the model still reads what it ran, and only the bulk goes
-      const output =
-        message.seq <= (options.pruneBefore ?? 0)
-          ? prunedToolOutput
-          : toolResultText(part.name, part.output)
-
-      content.push({
-        type: 'toolCall',
-        id: part.id,
-        name: part.name,
-        arguments: toolArguments(part.input),
-      })
-      results.push({
-        role: 'toolResult',
-        toolCallId: part.id,
-        toolName: part.name,
-        content: [{ type: 'text', text: output }, ...pictures],
-        isError: part.isError === true,
-        timestamp,
-      })
-      continue
-    }
-
-    // A picture is named here and sent with the next prompt; a notice about one the run had to drop
-    // counts the same way, or that reply would vanish and leave two prompts in a row
-    if (part.type === 'output-image' || part.type === 'notice') {
-      producedPicture = true
-    }
-
-    if (part.type === 'tools') {
-      declarations = part.declarations
-    }
-  }
-
-  // Dropping the row would leave two prompts in a row, which some providers reject outright
-  if (producedPicture && !content.length && !results.length) {
-    content.push({ type: 'text', text: '[image]' })
-  }
-
-  // A row that produced no text, no results and no declarations has nothing to replay
-  if (!content.length && !results.length && !declarations) {
-    return []
-  }
-
-  return [
-    ...(content.length
-      ? [
-          {
-            role: 'assistant' as const,
-            content,
-            api: provider.protocol as Api,
-            provider: provider.id,
-            model: modelId,
-            usage: replayUsage(message.usage),
-            stopReason: results.length ? ('toolUse' as const) : ('stop' as const),
-            timestamp,
-          },
-        ]
-      : []),
-    ...results,
-    ...(declarations
-      ? [{ role: 'system' as const, content: '', toolsAdded: declarations, timestamp }]
-      : []),
-  ]
-}
+/** The reminder a prompt row carries from before the reminder was stored inside its transcript. */
+const contextTextOf = (message: ChatMessage) =>
+  (message.parts ?? []).flatMap((part) => (part.type === 'context' ? [part.text] : []))[0]
 
 type Replay = {
   messages: Message[]
@@ -274,30 +101,40 @@ type Replay = {
 
 /**
  * The messages in a seq range, plus how much of the estimate each stored message owns. A row's
- * estimate is the sum of the pi messages it becomes, which is what lets a cut be priced without
- * replaying the conversation again.
+ * estimate is the sum of the messages it sent, which is what lets a cut be priced without replaying
+ * the conversation again.
  */
-const replayFrom = (
+const transcriptFrom = (
   session: ChatSession,
   provider: ModelProvider,
   fromSeq: number,
   toSeq: number,
-  options: ReplayOptions,
+  options: { images: boolean; pruneBefore: number },
 ): Replay => {
   const messages: Message[] = []
   const tokensBySeq = new Map<number, number>()
+  const stored = transcriptsOf(session.id)
+  const read = readOptionsOf(provider, options)
   // The reply that just ended, whose pictures the prompt after it sends back
-  let returned: ReplayOptions['leading']
+  let returned: { messageId: string; parts: readonly ChatPicture[] } | undefined
 
   for (const message of session.messages) {
     if (message.seq <= fromSeq || message.seq > toSeq) {
       continue
     }
 
-    const replayed = piMessagesOf(message, provider, session.model.modelId, {
-      ...options,
-      ...(message.role === 'user' && returned ? { leading: returned } : {}),
-    })
+    const sent = messagesOfTranscript(stored.get(message.id) ?? null, message, read)
+    const replayed = sent.length
+      ? sent
+      : message.role === 'user'
+        ? [
+            promptMessageOf(message, {
+              images: options.images,
+              ...(returned ? { leading: returned } : {}),
+              ...(contextTextOf(message) ? { context: contextTextOf(message) } : {}),
+            }).message,
+          ]
+        : replyFallbackOf(message, provider, session.model.modelId)
 
     returned =
       message.role === 'assistant'
@@ -378,7 +215,7 @@ const repairUnansweredPrompts = (
  * Whether a picture may travel to this conversation's model at all: one that never declared its
  * modalities keeps the permissive default, the same one the request itself is built from.
  */
-const modelReadsImages = (provider: ModelProvider, modelId: string) => {
+export const modelReadsImages = (provider: ModelProvider, modelId: string) => {
   const declared = provider.models.find((entry) => entry.id === modelId)?.modalities?.input
 
   return (declared?.length ? declared : defaultModelInput).includes('image')
@@ -399,7 +236,7 @@ export const contextMessages = (
   pruneBefore = 0,
 ): Message[] => {
   const compaction = session.compaction
-  const replay = replayFrom(session, provider, compaction?.compactedSeq ?? 0, upToSeq, {
+  const replay = transcriptFrom(session, provider, compaction?.compactedSeq ?? 0, upToSeq, {
     images: modelReadsImages(provider, session.model.modelId),
     pruneBefore,
   })
@@ -415,10 +252,9 @@ export type FixedTokens = {
 
 /**
  * The newest usage block that still describes the current prefix, plus whatever came after it —
- * pi's estimator. The replay gives only the last round of a run a usage block, so the anchor is
- * that round's assistant and the trailing messages are exactly what its input did not contain yet;
- * the double count the first version of this file worked around belonged to the old replay that
- * glued a run into one assistant message.
+ * pi's estimator. Every round's assistant message carries the usage of the request that produced it,
+ * so the anchor is the newest of them and the trailing messages are exactly what its input did not
+ * contain yet.
  *
  * The replayed messages carry neither the system prompt nor the tool declarations, so the fixed
  * prefix is only added when no usage can vouch for it: an anchor's input already included both.
@@ -735,8 +571,9 @@ const runSummary = async (input: CompactionInput, plan: CutPlan): Promise<Summar
       return result
     }
 
-    const shorterReplay = replayFrom(session, provider, from, shorter, {
+    const shorterReplay = transcriptFrom(session, provider, from, shorter, {
       images: modelReadsImages(provider, session.model.modelId),
+      pruneBefore: 0,
     })
     const estimateAfter =
       input.fixed.systemPrompt +
@@ -787,12 +624,12 @@ type CompactionInput = {
 export const compactContext = async (input: CompactionInput): Promise<CompactionResult> => {
   const { session, provider, budget } = input
   const compaction = session.compaction
-  const replay = replayFrom(
+  const replay = transcriptFrom(
     session,
     provider,
     compaction?.compactedSeq ?? 0,
     Number.POSITIVE_INFINITY,
-    { images: modelReadsImages(provider, session.model.modelId) },
+    { images: modelReadsImages(provider, session.model.modelId), pruneBefore: 0 },
   )
   const plan = planCut({
     messages: session.messages,

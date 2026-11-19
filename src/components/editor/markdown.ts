@@ -53,5 +53,4 @@ const frontmatter: MarkdownConfig = {
 }
 
 /** GFM plus frontmatter: what a skill or an instruction file actually contains. */
-export const markdownSupport = () =>
-  markdown({ base: markdownLanguage, extensions: frontmatter })
+export const markdownSupport = () => markdown({ base: markdownLanguage, extensions: frontmatter })

@@ -18,7 +18,7 @@ const metaOf = (source: ChatSource) =>
 </script>
 
 <template>
-  <div class="flex flex-col gap-1">
+  <div class="flex flex-col gap-1 w-full max-w-full">
     <div class="text-xs font-medium text-foreground-secondary">{{ t('chat.sources.title') }}</div>
     <a
       v-for="(source, index) in sources"
@@ -26,10 +26,10 @@ const metaOf = (source: ChatSource) =>
       :href="source.url"
       target="_blank"
       rel="noreferrer"
-      class="group flex min-w-0 gap-2 rounded-lg border bg-background-100 px-2.5 py-2 hover:bg-background-200"
+      class="group w-full flex min-w-0 gap-2 rounded-lg border bg-background-100 p-2 hover:bg-background-200"
     >
       <span
-        class="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-background-200 text-[10px] leading-none text-foreground-secondary"
+        class="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-gray-alpha-100 text-[10px] leading-none text-foreground-secondary"
       >
         {{ index + 1 }}
       </span>

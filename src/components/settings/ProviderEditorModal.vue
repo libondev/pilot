@@ -8,7 +8,7 @@ import type {
 } from '../../../shared/providers/model-provider-schema.js'
 import type { Diagnostic } from '@codemirror/lint'
 import type { DeepReadonly } from 'vue'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { isRecord } from '../../../shared/core/guards.js'
 import {
   isModelProviderAuth,
@@ -194,9 +194,14 @@ const reset = () => {
 watch(
   open,
   (visible) => {
-    if (visible) {
-      reset()
+    if (!visible) {
+      return
     }
+
+    reset()
+
+    // The rows are a child, so their prices are filled after the reset has rendered
+    void nextTick(() => modelRows.value?.prefillCosts())
   },
   { immediate: true },
 )
@@ -366,8 +371,7 @@ const headerCount = computed(() =>
   headerIssue.value ? 0 : Object.keys(headersOfText() ?? {}).length,
 )
 
-const headerDiagnostics = (text: string): Diagnostic[] =>
-  diagnosticsOf(headerIssueOf(text))
+const headerDiagnostics = (text: string): Diagnostic[] => diagnosticsOf(headerIssueOf(text))
 
 // The main process owns the rules (shared/providers/model-providers.ts) and rejects with a coded error, which
 // errorText translates, so the form does not repeat the checks.
@@ -577,23 +581,21 @@ const save = async () => {
         @toggle="headersOpen = !headersOpen"
       >
         <template #title>
-          <span class="ps-1 me-2">{{ t('settings.providers.form.headers') }}</span>
-
-          <PBadge v-if="headerCount" variant="gray-subtle">
-            {{ headerCount }}
-          </PBadge>
-        </template>
-
-        <div class="space-y-2 pbe-3 px-1">
-          <div class="flex items-center gap-2 text-xs text-foreground-secondary">
-            {{ t('settings.providers.form.headersHint') }}
+          <div class="flex gap-1.5 min-h-5 items-center">
+            <span class="ps-1">{{ t('settings.providers.form.headers') }}</span>
 
             <InfoHint
               :label="t('settings.providers.form.headers')"
               :text="t('settings.providers.form.headersStored')"
             />
-          </div>
 
+            <PBadge v-if="headerCount" variant="gray-subtle" class="ms-auto me-2">
+              {{ headerCount }}
+            </PBadge>
+          </div>
+        </template>
+
+        <div class="pbe-3 pbs-1 px-1">
           <div class="relative pxd-input--border h-60 overflow-hidden rounded-md bg-background-100">
             <CodeEditor
               v-model="headersText"

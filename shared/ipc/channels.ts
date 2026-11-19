@@ -28,6 +28,12 @@ export const ipcChannels = {
   tools: {
     list: 'tools:list',
     searchKey: 'tools:searchKey',
+    fetchKey: 'tools:fetchKey',
+  },
+  /* The only pair that runs the other way: the main process asks the page about its own interface. */
+  ui: {
+    call: 'ui:call',
+    reply: 'ui:reply',
   },
   mcp: {
     get: 'mcp:get',
@@ -36,6 +42,20 @@ export const ipcChannels = {
     restart: 'mcp:restart',
     authorize: 'mcp:authorize',
     changed: 'mcp:changed',
+  },
+  hooks: {
+    get: 'hooks:get',
+    save: 'hooks:save',
+    delete: 'hooks:delete',
+    changed: 'hooks:changed',
+    records: 'hooks:records',
+    runs: 'hooks:runs',
+    clearRecords: 'hooks:clear-records',
+    trust: 'hooks:trust',
+    untrust: 'hooks:untrust',
+    test: 'hooks:test',
+    expandPrompt: 'hooks:expand-prompt',
+    notice: 'hooks:notice',
   },
   instructions: {
     pick: 'instructions:pick',

@@ -97,7 +97,7 @@ const openLogs = () => {
         <PButton v-if="appSettings.defaultWorkspaceDir" variant="ghost" @click="resetDefaultDir">
           {{ $t('settings.defaultWorkspace.reset') }}
         </PButton>
-        <PButton @click="chooseDefaultDir">
+        <PButton :data-agent-confirm="$t('settings.pickerConfirm')" @click="chooseDefaultDir">
           {{ $t('settings.defaultWorkspace.change') }}
         </PButton>
 
@@ -131,6 +131,7 @@ const openLogs = () => {
             :model-value="cliInstalled"
             :loading="cliBusy"
             :aria-labelledby="labelId"
+            :data-agent-confirm="$t('settings.cli.confirm')"
             @change="toggleCli"
           />
         </template>

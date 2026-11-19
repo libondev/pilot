@@ -62,7 +62,10 @@ const rememberImage = (messageId: string, image: ChatPicture) => {
   }
 }
 
-export const ensureImage = (messageId: string, partId: string): Promise<CachedImage | undefined> => {
+export const ensureImage = (
+  messageId: string,
+  partId: string,
+): Promise<CachedImage | undefined> => {
   const key = keyOf(messageId, partId)
   const cached = cache.get(key)
 

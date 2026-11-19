@@ -1,7 +1,15 @@
 import type { SearchHit, SearchRequest } from '../types.js'
-import { searchQueryLimits } from '../types.js'
 import { isRecord, messageOf } from '../../../../shared/core/guards.js'
-import { failureOf, hitOf, isAbort, postJson, snippetOf, stringOf, truncate } from '../http.js'
+import {
+  failureOf,
+  hitOf,
+  isAbort,
+  postJson,
+  snippetOf,
+  stringOf,
+  truncate,
+} from '../../web/http.js'
+import { searchQueryLimits } from '../types.js'
 
 /**
  * Exa has two faces: the REST API a key unlocks, and a hosted JSON-RPC endpoint that answers without

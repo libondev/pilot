@@ -16,6 +16,7 @@ const description = computed(() => `${props.label}: ${props.text}`)
   <PTooltip :content="text" max-width="300" position="bottom" class="inline-flex shrink-0">
     <button
       type="button"
+      data-agent-hidden
       class="h-4 w-4 inline-flex items-center justify-center rounded-full text-foreground-secondary outline-none self-focus-ring hover:text-foreground"
       :aria-label="description"
     >

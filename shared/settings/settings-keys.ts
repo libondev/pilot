@@ -66,6 +66,8 @@ export const settingsKeys = {
     advisorTurns: 'tools.advisorTurns',
     // Which service web_search queries; "exa" is the keyless default
     webSearchProvider: 'tools.webSearchProvider',
+    // Which service web_fetch reads pages with; "local" is the built-in fetcher
+    webFetchProvider: 'tools.webFetchProvider',
   },
   prompt: {
     // The user's own standing block: behavior and tone for every conversation, on top of Pilot's
@@ -81,5 +83,17 @@ export const settingsKeys = {
   commands: {
     files: 'commands.files',
     toggles: 'commands.toggles',
+  },
+  hooks: {
+    // A temporary master switch that leaves every configured handler in place
+    disableAll: 'hooks.disableAllHooks',
+    // Workspace roots allowed to contribute .agents/hooks*.json
+    trustedWorkspaces: 'hooks.trustedWorkspaces',
+    // "provider/model" for prompt and agent hooks; empty means the chat model
+    backgroundModel: 'hooks.backgroundModel',
+    // HTTP hooks only run against these URLs when the list is non-empty
+    allowedHttpHookUrls: 'hooks.allowedHttpHookUrls',
+    // Environment variables HTTP hook headers may interpolate
+    httpHookAllowedEnvVars: 'hooks.httpHookAllowedEnvVars',
   },
 } as const

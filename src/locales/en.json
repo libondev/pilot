@@ -13,9 +13,9 @@
     "noSessions": "No chats yet",
     "pickModel": "Pick a model to start the chat.",
     "send": "Send",
+    "sendConfirm": "Sends what is typed, or stops the reply that is streaming.",
     "thinking": "Thinking…",
     "thought": "Thought",
-    "thoughtFor": "Thought for {duration}",
     "waiting": "Waiting for the model…",
     "effort": {
       "label": "Thinking effort"
@@ -71,6 +71,7 @@
     "contextUsageEstimated": "≈ {used} / {limit} tokens · {percent}% used",
     "contextUsageUnknown": "— / {limit} tokens",
     "cacheHitRate": "Cache hit rate: {percent}%",
+    "estimatedCost": "Estimated cost: {cost}",
     "context": {
       "systemPrompt": "System prompt",
       "skills": "Skills",
@@ -87,6 +88,16 @@
       "compactFailed": "The history could not be compacted. Nothing was changed."
     },
     "duration": "{seconds}s",
+    "durationMinutes": "{minutes}m {seconds}s",
+    "durationHours": "{hours}h {minutes}m {seconds}s",
+    "steps": {
+      "count": "{count} steps",
+      "tools": "{count} tool calls",
+      "thoughts": "{count} thoughts",
+      "failed": "{count} failed",
+      "images": "{count} images",
+      "running": "Running"
+    },
     "outputSpeed": "{rate} tok/s",
     "editMessage": "Edit message",
     "fork": "Fork from here",
@@ -173,6 +184,11 @@
     "notice": {
       "imageOmitted": "{count} picture this reply returned could not be kept | {count} pictures this reply returned could not be kept"
     },
+    "hookNotice": {
+      "background": "A background hook needs attention: {reason}",
+      "taskCompletedBlocked": "Task completion blocked: {reason}",
+      "taskCreatedBlocked": "Task creation blocked: {reason}"
+    },
     "imageModelHint": "This model is listed as text-only, so images may make the request fail.",
     "viewChanges": "Workspace changes",
     "editCancel": "Cancel",
@@ -183,6 +199,7 @@
     "nextVersion": "Next version",
     "exportChat": "Export chat",
     "importChat": "Import chat",
+    "copySessionId": "Copy session ID",
     "importedTitle": "Imported chat",
     "pause": {
       "title": "Continue this reply?",
@@ -195,6 +212,7 @@
     "approval": {
       "title": "Run this?",
       "always": "Always allow",
+      "confirm": "Approving runs this tool call on your machine.",
       "reasons": {
         "pilot-config": "This changes Pilot's own configuration, which affects every chat.",
         "dangerous": "This matches a dangerous pattern and always needs confirmation.",
@@ -205,6 +223,7 @@
     },
     "approvalMode": {
       "label": "Tool approval",
+      "confirm": "“Allow everything” lets tool calls run without asking.",
       "modes": {
         "partial": {
           "label": "Ask for writing",
@@ -225,7 +244,9 @@
     },
     "todos": {
       "title": "Plan"
-    }
+    },
+    "hookBlocked": "A hook blocked this message: {reason}",
+    "moreActions": "More actions"
   },
   "editor": {
     "search": {
@@ -349,6 +370,7 @@
       },
       "model": {
         "contextWindowInvalid": "Context window must be a positive number.",
+        "costInvalid": "Prices must be non-negative numbers in USD per million tokens.",
         "idDuplicate": "The model id \"{id}\" appears twice.",
         "idRequired": "Every model needs a non-empty id.",
         "maxEffortInvalid": "Max effort must be true or false.",
@@ -390,7 +412,42 @@
       "ssoBlocked": "HTTPS access to that source is blocked by the organization's SAML SSO. Re-authorize your GitHub credentials, or use its SSH address.",
       "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the skill."
     },
-    "unknown": "Something went wrong. Try again; if it keeps happening, open the log from Settings."
+    "unknown": "Something went wrong. Try again; if it keeps happening, open the log from Settings.",
+    "hooks": {
+      "compactBlocked": "A hook blocked compaction: {reason}",
+      "config": {
+        "hooksInvalid": "The hooks section of hooks.json must be an object.",
+        "notObject": "hooks.json must contain a JSON object.",
+        "version": "hooks.json version {version} is not supported; use version 1."
+      },
+      "draft": {
+        "notObject": "The hook settings were invalid."
+      },
+      "http": {
+        "urlNotAllowed": "The hook's URL is not in hooks.allowedHttpHookUrls."
+      },
+      "mcp": {
+        "toolError": "The MCP tool used by a hook reported an error.",
+        "toolNotFound": "The hook's MCP tool {tool} was not found on server {server}."
+      },
+      "model": {
+        "noDecision": "The hook model did not return a decision.",
+        "noUserInput": "A hook agent cannot ask the user.",
+        "unavailable": "No model is configured for hook evaluation."
+      },
+      "modelSwitchBlocked": "A hook blocked this model switch: {reason}",
+      "output": {
+        "hookEventInvalid": "A hook returned hookSpecificOutput with an invalid hookEventName.",
+        "invalidJson": "A hook printed output that is not valid JSON."
+      },
+      "promptBlocked": "A hook blocked this prompt: {reason}",
+      "promptStopped": "A hook stopped this prompt: {reason}",
+      "test": {
+        "invalidId": "The hook id must be text.",
+        "invalidSample": "The sample input must be a JSON object.",
+        "notFound": "That hook is not configured."
+      }
+    }
   },
   "header": {
     "hideRightPanel": "Hide right panel",
@@ -442,7 +499,9 @@
     }
   },
   "settings": {
-    "backHome": "Back Home",
+    "back": "Back",
+    "pickerConfirm": "Opens the system file picker, which you have to choose in.",
+    "keySaveConfirm": "Saves the key, encrypted, on this machine.",
     "modelInherit": "Conversation model",
     "defaultWorkspace": {
       "label": "Default folder for new files",
@@ -463,6 +522,7 @@
       }
     },
     "cli": {
+      "confirm": "Installs or removes Pilot's command-line tool on this machine.",
       "installed": "Installation succeeded",
       "label": "Enable CLI"
     },
@@ -542,6 +602,7 @@
       "manualOnly": "Manual only — call it as /name",
       "none": "No valid skills found — a source needs a SKILL.md or .md files with name and description frontmatter.",
       "remove": "Remove source",
+      "removeConfirm": "Stops using this source; the folder on disk stays.",
       "reveal": "Show in folder",
       "search": "Filter skills by name, description or path",
       "noMatch": "No skills match the search.",
@@ -666,9 +727,13 @@
         "modelName": "Display name (optional)",
         "contextWindow": "Context window",
         "maxTokens": "Max output",
+        "costInput": "Input (USD per 1M tokens)",
+        "costOutput": "Output (USD per 1M tokens)",
+        "costCacheRead": "Cache read",
+        "costCacheWrite": "Cache write",
         "thinking": "Supports thinking",
         "thinkingLevels": "Thinking levels",
-        "toggleLimits": "Context and output limits",
+        "toggleLimits": "Limits and pricing",
         "removeModel": "Remove model"
       },
       "protocols": {
@@ -715,6 +780,9 @@
       "tools": {
         "hint": "What the assistant may use on this computer. A new chat picks up changes; turning a tool off also stops it in open chats.",
         "title": "Tools"
+      },
+      "hooks": {
+        "title": "Hooks"
       }
     },
     "startup": {
@@ -741,8 +809,8 @@
           "hint": "Which service web_search queries; queries go to that service. Exa works without a key on a rate-limited endpoint, the others need their own. The selected provider is used strictly, with no silent fallback."
         },
         "key": {
-          "label": "API key",
-          "hint": "Stored in the OS keyring, never in settings.json.",
+          "label": "Search API key",
+          "hint": "Stored in the OS keyring, never in settings.json. Search and fetch share one key per vendor.",
           "exaHint": "Optional. Without a key, Exa's free endpoint is used and may be rate-limited; with a key, the REST API is used.",
           "placeholder": "Paste the API key",
           "save": "Save key",
@@ -799,10 +867,117 @@
         "entry": "{tool}",
         "entireTool": "The whole tool",
         "revoke": "Revoke"
+      },
+      "web": {
+        "title": "Web services"
+      },
+      "webFetch": {
+        "key": {
+          "hint": "Stored in the OS keyring, never in settings.json.",
+          "jinaHint": "Optional. Without a key, Jina Reader's free endpoint is used at about 20 requests a minute and may be rate-limited.",
+          "label": "Fetch API key",
+          "placeholder": "Paste the API key",
+          "remove": "Remove",
+          "save": "Save key",
+          "shared": "Shares one API key with web search: this vendor accepts the same key for both, and the one above is it."
+        },
+        "provider": {
+          "hint": "Which service web_fetch reads pages with. The built-in fetcher reaches the site from this machine, so a page behind a login, behind JavaScript or blocked for this address cannot be read; an online service reads the page on its own network and returns Markdown. The selected provider is used strictly, with no silent fallback.",
+          "label": "Fetch provider"
+        },
+        "providers": {
+          "deepseek": "DeepSeek",
+          "exa": "Exa",
+          "firecrawl": "Firecrawl",
+          "jina": "Jina Reader",
+          "local": "Built-in (this machine)",
+          "tavily": "Tavily"
+        }
       }
     },
     "zoom": {
       "label": "Interface zoom"
+    },
+    "hooks": {
+      "delete": "Delete",
+      "disableAll": {
+        "hint": "Temporarily turn every configured hook off without deleting anything.",
+        "label": "Hooks enabled"
+      },
+      "empty": "No hooks configured. Write hooks.json or paste a hook configuration below.",
+      "guide": {
+        "fields": {
+          "command": {
+            "args": "Argument list. Prefer this over putting arguments in command.",
+            "command": "Command or executable to run.",
+            "shell": "Shell to use when the command is a string."
+          },
+          "common": {
+            "async": "Run in the background without delaying the flow.",
+            "asyncRewake": "Background hook whose blocked result wakes the next turn.",
+            "if": "Optional rule such as bash(rm *) or write(*.ts).",
+            "onFailure": "What to do when the hook reports a failure.",
+            "once": "Run this handler once per session after success.",
+            "statusMessage": "Short status shown while the hook runs.",
+            "timeout": "Timeout in seconds.",
+            "type": "Handler type."
+          },
+          "group": {
+            "hooks": "Handlers for this matcher group.",
+            "matcher": "Optional tool-name pattern, for example bash|write or *."
+          },
+          "http": {
+            "allowedEnvVars": "Environment variables whose values may be interpolated into headers.",
+            "headers": "Extra request headers.",
+            "url": "HTTP endpoint that receives the hook input as JSON."
+          },
+          "mcp_tool": {
+            "input": "Arguments passed to the MCP tool.",
+            "server": "Configured MCP server id.",
+            "tool": "Tool name on that server."
+          },
+          "model": {
+            "model": "Optional provider/model override.",
+            "prompt": "Instructions for the prompt or agent handler."
+          },
+          "root": {
+            "hooks": "Event name to matcher group array.",
+            "version": "Config version. Use 1."
+          }
+        }
+      },
+      "hint": "Commands that run at lifecycle points such as before and after tool calls. The JSON structure follows Pilot's hook schema; project-level hooks require an explicit workspace trust.",
+      "notice": "Hook {kind}: {message}",
+      "recordsEmpty": "No hook has run yet.",
+      "recordsTitle": "Recent runs",
+      "clearRecords": "Clear",
+      "refresh": "Refresh",
+      "test": "Test",
+      "title": "Hooks",
+      "trust": "Trust workspace",
+      "trustHint": "Hooks in a workspace stay off until you trust that workspace.",
+      "noWorkspaces": "No known workspaces yet.",
+      "untrusted": "Not trusted",
+      "form": {
+        "addGroup": "Add hook",
+        "removeGroup": "Remove",
+        "addHandler": "Add handler",
+        "removeHandler": "Remove handler",
+        "event": "Event",
+        "handlerType": "Handler type",
+        "empty": "No hooks configured.",
+        "defaultShell": "Default shell",
+        "edit": "Edit",
+        "addTitle": "Add hook",
+        "editTitle": "Edit hook",
+        "cancel": "Cancel",
+        "save": "Save",
+        "invalid": "Fill in the required fields before saving.",
+        "requiredHint": "Fields marked * are required.",
+        "confirm": "A hook runs a shell command or a prompt on every matching event.",
+        "removeConfirm": "Removes this hook and everything it runs."
+      },
+      "otherSources": "Hooks from other sources (read-only)"
     }
   },
   "sidebar": {
@@ -812,6 +987,10 @@
     "pilot_config": {
       "description": "Read and change Pilot's own settings, slash commands and MCP servers.",
       "label": "Configure Pilot"
+    },
+    "pilot_ui": {
+      "description": "See what Pilot's own window shows, and change a setting through its control.",
+      "label": "Read and drive the interface"
     },
     "ask_user": {
       "description": "Pause and show a form when a decision is needed.",

@@ -13,6 +13,7 @@ import type {
   ChatWaitingKind,
 } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
+import type { HookEvent, HookInputLike, HookNotice } from '../../shared/hooks/types.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { FixedTokens } from './chat-compaction.js'
 import type { ToolHost, Toolset } from './tools/types.js'
@@ -28,13 +29,16 @@ import {
   listChatContainers,
   listChatSessions,
   readChatSession,
+  renameChatSession,
   readSessionSystemPrompt,
   readSessionPromptStamp,
   replyMessageIdOf,
   readSessionPruneBefore,
+  readReplyTranscript,
   readSessionToolNames,
+  savePromptTranscript,
   saveReplyParts,
-  setMessageContext,
+  saveReplyTranscript,
   updateSessionPruneBefore,
   updateSessionSystemPrompt,
   updateSessionTodos,
@@ -46,12 +50,15 @@ import {
   maxChatImagesTotalBytes,
   maxChatOutputImages,
   partRefOf,
+  promptTokensOf,
 } from '../../shared/chat/chat.js'
 import { sourcesOf } from '../../shared/chat/tool-sources.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { redactSecrets } from '../../shared/core/redact.js'
+import { toolInputOf, toolResponseOf } from '../../shared/hooks/tool-names.js'
+import { emptyOutcome } from '../../shared/hooks/types.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import {
   createModelRuntime,
@@ -63,12 +70,17 @@ import { readSettings, readSettingsOr } from '../../shared/settings/settings.js'
 import { readAdvisorTurns } from '../../shared/tools/advisor-context.js'
 import { runAdvisor } from './advisor.js'
 import { broadcastToWindows } from './broadcast.js'
-import { askApproval, approvalPauseOf, reviewToolCall } from './chat-approval.js'
+import {
+  askApproval,
+  approvalPauseOf,
+  reviewToolCall,
+  saveHookPermissions,
+} from './chat-approval.js'
 import {
   compactContext,
   contextMessages,
   estimateContextTokensFromAnchor,
-  withContext,
+  modelReadsImages,
   type CompactionResult,
 } from './chat-compaction.js'
 import { createDeltaBuffer } from './chat-delta.js'
@@ -100,6 +112,14 @@ import {
   type PlannedCall,
 } from './chat-tools.js'
 import {
+  appendedTranscript,
+  encodeTranscript,
+  leadingReplyOf,
+  promptMessageOf,
+  withContext,
+  type TranscriptEntry,
+} from './chat-transcript.js'
+import {
   estimateToolsTokens,
   usageOf,
   withContextBreakdown,
@@ -110,12 +130,20 @@ import { captureBefore, checkpointWindow, commitTurn, openTurn } from './checkpo
 import { contextMessageOf } from './context-message.js'
 import { credentialStore } from './credentials.js'
 import { defaultWorkspacePath } from './default-workspace.js'
+import { dispatch } from './hooks/dispatch.js'
+import { emitHookEvent } from './hooks/emit.js'
+import { readHookEnv } from './hooks/env-file.js'
+import { registerHookWatchPaths } from './hooks/file-watch.js'
+import { registerFrontmatterHooks } from './hooks/frontmatter.js'
+import { takeHookReminders } from './hooks/reminders.js'
+import { hasSessionStarted, markSessionStarted } from './hooks/session-hooks.js'
 import { instructionFiles } from './instructions.js'
-import { logError, logWarn } from './log.js'
+import { logError, logInfo, logWarn } from './log.js'
 import { whenMcpReady } from './mcp/manager.js'
 import { textOf } from './message-text.js'
 import { pauseKindOf } from './pause-registry.js'
 import { lastNetworkFailure, providerFetch } from './provider-fetch.js'
+import { disposeSkillSources } from './skill-remote.js'
 import { estimateSkillsTokens, skillsHint } from './skills.js'
 import { runExplore, configuredModelOf } from './subagent.js'
 import {
@@ -138,6 +166,10 @@ import { createPathResolver } from './tools/paths.js'
 const continueInstruction =
   'Continue from exactly where the previous reply stopped. Do not repeat anything already written; begin with the next word or sentence.'
 
+/** Whether a recorded message is the result of a given call. */
+const isResultFor = (message: Message, callId: string) =>
+  message.role === 'toolResult' && message.toolCallId === callId
+
 /** One turn in flight. */
 export type ChatRun = {
   controller: AbortController
@@ -152,6 +184,10 @@ export type ChatRun = {
   continuing?: boolean
   /** What the reply cost before this run appended to it, so its totals stay the reply's own. */
   resumeUsage?: ChatUsage
+  /** How long that earlier half spent generating, so the reply's rate keeps one denominator. */
+  resumeDecodeMs?: number
+  /** Context contributed by hooks; appended to the per-turn message, never to the cached prompt. */
+  hookContext: string[]
 }
 
 /** One slot per conversation: a run and a compaction cannot overlap. */
@@ -161,6 +197,40 @@ const claims = new Map<string, Claim>()
 const runErrors = new Map<string, string>()
 const suggesting = new Map<string, AbortController>()
 const revisions = new Map<string, number>()
+
+const lastHookCwd = new Map<string, string>()
+
+const hookCtx = (
+  sessionId: string,
+  runId: string,
+  signal: AbortSignal,
+  roots: readonly NamedRoot[],
+  cwd: string,
+  effort?: string,
+) => ({
+  signal,
+  sessionId,
+  runId,
+  cwd,
+  roots: roots.map((root) => root.path),
+  ...(effort ? { effort } : {}),
+  notice: (notice: HookNotice) => broadcastToWindows(ipcChannels.hooks.notice, notice),
+  onNotice: (notice: HookNotice) => broadcastToWindows(ipcChannels.hooks.notice, notice),
+})
+
+const toolHookInput = (
+  call: ToolCall,
+  _sessionId: string,
+  cwd: string,
+  extra: Record<string, unknown> = {},
+): HookInputLike => ({
+  tool_name: call.name,
+  tool_name_raw: call.name,
+  pilot_tool_name: call.name,
+  tool_input: toolInputOf(call.arguments),
+  tool_use_id: call.id,
+  ...extra,
+})
 /** Conversation on screen per window, or parked here while minimized. */
 const viewing = new Map<number, string>()
 const suspended = new Map<number, string>()
@@ -233,7 +303,7 @@ export const claimRun = (id: string): ChatRun => {
     throw new AppError('chat.busy')
   }
 
-  const run: ChatRun = { controller: new AbortController(), parts: [] }
+  const run: ChatRun = { controller: new AbortController(), parts: [], hookContext: [] }
 
   claims.set(id, { kind: 'run', run })
 
@@ -597,11 +667,24 @@ const executeRun = async (
   // What this turn is about to change on disk, so `/rewind` can put it back
   const turn = openTurn(id)
   let final: AssistantMessage | undefined
-  // The span of that same request's output, so it divides its `usage` without mixing requests
-  let decodeMs: number | undefined
-  // Totals of every request the reply makes; `final` carries only the last one
+  // Time the reply spent generating, summed over every request and over an earlier half it continues
+  let decodeMs = run.resumeDecodeMs ?? 0
+  /**
+   * The turn's clock. The prompt is already stored when the run starts, so this is where the user's
+   * message turned into a request; a regenerate or a continue starts a new turn from here. A
+   * monotonic clock: the system time can be adjusted mid-run, a duration cannot.
+   */
+  const turnStartedAt = performance.now()
+  // Everything the turn took, tools and pauses between requests included
+  let durationMs: number | undefined
+  // The wait before the run's first request said anything, whatever block it began with
+  let ttftMs: number | undefined
+  // Totals of every request this turn made; `final` carries only the last one
   const totals = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
   let requests = 0
+  let stopBlocks = 0
+  const displayAnnounced = new Set<string>()
+  let deferredStopReason: string | undefined
   let fixedPromptTokens: PromptSizes | undefined
   let detail: string | undefined
   let limitStop: string | undefined
@@ -610,6 +693,16 @@ const executeRun = async (
   // Shared with the state the renderer reads, so both describe the same run. Folds replace the list,
   // which is why every one of them writes back through `setParts`.
   let parts = run.parts
+  /**
+   * The request this turn builds: the conversation read back from its rows, plus what the run has sent
+   * since it started. Declared here rather than inside the turn because `record` appends to it.
+   */
+  let messages: Message[] = []
+
+  // The run's own `roots`/`host.cwd` live inside the try block; the events emitted after it (a
+  // displayed message, a failed stop) still need the same scope
+  const hookRoots = workspaceOf(session)
+  const hookCwd = hookRoots[0].path
 
   const setParts = (next: ChatPart[]) => {
     parts = next
@@ -652,6 +745,67 @@ const executeRun = async (
     flushDelta()
     broadcast({ type: 'part', sessionId: id, part: { ...part }, revision: bumpRevision(id) })
     snapshotParts()
+  }
+
+  const emitHookNotice = (notice: HookNotice) => {
+    const folded = withNewPart(parts, (partId) => ({
+      id: partId,
+      type: 'notice',
+      code: 'hookMessage',
+      message: notice.message,
+      ...(notice.translation ? { translation: notice.translation } : {}),
+    }))
+
+    setParts(folded.parts)
+
+    if (folded.grown) {
+      emit(folded.grown)
+    }
+  }
+
+  const stopFromHook = (reason: string, event: HookEvent) => {
+    if (controller.signal.aborted) {
+      return
+    }
+
+    // A PreToolUse hook may stop the run, but it must not cancel the tool call itself.
+    if (event === 'PreToolUse') {
+      deferredStopReason ??= reason
+      return
+    }
+
+    emitHookNotice({ kind: 'system', message: reason })
+    controller.abort()
+  }
+
+  const runHookCtx = (signal: AbortSignal, hookRoots: readonly NamedRoot[], cwd: string) => ({
+    ...hookCtx(id, runId, signal, hookRoots, cwd, session.effort),
+    notice: emitHookNotice,
+    onStop: stopFromHook,
+  })
+
+  /**
+   * The messages this reply has sent, in order: its turns, the tool results they asked for and the
+   * answer at the end. They are stored on the row before the next request needs them, so a later turn
+   * sends those bytes back rather than rebuilding them from the parts.
+   */
+  const sent: TranscriptEntry[] = []
+  // A continue appends to the reply it continues: the rounds already on the row stay above this run's
+  const earlierTranscript = readReplyTranscript(runId)
+
+  const record = (message: Message, images?: readonly string[]) => {
+    messages.push(message)
+    sent.push(images?.length ? { message, images } : { message })
+  }
+
+  /** What the row now says it sent; written at every round boundary, and once more when the answer ends. */
+  const storeSent = () => {
+    try {
+      saveReplyTranscript(runId, appendedTranscript(earlierTranscript, sent))
+    } catch (error) {
+      // A transcript that failed to land costs the next turn its cache, never this answer
+      logError('chat', 'failed to store the transcript', error)
+    }
   }
 
   const appendText = (delta: string) => {
@@ -763,6 +917,25 @@ const executeRun = async (
     }
   }
 
+  /**
+   * A thinking block goes back to the provider only when the protocol accepts it and its signature was
+   * stored. Applied before a message is recorded, so what the row carries is what the request sent.
+   */
+  const keepThinking = (block: AssistantMessage['content'][number]) =>
+    provider.protocol !== 'openai-completions' &&
+    block.type === 'thinking' &&
+    Boolean(block.thinkingSignature)
+
+  const forModel = (message: AssistantMessage): AssistantMessage =>
+    message.content.some((block) => block.type === 'thinking' && !keepThinking(block))
+      ? {
+          ...message,
+          content: message.content.filter(
+            (block) => block.type !== 'thinking' || keepThinking(block),
+          ),
+        }
+      : message
+
   try {
     // A stored level may no longer exist on the model; the request uses the curated list.
     const declaredLevels =
@@ -775,6 +948,57 @@ const executeRun = async (
 
     const roots = workspaceOf(session)
     const cwd = roots[0].path
+    // Once per session per process: whatever it injects is written into the first turn's prompt and
+    // read back from the transcript, so a per-turn dispatch would only stack the same text again
+    const resumed = session.messages.some((message) => message.role === 'assistant')
+    const sessionStart = hasSessionStarted(id)
+      ? emptyOutcome()
+      : await dispatch(
+          'SessionStart',
+          { source: resumed ? 'resume' : 'startup', model: model.id },
+          runHookCtx(controller.signal, roots, cwd),
+        )
+
+    markSessionStarted(id)
+
+    if (sessionStart.additionalContext.length) {
+      run.hookContext.push(sessionStart.additionalContext.join('\n\n'))
+    }
+
+    registerFrontmatterHooks(id, roots)
+    registerHookWatchPaths(sessionStart.watchPaths)
+
+    const previousCwd = lastHookCwd.get(id)
+
+    if (previousCwd && previousCwd !== cwd) {
+      emitHookEvent(
+        'CwdChanged',
+        { hook_event_name: 'CwdChanged', cwd, previous_cwd: previousCwd },
+        hookCtx(id, runId, controller.signal, roots, cwd, session.effort),
+      )
+    }
+
+    lastHookCwd.set(id, cwd)
+
+    const sessionStartValue = (key: string): unknown =>
+      sessionStart.results
+        .map((result) => result.output?.hookSpecificOutput?.[key])
+        .find((value) => value !== undefined)
+    const sessionTitle = sessionStartValue('sessionTitle')
+
+    if (typeof sessionTitle === 'string' && sessionTitle.trim()) {
+      const title = sessionTitle.trim()
+
+      renameChatSession(id, title)
+      session.title = title
+      emitSession(session)
+      broadcastSessions()
+    }
+
+    if (sessionStartValue('reloadSkills') === true) {
+      void disposeSkillSources()
+    }
+
     /** A pause reaches the open window as a run event and the sidebar as a list push. */
     const notifyPause = () => {
       emitRun(session)
@@ -782,6 +1006,7 @@ const executeRun = async (
     }
     const host: ToolHost = {
       cwd,
+      env: () => readHookEnv(id),
       resolvePath: createPathResolver(roots),
       roots,
       notify: () => emitState(session),
@@ -799,6 +1024,7 @@ const executeRun = async (
             stored: readSettings()[settingsKeys.tools.subagentModel],
           }),
           signal: controller.signal,
+          sessionId: id,
         }),
       // Read when the tool runs, not when the host is built: the run keeps appending to this list
       advise: (question) => {
@@ -819,12 +1045,62 @@ const executeRun = async (
           signal: controller.signal,
         })
       },
-      setTodos: (todos) => {
+      setTodos: async (todos) => {
+        const before = session.todos ?? []
+        const ctx = hookCtx(id, runId, controller.signal, roots, host.cwd, session.effort)
+        const accepted: typeof todos = []
+
+        for (const item of todos) {
+          const previous = before.find((entry) => entry.content === item.content)
+          const taskInput = (event: 'TaskCreated' | 'TaskCompleted') => ({
+            hook_event_name: event,
+            task: item,
+            task_content: item.content,
+            task_status: item.status,
+          })
+
+          if (!previous) {
+            const created = await dispatch('TaskCreated', taskInput('TaskCreated'), ctx)
+
+            if (created.blockReason) {
+              ctx.notice?.({
+                kind: 'system',
+                message: `Task creation blocked: ${created.blockReason}`,
+                translation: {
+                  key: 'chat.hookNotice.taskCreatedBlocked',
+                  params: { reason: created.blockReason },
+                },
+              })
+              continue
+            }
+          }
+
+          const next = { ...item }
+
+          if (next.status === 'completed' && previous?.status !== 'completed') {
+            const completed = await dispatch('TaskCompleted', taskInput('TaskCompleted'), ctx)
+
+            if (completed.blockReason) {
+              ctx.notice?.({
+                kind: 'system',
+                message: `Task completion blocked: ${completed.blockReason}`,
+                translation: {
+                  key: 'chat.hookNotice.taskCompletedBlocked',
+                  params: { reason: completed.blockReason },
+                },
+              })
+              next.status = previous?.status ?? 'pending'
+            }
+          }
+
+          accepted.push(next)
+        }
+
         // The run's own object is what `emitState` renders, and the write is what survives a restart
-        session.todos = todos
+        session.todos = accepted
 
         try {
-          updateSessionTodos(session.id, todos)
+          updateSessionTodos(session.id, accepted)
         } catch (writeError) {
           // A list the user can still see beats a failed tool call: the write only matters later
           logError('chat', 'failed to store the plan', writeError)
@@ -882,51 +1158,68 @@ const executeRun = async (
     const budget = contextBudgetOf(model.contextWindow, model.maxTokens)
 
     const promptMessage = [...session.messages].reverse().find((message) => message.role === 'user')
+    const images = modelReadsImages(provider, model.id)
+    const reminders = takeHookReminders(id)
 
-    // A regenerate reuses the prompt row; its previous context part must not be replayed as well. A
-    // continue leaves it alone: that prompt was already stored with the reminder it was sent with.
-    if (promptMessage && !run.continuing) {
-      promptMessage.parts = promptMessage.parts?.filter((part) => part.type !== 'context')
+    if (reminders.length) {
+      run.hookContext.push(...reminders)
     }
 
-    const contextText = contextMessageOf(new Date(), {
-      name: model.name,
-      id: model.id,
-      provider: provider.name,
-    })
+    const contextText = [
+      contextMessageOf(new Date(), {
+        name: model.name,
+        id: model.id,
+        provider: provider.name,
+      }),
+      run.hookContext.join('\n\n'),
+    ]
+      .filter(Boolean)
+      .join('\n\n')
 
-    // A continue has no new prompt row: this turn rides on the existing reply and is never stored. The
-    // reminder goes here rather than on the original prompt, whose bytes the cache already holds.
-    const continueTurn: Message | undefined = run.continuing
-      ? {
-          role: 'user',
-          content: withContext(continueInstruction, contextText),
-          timestamp: Date.now(),
-        }
-      : undefined
-    const withContinueTurn = (context: Message[]) =>
-      continueTurn ? [...context, continueTurn] : context
+    // The prompt's turn is written before anything is read: whatever this run sends, the row already
+    // says it sent. A regenerate reuses the row and may run on another model, so it is written again
+    // rather than patched. A continue leaves it alone: that prompt was already sent, with its reminder,
+    // and rewriting the bytes the provider cached would cost the whole prefix.
+    if (promptMessage && !run.continuing) {
+      const leading = leadingReplyOf(session, promptMessage)
+
+      try {
+        savePromptTranscript(
+          promptMessage.id,
+          encodeTranscript([
+            promptMessageOf(promptMessage, {
+              images,
+              context: contextText,
+              ...(leading ? { leading } : {}),
+            }),
+          ]),
+        )
+      } catch (error) {
+        // The run reads the row: a prompt that could not store its turn sends no words at all, so this
+        // is the one write whose failure has to be visible
+        logError('chat', 'failed to store the prompt transcript', error)
+      }
+    }
 
     // The stored boundary, not one worked out from the history: recomputing it per turn would move
     // the rewrite and end the provider's cached prefix every time.
     let pruneBeforeSeq = readSessionPruneBefore(id)
 
-    /** The bytes this conversation's next request carries, boundary and continue turn included. */
+    /** The bytes this conversation's next request carries, boundary included. */
     const replayOf = (live: ChatSession) =>
-      withContinueTurn(contextMessages(live, provider, Number.POSITIVE_INFINITY, pruneBeforeSeq))
+      contextMessages(live, provider, Number.POSITIVE_INFINITY, pruneBeforeSeq)
 
-    let messages = replayOf(session)
+    messages = replayOf(session)
 
-    if (!run.continuing && promptMessage) {
-      // Stored on the prompt, so a replay rebuilds the same bytes instead of re-announcing it
-      setMessageContext(session.id, promptMessage.id, contextText)
-
-      // The reminder rides on this turn's prompt: a system message would move every byte after it
-      const livePrompt = messages[messages.length - 1]
-
-      if (livePrompt?.role === 'user') {
-        livePrompt.content = withContext(livePrompt.content, contextText)
-      }
+    // A continue has no prompt row of its own: the turn it sends rides on the reply it continues, so it
+    // is recorded there and read back like every other message
+    if (run.continuing && !controller.signal.aborted) {
+      record({
+        role: 'user',
+        content: withContext(continueInstruction, contextText),
+        timestamp: Date.now(),
+      })
+      storeSent()
     }
 
     let estimate = estimateContextTokensFromAnchor(messages, fixed)
@@ -938,6 +1231,23 @@ const executeRun = async (
       emitState(session)
 
       try {
+        const pre = await dispatch(
+          'PreCompact',
+          {
+            trigger: 'auto',
+            custom_instructions: '',
+          },
+          runHookCtx(controller.signal, roots, host.cwd),
+        )
+
+        if (pre.blockReason) {
+          return { status: 'failed', reason: 'aborted', detail: pre.blockReason }
+        }
+
+        if (pre.additionalContext.length) {
+          run.hookContext.push(pre.additionalContext.join('\n\n'))
+        }
+
         const result = await compactContext({
           session,
           provider,
@@ -953,6 +1263,12 @@ const executeRun = async (
         })
 
         if (result.status === 'compacted') {
+          emitHookEvent(
+            'PostCompact',
+            { hook_event_name: 'PostCompact', trigger: 'auto' },
+            runHookCtx(controller.signal, roots, cwd),
+          )
+
           session.compaction = result.compaction
 
           // The reply row already holds this run's rounds; nothing has to be spliced in
@@ -1039,31 +1355,14 @@ const executeRun = async (
       ...providerHeaderOverride(provider.headers),
     }
 
-    // Replay keeps a thinking block only when the protocol accepts it and its signature was stored;
-    // dropping the rest here keeps the live request byte-identical to the next turn's replay
-    const keepThinking = (block: AssistantMessage['content'][number]) =>
-      provider.protocol !== 'openai-completions' &&
-      block.type === 'thinking' &&
-      Boolean(block.thinkingSignature)
-
-    const forModel = (message: AssistantMessage): AssistantMessage =>
-      message.content.some((block) => block.type === 'thinking' && !keepThinking(block))
-        ? {
-            ...message,
-            content: message.content.filter(
-              (block) => block.type !== 'thinking' || keepThinking(block),
-            ),
-          }
-        : message
-
     // Read here rather than with the prompt: these are run guards, not part of what the model sees
     const limits = toolLimits()
     let maxRounds = limits.maxRounds
     let maxCalls = limits.maxCalls
     let callsUsed = 0
+    let rounds = 0
     let extensions = 0
     let overflowRetried = false
-    let round = 0
 
     /**
      * Pauses the run on a spent budget. False means the run ends: the user stopped it, or every
@@ -1106,11 +1405,14 @@ const executeRun = async (
         break
       }
 
-      if (round > 0 && (round >= maxRounds || callsUsed >= maxCalls)) {
+      // `text` spans the whole reply, but a Stop hook asks about the turn that just ended
+      const roundStartAt = text.length
+
+      if (rounds > 0 && (rounds >= maxRounds || callsUsed >= maxCalls)) {
         const overCalls = callsUsed >= maxCalls
         const canGo = await askBudget(
           overCalls ? 'calls' : 'rounds',
-          overCalls ? callsUsed : round,
+          overCalls ? callsUsed : rounds,
           overCalls ? maxCalls : maxRounds,
         )
 
@@ -1121,7 +1423,7 @@ const executeRun = async (
 
       // The estimate is anchored on the last usage the provider reported, which is a round behind by
       // now: measure what this run has actually appended, and make room before asking again
-      if (round > 0) {
+      if (rounds > 0) {
         estimate = estimateContextTokensFromAnchor(messages, fixed)
 
         await makeRoom()
@@ -1137,6 +1439,7 @@ const executeRun = async (
         messages,
         tools,
       }
+      const requestedAt = performance.now()
       const stream = models.streamSimple(model, context, options)
       const calls: ToolCall[] = []
       let current: AssistantMessage | undefined
@@ -1144,14 +1447,33 @@ const executeRun = async (
       let thinkingOpen = false
       let thinkingStartedAt = 0
       let thinkingLastDeltaAt = 0
-      // First token out to last token in; the wait before the first one is not charged to it
-      let decodeStartedAt = 0
-      let decodeEndedAt = 0
+      /**
+       * When each block was actually being written. Text, thinking and tool-call arguments are all
+       * billed as output, so all three count; the gaps between blocks are the model changing what it
+       * is doing rather than decoding, so they do not.
+       */
+      const decodeSpans = new Map<number, { startedAt: number; endedAt: number }>()
 
-      const decodeSpan = () =>
-        decodeStartedAt && decodeEndedAt > decodeStartedAt
-          ? Math.round(decodeEndedAt - decodeStartedAt)
-          : undefined
+      const growDecodeSpan = (index: number, at: number) => {
+        const span = decodeSpans.get(index)
+
+        if (span) {
+          span.endedAt = at
+        } else {
+          decodeSpans.set(index, { startedAt: at, endedAt: at })
+        }
+      }
+
+      // A block that arrived in one delta has no span to measure, so it contributes nothing
+      const decodeSpan = () => {
+        let total = 0
+
+        for (const span of decodeSpans.values()) {
+          total += span.endedAt - span.startedAt
+        }
+
+        return Math.round(total)
+      }
 
       // Some adapters emit `thinking_end` only at the end; the first non-thinking event closes it.
       const closeThinking = () => {
@@ -1173,12 +1495,26 @@ const executeRun = async (
       }
 
       for await (const event of stream) {
-        // Every delta is text the model wrote; the clock spans the tokens, not the request
-        if (event.type.endsWith('_delta')) {
-          const at = performance.now()
-          decodeStartedAt ||= at
-          decodeEndedAt = at
-        } else {
+        // The model starts writing with one of these; `start` alone is only the request going out.
+        // Only the run's first request answers how long the user waited for the model to speak.
+        if (
+          ttftMs === undefined &&
+          (event.type === 'text_start' ||
+            event.type === 'thinking_start' ||
+            event.type === 'toolcall_start')
+        ) {
+          ttftMs = Math.round(performance.now() - requestedAt)
+        }
+
+        // Text, thinking and tool-call arguments are all billed as output; signatures arrive as
+        // deltas too but are not generated text, so no block counts them
+        if (
+          event.type === 'text_delta' ||
+          event.type === 'thinking_delta' ||
+          event.type === 'toolcall_delta'
+        ) {
+          growDecodeSpan(event.contentIndex, performance.now())
+        } else if (!event.type.endsWith('_delta')) {
           // Everything that is not a delta carries text of its own, so the buffer goes out first
           flushDelta()
         }
@@ -1273,7 +1609,7 @@ const executeRun = async (
 
       // Counted before the retry check: a failed request was still billed for its prompt. One that
       // reported no prompt never reached the model, so it paid no fixed part either.
-      if (current.usage.input + current.usage.cacheRead + current.usage.cacheWrite > 0) {
+      if (promptTokensOf(current.usage) > 0) {
         requests += 1
       }
 
@@ -1281,6 +1617,9 @@ const executeRun = async (
       totals.cacheRead += current.usage.cacheRead
       totals.cacheWrite += current.usage.cacheWrite
       totals.output += current.usage.output
+      // Added here rather than where the reply ends: a request that only fed a retry or a Stop hook
+      // wrote output that `totals` counted, so its time belongs in the same denominator
+      decodeMs += decodeSpan()
 
       // The turn is over as far as the model is concerned unless it asked for tools
       if (current.stopReason !== 'toolUse' || !calls.length || controller.signal.aborted) {
@@ -1298,16 +1637,45 @@ const executeRun = async (
           continue
         }
 
+        if (!controller.signal.aborted && stopBlocks < 3) {
+          const stop = await dispatch(
+            'Stop',
+            {
+              stop_hook_active: stopBlocks > 0,
+              last_assistant_message: text.slice(roundStartAt),
+            },
+            runHookCtx(controller.signal, roots, host.cwd),
+          )
+          const feedback = [stop.blockReason, ...stop.additionalContext]
+            .filter(Boolean)
+            .join('\n\n')
+
+          if (feedback && !stop.stop) {
+            stopBlocks += 1
+            record(forModel(current))
+            record({
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text: `<system-reminder>${feedback.replace(/</g, '&lt;')}</system-reminder>`,
+                },
+              ],
+              timestamp: Date.now(),
+            })
+            storeSent()
+            continue
+          }
+        }
+
         appendOutputImages()
         final = current
-        decodeMs = decodeSpan()
         break
       }
 
       appendOutputImages()
       final = current
-      decodeMs = decodeSpan()
-      messages.push(forModel(current))
+      record(forModel(current))
 
       // A batch goes in whole or not at all: half a batch is not a valid transcript
       if (callsUsed + calls.length > maxCalls) {
@@ -1319,6 +1687,7 @@ const executeRun = async (
       }
 
       callsUsed += calls.length
+      const hookToolContexts = new Map<string, string>()
 
       /** One call cleared but not run: denials and approvals resolve here, in call order. */
       const planCall = async (call: ToolCall): Promise<PlannedCall> => {
@@ -1336,8 +1705,29 @@ const executeRun = async (
         }
 
         try {
+          const ctx = runHookCtx(controller.signal, roots, host.cwd)
+          const refused = (reason?: string, retry?: boolean): PlannedCall => ({
+            call,
+            tool,
+            output: [
+              reason
+                ? `${deniedOutput(call.name)} Hook reason: ${reason}`
+                : deniedOutput(call.name),
+              ...(retry ? ['The hook says this call may be retried.'] : []),
+            ].join(' '),
+            isError: true,
+          })
+          const denied = async (reason?: string): Promise<PlannedCall> => {
+            const outcome = await dispatch(
+              'PermissionDenied',
+              toolHookInput(call, id, host.cwd, { reason: reason ?? 'permission denied' }),
+              ctx,
+            )
+            return refused(reason, outcome.retry)
+          }
+
           // Read per call, so a mode change or a rule stored by the previous call applies at once
-          const review = reviewToolCall({
+          let review = reviewToolCall({
             tool: call.name,
             args: call.arguments,
             roots,
@@ -1345,26 +1735,87 @@ const executeRun = async (
           })
 
           if (review.action === 'deny') {
-            return { call, tool, output: deniedOutput(call.name), isError: true }
+            return denied(review.reason)
           }
 
-          if (review.action === 'ask') {
-            const decision = await askApproval({
-              sessionId: id,
-              pause: {
-                partId: call.id,
-                tool: call.name,
-                command: review.command,
-                reason: review.reason,
-                rememberable: review.scope !== null,
-              },
-              scope: review.scope,
-              signal: controller.signal,
-              notify: notifyPause,
+          const pre = await dispatch(
+            'PreToolUse',
+            toolHookInput(call, id, host.cwd, { permission_suggestions: [] }),
+            ctx,
+          )
+
+          if (pre.permissionDecision === 'deny' || pre.blockReason) {
+            return denied(pre.permissionReason ?? pre.blockReason)
+          }
+
+          if (pre.updatedInput) {
+            Object.assign(call, { arguments: pre.updatedInput })
+            review = reviewToolCall({
+              tool: call.name,
+              args: call.arguments,
+              roots,
+              resolvePath: host.resolvePath,
             })
 
-            if (decision === 'rejected') {
-              return { call, tool, output: deniedOutput(call.name), isError: true }
+            if (review.action === 'deny') {
+              return denied(review.reason)
+            }
+          }
+
+          if (pre.permissionDecision === 'ask') {
+            review = { ...review, action: 'ask' }
+          }
+
+          // A hook may relax a soft ask; these two are the policy's own floor and stay asked
+          const hardAsk =
+            review.action === 'ask' &&
+            (review.reason === 'dangerous' || review.reason === 'pilot-config')
+
+          if (hardAsk && pre.permissionDecision === 'allow') {
+            logWarn(
+              'hooks',
+              'a PreToolUse hook tried to allow a call the policy still asks about',
+              {
+                tool: call.name,
+                reason: review.reason,
+              },
+            )
+          }
+
+          if (review.action === 'ask' && (hardAsk || pre.permissionDecision !== 'allow')) {
+            const permission = await dispatch(
+              'PermissionRequest',
+              toolHookInput(call, id, host.cwd),
+              ctx,
+            )
+
+            if (permission.permissionDecision === 'deny' || permission.blockReason) {
+              return denied(permission.permissionReason ?? permission.blockReason)
+            }
+
+            if (permission.updatedPermissions !== undefined) {
+              saveHookPermissions(permission.updatedPermissions)
+            }
+
+            // The same floor applies to the permission hook: it cannot allow what the policy asks
+            if (permission.permissionDecision !== 'allow' || hardAsk) {
+              const decision = await askApproval({
+                sessionId: id,
+                pause: {
+                  partId: call.id,
+                  tool: call.name,
+                  command: review.command,
+                  reason: review.reason,
+                  rememberable: review.scope !== null,
+                },
+                scope: review.scope,
+                signal: controller.signal,
+                notify: notifyPause,
+              })
+
+              if (decision === 'rejected') {
+                return denied()
+              }
             }
           }
 
@@ -1410,6 +1861,31 @@ const executeRun = async (
         } finally {
           entry.durationMs = Math.round(performance.now() - startedAt)
         }
+
+        const response = toolResponseOf(
+          entry.call.name,
+          entry.output ?? '',
+          entry.isError === true,
+          entry.call.arguments,
+          entry.images ?? [],
+        )
+        const post = await dispatch(
+          entry.isError === true ? 'PostToolUseFailure' : 'PostToolUse',
+          toolHookInput(entry.call, id, host.cwd, { tool_response: response }),
+          runHookCtx(controller.signal, roots, host.cwd),
+        )
+
+        if (post.updatedToolOutput !== undefined && entry.isError !== true) {
+          entry.output = post.updatedToolOutput
+        }
+
+        if (post.blockReason) {
+          entry.output = `${entry.output ?? ''}\n\n[hook] ${post.blockReason}`
+        }
+
+        if (post.additionalContext.length) {
+          hookToolContexts.set(entry.call.id, post.additionalContext.join('\n\n'))
+        }
       }
 
       const planned: PlannedCall[] = []
@@ -1435,7 +1911,10 @@ const executeRun = async (
       // Results are recorded in call order, whatever order they finished in: a transcript only reads
       // back if every call is followed by its own result
       for (const entry of planned) {
-        const output = entry.output ?? ''
+        const hookText = hookToolContexts.get(entry.call.id)
+        const output = hookText
+          ? `${entry.output ?? ''}\n\n<system-reminder>${hookText.replace(/</g, '&lt;')}</system-reminder>`
+          : (entry.output ?? '')
         const images = (entry.images ?? []).map((image) => ({ id: randomUUID(), ...image }))
         const sources = entry.isError ? undefined : sourcesOf(entry.call.name, output)
         const folded = withToolOutput(parts, entry.call.id, {
@@ -1452,23 +1931,55 @@ const executeRun = async (
           emit(folded.grown)
         }
 
-        messages.push({
-          role: 'toolResult',
-          toolCallId: entry.call.id,
-          toolName: entry.call.name,
-          // The picture goes in as a block, which is the only shape a provider reads it from
-          content: [
-            { type: 'text', text: toolResultText(entry.call.name, output) },
-            ...images.map((image) => ({
-              type: 'image' as const,
-              data: image.data,
-              mimeType: image.mimeType,
-            })),
-          ],
-          isError: entry.isError === true,
-          timestamp: Date.now(),
-          durationMs: entry.durationMs,
-        })
+        record(
+          {
+            role: 'toolResult',
+            toolCallId: entry.call.id,
+            toolName: entry.call.name,
+            // The picture goes in as a block, which is the only shape a provider reads it from
+            content: [
+              { type: 'text', text: toolResultText(entry.call.name, output) },
+              ...images.map((image) => ({
+                type: 'image' as const,
+                data: image.data,
+                mimeType: image.mimeType,
+              })),
+            ],
+            isError: entry.isError === true,
+            timestamp: Date.now(),
+            durationMs: entry.durationMs,
+          },
+          // Every block of this result names the part that owns its bytes, in this order
+          images.map((image) => image.id),
+        )
+      }
+
+      if (deferredStopReason) {
+        const reason = deferredStopReason
+        deferredStopReason = undefined
+        stopFromHook(reason, 'PostToolBatch')
+      }
+
+      const batch = await dispatch(
+        'PostToolBatch',
+        {
+          tool_name: planned[0]?.call.name ?? '',
+          tool_results: planned.map((entry) => ({
+            tool_use_id: entry.call.id,
+            tool_name: entry.call.name,
+            output: entry.output ?? '',
+            isError: entry.isError === true,
+          })),
+        },
+        runHookCtx(controller.signal, roots, host.cwd),
+      )
+
+      if (batch.additionalContext.length) {
+        run.hookContext.push(batch.additionalContext.join('\n\n'))
+      }
+
+      if (batch.blockReason) {
+        stopFromHook(batch.blockReason, 'PostToolBatch')
       }
 
       // A load widened what is callable. The declaration is replayed as a part, not by widening
@@ -1476,7 +1987,7 @@ const executeRun = async (
       if (declared.length) {
         const declarations = declared.splice(0).map((tool) => toToolDeclaration(tool))
 
-        messages.push({
+        record({
           role: 'system',
           content: '',
           toolsAdded: declarations,
@@ -1491,7 +2002,9 @@ const executeRun = async (
         setParts(folded.parts)
       }
 
-      round += 1
+      // The round is closed: what it sent is on the row before the request that needs it is built
+      rounds += 1
+      storeSent()
     }
   } catch (error) {
     // A failed request still keeps the pictures it returned before it failed
@@ -1500,10 +2013,13 @@ const executeRun = async (
     logError('chat', 'the run threw', error)
   }
 
+  // The last request has ended; everything before it (tools, earlier requests, pauses) is the turn
+  durationMs = Math.max(0, Math.round(performance.now() - turnStartedAt))
+
   // The last tokens may still be buffered; the state below carries the whole reply
   flushDelta()
 
-  // Close tools that never returned, so the card stops spinning and the replay has a result
+  // Close tools that never returned, so the card stops spinning and the transcript has a result
   const closed = withOpenToolsClosed(parts)
 
   setParts(closed.parts)
@@ -1512,19 +2028,47 @@ const executeRun = async (
     emit(part)
   }
 
+  // The answer itself was never put back on a request — the loop ends before it would be — but the row
+  // has to carry it: the next turn reads the whole reply back from the row, answer included
+  if (final) {
+    sent.push({ message: forModel(final) })
+  }
+
+  // A call the run never answered is stored with the placeholder its card shows: a request must never
+  // end on a tool call that nothing follows
+  for (const part of closed.closed) {
+    if (part.type !== 'tool' || sent.some((entry) => isResultFor(entry.message, part.id))) {
+      continue
+    }
+
+    sent.push({
+      message: {
+        role: 'toolResult',
+        toolCallId: part.id,
+        toolName: part.name,
+        content: [{ type: 'text', text: toolResultText(part.name, part.output ?? '') }],
+        isError: part.isError === true,
+        timestamp: Date.now(),
+      },
+    })
+  }
+
   const wasAborted = controller.signal.aborted || final?.stopReason === 'aborted'
   let error: string | undefined
 
   // A stopped run reports no error: the outcome records the stop
   if (!wasAborted) {
+    // The sentence does not say which provider or model produced it, and the log outlives the window
+    const from = { provider: provider.id, model: session.model.modelId }
+
     if (final?.stopReason === 'error') {
       const reported = failureDetailOf(final.errorMessage ?? detail, controller.signal)
-      logError('chat', 'the provider reported a failed request', reported)
+      logError('chat', 'the provider reported a failed request', { ...from, detail: reported })
       error = chatFailureOf(reported, provider.name)
     } else if (limitStop) {
       error = limitStop
     } else if (!final) {
-      logError('chat', 'the run ended without a result', detail)
+      logError('chat', 'the run ended without a result', { ...from, detail })
       error = chatFailureOf(detail, provider.name)
     }
   }
@@ -1558,6 +2102,27 @@ const executeRun = async (
     setParts(folded.parts)
   }
 
+  for (const part of parts) {
+    if (part.type !== 'text' || displayAnnounced.has(part.id)) {
+      continue
+    }
+
+    displayAnnounced.add(part.id)
+    const displayed = await dispatch(
+      'MessageDisplay',
+      { hook_event_name: 'MessageDisplay', message: part.text, part_id: part.id },
+      hookCtx(id, runId, controller.signal, hookRoots, hookCwd, session.effort),
+    )
+    const override = displayed.results
+      .map((result) => result.output?.hookSpecificOutput?.displayContent)
+      .find((value): value is string => typeof value === 'string')
+
+    if (override !== undefined) {
+      part.displayText = override
+      emit(part)
+    }
+  }
+
   const usage = withEarlierTotals(
     withContextBreakdown(
       final ? { ...usageOf(final), totals: { ...totals } } : undefined,
@@ -1566,22 +2131,31 @@ const executeRun = async (
     ),
     run.resumeUsage,
   )
-  const durationMs = final?.durationMs
 
   const outcome = wasAborted ? 'aborted' : error ? 'error' : 'done'
+
+  if (outcome === 'error') {
+    emitHookEvent(
+      'StopFailure',
+      { hook_event_name: 'StopFailure', error_type: 'request_error', message: error ?? '' },
+      hookCtx(id, runId, controller.signal, hookRoots, hookCwd, session.effort),
+    )
+  }
 
   try {
     // One transaction: the reply, the closed lease and the read mark land together
     finishRun({
       runId,
       parts,
+      transcript: appendedTranscript(earlierTranscript, sent),
       outcome,
       // Focus is not part of the test: a covered window is still showing the reply
       read: isBeingViewed(id),
       ...(error ? { error } : {}),
       ...(usage ? { usage } : {}),
       ...(typeof durationMs === 'number' ? { durationMs } : {}),
-      ...(typeof decodeMs === 'number' ? { decodeMs } : {}),
+      ...(decodeMs > 0 ? { decodeMs } : {}),
+      ...(typeof ttftMs === 'number' ? { ttftMs } : {}),
     })
     // The reply row carries the reason, so the state does not repeat it as a banner over the page
     error = undefined
@@ -1734,6 +2308,23 @@ export const compactChatSession = async (
 
     // Declarations only: a summary request must never execute a tool
     const roots = workspaceOf(session)
+    const ctx = {
+      signal: controller.signal,
+      sessionId: id,
+      runId: '',
+      cwd: roots[0].path,
+      roots: roots.map((root) => root.path),
+    }
+    const pre = await dispatch(
+      'PreCompact',
+      { hook_event_name: 'PreCompact', trigger: 'manual', custom_instructions: '' },
+      ctx,
+    )
+
+    if (pre.blockReason) {
+      throw new AppError('hooks.compactBlocked', { reason: pre.blockReason })
+    }
+
     const toolset = declaredTools(roots, session.id, readSessionToolNames(session.id) ?? undefined)
     // Not stored: the following run builds the same text, and this one sends no prompt
     const prompt = readSessionSystemPrompt(session.id) ?? composePrompt(roots, toolset)
@@ -1742,7 +2333,7 @@ export const compactChatSession = async (
       tools: estimateToolsTokens(toolset.tools),
     }
 
-    return await compactContext({
+    const result = await compactContext({
       session,
       provider,
       models,
@@ -1764,6 +2355,16 @@ export const compactChatSession = async (
       ),
       automatic: false,
     })
+
+    if (result.status === 'compacted') {
+      emitHookEvent(
+        'PostCompact',
+        { hook_event_name: 'PostCompact', trigger: 'manual' },
+        { ...ctx, notice: (notice) => logInfo('hooks', notice.message) },
+      )
+    }
+
+    return result
   } finally {
     releaseCompaction(id, controller)
     // Read back rather than patched: the point may have moved, or the write may have failed

@@ -61,6 +61,7 @@ const wrapped = computed({
       icon
       size="xxs"
       variant="ghost"
+      data-press-ok
       :disabled="props.busy"
       :title="t('rightPanel.refresh')"
       :aria-label="t('rightPanel.refresh')"

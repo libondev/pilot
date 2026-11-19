@@ -1,3 +1,4 @@
+import type { ModelCostRates } from '../providers/model-catalog.js'
 import type { Tool } from '@earendil-works/pi-ai'
 import { isRecord } from '../core/guards.js'
 
@@ -274,7 +275,13 @@ export type ChatSource = {
 
 /** One run can hold several of these in order: a reply may think, answer, call a tool and answer again. */
 export type ChatPart =
-  | { id: string; type: 'text'; text: string }
+  | {
+      id: string
+      type: 'text'
+      text: string
+      /** Hook-provided display override; never stored in the transcript or sent to the model. */
+      displayText?: string
+    }
   | {
       id: string
       type: 'thinking'
@@ -332,6 +339,14 @@ export type ChatPart =
       count: number
     }
   | {
+      id: string
+      type: 'notice'
+      code: 'hookMessage'
+      message: string
+      /** Present when Pilot wrote the text itself; a hook's own output has no key. */
+      translation?: { key: string; params?: Record<string, string> }
+    }
+  | {
       /**
        * Tool declarations the model learned mid-conversation, from a `tool_search` that loaded them.
        * They travel in the transcript rather than as a wider `tools` list: that list is part of the
@@ -343,7 +358,10 @@ export type ChatPart =
       declarations: Tool[]
     }
   | {
-      /** Per-turn context carried on a prompt: replayed as a system message, never drawn in the UI. */
+      /**
+       * The per-turn reminder a prompt was sent with, from before it was stored inside the prompt's own
+       * transcript. Written by nothing any more; read only by the fallback for those older rows.
+       */
       id: string
       type: 'context'
       text: string
@@ -369,6 +387,15 @@ export type ChatSuggestion = {
  * Drops the bytes of every picture a part carries. This is both what the renderer is sent and what
  * the parts column stores: the bytes live in `message_images`, read back by message and part id.
  */
+export const persistedPartOf = (part: ChatPart): ChatPart => {
+  if (part.type === 'text' && part.displayText) {
+    const { displayText: _displayText, ...rest } = part
+    return rest
+  }
+
+  return partRefOf(part)
+}
+
 export const partRefOf = (part: ChatPart): ChatPart => {
   if (part.type === 'image') {
     return {
@@ -418,9 +445,20 @@ export type ChatMessage = {
   error?: string
   usage?: ChatUsage
   model?: ChatModelRef
+  /**
+   * The whole turn: from the prompt this reply answers to the end of its last request. Includes the
+   * wait for the first token, every request the turn made and every tool call in between. Rows
+   * written before this clock existed hold their last request alone.
+   */
   durationMs?: number
-  /** First token out to last token in; the wait before the first one is not part of it. */
+  /**
+   * Time spent generating the reply, summed over every request it made: text, thinking and tool-call
+   * arguments, with the gaps between blocks and the waits between requests left out. It divides
+   * `usage.totals.output`, since that output was written across those same requests.
+   */
   decodeMs?: number
+  /** The run's first request going out to its first output: the wait before the model says anything. */
+  ttftMs?: number
   /**
    * The process died while this reply was streaming. `content` is whatever the last snapshot
    * captured, which may be empty, and the turn is never replayed to the model as a finished answer.
@@ -432,6 +470,50 @@ export type ChatMessage = {
   variantIndex?: number
   /** How many answers to that prompt exist, selected one included. */
   variantCount?: number
+}
+
+/**
+ * The prompt a request paid for: fresh tokens plus what it read from and wrote to the cache. pi's
+ * adapters keep the three disjoint, so their sum is the whole prompt.
+ */
+export const promptTokensOf = (usage: Pick<ChatUsage, 'input' | 'cacheRead' | 'cacheWrite'>) =>
+  usage.input + usage.cacheRead + usage.cacheWrite
+
+/**
+ * Every token the reply was billed for: the prompt of every request it made, plus what it wrote.
+ * Rows stored before the rounds were summed fall back to their own last request. `totalTokens` is
+ * normalised differently per adapter, so the parts are added instead.
+ */
+export const totalTokensOf = (message: ChatMessage) => {
+  const totals = message.usage?.totals ?? message.usage
+
+  return totals ? promptTokensOf(totals) + totals.output : 0
+}
+
+/**
+ * What a token count costs at the rates a model publishes, in USD. The four parts are disjoint, as
+ * pi's adapters report them, so they are added rather than adjusted for one another.
+ */
+export const usageCostOf = (
+  usage: Pick<ChatUsage, 'input' | 'output' | 'cacheRead' | 'cacheWrite'> | undefined,
+  cost: ModelCostRates,
+) =>
+  usage
+    ? (usage.input * cost.input +
+        usage.output * cost.output +
+        usage.cacheRead * cost.cacheRead +
+        usage.cacheWrite * cost.cacheWrite) /
+      1_000_000
+    : 0
+
+/**
+ * Output tokens per second over the whole answer: what every request wrote over the time they spent
+ * writing it. Undefined without a recorded generation time, which is also when a rate says nothing.
+ */
+export const outputRateOf = (message: ChatMessage) => {
+  const output = message.usage?.totals?.output ?? message.usage?.output
+
+  return output && message.decodeMs ? output / (message.decodeMs / 1000) : undefined
 }
 
 const chatTodoStatuses = ['pending', 'in_progress', 'completed', 'canceled'] as const
@@ -670,6 +752,11 @@ export type ModelChoice = {
   contextWindow: number
   /** Already defaulted in the main process, so the chat can size the compaction budget. */
   maxTokens: number
+  /**
+   * USD per million tokens as saved for the model. Absent means the user never priced it; the chat
+   * then falls back to the catalog price when one is known.
+   */
+  cost?: ModelCostRates
 }
 
 /** Named apart from `shared/providers/model-catalog.ts`, which describes model *limits*, not choices. */

@@ -1,12 +1,12 @@
-import type { SearchHit } from './types.js'
+import type { SearchHit } from '../search/types.js'
 import { session } from 'electron'
 import { isRecord } from '../../../shared/core/guards.js'
 import { redactSecrets } from '../../../shared/core/redact.js'
 
 /**
- * The HTTP half every adapter shares. A separate session keeps search API cookies and cache away
- * from both the app and the page fetcher, while Chromium's stack remains what makes the system proxy
- * work for users who need one.
+ * The HTTP half every search and fetch adapter shares. A separate session keeps web API cookies and
+ * cache away from both the app and the page fetcher, while Chromium's stack remains what makes the
+ * system proxy work for users who need one.
  */
 
 const requestTimeoutMs = 15_000
@@ -16,7 +16,7 @@ let apiSession: ReturnType<typeof session.fromPartition> | undefined
 
 const netSession = () => {
   if (!apiSession) {
-    apiSession = session.fromPartition('pilot-search', { cache: false })
+    apiSession = session.fromPartition('pilot-web', { cache: false })
     apiSession.setUserAgent(apiUserAgent, 'en-US,en;q=0.9,zh-CN;q=0.8,zh;q=0.7')
   }
 
@@ -30,8 +30,10 @@ export const postJson = async (input: {
   body: unknown
   headers?: Record<string, string>
   signal?: AbortSignal
+  /** Raised by a caller whose service takes longer than a search query, such as a page extractor. */
+  timeoutMs?: number
 }): Promise<JsonResponse> => {
-  const signals = [AbortSignal.timeout(requestTimeoutMs)]
+  const signals = [AbortSignal.timeout(input.timeoutMs ?? requestTimeoutMs)]
 
   if (input.signal) {
     signals.push(input.signal)

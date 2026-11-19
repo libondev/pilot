@@ -14,5 +14,5 @@ const language = computed(() => {
 </script>
 
 <template>
-  <CodeBlock class="my-2" copy-btn="hidden" :code="code" :language="language" />
+  <CodeBlock class="my-2" copy-btn="hover" :content="code" :language="language" />
 </template>

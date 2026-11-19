@@ -1,3 +1,4 @@
+import type { PageContent } from '../fetch/types.js'
 import type { AgentToolResult } from '@earendil-works/pi-agent-core'
 import { Readability } from '@mozilla/readability'
 import { session } from 'electron'
@@ -7,6 +8,8 @@ import { isIP } from 'node:net'
 import TurndownService from 'turndown'
 import * as z from 'zod'
 import { messageOf } from '../../../shared/core/guards.js'
+import { isWebFetchService } from '../../../shared/tools/web-fetch.js'
+import { fetchProviderOf, remoteFetch } from '../fetch/index.js'
 import { defineTool } from './define.js'
 
 /**
@@ -19,6 +22,10 @@ import { defineTool } from './define.js'
  *
  * Readability picks the article out of a page and Turndown turns it into Markdown, so navigation and
  * cookie banners do not spend the model's context, and links, lists and code blocks survive.
+ *
+ * A service chosen in Settings → Tools → Web fetch moves the request to that service instead: a page
+ * that refuses this machine — a login wall, a JavaScript app, a regional block — is read from its
+ * network and comes back in the same shape.
  */
 
 const requestTimeoutMs = 15_000
@@ -49,6 +56,28 @@ const resultOf = (text: string, isError = false): AgentToolResult<unknown> => ({
   details: {},
   ...(isError ? { isError: true } : {}),
 })
+
+/** The head the built-in path writes, with the service named so the answer says who read the page. */
+const remoteResultOf = (provider: string, url: string, page: PageContent, maxChars: number) => {
+  const head = [
+    `URL: ${url}`,
+    page.title ? `Title: ${page.title}` : '',
+    `Fetched with: ${provider}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+
+  if (!page.text) {
+    return `${head}\n\nThe page returned no readable text. It may need JavaScript or a login, or the service may have been given a page it could not parse.`
+  }
+
+  const note =
+    page.text.length > maxChars
+      ? `\n\n[Text truncated at ${maxChars} characters. Call web_fetch again with a larger maxChars to read more.]`
+      : ''
+
+  return `${head}\n\n${page.text.slice(0, maxChars)}${note}`
+}
 
 const withTimeout = async <T>(promise: Promise<T>, ms: number): Promise<T> => {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -408,6 +437,22 @@ export const webFetchModule = defineTool({
 
     if (refused) {
       return resultOf(refused, true)
+    }
+
+    // A service reads the page on its own network, which is what it is selected for: a site that
+    // refuses this machine is often reachable from there
+    const provider = fetchProviderOf()
+
+    if (isWebFetchService(provider)) {
+      const maxChars = params.maxChars ?? defaultMaxChars
+
+      try {
+        const page = await remoteFetch({ provider, url: target.url.href, maxChars, signal })
+
+        return resultOf(remoteResultOf(provider, target.url.href, page, maxChars))
+      } catch (error) {
+        return resultOf(`Web fetch through ${provider} failed: ${messageOf(error)}`, true)
+      }
     }
 
     const signals = [AbortSignal.timeout(requestTimeoutMs)]

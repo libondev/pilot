@@ -23,9 +23,23 @@ export const i18n = createI18n({
   numberFormats: {
     en: {
       tokens: { notation: 'compact', maximumFractionDigits: 1 },
+      cost: {
+        style: 'currency',
+        currency: 'USD',
+        currencyDisplay: 'narrowSymbol',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 6,
+      },
     },
     'zh-CN': {
       tokens: { notation: 'compact', maximumFractionDigits: 1 },
+      cost: {
+        style: 'currency',
+        currency: 'USD',
+        currencyDisplay: 'narrowSymbol',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 6,
+      },
     },
   },
   datetimeFormats: {

@@ -1,7 +1,7 @@
 // Types and validation shared by the renderer and the main process. Keep this file free of Node
 // imports: the renderer bundles it, and it has no Node runtime to resolve them against.
 import type { ChatThinkingLevel } from '../chat/chat.js'
-import type { ModelModalities } from './model-catalog.js'
+import type { ModelCostRates, ModelModalities } from './model-catalog.js'
 import { chatThinkingLevels } from '../chat/chat.js'
 
 export const providerProtocols = [
@@ -83,6 +83,11 @@ export type ModelDefinition = {
   contextWindow?: number
   /** Maximum output tokens; defaults to `defaultModelMaxTokens` when unset. */
   maxTokens?: number
+  /**
+   * What the model charges, in USD per million tokens. Absent means no known price, which the
+   * runtime reads as zero; the provider form fills it from the catalog.
+   */
+  cost?: ModelCostRates
   /**
    * The thinking stops the model offers in the chat, in scale order. `off` ahead of the tiers means
    * the endpoint accepts being switched off, which is what puts that stop in the chat's effort

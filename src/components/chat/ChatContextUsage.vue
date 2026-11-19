@@ -17,10 +17,11 @@ const {
 } = chat
 
 // The gauge of the conversation this composer belongs to, not of whatever happens to be open
-const { limit, estimated, used, percent, breakdown, output, cachePercent } = useChatContext(
-  () => activeChat.value?.session,
-  () => chatCatalog.value.models,
-)
+const { limit, estimated, used, percent, breakdown, output, cachePercent, cost, loadCatalogCosts } =
+  useChatContext(
+    () => activeChat.value?.session,
+    () => chatCatalog.value.models,
+  )
 
 /** A necessary condition only; whether the cut is worth it is decided by the main process. */
 const canOfferCompact = computed(() => {
@@ -139,6 +140,7 @@ onBeforeUnmount(() => {
     trigger="click"
     position="top-end"
     content-class="p-2 bg-background-100 shadow-border-menu rounded-xl text-xs w-56"
+    @show="loadCatalogCosts"
   >
     <PButton variant="ghost" icon>
       <PGauge :model-value="percent" size="xs" :colors="contextGaugeColors" />
@@ -149,6 +151,10 @@ onBeforeUnmount(() => {
 
       <div v-if="cacheHitRate" class="text-xs mbs-1 text-foreground-secondary">
         {{ t('chat.cacheHitRate', { percent: cacheHitRate }) }}
+      </div>
+
+      <div v-if="cost > 0" class="text-xs mbs-1 text-foreground-secondary">
+        {{ t('chat.estimatedCost', { cost: n(cost, 'cost') }) }}
       </div>
 
       <div v-if="estimated" class="text-xs my-1 text-foreground-secondary">

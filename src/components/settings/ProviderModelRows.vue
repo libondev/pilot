@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ChatThinkingLevel } from '../../../shared/chat/chat.js'
+import type { ModelCostRates } from '../../../shared/providers/model-catalog.js'
 import type {
   ModelDefinition,
   ThinkingLevelAliases,
@@ -11,7 +12,9 @@ import {
   modelThinkingLevels,
 } from '../../../shared/chat/chat.js'
 import {
+  fallbackModelCost,
   fallbackModelLimits,
+  lookupModelCost,
   lookupModelLimits,
   lookupModelModalities,
 } from '../../settings/model-limits.js'
@@ -66,56 +69,105 @@ const toggleLimits = (model: ModelDefinition) => {
   }
 }
 
-// Numbers the user typed are theirs to keep. A row is open to being refilled while it has no limits
-// at all, or while the ones it shows are the ones the last lookup wrote.
-const catalogOwned = new WeakMap<ModelDefinition, true>()
+// Numbers the user typed are theirs to keep, so ownership is tracked per fact: a price typed into
+// the form does not freeze the limits, and vice versa. A row is open to being refilled while it has
+// no such data at all, or while the data it shows is what the last lookup wrote.
+const catalogLimits = new WeakSet<ModelDefinition>()
+const catalogCost = new WeakSet<ModelDefinition>()
 
-const canPrefill = (model: ModelDefinition) =>
-  catalogOwned.has(model) || (model.contextWindow === undefined && model.maxTokens === undefined)
+const canPrefillLimits = (model: ModelDefinition) =>
+  catalogLimits.has(model) || (model.contextWindow === undefined && model.maxTokens === undefined)
+
+const canPrefillCost = (model: ModelDefinition) =>
+  catalogCost.has(model) || model.cost === undefined
 
 /**
- * Fills what the catalog knows about a model once its id is committed: its limits and the modalities
- * it accepts. A model it has never seen gets the form's fallback limits and no modality object,
- * which leaves the permissive pair at request time.
+ * Fills what the catalog knows about a model once its id is committed: its limits, its prices and
+ * the modalities it accepts. A model it has never seen gets the form's fallback limits and a zero
+ * price, which leaves the request unpriced rather than guessing a rate.
  */
 const fillFromCatalog = async (model: ModelDefinition) => {
   const id = model.id.trim()
+  const fillLimits = canPrefillLimits(model)
+  const fillCost = canPrefillCost(model)
 
-  if (!id || !canPrefill(model)) {
+  if (!id || (!fillLimits && !fillCost)) {
     return
   }
 
   const hints = { providerId: props.providerId, baseUrl: props.baseUrl }
-  const [limits, modalities] = await Promise.all([
+  const [limits, cost, modalities] = await Promise.all([
     lookupModelLimits(id, hints),
+    lookupModelCost(id, hints),
     lookupModelModalities(id, hints),
   ])
-  const filled = limits ?? fallbackModelLimits
 
-  // The id may have moved on, or the user may have typed a limit, while the catalog was loading.
-  if (model.id.trim() !== id || !canPrefill(model)) {
+  // The id may have moved on, or the user may have typed a value, while the catalog was loading.
+  if (model.id.trim() !== id) {
     return
   }
 
-  model.contextWindow = filled.context
-  model.maxTokens = filled.output
   model.modalities = modalities
 
-  catalogOwned.set(model, true)
+  if (fillLimits && canPrefillLimits(model)) {
+    const filled = limits ?? fallbackModelLimits
+
+    model.contextWindow = filled.context
+    model.maxTokens = filled.output
+    catalogLimits.add(model)
+  }
+
+  if (fillCost && canPrefillCost(model)) {
+    model.cost = cost ?? { ...fallbackModelCost }
+    catalogCost.add(model)
+  }
 }
 
 // Lookups queue up and saving waits for the queue, so a form typed in and saved in one motion still
-// carries the limits: the click that submits blurs the id field, which starts the lookup first.
+// carries the catalog values: the click that submits blurs the id field, which starts the lookup first.
 let pendingPrefill = Promise.resolve()
 
-const prefillLimits = (model: ModelDefinition) => {
+const prefillModel = (model: ModelDefinition) => {
   pendingPrefill = pendingPrefill.then(() => fillFromCatalog(model))
 }
 
 /** The queue save waits for; the parent drains it before building the payload. */
 const flushPrefill = () => pendingPrefill
 
-defineExpose({ flushPrefill })
+/**
+ * Prices for rows that predate this field. The editor calls this when it opens, so a model saved
+ * before pricing existed starts with the catalog's rates instead of zeros. Limits are untouched:
+ * only a missing price is filled.
+ */
+const fillCost = async (model: ModelDefinition) => {
+  const id = model.id.trim()
+
+  if (!id || !canPrefillCost(model)) {
+    return
+  }
+
+  const cost = await lookupModelCost(id, {
+    providerId: props.providerId,
+    baseUrl: props.baseUrl,
+  })
+
+  if (model.id.trim() !== id || !canPrefillCost(model)) {
+    return
+  }
+
+  model.cost = cost ?? { ...fallbackModelCost }
+  catalogCost.add(model)
+}
+
+const prefillCosts = () => {
+  for (const model of models.value) {
+    if (model.id.trim() && canPrefillCost(model)) {
+      pendingPrefill = pendingPrefill.then(() => fillCost(model))
+    }
+  }
+}
+
+defineExpose({ flushPrefill, prefillCosts })
 
 // Whether the model thinks at all is the switch; the group beside it is the stops the chat offers,
 // `off` included when the endpoint can be told to stop. Everything unchecked is a model that cannot
@@ -208,9 +260,37 @@ const setLimit = (
   field: 'contextWindow' | 'maxTokens',
   value: number | null | undefined,
 ) => {
-  catalogOwned.delete(model)
+  catalogLimits.delete(model)
   model[field] =
     typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : undefined
+}
+
+type CostField = {
+  key: keyof ModelCostRates
+  label: string
+}
+
+const costFields: CostField[] = [
+  { key: 'input', label: 'settings.providers.form.costInput' },
+  { key: 'output', label: 'settings.providers.form.costOutput' },
+  { key: 'cacheRead', label: 'settings.providers.form.costCacheRead' },
+  { key: 'cacheWrite', label: 'settings.providers.form.costCacheWrite' },
+]
+
+/** A model without a stored price reads as the free fallback, so the fields never show a blank. */
+const costOf = (model: ModelDefinition): ModelCostRates => model.cost ?? fallbackModelCost
+
+/** Prices keep their decimals; only a cleared or invalid field becomes the explicit zero. */
+const setCost = (
+  model: ModelDefinition,
+  field: keyof ModelCostRates,
+  value: number | null | undefined,
+) => {
+  catalogCost.delete(model)
+  model.cost = {
+    ...costOf(model),
+    [field]: typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0,
+  }
 }
 </script>
 
@@ -249,7 +329,7 @@ const setLimit = (
             v-model="model.id"
             :placeholder="$t('settings.providers.form.modelId')"
             :aria-label="$t('settings.providers.form.modelId')"
-            @change="prefillLimits(model)"
+            @change="prefillModel(model)"
           />
 
           <PInput
@@ -296,6 +376,23 @@ const setLimit = (
             @update:model-value="setLimit(model, 'maxTokens', $event)"
           />
         </label>
+
+        <div class="grid grid-cols-2 gap-2 sm:col-span-2">
+          <label v-for="field in costFields" :key="field.key" class="block">
+            <span class="mbe-1 block text-xs text-foreground-secondary">
+              {{ $t(field.label) }}
+            </span>
+
+            <PNumberInput
+              :model-value="costOf(model)[field.key]"
+              :min="0"
+              :step="0.0001"
+              :controls="false"
+              align="left"
+              @update:model-value="setCost(model, field.key, $event)"
+            />
+          </label>
+        </div>
 
         <div class="flex items-center">
           <PToggle

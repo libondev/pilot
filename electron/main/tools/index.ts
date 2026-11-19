@@ -11,7 +11,7 @@ import { readToolLimit } from '../../../shared/tools/tool-limits.js'
 import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
 import { createToolSearchModule, toolSearchName, type SearchableTool } from './tool-search.js'
-import { registerWebSearchSettings } from './web-search-settings.js'
+import { registerWebKeySettings } from './web-key-settings.js'
 
 /**
  * The only surface the run engine and the IPC layer see: a tool set resolved for one host, and the
@@ -292,5 +292,5 @@ const toolCatalog = (): ToolInfo[] => {
 
 export const registerTools = () => {
   ipcMain.handle(ipcChannels.tools.list, () => toolCatalog())
-  registerWebSearchSettings()
+  registerWebKeySettings()
 }

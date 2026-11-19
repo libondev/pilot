@@ -18,6 +18,7 @@ import {
 // spreading the row alone would leave the aliases shared with the saved provider.
 const cloneModel = (model: DeepReadonly<ModelDefinition>): ModelDefinition => ({
   ...model,
+  ...(model.cost ? { cost: { ...model.cost } } : {}),
   ...(model.modalities
     ? {
         modalities: {

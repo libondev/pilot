@@ -1,5 +1,5 @@
 import type { ChatThinkingLevel } from '../chat/chat.js'
-import type { ModelModalities } from './model-catalog.js'
+import type { ModelCostRates, ModelModalities } from './model-catalog.js'
 import type {
   ModelDefinition,
   ModelProvider,
@@ -107,6 +107,42 @@ const parseModalityList = (value: unknown, field: string): string[] => {
   return list
 }
 
+/**
+ * Prices are USD per million tokens. A missing cache rate is zero, which is what a provider that
+ * publishes none bills; a negative or non-numeric rate is a configuration error rather than a free
+ * model, so it is rejected instead of clamped.
+ */
+const parseCostRates = (value: unknown): ModelCostRates | undefined => {
+  if (value === undefined) {
+    return undefined
+  }
+
+  if (!isRecord(value)) {
+    throw new AppError('models.model.costInvalid')
+  }
+
+  const rateOf = (field: keyof ModelCostRates) => {
+    const rate = value[field]
+
+    if (rate === undefined) {
+      return 0
+    }
+
+    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0) {
+      throw new AppError('models.model.costInvalid')
+    }
+
+    return rate
+  }
+
+  return {
+    input: rateOf('input'),
+    output: rateOf('output'),
+    cacheRead: rateOf('cacheRead'),
+    cacheWrite: rateOf('cacheWrite'),
+  }
+}
+
 /** Stored as the catalog publishes it; the runtime projects the input list onto what a request carries. */
 const parseModalities = (value: unknown): ModelModalities | undefined => {
   if (value === undefined) {
@@ -172,6 +208,7 @@ const parseModel = (value: unknown): ModelDefinition => {
   }
 
   const thinkingLevelAliases = parseThinkingLevelAliases(value.thinkingLevelAliases, levels)
+  const cost = parseCostRates(value.cost)
   const modalities = parseModalities(value.modalities)
 
   return {
@@ -179,6 +216,7 @@ const parseModel = (value: unknown): ModelDefinition => {
     ...(name ? { name } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(cost ? { cost } : {}),
     ...(levels.length > 0 ? { thinkingLevels: levels } : {}),
     ...(thinkingLevelAliases ? { thinkingLevelAliases } : {}),
     ...(modalities ? { modalities } : {}),

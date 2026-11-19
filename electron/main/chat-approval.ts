@@ -11,6 +11,7 @@ import { isRecord } from '../../shared/core/guards.js'
 import { parseApprovalRules, withApprovalRule } from '../../shared/settings/approvals.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettingsOr, updateSettings } from '../../shared/settings/settings.js'
+import { emitHookEvent } from './hooks/emit.js'
 import { logError } from './log.js'
 import { createPauseRegistry } from './pause-registry.js'
 import { pilotConfigName, pilotConfigWriteActions } from './tools/types.js'
@@ -200,6 +201,14 @@ export const reviewToolCall = (input: {
   return { action: 'ask', reason: 'default', scope, command }
 }
 
+export const saveHookPermissions = (value: unknown) => {
+  const rules = parseApprovalRules(Array.isArray(value) ? value : [value])
+
+  for (const rule of rules) {
+    saveApprovalRule(rule)
+  }
+}
+
 export const saveApprovalRule = (rule: ApprovalRule) => {
   try {
     updateSettings({
@@ -230,14 +239,25 @@ export const askApproval = (input: {
   scope: string | null
   signal: AbortSignal | undefined
   notify: () => void
-}): Promise<ChatApprovalDecision> =>
-  pending.ask({
+}): Promise<ChatApprovalDecision> => {
+  emitHookEvent(
+    'Notification',
+    {
+      hook_event_name: 'Notification',
+      notification_type: 'permission_prompt',
+      message: input.pause.reason ?? input.pause.tool,
+    },
+    { signal: input.signal, sessionId: input.sessionId },
+  )
+
+  return pending.ask({
     sessionId: input.sessionId,
     pause: input.pause,
     meta: input.scope,
     signal: input.signal,
     notify: input.notify,
   })
+}
 
 /**
  * False when the ask is gone: it was answered already, or its run was stopped. With `remember`, the

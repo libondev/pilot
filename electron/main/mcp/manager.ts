@@ -37,6 +37,7 @@ import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { readSettings, updateSettings } from '../../../shared/settings/settings.js'
 import { broadcastToWindows } from '../broadcast.js'
 import { createFileStore } from '../file-store.js'
+import { emitConfigChange } from '../hooks/emit.js'
 import { logError } from '../log.js'
 import { authorizeServer, NeedsAuthorizationError, silentProvider } from './oauth.js'
 
@@ -451,6 +452,18 @@ const invoke = async (id: string, tool: McpTool, args: unknown) => {
   } satisfies AgentToolResult<unknown>
 }
 
+/** Calls one tool of a configured server from a hook, without going through the tool registry. */
+export const callHookTool = async (server: string, tool: string, args: unknown) => {
+  const connection = connections.get(server)
+  const selected = connection?.tools.find((entry) => entry.name === tool || entry.original === tool)
+
+  if (!connection || !selected) {
+    throw new AppError('hooks.mcp.toolNotFound', { server, tool })
+  }
+
+  return invoke(server, selected, args)
+}
+
 /**
  * The registry's view: one module per tool the connected servers listed. It is read synchronously on
  * every run, which is why a connection that is still starting simply has no tools yet.
@@ -486,6 +499,27 @@ const readyWaitMs = 1500
  * holding up the app: everything already connected is used immediately, and a slow server still
  * limits itself to this one wait.
  */
+/** Hook tool calls wait for one connecting server instead of failing while its handshake runs. */
+export const whenMcpServerReady = async (id: string, ms = 15_000, signal?: AbortSignal) => {
+  const attempt = attempts.get(id)
+
+  if (!attempt) {
+    return
+  }
+
+  signal?.throwIfAborted()
+
+  await Promise.race([
+    attempt,
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, ms).unref()
+    }),
+    new Promise<void>((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+    }),
+  ])
+}
+
 export const whenMcpReady = async (ms = readyWaitMs) => {
   const running = [...attempts.values()]
 
@@ -655,6 +689,7 @@ export const registerMcp = () => {
 
     void reconcileServers(servers)
     broadcastToWindows(ipcChannels.mcp.changed, snapshot())
+    emitConfigChange(mcpServersFile())
   })
 
   ipcMain.handle(ipcChannels.mcp.get, () => snapshot())

@@ -69,7 +69,7 @@ const maxThinkingLevel = (
   }
 }
 
-// pi's Model type requires a cost; the app does not price anything, so every model is free
+// pi's Model type requires a cost; a model the user never priced is free
 const noCost: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 
 /**
@@ -94,7 +94,8 @@ const toPiModel = (
   const reasoning = thinkingLevels.length > 0
   // The catalog's list for this id, projected onto the two modalities a request can carry
   const input = (model.modalities?.input ?? []).filter(isRequestModality)
-  const catalog = provider.protocol === 'anthropic-messages' ? anthropicCatalogModel(model.id) : undefined
+  const catalog =
+    provider.protocol === 'anthropic-messages' ? anthropicCatalogModel(model.id) : undefined
 
   // Without a map entry pi treats `max` as unsupported and clamps it to `high`, which is exactly
   // what a model without the tier should get — including a session that still carries the level.
@@ -130,7 +131,7 @@ const toPiModel = (
     // A model the catalog never described keeps both: pi swaps an image for "(image omitted)", and a
     // text-only endpoint naming the problem itself beats a screenshot that vanished without a word
     input: input.length > 0 ? input : [...defaultModelInput],
-    cost: noCost,
+    cost: model.cost ? { ...model.cost } : noCost,
     reasoning,
     contextWindow: model.contextWindow ?? defaultModelContextWindow,
     maxTokens: model.maxTokens ?? defaultModelMaxTokens,

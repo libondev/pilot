@@ -139,7 +139,12 @@ export async function* walkFiles(
       }
 
       emitted += 1
-      yield { path: relative(root, absolute).split(/[\\/]+/).join('/'), abs: absolute }
+      yield {
+        path: relative(root, absolute)
+          .split(/[\\/]+/)
+          .join('/'),
+        abs: absolute,
+      }
     }
   }
 }

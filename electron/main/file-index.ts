@@ -1,10 +1,10 @@
 import type { MentionFile } from '../../shared/chat/file-mention.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
+import { LRUCache } from 'lru-cache'
 import { statSync } from 'node:fs'
 import { join, sep } from 'node:path'
-import { LRUCache } from 'lru-cache'
-import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { fuzzyMatch } from '../../shared/chat/fuzzy.js'
+import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { listWithGit, walkFiles } from './file-walk.js'
 import { usageBoost } from './mention-usage.js'
 

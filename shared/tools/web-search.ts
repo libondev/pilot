@@ -11,8 +11,5 @@ export const defaultWebSearchProvider: WebSearchProviderId = 'exa'
 export const isWebSearchProvider = (value: unknown): value is WebSearchProviderId =>
   typeof value === 'string' && (webSearchProviders as readonly string[]).includes(value)
 
-/** One entry per service, so switching providers does not drop the key of another. */
-export const webSearchCredentialId = (provider: WebSearchProviderId) => `web-search-${provider}`
-
 /** Exa's free endpoint works without a key; every other service needs one. */
 export const webSearchNeedsKey = (provider: WebSearchProviderId) => provider !== 'exa'

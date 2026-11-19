@@ -37,9 +37,7 @@ export const searchChatFiles = async (
 }
 
 /** Dropped paths as absolute mention paths; anything gone is left out. */
-export const mentionChatFiles = async (
-  paths: readonly string[],
-): Promise<readonly string[]> => {
+export const mentionChatFiles = async (paths: readonly string[]): Promise<readonly string[]> => {
   if (!api || !paths.length) {
     return []
   }

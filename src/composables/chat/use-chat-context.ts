@@ -4,9 +4,12 @@ import type {
   ChatUsageContext,
   ModelChoice,
 } from '../../../shared/chat/chat.js'
+import type { ModelCostRates } from '../../../shared/providers/model-catalog.js'
 import type { MaybeRefOrGetter } from 'vue'
-import { computed, toValue } from 'vue'
-import { sameModel } from '../../../shared/chat/chat.js'
+import { computed, ref, toValue } from 'vue'
+import { promptTokensOf, sameModel, usageCostOf } from '../../../shared/chat/chat.js'
+import { zeroModelCost } from '../../../shared/providers/model-catalog.js'
+import { lookupModelCost } from '../../settings/model-limits.js'
 
 /**
  * What the composer's popover shows: the newest request's prompt plus its output, because that is
@@ -24,6 +27,8 @@ export type ChatContextUsage = {
   output: number
   /** Share of the prompt served from cache; absent until a request reports a prompt. */
   cachePercent?: number
+  /** What every reply in the conversation cost at its own model's prices, in USD. */
+  cost: number
   /** `used` is the estimate a compaction left behind, not a measured request. */
   estimated: boolean
 }
@@ -34,6 +39,7 @@ export type ChatContextSource = {
   readonly messages: readonly {
     readonly seq: number
     readonly usage?: ChatUsage
+    readonly model?: ChatModelRef
   }[]
   readonly compaction?: {
     readonly compactedSeq: number
@@ -91,9 +97,7 @@ export const useChatContext = (
 
   const usage = computed(() => (summarized.value ? undefined : latest.value?.usage))
 
-  const prompt = computed(() =>
-    usage.value ? usage.value.input + usage.value.cacheRead + usage.value.cacheWrite : 0,
-  )
+  const prompt = computed(() => (usage.value ? promptTokensOf(usage.value) : 0))
 
   const output = computed(() => usage.value?.output ?? 0)
 
@@ -113,10 +117,99 @@ export const useChatContext = (
 
   // The share of the newest prompt served from cache; a first request has nothing to read yet.
   const cachePercent = computed(() =>
-    usage.value && prompt.value > 0
-      ? (usage.value.cacheRead / prompt.value) * 100
-      : undefined,
+    usage.value && prompt.value > 0 ? (usage.value.cacheRead / prompt.value) * 100 : undefined,
   )
+
+  // Each reply remembers the model that wrote it, so a conversation that switched models is priced
+  // per reply. A saved price wins; a model the user never priced falls back to the catalog, loaded
+  // on demand when the usage popover opens. A row from before the choice was stored contributes
+  // nothing rather than being priced at today's model.
+  const catalogCosts = ref(new Map<string, ModelCostRates>())
+  const lookedUp = new Set<string>()
+
+  const costKey = (model: ChatModelRef) => `${model.providerId}/${model.modelId}`
+
+  const cost = computed(() => {
+    const source = toValue(session)
+
+    if (!source) {
+      return 0
+    }
+
+    const catalog = toValue(models)
+
+    return source.messages.reduce((total, message) => {
+      const totals = message.usage?.totals ?? message.usage
+      const model = message.model
+
+      if (!totals || !model) {
+        return total
+      }
+
+      const choice = catalog.find((entry) => sameModel(entry, model))
+      const rates = choice?.cost ?? catalogCosts.value.get(costKey(model)) ?? zeroModelCost
+
+      return total + usageCostOf(totals, rates)
+    }, 0)
+  })
+
+  /**
+   * Loads catalog prices for the models this conversation used but the user never priced. Called
+   * when the usage popover opens, so a chat nobody inspects never parses the catalog.
+   */
+  const loadCatalogCosts = async () => {
+    const source = toValue(session)
+
+    if (!source) {
+      return
+    }
+
+    const catalog = toValue(models)
+    const wanted = new Map<string, ChatModelRef>()
+
+    for (const message of source.messages) {
+      const model = message.model
+
+      if (!model) {
+        continue
+      }
+
+      const key = costKey(model)
+      const choice = catalog.find((entry) => sameModel(entry, model))
+
+      if (!choice?.cost && !catalogCosts.value.has(key) && !lookedUp.has(key)) {
+        wanted.set(key, model)
+      }
+    }
+
+    if (wanted.size === 0) {
+      return
+    }
+
+    const found = await Promise.all(
+      [...wanted].map(async ([key, model]) => {
+        lookedUp.add(key)
+
+        try {
+          return [
+            key,
+            await lookupModelCost(model.modelId, { providerId: model.providerId }),
+          ] as const
+        } catch {
+          return [key, undefined] as const
+        }
+      }),
+    )
+    const next = new Map(catalogCosts.value)
+
+    for (const [key, cost] of found) {
+      if (cost) {
+        next.set(key, cost)
+      }
+    }
+
+    catalogCosts.value = next
+  }
 
   return {
     limit,
@@ -125,6 +218,8 @@ export const useChatContext = (
     breakdown: computed(() => usage.value?.context ?? emptyContext()),
     output,
     cachePercent,
+    cost,
+    loadCatalogCosts,
     estimated,
   }
 }

@@ -18,6 +18,8 @@ import { providerHeaderOverride } from '../../shared/providers/model-runtime.js'
 import { reviewToolCall } from './chat-approval.js'
 import { pruneToolResults, toolResultText } from './chat-prune.js'
 import { toolOutputOf } from './chat-tools.js'
+import { dispatch } from './hooks/dispatch.js'
+import { transcriptPathForMessages } from './hooks/transcript.js'
 import { instructionFiles } from './instructions.js'
 import { textOf } from './message-text.js'
 import { providerFetch } from './provider-fetch.js'
@@ -101,7 +103,37 @@ export const runExplore = async (input: {
   models: Models
   model: Model<Api>
   signal: AbortSignal
+  sessionId?: string
+  skipHooks?: boolean
 }): Promise<ExploreResult> => {
+  const agentId = `explore-${randomUUID()}`
+  const agentController = new AbortController()
+  const onParentAbort = () => agentController.abort()
+  input.signal.addEventListener('abort', onParentAbort, { once: true })
+  const signal = agentController.signal
+  const hookCtx = {
+    signal,
+    sessionId: input.sessionId ?? agentId,
+    runId: agentId,
+    cwd: input.host.cwd,
+    roots: input.roots.map((root) => root.path),
+    transcriptPath: transcriptPathForMessages(agentId, []),
+    onStop: () => agentController.abort(),
+  }
+  const started = input.skipHooks
+    ? { additionalContext: [] as string[] }
+    : await dispatch(
+        'SubagentStart',
+        {
+          hook_event_name: 'SubagentStart',
+          agent_id: agentId,
+          agent_type: 'Explore',
+          agent_transcript_path: hookCtx.transcriptPath,
+          prompt: input.prompt,
+        },
+        hookCtx,
+      )
+
   const toolset = resolveTools(input.host, {
     sessionId: `explore-${randomUUID()}`,
     only: exploreToolNames,
@@ -109,11 +141,17 @@ export const runExplore = async (input: {
   const declarations = toolset.tools.map((tool) => toToolDeclaration(tool))
   const tools = new Map(toolset.tools.map((tool) => [tool.name, tool]))
 
-  let messages: Message[] = [{ role: 'user', content: input.prompt, timestamp: Date.now() }]
+  let messages: Message[] = [
+    {
+      role: 'user',
+      content: [input.prompt, ...started.additionalContext].filter(Boolean).join('\n\n'),
+      timestamp: Date.now(),
+    },
+  ]
   let answer = ''
   let steps = 0
 
-  for (let step = 0; step < maxSteps && !input.signal.aborted; step += 1) {
+  for (let step = 0; step < maxSteps && !signal.aborted; step += 1) {
     steps = step + 1
 
     // A sub-agent has no compaction of its own: pruning old tool output is what keeps it in the
@@ -131,7 +169,7 @@ export const runExplore = async (input: {
     }
 
     const stream = input.models.streamSimple(input.model, context, {
-      signal: input.signal,
+      signal: signal,
       fetch: providerFetch,
       ...providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers),
     })
@@ -159,7 +197,7 @@ export const runExplore = async (input: {
       throw new Error(current.errorMessage ?? 'The sub-agent request failed.')
     }
 
-    if (current.stopReason !== 'toolUse' || !calls.length || input.signal.aborted) {
+    if (current.stopReason !== 'toolUse' || !calls.length || signal.aborted) {
       answer = answer.trim() || textOf(current, '\n').trim()
       break
     }
@@ -195,7 +233,7 @@ export const runExplore = async (input: {
           isError = true
         } else {
           try {
-            const result = await tool.execute(call.id, call.arguments, input.signal)
+            const result = await tool.execute(call.id, call.arguments, signal)
 
             output = toolOutputOf(result)
             isError = result.isError === true
@@ -217,13 +255,36 @@ export const runExplore = async (input: {
     }
   }
 
+  input.signal.removeEventListener('abort', onParentAbort)
+  hookCtx.transcriptPath = transcriptPathForMessages(agentId, messages)
   const conclusion = answer.trim() || 'The exploration did not produce a conclusion.'
+  // This event is observational: a block only appends feedback to the result, it does not resume the
+  // loop. Rejecting a conclusion belongs to `PostToolUse` on the tool that spawned the sub-agent.
+  const stopped = input.skipHooks
+    ? { blockReason: undefined, additionalContext: [] as string[] }
+    : await dispatch(
+        'SubagentStop',
+        {
+          hook_event_name: 'SubagentStop',
+          agent_id: agentId,
+          agent_type: 'Explore',
+          agent_transcript_path: hookCtx.transcriptPath,
+          last_assistant_message: conclusion,
+          stop_hook_active: false,
+        },
+        hookCtx,
+      )
+  const feedback = [stopped.blockReason, ...stopped.additionalContext].filter(Boolean).join('\n\n')
 
   return {
     steps,
-    text:
+    text: [
       conclusion.length > answerLimit
         ? `${conclusion.slice(0, answerLimit)}… [truncated]`
         : conclusion,
+      feedback,
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
   }
 }

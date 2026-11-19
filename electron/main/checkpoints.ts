@@ -233,7 +233,10 @@ const planOf = (entries: readonly CheckpointEntry[]): RollbackFilePlan[] => {
       // A file already sitting at `before` needs no warning: either it was never touched after the
       // turn, or the user rewound it by hand (or with "files only") and this would be a no-op
       conflict:
-        entry.beforeHash !== null && left !== null && current !== left && current !== entry.beforeHash,
+        entry.beforeHash !== null &&
+        left !== null &&
+        current !== left &&
+        current !== entry.beforeHash,
     }
   })
 }

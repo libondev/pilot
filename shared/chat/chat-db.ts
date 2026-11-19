@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { errorPayload } from '../core/app-error.js'
 import { dataDir } from '../storage/json-file.js'
 import { chatThinkingLevels, defaultChatContainerId } from './chat.js'
 import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
@@ -16,7 +17,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 36
+const schemaVersion = 39
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
@@ -74,7 +75,7 @@ export const sessionsColumns =
 
 // Shared by the live insert and the copy: a column added to the table has one list to join, not two.
 export const messagesColumns =
-  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms, finished, variant_index, variant_count'
+  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms, ttft_ms, finished, variant_index, variant_count, transcript'
 
 const schema = `
 create table if not exists containers (
@@ -118,14 +119,22 @@ create table if not exists messages (
   -- 0 while a run is still writing this reply: the row exists from the first token, so a request
   -- rebuilt at any moment is the whole conversation
   finished           integer not null default 1,
-  -- From the request going out to the answer ending, so it also counts the wait for the first token
+  -- The whole turn: from the prompt going out to the last request ending, so it counts the wait for
+  -- the first token, every request and every tool call in between
   duration_ms        integer,
-  -- First token out to last token in: the rate of what the model wrote, not of the wait before it
+  -- Time spent writing text and thinking blocks, not the tool calls or gaps between them
   decode_ms          integer,
+  -- The run's first request going out to its first output: the wait before the model says anything
+  ttft_ms            integer,
   -- Which answer to this prompt the row holds, and how many answers exist. Only the selected one
   -- lives here; the others are snapshots in reply_variants.
   variant_index      integer not null default 0,
   variant_count      integer not null default 1,
+  -- What this row contributed to every request, as the messages it actually sent: a prompt its own
+  -- user turn, a reply its rounds with their tool results. A read replays this column instead of
+  -- rebuilding messages from the parts, so the bytes a provider cached cannot drift from the bytes the
+  -- next turn sends. Null on rows written before it existed, which replay their plain text.
+  transcript         text,
   unique (session_id, seq)
 ) strict;
 
@@ -155,13 +164,14 @@ create table if not exists message_images (
   primary key (message_id, part_id)
 ) strict;
 
+-- The lease a run holds while it writes its reply. Settled rows are pruned on startup, so after a
+-- restart the table holds exactly the runs a process no longer running abandoned.
 create table if not exists runs (
   id         text primary key,
   session_id text not null references sessions (id) on delete cascade,
   message_id text not null,
   started_at text not null,
-  ended_at   text,
-  outcome    text check (outcome in ('done', 'error', 'aborted', 'interrupted'))
+  ended_at   text
 ) strict;
 
 create index if not exists runs_open on runs (ended_at) where ended_at is null;
@@ -259,6 +269,8 @@ const addedColumns = [
   { table: 'messages', column: 'duration_ms', definition: 'integer' },
   // Null on every reply written before the decode clock was kept.
   { table: 'messages', column: 'decode_ms', definition: 'integer' },
+  // Null on replies from before the wait for the first token was measured.
+  { table: 'messages', column: 'ttft_ms', definition: 'integer' },
   { table: 'messages', column: 'cache_read_tokens', definition: 'integer' },
   { table: 'messages', column: 'cache_write_tokens', definition: 'integer' },
   // Null on every reply written before the prompt was split into its parts.
@@ -291,6 +303,8 @@ const addedColumns = [
   { table: 'sessions', column: 'context_estimated_tokens', definition: 'integer' },
   // Null on every conversation that never had a tool output pruned: it replays its outputs whole.
   { table: 'sessions', column: 'prune_before_seq', definition: 'integer' },
+  // Null on every row written before the sent messages were stored; those replay their plain text.
+  { table: 'messages', column: 'transcript', definition: 'text' },
 ]
 
 const missingColumns = (db: DatabaseSync) =>
@@ -300,18 +314,41 @@ const missingColumns = (db: DatabaseSync) =>
     return !columns.some((info) => info.name === column)
   })
 
-// The effort CHECK is baked in when the table is created: `create table if not exists` never
-// refreshes it, and the column already existing means no ALTER runs, so a level added to
-// chatThinkingLevels stays invisible to every database created before it and inserting the new
-// level fails the constraint. The table is rebuilt instead — runs after `migrate`, so every column
-// exists on both sides of the copy. Foreign keys are dropped for the rebuild because a DROP TABLE
-// with them enabled runs an implicit delete whose cascade would take messages and runs with it.
-const rebuildSessionsForEffort = (db: DatabaseSync) => {
+// The columns the current schema owns. Anything else still inside an old `sessions` table is a
+// leftover the rebuild below drops instead of copying.
+const sessionColumnNames = new Set(sessionsColumns.split(',').map((name) => name.trim()))
+
+const sessionsNeedRebuild = (db: DatabaseSync) => {
   const row = db
     .prepare("select sql from sqlite_master where type = 'table' and name = 'sessions'")
     .get() as { sql?: string } | undefined
 
-  if (!row?.sql || row.sql.includes(`check (effort in (${effortCheckValues}))`)) {
+  if (!row?.sql) {
+    return false
+  }
+
+  // The effort CHECK is baked in when the table is created: `create table if not exists` never
+  // refreshes it, and the column already existing means no ALTER runs, so a level added to
+  // chatThinkingLevels stays invisible to every database created before it and inserting the new
+  // level fails the constraint.
+  if (!row.sql.includes(`check (effort in (${effortCheckValues}))`)) {
+    return true
+  }
+
+  // A column the schema dropped is worse than dead weight: one declared `not null` without a default
+  // makes every insert that omits it vanish under `insert or ignore`, and the row read back right
+  // after that insert is missing — which surfaces as a conversation that does not exist. Nothing
+  // reads these columns any more, so the copy leaves them behind.
+  const columns = db.prepare('pragma table_info(sessions)').all() as { name: string }[]
+
+  return columns.some((info) => !sessionColumnNames.has(info.name))
+}
+
+// Rebuilt rather than altered — runs after `migrate`, so every current column exists on both sides
+// of the copy. Foreign keys are dropped for the rebuild because a DROP TABLE with them enabled runs
+// an implicit delete whose cascade would take messages and runs with it.
+const rebuildSessions = (db: DatabaseSync) => {
+  if (!sessionsNeedRebuild(db)) {
     return
   }
 
@@ -391,6 +428,23 @@ const splitRunStatus = (db: DatabaseSync) => {
             where status in ('done', 'error', 'interrupted') and run_status is null`)
 }
 
+/**
+ * Rows written before a stop had its own mark carry `chat.aborted` as their error. The mark is what
+ * the reader draws from, so the code is turned into one here; every load would otherwise have to
+ * parse an error for a row that was never a failure.
+ */
+const stopLegacyAbortedReplies = (db: DatabaseSync) => {
+  const rows = db
+    .prepare("select id, error from messages where error like '%chat.aborted%'")
+    .all() as { id: string; error: string }[]
+
+  for (const { id, error } of rows) {
+    if (errorPayload(error)?.code === 'chat.aborted') {
+      db.prepare('update messages set stopped = 1, error = null where id = ?').run(id)
+    }
+  }
+}
+
 const migrate = (db: DatabaseSync) => {
   const row = db.prepare('pragma user_version').get() as { user_version?: number } | undefined
   const current = Number(row?.user_version ?? 0)
@@ -433,6 +487,7 @@ const migrate = (db: DatabaseSync) => {
 
     splitRunStatus(db)
     upgradeRoots(db)
+    stopLegacyAbortedReplies(db)
 
     // Only rows written before containers existed leave these null; every write names one.
     db.prepare('update sessions set container_id = ? where container_id is null').run(
@@ -496,7 +551,7 @@ const connect = (file: string) => {
   db.exec('pragma busy_timeout = 5000')
 
   migrate(db)
-  rebuildSessionsForEffort(db)
+  rebuildSessions(db)
 
   return db
 }

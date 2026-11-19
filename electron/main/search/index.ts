@@ -1,17 +1,15 @@
 import type { WebSearchProviderId } from '../../../shared/tools/web-search.js'
 import type { SearchHit } from './types.js'
-import { messageOf } from '../../../shared/core/guards.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { readSettingsOr } from '../../../shared/settings/settings.js'
 import {
   defaultWebSearchProvider,
   isWebSearchProvider,
-  webSearchCredentialId,
   webSearchNeedsKey,
 } from '../../../shared/tools/web-search.js'
-import { credentialStore } from '../credentials.js'
+import { truncate } from '../web/http.js'
+import { webKeyOf } from '../web/key.js'
 import { cachedHits, rememberHits } from './cache.js'
-import { truncate } from './http.js'
 import { searchAdapters } from './providers/index.js'
 import { searchQueryLimits } from './types.js'
 
@@ -25,27 +23,6 @@ const providerOf = (): WebSearchProviderId => {
   const stored = readSettingsOr()[settingsKeys.tools.webSearchProvider]
 
   return isWebSearchProvider(stored) ? stored : defaultWebSearchProvider
-}
-
-const keyOf = async (provider: WebSearchProviderId) => {
-  const id = webSearchCredentialId(provider)
-  let stored = false
-
-  try {
-    stored = credentialStore.has(id)
-  } catch (error) {
-    throw new Error(`The ${provider} search key could not be read: ${messageOf(error)}`)
-  }
-
-  if (!stored) {
-    return undefined
-  }
-
-  try {
-    return await credentialStore.get(id)
-  } catch (error) {
-    throw new Error(`The ${provider} search key could not be read: ${messageOf(error)}`)
-  }
 }
 
 const normalize = (hits: SearchHit[], limit: number): SearchHit[] => {
@@ -88,7 +65,7 @@ export const searchWeb = async (input: {
     return { provider, hits: cached }
   }
 
-  const apiKey = await keyOf(provider)
+  const apiKey = await webKeyOf(provider)
 
   if (webSearchNeedsKey(provider) && !apiKey) {
     throw new Error(

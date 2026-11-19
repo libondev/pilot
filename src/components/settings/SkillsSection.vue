@@ -117,7 +117,6 @@ const setDiscoverable = async (path: string, value: unknown) => {
   }
 }
 
-
 const sourceMetaOf = (path: string) => {
   const row = info.value[path]
 
@@ -158,7 +157,7 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
         {{ t('settings.skills.download.action') }}
       </PButton>
 
-      <PButton variant="primary" @click="add">
+      <PButton variant="primary" :data-agent-confirm="t('settings.pickerConfirm')" @click="add">
         {{ t('settings.skills.add') }}
       </PButton>
     </template>
@@ -193,6 +192,7 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
             class="text-red-900"
             :title="t('settings.skills.remove')"
             :aria-label="t('settings.skills.remove')"
+            :data-agent-confirm="t('settings.skills.removeConfirm')"
             @click="remove(entry.path)"
           >
             <ITablerTrash />

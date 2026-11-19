@@ -63,6 +63,13 @@ export const providerPresets: ProviderPresetTemplate[] = [
     auth: 'api-key',
   },
   {
+    id: 'opencode-go',
+    name: 'OpenCode Go',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    protocol: 'openai-completions',
+    auth: 'api-key',
+  },
+  {
     id: 'mimo',
     name: 'Xiaomi MiMo',
     baseUrl: 'https://token-plan-cn.xiaomimimo.com/v1',

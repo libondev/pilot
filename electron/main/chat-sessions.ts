@@ -66,6 +66,7 @@ import {
 } from '../../shared/chat/chat.js'
 import { readDraftImages, writeDraftImages } from '../../shared/chat/draft-images.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
+import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { redactSecrets } from '../../shared/core/redact.js'
@@ -100,9 +101,13 @@ import {
 } from './chat-run.js'
 import { applyRollback, collectSnapshots, planRollback } from './checkpoints.js'
 import { credentialStore, withCredentialError } from './credentials.js'
+import { defaultWorkspacePath } from './default-workspace.js'
 import { pickPaths, pickSavePath } from './dialogs.js'
 import { copyChatImage, saveChatImage } from './downloads.js'
-import { logError, logWarn } from './log.js'
+import { dispatch } from './hooks/dispatch.js'
+import { emitHookEvent } from './hooks/emit.js'
+import { clearSessionHooks, resetSessionStart } from './hooks/session-hooks.js'
+import { logError, logInfo, logWarn } from './log.js'
 import { forgetLoadedTools } from './tools/index.js'
 
 /**
@@ -375,6 +380,16 @@ const containerFromPath = (kind: 'folder' | 'workspace', target: string): ChatCo
 
   broadcastContainers()
 
+  const added = container.roots[0]?.path
+
+  if (added) {
+    emitHookEvent(
+      'DirectoryAdded',
+      { hook_event_name: 'DirectoryAdded', source: 'workspace_add', path: added },
+      { cwd: added, roots: container.roots.map((root) => root.path) },
+    )
+  }
+
   return container
 }
 
@@ -458,6 +473,7 @@ const catalog = (): ChatModelCatalog => {
             thinkingLevelLabels: thinkingLabelsOf(model),
             contextWindow: model.contextWindow ?? defaultModelContextWindow,
             maxTokens: model.maxTokens ?? defaultModelMaxTokens,
+            ...(model.cost ? { cost: model.cost } : {}),
             available:
               provider.auth === 'none' ||
               (provider.credentialId !== undefined && credentialIds.has(provider.credentialId)),
@@ -482,6 +498,39 @@ const withRunClaim = async <T>(id: string, start: (run: ChatRun) => Promise<T>):
   }
 }
 
+const submitHooks = async (id: string, prompt: string): Promise<string> => {
+  const session = readSession(id)
+  const containerId = session?.containerId
+  const roots = namedRootsOrHome(
+    listChatContainers().find((entry) => entry.id === containerId)?.roots ?? [],
+    defaultWorkspacePath(),
+  )
+  const cwd = roots[0].path
+  const outcome = await dispatch(
+    'UserPromptSubmit',
+    { hook_event_name: 'UserPromptSubmit', prompt, cwd },
+    {
+      signal: new AbortController().signal,
+      sessionId: id,
+      runId: '',
+      cwd,
+      roots: roots.map((root) => root.path),
+      ...(session?.effort ? { effort: session.effort } : {}),
+      notice: (notice) => logInfo('hooks', notice.message),
+    },
+  )
+
+  if (outcome.blockReason) {
+    throw new AppError('hooks.promptBlocked', { reason: outcome.blockReason })
+  }
+
+  if (outcome.stop) {
+    throw new AppError('hooks.promptStopped', { reason: outcome.stopReason ?? '' })
+  }
+
+  return outcome.additionalContext.join('\n\n')
+}
+
 const send = async (id: string, text: unknown, images: unknown): Promise<ChatSessionState> => {
   const attached = asImages(images)
   const body = asPrompt(text, attached.length > 0)
@@ -491,8 +540,13 @@ const send = async (id: string, text: unknown, images: unknown): Promise<ChatSes
   }
 
   const session = load(id)
+  const hookContext = await submitHooks(id, body)
 
   return withRunClaim(id, async (run) => {
+    if (hookContext) {
+      run.hookContext.push(hookContext)
+    }
+
     const { providers, provider } = await assertModel(session.model)
     const runId = randomUUID()
 
@@ -533,7 +587,13 @@ const start = async (
     return send(id, body, attached)
   }
 
+  const hookContext = await submitHooks(id, body)
+
   return withRunClaim(id, async (run) => {
+    if (hookContext) {
+      run.hookContext.push(hookContext)
+    }
+
     const ref = asModelRef(model)
     const level = asEffort(effort)
     const { providers, provider } = await assertModel(ref)
@@ -606,6 +666,10 @@ const continueReply = async (id: string): Promise<ChatSessionState> => {
       run.resumeUsage = begun.usage
     }
 
+    if (begun.decodeMs) {
+      run.resumeDecodeMs = begun.decodeMs
+    }
+
     return beginTurn(load(id), runId, run, providers, provider, 'append')
   })
 }
@@ -642,7 +706,7 @@ const refreshContext = (id: string) => {
     throw new AppError('chat.busy')
   }
 
-  load(id)
+  const session = load(id)
 
   try {
     clearSessionFrozenContext(id)
@@ -652,6 +716,19 @@ const refreshContext = (id: string) => {
 
   // The frozen tool list is gone, so what lazy loading remembered no longer matches it
   forgetLoadedTools(id)
+  clearSessionHooks(id)
+  resetSessionStart(id)
+
+  const roots = namedRootsOrHome(
+    listChatContainers().find((entry) => entry.id === session.containerId)?.roots ?? [],
+    defaultWorkspacePath(),
+  )
+
+  emitHookEvent(
+    'SessionEnd',
+    { hook_event_name: 'SessionEnd', reason: 'clear' },
+    { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
+  )
 }
 
 const editResend = async (
@@ -749,6 +826,8 @@ const rollbackPreview = (id: string, messageId: string): ChatRollbackPreview | n
     : null
 }
 
+const modelRefText = (ref: ChatModelRef) => `${ref.providerId}/${ref.modelId}`
+
 const setModel = async (id: string, ref: ChatModelRef): Promise<ChatSessionState> => {
   if (isBusy(id)) {
     throw new AppError('chat.busy')
@@ -762,10 +841,38 @@ const setModel = async (id: string, ref: ChatModelRef): Promise<ChatSessionState
   }
 
   const session = load(id)
+  const fromModel = modelRefText(session.model)
+  const toModel = modelRefText(ref)
+  const roots = namedRootsOrHome(
+    listChatContainers().find((entry) => entry.id === session.containerId)?.roots ?? [],
+    defaultWorkspacePath(),
+  )
+  const pre = await dispatch(
+    'PreModelSwitch',
+    { hook_event_name: 'PreModelSwitch', from_model: fromModel, to_model: toModel },
+    {
+      signal: new AbortController().signal,
+      sessionId: id,
+      runId: '',
+      cwd: roots[0].path,
+      roots: roots.map((root) => root.path),
+      ...(session.effort ? { effort: session.effort } : {}),
+    },
+  )
+
+  if (pre.blockReason) {
+    throw new AppError('hooks.modelSwitchBlocked', { reason: pre.blockReason })
+  }
+
   session.model = ref
   updateSessionModel(id, ref)
   emitSession(session)
   broadcastSessions()
+  emitHookEvent(
+    'PostModelSwitch',
+    { hook_event_name: 'PostModelSwitch', from_model: fromModel, to_model: toModel },
+    { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
+  )
 
   return stateOf(session)
 }
@@ -1200,6 +1307,11 @@ export const registerChatSessions = () => {
       throw failedFrom(error)
     }
 
+    emitHookEvent(
+      'SessionEnd',
+      { hook_event_name: 'SessionEnd', reason: 'other' },
+      { sessionId: id, cwd: defaultWorkspacePath() },
+    )
     broadcastSessions()
   })
 
@@ -1228,6 +1340,12 @@ export const registerChatSessions = () => {
 
     // Its messages and pictures are gone from the table; the pages go back to the file system
     reclaimSpace()
+    clearSessionHooks(id)
+    emitHookEvent(
+      'SessionEnd',
+      { hook_event_name: 'SessionEnd', reason: 'other' },
+      { sessionId: id, cwd: defaultWorkspacePath() },
+    )
     broadcastSessions()
   })
 }

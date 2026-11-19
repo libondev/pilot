@@ -247,6 +247,7 @@ onMounted(() => {
                 data-remove-server
                 :title="t('settings.mcp.delete')"
                 :aria-label="t('settings.mcp.delete')"
+                :data-agent-confirm="t('settings.mcp.deleteDescription', { name: server.id })"
                 @click="removing = server"
               >
                 <ITablerTrash />

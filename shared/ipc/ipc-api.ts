@@ -23,6 +23,7 @@ import type { CommandRow, CommandSourceInfo, CommandTemplate } from '../commands
 import type { CredentialInfo, ProtectorAvailability } from '../credentials/credentials.js'
 import type { FilePreviewResult } from '../files/file-preview.js'
 import type { GitFileRequest, GitFileText, GitWorkspaceChanges } from '../git/changes.js'
+import type { HookConfig, HookInput, HookNotice, HookRunRecord, HookState } from '../hooks/types.js'
 import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
 import type {
   ModelProvidersState,
@@ -39,7 +40,9 @@ import type {
 } from '../settings/skills.js'
 import type { SettingsWorkspace } from '../settings/workspaces.js'
 import type { ToolInfo } from '../tools/tool-catalog.js'
+import type { WebFetchProviderId } from '../tools/web-fetch.js'
 import type { WebSearchProviderId } from '../tools/web-search.js'
+import type { AgentUiCall, AgentUiReply } from './agent-ui.js'
 
 /** Colours painted outside the renderer: the caption strip glyphs and the window background. */
 export type ChromeColors = { backgroundColor: string; symbolColor: string }
@@ -96,6 +99,13 @@ export type ElectronApi = {
     list: () => Promise<ToolInfo[]>
     /** Saves the API key of one search provider; an empty key removes it. */
     saveSearchKey: (provider: WebSearchProviderId, apiKey: string) => Promise<void>
+    /** The same for the service web_fetch reads pages with. */
+    saveFetchKey: (provider: WebFetchProviderId, apiKey: string) => Promise<void>
+  }
+  ui: {
+    /** Asks the page what its agent bridge can see, on behalf of the `pilot_ui` tool. */
+    onCall: (callback: (call: AgentUiCall) => void) => () => void
+    reply: (reply: AgentUiReply) => void
   }
   mcp: {
     /** Every configured server with its live connection state. */
@@ -108,6 +118,24 @@ export type ElectronApi = {
     /** Opens the browser and completes the OAuth flow; resolves once the server is connected. */
     authorize: (id: string) => Promise<McpState>
     onChange: (callback: (state: McpState) => void) => () => void
+  }
+  hooks: {
+    /** All configured hooks from every layer, with trust state and recent run records. */
+    get: () => Promise<FileState<HookState>>
+    /** Writes the user-level hooks.json; project and local files stay read-only here. */
+    save: (config: HookConfig) => Promise<FileState<HookState>>
+    delete: (id: string) => Promise<FileState<HookState>>
+    onChange: (callback: (state: FileState<HookState>) => void) => () => void
+    onRecord: (callback: (records: HookRunRecord[]) => void) => () => void
+    onNotice: (callback: (notice: HookNotice) => void) => () => void
+    runs: () => Promise<HookRunRecord[]>
+    clearRecords: () => Promise<FileState<HookState>>
+    trust: (root: string) => Promise<FileState<HookState>>
+    untrust: (root: string) => Promise<FileState<HookState>>
+    /** Runs one already-saved handler against a sample input; never accepts a command from the renderer. */
+    test: (id: string, sample: HookInput) => Promise<HookRunRecord>
+    /** Lets a hook validate or inject context before a slash command expands. */
+    expandPrompt: (text: string) => Promise<{ text: string; blockReason?: string }>
   }
   instructions: {
     /** Opens the native picker. Empty when the user cancels; paths come back canonical. */

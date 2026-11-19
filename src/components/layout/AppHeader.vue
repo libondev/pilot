@@ -102,6 +102,7 @@ onBeforeUnmount(() => observer?.disconnect())
     <PButton
       icon
       variant="ghost"
+      data-press-ok
       :aria-label="sidebarVisible ? $t('header.hideSidebar') : $t('header.showSidebar')"
       :title="
         sidebarVisible
@@ -130,6 +131,7 @@ onBeforeUnmount(() => observer?.disconnect())
     <PButton
       icon
       variant="ghost"
+      data-press-ok
       :aria-label="rightVisible ? $t('header.hideRightPanel') : $t('header.showRightPanel')"
       :title="
         rightVisible
@@ -150,13 +152,14 @@ onBeforeUnmount(() => observer?.disconnect())
         icon
         href="/settings"
         variant="ghost"
+        data-press-ok
         :aria-label="$t('sidebar.settings')"
         :title="$t('sidebar.settings')"
       >
         <ITablerSettings />
       </PLinkButton>
 
-      <PLinkButton v-else icon href="/" variant="ghost">
+      <PLinkButton v-else icon href="/" variant="ghost" data-press-ok>
         <ITablerHome />
       </PLinkButton>
     </Transition>

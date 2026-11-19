@@ -1,6 +1,6 @@
 import type { EditorState, Extension } from '@codemirror/state'
-import { RangeSetBuilder, StateEffect, StateField } from '@codemirror/state'
 import type { DecorationSet } from '@codemirror/view'
+import { RangeSetBuilder, StateEffect, StateField } from '@codemirror/state'
 import { Decoration, EditorView } from '@codemirror/view'
 
 export const highlightedLinesEffect = StateEffect.define<number[]>()

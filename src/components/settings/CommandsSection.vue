@@ -183,7 +183,7 @@ const reveal = (path: string) => {
         <ITablerRefresh />
       </PButton>
 
-      <PButton variant="primary" @click="add">
+      <PButton variant="primary" :data-agent-confirm="t('settings.pickerConfirm')" @click="add">
         {{ t('settings.commands.add') }}
       </PButton>
     </template>

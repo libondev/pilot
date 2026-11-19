@@ -1,8 +1,10 @@
-import type {
-  ModelCatalog,
-  ModelCatalogEntry,
-  ModelCatalogProvider,
-  ModelModalities,
+import {
+  zeroModelCost,
+  type ModelCatalog,
+  type ModelCatalogEntry,
+  type ModelCatalogProvider,
+  type ModelCostRates,
+  type ModelModalities,
 } from '../../shared/providers/model-catalog.js'
 import {
   defaultModelContextWindow,
@@ -18,6 +20,9 @@ export const fallbackModelLimits: ModelLimits = {
   context: defaultModelContextWindow,
   output: defaultModelMaxTokens,
 }
+
+/** What an unknown model costs: nothing, which is also what the runtime reads into a missing cost. */
+export const fallbackModelCost: ModelCostRates = zeroModelCost
 
 export type ModelLimits = {
   context: number
@@ -37,6 +42,10 @@ type ModelLimitsIndex = {
   byId: Map<string, ModelCatalogEntry>
   /** The same, reachable from a spelling that differs only in case or separators. */
   bySpelling: Map<string, ModelCatalogEntry>
+  /** Most commonly published prices per model id, voted on separately from the limits. */
+  costsById: Map<string, ModelCostRates>
+  /** The same, reachable from the same forgiving spellings as the limits. */
+  costsBySpelling: Map<string, ModelCostRates>
   /** Input modalities per model id (and spelling), unioned across listings: one saying image is enough. */
   inputs: Map<string, readonly string[]>
 }
@@ -45,6 +54,10 @@ let index: Promise<ModelLimitsIndex> | undefined
 
 /** Identity of a limits pair, for tallying the entries that publish the same figures. */
 const limitsKey = (limits: ModelCatalogEntry) => `${limits.context ?? ''}|${limits.output ?? ''}`
+
+/** The same idea for prices: listings that agree on all four rates vote together. */
+const costKey = (cost: ModelCostRates) =>
+  `${cost.input}|${cost.output}|${cost.cacheRead}|${cost.cacheWrite}`
 
 /** The catalog answers with its own words, so a modality it starts publishing needs no change here. */
 const takesImages = (inputs: readonly string[]) => inputs.includes('image')
@@ -79,8 +92,10 @@ const spellingOf = (id: string) =>
 
 const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
   const votes = new Map<string, Map<string, number>>()
+  const costVotes = new Map<string, Map<string, number>>()
   const spellings = new Map<string, Map<string, number>>()
   const published = new Map<string, ModelCatalogEntry>()
+  const costPublished = new Map<string, ModelCostRates>()
   const inputs = new Map<string, readonly string[]>()
 
   // Union rather than a vote: one listing that takes images is enough for the hint, which exists to
@@ -102,6 +117,13 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
       tally(spellings, spellingOf(id), id)
       noteInputs(id, entry.modalities?.input)
       noteInputs(spellingOf(id), entry.modalities?.input)
+
+      if (entry.cost) {
+        const cost = costKey(entry.cost)
+
+        costPublished.set(cost, entry.cost)
+        tally(costVotes, id, cost)
+      }
     }
   }
 
@@ -129,7 +151,29 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
     }
   }
 
-  return { providers: catalog.providers, byId, bySpelling, inputs }
+  const costsById = new Map<string, ModelCostRates>()
+
+  for (const [id, counts] of costVotes) {
+    const key = leader(counts)
+    const cost = key === undefined ? undefined : costPublished.get(key)
+
+    if (cost) {
+      costsById.set(id, cost)
+    }
+  }
+
+  const costsBySpelling = new Map<string, ModelCostRates>()
+
+  for (const [spelling, counts] of spellings) {
+    const id = leader(counts)
+    const cost = id === undefined ? undefined : costsById.get(id)
+
+    if (cost) {
+      costsBySpelling.set(spelling, cost)
+    }
+  }
+
+  return { providers: catalog.providers, byId, bySpelling, costsById, costsBySpelling, inputs }
 }
 
 const loadIndex = async () => {
@@ -198,6 +242,34 @@ const resolve = (state: ModelLimitsIndex, id: string, hints: ModelLimitsHints) =
 }
 
 /**
+ * Prices resolve like limits, with one difference: a provider-specific entry that publishes no
+ * price does not hide a price another listing of the same model carries.
+ */
+const resolveCost = (
+  state: ModelLimitsIndex,
+  id: string,
+  hints: ModelLimitsHints,
+): ModelCostRates | undefined => {
+  const provider: ModelCatalogProvider | undefined = providerOf(state, hints)
+
+  for (const candidate of candidates(id)) {
+    const local = provider?.models[candidate]?.cost
+
+    if (local) {
+      return local
+    }
+
+    const known = state.costsById.get(candidate) ?? state.costsBySpelling.get(spellingOf(candidate))
+
+    if (known) {
+      return known
+    }
+  }
+
+  return undefined
+}
+
+/**
  * Whether the catalog lists `id` as taking image input, resolved the way the limits are. Undefined
  * means the catalog has never heard of the model, which is a cue to warn about nothing.
  */
@@ -246,6 +318,21 @@ export const lookupModelModalities = async (
   const published = resolve(await loadIndex(), id, hints)?.modalities
 
   return published ? { input: [...published.input], output: [...published.output] } : undefined
+}
+
+/**
+ * The prices the catalog publishes for `id`, resolved the way the limits are. Undefined means the
+ * catalog publishes none, which is the caller's cue to fall back to zero.
+ */
+export const lookupModelCost = async (
+  id: string,
+  hints: ModelLimitsHints = {},
+): Promise<ModelCostRates | undefined> => {
+  if (!id.trim()) {
+    return undefined
+  }
+
+  return resolveCost(await loadIndex(), id, hints)
 }
 
 /**
