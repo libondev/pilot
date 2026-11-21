@@ -54,6 +54,9 @@ const openCreate = () => {
 }
 
 const openEdit = (provider: ProviderView) => {
+  // A result describes the configuration that produced it; editing drops it, so an old verdict
+  // cannot outlive the fix that was just made.
+  testResults.delete(provider.id)
   editing.value = provider
   editorOpen.value = true
 }
@@ -143,20 +146,24 @@ const testClass = (provider: ProviderView) => {
     : 'bg-red-200 text-red-900 hover:bg-red-100 active:bg-red-200'
 }
 
-const testTitle = (provider: ProviderView) => {
-  if (testing.has(provider.id)) {
-    return t('settings.providers.test.testing')
-  }
-
+const resultText = (provider: ProviderView) => {
   const result = testOutcome(provider)
 
   if (!result) {
-    return t('settings.providers.test.action')
+    return ''
   }
 
   return result.ok
     ? t('settings.providers.test.ok', { model: result.model, ms: result.ms })
     : failureText(result)
+}
+
+const testTitle = (provider: ProviderView) => {
+  if (testing.has(provider.id)) {
+    return t('settings.providers.test.testing')
+  }
+
+  return resultText(provider) || t('settings.providers.test.action')
 }
 
 const testProvider = async (provider: ProviderView) => {
@@ -248,21 +255,27 @@ onMounted(() => {
                 @change="toggle(provider, $event)"
               />
 
-              <PButton
-                icon
-                size="xs"
-                variant="ghost"
-                :title="testTitle(provider)"
-                :aria-label="testTitle(provider)"
-                :disabled="testing.has(provider.id) || !provider.models.length"
-                :aria-busy="testing.has(provider.id)"
-                :class="testClass(provider)"
-                @click="testProvider(provider)"
+              <PTooltip
+                :content="testTitle(provider)"
+                position="top"
+                max-width="420"
+                content-class="whitespace-pre-wrap break-words"
               >
-                <ITablerLoader v-if="testing.has(provider.id)" class="motion-safe:animate-spin" />
-                <ITablerPlugConnectedX v-else-if="testOutcome(provider)?.ok === false" />
-                <ITablerPlugConnected v-else />
-              </PButton>
+                <PButton
+                  icon
+                  size="xs"
+                  variant="ghost"
+                  :aria-label="testTitle(provider)"
+                  :disabled="testing.has(provider.id) || !provider.models.length"
+                  :aria-busy="testing.has(provider.id)"
+                  :class="testClass(provider)"
+                  @click="testProvider(provider)"
+                >
+                  <ITablerLoader v-if="testing.has(provider.id)" class="motion-safe:animate-spin" />
+                  <ITablerPlugConnectedX v-else-if="testOutcome(provider)?.ok === false" />
+                  <ITablerPlugConnected v-else />
+                </PButton>
+              </PTooltip>
 
               <PButton
                 icon

@@ -43,7 +43,6 @@ const shown = useThrottleMarkdownRender(
   overflow-wrap: break-word;
 }
 
-/* A thinking trace goes through the same stack, at the size of the trace it sits in */
 .chat-markdown--compact {
   line-height: 1.6;
 
@@ -51,10 +50,6 @@ const shown = useThrottleMarkdownRender(
     font-size: 1em;
     font-weight: 500;
     margin-block: 0.75em 0;
-  }
-
-  &.prose p:not(:first-child) {
-    margin-block-start: 0.5em;
   }
 
   &.prose :is(ul, ol) {
@@ -91,7 +86,7 @@ const shown = useThrottleMarkdownRender(
   }
 
   p:not(:first-child) {
-    margin-block-start: 0.75em;
+    margin-block: 0.5em;
   }
 
   h1 {

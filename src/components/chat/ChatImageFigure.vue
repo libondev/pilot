@@ -47,7 +47,7 @@ const buttonClass = computed(() =>
 
 const imageClass = computed(() =>
   thumb.value
-    ? 'block size-full object-cover'
+    ? 'block size-full object-cover border rounded-md overflow-hidden'
     : 'block h-auto max-h-60 w-auto max-w-full object-contain',
 )
 </script>

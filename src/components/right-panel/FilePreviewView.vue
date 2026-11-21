@@ -61,12 +61,12 @@ watch(() => path.value, load, { immediate: true })
   <div class="size-full flex flex-col">
     <PanelToolbar :title="path" :busy="loading" @refresh="load" />
 
-    <div class="min-h-0 flex-1 flex flex-col gap-2 ps-2">
+    <div class="min-h-0 flex-1 flex flex-col gap-2">
       <div v-if="loading" class="flex flex-1 items-center justify-center">
         <PSpinner />
       </div>
 
-      <PNote v-else-if="failure" variant="error" :text="failure" />
+      <PNote v-else-if="failure" variant="error" :text="failure" class="m-2" />
 
       <template v-else-if="file">
         <PNote v-if="file.binary" variant="warning" :text="t('rightPanel.binary')" />

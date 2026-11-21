@@ -1,4 +1,4 @@
-import type { ToolGroup } from '../../../shared/tools/tool-catalog.js'
+import type { ToolGroup, ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { ToolHost, ToolModule } from './types.js'
 import type { AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { Tool } from '@earendil-works/pi-ai'
@@ -58,10 +58,9 @@ type ToolDefinition<TSchema extends z.ZodType> = {
   group: ToolGroup
   schema: TSchema
   guideline?: string
-  defaultEnabled?: boolean
+  /** Absent keeps the on-demand default; see `ToolModule.defaultMode`. */
+  defaultMode?: ToolMode
   locked?: boolean
-  /** Declared from the start even while lazy loading is on. */
-  core?: boolean
   /** Loaded alongside this tool; see `ToolModule`. */
   loadsWith?: readonly string[]
   /** Receives the arguments already parsed against `schema`. */
@@ -77,9 +76,8 @@ export const defineTool = <TSchema extends z.ZodType>(
 ): ToolModule => ({
   name: definition.name,
   group: definition.group,
-  defaultEnabled: definition.defaultEnabled,
+  defaultMode: definition.defaultMode,
   locked: definition.locked,
-  core: definition.core,
   loadsWith: definition.loadsWith,
   guideline: definition.guideline,
   create: (host) => ({

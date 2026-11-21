@@ -9,6 +9,22 @@ export const ipcChannels = {
     setChromeColors: 'window:set-chrome-colors',
     setTrayText: 'window:set-tray-text',
   },
+  // The right panel's browser: its toolbar is ours, the page is a native view beside it
+  browser: {
+    current: 'browser:current',
+    go: 'browser:go',
+    back: 'browser:back',
+    forward: 'browser:forward',
+    reload: 'browser:reload',
+    stop: 'browser:stop',
+    select: 'browser:select',
+    close: 'browser:close',
+    share: 'browser:share',
+    bounds: 'browser:bounds',
+    state: 'browser:state',
+    reveal: 'browser:reveal',
+    conceal: 'browser:conceal',
+  },
   cli: {
     status: 'cli:status',
     install: 'cli:install',
@@ -81,7 +97,6 @@ export const ipcChannels = {
   },
   files: {
     search: 'files:search',
-    used: 'files:used',
     mention: 'files:mention',
     read: 'files:read',
     pick: 'files:pick',
@@ -90,6 +105,8 @@ export const ipcChannels = {
   git: {
     changes: 'git:changes',
     file: 'git:file',
+    unstaged: 'git:unstaged',
+    discardUnstaged: 'git:discardUnstaged',
   },
   credentials: {
     status: 'credentials:status',
@@ -130,6 +147,7 @@ export const ipcChannels = {
     editResend: 'chat:editResend',
     rollback: 'chat:rollback',
     rollbackPreview: 'chat:rollbackPreview',
+    turnBefore: 'chat:turnBefore',
     abort: 'chat:abort',
     compact: 'chat:compact',
     answerQuestion: 'chat:answerQuestion',

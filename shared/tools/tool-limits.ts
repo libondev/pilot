@@ -4,8 +4,8 @@
  * without ever seeing the form's decoded defaults.
  */
 export const toolLimitDefaults = {
-  maxRounds: 32,
-  maxCalls: 64,
+  maxRounds: 64,
+  maxCalls: 128,
   maxExtensions: 3,
 } as const
 

@@ -44,10 +44,6 @@ export const settingsKeys = {
   tools: {
     // Only the overrides are stored: a tool whose id is absent keeps its own default
     toggles: 'tools.toggles',
-    // On by default: only core tools are declared, the rest load through tool_search
-    lazy: 'tools.lazy',
-    // Set once the offer has been made, so the question is never asked a second time
-    lazySuggested: 'tools.lazySuggested',
     // How far one run may go before it pauses and asks whether to keep calling tools
     maxRounds: 'tools.maxRounds',
     maxCalls: 'tools.maxCalls',

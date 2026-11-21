@@ -4,6 +4,7 @@ import type {
   ChatApprovalDecision,
   ChatContainer,
   ChatDraftImage,
+  ChatEffortLevel,
   ChatImage,
   ChatLimitDecision,
   ChatModelRef,
@@ -57,8 +58,8 @@ import {
 } from '../../shared/chat/chat-store.js'
 import {
   chatSessionIdPattern,
+  isChatEffortLevel,
   isChatImageMimeType,
-  isChatThinkingLevel,
   isWorkspaceFile,
   maxChatImageBytes,
   maxChatImages,
@@ -78,6 +79,7 @@ import {
 } from '../../shared/providers/model-provider-schema.js'
 import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
+import { closeTabsOfSession } from './browser/index.js'
 import { answerApproval } from './chat-approval.js'
 import { answerLimit } from './chat-limits.js'
 import { answerQuestion } from './chat-questions.js'
@@ -99,7 +101,7 @@ import {
   stateOf,
   type ChatRun,
 } from './chat-run.js'
-import { applyRollback, collectSnapshots, planRollback } from './checkpoints.js'
+import { applyRollback, collectSnapshots, planRollback, turnBefore } from './checkpoints.js'
 import { credentialStore, withCredentialError } from './credentials.js'
 import { defaultWorkspacePath } from './default-workspace.js'
 import { pickPaths, pickSavePath } from './dialogs.js'
@@ -194,8 +196,8 @@ const asModelRef = (value: unknown): ChatModelRef => {
   return { providerId: value.providerId, modelId: value.modelId }
 }
 
-const asEffort = (value: unknown): ChatThinkingLevel => {
-  if (!isChatThinkingLevel(value)) {
+const asEffort = (value: unknown): ChatEffortLevel => {
+  if (!isChatEffortLevel(value)) {
     throw invalidRequest('thinking level')
   }
 
@@ -718,6 +720,7 @@ const refreshContext = (id: string) => {
   forgetLoadedTools(id)
   clearSessionHooks(id)
   resetSessionStart(id)
+  closeTabsOfSession(id)
 
   const roots = namedRootsOrHome(
     listChatContainers().find((entry) => entry.id === session.containerId)?.roots ?? [],
@@ -1102,6 +1105,16 @@ export const registerChatSessions = () => {
       : false,
   )
 
+  // The "before" side of a turn's diff: one file of the checkpoint the prompt left behind, or HEAD
+  // for a file git reported while it was clean
+  ipcMain.handle(
+    ipcChannels.chat.turnBefore,
+    (_event, sessionId: unknown, seq: unknown, path: unknown, base: unknown) =>
+      typeof sessionId === 'string' && typeof seq === 'number' && typeof path === 'string'
+        ? turnBefore(sessionId, seq, path, base === 'head' ? 'head' : undefined)
+        : null,
+  )
+
   ipcMain.handle(ipcChannels.chat.markRead, (_event, value: unknown) => {
     try {
       markSessionRead(asId(value))
@@ -1215,7 +1228,9 @@ export const registerChatSessions = () => {
     refreshContext(asId(value)),
   )
 
-  ipcMain.handle(ipcChannels.chat.abort, (_event, value: unknown) => abortRun(asId(value)))
+  ipcMain.handle(ipcChannels.chat.abort, (_event, value: unknown, mode: unknown) =>
+    abortRun(asId(value), mode === 'afterThinking' ? 'afterThinking' : 'now'),
+  )
 
   // The conversation has to be idle, so the summary reads a history nothing is appending to
   ipcMain.handle(ipcChannels.chat.compact, async (_event, value: unknown) => {

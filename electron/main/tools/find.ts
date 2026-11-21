@@ -90,7 +90,6 @@ export const findModule = defineTool({
     'Skips generated and ignored folders.',
   ].join(' '),
   group: 'workspace',
-  core: false,
   schema: z.object({
     pattern: z
       .string()

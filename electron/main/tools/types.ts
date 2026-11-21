@@ -1,6 +1,6 @@
 import type { ChatAnswers, ChatQuestion, ChatTodo } from '../../../shared/chat/chat.js'
 import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
-import type { ToolGroup } from '../../../shared/tools/tool-catalog.js'
+import type { ToolGroup, ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { ResolvedPath } from './paths.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 
@@ -45,6 +45,7 @@ export const pilotConfigWriteActions: ReadonlySet<string> = new Set([
 
 /** What a tool may use from the run it belongs to. Injected, never imported. */
 export type ToolHost = {
+  sessionId?: string
   /**
    * The primary folder: what a tool is built with, and where a command runs when it names no folder.
    * A file tool gets it here instead of from a global.
@@ -90,15 +91,14 @@ export type ToolModule = {
   displayName?: string
   /** One line for the settings list; only the tools no locale catalog knows have one. */
   description?: string
-  /** Off until the user turns it on; for tools that cost money or reach outside the machine. */
-  defaultEnabled?: boolean
-  /** The app cannot work without it, so the toggle renders locked. */
-  locked?: boolean
   /**
-   * Declared from the start even while lazy loading is on. Everything else waits for `tool_search`,
-   * so the default is "loadable on demand" rather than "always in the prompt".
+   * How the tool loads until the user says otherwise. Absent means `lazy`, so the default is
+   * "loadable on demand" rather than "always in the prompt"; `off` is for a tool that costs money
+   * or reaches outside the machine.
    */
-  core?: boolean
+  defaultMode?: ToolMode
+  /** The app cannot work without it, so it is always declared and the control renders locked. */
+  locked?: boolean
   /** One sentence appended to the system prompt while the tool is enabled. */
   guideline?: string
   /**
@@ -118,9 +118,9 @@ export type DeferredTool = {
   serverId?: string
 }
 
-/** One run's tools, already filtered by the user's toggles. */
+/** One run's tools, already filtered by the user's modes. */
 export type Toolset = {
-  /** Declared when the run starts: the core tools, whatever was loaded earlier, and `tool_search`. */
+  /** Declared when the run starts: the `always` tools, whatever was loaded earlier, and `tool_search`. */
   tools: AgentTool<any>[]
   /** Enabled but not declared; the system prompt lists them so the model knows what to load. */
   deferred: DeferredTool[]

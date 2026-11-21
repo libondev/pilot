@@ -36,13 +36,19 @@ import { provideChatSession } from '../../contexts/chat-session.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
 import ChatComposer from './ChatComposer.vue'
+import ChatFileChanges from './ChatFileChanges.vue'
 import ChatImageChips from './ChatImageChips.vue'
 import ChatRefreshContextDialog from './ChatRefreshContextDialog.vue'
 import ChatReply from './ChatReply.vue'
 import ChatRollbackDialog from './ChatRollbackDialog.vue'
 import ChatRunPanels from './ChatRunPanels.vue'
 import ChatTocRail from './ChatTocRail.vue'
-import { createMessageCapabilities, suggestionsFor } from './message-capabilities.js'
+import {
+  createMessageCapabilities,
+  changesFor,
+  changesSeqOf,
+  suggestionsFor,
+} from './message-capabilities.js'
 
 interface ChatTocEntry {
   id: string
@@ -327,7 +333,7 @@ const {
   canShowSuggestions,
   canRewind,
   canEditPrompt,
-  hasReplyText,
+  canCopyReply,
   hasVariants,
 } = createMessageCapabilities({
   items: chatItems,
@@ -481,27 +487,22 @@ onMounted(() => {
 
 <template>
   <section
-    class="relative h-full min-h-0 flex flex-col"
+    class="relative h-full min-h-0 flex flex-col overflow-hidden"
     @dragenter="onDragEnter"
     @dragover="onDragOver"
     @dragleave="onDragLeave"
     @drop="onDrop"
   >
-    <div
-      v-if="dragActive"
-      class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-background-200/95 p-4 text-center text-sm text-foreground-secondary"
-    >
-      {{ t('chat.dropFiles') }}
-    </div>
-
-    <header class="flex shrink-0 items-center gap-1 border-b py-2 px-4">
-      <h1
-        class="min-w-0 flex-1 flex items-center min-h-8 truncate text-sm font-medium text-foreground"
-      >
+    <header class="relative flex shrink-0 items-center gap-1 border-b py-2 px-4">
+      <h1 class="min-w-0 flex-1 flex items-center min-h-8">
         <input
           :value="title"
-          class="appearance-none py-1 outline-none w-full truncate"
+          spellcheck="false"
+          autocorrect="off"
+          autocomplete="off"
+          autocapitalize="off"
           :disabled="isDraft"
+          class="appearance-none py-1 outline-none w-full truncate text-sm font-medium text-foreground"
           @change="renameTitle"
         />
       </h1>
@@ -533,7 +534,7 @@ onMounted(() => {
       </PMenu>
     </header>
 
-    <div class="relative flex-1 min-h-0">
+    <div class="relative flex-1 min-h-0 overflow-hidden">
       <ChatTocRail :data="tocData" :source="scrollSource" />
 
       <PNote v-if="draftCatalogFailed" variant="error" class="mx-2 mbs-2">
@@ -612,6 +613,13 @@ onMounted(() => {
             </PNote>
 
             <template v-if="item.role === 'assistant'" #footer>
+              <ChatFileChanges
+                v-if="changesFor(item).length"
+                :files="changesFor(item)"
+                :seq="changesSeqOf(item)"
+                class="w-full mbe-3 ps-2"
+              />
+
               <div v-if="canShowSuggestions(item)" class="flex flex-wrap gap-1.5 ps-2 -mbs-1 mbe-3">
                 <PButton
                   v-for="suggestion in suggestionsFor(item)"
@@ -656,7 +664,7 @@ onMounted(() => {
                 </template>
 
                 <PCopyButton
-                  v-if="hasReplyText(item)"
+                  v-if="canCopyReply(item)"
                   icon
                   size="xxs"
                   variant="ghost"
@@ -756,7 +764,7 @@ onMounted(() => {
       </PBubbleGroup>
     </div>
 
-    <div class="max-w-[60rem] max-w- flex flex-col px-2 pbe-2 gap-1 mx-auto w-full">
+    <div class="max-w-[60rem] flex flex-col px-2 pbe-2 gap-1 mx-auto w-full">
       <PNote v-if="archived" :text="t('chat.archivedNotice')">
         <template #action>
           <PButton size="xs" @click="restoreChat">{{ t('chat.unarchive') }}</PButton>
@@ -767,6 +775,13 @@ onMounted(() => {
 
         <ChatComposer ref="composerRef" @send="send" @cancel-edit="chat.cancelEdit" />
       </template>
+    </div>
+
+    <div
+      v-if="dragActive"
+      class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-background-200/95 p-4 text-center text-sm text-foreground-secondary"
+    >
+      {{ t('chat.dropFiles') }}
     </div>
 
     <ChatRollbackDialog
@@ -784,11 +799,6 @@ onMounted(() => {
 </template>
 
 <style>
-.pxd-stick-to-bottom--wrapper {
-  padding-inline: 0.5rem;
-  padding-block-end: 2rem;
-}
-
 .pxd-stick-to-bottom .pxd-fader--item,
 .pxd-stick-to-bottom--content {
   --container-max-width: 58rem;
@@ -799,6 +809,20 @@ onMounted(() => {
 [data-role='assistant'] .pxd-bubble--content,
 [data-role='assistant'] .pxd-bubble--wrapper {
   width: 100%;
+}
+
+[data-role='assistant'] .pxd-bubble--content {
+  overflow: clip;
+}
+
+/* The footer is a row in pxd; the turn's file summary takes a line of its own, which leaves the
+   actions and the meta the width they had */
+[data-role='assistant'] .pxd-bubble--footer {
+  flex-wrap: wrap;
+}
+
+.pxd-bubble-group--item:has(details[open]) {
+  z-index: 1;
 }
 
 .pxd-mention--chip {

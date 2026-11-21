@@ -3,6 +3,7 @@ import type {
   ChatContainerKind,
   ChatContextCompaction,
   ChatDraft,
+  ChatEffortLevel,
   ChatImage,
   ChatMessage,
   ChatModelRef,
@@ -12,7 +13,6 @@ import type {
   ChatRunStatus,
   ChatSession,
   ChatSessionSummary,
-  ChatThinkingLevel,
   ChatTodo,
   ChatUsage,
   WorkspaceRoot,
@@ -26,8 +26,8 @@ import { titleFromPrompt } from './chat-title.js'
 import {
   chatSessionIdPattern,
   defaultChatContainerId,
-  defaultChatThinkingLevel,
-  isChatThinkingLevel,
+  defaultChatEffort,
+  isChatEffortLevel,
   parseChatParts,
   parseChatTodos,
   parseChatUsageContext,
@@ -146,9 +146,10 @@ const assertContainerId = (id: string) => {
 
 const roleOf = (value: string): ChatRole => (value === 'user' ? 'user' : 'assistant')
 
-// The column's check constraint is the only writer, so an unexpected value means a hand-edited file
-const effortOf = (value: string): ChatThinkingLevel =>
-  isChatThinkingLevel(value) ? value : defaultChatThinkingLevel
+// The column's check constraint is the only writer, so an unexpected value means a hand-edited file;
+// falling back to `default` leaves the endpoint's own preset rather than picking a level for it
+const effortOf = (value: string): ChatEffortLevel =>
+  isChatEffortLevel(value) ? value : defaultChatEffort
 
 const usageOf = (row: MessageRow): ChatUsage | undefined => {
   const stored = [
@@ -669,7 +670,7 @@ export const updateSessionModel = (id: string, model: ChatModelRef) => {
 }
 
 /** Same rule as the model: the next request uses it, the conversation does not become newer. */
-export const updateSessionEffort = (id: string, effort: ChatThinkingLevel) => {
+export const updateSessionEffort = (id: string, effort: ChatEffortLevel) => {
   chatDatabase()
     .prepare('update sessions set effort = ? where id = ?')
     .run(effort, assertSessionId(id))
@@ -1239,7 +1240,7 @@ export type ChatArchive = {
     title: string
     providerId: string
     modelId: string
-    effort: ChatThinkingLevel
+    effort: ChatEffortLevel
     todos?: ChatTodo[]
     systemPrompt?: string
     promptStamp?: string
@@ -1811,7 +1812,11 @@ export const switchReplyVariant = (input: {
     // An answer inside the summarized prefix was written into the summary as it stood then; the
     // summary would keep describing a reply the conversation no longer shows
     dropCompactionCovering(db, sessionId, row.seq)
-    touchSession(db, sessionId)
+
+    db.prepare('update sessions set updated_at = ? where id = ?').run(
+      new Date().toISOString(),
+      sessionId,
+    )
   })
 
 /**
@@ -1929,7 +1934,7 @@ export type StartSessionInput = {
   id: string
   containerId: string
   model: ChatModelRef
-  effort: ChatThinkingLevel
+  effort: ChatEffortLevel
   prompt: string
   images?: readonly ChatImage[]
   runId: string

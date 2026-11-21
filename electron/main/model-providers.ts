@@ -6,6 +6,7 @@ import type {
 } from '../../shared/providers/model-provider-schema.js'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { ipcMain } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
@@ -208,6 +209,7 @@ export const testProviderById = async (id: string): Promise<ModelProviderTestRes
       { messages: [{ role: 'user', content: probePrompt, timestamp: started }] },
       {
         maxTokens: Math.min(probeTokens, model.maxTokens),
+        sessionId: randomUUID(),
         signal: controller.signal,
         fetch: providerFetch,
         ...providerHeaderOverride(provider.headers),

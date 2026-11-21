@@ -24,9 +24,9 @@ const modelChoiceOf = (model: ChatModelRef | null | undefined) =>
   model && catalog.value.models.find((entry) => sameModel(entry, model))
 
 /**
- * The effort stops a model offers: the slider's option list, exactly what the model declares, `off`
- * included only when the model says it can be switched off. Empty for a model that declared nothing,
- * which hides the slider entirely.
+ * The effort stops a model offers: exactly what the model declares, `off` included only when the
+ * model says it can be switched off. Empty for a model that declared nothing, which hides the slider
+ * entirely; a slider that is shown puts `default` in front of these.
  */
 export const modelEffortLevelsOf = (model: ChatModelRef | null | undefined) => [
   ...(modelChoiceOf(model)?.thinkingLevels ?? []),

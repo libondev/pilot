@@ -410,7 +410,6 @@ export const webFetchModule = defineTool({
     'Only http and https are reachable: public sites and localhost work, private network addresses are refused.',
   ].join(' '),
   group: 'web',
-  core: false,
   schema: z.object({
     url: z
       .string()

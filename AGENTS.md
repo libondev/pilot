@@ -13,7 +13,7 @@ Arguments to `window.electronAPI` are structure-cloned, and a clone cannot copy 
 
 ## Agent bridge (`pilot_ui`)
 
-`createAgent` runs in the renderer (`src/ipc/agent-bridge.ts`); the model reaches it through the `pilot_ui` tool in `electron/main/tools/pilot-ui.ts`. The gate is `stepIsAllowed` in `src/ipc/agent-policy.ts`, covered by `src/ipc/agent-policy.test.ts`: change the policy there, not inline in the bridge. Press gating needs pxd's `AgentAllowedStep.els` (dev commits `a4f1bba0`, `eb224327`); without it every press is refused.
+`createAgent` runs in the renderer (`src/ipc/agent-bridge.ts`); the model reaches it through the `pilot_ui` tool in `electron/main/tools/pilot-ui.ts`. The gate is `stepIsAllowed` in `src/ipc/agent-policy.ts`. Press gating needs pxd's `AgentAllowedStep.els` (dev commits `a4f1bba0`, `eb224327`); without it every press is refused.
 
 - `setValue` writes only while `location.hash` starts with `#/settings`. A config write that does not need the UI belongs in `pilot_config`, not here.
 - `press` runs only on a button inside `data-press-ok` — the page's promise that the press changes nothing a person has to undo. A button inside `data-agent-hidden` stays out of reach even if marked.

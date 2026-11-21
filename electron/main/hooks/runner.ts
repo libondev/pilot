@@ -568,7 +568,8 @@ const promptTextOf = (input: HookInput, prompt: string) => {
 const collectModelText = async (
   prompt: string,
   signal: AbortSignal,
-  tools?: boolean,
+  tools: boolean | undefined,
+  sessionId: string,
 ): Promise<string> => {
   const { models, model } = await hookModel()
 
@@ -606,7 +607,7 @@ const collectModelText = async (
       systemPrompt: 'Return only the decision JSON object, with no prose around it.',
       messages: [{ role: 'user', content: prompt, timestamp: Date.now() }],
     },
-    { signal },
+    { signal, sessionId },
   )
   let text = ''
 
@@ -639,6 +640,8 @@ const runModelHandler = async (
       promptTextOf(input, handler.prompt),
       signal,
       handler.type === 'agent',
+      // The handler is a one-off side request, so it names itself as its conversation
+      id,
     )
     const parsed = parseStdout(text, input.hook_event_name)
 

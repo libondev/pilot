@@ -100,10 +100,28 @@ export const chatThinkingLevels = [
 
 export type ChatThinkingLevel = (typeof chatThinkingLevels)[number]
 
-export const defaultChatThinkingLevel: ChatThinkingLevel = 'medium'
-
 export const isChatThinkingLevel = (value: unknown): value is ChatThinkingLevel =>
   typeof value === 'string' && (chatThinkingLevels as readonly string[]).includes(value)
+
+/**
+ * What a conversation remembers as its effort: a stop above, or `default`, which asks for none — the
+ * request carries no level at all, so the endpoint keeps whatever it presets. `default` is kept out
+ * of `chatThinkingLevels` on purpose: that list is a scale, ordered for clamping and used as the
+ * index a provider's per-level request parameters are stored under, and `default` is neither above
+ * nor below a stop and has no parameters of its own.
+ */
+export const chatEffortLevels = ['default', ...chatThinkingLevels] as const
+
+export type ChatEffortLevel = (typeof chatEffortLevels)[number]
+
+/**
+ * What a conversation asks for before anyone moves the slider: nothing at all, so the endpoint's own
+ * preset stands.
+ */
+export const defaultChatEffort: ChatEffortLevel = 'default'
+
+export const isChatEffortLevel = (value: unknown): value is ChatEffortLevel =>
+  typeof value === 'string' && (chatEffortLevels as readonly string[]).includes(value)
 
 /**
  * The stops a model can declare in its settings, `off` included: `off` is what says the endpoint
@@ -143,6 +161,16 @@ export const clampThinkingLevel = (
 }
 
 /**
+ * The effort a request is actually made at once a model's list is known. `default` comes back
+ * untouched — it names the endpoint's own preset, so there is no stop to clamp it to — while a
+ * stored stop narrows to the nearest one the model declares.
+ */
+export const clampEffortLevel = (
+  level: ChatEffortLevel,
+  levels: readonly ChatThinkingLevel[],
+): ChatEffortLevel => (level === 'default' ? level : clampThinkingLevel(level, levels))
+
+/**
  * Where the prompt tokens went. `systemPrompt` and `tools` are estimates of the fixed part every
  * request pays, and `skills` is the slice of the prompt text that lists the skills — part of
  * `systemPrompt`'s text, shown on its own. `messages` is the measured prompt minus them, so the four
@@ -166,6 +194,17 @@ export type ChatUsageTotals = {
   output: number
   /** The same split as `ChatUsage.context`, summed the same way: one fixed part per request. */
   context?: ChatUsageContext
+  /** Each request on its own, oldest first; absent on rows stored before the split was kept. */
+  requests?: readonly ChatUsageRequest[]
+}
+
+/** One request a reply made, in the order it was sent. */
+export type ChatUsageRequest = {
+  input: number
+  cacheRead: number
+  cacheWrite: number
+  output: number
+  totalTokens: number
 }
 
 export type ChatUsage = {
@@ -273,6 +312,26 @@ export type ChatSource = {
   publishedAt?: string
 }
 
+/**
+ * One file a turn changed, as the reply's own summary lists it. Only paths travel: the content behind
+ * a diff is read back from the turn's checkpoint when somebody asks for it.
+ */
+export type ChatFileChange = {
+  /** Absolute, so the panel can open it and a diff can read it without the workspace in hand. */
+  path: string
+  status: 'created' | 'modified' | 'deleted'
+  /** Lines added and removed, absent when the content was too large to compare. */
+  added?: number
+  removed?: number
+  /** Git reported this file rather than a file tool: a shell command, a formatter or a script. */
+  fromGit?: boolean
+  /**
+   * The file was clean when the turn started, so `HEAD` is exactly the turn's starting point and the
+   * diff can be read from git. Absent when it was already dirty: only its current state is meaningful.
+   */
+  fromHead?: boolean
+}
+
 /** One run can hold several of these in order: a reply may think, answer, call a tool and answer again. */
 export type ChatPart =
   | {
@@ -371,6 +430,17 @@ export type ChatPart =
       id: string
       type: 'suggestions'
       items: ChatSuggestion[]
+    }
+  | {
+      /**
+       * What the turn changed on disk, written after the run like the follow-ups and never replayed:
+       * a summary of the work, not part of the answer.
+       */
+      id: string
+      type: 'changes'
+      /** The prompt this turn answered: what the diff reads its "before" snapshot by. */
+      seq: number
+      files: ChatFileChange[]
     }
 
 export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
@@ -563,7 +633,7 @@ export type ChatSession = {
   updatedAt: string
   model: ChatModelRef
   /** Per conversation, because it changes the cost and latency of every request it is used for. */
-  effort: ChatThinkingLevel
+  effort: ChatEffortLevel
   messages: ChatMessage[]
   /** Absent until the conversation has been compacted; the raw messages are kept either way. */
   compaction?: ChatContextCompaction
@@ -694,6 +764,13 @@ export type ChatRunState = {
   /** The tool call the run is holding for approval. */
   approval?: ChatApprovalPause
 }
+
+/**
+ * Where a stop lands. `now` aborts the request at once; `afterThinking` lets the thought being
+ * written reach its end first — a block cut mid-thought has no signature, so no later request can
+ * carry it back, while the tokens it already cost are still billed.
+ */
+export type ChatAbortMode = 'now' | 'afterThinking'
 
 /** One change to the renderer's transcript; `reset` is what a cut, a fork or a new turn sends. */
 export type ChatMessageOp =
@@ -841,6 +918,23 @@ const isPart = (value: unknown): value is ChatPart => {
     )
   }
 
+  if (value.type === 'changes') {
+    return (
+      typeof value.seq === 'number' &&
+      Array.isArray(value.files) &&
+      value.files.every(
+        (file) =>
+          isRecord(file) &&
+          typeof file.path === 'string' &&
+          (file.status === 'created' || file.status === 'modified' || file.status === 'deleted') &&
+          (file.added === undefined || typeof file.added === 'number') &&
+          (file.removed === undefined || typeof file.removed === 'number') &&
+          (file.fromGit === undefined || typeof file.fromGit === 'boolean') &&
+          (file.fromHead === undefined || typeof file.fromHead === 'boolean'),
+      )
+    )
+  }
+
   return (
     value.type === 'tool' &&
     typeof value.name === 'string' &&
@@ -948,6 +1042,42 @@ const contextOf = (parsed: unknown): ChatUsageContext | undefined => {
 export const parseChatUsageContext = (value: unknown): ChatUsageContext | undefined =>
   contextOf(parseStored(value))
 
+const requestOf = (value: unknown): ChatUsageRequest | undefined => {
+  if (
+    !isRecord(value) ||
+    !isCount(value.input) ||
+    !isCount(value.cacheRead) ||
+    !isCount(value.cacheWrite) ||
+    !isCount(value.output)
+  ) {
+    return undefined
+  }
+
+  return {
+    input: value.input,
+    cacheRead: value.cacheRead,
+    cacheWrite: value.cacheWrite,
+    output: value.output,
+    totalTokens: isCount(value.totalTokens)
+      ? value.totalTokens
+      : value.input + value.cacheRead + value.cacheWrite + value.output,
+  }
+}
+
+const requestsOf = (value: unknown): ChatUsageRequest[] | undefined => {
+  if (!Array.isArray(value)) {
+    return undefined
+  }
+
+  const requests = value.flatMap((entry) => {
+    const request = requestOf(entry)
+
+    return request ? [request] : []
+  })
+
+  return requests.length ? requests : undefined
+}
+
 /** Same rule for the summed rounds: absent means the row predates them, so the last request is read. */
 export const parseChatUsageTotals = (value: unknown): ChatUsageTotals | undefined => {
   const parsed = parseStored(value)
@@ -963,6 +1093,7 @@ export const parseChatUsageTotals = (value: unknown): ChatUsageTotals | undefine
   }
 
   const context = contextOf(parsed.context)
+  const requests = requestsOf(parsed.requests)
 
   return {
     input: parsed.input,
@@ -970,5 +1101,6 @@ export const parseChatUsageTotals = (value: unknown): ChatUsageTotals | undefine
     cacheWrite: parsed.cacheWrite,
     output: parsed.output,
     ...(context ? { context } : {}),
+    ...(requests ? { requests } : {}),
   }
 }

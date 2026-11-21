@@ -113,6 +113,8 @@ export const withEarlierTotals = (
     return usage
   }
 
+  const requests = [...(earlier?.totals?.requests ?? []), ...(usage.totals.requests ?? [])]
+
   return {
     ...usage,
     totals: {
@@ -123,6 +125,7 @@ export const withEarlierTotals = (
       ...(usage.totals.context && prior.context
         ? { context: sumContext(usage.totals.context, prior.context) }
         : {}),
+      ...(requests.length ? { requests } : {}),
     },
   }
 }

@@ -78,7 +78,6 @@ export const pilotUiModule = defineTool({
   ].join(' '),
   group: 'app',
   // On demand: the interface is rarely the subject, and the bridge must be asked for by name
-  core: false,
   schema: uiSchema,
   execute: async (params) => {
     let data: unknown

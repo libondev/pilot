@@ -4,15 +4,22 @@ import type {
   ProtectorAvailability,
 } from '../../../shared/credentials/credentials.js'
 import type { ApprovalRule } from '../../../shared/settings/approvals.js'
-import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
+import type { ToolGroup, ToolInfo, ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { WebFetchProviderId } from '../../../shared/tools/web-fetch.js'
 import type { WebKeyProviderId } from '../../../shared/tools/web-keys.js'
 import type { WebSearchProviderId } from '../../../shared/tools/web-search.js'
-import { computed, onMounted, ref } from 'vue'
+import { computed, markRaw, onMounted, ref } from 'vue'
+import ITablerBan from '~icons/tabler/ban'
+import ITablerBolt from '~icons/tabler/bolt'
 import ITablerPackage from '~icons/tabler/package'
+import ITablerRefresh from '~icons/tabler/refresh'
 import { modelValueOf } from '../../../shared/chat/chat.js'
 import { advisorTurnsBounds, clampAdvisorTurns } from '../../../shared/tools/advisor-context.js'
-import { lazySuggestionThreshold } from '../../../shared/tools/tool-catalog.js'
+import {
+  isToolMode,
+  toolModes,
+  upFrontSuggestionThreshold,
+} from '../../../shared/tools/tool-catalog.js'
 import { toolLimitBounds } from '../../../shared/tools/tool-limits.js'
 import {
   defaultWebFetchProvider,
@@ -46,9 +53,6 @@ const groups: ToolGroup[] = ['workspace', 'web', 'app', 'chat']
 
 const rows = ref<ToolInfo[]>([])
 const error = ref('')
-const lazySuggestOpen = ref(false)
-
-const enabledCount = computed(() => rows.value.filter((row) => row.enabled).length)
 
 const credentialEntries = ref<Record<string, CredentialInfo>>({})
 const credentialAvailability = ref<ProtectorAvailability>({ available: true })
@@ -155,7 +159,16 @@ const descriptionOf = (row: ToolInfo) => {
   return te(key) ? t(key) : (row.description ?? '')
 }
 
-const loadsOnDemand = (row: ToolInfo) => appSettings.value.lazyTools && row.enabled && !row.core
+const modeOptions = computed(() =>
+  toolModes.map((mode) => ({ value: mode, label: t(`settings.tools.mode.${mode}`) })),
+)
+
+// The three glyphs the rows and the bulk buttons share: loaded up front, stowed until searched, gone
+const modeIcons = {
+  always: markRaw(ITablerBolt),
+  lazy: markRaw(ITablerPackage),
+  off: markRaw(ITablerBan),
+}
 
 // MCP tools arrive with a handshake, and their copy comes from the server, so only the built-in ones
 // are expected in the locale catalogs
@@ -189,27 +202,6 @@ const refreshCredentials = async () => {
   }
 }
 
-/**
- * The one-time offer, made where the count is visible and the switch lives. It waits for the list,
- * never runs once it has been answered either way, and never argues with a switch that is already on.
- */
-const suggestLazy = () => {
-  if (appSettings.value.lazySuggested || appSettings.value.lazyTools) {
-    return
-  }
-
-  lazySuggestOpen.value = enabledCount.value > lazySuggestionThreshold
-}
-
-const answerLazy = (accept: boolean) => {
-  lazySuggestOpen.value = false
-  void setSetting('lazySuggested', true)
-
-  if (accept) {
-    void setSetting('lazyTools', true)
-  }
-}
-
 const loadTools = async () => {
   if (!api) {
     return
@@ -224,7 +216,6 @@ const loadTools = async () => {
   }
 
   warnMissingCopy()
-  suggestLazy()
 }
 
 // A server that was still connecting when the page opened shows its tools once it is up
@@ -238,28 +229,63 @@ onMounted(() => {
 
 onUnmounted(() => unsubscribe?.())
 
-const toggle = (row: ToolInfo, value: unknown) => {
-  if (row.locked || typeof value !== 'boolean') {
+/** A row's stored override, or the module default when it has none. */
+const storedModeOf = (row: ToolInfo) => appSettings.value.toolToggles[row.name] ?? row.defaultMode
+
+/**
+ * Records one row's choice in place. A choice that matches the module default is not written at all:
+ * the tool then follows a later change to that default instead of freezing today's value.
+ */
+const putMode = (toggles: Record<string, ToolMode>, row: ToolInfo, mode: ToolMode) => {
+  if (mode === row.defaultMode) {
+    delete toggles[row.name]
     return
   }
 
+  toggles[row.name] = mode
+}
+
+const setMode = async (row: ToolInfo, value: unknown) => {
+  if (row.locked || !isToolMode(value)) {
+    return
+  }
+
+  const toggles = { ...appSettings.value.toolToggles }
+  putMode(toggles, row, value)
   // The row answers the click immediately; the main process reads the file on the next run
-  row.enabled = value
-  void setSetting('toolToggles', { ...appSettings.value.toolToggles, [row.name]: value })
-}
+  row.mode = value
+  await setSetting('toolToggles', toggles)
 
-const toggleLazy = (value: unknown) => {
-  if (typeof value !== 'boolean') {
-    return
-  }
-
-  void setSetting('lazyTools', value)
-
-  // Working the switch is answering the question: a deliberate "off" must not bring the offer back
-  if (!value) {
-    void setSetting('lazySuggested', true)
+  // A rejected write rolls the setting back, and the row would keep showing what was clicked
+  if (storedModeOf(row) !== value) {
+    await loadTools()
   }
 }
+
+/** One write for the whole list: a locked tool keeps its mode, since the main process ignores it anyway. */
+const setAll = async (mode: ToolMode) => {
+  const toggles = { ...appSettings.value.toolToggles }
+  const targets = rows.value.filter((row) => !row.locked)
+
+  for (const row of targets) {
+    putMode(toggles, row, mode)
+    row.mode = mode
+  }
+
+  await setSetting('toolToggles', toggles)
+
+  if (targets.some((row) => storedModeOf(row) !== mode)) {
+    await loadTools()
+  }
+}
+
+/** Dropping the overrides is the only way back to what each tool thinks of itself, so the list is re-read. */
+const resetModes = async () => {
+  await setSetting('toolToggles', {})
+  await loadTools()
+}
+
+const upFrontCount = computed(() => rows.value.filter((row) => row.mode === 'always').length)
 
 const modelOptions = computed(() => [
   { value: '', label: t('settings.modelInherit') },
@@ -355,15 +381,6 @@ const revoke = (rule: ApprovalRule) => {
     <PNote v-if="error" variant="error" :text="error" />
 
     <div class="divide-y rounded-lg border bg-background-100">
-      <SettingRow :label="t('settings.tools.lazy.label')" :hint="t('settings.tools.lazy.hint')">
-        <template #default="{ labelId }">
-          <PToggle
-            :model-value="appSettings.lazyTools"
-            :aria-labelledby="labelId"
-            @change="toggleLazy"
-          />
-        </template>
-      </SettingRow>
       <SettingRow
         :label="t('settings.tools.subagentModel.label')"
         :hint="t('settings.tools.subagentModel.hint')"
@@ -531,6 +548,57 @@ const revoke = (rule: ApprovalRule) => {
       </div>
     </div>
 
+    <div class="divide-y rounded-lg border bg-background-100">
+      <SettingRow
+        :label="t('settings.tools.bulk.label')"
+        :description="t('settings.tools.bulk.description')"
+      >
+        <template #default>
+          <PButton
+            icon
+            size="sm"
+            variant="ghost"
+            :title="t('settings.tools.bulk.always')"
+            :aria-label="t('settings.tools.bulk.always')"
+            @click="setAll('always')"
+          >
+            <ITablerBolt class="size-4" />
+          </PButton>
+          <PButton
+            icon
+            size="sm"
+            variant="ghost"
+            :title="t('settings.tools.bulk.lazy')"
+            :aria-label="t('settings.tools.bulk.lazy')"
+            @click="setAll('lazy')"
+          >
+            <ITablerPackage class="size-4" />
+          </PButton>
+          <PButton
+            icon
+            size="sm"
+            variant="ghost"
+            :title="t('settings.tools.bulk.reset')"
+            :aria-label="t('settings.tools.bulk.reset')"
+            @click="resetModes"
+          >
+            <ITablerRefresh class="size-4" />
+          </PButton>
+        </template>
+      </SettingRow>
+    </div>
+
+    <PNote
+      v-if="upFrontCount > upFrontSuggestionThreshold"
+      variant="warning"
+      :text="
+        t('settings.tools.upFrontNote', {
+          count: upFrontCount,
+          limit: upFrontSuggestionThreshold,
+        })
+      "
+    />
+
     <div v-for="entry in grouped" :key="entry.group" class="space-y-2">
       <h3 class="text-xs font-medium text-foreground-secondary">
         {{ headingOf(t(`settings.tools.groups.${entry.group}`), entry.tools.length) }}
@@ -542,26 +610,30 @@ const revoke = (rule: ApprovalRule) => {
           :key="row.name"
           :label="labelOf(row)"
           :label-suffix="`(${row.name})`"
-          :label-class="row.enabled ? '' : 'line-through text-foreground-secondary'"
+          :label-class="row.mode === 'off' ? 'line-through text-foreground-secondary' : ''"
           :description="descriptionOf(row)"
         >
-          <template #badge>
-            <PBadge
-              v-if="loadsOnDemand(row)"
-              variant="gray-subtle"
-              :title="t('settings.tools.lazy.badge')"
-            >
-              <ITablerPackage />
-            </PBadge>
-          </template>
-
           <template #default="{ labelId }">
-            <PToggle
-              :model-value="row.enabled"
+            <PToggleButtonGroup
+              :multiple="false"
+              size="xs"
+              :options="modeOptions"
+              :model-value="row.mode"
               :disabled="row.locked"
               :aria-labelledby="labelId"
-              @change="toggle(row, $event)"
-            />
+              @change="(value) => setMode(row, value)"
+            >
+              <PToggleButton
+                v-for="option in modeOptions"
+                :key="option.value"
+                :value="option.value"
+                icon
+                :title="option.label"
+                :aria-label="option.label"
+              >
+                <component :is="modeIcons[option.value]" class="size-3.5" />
+              </PToggleButton>
+            </PToggleButtonGroup>
           </template>
         </SettingRow>
       </div>
@@ -581,46 +653,33 @@ const revoke = (rule: ApprovalRule) => {
             :key="row.name"
             :label="labelOf(row)"
             :description="descriptionOf(row)"
-            :label-class="row.enabled ? '' : 'line-through text-foreground-secondary'"
+            :label-class="row.mode === 'off' ? 'line-through text-foreground-secondary' : ''"
           >
-            <template #badge>
-              <PBadge
-                v-if="loadsOnDemand(row)"
-                variant="gray-subtle"
-                :title="t('settings.tools.lazy.badge')"
-              >
-                <ITablerPackage />
-              </PBadge>
-            </template>
-
             <template #default="{ labelId }">
-              <PToggle
-                :model-value="row.enabled"
+              <PToggleButtonGroup
+                :multiple="false"
+                size="xs"
+                :options="modeOptions"
+                :model-value="row.mode"
+                :disabled="row.locked"
                 :aria-labelledby="labelId"
-                @change="toggle(row, $event)"
-              />
+                @change="(value) => setMode(row, value)"
+              >
+                <PToggleButton
+                  v-for="option in modeOptions"
+                  :key="option.value"
+                  :value="option.value"
+                  icon
+                  :title="option.label"
+                  :aria-label="option.label"
+                >
+                  <component :is="modeIcons[option.value]" class="size-3.5" />
+                </PToggleButton>
+              </PToggleButtonGroup>
             </template>
           </SettingRow>
         </div>
       </div>
     </div>
-
-    <PModal
-      width="460px"
-      :model-value="lazySuggestOpen"
-      :title="t('settings.tools.lazySuggest.title')"
-      :subtitle="t('settings.tools.lazySuggest.description', { count: enabledCount })"
-      @update:model-value="answerLazy(false)"
-    >
-      <template #footer>
-        <PButton @click="answerLazy(false)">
-          {{ t('settings.tools.lazySuggest.dismiss') }}
-        </PButton>
-
-        <PButton variant="primary" @click="answerLazy(true)">
-          {{ t('settings.tools.lazySuggest.accept') }}
-        </PButton>
-      </template>
-    </PModal>
   </SettingsSection>
 </template>

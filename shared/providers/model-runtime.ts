@@ -145,6 +145,21 @@ const toPiModel = (
   }
 }
 
+/**
+ * The same model with no per-level request parameters, for a run that asks for no level at all. pi
+ * reads a request without `reasoning` as `off` and merges that entry, which on an endpoint with a
+ * thinking toggle is an explicit "switch thinking off" rather than the preset the run wanted.
+ */
+export const withoutThinkingLevelParams = (model: Model<Api>): Model<Api> => {
+  if (!model.samplingParamsByThinkingLevel) {
+    return model
+  }
+
+  const { samplingParamsByThinkingLevel: _params, ...rest } = model
+
+  return rest
+}
+
 /** Explicit settings win; otherwise a known endpoint is detected, otherwise pi guesses alone. */
 const thinkingParamsOf = (provider: ModelProvider): ProviderThinkingParams | undefined =>
   provider.protocol === 'openai-completions'

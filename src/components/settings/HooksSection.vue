@@ -302,6 +302,7 @@ onMounted(() => {
 
     <div class="space-y-3">
       <SettingRow
+        class="p-0!"
         :label="t('settings.hooks.disableAll.label')"
         :description="t('settings.hooks.disableAll.hint')"
       >

@@ -44,7 +44,6 @@ export const webSearchModule = defineTool({
     'Results are summaries, not page content: read a promising result with web_fetch before relying on details or quoting specifics, and cite the URLs you used.',
   ].join(' '),
   group: 'web',
-  core: false,
   // A result is a summary; the page it names is the next call, and one search should bring both
   loadsWith: [webFetchName],
   schema: z.object({

@@ -478,8 +478,6 @@ export const mcpToolModules = (): ToolModule[] =>
       // list only wants the name the server gave it
       displayName: tool.original,
       description: tool.description,
-      // Configured by hand means wanted: asking for every tool again would be busywork
-      defaultEnabled: true,
       create: () => ({
         name: tool.name,
         label: `${id}: ${tool.original}`,

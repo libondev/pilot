@@ -2,8 +2,9 @@
 import type { ChatModelRef, WorkspaceRoot } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
+import type { GitDiscardResult } from '../../../shared/git/changes.js'
 import type { ChatAttachment } from '../../composables/chat/session.js'
-import type { ListOption, ListOptionEntry, ListOptions, MentionSelectPayload } from 'pxd'
+import type { ListOption, ListOptions } from 'pxd'
 import PImagePreview from 'pxd/components/image-preview'
 import PMention from 'pxd/components/mention'
 import { mentionHtmlToText } from 'pxd/utils/mention-html'
@@ -28,13 +29,12 @@ import {
 } from '../../composables/chat/attachments.js'
 import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
 import { chatCommands, loadChatCommands } from '../../composables/chat/command-catalog.js'
-import { expandComposerText } from '../../composables/chat/commands.js'
+import { expandComposerText, composerActionOf } from '../../composables/chat/commands.js'
 import {
   chatFiles,
   loadChatFiles,
   mentionChatFiles,
   pickChatFiles,
-  recordChatFileUse,
   searchChatFiles,
 } from '../../composables/chat/files.js'
 import { chatSkills, loadChatSkills } from '../../composables/chat/skills.js'
@@ -45,6 +45,7 @@ import { electronApi as api } from '../../ipc/electron-api.js'
 import { lookupModelVision } from '../../settings/model-limits.js'
 import ChatApprovalSelect from './ChatApprovalSelect.vue'
 import ChatContextUsage from './ChatContextUsage.vue'
+import ChatDiscardDialog from './ChatDiscardDialog.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
 import ChatModelSwitchDialog from './ChatModelSwitchDialog.vue'
 import { filterCommandGroups } from './composer-completion.js'
@@ -62,6 +63,7 @@ const {
   chat: activeChat,
   streaming: chatStreaming,
   stopping: chatStopping,
+  waitingForThought: chatWaitingForThought,
   compacting: chatCompacting,
   queue: chatQueue,
   composer: chatComposer,
@@ -170,6 +172,7 @@ const editorOf = () =>
 const onInput = (html: string) => {
   chat.setComposer(mentionHtmlToText(html), html)
   historyStep = 0
+  commandNotice.value = null
 }
 
 watch(
@@ -379,13 +382,7 @@ const addDroppedPaths = async (paths: readonly string[]) => {
     return
   }
 
-  const mentions = await mentionChatFiles(paths)
-
-  for (const mention of mentions) {
-    recordChatFileUse(containerRoots.value, mention)
-  }
-
-  appendMentions(mentions)
+  appendMentions(await mentionChatFiles(paths))
 }
 
 /** A drop of an image is the same gesture as a paste: the picture travels with the message. */
@@ -426,6 +423,11 @@ const attachImages = async (files: readonly File[]) => {
 /** What the last paste or drop left behind: unreadable files, images past a cap, or ones already there. */
 const attachNotice = ref({ unreadable: 0, over: 0, total: false, duplicate: 0 })
 const hookNotice = ref('')
+
+// A built-in command that acts on the workspace instead of sending a message (`/discard`)
+const discardOpen = ref(false)
+const commandNotice = ref<{ text: string; error?: boolean } | null>(null)
+const containerId = computed(() => chat.chat.value?.session.containerId ?? '')
 
 const dismissAttachNotice = () => {
   attachNotice.value = { unreadable: 0, over: 0, total: false, duplicate: 0 }
@@ -538,25 +540,9 @@ const fileOption = (file: MentionFile, range = ''): ListOption => {
 
 const fileOptions = computed<ListOptions>(() => chatFiles.value.map((file) => fileOption(file)))
 
-// The placeholder is the box's only voice, so it names a trigger only when that trigger has something
-// to offer, and says why sending is impossible when no model is picked yet
-const composerHint = computed(() => {
-  if (!currentModel.value) {
-    return t('chat.pickModel')
-  }
-
-  const parts: string[] = []
-
-  if (chatCommands.value.length || chatSkills.value.length) {
-    parts.push(t('chat.hint.commands'))
-  }
-
-  if (chatFiles.value.length) {
-    parts.push(t('chat.hint.files'))
-  }
-
-  return parts.join(' · ')
-})
+const composerHint = computed(() =>
+  currentModel.value ? t('chat.hint.placeholder') : t('chat.pickModel'),
+)
 
 // What the popover is currently filtering on, so the list can mark the characters that matched
 const mentionQuery = ref('')
@@ -586,15 +572,9 @@ const filterOptions = (query: string, trigger: string): ListOptions | Promise<Li
   return filterCommandGroups(commandGroups.value, query)
 }
 
-const onSelect = (payload: MentionSelectPayload) => {
-  if (payload.trigger === '@') {
-    recordChatFileUse(containerRoots.value, payload.key)
-  }
-}
-
 const mentionRef = shallowRef<InstanceType<typeof PMention>>()
 
-/** Picked paths become chips exactly as a drop does: same resolution, same recording. */
+/** Picked paths become chips exactly as a drop does. */
 const pickFiles = async () => {
   await addDroppedPaths(await pickChatFiles())
 }
@@ -663,13 +643,14 @@ const sendBtnDisabled = computed(() => {
 
 const mainButtonProps = computed(() => ({
   icon: true,
-  // The spinner is the answer to the first click; the run's end clears it
-  loading: chatStopping.value,
+  // A pending stop stays clickable: the click is what forces it to land at once. `loading` would
+  // disable the button, so the spinner is drawn by the slot instead.
+  title: chatWaitingForThought.value ? t('chat.stoppingThought') : undefined,
   class:
     chatStreaming.value || chatCompacting.value
       ? 'text-red-900 bg-red-200 active:bg-red-500 border-red-300 hover:bg-red-400'
       : '',
-  disabled: mainIsStop.value ? chatStopping.value : sendBtnDisabled.value,
+  disabled: mainIsStop.value ? false : sendBtnDisabled.value,
 }))
 
 const actionIcon = computed(() =>
@@ -702,18 +683,41 @@ const onModeChange = (value: unknown) => {
 }
 
 const submit = async () => {
+  hookNotice.value = ''
+  commandNotice.value = null
+
+  // A built-in command that acts on the app runs here rather than becoming a message, and it does
+  // not need a model: the box only has to hold the command itself
+  const targets = { templates: expandableTemplates.value, skills: chatSkills.value }
+  const action = composerActionOf(composerHtml.value, targets)
+
+  if (action === 'discard-unstaged') {
+    // The box is holding an earlier prompt: the command would throw that edit away as a side effect
+    if (composerEditing.value) {
+      commandNotice.value = { text: t('chat.discard.editing'), error: true }
+
+      return
+    }
+
+    // A reply in flight may still be writing the files this would restore
+    if (chatStreaming.value || chatCompacting.value) {
+      commandNotice.value = { text: t('chat.discard.busy'), error: true }
+
+      return
+    }
+
+    discardOpen.value = true
+
+    return
+  }
+
   if (sendBtnDisabled.value) {
     return
   }
 
-  hookNotice.value = ''
-
   // A built-in command and a file the user wrote are the same thing here: a template, expanded as
   // the message is sent
-  const expanded = expandComposerText(composerHtml.value, {
-    templates: expandableTemplates.value,
-    skills: chatSkills.value,
-  }).trim()
+  const expanded = expandComposerText(composerHtml.value, targets).trim()
   const hook = (await api?.hooks.expandPrompt(expanded)) ?? { text: expanded }
 
   if (hook.blockReason) {
@@ -740,6 +744,21 @@ const submit = async () => {
   emit('send', text, composerHtml.value)
 }
 
+// The dialog did the work; the command that opened it is no longer in the box
+const onDiscarded = (result: GitDiscardResult) => {
+  discardOpen.value = false
+  chat.setComposer('', '')
+
+  commandNotice.value = result.failures.length
+    ? {
+        text: t('chat.discard.failed', { count: result.failures.length }, result.failures.length),
+        error: true,
+      }
+    : { text: t('chat.discard.done', { count: result.files }, result.files) }
+
+  focus()
+}
+
 // Stop while a reply streams and the box is empty, or while a summary is being written.
 const mainIsStop = computed(
   () =>
@@ -749,9 +768,8 @@ const mainIsStop = computed(
 
 const onMainClick = () => {
   if (mainIsStop.value) {
-    if (!chatStopping.value) {
-      void chat.abort()
-    }
+    // A stop that is already pending is moved by this click to land at once
+    void chat.abort()
 
     return
   }
@@ -776,7 +794,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 <template>
   <div
     ref="composerEl"
-    class="chat-composer border flex flex-col bg-background-200 rounded-xl p-1 gap-1 relative z-1"
+    class="chat-composer overflow-hidden border flex flex-col bg-background-200 rounded-xl p-1 gap-1 relative z-1"
     @paste.capture="onPaste"
   >
     <div v-if="chatQueue.length" class="flex flex-col gap-1 max-w-full">
@@ -873,6 +891,14 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
     <p v-if="hookNotice" class="px-1 text-xs text-red-900">
       {{ t('chat.hookBlocked', { reason: hookNotice }) }}
     </p>
+
+    <p
+      v-if="commandNotice"
+      class="px-1 text-xs"
+      :class="commandNotice.error ? 'text-red-900' : 'text-foreground-secondary'"
+    >
+      {{ commandNotice.text }}
+    </p>
     <p v-if="attachNotice.unreadable" class="px-1 text-xs text-red-900">
       {{ t('chat.imageUnreadable', { count: attachNotice.unreadable }, attachNotice.unreadable) }}
     </p>
@@ -911,7 +937,6 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       :editor-attrs="{ onKeydown: onEditorKeydown }"
       @update:model-value="onInput"
       @submit="submit"
-      @select="onSelect"
     >
       <template #item="{ item }">
         <div class="min-w-0 flex-1">
@@ -934,12 +959,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
     </PMention>
 
     <div class="flex items-center gap-1">
-      <PMenu
-        position="top-start"
-        :fill-trigger-width="false"
-        :options="insertEntries"
-        @change="openInsert"
-      >
+      <PMenu position="top-start" :options="insertEntries" @change="openInsert">
         <PButton icon variant="ghost" class="rounded-bl-lg" :title="t('chat.insert.label')">
           <ITablerPlus />
         </PButton>
@@ -973,7 +993,8 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         @change="onModeChange"
         @main-click="onMainClick"
       >
-        <component v-if="!chatStopping" :is="mainIsStop ? ITablerPlayerStopFilled : actionIcon" />
+        <PSpinner v-if="chatStopping" />
+        <component v-else :is="mainIsStop ? ITablerPlayerStopFilled : actionIcon" />
       </PSplitButton>
     </div>
 
@@ -983,6 +1004,13 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       @close="pendingModel = null"
       @confirm="confirmModelSwitch"
     />
+
+    <ChatDiscardDialog
+      :open="discardOpen"
+      :container-id="containerId"
+      @close="discardOpen = false"
+      @applied="onDiscarded"
+    />
   </div>
 </template>
 
@@ -990,18 +1018,10 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 .chat-composer [data-split-button-trigger] {
   border-end-end-radius: var(--radius-lg);
 }
-.chat-composer .pxd-mention-editor.pxd-input--border:focus-within {
-  box-shadow: none;
-}
 
 .pxd-mention-editor {
   border-top-left-radius: var(--radius-lg);
   border-top-right-radius: var(--radius-lg);
-}
-
-.pxd-mention-editor--placeholder,
-.pxd-mention-editor {
-  padding-inline: 0.5rem;
 }
 
 .chat-composer {

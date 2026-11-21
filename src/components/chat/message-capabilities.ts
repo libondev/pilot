@@ -17,6 +17,14 @@ type CapabilityContext = {
 export const suggestionsFor = (item: ChatMessage) =>
   (item.parts ?? []).flatMap((part) => (part.type === 'suggestions' ? part.items : []))
 
+/** The files the turn changed, listed under the reply rather than inside its words. */
+export const changesFor = (item: ChatMessage) =>
+  (item.parts ?? []).flatMap((part) => (part.type === 'changes' ? part.files : []))
+
+/** The prompt that turn answered, which is what its diff reads its checkpoint by. */
+export const changesSeqOf = (item: ChatMessage) =>
+  (item.parts ?? []).findLast((part) => part.type === 'changes')?.seq ?? 0
+
 /**
  * What a reader can do with a reply follows from three facts — whether it is the last one, whether
  * it says anything, and whether the conversation can still be changed — so each affordance is a
@@ -54,6 +62,8 @@ export const createMessageCapabilities = ({
   /** A failed reply has no text to offer even when a partial one was streamed. */
   const hasReplyText = (item: ChatMessage) => !item.error && Boolean(item.content)
 
+  const canCopyReply = (item: ChatMessage) => hasReplyText(item) && !item.interrupted
+
   const hasVariants = (item: ChatMessage) => (item.variantCount ?? 1) > 1
 
   const canRegenerate = (item: ChatMessage) => isLastReply(item) && writable.value
@@ -89,6 +99,7 @@ export const createMessageCapabilities = ({
     lastPromptId,
     isLastReply,
     hasReplyText,
+    canCopyReply,
     hasVariants,
     canRegenerate,
     canContinue,

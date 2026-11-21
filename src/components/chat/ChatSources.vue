@@ -18,7 +18,7 @@ const metaOf = (source: ChatSource) =>
 </script>
 
 <template>
-  <div class="flex flex-col gap-1 w-full max-w-full">
+  <div class="flex flex-col gap-1 w-full max-w-full mbs-1">
     <div class="text-xs font-medium text-foreground-secondary">{{ t('chat.sources.title') }}</div>
     <a
       v-for="(source, index) in sources"

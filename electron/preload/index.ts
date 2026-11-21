@@ -1,10 +1,12 @@
 import type {
+  ChatAbortMode,
   ChatAnswers,
   ChatApprovalDecision,
   ChatCompactionOutcome,
   ChatContainer,
   ChatDraft,
   ChatDraftImage,
+  ChatEffortLevel,
   ChatEvent,
   ChatImage,
   ChatLimitDecision,
@@ -14,7 +16,6 @@ import type {
   ChatRollbackRestore,
   ChatSessionState,
   ChatSessionSummary,
-  ChatThinkingLevel,
   ChatModelCatalog,
   WorkspaceRoot,
 } from '../../shared/chat/chat.js'
@@ -25,7 +26,13 @@ import type {
   CommandTemplate,
 } from '../../shared/commands/commands.js'
 import type { FilePreviewResult } from '../../shared/files/file-preview.js'
-import type { GitFileRequest, GitFileText, GitWorkspaceChanges } from '../../shared/git/changes.js'
+import type {
+  GitDiscardResult,
+  GitFileRequest,
+  GitFileText,
+  GitUnstaged,
+  GitWorkspaceChanges,
+} from '../../shared/git/changes.js'
 import type {
   HookConfig,
   HookInput,
@@ -35,10 +42,13 @@ import type {
 } from '../../shared/hooks/types.js'
 import type { AgentUiCall, AgentUiReply } from '../../shared/ipc/agent-ui.js'
 import type {
+  BrowserBounds,
+  BrowserPanelState,
   ChromeColors,
   CredentialStatus,
   ElectronApi,
   TrayText,
+  TurnFileBefore,
 } from '../../shared/ipc/ipc-api.js'
 import type { McpServerDraft, McpState } from '../../shared/mcp/mcp-schema.js'
 import type {
@@ -82,6 +92,24 @@ const api: ElectronApi = {
   setTrayText: (text: TrayText) => ipcRenderer.send(ipcChannels.window.setTrayText, text),
   // The path has to be read here: the renderer is sandboxed and a `File` carries none it can see
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  browser: {
+    current: () => invoke<BrowserPanelState>(ipcChannels.browser.current),
+    go: (url: string, options?: { own?: boolean }) =>
+      invoke<BrowserPanelState>(ipcChannels.browser.go, url, options),
+    back: () => invoke<BrowserPanelState>(ipcChannels.browser.back),
+    forward: () => invoke<BrowserPanelState>(ipcChannels.browser.forward),
+    reload: () => invoke<BrowserPanelState>(ipcChannels.browser.reload),
+    stop: () => invoke<void>(ipcChannels.browser.stop),
+    select: (tab: string) => invoke<BrowserPanelState>(ipcChannels.browser.select, tab),
+    close: (tab: string) => invoke<BrowserPanelState>(ipcChannels.browser.close, tab),
+    share: (tab: string) => invoke<BrowserPanelState>(ipcChannels.browser.share, tab),
+    setBounds: (bounds: BrowserBounds | null) =>
+      ipcRenderer.send(ipcChannels.browser.bounds, bounds),
+    onState: (callback: (state: BrowserPanelState) => void) =>
+      subscribe(ipcChannels.browser.state, callback),
+    onReveal: (callback: (tab: string) => void) => subscribe(ipcChannels.browser.reveal, callback),
+    onConceal: (callback: () => void) => subscribe(ipcChannels.browser.conceal, callback),
+  },
   cli: {
     status: () => invoke<boolean>(ipcChannels.cli.status),
     install: () => invoke<void>(ipcChannels.cli.install),
@@ -169,8 +197,6 @@ const api: ElectronApi = {
   files: {
     search: (roots: WorkspaceRoot[], query: string) =>
       invoke<MentionFile[]>(ipcChannels.files.search, roots, query),
-    used: (roots: WorkspaceRoot[], path: string) =>
-      invoke<void>(ipcChannels.files.used, roots, path),
     mention: (paths: string[]) => invoke<string[]>(ipcChannels.files.mention, paths),
     read: (path: string) => invoke<FilePreviewResult>(ipcChannels.files.read, path),
     pick: () => invoke<string>(ipcChannels.files.pick),
@@ -181,6 +207,9 @@ const api: ElectronApi = {
       invoke<GitWorkspaceChanges>(ipcChannels.git.changes, containerId),
     file: (project: string, change: GitFileRequest) =>
       invoke<GitFileText>(ipcChannels.git.file, project, change),
+    unstaged: (containerId: string) => invoke<GitUnstaged>(ipcChannels.git.unstaged, containerId),
+    discardUnstaged: (containerId: string) =>
+      invoke<GitDiscardResult>(ipcChannels.git.discardUnstaged, containerId),
   },
   credentials: {
     status: () => invoke<CredentialStatus>(ipcChannels.credentials.status),
@@ -225,7 +254,7 @@ const api: ElectronApi = {
       id: string,
       containerId: string,
       model: ChatModelRef,
-      effort: ChatThinkingLevel,
+      effort: ChatEffortLevel,
       text: string,
       images: readonly ChatImage[],
     ) =>
@@ -253,7 +282,9 @@ const api: ElectronApi = {
       invoke<ChatRollbackOutcome>(ipcChannels.chat.rollback, id, messageId, restore),
     rollbackPreview: (id: string, messageId: string) =>
       invoke<ChatRollbackPreview | null>(ipcChannels.chat.rollbackPreview, id, messageId),
-    abort: (id: string) => invoke<boolean>(ipcChannels.chat.abort, id),
+    turnBefore: (id: string, seq: number, path: string, base?: 'head') =>
+      invoke<TurnFileBefore | null>(ipcChannels.chat.turnBefore, id, seq, path, base),
+    abort: (id: string, mode?: ChatAbortMode) => invoke<boolean>(ipcChannels.chat.abort, id, mode),
     compact: (id: string) => invoke<ChatCompactionOutcome>(ipcChannels.chat.compact, id),
     answerQuestion: (requestId: string, answers: ChatAnswers) =>
       invoke<boolean>(ipcChannels.chat.answerQuestion, requestId, answers),
@@ -263,7 +294,7 @@ const api: ElectronApi = {
       invoke<boolean>(ipcChannels.chat.answerApproval, requestId, decision, remember),
     setModel: (id: string, model: ChatModelRef) =>
       invoke<ChatSessionState>(ipcChannels.chat.setModel, id, model),
-    setEffort: (id: string, effort: ChatThinkingLevel) =>
+    setEffort: (id: string, effort: ChatEffortLevel) =>
       invoke<ChatSessionState>(ipcChannels.chat.setEffort, id, effort),
     refreshContext: (id: string) => invoke<void>(ipcChannels.chat.refreshContext, id),
     renameSession: (id: string, title: string) =>

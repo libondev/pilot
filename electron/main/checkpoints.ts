@@ -1,3 +1,4 @@
+import type { ChatFileChange } from '../../shared/chat/chat.js'
 import type { CheckpointFile, CheckpointEntry } from '../../shared/chat/checkpoints.js'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -16,6 +17,7 @@ import {
 } from '../../shared/chat/checkpoints.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { dataDir } from '../../shared/storage/json-file.js'
+import { headBefore } from './git-diff.js'
 import { logError } from './log.js'
 
 /**
@@ -25,6 +27,9 @@ import { logError } from './log.js'
  * Only the model's own file tools are captured — `write` and `edit` name their target, so the file
  * is known before it is touched. `bash` is deliberately out of scope: a shell can modify anything,
  * so nothing it does is tracked, and the rollback dialog says as much.
+ *
+ * The same buffer answers the reply's summary of the turn; `touched` keeps every path the tools named,
+ * so a file too large to snapshot is still listed there even though it cannot be compared or restored.
  *
  * Blobs are content addressed on disk instead of in SQLite: a snapshot is a file copy, the database
  * only keeps the index, and dropping a row actually returns the disk.
@@ -47,6 +52,9 @@ export type Turn = {
   sessionId: string
   seq: number
   files: Map<string, CheckpointFile>
+  /** Every path a file tool named this turn, with whether it existed then; `files` is the subset
+   * whose content could be captured. */
+  touched: Map<string, { existed: boolean }>
 }
 
 export type RollbackFilePlan = {
@@ -96,6 +104,15 @@ const contentHashOf = (path: string): string | null => {
   return content ? hashOf(content) : null
 }
 
+/** Whether something is still a file, without reading a byte of it. */
+const stillThere = (path: string) => {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
 const storeBlob = (content: Buffer) => {
   const hash = hashOf(content)
   const target = blobPath(hash)
@@ -123,7 +140,7 @@ export const openTurn = (sessionId: string): Turn | null => {
     )
     .get(sessionId) as { seq: number } | undefined
 
-  return row ? { sessionId, seq: row.seq, files: new Map() } : null
+  return row ? { sessionId, seq: row.seq, files: new Map(), touched: new Map() } : null
 }
 
 /**
@@ -161,11 +178,15 @@ const rememberBefore = (
 
   const path = resolvePath(raw.path).path
 
-  if (turn.files.has(path)) {
+  // The first touch decides what the file looked like before the turn; a later one would read it
+  // back mid-turn
+  if (turn.touched.has(path)) {
     return
   }
 
   const content = readIfFile(path)
+
+  turn.touched.set(path, { existed: content !== undefined })
 
   if (!content) {
     // A `write` that creates the file: the rollback deletes it again
@@ -185,27 +206,185 @@ const rememberBefore = (
   })
 }
 
+/** The text a snapshot holds, or undefined when the blob is gone or unreadable. */
+const textOf = (content: Buffer | undefined) => content?.toString('utf8')
+
+/** The lines of a text, with a final newline not read as an empty line of its own. */
+const linesOf = (text: string) => {
+  if (!text) {
+    return []
+  }
+
+  return (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n')
+}
+
+/**
+ * How many lines a change wrote and dropped, without a diff library: the lines the two versions share
+ * at the start and at the end are not part of the change, and both leftovers are.
+ */
+const lineStats = (before: string, after: string) => {
+  const from = linesOf(before)
+  const to = linesOf(after)
+  let start = 0
+
+  while (start < from.length && start < to.length && from[start] === to[start]) {
+    start += 1
+  }
+
+  let fromEnd = from.length - 1
+  let toEnd = to.length - 1
+
+  while (fromEnd >= start && toEnd >= start && from[fromEnd] === to[toEnd]) {
+    fromEnd -= 1
+    toEnd -= 1
+  }
+
+  return { added: toEnd - start + 1, removed: fromEnd - start + 1 }
+}
+
+/** One entry per path this turn touched, with what can be said about it from the snapshot. */
+const changesOf = (turn: Turn, files: readonly CheckpointFile[]): ChatFileChange[] => {
+  const captured = new Map(files.map((file) => [file.path, file]))
+  const changes: ChatFileChange[] = []
+
+  for (const [path, seen] of turn.touched) {
+    const file = captured.get(path)
+
+    // Named by a tool but not captured: too large to compare, so the path is all the list can say
+    if (!file) {
+      // A write that never produced a file over one that did not exist is not a change
+      if (!seen.existed && !stillThere(path)) {
+        continue
+      }
+
+      changes.push({ path, status: seen.existed ? 'modified' : 'created' })
+
+      continue
+    }
+
+    const beforeHash = file.beforeHash
+    const after = readIfFile(path)
+
+    // A write that left no file behind, over one that never existed, is not a change
+    if (beforeHash === null && !after) {
+      continue
+    }
+
+    // Edited back to what it was: the turn left nothing behind to report
+    if (beforeHash !== null && beforeHash === file.afterHash) {
+      continue
+    }
+
+    if (!after) {
+      const before = beforeHash ? textOf(readBlob(beforeHash)) : undefined
+
+      changes.push({
+        path,
+        status: 'deleted',
+        ...(before === undefined ? {} : { added: 0, removed: linesOf(before).length }),
+      })
+
+      continue
+    }
+
+    if (beforeHash === null) {
+      changes.push({
+        path,
+        // A file that existed but could not be read has no before to compare against
+        status: seen.existed ? 'modified' : 'created',
+        ...(seen.existed ? {} : { added: linesOf(after.toString('utf8')).length, removed: 0 }),
+      })
+
+      continue
+    }
+
+    const before = textOf(readBlob(beforeHash))
+
+    changes.push({
+      path,
+      status: 'modified',
+      ...(before === undefined ? {} : lineStats(before, after.toString('utf8'))),
+    })
+  }
+
+  return changes
+}
+
 /**
  * Closes the turn: each captured file is read back to remember what the turn left behind, and the
  * whole set is stored as one checkpoint. A turn that changed nothing stores nothing.
+ *
+ * The summary comes from the same read, so the reply lists what the checkpoint could restore instead
+ * of what the tools claimed.
  */
-export const commitTurn = (turn: Turn | null, keep: number) => {
-  if (!turn || turn.files.size === 0) {
-    return
+export const commitTurn = (turn: Turn | null, keep: number): ChatFileChange[] => {
+  if (!turn) {
+    return []
   }
 
   const files = [...turn.files.values()].map((file) => ({
     ...file,
     afterHash: contentHashOf(file.path),
   }))
+  const changes = changesOf(turn, files)
 
-  insertCheckpoint({
-    sessionId: turn.sessionId,
-    seq: turn.seq,
-    files,
-  })
-  pruneSessionCheckpoints(turn.sessionId, keep)
+  if (files.length > 0) {
+    insertCheckpoint({
+      sessionId: turn.sessionId,
+      seq: turn.seq,
+      files,
+    })
+    pruneSessionCheckpoints(turn.sessionId, keep)
+  }
+
   turn.files.clear()
+  turn.touched.clear()
+
+  return changes
+}
+
+/**
+ * The file as the turn that answered prompt `seq` found it, and whether something has changed it
+ * again since. Null when retention has already dropped that turn: a diff without its "before" would
+ * be a fiction, so the panel says the snapshot is gone instead.
+ *
+ * `base` picks where that "before" comes from: a checkpoint, or HEAD for a file git saw change while
+ * it was clean, which is exactly what the turn started from.
+ */
+export const turnBefore = async (sessionId: string, seq: number, path: string, base?: 'head') => {
+  if (base === 'head') {
+    return headBefore(path)
+  }
+
+  const row = chatDatabase()
+    .prepare(
+      `select f.before_hash as beforeHash, f.after_hash as afterHash
+         from checkpoints c
+         join checkpoint_files f on f.checkpoint_id = c.id
+        where c.session_id = ? and c.seq = ? and f.path = ?
+        order by c.created_at asc, c.rowid asc
+        limit 1`,
+    )
+    .get(sessionId, seq, path) as
+    | { beforeHash: string | null; afterHash: string | null }
+    | undefined
+
+  if (!row) {
+    return null
+  }
+
+  const before = row.beforeHash ? textOf(readBlob(row.beforeHash)) : null
+
+  // The index survives the blob it points at for a moment; an empty "before" would read as a new file
+  if (row.beforeHash && before === undefined) {
+    return null
+  }
+
+  return {
+    // A null before is a file the turn created: the diff starts from nothing
+    before: before ?? null,
+    changedLater: contentHashOf(path) !== row.afterHash,
+  }
 }
 
 /** The earliest `before` per path, plus what the last turn that touched it left there. */

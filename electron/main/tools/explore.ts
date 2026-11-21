@@ -15,7 +15,7 @@ export const exploreName = 'explore'
 export const exploreModule = defineTool({
   name: exploreName,
   label: 'Explore (sub-agent)',
-  core: true,
+  defaultMode: 'always',
   description: [
     'Search the codebase in a separate context and receive only the conclusion.',
     'It pays off when an answer takes several searches or several files to read, or when the raw output would flood this conversation; one file or one known string is cheaper to read here.',

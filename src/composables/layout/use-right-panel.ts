@@ -2,7 +2,19 @@ import { ref } from 'vue'
 import { electronApi } from '../../ipc/electron-api.js'
 
 /** What the panel shows. A new view adds a kind here and one entry to the registry. */
-export type PanelTarget = { kind: 'file'; path: string } | { kind: 'changes'; containerId: string }
+export type PanelTarget =
+  | { kind: 'file'; path: string }
+  | { kind: 'changes'; containerId: string }
+  | { kind: 'browser'; tab: string }
+  /** One file's change in one turn: the checkpoint's "before" against the file as it is. */
+  | {
+      kind: 'turn-diff'
+      sessionId: string
+      seq: number
+      path: string
+      /** The turn started with the file clean, so its "before" is HEAD rather than a snapshot. */
+      base?: 'head'
+    }
 
 export type PanelKind = PanelTarget['kind']
 
@@ -18,10 +30,15 @@ export interface PanelTab {
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path
 
 const keyOf = (target: PanelTarget) =>
-  target.kind === 'changes' ? `changes:${target.containerId}` : `${target.kind}:${target.path}`
+  target.kind === 'changes'
+    ? `changes:${target.containerId}`
+    : target.kind === 'browser'
+      ? 'browser'
+      : `${target.kind}:${target.path}`
 
-/** A view named by the resource it shows; the changes list has no such name and titles its tab in the panel. */
-const titleOf = (target: PanelTarget) => (target.kind === 'changes' ? '' : baseName(target.path))
+/** A view named by the resource it shows; the changes list and the browser name their own tab. */
+const titleOf = (target: PanelTarget) =>
+  target.kind === 'file' || target.kind === 'turn-diff' ? baseName(target.path) : ''
 
 let nextId = 0
 

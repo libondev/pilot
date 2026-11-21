@@ -6,7 +6,6 @@ import { join, sep } from 'node:path'
 import { fuzzyMatch } from '../../shared/chat/fuzzy.js'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { listWithGit, walkFiles } from './file-walk.js'
-import { usageBoost } from './mention-usage.js'
 
 /**
  * The index behind `@`. A git folder is read from `git ls-files`, so tracked and untracked-but-not-
@@ -37,8 +36,8 @@ const MAX_GIT_FILES = 100_000
  */
 const MAX_INDEXES = 6
 
-/** A file or folder as the index holds it; `abs` is what the usage record keys on. */
-type Entry = MentionFile & { abs?: string }
+/** A file or folder as the index holds it. */
+type Entry = MentionFile
 
 const indexes = new LRUCache<string, Entry[]>({
   max: MAX_INDEXES,
@@ -58,7 +57,6 @@ const fromGit = (root: NamedRoot, paths: readonly string[], prefixed: boolean): 
     display: prefixed ? `${root.label}/${path}` : path,
     name: path.slice(path.lastIndexOf('/') + 1),
     dir: false,
-    abs: join(root.path, path),
   }))
 
 const walkRoot = async (root: NamedRoot, prefixed: boolean): Promise<Entry[]> => {
@@ -70,7 +68,6 @@ const walkRoot = async (root: NamedRoot, prefixed: boolean): Promise<Entry[]> =>
       display: prefixed ? `${root.label}/${file.path}` : file.path,
       name: file.path.slice(file.path.lastIndexOf('/') + 1),
       dir: false,
-      abs: file.abs,
     })
   }
 
@@ -158,9 +155,9 @@ const depthOf = (path: string) => path.split('/').length
 type Scored = { entry: Entry; score: number }
 
 /**
- * Ranking: how well the query matches the path as shown, how much of the name it covers, and how
- * often the file has been mentioned. Without a query it is only usage — the list browses what was
- * used, and a folder is not something anyone browses to.
+ * Ranking: how well the query matches the path as shown and how much of the name it covers. With
+ * nothing typed there is no match to rank, so the list is a browse of the files alone — a folder
+ * offered on its own says nothing — and a hidden one sinks.
  */
 const rank = (entries: readonly Entry[], needle: string): Scored[] => {
   const scored: Scored[] = []
@@ -174,9 +171,7 @@ const rank = (entries: readonly Entry[], needle: string): Scored[] => {
       }
 
       // Nothing typed: a hidden file is rarely what someone came to point at
-      const boost = entry.abs ? usageBoost(entry.abs) : 0
-
-      scored.push({ entry, score: boost - (name.startsWith('.') ? 6 : 0) })
+      scored.push({ entry, score: name.startsWith('.') ? -6 : 0 })
       continue
     }
 
@@ -188,9 +183,8 @@ const rank = (entries: readonly Entry[], needle: string): Scored[] => {
 
     // The whole name spelled out is a better answer than the same characters spread over the path
     const whole = name.startsWith(needle) ? 30 : name.includes(needle) ? 14 : 0
-    const boost = entry.abs ? usageBoost(entry.abs) : 0
 
-    scored.push({ entry, score: match.score + whole + boost })
+    scored.push({ entry, score: match.score + whole })
   }
 
   return scored
@@ -235,13 +229,6 @@ export const searchWorkspaceFiles = async (
 
   return found
 }
-
-/** The absolute path behind a mention, for the usage record; undefined when the index moved on. */
-export const indexedPathOf = async (
-  roots: readonly NamedRoot[],
-  path: string,
-): Promise<string | undefined> =>
-  (await entriesOf(roots)).find((entry) => !entry.dir && entry.path === path)?.abs
 
 /**
  * A dropped path in the spelling a mention uses: absolute, with `/` separators, so it means the same

@@ -1,11 +1,11 @@
-import type { ChatThinkingLevel } from '../../shared/chat/chat.js'
+import type { ChatEffortLevel } from '../../shared/chat/chat.js'
 import type {
   Settings,
   SettingsPatch,
   SettingsValue,
 } from '../../shared/settings/settings-schema.js'
 import { z } from 'zod'
-import { chatThinkingLevels, isChatThinkingLevel } from '../../shared/chat/chat.js'
+import { chatEffortLevels, isChatEffortLevel } from '../../shared/chat/chat.js'
 import { approvalRulesCodec } from '../../shared/settings/approvals.js'
 import { pathSourceCodec } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
@@ -15,6 +15,7 @@ import {
   advisorTurnsDefault,
   clampAdvisorTurns,
 } from '../../shared/tools/advisor-context.js'
+import { parseToolModes, toolModes } from '../../shared/tools/tool-catalog.js'
 import {
   clampToolLimit,
   toolLimitBounds,
@@ -95,17 +96,29 @@ const advisorTurnsCodec = z.codec(
   },
 )
 
+// A tool the file names but the registry no longer has is kept: it is the only record of what the
+// user chose, and the tool can come back through an MCP server reconnecting
+const toolModesCodec = z.codec(
+  z.record(z.string(), z.any()),
+  z.record(z.string(), z.enum(toolModes)),
+  {
+    decode: parseToolModes,
+    // Copied, so an object taken from reactive state never reaches the IPC clone
+    encode: (value) => ({ ...value }),
+  },
+)
+
 // A level belongs to a model, so the file keeps one entry per model and an entry that no longer
 // makes sense is dropped instead of invalidating the others.
 const chatEffortsCodec = z.codec(
   z.record(z.string(), z.string()),
-  z.record(z.string(), z.enum(chatThinkingLevels)),
+  z.record(z.string(), z.enum(chatEffortLevels)),
   {
     decode: (raw) => {
-      const efforts: Record<string, ChatThinkingLevel> = {}
+      const efforts: Record<string, ChatEffortLevel> = {}
 
       for (const [model, level] of Object.entries(raw)) {
-        if (isChatThinkingLevel(level)) {
+        if (isChatEffortLevel(level)) {
           efforts[model] = level
         }
       }
@@ -125,7 +138,7 @@ export const settings = {
   settingsSection: define(settingsKeys.settings.section, z.enum(settingsSections), 'appearance'),
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
   sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
-  rightPanelWidth: define(settingsKeys.appearance.rightPanelWidth, pixelCodec, 520),
+  rightPanelWidth: define(settingsKeys.appearance.rightPanelWidth, pixelCodec, 580),
   rightPanelCollapsed: define(settingsKeys.appearance.rightPanelCollapsed, z.boolean(), true),
   wrapPreview: define(settingsKeys.appearance.wrapPreview, z.boolean(), true),
   zoom: define(settingsKeys.appearance.zoom, z.literal(zoomPercents), 100),
@@ -143,11 +156,7 @@ export const settings = {
   suggestionModel: define(settingsKeys.chat.suggestionModel, z.string().max(200), ''),
   draftIds: define(settingsKeys.chat.drafts, z.record(z.string(), z.string()), {}),
   // Only the tools the user changed, so a tool added later keeps its own default
-  toolToggles: define(settingsKeys.tools.toggles, z.record(z.string(), z.boolean()), {}),
-  // On: only core tools are declared; the rest load through tool_search when the model needs them
-  lazyTools: define(settingsKeys.tools.lazy, z.boolean(), true),
-  // A "no" is an answer too: the offer is made once and never comes back
-  lazySuggested: define(settingsKeys.tools.lazySuggested, z.boolean(), false),
+  toolToggles: define(settingsKeys.tools.toggles, toolModesCodec, {}),
   // A run that reaches either limit pauses and asks instead of stopping on its own
   toolMaxRounds: define(
     settingsKeys.tools.maxRounds,

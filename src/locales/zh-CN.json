@@ -14,8 +14,8 @@
     "pickModel": "选择一个模型开始对话",
     "send": "发送",
     "sendConfirm": "会发送输入框里的内容，或中止正在生成的回复",
-    "thinking": "思考中…",
-    "thought": "思考过程",
+    "thinking": "思考中",
+    "thought": "已思考",
     "waiting": "等待模型响应…",
     "effort": {
       "label": "思考强度"
@@ -66,12 +66,12 @@
     "configure": "打开设置",
     "interrupted": "这条回复因应用意外关闭而中断，以上是最后一次保存的快照",
     "stopped": "你停止了这条回复",
-    "tokens": "{count} tokens",
-    "contextUsage": "{used} / {limit} tokens · 已用 {percent}%",
-    "contextUsageEstimated": "≈ {used} / {limit} tokens · 已用 {percent}%",
-    "contextUsageUnknown": "— / {limit} tokens",
-    "cacheHitRate": "缓存命中率 {percent}%",
-    "estimatedCost": "预估费用：{cost}",
+    "tokens": "{count}",
+    "contextUsage": "{used} / {limit} · 已用 {percent}%",
+    "contextUsageEstimated": "≈ {used} / {limit} · 已用 {percent}%",
+    "contextUsageUnknown": "0 / {limit}",
+    "cacheHitRate": "缓存命中 {percent}%",
+    "estimatedCost": "预估费用 {cost}",
     "context": {
       "systemPrompt": "系统提示词",
       "skills": "技能",
@@ -95,8 +95,12 @@
       "tools": "{count} 次工具调用",
       "thoughts": "{count} 段思考",
       "failed": "{count} 个失败",
-      "images": "{count} 张图片",
-      "running": "运行中"
+      "images": "{count} 张图片"
+    },
+    "media": {
+      "title": "工具返回的图片",
+      "alt": "工具返回的第 {index} 张图片",
+      "more": "另有 {count} 张图片"
     },
     "outputSpeed": "{rate} tok/s",
     "editMessage": "编辑消息",
@@ -122,15 +126,26 @@
     "sources": {
       "title": "来源"
     },
+    "changes": {
+      "title": "本轮改动 {count} 个文件",
+      "open": "查看 {path} 的改动",
+      "openFile": "打开 {path}",
+      "scope": "列表包含通过 edit、write 工具改动的文件，以及本轮 git 检测到的变化；在非 git 目录中由 shell 命令改动的文件仍不会出现在这里。",
+      "status": {
+        "created": "新增",
+        "modified": "修改",
+        "deleted": "删除"
+      }
+    },
     "mode": {
       "queue": "排队发送",
       "queueDescription": "当前回复结束后自动发送",
       "interject": "中途接话",
-      "interjectDescription": "停止当前回复并立即发送"
+      "interjectDescription": "等当前思考结束后停止并发送"
     },
+    "stoppingThought": "正在等待思考结束，点击立即停止",
     "hint": {
-      "commands": "/ 命令",
-      "files": "{'@'} 提及文件"
+      "placeholder": "提问或描述任务，{'@'} 提及文件，/ 调用命令"
     },
     "scope": {
       "global": "全局",
@@ -155,6 +170,7 @@
       "commit": "提交当前改动，提交信息跟随仓库历史风格",
       "continue": "把当前任务推到底：先盘点剩余，再逐项做完，不再反问",
       "debug": "从证据出发：复现、假设、验证，再说明根因",
+      "discard": "撤销当前工作区所有未暂存的修改（会先确认）",
       "feat": "先找现有实现：优先复用仓库与社区的成熟方案，避免重复造轮子",
       "grill": "逐轮访谈需求，直到设计决策全部明确",
       "plan": "只做调研并给出实施计划，不修改任何内容",
@@ -163,6 +179,19 @@
       "pull": "拉取远端的最新改动",
       "push": "推送当前分支到远端",
       "retry": "任务被中断或失败后原地续跑：只补没跑完的部分，不扩大范围"
+    },
+    "discard": {
+      "title": "撤销未暂存的修改",
+      "description": "工作区中所有未暂存的修改都会恢复到暂存区里的内容，无法撤销。",
+      "summary": "将撤销 {count} 个文件的修改",
+      "none": "当前工作区没有未暂存的修改。",
+      "kept": "已暂存的修改和未跟踪的文件不受影响。",
+      "cancel": "取消",
+      "confirm": "撤销 {count} 个文件",
+      "done": "已撤销 {count} 个文件的修改",
+      "failed": "{count} 个目录恢复失败",
+      "busy": "请等待当前回复结束后再撤销修改。",
+      "editing": "请先取消消息编辑，再撤销修改。"
     },
     "queueRemove": "从队列移除",
     "queueSendNow": "立即发送",
@@ -226,7 +255,7 @@
       "confirm": "选「全部放行」后，工具调用不再逐个询问",
       "modes": {
         "partial": {
-          "label": "写入时询问",
+          "label": "写入询问",
           "description": "命令和文件改动执行前先询问"
         },
         "allow": {
@@ -462,6 +491,7 @@
   "rightPanel": {
     "empty": "打开的文件会显示在这里。",
     "openFile": "打开文件",
+    "openBrowser": "打开浏览器",
     "hide": "隐藏右栏",
     "closeTab": "关闭标签",
     "wrap": "自动换行",
@@ -471,7 +501,9 @@
     "truncated": "文件较大，仅显示前 {size}。",
     "view": {
       "file": "文件",
-      "changes": "工作区变更"
+      "changes": "工作区变更",
+      "browser": "浏览器",
+      "turn-diff": "本轮改动"
     },
     "changes": {
       "search": "筛选文件",
@@ -496,6 +528,13 @@
       "missing": "文件已不存在。",
       "directory": "这个路径是文件夹，不是文件。",
       "unreadable": "无法读取这个文件。"
+    },
+    "turnDiff": {
+      "gone": "这一轮的快照已被清理，无法还原改动前的文件。",
+      "changedLater": "该文件在本轮之后又被修改过；diff 比较的是本轮开始前与文件当前的内容。",
+      "truncated": "文件较大，只能比较开头部分。",
+      "binary": "二进制文件，没有可显示的 diff。",
+      "noDiff": "没有差异：文件最后的内容与开始时相同。"
     }
   },
   "settings": {
@@ -778,7 +817,7 @@
         "title": "技能"
       },
       "tools": {
-        "hint": "选择助手在这台电脑上可以使用什么。改动从新开的对话开始生效；关闭某个工具时，已打开的对话也会立即停止使用它",
+        "hint": "选择助手在这台电脑上可以使用什么，以及它是第一轮就直接加载，还是用到时才加载。改动从新开的对话开始生效；禁用某个工具时，已打开的对话也会立即停止使用它",
         "title": "工具"
       },
       "hooks": {
@@ -838,17 +877,19 @@
         "label": "顾问读取轮数",
         "hint": "顾问读取最近 N 轮：一轮是一条用户消息加上助理对它的全部回复（含其中的工具调用，不是一次工具调用算一轮）。0 表示整段对话，当前进行中的这一轮始终包含在内"
       },
-      "lazy": {
-        "badge": "按需加载：加载前提示词里只有它的名称和一行说明",
-        "hint": "每个对话只带核心工具，助手需要时再加载其余工具。从新开的对话开始生效",
-        "label": "按需加载工具"
+      "bulk": {
+        "always": "全部直接加载",
+        "description": "作用于下面所有工具，含 MCP。恢复默认会回到各工具自带的默认",
+        "label": "批量设置工具状态",
+        "lazy": "全部按需加载",
+        "reset": "恢复默认"
       },
-      "lazySuggest": {
-        "accept": "开启",
-        "description": "当前启用了 {count} 个工具，工具描述这么多时模型更容易选错；按需加载只声明核心工具。随时可以在这里关掉",
-        "dismiss": "暂不",
-        "title": "改为按需加载工具？"
+      "mode": {
+        "always": "直接加载",
+        "lazy": "按需加载",
+        "off": "禁用"
       },
+      "upFrontNote": "{count} 个工具直接加载。声明超过 {limit} 个时模型更容易选错，把不常用的改成按需加载通常更好",
       "maxCalls": {
         "hint": "一次回复中最多执行多少次工具调用。达到上限会暂停并询问是否继续",
         "label": "单次回复工具调用数"
@@ -983,10 +1024,24 @@
   "sidebar": {
     "settings": "设置"
   },
+  "browser": {
+    "address": "地址",
+    "back": "后退",
+    "forward": "前进",
+    "reload": "重新加载",
+    "stop": "停止加载",
+    "share": "把这个页面共享给当前对话",
+    "unshare": "已共享给当前对话，点击收回",
+    "shareNeedsChat": "先打开一个对话，再把这个页面共享给它"
+  },
   "tools": {
     "pilot_config": {
       "description": "读写 Pilot 自身的设置、斜杠命令与 MCP 服务",
       "label": "配置应用"
+    },
+    "pilot_browser": {
+      "description": "打开并操作 Pilot 内置的浏览器。",
+      "label": "使用内置浏览器"
     },
     "pilot_ui": {
       "description": "查看 Pilot 自身窗口上的控件，并通过控件修改设置",

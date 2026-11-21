@@ -1,20 +1,26 @@
+import type { ChatFileChange } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type {
   GitChangeStatus,
+  GitDiscardResult,
   GitFileChange,
   GitFileRequest,
   GitFileText,
   GitProjectChanges,
+  GitUnstaged,
+  GitUnstagedFile,
+  GitUnstagedProject,
   GitWorkspaceChanges,
 } from '../../shared/git/changes.js'
+import type { TurnFileBefore } from '../../shared/ipc/ipc-api.js'
 import { ipcMain } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { resolve, sep } from 'node:path'
+import { dirname, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { listChatContainers } from '../../shared/chat/chat-store.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
-import { isRecord } from '../../shared/core/guards.js'
+import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { defaultWorkspacePath } from './default-workspace.js'
 
@@ -276,6 +282,70 @@ const changesOf = async (containerId: string): Promise<GitWorkspaceChanges> => {
   return { projects, truncated }
 }
 
+/**
+ * The worktree against the index, per root: exactly what "discard unstaged changes" would drop. A
+ * root that is missing or not a repository says so instead of hiding the rest of the workspace.
+ */
+const unstagedOf = async (containerId: string): Promise<GitUnstaged> => {
+  const projects: GitUnstagedProject[] = []
+  let files = 0
+
+  for (const root of rootsOf(containerId)) {
+    const base = { label: root.label, path: root.path }
+
+    if (!existsSync(root.path)) {
+      projects.push({ ...base, state: 'missing', files: [] })
+
+      continue
+    }
+
+    try {
+      // `--relative` (with the pathspec) keeps the list to this folder and to the same subtree the
+      // restore will touch: a workspace that is a folder inside a larger repository leaves the rest
+      // of that repository alone
+      const counts = readNumstat(
+        await git(root.path, ['diff', '--numstat', '-z', '--no-color', '--relative', '--', '.']),
+      )
+      const changes: GitUnstagedFile[] = [...counts].map(([path, count]) => ({ path, ...count }))
+
+      files += changes.length
+      projects.push({ ...base, state: 'ok', files: changes })
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+
+      projects.push({ ...base, state: code === 'ENOENT' ? 'noGit' : 'notRepository', files: [] })
+    }
+  }
+
+  return { projects, files }
+}
+
+/**
+ * Drops every unstaged change in the container's roots. The restore reads the index, so staged work
+ * and untracked files survive; a root that fails says so instead of failing the whole command.
+ */
+const discardUnstagedOf = async (containerId: string): Promise<GitDiscardResult> => {
+  const { projects, files } = await unstagedOf(containerId)
+  const restorable = new Set(
+    projects.filter((project) => project.state === 'ok').map((project) => project.path),
+  )
+  const failures: { path: string; reason: string }[] = []
+
+  for (const root of rootsOf(containerId)) {
+    if (!restorable.has(root.path)) {
+      continue
+    }
+
+    try {
+      await git(root.path, ['restore', '--worktree', '--', '.'])
+    } catch (error) {
+      failures.push({ path: root.path, reason: messageOf(error) })
+    }
+  }
+
+  return { files, failures }
+}
+
 const showAtHead = async (cwd: string, path: string) => {
   try {
     return await git(cwd, ['show', `HEAD:${path}`])
@@ -336,6 +406,180 @@ const fileOf = async (project: string, change: GitFileRequest): Promise<GitFileT
 
 const statusValues: readonly GitChangeStatus[] = ['added', 'modified', 'deleted', 'renamed']
 
+/** One path as a turn's baseline saw it, relative to the repository root. */
+type GitTurnFile = {
+  status: GitChangeStatus
+  added?: number
+  removed?: number
+}
+
+/** What each repository held when the turn started, keyed by its top-level folder. */
+export type GitTurnBaseline = Map<string, Map<string, GitTurnFile>>
+
+/** The repository a path belongs to, or null when it is missing or no git sees it. */
+const repoTopOf = async (path: string) => {
+  if (!existsSync(path)) {
+    return null
+  }
+
+  try {
+    return resolve((await git(path, ['rev-parse', '--show-toplevel'])).trim())
+  } catch {
+    return null
+  }
+}
+
+/** Counts for a path git has no numstat for: an untracked file, or one too large to read. */
+const addedCountOf = (path: string): Count | undefined => {
+  const content = readIfSmall(path, MAX_TEXT_BYTES)
+
+  if (!content || content.includes(0)) {
+    return undefined
+  }
+
+  const text = content.toString('utf8')
+
+  return {
+    added: text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0,
+    removed: 0,
+    binary: false,
+  }
+}
+
+/**
+ * Every path git sees as changed, with the counts the worktree shows. The commands run from the
+ * repository root itself, so a workspace that names a folder inside a larger repository still spells
+ * its paths the same way on both snapshots.
+ */
+const snapshotOf = async (top: string) => {
+  const status = await git(top, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
+  const counts = await numstatOf(top)
+  const files = new Map<string, GitTurnFile>()
+
+  for (const entry of readStatus(status)) {
+    const count =
+      counts.get(entry.path) ??
+      (entry.status === 'added' ? addedCountOf(resolve(top, entry.path)) : undefined)
+
+    files.set(entry.path, {
+      status: entry.status,
+      // A binary file has no line counts; the row says so by leaving them out
+      ...(count && !count.binary ? { added: count.added, removed: count.removed } : {}),
+    })
+  }
+
+  return files
+}
+
+/**
+ * What git saw before the turn. A root that is not a repository (or is missing) contributes nothing,
+ * and two roots inside one repository are read once.
+ */
+export const gitTurnBaseline = async (roots: readonly string[]): Promise<GitTurnBaseline> => {
+  const baseline: GitTurnBaseline = new Map()
+
+  for (const root of roots) {
+    const top = await repoTopOf(root)
+
+    if (!top || baseline.has(top)) {
+      continue
+    }
+
+    try {
+      baseline.set(top, await snapshotOf(top))
+    } catch {
+      // A repository that cannot be read right now leaves the turn with its tool record alone
+    }
+  }
+
+  return baseline
+}
+
+/** A status only git knows, in the words the reply's summary uses. */
+const changeOf = (status: GitChangeStatus, existed: boolean): ChatFileChange['status'] =>
+  status === 'deleted'
+    ? 'deleted'
+    : existed
+      ? 'modified'
+      : status === 'added'
+        ? 'created'
+        : 'modified'
+
+/**
+ * The files git shows as changed since the baseline: bash, a formatter or a script, none of which
+ * name their target to a tool. A path the file tools already reported is left to them by the caller.
+ */
+export const gitTurnChanges = async (baseline: GitTurnBaseline): Promise<ChatFileChange[]> => {
+  const changes = new Map<string, ChatFileChange>()
+
+  for (const [top, before] of baseline) {
+    let after: Map<string, GitTurnFile>
+
+    try {
+      after = await snapshotOf(top)
+    } catch {
+      continue
+    }
+
+    for (const [path, state] of after) {
+      const previous = before.get(path)
+
+      // The same entry as before the turn: already dirty, and not touched by this one
+      if (
+        previous &&
+        previous.status === state.status &&
+        previous.added === state.added &&
+        previous.removed === state.removed
+      ) {
+        continue
+      }
+
+      const absolute = resolve(top, path)
+
+      changes.set(absolute.replaceAll('\\', '/').toLowerCase(), {
+        path: absolute,
+        status: changeOf(state.status, previous !== undefined),
+        // An already dirty file has no counts of its own: its numbers compare the worktree to HEAD,
+        // not to where this turn started
+        ...(previous || state.added === undefined
+          ? {}
+          : { added: state.added, removed: state.removed ?? 0 }),
+        fromGit: true,
+        // Clean before the turn: HEAD is exactly what the turn found, so the diff is exact
+        ...(previous ? {} : { fromHead: true }),
+      })
+    }
+  }
+
+  return [...changes.values()]
+}
+
+/**
+ * The file as HEAD has it, for a turn that started with the file clean. Null when git cannot answer;
+ * a path absent from HEAD is a file the turn created, which the caller compares against nothing.
+ */
+export const headBefore = async (path: string): Promise<TurnFileBefore | null> => {
+  const top = await repoTopOf(dirname(path))
+
+  if (!top) {
+    return null
+  }
+
+  const from = relative(top, path).replaceAll('\\', '/')
+
+  if (!from || from.startsWith('..')) {
+    return null
+  }
+
+  try {
+    const text = await git(top, ['show', `HEAD:${from}`])
+
+    return text.includes('\u0000') ? null : { before: text, changedLater: false }
+  } catch {
+    return { before: null, changedLater: false }
+  }
+}
+
 const isChangeRequest = (value: unknown): value is GitFileRequest => {
   if (!isRecord(value)) {
     return false
@@ -362,5 +606,17 @@ export const registerGitDiff = () => {
     typeof project === 'string' && project && isChangeRequest(change)
       ? fileOf(project, change)
       : Promise.resolve<GitFileText>({ ok: false, reason: 'missing' }),
+  )
+
+  ipcMain.handle(ipcChannels.git.unstaged, (_event, containerId: unknown) =>
+    typeof containerId === 'string' && containerId
+      ? unstagedOf(containerId)
+      : Promise.resolve<GitUnstaged>({ projects: [], files: 0 }),
+  )
+
+  ipcMain.handle(ipcChannels.git.discardUnstaged, (_event, containerId: unknown) =>
+    typeof containerId === 'string' && containerId
+      ? discardUnstagedOf(containerId)
+      : Promise.resolve<GitDiscardResult>({ files: 0, failures: [] }),
   )
 }

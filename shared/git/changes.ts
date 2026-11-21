@@ -39,6 +39,35 @@ export type GitWorkspaceChanges = {
   truncated: boolean
 }
 
+/** One path whose worktree content differs from the index: what discarding unstaged changes drops. */
+export type GitUnstagedFile = {
+  path: string
+  added: number
+  removed: number
+  binary: boolean
+}
+
+/** One root of the container and the unstaged changes it holds. */
+export type GitUnstagedProject = {
+  label: string
+  path: string
+  state: GitProjectState
+  files: GitUnstagedFile[]
+}
+
+export type GitUnstaged = {
+  projects: GitUnstagedProject[]
+  /** Every path across the projects, so the dialog can say how much would go. */
+  files: number
+}
+
+export type GitDiscardResult = {
+  /** Paths whose unstaged content was dropped, counted before the restore. */
+  files: number
+  /** Roots git could not restore, with its own words. */
+  failures: { path: string; reason: string }[]
+}
+
 /**
  * Both sides of one file, as an editor needs them. A conflicted file is not a special case: its
  * worktree side already holds the markers.

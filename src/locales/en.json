@@ -66,12 +66,12 @@
     "configure": "Open settings",
     "interrupted": "This reply was cut off when the app closed unexpectedly; the text above is the last saved snapshot.",
     "stopped": "You stopped this reply.",
-    "tokens": "{count} token | {count} tokens",
-    "contextUsage": "{used} / {limit} tokens · {percent}% used",
-    "contextUsageEstimated": "≈ {used} / {limit} tokens · {percent}% used",
-    "contextUsageUnknown": "— / {limit} tokens",
-    "cacheHitRate": "Cache hit rate: {percent}%",
-    "estimatedCost": "Estimated cost: {cost}",
+    "tokens": "{count} token | {count}",
+    "contextUsage": "{used} / {limit} · {percent}% used",
+    "contextUsageEstimated": "≈ {used} / {limit} · {percent}% used",
+    "contextUsageUnknown": "0 / {limit}",
+    "cacheHitRate": "Cache hit: {percent}%",
+    "estimatedCost": "Estimated cost {cost}",
     "context": {
       "systemPrompt": "System prompt",
       "skills": "Skills",
@@ -95,8 +95,12 @@
       "tools": "{count} tool calls",
       "thoughts": "{count} thoughts",
       "failed": "{count} failed",
-      "images": "{count} images",
-      "running": "Running"
+      "images": "{count} images"
+    },
+    "media": {
+      "title": "Images returned by tools",
+      "alt": "Image {index} returned by a tool",
+      "more": "Show {count} more image | Show {count} more images"
     },
     "outputSpeed": "{rate} tok/s",
     "editMessage": "Edit message",
@@ -122,15 +126,26 @@
     "sources": {
       "title": "Sources"
     },
+    "changes": {
+      "title": "{count} file changed | {count} files changed",
+      "open": "View changes to {path}",
+      "openFile": "Open {path}",
+      "scope": "Files changed by the agent's edit and write tools, plus whatever git sees change in the turn, are listed. A shell command outside a git repository is still invisible here.",
+      "status": {
+        "created": "Added",
+        "modified": "Modified",
+        "deleted": "Deleted"
+      }
+    },
     "mode": {
       "queue": "Queue message",
       "queueDescription": "Send when the current reply finishes",
       "interject": "Interject",
-      "interjectDescription": "Stop the current reply and send right away"
+      "interjectDescription": "Let the current thought finish, then stop and send"
     },
+    "stoppingThought": "Waiting for the thought to finish; click to stop now",
     "hint": {
-      "commands": "/ for commands",
-      "files": "{'@'} to mention files"
+      "placeholder": "Ask or describe a task, {'@'} to mention a file, / to run a command"
     },
     "scope": {
       "global": "Global",
@@ -155,6 +170,7 @@
       "commit": "Commit the changes, with a message in the style of the repository's history",
       "continue": "Carry the current task through what is left: take stock, then finish it without asking again",
       "debug": "Work from evidence: reproduce, hypothesize, verify, then state the root cause",
+      "discard": "Revert every unstaged change in this workspace, after a confirmation",
       "feat": "Look for an existing implementation first: reuse the repository or the community before writing new code",
       "grill": "Interview the user until the design decisions are settled",
       "plan": "Research the workspace and design a plan without changing anything",
@@ -163,6 +179,19 @@
       "pull": "Pull the latest changes from the remote",
       "push": "Push the current branch to its remote",
       "retry": "Resume the task an interruption or failure cut short, with the same scope"
+    },
+    "discard": {
+      "title": "Discard unstaged changes",
+      "description": "Every unstaged change in this workspace is reverted to what is in the index. This cannot be undone.",
+      "summary": "{count} file will be reverted | {count} files will be reverted",
+      "none": "There are no unstaged changes in this workspace.",
+      "kept": "Staged changes and untracked files are kept.",
+      "cancel": "Cancel",
+      "confirm": "Discard {count} file | Discard {count} files",
+      "done": "Reverted {count} file | Reverted {count} files",
+      "failed": "{count} folder could not be restored | {count} folders could not be restored",
+      "busy": "Wait for the current reply to finish before discarding changes.",
+      "editing": "Cancel the message edit before discarding changes."
     },
     "queueRemove": "Remove from queue",
     "queueSendNow": "Send now",
@@ -462,6 +491,7 @@
   "rightPanel": {
     "empty": "Files you open appear here.",
     "openFile": "Open a file",
+    "openBrowser": "Open the browser",
     "hide": "Hide right panel",
     "closeTab": "Close tab",
     "wrap": "Wrap long lines",
@@ -471,7 +501,9 @@
     "truncated": "Large file: showing the first {size}.",
     "view": {
       "file": "File",
-      "changes": "Changes"
+      "changes": "Changes",
+      "browser": "Browser",
+      "turn-diff": "Change"
     },
     "changes": {
       "search": "Filter files",
@@ -496,6 +528,13 @@
       "missing": "This file no longer exists.",
       "directory": "This path is a folder, not a file.",
       "unreadable": "This file could not be read."
+    },
+    "turnDiff": {
+      "gone": "This turn's snapshot is no longer kept, so its starting point cannot be shown.",
+      "changedLater": "This file changed again after this turn; the diff compares the turn's starting point to the file as it is now.",
+      "truncated": "Large file: only its beginning is compared.",
+      "binary": "Binary file: there is no diff to show.",
+      "noDiff": "No difference: the file ends up as it started."
     }
   },
   "settings": {
@@ -778,7 +817,7 @@
         "title": "Skills"
       },
       "tools": {
-        "hint": "What the assistant may use on this computer. A new chat picks up changes; turning a tool off also stops it in open chats.",
+        "hint": "What the assistant may use on this computer, and whether it sees a tool from the first turn or only loads it when it needs one. A new chat picks up changes; turning a tool off also stops it in open chats.",
         "title": "Tools"
       },
       "hooks": {
@@ -838,17 +877,19 @@
         "label": "Advisor context turns",
         "hint": "How much of the conversation the advisor reads: the newest N turns, where one turn is a user message plus everything the assistant did in reply — tool calls included, not one turn each. 0 sends the whole conversation; the turn in progress is always included."
       },
-      "lazy": {
-        "badge": "Loads on demand: the prompt carries its name and one line until the assistant loads it",
-        "hint": "Start each chat with the core tools and let the assistant load the rest when it needs them. Applies from a new chat.",
-        "label": "Load tools on demand"
+      "bulk": {
+        "always": "All up front",
+        "description": "Applies to every tool below, MCP included. Reset returns each to its shipped default.",
+        "label": "Batch settings tools",
+        "lazy": "All on demand",
+        "reset": "Reset"
       },
-      "lazySuggest": {
-        "accept": "Turn it on",
-        "description": "You have {count} tools enabled, and with that many descriptions a model starts to pick worse. Loading on demand declares only the core set. You can switch it back off here at any time.",
-        "dismiss": "Not now",
-        "title": "Load tools on demand?"
+      "mode": {
+        "always": "Up front",
+        "lazy": "On demand",
+        "off": "Off"
       },
+      "upFrontNote": "{count} tools load up front. Past about {limit} schemas a model starts to pick worse, so moving the ones you rarely use to on demand usually helps.",
       "maxCalls": {
         "hint": "How many tool calls one reply may run in total. Reaching it pauses the reply and asks whether to keep going.",
         "label": "Tool calls per reply"
@@ -983,10 +1024,24 @@
   "sidebar": {
     "settings": "Settings"
   },
+  "browser": {
+    "address": "Address",
+    "back": "Back",
+    "forward": "Forward",
+    "reload": "Reload",
+    "stop": "Stop loading",
+    "share": "Share this page with the conversation",
+    "unshare": "Shared with the conversation — click to take it back",
+    "shareNeedsChat": "Open a conversation first, then share this page with it"
+  },
   "tools": {
     "pilot_config": {
       "description": "Read and change Pilot's own settings, slash commands and MCP servers.",
       "label": "Configure Pilot"
+    },
+    "pilot_browser": {
+      "description": "Open and drive the browser built into Pilot.",
+      "label": "Use the built-in browser"
     },
     "pilot_ui": {
       "description": "See what Pilot's own window shows, and change a setting through its control.",

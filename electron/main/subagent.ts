@@ -170,6 +170,7 @@ export const runExplore = async (input: {
 
     const stream = input.models.streamSimple(input.model, context, {
       signal: signal,
+      sessionId: agentId,
       fetch: providerFetch,
       ...providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers),
     })

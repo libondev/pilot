@@ -120,6 +120,7 @@ export const runAdvisor = async (input: {
   roots: readonly NamedRoot[]
   models: Models
   model: Model<Api>
+  sessionId: string
   signal: AbortSignal
 }): Promise<AdvisorResult> => {
   const transcript = input.transcript.map((message): Message => {
@@ -157,6 +158,7 @@ export const runAdvisor = async (input: {
 
   const stream = input.models.streamSimple(input.model, context, {
     signal: input.signal,
+    sessionId: input.sessionId,
     fetch: providerFetch,
     maxTokens: Math.min(maxAnswerTokens, input.model.maxTokens),
     ...providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers),

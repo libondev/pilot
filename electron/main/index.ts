@@ -19,6 +19,7 @@ import { titleBarHeight, type ChromeColors, type TrayText } from '../../shared/i
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettings } from '../../shared/settings/settings.js'
 import { pilotHome } from '../../shared/storage/json-file.js'
+import { disposeBrowser, ownsBrowserContents, registerBrowser } from './browser/index.js'
 import {
   flushRuns,
   resumeActiveSession,
@@ -102,6 +103,12 @@ const isInternalUrl = (url: string) =>
 
 // One policy for every webContents, including windows created later
 app.on('web-contents-created', (_event, contents) => {
+  // The built-in browser is a window that is meant to leave Pilot's origin: it is a browser. Every
+  // other window is the app, and the app never navigates away from itself.
+  if (ownsBrowserContents(contents)) {
+    return
+  }
+
   // The app never leaves its own origin; external links go to the system browser
   contents.on('will-navigate', (event, url) => {
     if (isInternalUrl(url)) {
@@ -370,6 +377,7 @@ void app.whenReady().then(async () => {
   registerModelProviders()
   registerMcp()
   registerTools()
+  registerBrowser({ host: () => win })
   registerAgentUi()
   registerInstructions()
   registerSkills()
@@ -408,6 +416,7 @@ app.on('before-quit', (event) => {
   void Promise.race([
     Promise.all([
       stopMcpServers().catch((error) => logError('mcp', 'failed to stop servers on quit', error)),
+      Promise.resolve(disposeBrowser()),
       disposeSkillSources(),
       dispatch(
         'SessionEnd',

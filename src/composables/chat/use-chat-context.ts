@@ -25,7 +25,7 @@ export type ChatContextUsage = {
   /** The prompt side of `used`; with `output` it adds up to `used`. */
   breakdown: ChatUsageContext
   output: number
-  /** Share of the prompt served from cache; absent until a request reports a prompt. */
+  /** Share of this reply's prompts the cache served; absent on a first reply that read nothing. */
   cachePercent?: number
   /** What every reply in the conversation cost at its own model's prices, in USD. */
   cost: number
@@ -115,10 +115,30 @@ export const useChatContext = (
     () => used.value > 0 && prompt.value === 0 && compaction.value !== undefined,
   )
 
-  // The share of the newest prompt served from cache; a first request has nothing to read yet.
-  const cachePercent = computed(() =>
-    usage.value && prompt.value > 0 ? (usage.value.cacheRead / prompt.value) * 100 : undefined,
-  )
+  // Over the whole turn: the round that read the cache is rarely the one it ended on.
+  const cachePercent = computed(() => {
+    const measured = usage.value
+
+    if (!measured) {
+      return undefined
+    }
+
+    const totals = measured.totals ?? measured
+    const prompt = promptTokensOf(totals)
+
+    if (prompt <= 0) {
+      return undefined
+    }
+
+    const first = toValue(session)?.messages.find((message) => message.usage)
+
+    // Nothing could have been read before the first reply
+    if (totals.cacheRead === 0 && latest.value?.seq === first?.seq) {
+      return undefined
+    }
+
+    return (totals.cacheRead / prompt) * 100
+  })
 
   // Each reply remembers the model that wrote it, so a conversation that switched models is priced
   // per reply. A saved price wins; a model the user never priced falls back to the catalog, loaded

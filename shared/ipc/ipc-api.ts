@@ -1,10 +1,12 @@
 import type {
+  ChatAbortMode,
   ChatAnswers,
   ChatApprovalDecision,
   ChatCompactionOutcome,
   ChatContainer,
   ChatDraft,
   ChatDraftImage,
+  ChatEffortLevel,
   ChatEvent,
   ChatImage,
   ChatLimitDecision,
@@ -14,7 +16,6 @@ import type {
   ChatRollbackRestore,
   ChatSessionState,
   ChatSessionSummary,
-  ChatThinkingLevel,
   ChatModelCatalog,
   WorkspaceRoot,
 } from '../chat/chat.js'
@@ -22,7 +23,13 @@ import type { MentionFile } from '../chat/file-mention.js'
 import type { CommandRow, CommandSourceInfo, CommandTemplate } from '../commands/commands.js'
 import type { CredentialInfo, ProtectorAvailability } from '../credentials/credentials.js'
 import type { FilePreviewResult } from '../files/file-preview.js'
-import type { GitFileRequest, GitFileText, GitWorkspaceChanges } from '../git/changes.js'
+import type {
+  GitDiscardResult,
+  GitFileRequest,
+  GitFileText,
+  GitUnstaged,
+  GitWorkspaceChanges,
+} from '../git/changes.js'
 import type { HookConfig, HookInput, HookNotice, HookRunRecord, HookState } from '../hooks/types.js'
 import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
 import type {
@@ -46,6 +53,37 @@ import type { AgentUiCall, AgentUiReply } from './agent-ui.js'
 
 /** Colours painted outside the renderer: the caption strip glyphs and the window background. */
 export type ChromeColors = { backgroundColor: string; symbolColor: string }
+
+/** What the browser panel shows about one of its tabs. */
+export type BrowserTabState = {
+  tab: string
+  url: string
+  title: string
+  loading: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  /** True when the conversation on screen may act on this page. */
+  shared: boolean
+}
+
+export type BrowserPanelState = {
+  /** The tab whose page is on screen; null when none is selected. */
+  active: string | null
+  tabs: BrowserTabState[]
+  /** Whether there is a conversation to share a tab with. */
+  canShare: boolean
+}
+
+/** Where the panel's page area is, in the window's own coordinates. */
+export type BrowserBounds = { x: number; y: number; width: number; height: number }
+
+/** The "before" side of a turn's diff, read from the checkpoint the turn left behind. */
+export type TurnFileBefore = {
+  /** Null when the turn created the file: there was nothing there to compare against. */
+  before: string | null
+  /** Something touched the file after the turn, so "current" is not exactly what it left. */
+  changedLater: boolean
+}
 
 /**
  * The tray menu is painted by the OS and the main process holds no messages, so the renderer sends its
@@ -71,6 +109,29 @@ export type ElectronApi = {
   setTrayText: (text: TrayText) => void
   /** The real path of a dropped file: the only thing a drop hands the page is a `File`. */
   getPathForFile: (file: File) => string
+  /** The browser panel; `null` from a window that is not showing it. */
+  browser: {
+    current: () => Promise<BrowserPanelState>
+    /**
+     * Navigates the page the panel shows, or opens one when none is. `own` asks for a page of the
+     * user's own instead: a link from the chat must not replace the page a conversation is on.
+     */
+    go: (url: string, options?: { own?: boolean }) => Promise<BrowserPanelState>
+    back: () => Promise<BrowserPanelState>
+    forward: () => Promise<BrowserPanelState>
+    reload: () => Promise<BrowserPanelState>
+    stop: () => Promise<void>
+    select: (tab: string) => Promise<BrowserPanelState>
+    close: (tab: string) => Promise<BrowserPanelState>
+    /** Hands a tab to the conversation on screen, or takes it back. */
+    share: (tab: string) => Promise<BrowserPanelState>
+    /** The page area's rectangle, or null when the panel is hidden. */
+    setBounds: (bounds: BrowserBounds | null) => void
+    onState: (callback: (state: BrowserPanelState) => void) => () => void
+    /** The agent asked for the panel: open it on this tab. */
+    onReveal: (callback: (tab: string) => void) => () => void
+    onConceal: (callback: () => void) => () => void
+  }
   cli: {
     status: () => Promise<boolean>
     install: () => Promise<void>
@@ -191,10 +252,8 @@ export type ElectronApi = {
     reveal: (path: string) => Promise<void>
   }
   files: {
-    /** Files to mention with `@`, best match first; an empty query browses what was used. */
+    /** Files to mention with `@`, best match first; an empty query lists what the roots hold. */
     search: (roots: WorkspaceRoot[], query: string) => Promise<MentionFile[]>
-    /** Records that the file was mentioned, which is what lifts it in later searches. */
-    used: (roots: WorkspaceRoot[], path: string) => Promise<void>
     /**
      * Dropped paths in the spelling a mention uses — absolute, with `/` separators — in the order
      * given. One that is gone is left out.
@@ -212,6 +271,13 @@ export type ElectronApi = {
     changes: (containerId: string) => Promise<GitWorkspaceChanges>
     /** One file's two versions, read when the panel opens it rather than with the list. */
     file: (project: string, change: GitFileRequest) => Promise<GitFileText>
+    /** The worktree against the index: exactly what discarding unstaged changes would drop. */
+    unstaged: (containerId: string) => Promise<GitUnstaged>
+    /**
+     * Reverts every unstaged change in the container's roots (`git restore --worktree`). Staged
+     * changes and untracked files are left alone; nothing outside those roots is touched.
+     */
+    discardUnstaged: (containerId: string) => Promise<GitDiscardResult>
   }
   credentials: {
     status: () => Promise<CredentialStatus>
@@ -270,7 +336,7 @@ export type ElectronApi = {
       id: string,
       containerId: string,
       model: ChatModelRef,
-      effort: ChatThinkingLevel,
+      effort: ChatEffortLevel,
       /** Empty when the prompt is only images. */
       text: string,
       images: readonly ChatImage[],
@@ -308,8 +374,23 @@ export type ElectronApi = {
     ) => Promise<ChatRollbackOutcome>
     /** What that rollback would do, for the confirmation dialog; null when the prompt is gone. */
     rollbackPreview: (id: string, messageId: string) => Promise<ChatRollbackPreview | null>
-    /** Stops the run in flight; `false` when no run took the stop. */
-    abort: (id: string) => Promise<boolean>
+    /**
+     * The file as the turn that answered prompt `seq` found it. `before` is null for a file the turn
+     * created; the whole result is null when retention has dropped the snapshot, and `changedLater`
+     * says the file has moved on since, so the panel can label the diff honestly. `base: 'head'` asks
+     * for HEAD instead, which is the turn's starting point for a file git saw change while clean.
+     */
+    turnBefore: (
+      id: string,
+      seq: number,
+      path: string,
+      base?: 'head',
+    ) => Promise<TurnFileBefore | null>
+    /**
+     * Stops the run in flight; `false` when no run took the stop. `afterThinking` lets the thought
+     * being written finish first, so a reply cut for a new message keeps a replayable thinking block.
+     */
+    abort: (id: string, mode?: ChatAbortMode) => Promise<boolean>
     /**
      * Replaces the oldest part of the conversation with a summary, leaving every stored message in
      * place. Everything but `compacted` says which condition stopped it — nothing to fold, not worth
@@ -336,8 +417,8 @@ export type ElectronApi = {
       remember: boolean,
     ) => Promise<boolean>
     setModel: (id: string, model: ChatModelRef) => Promise<ChatSessionState>
-    /** How hard the model thinks on the next request; `off` never asks. */
-    setEffort: (id: string, effort: ChatThinkingLevel) => Promise<ChatSessionState>
+    /** How hard the model thinks on the next request; `off` never asks, `default` sends no level. */
+    setEffort: (id: string, effort: ChatEffortLevel) => Promise<ChatSessionState>
     /** Drops the frozen prompt and tool list; the next run rebuilds both from current settings. */
     refreshContext: (id: string) => Promise<void>
     /** Sets the conversation's title, replacing the one derived from its first message. */

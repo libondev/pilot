@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { ChatModelRef, ChatThinkingLevel } from '../../../shared/chat/chat.js'
+import type { ChatEffortLevel, ChatModelRef } from '../../../shared/chat/chat.js'
 import { computed, shallowRef, watch } from 'vue'
-import { clampThinkingLevel, isChatThinkingLevel } from '../../../shared/chat/chat.js'
+import { clampEffortLevel, isChatEffortLevel } from '../../../shared/chat/chat.js'
 import { modelValueOf, parseModelValue } from '../../../shared/chat/chat.js'
 import { chatModelOptions } from '../../composables/chat/catalog.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
@@ -22,27 +22,39 @@ const {
   effortLabels: chatEffortLabels,
 } = useChatSessionContext()
 
-const effortLabel = (level: ChatThinkingLevel) => chatEffortLabels.value[level] ?? level
+// The level id is the label unless the model renamed it. `default` is the app's own mark rather than
+// a stop a model can name, so it is never looked up and never translated.
+const effortLabel = (level: ChatEffortLevel) =>
+  level === 'default' ? level : (chatEffortLabels.value[level] ?? level)
 
-const effectiveEffort = computed<ChatThinkingLevel>(() =>
-  clampThinkingLevel(chatEffort.value, chatEffortLevels.value),
+const effectiveEffort = computed<ChatEffortLevel>(() =>
+  clampEffortLevel(chatEffort.value, chatEffortLevels.value),
 )
 
-const draggedEffort = shallowRef<ChatThinkingLevel | null>(null)
+/**
+ * The slider's stops: `default` ahead of the model's own, and none at all for a model that cannot
+ * think — an empty list is what hides the slider.
+ */
+const sliderLevels = computed<ChatEffortLevel[]>(() =>
+  chatEffortLevels.value.length ? ['default', ...chatEffortLevels.value] : [],
+)
+
+const draggedEffort = shallowRef<ChatEffortLevel | null>(null)
 
 const particlesEffort = ['ultra', 'max']
 
-const effortColors: Record<ChatThinkingLevel, string> = {
-  off: 'var(--color-gray-700)',
-  minimal: 'var(--color-green-700)',
-  low: 'var(--color-teal-700)',
+const effortColors: Record<ChatEffortLevel, string> = {
+  default: 'var(--color-gray-700)',
+  off: 'var(--color-teal-700)',
+  minimal: 'var(--color-amber-700)',
+  low: 'var(--color-green-700)',
   medium: 'var(--color-blue-700)',
   high: 'var(--color-purple-700)',
   xhigh: 'var(--color-red-800)',
-  max: 'linear-gradient(45deg, var(--color-teal-700), var(--color-blue-700), var(--color-pink-700), var(--color-red-800), var(--color-amber-700))',
+  max: 'linear-gradient(90deg, var(--color-teal-700), var(--color-blue-700), var(--color-pink-700), var(--color-red-800), var(--color-amber-700))',
 }
 const effortView = computed(() => {
-  const levels = chatEffortLevels.value
+  const levels = sliderLevels.value
   const color = effortColors[effectiveEffort.value]
 
   return {
@@ -55,11 +67,11 @@ const effortView = computed(() => {
 })
 
 const setDraggedEffort = (value: string | number) => {
-  draggedEffort.value = isChatThinkingLevel(value) ? value : null
+  draggedEffort.value = isChatEffortLevel(value) ? value : null
 }
 
 const changeEffort = (value: string | number) => {
-  if (isChatThinkingLevel(value)) {
+  if (isChatEffortLevel(value)) {
     void setEffort(value)
   }
 }
@@ -84,13 +96,13 @@ watch(
   <PSelect
     filterable
     variant="ghost"
-    :suffix-icon="false"
     position="top-start"
-    class="chat-model-select"
+    :suffix-icon="false"
+    :match-width="false"
+    class="chat-model-select w-max text-[0.8125rem]"
     :filter-placeholder="$t('chat.mention.search')"
     :model-value="modelValueOf(modelValue)"
     :options="chatModelOptions"
-    :fill-trigger-width="false"
     :placeholder="$t('chat.model')"
     @update:model-value="change"
   >
@@ -100,7 +112,7 @@ watch(
 
     <template #suffix>
       <span
-        v-if="chatEffortLevels.length"
+        v-if="sliderLevels.length"
         class="font-medium bg-clip-text text-transparent flex items-center gap-1 capitalize"
         :style="effortView.textStyle"
       >
@@ -108,7 +120,7 @@ watch(
       </span>
     </template>
 
-    <template v-if="chatEffortLevels.length" #footer>
+    <template v-if="sliderLevels.length" #footer>
       <div class="px-1 pb-1.5">
         <div class="text-xs mbe-1.5 text-foreground-secondary">
           {{ $t('chat.effort.label') }}

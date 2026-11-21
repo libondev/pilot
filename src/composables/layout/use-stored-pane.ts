@@ -14,8 +14,6 @@ export const useStoredPane = (options: {
   collapsed: PaneCollapsedKey
   edge: 'leading' | 'trailing'
   min: number
-  // Read lazily: the ceiling depends on the other pane, which does not exist while this one is built
-  max: () => number
 }) => {
   // The pinned panel of a reversed group is the trailing one, so its pixels live in the second slot
   const index = options.edge === 'leading' ? 0 : 1
@@ -28,9 +26,10 @@ export const useStoredPane = (options: {
   const collapsed = ref(appSettings.value[options.collapsed])
   const sizes = ref(toSizes(width.value))
 
+  // The width is the reader's: only the pane's own floor is enforced. A narrow window squeezes the
+  // middle column instead, because clamping here would undo the width just dragged and saved.
   const fit = () => {
-    const ceiling = Math.max(options.max(), options.min)
-    const next = Math.min(Math.max(width.value, options.min), ceiling)
+    const next = Math.max(width.value, options.min)
 
     if (next !== width.value) {
       width.value = next
@@ -58,8 +57,24 @@ export const useStoredPane = (options: {
   watch([sizes, collapsed], () => {
     const size = sizes.value[index]
 
-    if (size > 0) {
-      width.value = Math.round(size)
+    // A narrow window makes pxd drop its own floors (the pair no longer fits the container), which
+    // also drops the fold threshold. Both are put back here, synchronously: a drag below half the
+    // floor folds the pane, one below the floor but above half of it settles on the floor, and
+    // nothing waits for the settings round-trip to do it.
+    if (size <= options.min / 2) {
+      if (!collapsed.value) {
+        collapsed.value = true
+      }
+    } else if (size > 0) {
+      const next = Math.max(Math.round(size), options.min)
+
+      if (next !== width.value) {
+        width.value = next
+      }
+
+      if (next !== size) {
+        sizes.value = toSizes(next)
+      }
     }
 
     clearTimeout(saveTimer)

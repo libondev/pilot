@@ -1,3 +1,4 @@
+import type { ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { ResolvedPath } from './paths.js'
 import type { ToolModule } from './types.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
@@ -19,19 +20,26 @@ type BuiltinDefinition = {
   name: string
   create: (cwd: string) => AgentTool<any>
   locked?: boolean
-  core?: boolean
+  defaultMode?: ToolMode
+  /** One sentence for the system prompt while the tool is enabled, as any other module has. */
+  guideline?: string
 }
 
 const definitions: BuiltinDefinition[] = [
   // Locked: every other file tool assumes the model has read what it is about to change
   { name: 'read', create: createReadTool, locked: true },
-  { name: 'bash', create: createBashTool },
+  {
+    name: 'bash',
+    create: createBashTool,
+    guideline:
+      'Use edit and write to change files, not shell redirection, sed, tee or a script: a file written by the shell is only caught when git sees it, and it cannot be rolled back with the turn.',
+  },
   { name: 'edit', create: createEditTool },
   { name: 'write', create: createWriteTool },
   { name: 'grep', create: createGrepTool },
   // `find` is ours (tools/find.ts): pi's shells out to `fd`, which it has to download
   // On demand: a single folder listing is one search away, and `find` covers the rest
-  { name: 'ls', create: createLsTool, core: false },
+  { name: 'ls', create: createLsTool, defaultMode: 'lazy' },
 ]
 
 /**
@@ -94,12 +102,13 @@ const withResolvedPath = (
   }
 }
 
-// Core by default: pi's file tools are few and almost always useful
+// Declared up front by default: pi's file tools are few and almost always useful
 export const builtinModules: ToolModule[] = definitions.map((definition) => ({
   name: definition.name,
   group: 'workspace',
   locked: definition.locked === true,
-  core: definition.core !== false,
+  defaultMode: definition.defaultMode ?? 'always',
+  ...(definition.guideline ? { guideline: definition.guideline } : {}),
   create: (host) => {
     // The run hands either a record or a function of its own; the hook reads it once per spawn
     const env = host.env

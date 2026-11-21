@@ -4,8 +4,7 @@ import { parseWorkspaceRoots } from '../../shared/chat/workspace-file.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { defaultWorkspacePath } from './default-workspace.js'
-import { indexedPathOf, mentionPathOf, searchWorkspaceFiles } from './file-index.js'
-import { recordUsage } from './mention-usage.js'
+import { mentionPathOf, searchWorkspaceFiles } from './file-index.js'
 
 /** Labels as the prompt lists them, so a mention and a path the model writes agree. */
 const rootsOf = (value: unknown): NamedRoot[] =>
@@ -23,16 +22,5 @@ export const registerWorkspaceFiles = () => {
     })
 
     return [...new Set(mentions)]
-  })
-  ipcMain.handle(ipcChannels.files.used, async (_event, roots: unknown, path: unknown) => {
-    if (typeof path !== 'string' || !path) {
-      return
-    }
-
-    const absolute = await indexedPathOf(rootsOf(roots), path)
-
-    if (absolute) {
-      recordUsage(absolute)
-    }
   })
 }

@@ -40,7 +40,6 @@ const valueSizeLimit = 20_000
 const frozenSettingKeys: ReadonlySet<string> = new Set([
   settingsKeys.prompt.custom,
   settingsKeys.tools.toggles,
-  settingsKeys.tools.lazy,
   settingsKeys.instructions.files,
   settingsKeys.skills.files,
 ])
@@ -351,7 +350,6 @@ export const pilotConfigModule = defineTool({
   ].join(' '),
   group: 'app',
   // On demand: configuring Pilot is rare, and the identity block already names pilot_config
-  core: false,
   schema: pilotConfigSchema,
   execute: async (params) => {
     switch (params.action) {

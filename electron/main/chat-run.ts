@@ -1,5 +1,7 @@
 import type {
+  ChatAbortMode,
   ChatEvent,
+  ChatFileChange,
   ChatImage,
   ChatMessage,
   ChatMessageOp,
@@ -10,6 +12,7 @@ import type {
   ChatSessionState,
   ChatSessionSummary,
   ChatUsage,
+  ChatUsageRequest,
   ChatWaitingKind,
 } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
@@ -46,7 +49,7 @@ import {
 } from '../../shared/chat/chat-store.js'
 import {
   chatImageBytesOf,
-  clampThinkingLevel,
+  clampEffortLevel,
   maxChatImagesTotalBytes,
   maxChatOutputImages,
   partRefOf,
@@ -63,6 +66,7 @@ import { ipcChannels } from '../../shared/ipc/channels.js'
 import {
   createModelRuntime,
   providerHeaderOverride,
+  withoutThinkingLevelParams,
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
@@ -130,6 +134,7 @@ import { captureBefore, checkpointWindow, commitTurn, openTurn } from './checkpo
 import { contextMessageOf } from './context-message.js'
 import { credentialStore } from './credentials.js'
 import { defaultWorkspacePath } from './default-workspace.js'
+import { gitTurnBaseline, gitTurnChanges, type GitTurnBaseline } from './git-diff.js'
 import { dispatch } from './hooks/dispatch.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { readHookEnv } from './hooks/env-file.js'
@@ -188,6 +193,10 @@ export type ChatRun = {
   resumeDecodeMs?: number
   /** Context contributed by hooks; appended to the per-turn message, never to the cached prompt. */
   hookContext: string[]
+  /** A stop asked for while a thought was open: it lands when that thought closes. */
+  stopAfterThinking?: boolean
+  /** Whether the request in flight is inside a thinking block right now. */
+  thinkingOpen?: boolean
 }
 
 /** One slot per conversation: a run and a compaction cannot overlap. */
@@ -245,6 +254,10 @@ export const setActiveSession = (windowId: number, sessionId: string | null) => 
   }
 }
 
+/** The conversation a window is showing, so another module can hand something to it. */
+export const activeSessionOf = (windowId: number) =>
+  viewing.get(windowId) ?? suspended.get(windowId) ?? null
+
 /** Stops counting a window as a viewer; the reply that lands meanwhile stays unread. */
 export const suspendActiveSession = (windowId: number) => {
   const sessionId = viewing.get(windowId)
@@ -280,7 +293,7 @@ const runOf = (id: string) => {
 export const isBusy = (id: string) => claims.has(id)
 
 /** Aborts the run or the manual compaction in flight; `false` means the conversation is idle. */
-export const abortRun = (id: string) => {
+export const abortRun = (id: string, mode: ChatAbortMode = 'now') => {
   const claim = claims.get(id)
 
   if (!claim) {
@@ -288,6 +301,15 @@ export const abortRun = (id: string) => {
   }
 
   if (claim.kind === 'run') {
+    // A thought is already billed when it streams, and a block cut before `thinking_end` has no
+    // signature, so the transcript can never carry it back. This stop waits for the block instead.
+    if (mode === 'afterThinking' && claim.run.thinkingOpen) {
+      claim.run.stopAfterThinking = true
+
+      return true
+    }
+
+    claim.run.stopAfterThinking = false
     // An automatic compaction runs under the run's controller, so this aborts it too
     claim.run.controller.abort()
   } else {
@@ -532,6 +554,62 @@ const settle = (session: ChatSession, run: ChatRun, error: string | undefined) =
   broadcastSessions()
 }
 
+/**
+ * The file tools' record of a path wins: git only knows what the worktree looks like, not which tool
+ * wrote it.
+ */
+const withGitChanges = (
+  tools: readonly ChatFileChange[],
+  git: readonly ChatFileChange[],
+): ChatFileChange[] => {
+  if (git.length === 0) {
+    return [...tools]
+  }
+
+  const known = new Set(tools.map((file) => file.path.replaceAll('\\', '/').toLowerCase()))
+
+  return [
+    ...tools,
+    ...git.filter((file) => !known.has(file.path.replaceAll('\\', '/').toLowerCase())),
+  ]
+}
+
+/**
+ * A continued turn answers the same prompt, so its summary replaces the half already stored: a path
+ * both halves touched keeps the status of the first and the counts of the whole.
+ */
+const mergeChanges = (
+  earlier: readonly ChatFileChange[],
+  later: readonly ChatFileChange[],
+): ChatFileChange[] => {
+  const merged = new Map(earlier.map((file) => [file.path, { ...file }]))
+
+  for (const file of later) {
+    const before = merged.get(file.path)
+
+    if (!before) {
+      merged.set(file.path, { ...file })
+
+      continue
+    }
+
+    merged.set(file.path, {
+      path: file.path,
+      status: before.status === 'created' ? before.status : file.status,
+      ...(before.fromGit || file.fromGit ? { fromGit: true } : {}),
+      ...(before.fromHead ? { fromHead: true } : {}),
+      ...(before.added === undefined || file.added === undefined
+        ? {}
+        : {
+            added: before.added + file.added,
+            removed: (before.removed ?? 0) + (file.removed ?? 0),
+          }),
+    })
+  }
+
+  return [...merged.values()]
+}
+
 /** Resolves when the run is stopped, so a wait that does not watch the signal can still end. */
 const whenAborted = (signal: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -680,7 +758,13 @@ const executeRun = async (
   // The wait before the run's first request said anything, whatever block it began with
   let ttftMs: number | undefined
   // Totals of every request this turn made; `final` carries only the last one
-  const totals = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
+  const totals: {
+    input: number
+    cacheRead: number
+    cacheWrite: number
+    output: number
+    requests: ChatUsageRequest[]
+  } = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, requests: [] }
   let requests = 0
   let stopBlocks = 0
   const displayAnnounced = new Set<string>()
@@ -703,6 +787,12 @@ const executeRun = async (
   // displayed message, a failed stop) still need the same scope
   const hookRoots = workspaceOf(session)
   const hookCwd = hookRoots[0].path
+
+  // What git saw before the turn, read just before the first tool can write: the file tools name
+  // their paths, but a formatter or a shell command does not, and this is how the reply still lists
+  // those files. A reply that only talks never pays for it.
+  let turnGit: Promise<GitTurnBaseline> | undefined
+  const ensureGitBaseline = () => (turnGit ??= gitTurnBaseline(hookRoots.map((root) => root.path)))
 
   const setParts = (next: ChatPart[]) => {
     parts = next
@@ -940,9 +1030,15 @@ const executeRun = async (
     // A stored level may no longer exist on the model; the request uses the curated list.
     const declaredLevels =
       provider.models.find((entry) => entry.id === session.model.modelId)?.thinkingLevels ?? []
-    const effort = clampThinkingLevel(session.effort, declaredLevels)
+    const effort = clampEffortLevel(session.effort, declaredLevels)
     const runtime = openModel(session, providers, provider)
     const { models, model } = runtime
+
+    // `default` asks for no level, and pi reads a request without one as `off`: the provider's `off`
+    // parameters would then go out as an explicit "switch thinking off" instead of the endpoint's
+    // own preset. Only this run's requests take the stripped copy — a summary and an advisor ask for
+    // a level of their own, so they keep the registered model whole.
+    const requestModel = effort === 'default' ? withoutThinkingLevelParams(model) : model
 
     opened = runtime
 
@@ -1006,6 +1102,7 @@ const executeRun = async (
     }
     const host: ToolHost = {
       cwd,
+      sessionId: id,
       env: () => readHookEnv(id),
       resolvePath: createPathResolver(roots),
       roots,
@@ -1042,6 +1139,7 @@ const executeRun = async (
             fallback: model,
             stored: settings[settingsKeys.tools.advisorModel],
           }),
+          sessionId: id,
           signal: controller.signal,
         })
       },
@@ -1351,7 +1449,8 @@ const executeRun = async (
       // The fetch wrapper is the only place the network-level failure is still on hand
       fetch: providerFetch,
       onProviderStreamEvent: collectOutputImages,
-      ...(effort === 'off' ? {} : { reasoning: effort }),
+      // `default` and `off` both name no level: the endpoint keeps whatever it presets
+      ...(effort === 'default' || effort === 'off' ? {} : { reasoning: effort }),
       ...providerHeaderOverride(provider.headers),
     }
 
@@ -1440,7 +1539,7 @@ const executeRun = async (
         tools,
       }
       const requestedAt = performance.now()
-      const stream = models.streamSimple(model, context, options)
+      const stream = models.streamSimple(requestModel, context, options)
       const calls: ToolCall[] = []
       let current: AssistantMessage | undefined
       // Whether the reply's tail is a thinking block that has not been closed yet
@@ -1488,10 +1587,26 @@ const executeRun = async (
 
         setParts(folded.parts)
         thinkingOpen = false
+        run.thinkingOpen = false
 
         if (folded.grown) {
           emit(folded.grown)
         }
+
+        stopAfterThinking()
+      }
+
+      /**
+       * A stop that waited for the thought lands here: the block is complete and signed, so the
+       * reply keeps it, and only what came after it is cut.
+       */
+      const stopAfterThinking = () => {
+        if (!run.stopAfterThinking) {
+          return
+        }
+
+        run.stopAfterThinking = false
+        controller.abort()
       }
 
       for await (const event of stream) {
@@ -1530,6 +1645,7 @@ const executeRun = async (
 
           setParts(folded.parts)
           thinkingOpen = true
+          run.thinkingOpen = true
           thinkingStartedAt = performance.now()
           thinkingLastDeltaAt = 0
 
@@ -1575,6 +1691,8 @@ const executeRun = async (
           }
 
           thinkingOpen = false
+          run.thinkingOpen = false
+          stopAfterThinking()
           continue
         }
 
@@ -1603,6 +1721,10 @@ const executeRun = async (
         }
       }
 
+      // A request that ended without closing its thought has no boundary left to wait for
+      run.thinkingOpen = false
+      stopAfterThinking()
+
       if (!current) {
         current = await stream.result()
       }
@@ -1611,6 +1733,13 @@ const executeRun = async (
       // reported no prompt never reached the model, so it paid no fixed part either.
       if (promptTokensOf(current.usage) > 0) {
         requests += 1
+        totals.requests.push({
+          input: current.usage.input,
+          cacheRead: current.usage.cacheRead,
+          cacheWrite: current.usage.cacheWrite,
+          output: current.usage.output,
+          totalTokens: current.usage.totalTokens,
+        })
       }
 
       totals.input += current.usage.input
@@ -1842,6 +1971,11 @@ const executeRun = async (
         const startedAt = performance.now()
 
         try {
+          // The baseline is taken before the first tool can write, and only once per turn
+          if (turn) {
+            await ensureGitBaseline()
+          }
+
           // Before the call, never after: the earlier content is what a rollback restores
           captureBefore(turn, entry.call.name, entry.call.arguments, host.resolvePath)
 
@@ -2169,10 +2303,44 @@ const executeRun = async (
   }
 
   // Outside the transaction: a failed checkpoint must not fail the turn
+  let fromGit: ChatFileChange[] = []
+
   try {
-    commitTurn(turn, checkpointWindow)
+    fromGit = turnGit ? await gitTurnChanges(await turnGit) : []
+  } catch (gitError) {
+    logError('chat', 'failed to read what git changed', gitError)
+  }
+
+  let changed: ChatFileChange[] = []
+
+  try {
+    changed = withGitChanges(commitTurn(turn, checkpointWindow), fromGit)
   } catch (checkpointError) {
     logError('chat', 'failed to store the checkpoint', checkpointError)
+  }
+
+  // The reply now says what it changed, so the next reader does not have to reconstruct it from the
+  // tool calls. Stored like the follow-ups: a part of the reply, written after it ended.
+  if (changed.length > 0) {
+    const earlier = parts.find((part) => part.type === 'changes')
+    const files = mergeChanges(earlier?.type === 'changes' ? earlier.files : [], changed)
+
+    setParts([
+      ...parts.filter((part) => part.type !== 'changes'),
+      {
+        id: 'changes',
+        type: 'changes',
+        // A continued turn answers the same prompt, so it keeps the snapshot the first half used
+        seq: earlier?.type === 'changes' ? earlier.seq : (turn?.seq ?? 0),
+        files,
+      },
+    ])
+
+    try {
+      saveReplyParts(runId, parts)
+    } catch (writeError) {
+      logError('chat', 'failed to store the files this turn changed', writeError)
+    }
   }
 
   // The renderer renders what is stored, so the state is re-read rather than patched together
@@ -2205,6 +2373,7 @@ const executeRun = async (
         models: runtime.models,
         model,
         provider: providers.find((entry) => entry.id === model.provider) ?? provider,
+        sessionId: id,
         signal: controller.signal,
       }).then((items) => {
         if (suggesting.get(id) === controller) {

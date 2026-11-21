@@ -66,7 +66,7 @@ export const askUserName = 'ask_user'
 export const askUserModule = defineTool({
   name: askUserName,
   label: 'Ask the user',
-  core: true,
+  defaultMode: 'always',
   description: [
     'Ask the user one or more questions and wait for the answers.',
     'Use it when a decision, a preference or a detail only the user can give changes what you do next,',

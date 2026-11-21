@@ -13,8 +13,7 @@ export const advisorModule = defineTool({
   name: advisorName,
   label: 'Advisor',
   group: 'chat',
-  defaultEnabled: false,
-  core: true,
+  defaultMode: 'off',
   description: [
     'Ask a second, usually stronger model for guidance, with this entire conversation in front of it.',
     'Worth a call where a wrong decision is expensive: before committing to an approach on a long task, when the same error keeps coming back, or before claiming the work is done.',

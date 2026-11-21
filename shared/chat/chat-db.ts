@@ -3,7 +3,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { errorPayload } from '../core/app-error.js'
 import { dataDir } from '../storage/json-file.js'
-import { chatThinkingLevels, defaultChatContainerId } from './chat.js'
+import { chatEffortLevels, defaultChatContainerId } from './chat.js'
 import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
 
 /**
@@ -21,8 +21,9 @@ const schemaVersion = 39
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
-// construction rather than by two hand-kept copies.
-const effortCheckValues = chatThinkingLevels.map((level) => `'${level}'`).join(', ')
+// construction rather than by two hand-kept copies. `default` is a stored effort like any other: it
+// is what a conversation holds when the endpoint's own preset is wanted.
+const effortCheckValues = chatEffortLevels.map((level) => `'${level}'`).join(', ')
 
 // The sessions table body is declared once and used twice: the schema creates the table from it,
 // and the effort-constraint rebuild below recreates the table from the same text, so the two copies
@@ -114,7 +115,8 @@ create table if not exists messages (
   cache_write_tokens integer,
   total_tokens       integer,
   context_breakdown  text,
-  -- Every request the reply made, JSON: the columns above hold the last one alone
+  -- Every request the reply made, JSON: their sums and each one's own usage; the columns above hold
+  -- the last request alone.
   usage_totals       text,
   -- 0 while a run is still writing this reply: the row exists from the first token, so a request
   -- rebuilt at any moment is the whole conversation
@@ -329,7 +331,7 @@ const sessionsNeedRebuild = (db: DatabaseSync) => {
 
   // The effort CHECK is baked in when the table is created: `create table if not exists` never
   // refreshes it, and the column already existing means no ALTER runs, so a level added to
-  // chatThinkingLevels stays invisible to every database created before it and inserting the new
+  // chatEffortLevels stays invisible to every database created before it and inserting the new
   // level fails the constraint.
   if (!row.sql.includes(`check (effort in (${effortCheckValues}))`)) {
     return true

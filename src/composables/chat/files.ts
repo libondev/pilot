@@ -65,13 +65,3 @@ export const pickChatFiles = async (): Promise<readonly string[]> => {
     return []
   }
 }
-
-/** A mention was inserted: the main process counts it, and later searches lift the file. */
-export const recordChatFileUse = (roots: readonly WorkspaceRoot[], path: string) => {
-  if (!api || !path) {
-    return
-  }
-
-  // The ordering is not worth interrupting the user for
-  void api.files.used(plainRoots(roots), path).catch(() => undefined)
-}

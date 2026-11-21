@@ -3,13 +3,10 @@ import type { ChatApprovalDecision, ChatPart, ChatToolPart } from '../../../shar
 import PCodeBlock from 'pxd/components/code-block'
 import { computed, ref } from 'vue'
 import { sourcesOf } from '../../../shared/chat/tool-sources.js'
-import { openImageViewer } from '../../composables/chat/image-viewer.js'
-import { previewItemsOf } from '../../composables/chat/images.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import ChatMarkdown from './ChatMarkdown.vue'
 import ChatOutputImage from './ChatOutputImage.vue'
 import ChatSources from './ChatSources.vue'
-import ChatStoredImage from './ChatStoredImage.vue'
 import { heldForApproval, toolStatus } from './part-rules.js'
 
 const props = defineProps<{
@@ -31,13 +28,6 @@ const chat = useChatSessionContext()
 
 /** A stored part carries its cards; one saved before they existed is read from the output it kept. */
 const sourcesFor = (part: ToolPart) => part.sources ?? sourcesOf(part.name, part.output)
-
-/** Pictures this call returned, empty for anything that is not a call. */
-const images = computed(() => (props.part.type === 'tool' ? (props.part.images ?? []) : []))
-
-// A call's pictures open as one set, so the arrows walk through what that call returned
-const openImage = (index: number) =>
-  void openImageViewer(previewItemsOf(props.messageId, images.value), index)
 
 const thinkingTitle = computed(() => (props.live ? t('chat.thinking') : t('chat.thought')))
 
@@ -118,7 +108,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
     @decide="onDecide"
   />
 
-  <div v-else-if="part.type === 'tool'" class="flex flex-col items-start gap-1">
+  <template v-else-if="part.type === 'tool'">
     <PToolCall
       variant="simple"
       :title="part.name"
@@ -127,31 +117,18 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
       :output="part.output"
       :expand="false"
     >
-      <template v-if="images.length" #output>
+      <!-- Pictures are an answer, not a detail: the reply draws them outside the fold -->
+      <template v-if="part.output" #output>
         <PCodeBlock
-          v-if="part.output"
           :content="codeOf(part.output).text"
           :language="codeOf(part.output).language"
           copy-btn="hidden"
         />
-
-        <div class="flex flex-wrap gap-2">
-          <ChatStoredImage
-            v-for="(image, at) in images"
-            :key="image.id"
-            :message-id="messageId"
-            :image="image"
-            :alt="t('chat.imageAlt', { index: at + 1 })"
-            variant="thumb"
-            class="size-20"
-            :open-with="() => openImage(at)"
-          />
-        </div>
       </template>
     </PToolCall>
 
     <ChatSources v-if="sourcesFor(part)?.length" :sources="sourcesFor(part) ?? []" />
-  </div>
+  </template>
 
   <div v-else-if="part.type === 'output-image'" class="max-w-md">
     <ChatOutputImage :message-id="messageId" :image="part" :index="ordinal ?? 1" />

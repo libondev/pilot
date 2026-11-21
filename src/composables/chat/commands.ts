@@ -1,7 +1,11 @@
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
 import { parseMentionHtml } from 'pxd/utils/mention-html'
-import { parseCommandArgs, substituteArgs } from '../../../shared/commands/commands.js'
+import {
+  parseCommandArgs,
+  substituteArgs,
+  type CommandAction,
+} from '../../../shared/commands/commands.js'
 
 /**
  * Turns a `/` command into the message it stands for. The command may be a chip the popover inserted
@@ -46,6 +50,39 @@ const textOf = (tokens: MentionTokens): string =>
   tokens
     .map((token) => (token.type === 'text' ? token.text : `${token.trigger}${token.label}`))
     .join('')
+
+type MentionToken = MentionTokens[number]
+
+const isSlashChip = (token: MentionToken): token is Extract<MentionToken, { type: 'mention' }> =>
+  token.type === 'mention' && token.trigger === '/'
+
+/**
+ * The action a box holding nothing but one command asks for. A command with arguments or anything
+ * else beside it stays text: an action has nothing to substitute, and guessing would run a
+ * destructive call the user did not mean.
+ */
+export const composerActionOf = (html: string, targets: ComposerTargets): CommandAction | null => {
+  const tokens = parseMentionHtml(html)
+  const chips = tokens.filter(isSlashChip)
+  const text = tokens
+    .filter((token) => token.type === 'text')
+    .map((token) => token.text)
+    .join('')
+    .trim()
+
+  const name =
+    chips.length === 1 && !text
+      ? chips[0].label
+      : chips.length === 0 && /^\/\S+$/.test(text)
+        ? text.slice(1)
+        : ''
+
+  if (!name) {
+    return null
+  }
+
+  return targets.templates.find((entry) => entry.name === name)?.action ?? null
+}
 
 const splitLine = (text: string): { line: string; rest: string } => {
   const index = text.indexOf('\n')

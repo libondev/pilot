@@ -1,7 +1,9 @@
 import type {
+  ChatAbortMode,
   ChatAnswers,
   ChatApprovalDecision,
   ChatCompactionOutcome,
+  ChatEffortLevel,
   ChatEvent,
   ChatImage,
   ChatLimitDecision,
@@ -12,14 +14,13 @@ import type {
   ChatRollbackRestore,
   ChatSessionState,
   ChatSessionSummary,
-  ChatThinkingLevel,
 } from '../../../shared/chat/chat.js'
 import { escapePlainTextAsHtml, mentionHtmlToText } from 'pxd/utils/mention-html'
 import { computed, readonly, ref, watch } from 'vue'
 import {
-  clampThinkingLevel,
+  clampEffortLevel,
   defaultChatContainerId,
-  defaultChatThinkingLevel,
+  defaultChatEffort,
   imagesOf,
   maxChatImages,
   modelValueOf,
@@ -82,14 +83,13 @@ const rememberedChatModel = (): ChatModelRef | null => {
 }
 
 /** A model keeps its own last level, clamped to what it currently offers. */
-const rememberedChatEffort = (model: ChatModelRef | null): ChatThinkingLevel =>
-  clampThinkingLevel(
-    (model ? appSettings.value.chatEfforts[modelValueOf(model)] : undefined) ??
-      defaultChatThinkingLevel,
+const rememberedChatEffort = (model: ChatModelRef | null): ChatEffortLevel =>
+  clampEffortLevel(
+    (model ? appSettings.value.chatEfforts[modelValueOf(model)] : undefined) ?? defaultChatEffort,
     modelEffortLevelsOf(model),
   )
 
-const rememberChatEffort = (model: ChatModelRef, effort: ChatThinkingLevel) => {
+const rememberChatEffort = (model: ChatModelRef, effort: ChatEffortLevel) => {
   // A new object, so nothing reactive reaches the IPC clone
   void setSetting('chatEfforts', {
     ...appSettings.value.chatEfforts,
@@ -126,8 +126,10 @@ export const createChatSession = () => {
   /** The open conversation has no stored session yet; its first message creates one. */
   const draft = ref(false)
   const loading = ref(false)
-  /** A stop was sent and its end has not reached this page yet; one click is enough. */
+  /** A stop was sent and its end has not reached this page yet. */
   const stopping = ref(false)
+  /** Where that stop lands; a graceful one can still be moved to land at once. */
+  const stopMode = ref<ChatAbortMode>('now')
   // A failure of the call itself (transport, IPC) rather than of the run; the run reports its own
   // error inside `state`.
   const error = ref('')
@@ -158,16 +160,16 @@ export const createChatSession = () => {
   /** The reply row the run is writing: the streaming bubble reads its pictures back by this id. */
   const replyId = computed(() => state.value?.replyId)
   const todos = computed(() => state.value?.session.todos ?? [])
-  const effort = computed<ChatThinkingLevel>(
-    () => state.value?.session.effort ?? defaultChatThinkingLevel,
-  )
+  const effort = computed<ChatEffortLevel>(() => state.value?.session.effort ?? defaultChatEffort)
   const questionnaire = computed(() => state.value?.questionnaire)
   const pause = computed(() => state.value?.pause)
   const approval = computed(() => state.value?.approval)
   const editing = computed(() => Boolean(composerEdit.value))
-  /** The stops the open conversation's model offers — the list the effort slider renders. */
+  /** The stops the open conversation's model declares; empty is a model with no effort slider. */
   const effortLevels = computed(() => modelEffortLevelsOf(state.value?.session.model))
   const effortLabels = computed(() => modelEffortLabelsOf(state.value?.session.model))
+  /** A pending stop is waiting for the thought being written, so the next click has to force it. */
+  const waitingForThought = computed(() => stopping.value && stopMode.value === 'afterThinking')
 
   const fail = (cause: unknown) => {
     error.value = errorText(cause)
@@ -749,6 +751,29 @@ export const createChatSession = () => {
       }, ms)
     })
 
+  /**
+   * Resolves once the run truly ends, over as many windows as it takes: a stop that lets a thought
+   * finish waits on the model, which can outlast the first window.
+   */
+  const runSettled = async () => {
+    let settled = !streaming.value
+
+    while (!settled) {
+      settled = await streamingSettled()
+    }
+  }
+
+  /** The box leaves with the message it sent: its text, its pictures and the stored draft. */
+  const handOverBox = (current: ChatSessionState) => {
+    composerText.value = ''
+    composerHtml.value = ''
+    clearAttachments(true)
+    takePendingSave()
+    void api?.chat
+      .saveDraft(current.session.id, '', current.session.containerId)
+      .catch(() => undefined)
+  }
+
   /** Returns the conversation id, or null when nothing was sent. */
   const send = async (
     value: string,
@@ -756,6 +781,8 @@ export const createChatSession = () => {
     fromQueue = false,
     queued: readonly ChatImage[] = [],
     fromSuggestion = false,
+    /** The box was already handed over for this message, so a failed send has to put it back. */
+    handedOver = false,
   ): Promise<string | null> => {
     // An edit reads the prompt's images back before it starts; sending first would drop them
     if (composerEdit.value) {
@@ -767,26 +794,44 @@ export const createChatSession = () => {
     // The box's images travel with it even when there is nothing to say about them. A queued item
     // comes out of a ref, and its arrays are Proxies the IPC clone cannot copy. A chip is not the
     // box: it sends its own text and leaves both the draft and the pictures where they are.
-    const images = fromSuggestion ? [] : payloadImages(fromQueue ? queued : composerImages.value)
+    const images = fromSuggestion
+      ? []
+      : payloadImages(fromQueue || handedOver ? queued : composerImages.value)
 
     // A run cannot start without a model, so a draft needs one picked before its first message
     if (!api || !current || !model || (!value.trim() && !images.length)) {
       return null
     }
 
-    // While streaming, the send mode decides between queuing the text and stopping the run first
+    // While streaming, the send mode decides between queuing the text and stopping the run first.
+    // A message typed while an interject already waits for its thought joins the queue instead of
+    // racing that stop into a second one.
     if (current.streaming) {
-      if (appSettings.value.sendMode === 'interject') {
-        await abort()
-
-        if (await streamingSettled()) {
-          return send(value, html, fromQueue, images, fromSuggestion)
+      if (appSettings.value.sendMode === 'interject' && !waitingForThought.value) {
+        // The box hands the message over before the wait: a stop that lets a thought finish can take
+        // a while, and a box still holding the text would let a second click send it twice.
+        if (!fromQueue && !fromSuggestion && !handedOver) {
+          handOverBox(current)
         }
 
-        // The run outlived the wait; the text never left the box, so it is still there to resend
-        fail(new AppError('chat.busy'))
+        // The stop waits for the thought being written, so the run ends right after it
+        const accepted = await abort('afterThinking')
 
-        return null
+        // A stop nobody took is a run this page no longer hears; reading the state back settles it
+        if (!accepted && streaming.value) {
+          fail(new AppError('chat.busy'))
+
+          if (!fromQueue && !fromSuggestion && !handedOver) {
+            setComposer(html ? mentionHtmlToText(html) : value, html)
+            addAttachments(images)
+          }
+
+          return null
+        }
+
+        await runSettled()
+
+        return send(value, html, fromQueue, images, fromSuggestion, true)
       }
 
       queue.value = [...queue.value, { id: crypto.randomUUID(), text: value.trim(), images }]
@@ -829,16 +874,10 @@ export const createChatSession = () => {
 
     const wasDraft = draft.value
 
-    if (!fromQueue && !fromSuggestion) {
+    if (!fromQueue && !fromSuggestion && !handedOver) {
       // The box is cleared as soon as the message is on its way, and the stored copy has to go with
       // it: a queued save would write the sent text back, and the next open would show it again.
-      composerText.value = ''
-      composerHtml.value = ''
-      clearAttachments(true)
-      takePendingSave()
-      void api.chat
-        .saveDraft(current.session.id, '', current.session.containerId)
-        .catch(() => undefined)
+      handOverBox(current)
     }
     state.value = {
       ...current,
@@ -882,7 +921,7 @@ export const createChatSession = () => {
       // The text left the box before the call; a failed send must not lose it. The markup wins when
       // there is any: it is the box the user actually wrote, chips included. A chip never took the
       // box, and a queued item goes back to the queue, so neither has anything to put back here.
-      if (!fromSuggestion && !fromQueue) {
+      if (!fromSuggestion && (!fromQueue || handedOver)) {
         setComposer(html ? mentionHtmlToText(html) : value, html)
         addAttachments(images)
       }
@@ -893,34 +932,52 @@ export const createChatSession = () => {
 
   // --- actions on the open conversation -----------------------------------------------------------
 
-  const abort = async () => {
+  /**
+   * Stops the run. `now` cuts the request at once; `afterThinking` lets the thought being written
+   * finish first, because a block cut mid-thought cannot be replayed. A click while a graceful stop
+   * is pending forces it to land at once. Answers whether a run took the stop.
+   */
+  const abort = async (mode: ChatAbortMode = 'now'): Promise<boolean> => {
     const current = state.value
 
-    if (!api || !current || stopping.value) {
-      return
+    if (!api || !current) {
+      return false
     }
 
-    // One click is enough; the run's end clears this, with a timer as the fallback
+    // A graceful stop already pending needs no second request; the plain stop below still forces it
+    if (stopping.value && mode === 'afterThinking') {
+      return true
+    }
+
     stopping.value = true
+    stopMode.value = mode
 
     clearTimeout(stopTimer)
-    stopTimer = setTimeout(() => {
-      stopping.value = false
-    }, 10_000)
+
+    // An immediate stop is expected to land at once; one waiting on a thought has its own clock
+    if (mode === 'now') {
+      stopTimer = setTimeout(() => {
+        stopping.value = false
+      }, 10_000)
+    }
 
     try {
       // The answer is whether a run accepted the stop, not whether it has finished: the end of the
-      // run reaches this page as the next state event, which `streamingSettled` waits on.
-      if (await api.chat.abort(current.session.id)) {
-        return
+      // run reaches this page as the next state event, which `runSettled` waits on.
+      if (await api.chat.abort(current.session.id, mode)) {
+        return true
       }
 
       // What is on screen belongs to a run that is already over, whose end never reached this page.
       // Reading the stored state back is the recovery — without it the view keeps streaming a reply
       // the main process has finished, and every further click repeats this.
       await resync()
+
+      return false
     } catch (cause) {
       fail(cause)
+
+      return false
     } finally {
       if (!streaming.value) {
         stopping.value = false
@@ -1108,7 +1165,7 @@ export const createChatSession = () => {
   }
 
   /** The level is local until the conversation exists: the message that starts it writes it down. */
-  const setEffort = async (level: ChatThinkingLevel) => {
+  const setEffort = async (level: ChatEffortLevel) => {
     const current = state.value
 
     if (!api || !current || current.streaming) {
@@ -1239,7 +1296,8 @@ export const createChatSession = () => {
     // It becomes the head so the run's end picks it first; `send` would queue it again
     queue.value = [item, ...queue.value.filter((entry) => entry.id !== id)]
 
-    await abort()
+    // The same courtesy as an interjected message: the thought being written is not cut in half
+    await abort('afterThinking')
   }
 
   // --- lifecycle ----------------------------------------------------------------------------------
@@ -1338,6 +1396,7 @@ export const createChatSession = () => {
     draft: readonly(draft),
     loading: readonly(loading),
     stopping: readonly(stopping),
+    waitingForThought,
     error: readonly(error),
     queue: readonly(queue),
     streaming,

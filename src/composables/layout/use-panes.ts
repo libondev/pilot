@@ -1,6 +1,5 @@
 import { useHotkey } from '@tanstack/vue-hotkeys'
-import { cachedOff, cachedOn } from 'pxd/utils/event'
-import { computed, onScopeDispose } from 'vue'
+import { computed } from 'vue'
 import { useRightPanel } from './use-right-panel.js'
 import { useStoredPane } from './use-stored-pane.js'
 
@@ -9,15 +8,11 @@ const RIGHT_MIN = 320
 const MIDDLE_MIN = 420
 
 export const usePanes = () => {
-  // One budget for three columns: either ceiling is the other pane's width, so neither fits alone
-  const budget = () => window.innerWidth - MIDDLE_MIN
-
   const sidebar = useStoredPane({
     width: 'sidebarWidth',
     collapsed: 'sidebarCollapsed',
     edge: 'leading',
     min: SIDEBAR_MIN,
-    max: () => budget() - (right.collapsed.value ? 0 : right.width.value),
   })
 
   const right = useStoredPane({
@@ -25,18 +20,16 @@ export const usePanes = () => {
     collapsed: 'rightPanelCollapsed',
     edge: 'trailing',
     min: RIGHT_MIN,
-    max: () => budget() - (sidebar.collapsed.value ? 0 : sidebar.width.value),
   })
 
-  // Both panes exist only now, and the first fit reads one from the other
+  // Both panes exist only now. Neither is clamped against the window: a width the reader picked is
+  // kept at any window size, and the middle column takes the difference.
   const fitAll = () => {
     sidebar.fit()
     right.fit()
   }
 
   fitAll()
-  cachedOn(window, 'resize', fitAll)
-  onScopeDispose(() => cachedOff(window, 'resize', fitAll))
 
   const toggleSidebar = () => {
     sidebar.collapsed.value = !sidebar.collapsed.value

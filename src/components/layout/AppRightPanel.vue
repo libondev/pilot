@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { PanelTab } from '../../composables/layout/use-right-panel.js'
 import { usePanesContext } from '../../contexts/panes.js'
+import { electronApi } from '../../ipc/electron-api.js'
 import { panelViews } from '../right-panel/views.js'
 
 const { panel, toggleRight } = usePanesContext()
@@ -8,9 +9,46 @@ const { tabs, activeId, activate, close, openFromPicker } = panel
 
 const { t } = useI18n()
 
-// A file or a patch is named by its path; the changes list names itself
+// A file or a patch is named by its path; the changes list and the browser name themselves
 const titleOf = (tab: PanelTab) => tab.title || t(`rightPanel.view.${tab.kind}`)
-const pathOf = (tab: PanelTab) => (tab.target.kind === 'changes' ? '' : tab.target.path)
+const pathOf = (tab: PanelTab) =>
+  tab.target.kind === 'file' || tab.target.kind === 'turn-diff' ? tab.target.path : ''
+
+// The agent asked to be seen: open the panel on its tab, or close it when it is done
+const browser = electronApi?.browser
+let stopReveal: (() => void) | undefined
+let stopConceal: (() => void) | undefined
+
+const openBrowser = () => {
+  const open = tabs.value.find((entry) => entry.kind === 'browser')
+
+  if (open) {
+    activate(open.id)
+
+    return
+  }
+
+  panel.open({ kind: 'browser', tab: '' })
+}
+
+onMounted(() => {
+  stopReveal = browser?.onReveal((tab) => {
+    panel.open({ kind: 'browser', tab })
+  })
+
+  stopConceal = browser?.onConceal(() => {
+    const open = tabs.value.find((entry) => entry.kind === 'browser')
+
+    if (open) {
+      close(open.id)
+    }
+  })
+})
+
+onBeforeUnmount(() => {
+  stopReveal?.()
+  stopConceal?.()
+})
 </script>
 
 <template>
@@ -23,7 +61,7 @@ const pathOf = (tab: PanelTab) => (tab.target.kind === 'changes' ? '' : tab.targ
         <div
           v-for="tab in tabs"
           :key="tab.id"
-          class="shrink-0 flex items-center rounded-md border"
+          class="shrink-0 flex items-center rounded-md border select-none"
           :class="
             tab.id === activeId ? 'bg-background-100' : 'hover:bg-gray-100 border-transparent'
           "
@@ -39,6 +77,7 @@ const pathOf = (tab: PanelTab) => (tab.target.kind === 'changes' ? '' : tab.targ
             @click.middle.prevent="close(tab.id)"
           >
             <ITablerGitCompare v-if="tab.kind === 'changes'" class="size-3 shrink-0" />
+            <ITablerFileDiff v-else-if="tab.kind === 'turn-diff'" class="size-3 shrink-0" />
             <span class="min-w-0 truncate">{{ titleOf(tab) }}</span>
             <span
               class="cursor-pointer p-1 rounded-sm -me-1 outline-none self-focus-ring hover:bg-background-hover active:bg-background-active motion-safe:transition-colors"
@@ -87,6 +126,13 @@ const pathOf = (tab: PanelTab) => (tab.target.kind === 'changes' ? '' : tab.targ
           <ITablerFolderOpen />
         </template>
         {{ $t('rightPanel.openFile') }}
+      </PButton>
+
+      <PButton size="xs" class="px-2" variant="ghost" @click="openBrowser()">
+        <template #prefix>
+          <ITablerWorld />
+        </template>
+        {{ $t('rightPanel.openBrowser') }}
       </PButton>
     </div>
   </aside>

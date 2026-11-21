@@ -1,12 +1,12 @@
 import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
-import type { ToolInfo } from '../../../shared/tools/tool-catalog.js'
+import type { ToolInfo, ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { DeferredTool, ToolHost, ToolModule, Toolset } from './types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { ipcMain } from 'electron'
-import { isRecord } from '../../../shared/core/guards.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { readSettingsOr } from '../../../shared/settings/settings.js'
+import { defaultToolMode, parseToolModes } from '../../../shared/tools/tool-catalog.js'
 import { readToolLimit } from '../../../shared/tools/tool-limits.js'
 import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
@@ -18,12 +18,10 @@ import { registerWebKeySettings } from './web-key-settings.js'
  * catalog the settings page lists. Implementations stay behind registry.ts and its modules.
  */
 
-type ToolToggles = Record<string, boolean>
+type ToolToggles = Record<string, ToolMode>
 
 type ToolSettings = {
   toggles: ToolToggles
-  /** Declare only the core tools and let the model load the rest on demand. */
-  lazy: boolean
   /** How far one run may go before it pauses and asks the user whether to keep calling tools. */
   maxRounds: number
   maxCalls: number
@@ -34,15 +32,9 @@ type ToolSettings = {
 /** An unreadable or hand-edited settings file falls back to the defaults, never to an error. */
 const readToolSettings = (): ToolSettings => {
   const raw = readSettingsOr()
-  const stored = raw[settingsKeys.tools.toggles]
 
   return {
-    toggles: isRecord(stored)
-      ? (Object.fromEntries(
-          Object.entries(stored).filter(([, value]) => typeof value === 'boolean'),
-        ) as ToolToggles)
-      : {},
-    lazy: raw[settingsKeys.tools.lazy] !== false,
+    toggles: parseToolModes(raw[settingsKeys.tools.toggles]),
     maxRounds: readToolLimit(raw[settingsKeys.tools.maxRounds], 'maxRounds'),
     maxCalls: readToolLimit(raw[settingsKeys.tools.maxCalls], 'maxCalls'),
     maxExtensions: readToolLimit(raw[settingsKeys.tools.maxExtensions], 'maxExtensions'),
@@ -61,8 +53,10 @@ export const toolLimits = () => {
  * something the app needs. An absent override otherwise keeps the module's default, which is what
  * makes adding a tool need no migration.
  */
-const isEnabled = (module: ToolModule, toggles: ToolToggles) =>
-  module.locked === true || (toggles[module.name] ?? module.defaultEnabled ?? true)
+const modeOf = (module: ToolModule, toggles: ToolToggles): ToolMode =>
+  module.locked === true
+    ? 'always'
+    : (toggles[module.name] ?? module.defaultMode ?? defaultToolMode)
 
 /** The index carries one line per tool, so its first sentence and a hard cap are enough. */
 const summaryLimit = 200
@@ -79,8 +73,8 @@ const summaryOf = (description: string) => {
 
 /**
  * Tools a conversation loaded earlier, so a load survives the turns of that conversation instead of
- * being redone before every message. Memory only: a restart starts each conversation from the core
- * set again, and the model simply loads what it needs when it gets there.
+ * being redone before every message. Memory only: a restart starts each conversation from the tools
+ * that load up front again, and the model simply loads what it needs when it gets there.
  */
 const loadedBySession = new Map<string, Set<string>>()
 
@@ -112,25 +106,25 @@ type ResolveOptions = {
 }
 
 /**
- * This run's tools. The settings file is read once per call, so a toggle or the lazy switch changes
- * the next message and nothing mid-turn.
+ * This run's tools. The settings file is read once per call, so a mode change reaches the next
+ * message and nothing mid-turn.
  */
 export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset => {
-  const { toggles, lazy } = readToolSettings()
+  const { toggles } = readToolSettings()
   // Read once: a server that finishes connecting mid-turn must not change this run's declarations
   const modules = toolModules()
   const active = modules.filter(
-    (module) => isEnabled(module, toggles) && (!options.only || options.only.includes(module.name)),
+    (module) =>
+      modeOf(module, toggles) !== 'off' && (!options.only || options.only.includes(module.name)),
   )
   const frozen = options.frozen
   const byName = new Map(modules.map((module) => [module.name, module]))
-  const previouslyLoaded = lazy ? loadedBySession.get(options.sessionId) : undefined
+  const previouslyLoaded = loadedBySession.get(options.sessionId)
 
   // A sub-agent's whitelist is the whole declaration: it has no way to load anything later
   const isDeclared = (module: ToolModule) =>
     options.only !== undefined ||
-    !lazy ||
-    module.core === true ||
+    modeOf(module, toggles) === 'always' ||
     previouslyLoaded?.has(module.name) === true
 
   // A frozen list is the whole answer, disabled tools included: they stay declared so the prefix is
@@ -246,7 +240,7 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     names: tools.map((tool) => tool.name),
     available,
     disabled: new Set(
-      modules.filter((module) => !isEnabled(module, toggles)).map((module) => module.name),
+      modules.filter((module) => modeOf(module, toggles) === 'off').map((module) => module.name),
     ),
   }
 }
@@ -281,9 +275,9 @@ const toolCatalog = (): ToolInfo[] => {
   return toolModules().map((module) => ({
     name: module.name,
     group: module.group,
-    enabled: isEnabled(module, toggles),
+    mode: modeOf(module, toggles),
+    defaultMode: module.defaultMode ?? defaultToolMode,
     locked: module.locked === true,
-    core: module.core === true,
     ...(module.serverId ? { serverId: module.serverId } : {}),
     ...(module.displayName ? { displayName: module.displayName } : {}),
     ...(module.description ? { description: module.description } : {}),

@@ -38,7 +38,7 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
     'settings.fonts.code.label',
   ],
   tools: [
-    'settings.tools.lazy.label',
+    'settings.tools.bulk.label',
     'settings.tools.maxRounds.label',
     'settings.tools.maxCalls.label',
     'settings.tools.maxExtensions.label',
