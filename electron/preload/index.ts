@@ -257,6 +257,7 @@ const api: ElectronApi = {
       effort: ChatEffortLevel,
       text: string,
       images: readonly ChatImage[],
+      display?: string,
     ) =>
       invoke<ChatSessionState>(
         ipcChannels.chat.start,
@@ -266,9 +267,10 @@ const api: ElectronApi = {
         effort,
         text,
         images,
+        display,
       ),
-    send: (id: string, text: string, images: readonly ChatImage[]) =>
-      invoke<ChatSessionState>(ipcChannels.chat.send, id, text, images),
+    send: (id: string, text: string, images: readonly ChatImage[], display?: string) =>
+      invoke<ChatSessionState>(ipcChannels.chat.send, id, text, images, display),
     regenerate: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.regenerate, id),
     continueReply: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.continueReply, id),
     switchVariant: (id: string, messageId: string, direction: -1 | 1) =>
@@ -276,8 +278,14 @@ const api: ElectronApi = {
     exportChat: (id: string) => invoke<string | null>(ipcChannels.chat.exportChat, id),
     importChat: (fallbackTitle: string) =>
       invoke<string | null>(ipcChannels.chat.importChat, fallbackTitle),
-    editResend: (id: string, messageId: string, text: string, images: readonly ChatImage[]) =>
-      invoke<ChatSessionState>(ipcChannels.chat.editResend, id, messageId, text, images),
+    editResend: (
+      id: string,
+      messageId: string,
+      text: string,
+      images: readonly ChatImage[],
+      display?: string,
+    ) =>
+      invoke<ChatSessionState>(ipcChannels.chat.editResend, id, messageId, text, images, display),
     rollback: (id: string, messageId: string, restore: ChatRollbackRestore) =>
       invoke<ChatRollbackOutcome>(ipcChannels.chat.rollback, id, messageId, restore),
     rollbackPreview: (id: string, messageId: string) =>

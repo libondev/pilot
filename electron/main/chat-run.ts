@@ -5,6 +5,7 @@ import type {
   ChatImage,
   ChatMessage,
   ChatMessageOp,
+  ChatNestedCall,
   ChatPart,
   ChatRunState,
   ChatSession,
@@ -16,7 +17,7 @@ import type {
   ChatWaitingKind,
 } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
-import type { HookEvent, HookInputLike, HookNotice } from '../../shared/hooks/types.js'
+import type { HookEvent, HookNotice } from '../../shared/hooks/types.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { FixedTokens } from './chat-compaction.js'
 import type { ToolHost, Toolset } from './tools/types.js'
@@ -60,7 +61,6 @@ import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { redactSecrets } from '../../shared/core/redact.js'
-import { toolInputOf, toolResponseOf } from '../../shared/hooks/tool-names.js'
 import { emptyOutcome } from '../../shared/hooks/types.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import {
@@ -89,10 +89,13 @@ import {
 } from './chat-compaction.js'
 import { createDeltaBuffer } from './chat-delta.js'
 import { chatFailureOf } from './chat-failure.js'
+import { createCallGate } from './chat-gate.js'
 import { askLimitContinue, limitPauseOf } from './chat-limits.js'
+import { createNestedCalls } from './chat-nested.js'
 import { outputImagesOf } from './chat-output-images.js'
 import {
   withNewPart,
+  withNestedCall,
   withOpenToolsClosed,
   withPart,
   withTextDelta,
@@ -106,15 +109,7 @@ import {
 import { keepToolTurns, pruneBoundaryOf, toolResultText } from './chat-prune.js'
 import { askUser, questionnaireOf } from './chat-questions.js'
 import { suggestReplies } from './chat-suggestions.js'
-import {
-  deniedOutput,
-  cappedToolImages,
-  runLimited,
-  toolConcurrency,
-  toolImagesOf,
-  toolOutputOf,
-  type PlannedCall,
-} from './chat-tools.js'
+import { createLimiter, runLimited, toolConcurrency, type PlannedCall } from './chat-tools.js'
 import {
   appendedTranscript,
   encodeTranscript,
@@ -227,19 +222,6 @@ const hookCtx = (
   onNotice: (notice: HookNotice) => broadcastToWindows(ipcChannels.hooks.notice, notice),
 })
 
-const toolHookInput = (
-  call: ToolCall,
-  _sessionId: string,
-  cwd: string,
-  extra: Record<string, unknown> = {},
-): HookInputLike => ({
-  tool_name: call.name,
-  tool_name_raw: call.name,
-  pilot_tool_name: call.name,
-  tool_input: toolInputOf(call.arguments),
-  tool_use_id: call.id,
-  ...extra,
-})
 /** Conversation on screen per window, or parked here while minimized. */
 const viewing = new Map<number, string>()
 const suspended = new Map<number, string>()
@@ -853,6 +835,48 @@ const executeRun = async (
     }
   }
 
+  /**
+   * A script's calls arrive in bursts: `Promise.all` over forty paths emits forty starting lines in
+   * one tick, and each one sends the whole part. Collecting them to the end of the tick keeps that
+   * burst to a single IPC message per parent, without a timer that could fire after the run settled.
+   */
+  const pendingNestedShows = new Map<string, ChatNestedCall[]>()
+  let nestedShowsQueued = false
+
+  const flushNestedShows = () => {
+    nestedShowsQueued = false
+
+    for (const [parentId, calls] of pendingNestedShows) {
+      let next = parts
+      let grown: ChatPart | undefined
+
+      for (const call of calls) {
+        const folded = withNestedCall(next, parentId, call)
+
+        next = folded.parts
+        grown = folded.grown ?? grown
+      }
+
+      setParts(next)
+
+      // The last state of the parent carries every call it received in this burst
+      if (grown) {
+        emit(grown)
+      }
+    }
+
+    pendingNestedShows.clear()
+  }
+
+  const showNestedCall = (parentId: string, call: ChatNestedCall) => {
+    pendingNestedShows.set(parentId, [...(pendingNestedShows.get(parentId) ?? []), call])
+
+    if (!nestedShowsQueued) {
+      nestedShowsQueued = true
+      queueMicrotask(flushNestedShows)
+    }
+  }
+
   const stopFromHook = (reason: string, event: HookEvent) => {
     if (controller.signal.aborted) {
       return
@@ -1108,7 +1132,7 @@ const executeRun = async (
       roots,
       notify: () => emitState(session),
       ask: (questions) => askUser(session.id, questions, controller.signal, notifyPause),
-      explore: (prompt) =>
+      explore: (prompt, signal) =>
         runExplore({
           prompt,
           roots,
@@ -1120,11 +1144,11 @@ const executeRun = async (
             fallback: model,
             stored: readSettings()[settingsKeys.tools.subagentModel],
           }),
-          signal: controller.signal,
+          signal: signal ?? controller.signal,
           sessionId: id,
         }),
       // Read when the tool runs, not when the host is built: the run keeps appending to this list
-      advise: (question) => {
+      advise: (question, signal) => {
         const settings = readSettings()
 
         return runAdvisor({
@@ -1140,9 +1164,21 @@ const executeRun = async (
             stored: settings[settingsKeys.tools.advisorModel],
           }),
           sessionId: id,
-          signal: controller.signal,
+          signal: signal ?? controller.signal,
         })
       },
+      // Read when the tool runs: `byName` grows with a `tool_search`, and `disabled` is that run's
+      // list. A script sees the same set a direct call could reach, minus what the gate refuses.
+      callable: () =>
+        [...byName.values()]
+          .filter((tool) => !disabled.has(tool.name))
+          .map(({ name, description, parameters, outputSchema }) => ({
+            name,
+            description,
+            parameters,
+            outputSchema,
+          })),
+      callTool: (input) => nested.call(input),
       setTodos: async (todos) => {
         const before = session.todos ?? []
         const ctx = hookCtx(id, runId, controller.signal, roots, host.cwd, session.effort)
@@ -1234,6 +1270,33 @@ const executeRun = async (
       },
     })
     const { tools, disabled } = toolset
+
+    /**
+     * The one gate of this run. The batch the model asked for and the calls a script makes share it,
+     * which is what keeps the conversation on a single pause: the batch clears its calls in order,
+     * and a script's calls arrive while those are running.
+     */
+    const gate = createCallGate({
+      sessionId: id,
+      roots,
+      cwd: host.cwd,
+      resolvePath: host.resolvePath,
+      lookup: (name) => byName.get(name),
+      isDisabled: (name) => disabled.has(name),
+      hookCtx: (signal) => runHookCtx(signal, roots, host.cwd),
+      notifyPause,
+      dispatch,
+      review: reviewToolCall,
+      askApproval,
+      savePermissions: saveHookPermissions,
+      ensureGitBaseline: async () => {
+        // A turn with no prompt row has nothing to compare against
+        if (turn) {
+          await ensureGitBaseline()
+        }
+      },
+      captureBefore: (tool, args) => captureBefore(turn, tool, args, host.resolvePath),
+    })
 
     // Only the first run stores the list; later runs replay it so the cached prefix stays valid
     if (!toolNames && !controller.signal.aborted) {
@@ -1462,6 +1525,30 @@ const executeRun = async (
     let rounds = 0
     let extensions = 0
     let overflowRetried = false
+
+    /**
+     * A script's calls draw on the same budget as the calls the model sent directly. They cannot
+     * open the budget pause themselves — that would need a second pause while the script is running —
+     * so a call over the limit simply fails and the model is told to wrap up.
+     */
+    const nested = createNestedCalls({
+      gate,
+      runSignal: controller.signal,
+      budget: {
+        take: () => {
+          if (callsUsed >= maxCalls) {
+            return false
+          }
+
+          callsUsed += 1
+
+          return true
+        },
+        limit: () => maxCalls,
+      },
+      show: showNestedCall,
+      limiter: createLimiter(toolConcurrency),
+    })
 
     /**
      * Pauses the run on a spent budget. False means the run ends: the user stopped it, or every
@@ -1816,216 +1903,11 @@ const executeRun = async (
       }
 
       callsUsed += calls.length
-      const hookToolContexts = new Map<string, string>()
-
-      /** One call cleared but not run: denials and approvals resolve here, in call order. */
-      const planCall = async (call: ToolCall): Promise<PlannedCall> => {
-        // A frozen conversation keeps a disabled tool declared; refusing it here is what applies it
-        const tool = disabled.has(call.name) ? undefined : byName.get(call.name)
-
-        if (!tool) {
-          return {
-            call,
-            output: disabled.has(call.name)
-              ? `The user disabled the "${call.name}" tool, so it cannot be used in this conversation.`
-              : `Unknown tool: ${call.name}`,
-            isError: true,
-          }
-        }
-
-        try {
-          const ctx = runHookCtx(controller.signal, roots, host.cwd)
-          const refused = (reason?: string, retry?: boolean): PlannedCall => ({
-            call,
-            tool,
-            output: [
-              reason
-                ? `${deniedOutput(call.name)} Hook reason: ${reason}`
-                : deniedOutput(call.name),
-              ...(retry ? ['The hook says this call may be retried.'] : []),
-            ].join(' '),
-            isError: true,
-          })
-          const denied = async (reason?: string): Promise<PlannedCall> => {
-            const outcome = await dispatch(
-              'PermissionDenied',
-              toolHookInput(call, id, host.cwd, { reason: reason ?? 'permission denied' }),
-              ctx,
-            )
-            return refused(reason, outcome.retry)
-          }
-
-          // Read per call, so a mode change or a rule stored by the previous call applies at once
-          let review = reviewToolCall({
-            tool: call.name,
-            args: call.arguments,
-            roots,
-            resolvePath: host.resolvePath,
-          })
-
-          if (review.action === 'deny') {
-            return denied(review.reason)
-          }
-
-          const pre = await dispatch(
-            'PreToolUse',
-            toolHookInput(call, id, host.cwd, { permission_suggestions: [] }),
-            ctx,
-          )
-
-          if (pre.permissionDecision === 'deny' || pre.blockReason) {
-            return denied(pre.permissionReason ?? pre.blockReason)
-          }
-
-          if (pre.updatedInput) {
-            Object.assign(call, { arguments: pre.updatedInput })
-            review = reviewToolCall({
-              tool: call.name,
-              args: call.arguments,
-              roots,
-              resolvePath: host.resolvePath,
-            })
-
-            if (review.action === 'deny') {
-              return denied(review.reason)
-            }
-          }
-
-          if (pre.permissionDecision === 'ask') {
-            review = { ...review, action: 'ask' }
-          }
-
-          // A hook may relax a soft ask; these two are the policy's own floor and stay asked
-          const hardAsk =
-            review.action === 'ask' &&
-            (review.reason === 'dangerous' || review.reason === 'pilot-config')
-
-          if (hardAsk && pre.permissionDecision === 'allow') {
-            logWarn(
-              'hooks',
-              'a PreToolUse hook tried to allow a call the policy still asks about',
-              {
-                tool: call.name,
-                reason: review.reason,
-              },
-            )
-          }
-
-          if (review.action === 'ask' && (hardAsk || pre.permissionDecision !== 'allow')) {
-            const permission = await dispatch(
-              'PermissionRequest',
-              toolHookInput(call, id, host.cwd),
-              ctx,
-            )
-
-            if (permission.permissionDecision === 'deny' || permission.blockReason) {
-              return denied(permission.permissionReason ?? permission.blockReason)
-            }
-
-            if (permission.updatedPermissions !== undefined) {
-              saveHookPermissions(permission.updatedPermissions)
-            }
-
-            // The same floor applies to the permission hook: it cannot allow what the policy asks
-            if (permission.permissionDecision !== 'allow' || hardAsk) {
-              const decision = await askApproval({
-                sessionId: id,
-                pause: {
-                  partId: call.id,
-                  tool: call.name,
-                  command: review.command,
-                  reason: review.reason,
-                  rememberable: review.scope !== null,
-                },
-                scope: review.scope,
-                signal: controller.signal,
-                notify: notifyPause,
-              })
-
-              if (decision === 'rejected') {
-                return denied()
-              }
-            }
-          }
-
-          return { call, tool }
-        } catch (error) {
-          return { call, tool, output: messageOf(error), isError: true }
-        }
-      }
-
-      const runCall = async (entry: PlannedCall) => {
-        if (!entry.tool || entry.output !== undefined) {
-          return
-        }
-
-        // A call queued behind the batch when the stop arrived is answered, not started
-        if (controller.signal.aborted) {
-          entry.output = '[aborted before the tool was started]'
-          entry.isError = true
-
-          return
-        }
-
-        // Only the call itself is timed; an approval wait is not the command's time
-        const startedAt = performance.now()
-
-        try {
-          // The baseline is taken before the first tool can write, and only once per turn
-          if (turn) {
-            await ensureGitBaseline()
-          }
-
-          // Before the call, never after: the earlier content is what a rollback restores
-          captureBefore(turn, entry.call.name, entry.call.arguments, host.resolvePath)
-
-          const result = await entry.tool.execute(
-            entry.call.id,
-            entry.call.arguments,
-            controller.signal,
-          )
-
-          entry.output = toolOutputOf(result)
-          entry.images = cappedToolImages(toolImagesOf(result))
-          entry.isError = result.isError === true
-        } catch (error) {
-          // A throwing tool still gets its time recorded, and its message is what the model reads
-          entry.output = messageOf(error)
-          entry.isError = true
-        } finally {
-          entry.durationMs = Math.round(performance.now() - startedAt)
-        }
-
-        const response = toolResponseOf(
-          entry.call.name,
-          entry.output ?? '',
-          entry.isError === true,
-          entry.call.arguments,
-          entry.images ?? [],
-        )
-        const post = await dispatch(
-          entry.isError === true ? 'PostToolUseFailure' : 'PostToolUse',
-          toolHookInput(entry.call, id, host.cwd, { tool_response: response }),
-          runHookCtx(controller.signal, roots, host.cwd),
-        )
-
-        if (post.updatedToolOutput !== undefined && entry.isError !== true) {
-          entry.output = post.updatedToolOutput
-        }
-
-        if (post.blockReason) {
-          entry.output = `${entry.output ?? ''}\n\n[hook] ${post.blockReason}`
-        }
-
-        if (post.additionalContext.length) {
-          hookToolContexts.set(entry.call.id, post.additionalContext.join('\n\n'))
-        }
-      }
 
       const planned: PlannedCall[] = []
 
       for (const call of calls) {
-        planned.push(await planCall(call))
+        planned.push(await gate.clear(call, { signal: controller.signal }))
       }
 
       // A tool that asks the user runs after the batch: the session has one pause slot
@@ -2035,17 +1917,22 @@ const executeRun = async (
       await runLimited(
         ready.filter((entry) => !asks(entry)),
         toolConcurrency,
-        runCall,
+        (entry) => gate.run(entry, { signal: controller.signal }),
       )
 
       for (const entry of ready.filter(asks)) {
-        await runCall(entry)
+        await gate.run(entry, { signal: controller.signal })
       }
 
       // Results are recorded in call order, whatever order they finished in: a transcript only reads
       // back if every call is followed by its own result
+      // A script's last transition may still be queued for the end of the tick
+      flushNestedShows()
+
       for (const entry of planned) {
-        const hookText = hookToolContexts.get(entry.call.id)
+        const hookText = [entry.hookContext, nested.takeHookContext(entry.call.id)]
+          .filter(Boolean)
+          .join('\n\n')
         const output = hookText
           ? `${entry.output ?? ''}\n\n<system-reminder>${hookText.replace(/</g, '&lt;')}</system-reminder>`
           : (entry.output ?? '')
@@ -2152,6 +2039,9 @@ const executeRun = async (
 
   // The last tokens may still be buffered; the state below carries the whole reply
   flushDelta()
+
+  // A script cut off by the stop may still have a call queued for the end of the tick
+  flushNestedShows()
 
   // Close tools that never returned, so the card stops spinning and the transcript has a result
   const closed = withOpenToolsClosed(parts)

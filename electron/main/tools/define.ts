@@ -67,7 +67,7 @@ type ToolDefinition<TSchema extends z.ZodType> = {
   execute: (
     params: z.infer<TSchema>,
     host: ToolHost,
-    options: { signal?: AbortSignal },
+    options: { signal?: AbortSignal; toolCallId: string },
   ) => Promise<AgentToolResult<unknown>>
 }
 
@@ -85,14 +85,14 @@ export const defineTool = <TSchema extends z.ZodType>(
     label: definition.label,
     description: definition.description,
     parameters: parametersOf(definition.schema),
-    execute: async (_toolCallId, params, signal) => {
+    execute: async (toolCallId, params, signal) => {
       const parsed = definition.schema.safeParse(params)
 
       if (!parsed.success) {
         throw invalidArguments(definition.name, parsed.error)
       }
 
-      return definition.execute(parsed.data, host, { signal })
+      return definition.execute(parsed.data, host, { signal, toolCallId })
     },
   }),
 })

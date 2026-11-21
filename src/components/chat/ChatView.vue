@@ -17,7 +17,7 @@ import ITablerDownload from '~icons/tabler/download'
 import ITablerPlayerPlay from '~icons/tabler/player-play'
 import ITablerReload from '~icons/tabler/reload'
 import ITablerUpload from '~icons/tabler/upload'
-import { imagesOf, outputRateOf } from '../../../shared/chat/chat.js'
+import { imagesOf, outputRateOf, promptTextOf } from '../../../shared/chat/chat.js'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
 import { renameChatSession, setChatArchived } from '../../composables/chat/conversations.js'
 import { bindImageViewer, imageViewerItems } from '../../composables/chat/image-viewer.js'
@@ -169,7 +169,7 @@ const tocEntries = computed<ChatTocEntry[]>(() => {
       const images = imagesOf(item).length
       entries.push({
         id: item.id,
-        label: item.content || t('chat.imageCount', { count: images }),
+        label: promptTextOf(item) || t('chat.imageCount', { count: images }),
         index,
       })
     }
@@ -591,7 +591,7 @@ onMounted(() => {
             <ChatReply v-if="item.role === 'assistant'" :message-id="item.id" :parts="item.parts" />
 
             <div v-else class="flex flex-col gap-2">
-              <template v-if="item.content">{{ item.content }}</template>
+              <template v-if="promptTextOf(item)">{{ promptTextOf(item) }}</template>
 
               <ChatImageChips
                 v-if="imagesOf(item).length"
@@ -733,7 +733,7 @@ onMounted(() => {
                 variant="ghost"
                 class="text-gray-900"
                 :title="t('chat.rollback')"
-                @click="openRollback({ id: item.id, content: item.content })"
+                @click="openRollback({ id: item.id, content: promptTextOf(item) })"
               >
                 <ITablerArrowBackUp />
               </PButton>
@@ -755,7 +755,7 @@ onMounted(() => {
                 size="xxs"
                 variant="ghost"
                 class="text-gray-900"
-                :content="item.content"
+                :content="promptTextOf(item)"
                 :title="t('chat.copy')"
               />
             </template>

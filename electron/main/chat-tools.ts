@@ -1,4 +1,4 @@
-import type { ChatImage, ChatUsage } from '../../shared/chat/chat.js'
+import type { ChatImage } from '../../shared/chat/chat.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
 import { maxChatImageBytes, maxChatImages } from '../../shared/chat/chat.js'
@@ -18,8 +18,12 @@ export type PlannedCall = {
   output?: string
   isError?: boolean
   durationMs?: number
-  /** What a tool that runs its own model spent, reported through its result details. */
-  usage?: ChatUsage
+  /** The call was refused before it ran, so a nested caller can tell a denial from a failure. */
+  refused?: boolean
+  /** What PostToolUse added for this call; the run folds it into the result it records. */
+  hookContext?: string
+  /** Machine-readable result, when the tool declared an `outputSchema`. */
+  structured?: unknown
   /** Images the call returned; the words of the result are in `output`. */
   images?: ChatImage[]
 }
@@ -48,6 +52,84 @@ export const runLimited = async <T>(
   }
 
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()))
+}
+
+/**
+ * A counting semaphore for calls that arrive one at a time. `runLimited` needs the whole list up
+ * front, which a script's calls do not give us; the release it hands back is idempotent so a caller
+ * can free the slot in a `finally` without racing the abort it caught.
+ */
+export type Limiter = {
+  /** Rejects with an `AbortError`-named error when `signal` fires while waiting. */
+  acquire: (signal?: AbortSignal) => Promise<() => void>
+}
+
+const abortedWhileWaiting = () => {
+  const error = new Error('The call was aborted while waiting for a free slot.')
+  error.name = 'AbortError'
+
+  return error
+}
+
+export const createLimiter = (limit: number): Limiter => {
+  let active = 0
+  const waiting: { grant: () => void; abort: (error: Error) => void }[] = []
+
+  const admit = () => {
+    while (waiting.length > 0 && active < limit) {
+      active += 1
+      waiting.shift()?.grant()
+    }
+  }
+
+  const acquire = (signal?: AbortSignal) =>
+    new Promise<() => void>((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(abortedWhileWaiting())
+
+        return
+      }
+
+      let released = false
+      const release = () => {
+        if (released) {
+          return
+        }
+
+        released = true
+        active -= 1
+        admit()
+      }
+
+      const entry = {
+        grant: () => {
+          cleanup()
+          resolve(release)
+        },
+        abort: (error: Error) => {
+          cleanup()
+          reject(error)
+        },
+      }
+
+      const onAbort = () => entry.abort(abortedWhileWaiting())
+      const cleanup = () => {
+        signal?.removeEventListener('abort', onAbort)
+
+        const at = waiting.indexOf(entry)
+
+        if (at >= 0) {
+          waiting.splice(at, 1)
+        }
+      }
+
+      // One abort listener per waiter: a shared listener would have to scan the queue on every fire
+      signal?.addEventListener('abort', onAbort, { once: true })
+      waiting.push(entry)
+      admit()
+    })
+
+  return { acquire }
 }
 
 export const toolOutputOf = (result: AgentToolResult<unknown>) =>

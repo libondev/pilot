@@ -27,7 +27,7 @@ export const exploreModule = defineTool({
       'A self-contained task: what to find, where to look, and what the answer should contain.',
     ),
   }),
-  execute: async (params, host) => {
+  execute: async (params, host, { signal }) => {
     if (!host.explore) {
       return {
         content: [
@@ -40,7 +40,7 @@ export const exploreModule = defineTool({
       }
     }
 
-    const result = await host.explore(params.prompt)
+    const result = await host.explore(params.prompt, signal)
 
     return {
       content: [{ type: 'text', text: result.text }],

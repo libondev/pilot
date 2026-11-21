@@ -3,7 +3,9 @@ import type { ChatApprovalDecision, ChatPart, ChatToolPart } from '../../../shar
 import PCodeBlock from 'pxd/components/code-block'
 import { computed, ref } from 'vue'
 import { sourcesOf } from '../../../shared/chat/tool-sources.js'
+import { codemodeName } from '../../../shared/tools/codemode.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+import ChatCodemodeCall from './ChatCodemodeCall.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 import ChatOutputImage from './ChatOutputImage.vue'
 import ChatSources from './ChatSources.vue'
@@ -36,6 +38,13 @@ const approval = computed(() => chat.approval.value)
 
 /** This row is the card, not the call: the answer arrives before the call has an output. */
 const pendingApproval = computed(() => heldForApproval(props.part, approval.value, props.streaming))
+
+/** A call a script asked for says so, even though the card sits on the script's row. */
+const approvalTitle = computed(() =>
+  approval.value?.via
+    ? t('chat.approval.nestedTitle', { tool: approval.value.tool })
+    : t('chat.approval.title'),
+)
 
 /** The slot replaces the block pxd used to render, and that block pretty-printed JSON. */
 const codeOf = (output: string) => {
@@ -96,8 +105,8 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
 
   <PApprovalCard
     v-else-if="pendingApproval"
-    :aria-label="t('chat.approval.title')"
-    :title="t('chat.approval.title')"
+    :aria-label="approvalTitle"
+    :title="approvalTitle"
     :description="t(`chat.approval.reasons.${approval!.reason}`)"
     :command="approval!.command"
     :variant="approval!.reason === 'dangerous' ? 'error' : 'warning'"
@@ -109,7 +118,10 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
   />
 
   <template v-else-if="part.type === 'tool'">
+    <ChatCodemodeCall v-if="part.name === codemodeName" :part="part" :streaming="streaming" />
+
     <PToolCall
+      v-else
       variant="simple"
       :title="part.name"
       :status="toolStatus(part, streaming)"

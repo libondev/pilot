@@ -4,6 +4,7 @@ import { advisorModule } from './advisor.js'
 import { askUserModule } from './ask-user.js'
 import { browserModule } from './browser.js'
 import { builtinModules } from './builtins.js'
+import { codemodeModule } from './codemode.js'
 import { exploreModule } from './explore.js'
 import { findModule } from './find.js'
 import { pilotConfigModule } from './pilot-config.js'
@@ -29,6 +30,7 @@ const builtinToolModules: readonly ToolModule[] = [
   todoListModule,
   pilotConfigModule,
   pilotUiModule,
+  codemodeModule,
   exploreModule,
   advisorModule,
 ]

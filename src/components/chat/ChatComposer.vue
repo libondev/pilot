@@ -806,7 +806,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         <ITablerMessage2Pause class="shrink-0 text-foreground-secondary" />
 
         <span class="flex-1 truncate">
-          {{ item.text || t('chat.imageCount', { count: item.images.length }) }}
+          {{ item.display || item.text || t('chat.imageCount', { count: item.images.length }) }}
         </span>
 
         <PButton

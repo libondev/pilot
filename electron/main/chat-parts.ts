@@ -1,4 +1,10 @@
-import type { ChatPart, ChatPicture, ChatSource, ChatToolPart } from '../../shared/chat/chat.js'
+import type {
+  ChatNestedCall,
+  ChatPart,
+  ChatPicture,
+  ChatSource,
+  ChatToolPart,
+} from '../../shared/chat/chat.js'
 import type { ToolCall } from '@earendil-works/pi-ai'
 
 /**
@@ -167,21 +173,63 @@ export const withToolOutput = (
   return { parts: parts.map((entry, at) => (at === index ? grown : entry)), grown }
 }
 
+/**
+ * A call a script made, drawn inside the card of the tool that ran it. Like a source card this is
+ * display only, so the parent's own output and timing stay as they are; the call is matched by id so
+ * a later update replaces the line instead of appending a second one.
+ */
+export const withNestedCall = (
+  parts: readonly ChatPart[],
+  parentId: string,
+  call: ChatNestedCall,
+): Folded => {
+  const index = parts.findIndex((part) => part.type === 'tool' && part.id === parentId)
+  const part = parts[index]
+
+  if (part?.type !== 'tool') {
+    return unchanged(parts)
+  }
+
+  const calls = part.calls ?? []
+  const at = calls.findIndex((entry) => entry.id === call.id)
+  const next = at < 0 ? [...calls, call] : calls.map((entry, i) => (i === at ? call : entry))
+  const grown: ChatToolPart = { ...part, calls: next }
+
+  return { parts: parts.map((entry, i) => (i === index ? grown : entry)), grown }
+}
+
 /** The line a call gets when the run ended before the tool said anything. */
 export const unclosedToolOutput = '[aborted before the tool returned a result]'
 
 /**
  * Calls still running when a run ends. The card would spin forever and a replay has no result to
- * pair with the call, so each one is closed with a note.
+ * pair with the call, so each one is closed with a note. A call inside a script is closed the same
+ * way: its parent's card would otherwise keep saying "running" for a run that is gone.
  */
 export const withOpenToolsClosed = (parts: readonly ChatPart[]) => {
   const closed: ChatToolPart[] = []
   const next = parts.map((part) => {
-    if (part.type !== 'tool' || part.output !== undefined) {
+    if (part.type !== 'tool') {
       return part
     }
 
-    const grown: ChatToolPart = { ...part, output: unclosedToolOutput, isError: true }
+    const stale = part.calls?.some((call) => call.status === 'running') === true
+    const calls = stale
+      ? part.calls?.map((call) =>
+          call.status === 'running' ? { ...call, status: 'cancelled' as const } : call,
+        )
+      : part.calls
+    const open = part.output === undefined
+
+    if (!open && !stale) {
+      return part
+    }
+
+    const grown: ChatToolPart = {
+      ...part,
+      ...(open ? { output: unclosedToolOutput, isError: true } : {}),
+      ...(calls ? { calls } : {}),
+    }
 
     closed.push(grown)
 

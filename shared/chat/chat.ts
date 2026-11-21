@@ -332,6 +332,20 @@ export type ChatFileChange = {
   fromHead?: boolean
 }
 
+/**
+ * One call a tool's script made. Display only: it rides with the parent's part so a long script is
+ * not one silent step, and it is never replayed to the model — the script's output is what reached
+ * the context.
+ */
+export type ChatNestedCall = {
+  id: string
+  name: string
+  /** Compressed arguments, truncated for display. */
+  args: string
+  status: 'running' | 'ok' | 'error' | 'denied' | 'cancelled'
+  durationMs?: number
+}
+
 /** One run can hold several of these in order: a reply may think, answer, call a tool and answer again. */
 export type ChatPart =
   | {
@@ -370,6 +384,8 @@ export type ChatPart =
        * display aid: the model reads `output`, and the transcript never replays these.
        */
       sources?: ChatSource[]
+      /** Calls this tool's script made; display only, like `sources`. */
+      calls?: ChatNestedCall[]
     }
   | {
       /** An image the user attached to a prompt; the text of the prompt stays in `content`. */
@@ -498,6 +514,9 @@ export const imagesOf = (message: ChatMessage): ChatImagePart[] =>
 export const outputImagePartsOf = (message: ChatMessage): ChatOutputImagePart[] =>
   (message.parts ?? []).filter((part): part is ChatOutputImagePart => part.type === 'output-image')
 
+/** A prompt as the reader sees it: the command shorthand when there is one, else the sent text. */
+export const promptTextOf = (message: ChatMessage) => message.display ?? message.content
+
 export type ChatMessage = {
   id: string
   role: ChatRole
@@ -508,6 +527,11 @@ export type ChatMessage = {
   seq: number
   /** Concatenated text parts; the only content of a reply stored before parts existed. */
   content: string
+  /**
+   * The prompt as the reader wrote it, when it is not what the model was sent: a `/` command keeps
+   * `/name args` on screen while `content` and the transcript carry its expansion. Absent otherwise.
+   */
+  display?: string
   createdAt: string
   /** An assistant turn's steps, or a prompt's images; absent on rows from before parts. */
   parts?: ChatPart[]
@@ -734,6 +758,8 @@ export type ChatApprovalPause = {
   requestId: string
   partId: string
   tool: string
+  /** Set when a tool's script asked for the call: the tool whose row carries the card. */
+  via?: string
   /** Command or path lines the card shows. */
   command: string[]
   reason: ChatApprovalReason
@@ -952,6 +978,21 @@ const isPart = (value: unknown): value is ChatPart => {
             typeof image.id === 'string' &&
             isChatImageMimeType(image.mimeType) &&
             isPictureData(image.data),
+        ))) &&
+    (value.calls === undefined ||
+      (Array.isArray(value.calls) &&
+        value.calls.every(
+          (call) =>
+            isRecord(call) &&
+            typeof call.id === 'string' &&
+            typeof call.name === 'string' &&
+            typeof call.args === 'string' &&
+            (call.status === 'running' ||
+              call.status === 'ok' ||
+              call.status === 'error' ||
+              call.status === 'denied' ||
+              call.status === 'cancelled') &&
+            (call.durationMs === undefined || typeof call.durationMs === 'number'),
         )))
   )
 }

@@ -25,6 +25,7 @@ import {
   maxChatImages,
   modelValueOf,
   parseModelValue,
+  promptTextOf,
   sameModel,
 } from '../../../shared/chat/chat.js'
 import { AppError } from '../../../shared/core/app-error.js'
@@ -49,7 +50,14 @@ import { clearRequestError, rememberLastChat } from './state.js'
 /** An image in the box: the transport shape plus a key the preview list is rendered by. */
 export type ChatAttachment = ChatImage & { id: string }
 
-export type ChatQueueItem = { id: string; text: string; images: readonly ChatImage[] }
+export type ChatQueueItem = {
+  id: string
+  /** What the model is sent, already expanded. */
+  text: string
+  /** The box's shorthand when it differs from `text`: a `/` command and its arguments. */
+  display?: string
+  images: readonly ChatImage[]
+}
 
 /** The events a page applies itself; the ones about the lists are handled app-wide. */
 export type ChatSessionEvent = Extract<
@@ -405,9 +413,11 @@ export const createChatSession = () => {
       images: composerImages.value,
     }
     composerEdit.value = { messageId: message.id }
-    composerText.value = message.content
+    // A command keeps its shorthand here too: sending re-expands it against the templates of the day
+    const shown = promptTextOf(message)
+    composerText.value = shown
     // A stored message is plain text: the box needs the escaped markup it renders, not a chip form
-    composerHtml.value = escapePlainTextAsHtml(message.content)
+    composerHtml.value = escapePlainTextAsHtml(shown)
 
     editImagesReady = Promise.all(
       imagesOf(message).map(async (part) => ({
@@ -783,6 +793,8 @@ export const createChatSession = () => {
     fromSuggestion = false,
     /** The box was already handed over for this message, so a failed send has to put it back. */
     handedOver = false,
+    /** The box's shorthand, when it differs from `value`: a `/` command and its expansion. */
+    display = '',
   ): Promise<string | null> => {
     // An edit reads the prompt's images back before it starts; sending first would drop them
     if (composerEdit.value) {
@@ -797,6 +809,9 @@ export const createChatSession = () => {
     const images = fromSuggestion
       ? []
       : payloadImages(fromQueue || handedOver ? queued : composerImages.value)
+    // The model reads `value`, which is already expanded; what the reader wrote survives beside it so
+    // the bubble can keep showing `/name args` instead of the template it stood for.
+    const shown = (display || (html ? mentionHtmlToText(html) : '')).trim()
 
     // A run cannot start without a model, so a draft needs one picked before its first message
     if (!api || !current || !model || (!value.trim() && !images.length)) {
@@ -831,10 +846,18 @@ export const createChatSession = () => {
 
         await runSettled()
 
-        return send(value, html, fromQueue, images, fromSuggestion, true)
+        return send(value, html, fromQueue, images, fromSuggestion, true, shown)
       }
 
-      queue.value = [...queue.value, { id: crypto.randomUUID(), text: value.trim(), images }]
+      queue.value = [
+        ...queue.value,
+        {
+          id: crypto.randomUUID(),
+          text: value.trim(),
+          ...(shown ? { display: shown } : {}),
+          images,
+        },
+      ]
 
       // A queued item never was in the box: clearing it would wipe what the user is typing meanwhile
       if (!fromQueue) {
@@ -856,6 +879,7 @@ export const createChatSession = () => {
           composerEdit.value.messageId,
           value,
           images,
+          shown || undefined,
         )
 
         composerText.value = ''
@@ -897,8 +921,9 @@ export const createChatSession = () => {
             current.session.effort,
             value,
             images,
+            shown || undefined,
           )
-        : await api.chat.send(current.session.id, value, images)
+        : await api.chat.send(current.session.id, value, images, shown || undefined)
 
       draft.value = false
       // The draft is a stored conversation now: the next empty page needs an id of its own
@@ -1270,7 +1295,7 @@ export const createChatSession = () => {
 
     queue.value = queue.value.filter((entry) => entry.id !== id)
     dropEdit()
-    setComposer(item.text)
+    setComposer(item.display ?? item.text)
     addAttachments(item.images)
   }
 
@@ -1286,7 +1311,10 @@ export const createChatSession = () => {
       // Only a failed send leaves a queue with no run to cut, and it has to be drained by hand
       queue.value = queue.value.filter((entry) => entry.id !== id)
 
-      if (!(await send(item.text, '', true, item.images)) && !streaming.value) {
+      if (
+        !(await send(item.text, '', true, item.images, false, false, item.display)) &&
+        !streaming.value
+      ) {
         queue.value = [item, ...queue.value]
       }
 
@@ -1348,7 +1376,7 @@ export const createChatSession = () => {
 
           queue.value = queue.value.slice(1)
 
-          if (await send(next.text, '', true, next.images)) {
+          if (await send(next.text, '', true, next.images, false, false, next.display)) {
             continue
           }
 
@@ -1379,7 +1407,9 @@ export const createChatSession = () => {
     // putting them back into the draft keeps them for the next open.
     if (queue.value.length) {
       setComposer(
-        [...queue.value.map((item) => item.text), composerText.value].filter(Boolean).join('\n'),
+        [...queue.value.map((item) => item.display ?? item.text), composerText.value]
+          .filter(Boolean)
+          .join('\n'),
       )
       addAttachments(queue.value.flatMap((item) => item.images))
       queue.value = []

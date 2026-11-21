@@ -93,6 +93,8 @@
     "steps": {
       "count": "{count} 个步骤",
       "tools": "{count} 次工具调用",
+      "countWithCalls": "{count} 个步骤 · {calls} 次嵌套调用",
+      "toolsWithCalls": "{count} 次工具调用 · {calls} 次嵌套",
       "thoughts": "{count} 段思考",
       "failed": "{count} 个失败",
       "images": "{count} 张图片"
@@ -125,6 +127,16 @@
     "copy": "复制回复",
     "sources": {
       "title": "来源"
+    },
+    "codemode": {
+      "calls": "{count} 次嵌套调用",
+      "status": {
+        "running": "运行中",
+        "ok": "完成",
+        "error": "失败",
+        "denied": "被拒绝",
+        "cancelled": "已取消"
+      }
     },
     "changes": {
       "title": "本轮改动 {count} 个文件",
@@ -240,6 +252,7 @@
     },
     "approval": {
       "title": "执行此操作？",
+      "nestedTitle": "允许脚本调用 {tool}？",
       "always": "始终允许",
       "confirm": "批准后这次工具调用会在你的机器上执行",
       "reasons": {
@@ -1054,6 +1067,10 @@
     "bash": {
       "description": "在工作区内执行 shell 命令",
       "label": "执行命令"
+    },
+    "codemode": {
+      "description": "运行一段调用其它工具的 JavaScript，只把脚本的输出返回给模型",
+      "label": "运行代码"
     },
     "edit": {
       "description": "替换已读取文件中的文本",

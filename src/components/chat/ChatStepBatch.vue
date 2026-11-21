@@ -41,9 +41,18 @@ const pictures = computed(() => mediaImagesOf(props.media ?? []).length)
 const title = computed(() => {
   const count = props.parts.length
   const tools = toolParts.value.length
+  // A script's own calls are the work this batch actually did, so they belong in the summary
+  const calls = toolParts.value.reduce((total, part) => total + (part.calls?.length ?? 0), 0)
 
   if (tools === 0) {
     return t('chat.steps.thoughts', { count })
+  }
+
+  if (calls > 0) {
+    return t(tools === count ? 'chat.steps.toolsWithCalls' : 'chat.steps.countWithCalls', {
+      count: tools === count ? tools : count,
+      calls,
+    })
   }
 
   return tools === count ? t('chat.steps.tools', { count }) : t('chat.steps.count', { count })

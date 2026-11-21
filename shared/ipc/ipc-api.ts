@@ -340,12 +340,19 @@ export type ElectronApi = {
       /** Empty when the prompt is only images. */
       text: string,
       images: readonly ChatImage[],
+      /** The prompt as the box showed it, when a `/` command expanded into something else. */
+      display?: string,
     ) => Promise<ChatSessionState>
     /**
      * Starts a run and replies with the state it started from, whose `partial` is still empty. The
      * reply can arrive after the first `delta`, so callers merge it rather than treat it as newer.
      */
-    send: (id: string, text: string, images: readonly ChatImage[]) => Promise<ChatSessionState>
+    send: (
+      id: string,
+      text: string,
+      images: readonly ChatImage[],
+      display?: string,
+    ) => Promise<ChatSessionState>
     /** Cuts the last reply and runs the prompt before it again. */
     regenerate: (id: string) => Promise<ChatSessionState>
     /** Appends to the last reply instead of writing a new one. */
@@ -362,6 +369,7 @@ export type ElectronApi = {
       messageId: string,
       text: string,
       images: readonly ChatImage[],
+      display?: string,
     ) => Promise<ChatSessionState>
     /**
      * Rewinds to a prompt: the conversation from it onwards, the files the turns after it changed, or

@@ -27,7 +27,7 @@ export const advisorModule = defineTool({
       'What you want reviewed or decided, and why it is not obvious. The advisor already sees this conversation, so do not repeat it.',
     ),
   }),
-  execute: async (params, host) => {
+  execute: async (params, host, { signal }) => {
     if (!host.advise) {
       return {
         content: [
@@ -40,7 +40,7 @@ export const advisorModule = defineTool({
       }
     }
 
-    const result = await host.advise(params.question)
+    const result = await host.advise(params.question, signal)
     const note = result.trimmed ? 'The advisor read only the newest part of this conversation.' : ''
 
     return {

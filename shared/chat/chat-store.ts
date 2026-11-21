@@ -103,6 +103,7 @@ type MessageRow = {
   model_id: string | null
   parts: string | null
   transcript: string | null
+  display: string | null
   created_at: string
   error: string | null
   interrupted: number
@@ -238,6 +239,7 @@ const messageOf = (row: MessageRow): ChatMessage => {
     seq: row.seq,
     role: roleOf(row.role),
     content: textContentOf(parts ?? []),
+    ...(row.display ? { display: row.display } : {}),
     createdAt: row.created_at,
     ...(parts?.length ? { parts } : {}),
     ...(error ? { error } : {}),
@@ -460,6 +462,8 @@ type NewMessage = {
   role: ChatRole
   /** The plain text of the message, stored as its first text part. */
   text: string
+  /** What the reader typed, when it differs from `text` (a `/` command and its expansion). */
+  display?: string
   createdAt: string
   parts?: ChatPart[]
   error?: string
@@ -494,7 +498,7 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
   db.prepare(
     `insert into messages (${messagesColumns})
      values (?, ?, (select coalesce(max(seq), 0) + 1 from messages where session_id = ?),
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.sessionId,
@@ -521,6 +525,8 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     message.variantIndex ?? 0,
     message.variantCount ?? 1,
     message.transcript ?? null,
+    // The shorthand is only worth storing when it says something the sent text does not
+    message.display && message.display !== message.text ? message.display : null,
   )
 
   storeParts(db, message.id, parts, 'merge')
@@ -567,7 +573,7 @@ export const readChatSession = (
 
   const messages = db
     .prepare(
-      `select id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped,
+      `select id, seq, role, provider_id, model_id, parts, display, created_at, error, interrupted, stopped,
               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
               total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms, ttft_ms,
               variant_index, variant_count
@@ -905,6 +911,8 @@ export type BeginRunInput = {
   replyId: string
   /** May be empty: a prompt that carries images needs no words. */
   prompt: string
+  /** What the box showed, when it differs from `prompt`: a `/` command and its expansion. */
+  display?: string
   /** Stored on the prompt's row as parts, which is also what the replay reads them back from. */
   images?: readonly ChatImage[]
 }
@@ -970,6 +978,7 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
     sessionId,
     role: 'user',
     text: prompt,
+    ...(input.display ? { display: input.display } : {}),
     createdAt: now,
     ...(input.images?.length ? { parts: partsOfImages(input.images) } : {}),
   })
@@ -1134,7 +1143,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       .all(sourceId, untilSeq) as MessageRow[]
     const insert = db.prepare(
       `insert into messages (${messagesColumns})
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     // The copy keeps the part ids its parts JSON names, so only the message id has to change
     const copyImages = db.prepare(
@@ -1177,6 +1186,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
         row.variant_count,
         // The copy replays the same messages: its part ids are kept, so the refs still resolve
         row.transcript,
+        row.display,
       )
       copyImages.run(copyId, row.id)
     }
@@ -1254,6 +1264,8 @@ export type ChatArchive = {
     parts: ChatPart[]
     /** What the row sends to the model; absent from a file written before it was stored. */
     transcript?: string
+    /** The prompt as it was shown, when that differs from what was sent. */
+    display?: string
     createdAt: string
     error?: string
     interrupted?: boolean
@@ -1377,6 +1389,7 @@ export const exportChatSession = (sessionId: string): ChatArchive => {
       ...(row.model_id ? { modelId: row.model_id } : {}),
       parts: attachImages(parseChatParts(row.parts) ?? [], images.get(row.id)),
       ...(row.transcript ? { transcript: row.transcript } : {}),
+      ...(row.display ? { display: row.display } : {}),
       createdAt: row.created_at,
       ...(row.error ? { error: row.error } : {}),
       ...(row.interrupted ? { interrupted: true } : {}),
@@ -1490,6 +1503,7 @@ export const importChatSession = (archive: ChatArchive, fallbackTitle: string): 
         createdAt: message.createdAt || now,
         parts: message.parts,
         ...(message.transcript ? { transcript: message.transcript } : {}),
+        ...(message.display ? { display: message.display } : {}),
         ...(message.error ? { error: message.error } : {}),
         ...(message.interrupted ? { interrupted: true } : {}),
         ...(message.stopped ? { stopped: true } : {}),
@@ -1869,6 +1883,8 @@ export const beginEditRun = (input: {
   runId: string
   replyId: string
   text: string
+  /** What the box showed, when it differs from `text`: a `/` command and its expansion. */
+  display?: string
   /** The prompt's images as the box holds them: an edit replaces the row's parts with these. */
   images?: readonly ChatImage[]
 }) =>
@@ -1889,8 +1905,9 @@ export const beginEditRun = (input: {
       ...partsOfImages(input.images),
     ]
 
-    db.prepare('update messages set parts = ?, transcript = null where id = ?').run(
+    db.prepare('update messages set parts = ?, display = ?, transcript = null where id = ?').run(
       storeParts(db, input.messageId, parts, 'replace'),
+      input.display && input.display !== text ? input.display : null,
       input.messageId,
     )
     db.prepare('delete from messages where session_id = ? and seq > ?').run(sessionId, row.seq)
@@ -1936,6 +1953,8 @@ export type StartSessionInput = {
   model: ChatModelRef
   effort: ChatEffortLevel
   prompt: string
+  /** What the box showed, when it differs from `prompt`: a `/` command and its expansion. */
+  display?: string
   images?: readonly ChatImage[]
   runId: string
   replyId: string
@@ -1972,6 +1991,7 @@ export const startSession = (input: StartSessionInput) => {
       runId: input.runId,
       replyId: input.replyId,
       prompt: input.prompt,
+      ...(input.display ? { display: input.display } : {}),
       ...(input.images ? { images: input.images } : {}),
     })
 

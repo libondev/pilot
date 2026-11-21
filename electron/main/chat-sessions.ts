@@ -258,6 +258,24 @@ const asPrompt = (value: unknown, withImages: boolean) => {
   return value.trim()
 }
 
+/**
+ * The prompt as the box showed it. Optional, and dropped when it matches what is sent: a `/` command
+ * expands to its template for the model, while the reader keeps seeing `/name args`.
+ */
+const asDisplay = (value: unknown, prompt: string) => {
+  if (value === undefined || value === null) {
+    return undefined
+  }
+
+  if (typeof value !== 'string') {
+    throw invalidRequest('display')
+  }
+
+  const display = value.trim()
+
+  return display && display !== prompt ? display : undefined
+}
+
 const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/
 
 /**
@@ -533,9 +551,15 @@ const submitHooks = async (id: string, prompt: string): Promise<string> => {
   return outcome.additionalContext.join('\n\n')
 }
 
-const send = async (id: string, text: unknown, images: unknown): Promise<ChatSessionState> => {
+const send = async (
+  id: string,
+  text: unknown,
+  images: unknown,
+  display?: unknown,
+): Promise<ChatSessionState> => {
   const attached = asImages(images)
   const body = asPrompt(text, attached.length > 0)
+  const shown = asDisplay(display, body)
 
   if (isBusy(id)) {
     throw new AppError('chat.busy')
@@ -555,7 +579,14 @@ const send = async (id: string, text: unknown, images: unknown): Promise<ChatSes
     try {
       // The prompt and the lease are one transaction: from here on, a crash leaves a recoverable run
       // instead of a question with no answer.
-      beginRun({ sessionId: id, runId, replyId: randomUUID(), prompt: body, images: attached })
+      beginRun({
+        sessionId: id,
+        runId,
+        replyId: randomUUID(),
+        prompt: body,
+        ...(shown ? { display: shown } : {}),
+        images: attached,
+      })
     } catch (error) {
       throw failedFrom(error)
     }
@@ -575,9 +606,11 @@ const start = async (
   effort: unknown,
   text: unknown,
   images: unknown,
+  display?: unknown,
 ): Promise<ChatSessionState> => {
   const attached = asImages(images)
   const body = asPrompt(text, attached.length > 0)
+  const shown = asDisplay(display, body)
 
   if (isBusy(id)) {
     throw new AppError('chat.busy')
@@ -586,7 +619,7 @@ const start = async (
   // A draft that already became a session (a second submit, or an id restored after a restart) is
   // an ordinary send: re-creating it would discard the model the conversation is actually using.
   if (readSession(id)) {
-    return send(id, body, attached)
+    return send(id, body, attached, shown)
   }
 
   const hookContext = await submitHooks(id, body)
@@ -610,6 +643,7 @@ const start = async (
         runId,
         replyId: randomUUID(),
         prompt: body,
+        ...(shown ? { display: shown } : {}),
         images: attached,
       })
     } catch (error) {
@@ -739,6 +773,7 @@ const editResend = async (
   messageId: string,
   text: unknown,
   images: unknown,
+  display?: unknown,
 ): Promise<ChatSessionState> => {
   const attached = asImages(images)
 
@@ -751,6 +786,8 @@ const editResend = async (
   return withRunClaim(id, async (run) => {
     const { providers, provider } = await assertModel(session.model)
     const runId = randomUUID()
+    const body = asPrompt(text, attached.length > 0)
+    const shown = asDisplay(display, body)
 
     try {
       beginEditRun({
@@ -759,7 +796,8 @@ const editResend = async (
         runId,
         replyId: randomUUID(),
         // The box holds the prompt's own images too, so the edit replaces the row's parts with these
-        text: asPrompt(text, attached.length > 0),
+        text: body,
+        ...(shown ? { display: shown } : {}),
         images: attached,
       })
     } catch (error) {
@@ -1179,11 +1217,15 @@ export const registerChatSessions = () => {
       effort: unknown,
       text: unknown,
       images: unknown,
-    ) => start(asId(value), asId(containerId, 'container id'), model, effort, text, images),
+      display: unknown,
+    ) =>
+      start(asId(value), asId(containerId, 'container id'), model, effort, text, images, display),
   )
 
-  ipcMain.handle(ipcChannels.chat.send, (_event, value: unknown, text: unknown, images: unknown) =>
-    send(asId(value), text, images),
+  ipcMain.handle(
+    ipcChannels.chat.send,
+    (_event, value: unknown, text: unknown, images: unknown, display: unknown) =>
+      send(asId(value), text, images, display),
   )
 
   ipcMain.handle(ipcChannels.chat.regenerate, (_event, value: unknown) => regenerate(asId(value)))
@@ -1206,8 +1248,14 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(
     ipcChannels.chat.editResend,
-    (_event, value: unknown, messageId: unknown, text: unknown, images: unknown) =>
-      editResend(asId(value), asId(messageId, 'message id'), text, images),
+    (
+      _event,
+      value: unknown,
+      messageId: unknown,
+      text: unknown,
+      images: unknown,
+      display: unknown,
+    ) => editResend(asId(value), asId(messageId, 'message id'), text, images, display),
   )
 
   ipcMain.handle(ipcChannels.chat.rollbackPreview, (_event, value: unknown, messageId: unknown) =>

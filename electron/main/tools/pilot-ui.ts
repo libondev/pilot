@@ -64,8 +64,10 @@ const refused = (data: unknown) =>
   typeof data.error.message === 'string' &&
   data.error.message.startsWith('Refused')
 
+export const pilotUiName = 'pilot_ui'
+
 export const pilotUiModule = defineTool({
-  name: 'pilot_ui',
+  name: pilotUiName,
   label: 'Read and drive the interface',
   description: [
     "Read what Pilot's own window shows right now, and change a setting through its control: each component the page exposes, the name a person reads, its value and whether it is disabled.",

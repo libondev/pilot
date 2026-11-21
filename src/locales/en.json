@@ -93,6 +93,8 @@
     "steps": {
       "count": "{count} steps",
       "tools": "{count} tool calls",
+      "countWithCalls": "{count} steps · {calls} nested calls",
+      "toolsWithCalls": "{count} tool calls · {calls} nested",
       "thoughts": "{count} thoughts",
       "failed": "{count} failed",
       "images": "{count} images"
@@ -125,6 +127,16 @@
     "copy": "Copy reply",
     "sources": {
       "title": "Sources"
+    },
+    "codemode": {
+      "calls": "{count} nested call | {count} nested calls",
+      "status": {
+        "running": "Running",
+        "ok": "Done",
+        "error": "Failed",
+        "denied": "Denied",
+        "cancelled": "Cancelled"
+      }
     },
     "changes": {
       "title": "{count} file changed | {count} files changed",
@@ -240,6 +252,7 @@
     },
     "approval": {
       "title": "Run this?",
+      "nestedTitle": "Run {tool} from a script?",
       "always": "Always allow",
       "confirm": "Approving runs this tool call on your machine.",
       "reasons": {
@@ -1054,6 +1067,10 @@
     "bash": {
       "description": "Execute shell commands inside the workspace.",
       "label": "Run commands"
+    },
+    "codemode": {
+      "description": "Run JavaScript that calls other tools, and return only what the script prints.",
+      "label": "Run code"
     },
     "edit": {
       "description": "Replace text in a file the assistant has read.",

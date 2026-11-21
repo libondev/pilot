@@ -11,6 +11,7 @@ import { isRecord } from '../../shared/core/guards.js'
 import { parseApprovalRules, withApprovalRule } from '../../shared/settings/approvals.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readSettingsOr, updateSettings } from '../../shared/settings/settings.js'
+import { codemodeName } from '../../shared/tools/codemode.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { logError } from './log.js'
 import { createPauseRegistry } from './pause-registry.js'
@@ -36,6 +37,9 @@ export type ApprovalVerdict = {
 
 /** Tools that ask on their own in the "partial" mode: they write, or they run anything. */
 const guardedTools = new Set(['bash', 'write', 'edit'])
+
+/** How much of a script the approval card shows before the reader opens the tool row. */
+const scriptPreviewLines = 20
 
 /**
  * Commands that ask even when a stored rule would let them through, and whose approval can never be
@@ -114,6 +118,13 @@ const displayOf = (
   args: Record<string, unknown>,
   resolvePath: (path: string) => ResolvedPath,
 ): string[] => {
+  // A script is judged by reading it, and its first lines say what it is about to do
+  if (tool === codemodeName) {
+    const script = typeof args.code === 'string' ? args.code.trim() : ''
+
+    return script ? script.split(/\r?\n/).slice(0, scriptPreviewLines) : []
+  }
+
   const configAction = configActionOf(tool, args)
 
   if (configAction) {

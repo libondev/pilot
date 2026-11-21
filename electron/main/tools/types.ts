@@ -43,6 +43,31 @@ export const pilotConfigWriteActions: ReadonlySet<string> = new Set([
   'mcp.delete',
 ])
 
+/** What a tool declares: enough for another tool to call it without holding its `execute`. */
+export type ToolDeclaration = Pick<
+  AgentTool<any>,
+  'name' | 'description' | 'parameters' | 'outputSchema'
+>
+
+/** One tool call a script asked for, on behalf of the tool that is running it. */
+export type NestedCallInput = {
+  parentId: string
+  parentTool: string
+  name: string
+  args: unknown
+  /** The script's own toolbox signal: script end, timeout and the user's stop all abort it. */
+  signal: AbortSignal
+}
+
+/** What a nested call resolved to; `isError` is a result, not a rejection. */
+export type NestedCallOutcome = {
+  output: string
+  isError: boolean
+  structured?: unknown
+  /** Pictures the tool returned, so a script can show them with `image()`. */
+  images?: readonly { mimeType: string; data: string }[]
+}
+
 /** What a tool may use from the run it belongs to. Injected, never imported. */
 export type ToolHost = {
   sessionId?: string
@@ -71,14 +96,26 @@ export type ToolHost = {
   setTodos: (todos: ChatTodo[]) => void | Promise<void>
   /**
    * Runs a read-only sub-agent and returns its conclusion. Absent where there is no model to run
-   * one with, which is how the explore tool knows it cannot work here.
+   * one with, which is how the explore tool knows it cannot work here. `signal` is the calling
+   * tool's own, so a script that ends or times out also ends the sub-agent.
    */
-  explore?: (prompt: string) => Promise<{ text: string; steps: number }>
+  explore?: (prompt: string, signal?: AbortSignal) => Promise<{ text: string; steps: number }>
   /**
    * Consults the advisor model with the conversation so far. Absent outside a run, which is how the
    * advisor tool knows it has nothing to consult.
    */
-  advise?: (question: string) => Promise<{ text: string; trimmed: boolean }>
+  advise?: (question: string, signal?: AbortSignal) => Promise<{ text: string; trimmed: boolean }>
+  /**
+   * The tools this run can execute, already filtered by the user's modes: declarations only, so a
+   * tool that runs a script cannot reach another tool's `execute` and skip the gate. Absent outside
+   * a run, which is how `codemode` knows it has nothing to call.
+   */
+  callable?: () => readonly ToolDeclaration[]
+  /**
+   * Runs another tool as this one's child, through the same policy, hooks, approval card and
+   * snapshot a direct call gets. A tool failure is a result, not a rejection.
+   */
+  callTool?: (input: NestedCallInput) => Promise<NestedCallOutcome>
 }
 
 export type ToolModule = {

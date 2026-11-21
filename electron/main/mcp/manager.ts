@@ -6,7 +6,7 @@ import type {
 } from '../../../shared/mcp/mcp-schema.js'
 import type { Settings } from '../../../shared/settings/settings-schema.js'
 import type { ToolModule } from '../tools/types.js'
-import type { AgentToolResult } from '@earendil-works/pi-agent-core'
+import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { Tool } from '@earendil-works/pi-ai'
 import type { McpTransport, Tool as McpServerTool } from '@earendil-works/pi-mcp'
 import {
@@ -54,6 +54,8 @@ type McpTool = {
   original: string
   description: string
   inputSchema: Record<string, unknown>
+  /** The shape of `structuredContent`; absent when the server declares none. */
+  outputSchema?: Record<string, unknown>
 }
 
 type Connection = {
@@ -235,6 +237,7 @@ const toolEntries = (serverId: string, tools: readonly McpServerTool[]): McpTool
       '[description truncated]',
     ),
     inputSchema: isRecord(entry.inputSchema) ? entry.inputSchema : { type: 'object' },
+    ...(isRecord(entry.outputSchema) ? { outputSchema: entry.outputSchema } : {}),
   }))
 
 /**
@@ -448,6 +451,12 @@ const invoke = async (id: string, tool: McpTool, args: unknown) => {
   return {
     content: contentOf(result.content as readonly { type: string }[]),
     details: { server: id, tool: tool.original },
+    ...(result.structuredContent === undefined
+      ? {}
+      : {
+          structuredContent:
+            result.structuredContent as AgentToolResult<unknown>['structuredContent'],
+        }),
     ...(result.isError === true ? { isError: true } : {}),
   } satisfies AgentToolResult<unknown>
 }
@@ -483,6 +492,9 @@ export const mcpToolModules = (): ToolModule[] =>
         label: `${id}: ${tool.original}`,
         description: tool.description,
         parameters: tool.inputSchema as unknown as Tool['parameters'],
+        ...(tool.outputSchema
+          ? { outputSchema: tool.outputSchema as unknown as NonNullable<AgentTool['outputSchema']> }
+          : {}),
         execute: async (_toolCallId, params) => invoke(id, tool, params),
       }),
     })),

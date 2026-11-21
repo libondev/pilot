@@ -17,7 +17,7 @@ import { canonicalPath, parseWorkspaceRoots } from './workspace-file.js'
  * untouched, so they can still be inspected or deleted by hand.
  */
 
-const schemaVersion = 39
+const schemaVersion = 40
 
 // SQL cannot reference the TypeScript constant, so the check constraint is built from it: the level
 // list is declared once in shared/chat/chat.ts, and the database agrees with the parser by
@@ -76,7 +76,7 @@ export const sessionsColumns =
 
 // Shared by the live insert and the copy: a column added to the table has one list to join, not two.
 export const messagesColumns =
-  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms, ttft_ms, finished, variant_index, variant_count, transcript'
+  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms, ttft_ms, finished, variant_index, variant_count, transcript, display'
 
 const schema = `
 create table if not exists containers (
@@ -137,6 +137,10 @@ create table if not exists messages (
   -- rebuilding messages from the parts, so the bytes a provider cached cannot drift from the bytes the
   -- next turn sends. Null on rows written before it existed, which replay their plain text.
   transcript         text,
+  -- The prompt as the reader wrote it, when that differs from what was sent: a slash command keeps
+  -- its shorthand on screen while parts holds the expansion the model reads. Null on every other
+  -- row, and on every prompt written before the shorthand was kept.
+  display            text,
   unique (session_id, seq)
 ) strict;
 
@@ -307,6 +311,8 @@ const addedColumns = [
   { table: 'sessions', column: 'prune_before_seq', definition: 'integer' },
   // Null on every row written before the sent messages were stored; those replay their plain text.
   { table: 'messages', column: 'transcript', definition: 'text' },
+  // Null on every prompt written before the shorthand was kept: those show exactly what they sent.
+  { table: 'messages', column: 'display', definition: 'text' },
 ]
 
 const missingColumns = (db: DatabaseSync) =>
