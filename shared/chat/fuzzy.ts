@@ -1,9 +1,6 @@
 /**
- * The matching behind the input box's lists: a query is a subsequence of the label, and where it
- * lands decides the score — the start of the string or of a word beats the middle of a word, and
- * characters typed in one run beat characters scattered across the label.
- *
- * `positions` comes back so the renderer can mark what matched; it indexes into `text`.
+ * A query is a subsequence of the label; a match at a string or word start beats one mid-word, and a run
+ * of characters beats scattered ones. `positions` indexes into `text`, for marking what matched.
  */
 
 export type FuzzyMatch = {
@@ -41,14 +38,14 @@ export const fuzzyMatch = (text: string, query: string): FuzzyMatch | null => {
     score += 1
 
     if (positions.length > 1 && index === positions[positions.length - 2] + 1) {
-      // Typed in one run: the strongest signal that this is the intended label
+      // One run is the strongest signal that this is the intended label
       score += 5
     }
 
     if (index === 0) {
       score += 8
     } else if (SEPARATORS.has(haystack[index - 1])) {
-      // A word start, which is what someone typing `sm` for `src/main` is aiming at
+      // A word start, which is what `sm` for `src/main` aims at
       score += 6
     } else if (isUpper(text[index]) && isLower(text[index - 1])) {
       // camelCase boundary, read from the original text: lowercasing loses it
@@ -59,8 +56,7 @@ export const fuzzyMatch = (text: string, query: string): FuzzyMatch | null => {
   const first = positions[0]
   const last = positions[positions.length - 1]
 
-  // A match buried deep in a long path is a worse answer than one near the front, and one spread
-  // across the whole path is worse than a compact run
+  // Deep and spread-out matches are worse answers than near and compact ones
   score -= Math.min(first * 0.15, 5)
   score -= Math.min((last - first - (needle.length - 1)) * 0.2, 4)
 

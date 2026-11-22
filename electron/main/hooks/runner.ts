@@ -10,8 +10,8 @@ import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import { expandPlaceholders, hookVarsOf, type HookVars } from '../../../shared/hooks/paths.js'
 import { capOutput, parseStdout } from '../../../shared/hooks/protocol.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
-import { readSettings } from '../../../shared/settings/settings.js'
 import { callHookTool, whenMcpServerReady } from '../mcp/manager.js'
+import { currentSettings } from '../settings-store.js'
 import { runExplore } from '../subagent.js'
 import { hookModel } from './model.js'
 
@@ -139,8 +139,8 @@ const statusFor = (
     return 'blocked'
   }
 
-  // A null code is a process that died without a status; only handlers that have no exit code at
-  // all (http, mcp, model) leave it undefined and count as success
+  // A null code is a process that died without a status; only handlers with no exit code at all
+  // (http, mcp, model) leave it undefined and count as success
   const code = state.exitCode === null ? -1 : (state.exitCode ?? 0)
   const failed =
     state.timedOut === true || state.failure === true || Boolean(state.parseError) || code !== 0
@@ -315,8 +315,8 @@ const runCommand = async (
     child.on('close', resolve)
   })
   let graceTimer: ReturnType<typeof setTimeout> | undefined
-  // A kill that never lands must not hold a tool call open: give the process a fixed grace and then
-  // report the timeout regardless of whether `close` ever arrives
+  // A kill that never lands must not hold a tool call open: after a fixed grace the timeout is
+  // reported regardless of whether `close` arrives
   const exitCode = ctx.background
     ? await closePromise
     : await Promise.race([
@@ -389,7 +389,7 @@ const runHttp = async (
     : AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)])
 
   try {
-    const settings = readSettings()
+    const settings = currentSettings()
     const urls = settings[settingsKeys.hooks.allowedHttpHookUrls]
     const allowedUrls = Array.isArray(urls)
       ? urls.filter((url): url is string => typeof url === 'string')
@@ -589,7 +589,7 @@ const collectModelText = async (
           roots: [{ label: 'workspace', path: cwd }],
           notify: () => {},
           ask: async () => {
-            throw new AppError('hooks.agent.noUserInput')
+            throw new AppError('hooks.model.noUserInput')
           },
           setTodos: () => {},
         },

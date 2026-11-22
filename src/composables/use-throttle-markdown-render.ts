@@ -6,12 +6,8 @@ const maxWait = 2000
 const costRate = 2
 
 /**
- * Holds markdown updates back while a reply streams.
- *
- * Markdown is parsed and patched as a whole, so running that on every token costs a frame per token.
- * A render is allowed to start once the previous one has had twice its own duration to settle (capped
- * at `maxWait`); tokens that arrive meanwhile collapse into the latest value, which is all a reader
- * needs. Once the reply finishes the latest value is shown at once.
+ * Holds markdown updates back while a reply streams: parsing the whole document per token costs a frame
+ * per token. A render starts once the previous had twice its duration (capped at `maxWait`).
  */
 export const useThrottleMarkdownRender = (
   value: () => string,

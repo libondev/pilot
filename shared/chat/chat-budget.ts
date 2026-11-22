@@ -1,10 +1,6 @@
 /**
- * How much of a model's window a request may fill, and where compaction sits relative to it.
- *
- * The one place these numbers live: the main process compacts with them, and the renderer decides
- * whether the "condense" button would do anything with them. A second copy of the arithmetic drifts
- * the moment one side is tuned, and the button then either lies or refuses to offer a compaction
- * that would have worked.
+ * The one place these numbers live: the main process compacts with them and the renderer decides
+ * whether "condense" would do anything. A second copy drifts as soon as one side is tuned.
  */
 export type ContextBudget = {
   contextWindow: number

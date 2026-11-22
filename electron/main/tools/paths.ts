@@ -7,9 +7,9 @@ export type ResolvedPath = {
   /** The absolute path a tool should read, search or write. */
   path: string
   /**
-   * The workspace path of it, for the tool result, when the model did not name a folder itself. A
+   * The workspace path of it, for the tool result, when the model did not name a folder itself: a
    * bare `src/index.ts` otherwise lands in one of several folders with nothing in the result saying
-   * which one, and two projects with the same layout are then impossible to tell apart.
+   * which one.
    */
   note: string | null
 }
@@ -25,10 +25,10 @@ export const isInside = (root: string, path: string) => {
  * A path the model sent, resolved to an absolute one against the run's folders.
  *
  * The tools themselves know a single directory, so this is what makes a `.code-workspace` behave like
- * one folder with the projects inside it: `frontend/src/app.ts` reaches the folder whose label is
+ * one folder with the projects inside it: `frontend/src/app.ts` reaches the folder labelled
  * `frontend`, and a path with no label is relative to the primary folder first, then to whichever
- * other folder actually holds it. The labels are tried first, so a leading name always means the
- * folder it names and never a directory that happens to share the name.
+ * other folder actually holds it. Labels are tried first, so a leading name always means the folder
+ * it names and never a directory that happens to share the name.
  */
 export const createPathResolver =
   (roots: readonly NamedRoot[]) =>

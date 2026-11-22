@@ -1,12 +1,12 @@
 import type { WebSearchProviderId } from '../../../shared/tools/web-search.js'
 import type { SearchHit } from './types.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
-import { readSettingsOr } from '../../../shared/settings/settings.js'
 import {
   defaultWebSearchProvider,
   isWebSearchProvider,
   webSearchNeedsKey,
 } from '../../../shared/tools/web-search.js'
+import { currentSettings } from '../settings-store.js'
 import { truncate } from '../web/http.js'
 import { webKeyOf } from '../web/key.js'
 import { cachedHits, rememberHits } from './cache.js'
@@ -20,7 +20,7 @@ export type WebSearchResult = {
 }
 
 const providerOf = (): WebSearchProviderId => {
-  const stored = readSettingsOr()[settingsKeys.tools.webSearchProvider]
+  const stored = currentSettings()[settingsKeys.tools.webSearchProvider]
 
   return isWebSearchProvider(stored) ? stored : defaultWebSearchProvider
 }

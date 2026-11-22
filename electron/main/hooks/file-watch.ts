@@ -17,7 +17,7 @@ export const registerHookWatchPaths = (paths: readonly string[]) => {
       const watcher = watch(path, () => {
         emitHookEvent('FileChanged', {
           hook_event_name: 'FileChanged',
-          path,
+          file_path: path,
           matcher: basename(path),
         })
       })

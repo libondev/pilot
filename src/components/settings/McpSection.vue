@@ -50,7 +50,6 @@ const statusText = (server: ServerView) => {
   return t('settings.mcp.status.ready', server.toolCount)
 }
 
-// What the server is reached by: a command line for a local one, the URL for a remote one
 const endpointOf = (server: ServerView) =>
   server.config.type === 'http'
     ? (server.config.url ?? '')

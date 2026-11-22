@@ -1,30 +1,21 @@
 import { logWarn } from './log.js'
 
 /**
- * The fetch every provider request goes through. The SDKs reduce a failed request to one fixed
- * sentence — `Connection error.` is all a network failure looks like by the time a stream reports
- * it — so the only place the underlying reason still exists (DNS, TLS, a reset socket) is here, at
- * the call that failed. Both halves are watched: a request that never connects rejects here, and a
- * stream that dies mid-flight breaks the body the SDK is reading, which never comes back through
- * the fetch call itself.
- *
- * It also owns the timing out. An endpoint that accepts the connection and then says nothing looks
- * exactly like a slow model, and without a timer the reply would wait forever; the two countdowns
- * are here because this is the only place that sees the bytes.
+ * The SDKs reduce a failed request to one fixed sentence — `Connection error.` is all a network failure
+ * looks like — so the underlying reason (DNS, TLS, a reset socket) only exists here: a request that
+ * never connects rejects here, a stream that dies mid-flight breaks the body the SDK is reading. Timing
+ * out lives here too: an endpoint that says nothing after connecting looks exactly like a slow model.
  */
 
 // Five links is deeper than any SDK builds its cause chain
 const depthLimit = 5
 
-/**
- * Until the response headers arrive. A minute, because a provider queueing a request behind others
- * is normal and the answer still comes; past this the reply is not worth waiting for either.
- */
+/** Until the response headers arrive: a provider queueing a request behind others is normal. */
 const connectTimeoutMs = 60_000
 
 /**
- * Between two chunks of the body. Generous on purpose: a gateway that does not stream holds the
- * whole answer until it is finished, and a slow reply is the one thing this must not cut off.
+ * Generous on purpose: a gateway that does not stream holds the whole answer, and a slow reply is the
+ * one thing this must not cut off.
  */
 const idleTimeoutMs = 120_000
 
@@ -42,10 +33,9 @@ const expiryMessageOf = (expiry: Expiry) =>
     : `The provider stopped sending data (nothing for ${idleTimeoutMs / 1000}s).`
 
 /**
- * The network failures of requests still in flight, keyed by their abort signal: the run engine
- * hands the same signal to its stream and reads the failure back with it, so a reason is never
- * attributed to a request that did not produce it. Nothing expires — a settled run's signal turns
- * to garbage and takes its entry along.
+ * Keyed by abort signal: the run engine hands the same signal to its stream and reads the failure back
+ * with it, so a reason is never attributed to another request. Nothing expires — a settled run's signal
+ * turns to garbage and takes its entry along.
  */
 const failures = new WeakMap<AbortSignal, { url: string; detail: string }>()
 
@@ -73,8 +63,8 @@ const detailOf = (error: unknown): string => {
 const urlOf = (input: Parameters<typeof fetch>[0]): string =>
   typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
 
-// A stop the app itself asked for is not a provider failure: aborting a run and timing a title
-// request out both end their streams with one of these names
+// A stop the app itself asked for is not a provider failure: run aborts and title timeouts both end
+// their streams with one of these names
 const isAbort = (error: unknown) =>
   error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')
 
@@ -129,9 +119,8 @@ const createWatchdog = (abort: () => void): Watchdog => {
 }
 
 /**
- * The response with its body passed through a stream that logs before rethrowing. Everything else
- * about the response is carried over untouched, so an error-status body the SDK wants to read
- * still reads the same.
+ * The body passed through a stream that logs before rethrowing; everything else is carried over, so an
+ * error-status body the SDK wants to read still reads the same.
  */
 const watchStream = (
   response: Response,

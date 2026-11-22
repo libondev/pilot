@@ -6,20 +6,19 @@ import { readFileSync, statSync } from 'node:fs'
 import { arch, homedir, platform } from 'node:os'
 import { join, sep } from 'node:path'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readSettingsOr } from '../../shared/settings/settings.js'
 import { dataDir } from '../../shared/storage/json-file.js'
 import { builtinSystemPromptDir } from './builtin-assets.js'
+import { currentSettings } from './settings-store.js'
 
-// Static blocks come first: providers cache the prefix, so anything session-scoped goes last.
-// Bump this when a generated block changes too: the fingerprint below only covers the static files.
+// Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
+// this when a generated block changes too: the fingerprint only covers the static files.
 export const systemPromptVersion = 5
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
 const deferredDetailLimit = 12
 
-// Bare names are cheap, and a name the model never sees is a tool it cannot search for: only a
-// pathological set reaches this cap.
+// A name the model never sees is a tool it cannot search for, so names stay listed past the cap.
 const deferredNameLimit = 120
 
 export type PromptBlocks = {
@@ -67,7 +66,7 @@ export const isPromptCurrent = (stamp: string | null | undefined, blocks: Prompt
   stamp === promptStampOf(blocks)
 
 export const readCustomPrompt = () => {
-  const stored = readSettingsOr()[settingsKeys.prompt.custom]
+  const stored = currentSettings()[settingsKeys.prompt.custom]
 
   return typeof stored === 'string' ? stored : ''
 }
@@ -166,8 +165,7 @@ const searchableHint = (deferred: Toolset['deferred']) => {
     return ''
   }
 
-  // A summary line is what lets the model pick the right tool without a search; names past that
-  // are still listed, because a tool the model has never heard of is one it will not search for
+  // A summary line lets the model pick the right tool without a search
   const detailed = deferred
     .slice(0, deferredDetailLimit)
     .map((tool) => (tool.description ? `- ${tool.name}: ${tool.description}` : `- ${tool.name}`))
@@ -191,6 +189,20 @@ const searchableHint = (deferred: Toolset['deferred']) => {
   )
 }
 
+/** The agent's own standing block: ranked like the user's own rules. */
+const agentHint = (agent: { name: string; prompt: string } | null | undefined) => {
+  const text = agent?.prompt.trim()
+
+  if (!agent || !text) {
+    return ''
+  }
+
+  return [
+    `This conversation runs as the "${agent.name}" agent. The instructions below belong to that agent and rank with the user's standing instructions.`,
+    `<agent-instructions>\n${text}\n</agent-instructions>`,
+  ].join('\n\n')
+}
+
 export const buildSystemPrompt = (input: {
   blocks: PromptBlocks
   roots: readonly NamedRoot[]
@@ -198,6 +210,7 @@ export const buildSystemPrompt = (input: {
   skills: string
   toolset: Toolset
   customPrompt: string
+  agent?: { name: string; prompt: string } | null
 }) =>
   [
     tag('identity', input.blocks.identity),
@@ -208,6 +221,7 @@ export const buildSystemPrompt = (input: {
     guidelinesHint(input.toolset.guidelines),
     workspaceHint(input.roots),
     customPromptHint(input.customPrompt),
+    agentHint(input.agent),
     instructionsHint(input.instructions),
     skillsHint(input.skills),
     searchableHint(input.toolset.deferred),

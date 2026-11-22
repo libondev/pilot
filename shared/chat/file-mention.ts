@@ -1,11 +1,10 @@
 /**
- * A path an `@` mention can name, in the two spellings the two audiences need. `path` is what the
- * model receives: absolute, with `/` separators, the same form a dropped file gets. `display` is
- * what the dropdown shows: relative to its folder, label-prefixed when the workspace holds several.
- * The main process decides both, so the renderer never has to parse a path.
+ * A path an `@` mention can name. `path` is what the model receives: absolute, `/` separated, the
+ * form a dropped file takes. `display` is what the dropdown shows: relative to its folder,
+ * label-prefixed when the workspace holds several. The main process decides both.
  *
  * A folder is an entry too: `dir` is set, both spellings end with `/`, and mentioning it points the
- * model at the directory rather than at one file.
+ * model at the directory.
  */
 export type MentionFile = {
   path: string

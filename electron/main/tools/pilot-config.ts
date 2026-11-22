@@ -7,23 +7,18 @@ import * as z from 'zod'
 import { parseMcpServerDraft } from '../../../shared/mcp/mcp-schema.js'
 import { readMcpServers } from '../../../shared/mcp/mcp-servers.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
-import { readSettings } from '../../../shared/settings/settings.js'
 import { writeTextAtomically } from '../../../shared/storage/json-file.js'
 import { applyMcpServer, removeMcpServer, snapshot as mcpSnapshot } from '../mcp/manager.js'
+import { currentSettings } from '../settings-store.js'
 import { applySettingsPatch, asSettingValue } from '../settings.js'
-import { defineTool } from './define.js'
+import { defineTool, textResult } from './define.js'
 import { pilotConfigActions, pilotConfigName } from './types.js'
 
 /**
- * The one tool that changes Pilot from inside Pilot.
- *
- * Everything it touches already exists as an IPC handler for a settings page; the tool exists
- * because a config write has requirements a plain `write` cannot meet: settings go through the key
- * whitelist and the atomic patch writer, an MCP save reconnects and clears the toggles of a renamed
- * id, and a command is a frontmatter file whose parse failure is otherwise silent.
- *
- * Knowledge that does not fit a schema — how a `/` command expands, when a new file becomes visible —
- * belongs to the `pilot` skill, which is read on demand.
+ * The one tool that changes Pilot from inside Pilot. The tool exists because a config write has
+ * requirements a plain `write` cannot meet: settings go through the key whitelist and the atomic patch
+ * writer, an MCP save reconnects and clears a renamed id's toggles, and a command is a frontmatter
+ * file whose parse failure is otherwise silent. How a `/` command expands belongs to the `pilot` skill.
  */
 
 const commandsDir = () => join(homedir(), '.agents', 'commands')
@@ -87,7 +82,7 @@ const fileTextOf = (fields: Record<string, string | readonly string[] | undefine
   `${frontmatterOf(fields)}\n${body.trim()}\n`
 
 const settingsText = () => {
-  const current = readSettings() as Record<string, unknown>
+  const current = currentSettings() as Record<string, unknown>
   const values = Object.fromEntries(
     settingKeyList
       .filter((key) => key in current)
@@ -273,7 +268,7 @@ const renamedAway = (
 
 const serverSchema = z.object({
   type: z
-    .enum(['stdio', 'http', 'sse'])
+    .enum(['stdio', 'http'])
     .optional()
     .describe(
       'Transport. Inferred from url when omitted: a url means http, a command means stdio.',
@@ -285,14 +280,11 @@ const serverSchema = z.object({
     .optional()
     .describe('stdio: environment variables. Values are never echoed back by mcp.list.'),
   cwd: z.string().optional().describe('stdio: the directory the process runs in.'),
-  url: z
-    .string()
-    .optional()
-    .describe('http or sse: the endpoint, starting with http:// or https://.'),
+  url: z.string().optional().describe('http: the endpoint, starting with http:// or https://.'),
   headers: z
     .record(z.string(), z.string())
     .optional()
-    .describe('http or sse: request headers, usually an Authorization token.'),
+    .describe('http: request headers, usually an Authorization token.'),
   disabled: z
     .boolean()
     .optional()
@@ -336,8 +328,6 @@ const pilotConfigSchema = z.object({
     .describe('mcp.save: the server configuration. A field you leave out keeps its stored value.'),
 })
 
-const resultOf = (text: string) => ({ content: [{ type: 'text' as const, text }], details: {} })
-
 export const pilotConfigModule = defineTool({
   name: pilotConfigName,
   label: 'Configure Pilot',
@@ -354,10 +344,10 @@ export const pilotConfigModule = defineTool({
   execute: async (params) => {
     switch (params.action) {
       case 'settings.get':
-        return resultOf(settingsText())
+        return textResult(settingsText())
 
       case 'settings.set':
-        return resultOf(setSetting(params.key, params.value))
+        return textResult(setSetting(params.key, params.value))
 
       case 'command.save': {
         if (!params.name) {
@@ -373,7 +363,7 @@ export const pilotConfigModule = defineTool({
         )
         const renamed = renamedAway(commandsDir(), params.previousName, '.md', file)
 
-        return resultOf(
+        return textResult(
           `${written}${renamed} It appears in the / menu after the conversation is reopened or the workspace is switched.`,
         )
       }
@@ -383,17 +373,17 @@ export const pilotConfigModule = defineTool({
           throw new Error('command.delete needs name.')
         }
 
-        return resultOf(removeFile(fileOf(commandsDir(), params.name, '.md')))
+        return textResult(removeFile(fileOf(commandsDir(), params.name, '.md')))
       }
 
       case 'mcp.list':
-        return resultOf(mcpListText())
+        return textResult(mcpListText())
 
       case 'mcp.save':
-        return resultOf(await saveServer(params.name, params.previousName, params.server))
+        return textResult(await saveServer(params.name, params.previousName, params.server))
 
       case 'mcp.delete':
-        return resultOf(await removeServer(params.name))
+        return textResult(await removeServer(params.name))
     }
   },
 })

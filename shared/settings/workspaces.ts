@@ -1,8 +1,8 @@
 import { z } from 'zod'
 
 /**
- * A saved workspace a settings page reads on behalf of: the id and name it is grouped under, and its
- * folders as opened — a `.code-workspace` contributes more than one.
+ * A saved workspace a settings page reads on behalf of: its name, and its folders as opened — a
+ * `.code-workspace` contributes more than one.
  */
 export type SettingsWorkspace = {
   id: string

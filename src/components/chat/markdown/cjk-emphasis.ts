@@ -7,7 +7,7 @@ type ScanDelims = (
 
 type InlineState = { src: string; posMax: number; scanDelims: ScanDelims }
 
-// CommonMark 把标点当作词边界：`**月亮。**两个` 的闭合定界符左边是句号、右边是汉字，不算 right-flanking，于是 strong 失效。
+// CommonMark 把标点当词边界：`**月亮。**两个` 的闭合定界符不算 right-flanking，strong 就失效。
 // 这里在判定失败时把紧贴定界符的 CJK 标点临时换成字母，再用解析器自己的逻辑重算一次。
 const cjkPunct =
   /[\u2014\u2018-\u201d\u2026\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/

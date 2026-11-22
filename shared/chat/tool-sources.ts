@@ -1,14 +1,9 @@
 import type { ChatSource } from './chat.js'
 
 /**
- * Reads the pages a web tool returned out of its text output.
- *
- * The output string is what the model reads and what the transcript replays, so it stays the only
- * source of truth; the cards beside a call are derived from it. Parsing here rather than in the tool
- * keeps the two in step and lets a conversation saved before cards existed draw them too.
- *
- * The two formats live in `electron/main/tools/web-search.ts` and `web-fetch.ts`; both are stable
- * enough to read, and anything that does not match simply draws no cards.
+ * Reads the pages a web tool returned out of its text output, which stays the only source of truth: the
+ * cards beside a call are derived from it. The formats live in `electron/main/tools/web-search.ts` and
+ * `web-fetch.ts`; anything that does not match draws no cards.
  */
 
 const webSearchName = 'web_search'
@@ -102,10 +97,7 @@ const fetchSource = (output: string): ChatSource[] => {
   return [{ title: clean(title ?? '') || url, url }]
 }
 
-/**
- * The sources a finished call produced, with duplicate URLs collapsed: a search can name one page
- * twice, and two cards for it would read as two answers.
- */
+/** Duplicate URLs collapse: two cards for one page would read as two answers. */
 export const sourcesOf = (
   toolName: string,
   output: string | undefined,

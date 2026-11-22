@@ -1,20 +1,19 @@
 <script setup lang="ts">
 import type { ChatModelRef } from '../../../shared/chat/chat.js'
 import { computed, ref, watch } from 'vue'
+import { modelValueOf } from '../../../shared/chat/chat.js'
 
 const props = defineProps<{
-  /** The model the user picked; null keeps the dialog closed. */
+  /** The model the user picked; `null` keeps the dialog closed. */
   target: ChatModelRef | null
-  /** How many stored messages the switch would put behind a cache rebuild. */
+  /** Stored messages the switch would put behind a cache rebuild. */
   messageCount: number
 }>()
 
 const emit = defineEmits<{ close: []; confirm: [dontAsk: boolean] }>()
 
 const open = computed(() => props.target !== null)
-const modelLabel = computed(() =>
-  props.target ? `${props.target.providerId}/${props.target.modelId}` : '',
-)
+const modelLabel = computed(() => modelValueOf(props.target))
 
 const dontAsk = ref(false)
 

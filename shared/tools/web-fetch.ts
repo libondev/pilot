@@ -1,8 +1,4 @@
-/**
- * The services web_fetch can read a page with, shared by the main process, the settings page and the
- * preload. `local` is the fetcher built into the app; Jina is the only service that works without a
- * key, on a rate-limited endpoint.
- */
+/** The services web_fetch can read a page with; `local` is the app's own fetcher. */
 export const webFetchProviders = [
   'local',
   'jina',
@@ -14,7 +10,7 @@ export const webFetchProviders = [
 
 export type WebFetchProviderId = (typeof webFetchProviders)[number]
 
-/** The services that read the page on their own network; `local` reads it from this machine. */
+/** `local` reads the page from this machine; the rest read it on their own network. */
 export type WebFetchServiceId = Exclude<WebFetchProviderId, 'local'>
 
 export const defaultWebFetchProvider: WebFetchProviderId = 'local'

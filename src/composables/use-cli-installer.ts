@@ -1,43 +1,36 @@
 import { onMounted, readonly, ref } from 'vue'
 import { errorText } from '../i18n/errors.js'
-import { electronApi as api } from '../ipc/electron-api.js'
+import { withApi } from '../ipc/action.js'
 
-/**
- * Install state for the CLI. The page owns the row layout; this owns only the async work.
- */
+/** Install state for the CLI; the page owns the row layout. */
 export const useCliInstaller = () => {
   const installed = ref(false)
   const busy = ref(false)
   const error = ref('')
 
-  const toggle = async (value: unknown) => {
-    if (!api) {
-      return
-    }
+  const report = (cause: unknown) => {
+    error.value = errorText(cause)
+  }
 
+  const toggle = async (value: unknown) => {
     busy.value = true
     error.value = ''
 
-    try {
-      await (value ? api.cli.install() : api.cli.uninstall())
-      installed.value = await api.cli.status()
-    } catch (cause) {
-      error.value = errorText(cause)
-    } finally {
-      busy.value = false
-    }
+    installed.value = await withApi(
+      async (api) => {
+        await (value ? api.cli.install() : api.cli.uninstall())
+
+        return api.cli.status()
+      },
+      installed.value,
+      report,
+    )
+
+    busy.value = false
   }
 
   const refresh = async () => {
-    if (!api) {
-      return
-    }
-
-    try {
-      installed.value = await api.cli.status()
-    } catch (cause) {
-      error.value = errorText(cause)
-    }
+    installed.value = await withApi((api) => api.cli.status(), installed.value, report)
   }
 
   onMounted(refresh)

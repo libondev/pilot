@@ -21,17 +21,13 @@ import { imagesOf, outputRateOf, promptTextOf } from '../../../shared/chat/chat.
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
 import { renameChatSession, setChatArchived } from '../../composables/chat/conversations.js'
 import { bindImageViewer, imageViewerItems } from '../../composables/chat/image-viewer.js'
-import {
-  chatContainers,
-  chatSessions,
-  requestError,
-  sessions,
-} from '../../composables/chat/state.js'
+import { chatSessions, containerOf, requestError, sessions } from '../../composables/chat/state.js'
 import { useChatDrop } from '../../composables/chat/use-chat-drop.js'
 import { useChatTransfer } from '../../composables/chat/use-chat-transfer.js'
 import { useReplyActions } from '../../composables/chat/use-reply-actions.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { appSettings } from '../../composables/use-app-settings.js'
+import { useMessageTime } from '../../composables/use-message-time.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
@@ -58,8 +54,7 @@ interface ChatTocEntry {
 
 const props = defineProps<{ sessionId?: string }>()
 
-// The conversation this page shows; its children read the same instance through the context. The
-// pieces it renders are taken apart here, so the template reads them like the module state it had.
+// Provided here; the children read the same instance through the context.
 const chat = provideChatSession()
 const {
   chat: activeChat,
@@ -72,7 +67,7 @@ const {
   editing: composerEditing,
 } = chat
 
-// The conversation's own failure first, then one from a list-level action, which has no other place.
+// The conversation's own failure first, then a list-level one, which has no other place to show.
 const bannerError = computed(
   () =>
     chatError.value ||
@@ -82,55 +77,59 @@ const bannerError = computed(
 )
 
 const router = useRouter()
-const { t, d } = useI18n()
+const { t } = useI18n()
 
 const bubbleGroupRef = shallowRef<InstanceType<typeof BubbleGroup>>()
 const composerRef = ref<InstanceType<typeof ChatComposer>>()
 
 // An archived conversation is read-only: no composer, no action that cuts or extends it
 const archived = computed(
-  () => sessions.value.find((entry) => entry.id === props.sessionId)?.archived ?? false,
+  () =>
+    sessions.value.find((entry) => entry.id === activeChat.value?.session.id)?.archived ?? false,
 )
 
 const restoreChat = () => {
-  if (props.sessionId) {
-    void setChatArchived(props.sessionId, false)
+  const id = activeChat.value?.session.id
+
+  if (id) {
+    void setChatArchived(id, false)
   }
 }
 
-// Dropping onto the chat is a rule of its own, in use-chat-drop.ts
 const { dragActive, onDragEnter, onDragOver, onDragLeave, onDrop } = useChatDrop({
   disabled: () => archived.value,
   addImages: (files) => void composerRef.value?.addDroppedImages(files),
   addPaths: (paths) => void composerRef.value?.addDroppedPaths(paths),
 })
 
-// The sidebar knows every stored conversation; a draft is only in the open instance, which is why
-// the container falls back to it when the list has nothing yet.
+// A draft is only in the open instance, not in the sidebar's list, so the container falls back to it.
 const currentContainerId = computed(() => {
-  const listed = chatSessions.value.find((entry) => entry.id === props.sessionId)
   const open = activeChat.value?.session
 
-  return listed?.containerId ?? (open && open.id === props.sessionId ? open.containerId : '')
+  if (!open) {
+    return ''
+  }
+
+  return chatSessions.value.find((entry) => entry.id === open.id)?.containerId ?? open.containerId
 })
 
 // Wraps through the workspace, so Ctrl+W never lands back on the conversation it left
 const switchConversation = () => {
+  const current = activeChat.value?.session.id ?? props.sessionId
   const siblings = chatSessions.value.filter(
     (entry) => entry.containerId === currentContainerId.value,
   )
-  const index = siblings.findIndex((entry) => entry.id === props.sessionId)
+  const index = siblings.findIndex((entry) => entry.id === current)
   const next = siblings[(index + 1) % siblings.length]
 
-  void router.push(next && next.id !== props.sessionId ? `/sessions/${next.id}` : '/')
+  void router.push(next && next.id !== current ? `/sessions/${next.id}` : '/')
 }
 
 useHotkey('Mod+W', switchConversation, { preventDefault: true })
 
 const modelUnavailable = computed(() => !chatCatalogLoading.value && !availableModels.value.length)
 
-// The one viewer of this window: a picture anywhere in the chat opens through it, so no bubble has
-// to carry an overlay of its own
+// The one viewer of this window: a picture anywhere in the chat opens through it.
 const imageViewer = ref<{ open: (index?: number) => void }>()
 
 watch(
@@ -210,15 +209,12 @@ const scrollSource = computed<VirtualListScrollSource | null>(() => {
   }
 })
 
-// A draft has no title yet, so the header names the workspace it is about to be filed under. Reading
-// it from the resolved id rather than the prop keeps that working on a session page too.
-const container = computed(() =>
-  chatContainers.value.find((entry) => entry.id === currentContainerId.value),
-)
+// A draft has no title, so the header names its workspace; the resolved id keeps that working on a
+// session page too.
+const container = computed(() => containerOf(currentContainerId.value))
 const containerName = useContainerName()
 const { panel } = usePanesContext()
 
-// The panel lists the workspace's own roots, which the main process resolves from this id
 const openChanges = () => {
   if (currentContainerId.value) {
     panel.open({ kind: 'changes', containerId: currentContainerId.value })
@@ -234,7 +230,7 @@ const title = computed(() => {
 // Enter or blur commits; the store's broadcast brings the sidebar and this header back in step
 const renameTitle = (event: Event) => {
   const input = event.target as HTMLInputElement
-  const id = props.sessionId ?? activeChat.value?.session.id
+  const id = activeChat.value?.session.id
   const next = input.value.trim()
 
   if (!id || isDraft.value || !next || next === title.value) {
@@ -252,9 +248,8 @@ const open = (id: string | undefined) => {
     return Promise.resolve()
   }
 
-  // The conversation the first message just started is already open, and reloading it would only
-  // flash the loading state over the reply. It still has to be reported: the route named it while
-  // the instance was still empty.
+  // The first message's conversation is already open, and reloading it would flash the loading state
+  // over the reply. It still has to be adopted: the route named it while the instance was empty.
   if (activeChat.value?.session.id === id) {
     chat.adopt(id)
 
@@ -281,22 +276,15 @@ const durationText = (ms: number) => {
     : t('chat.durationMinutes', { minutes, seconds: rest })
 }
 
-/** The reply's stored rate, localised; nothing to show when it recorded no generation time. */
+/** Localised; `undefined` when the message recorded no generation time. */
 const rateText = (message: ChatMessage) => {
   const rate = outputRateOf(message)
 
   return rate === undefined ? undefined : t('chat.outputSpeed', { rate: rate.toFixed(1) })
 }
 
-const completedText = (iso: string) => {
-  const at = new Date(iso)
-  const format =
-    at.getFullYear() === new Date().getFullYear() ? 'messageTimeThisYear' : 'messageTime'
+const messageTime = useMessageTime()
 
-  return d(at, format)
-}
-
-// The URL already names this conversation, so its first message only fills the page it is on
 const send = (text: string, html: string) => {
   void chat.send(text, html)
 }
@@ -311,6 +299,7 @@ const sendSuggestion = (text: string) => {
 }
 
 // --- what a message offers ----------------------------------------------------------------------
+// The rules live in message-capabilities.ts; the page supplies the facts they read.
 
 const hasStoredSession = computed(() => !isDraft.value)
 
@@ -320,10 +309,6 @@ const canInspectSession = computed(() => hasStoredSession.value && isWritable.va
 
 const draftCatalogFailed = computed(() => isDraft.value && Boolean(chatCatalog.value.error))
 const draftWithoutModel = computed(() => isDraft.value && modelUnavailable.value)
-
-// --- what a message offers ----------------------------------------------------------------------
-//
-// The rules live in message-capabilities.ts; the page supplies the facts they read.
 
 const {
   lastReplyId,
@@ -357,13 +342,10 @@ const { regenerating, regenerate, continuing, continueReply, switchingVariant, s
 // --- header menu actions -------------------------------------------------------------------------
 
 const { menuError, exporting, importing, copySessionId, exportChat, importChat } = useChatTransfer({
-  sessionId: () => props.sessionId ?? activeChat.value?.session.id,
+  sessionId: () => activeChat.value?.session.id,
 })
 
-/**
- * The header holds one menu for the occasional actions, so a new one costs an entry instead of
- * another icon. Each keeps the condition that used to decide its button.
- */
+/** One header menu for the occasional actions, so a new one costs an entry, not an icon. */
 const headerActions = computed<ListOptionEntry[]>(() => {
   const entries: ListOptionEntry[] = []
 
@@ -458,7 +440,6 @@ const rolledBack = (outcome: ChatRollbackOutcome, restore: ChatRollbackRestore) 
     ? t('chat.rollbackConfirm.failed', { count: outcome.failed.length })
     : ''
 
-  // The box now holds the restored prompt, so the caret goes back there
   composerRef.value?.focus()
 }
 
@@ -468,7 +449,6 @@ const beginEdit = (item: ChatMessage) => {
 
 const refreshConfirm = ref(false)
 
-// Entering a conversation should leave the caret where the next turn starts, not on the sidebar
 const focusComposer = () => composerRef.value?.focus()
 
 watch(
@@ -721,7 +701,7 @@ onMounted(() => {
                   {{ item.model.providerId }}/{{ item.model.modelId }}
                 </span>
 
-                <span class="meta-info-item">{{ completedText(item.createdAt) }}</span>
+                <span class="meta-info-item">{{ messageTime(item.createdAt) }}</span>
               </div>
             </template>
 
@@ -815,8 +795,7 @@ onMounted(() => {
   overflow: clip;
 }
 
-/* The footer is a row in pxd; the turn's file summary takes a line of its own, which leaves the
-   actions and the meta the width they had */
+/* The turn's file summary takes a line of its own, which leaves the actions and the meta their width */
 [data-role='assistant'] .pxd-bubble--footer {
   flex-wrap: wrap;
 }

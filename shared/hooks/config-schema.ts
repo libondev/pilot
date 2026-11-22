@@ -201,11 +201,11 @@ export const parseHooksFile = (value: unknown, source: HookSource = 'user'): Par
   }
 
   if (!isRecord(value)) {
-    throw new AppError('hooks.file.notObject', { source })
+    throw new AppError('hooks.config.notObject', { source })
   }
 
   if (value.version !== undefined && value.version !== 1) {
-    throw new AppError('hooks.file.version', { version: describeValue(value.version) })
+    throw new AppError('hooks.config.version', { version: describeValue(value.version) })
   }
 
   const hooks: HookConfig['hooks'] = {}
@@ -213,7 +213,7 @@ export const parseHooksFile = (value: unknown, source: HookSource = 'user'): Par
 
   if (value.hooks !== undefined) {
     if (!isRecord(value.hooks)) {
-      throw new AppError('hooks.file.hooksInvalid')
+      throw new AppError('hooks.config.hooksInvalid')
     }
 
     for (const [event, groups] of Object.entries(value.hooks)) {
@@ -234,8 +234,8 @@ export const parseHooksFile = (value: unknown, source: HookSource = 'user'): Par
 }
 
 /**
- * The file keeps the reference shape: `id` and `source` are Pilot's own bookkeeping (the GUI uses the
- * id as a key, the loader derives `source` from the path), so they are stripped on the way out.
+ * The file keeps the reference shape: `id` and `source` are Pilot's bookkeeping and are stripped on
+ * the way out.
  */
 const withoutBookkeeping = (config: HookConfig): HookConfig => {
   const hooks: HookConfig['hooks'] = {}
@@ -251,7 +251,7 @@ const withoutBookkeeping = (config: HookConfig): HookConfig => {
   return { version: config.version, hooks }
 }
 
-/** The user file is the only one the GUI writes; project and local files are read-only mirrors. */
+/** The user file is the only one the GUI writes; project and local files stay read-only. */
 export const parseHooksDraft = (value: unknown): HookConfig => {
   if (!isRecord(value)) {
     throw new AppError('hooks.draft.notObject')

@@ -1,11 +1,10 @@
-import type { HookEvent, HookInput, HookOutcome, HookOutput, HookResult } from './types.js'
+import type { HookEvent, HookOutcome, HookOutput, HookResult } from './types.js'
 import { isRecord } from '../core/guards.js'
+import { truncateText } from '../core/text.js'
 import { emptyOutcome, isHookEvent } from './types.js'
 
 export const outputLimit = 10_000
 export const outputPreview = 2_000
-
-export const stdinOf = (input: HookInput): string => JSON.stringify(input)
 
 export type ParsedStdout = {
   output?: HookOutput
@@ -138,7 +137,7 @@ export const parseStdout = (text: string, event?: HookEvent): ParsedStdout => {
 }
 
 export const capOutput = (text: string, limit = outputLimit) => ({
-  text: text.length <= limit ? text : text.slice(0, outputPreview),
+  text: text.length <= limit ? text : truncateText(text, outputPreview),
   overflow: text.length > limit,
   length: text.length,
 })

@@ -18,7 +18,7 @@ export const settingsKeys = {
     section: 'settings.section',
   },
   workspace: {
-    // Where a conversation without a folder of its own writes generated files; empty is downloads
+    // A conversation without a folder of its own writes generated files here; empty is downloads
     defaultDir: 'workspace.defaultDir',
   },
   startup: {
@@ -33,6 +33,8 @@ export const settingsKeys = {
     defaultModel: 'chat.defaultModel',
     efforts: 'chat.efforts',
     sendMode: 'chat.sendMode',
+    // The agent the last new chat was started in; empty is the built-in behaviour
+    agent: 'chat.agent',
     // Warn before a model switch rebuilds the cache on a conversation with history
     modelSwitchWarning: 'chat.modelSwitchWarning',
     // Chips under a finished reply; each reply costs one short extra request when on
@@ -44,30 +46,23 @@ export const settingsKeys = {
   tools: {
     // Only the overrides are stored: a tool whose id is absent keeps its own default
     toggles: 'tools.toggles',
-    // How far one run may go before it pauses and asks whether to keep calling tools
     maxRounds: 'tools.maxRounds',
     maxCalls: 'tools.maxCalls',
     // How many times that question may be answered with "keep going"; 0 never asks
     maxExtensions: 'tools.maxExtensions',
-    // When a tool call asks before it runs: "partial" guards the writing ones, "allow" lets
-    // everything through, "ask" guards every call
+    // "partial" guards the writing tools, "allow" lets everything through, "ask" guards every call
     approvalMode: 'tools.approvalMode',
-    // The "always" answers, one rule per tool and scope
     approvals: 'tools.approvals',
-    // The model the explore sub-agent runs on, encoded "provider/model"; empty is "inherit"
+    // The model the explore and worker sub-agents run on, encoded "provider/model"; empty is "inherit"
     subagentModel: 'tools.subagentModel',
     // The model the advisor tool consults, same encoding; empty consults the chat's own model
     advisorModel: 'tools.advisorModel',
-    // How many of the newest turns the advisor reads; 0 sends the whole conversation
     advisorTurns: 'tools.advisorTurns',
-    // Which service web_search queries; "exa" is the keyless default
     webSearchProvider: 'tools.webSearchProvider',
-    // Which service web_fetch reads pages with; "local" is the built-in fetcher
     webFetchProvider: 'tools.webFetchProvider',
   },
   prompt: {
-    // The user's own standing block: behavior and tone for every conversation, on top of Pilot's
-    // built-in prompt rather than instead of it
+    // The user's standing block, on top of Pilot's built-in prompt rather than instead of it
     custom: 'prompt.custom',
   },
   instructions: {

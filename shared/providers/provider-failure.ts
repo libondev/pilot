@@ -1,28 +1,18 @@
 import type { ModelProviderTestFailure } from './model-provider-schema.js'
 
-/**
- * pi keeps the provider's HTTP status in the sentence, as `<status>: <body>` or with a provider
- * prefix, so the first four-hundred code is the status the request ended with.
- */
+/** pi puts the HTTP status in the sentence, so the first 4xx/5xx code is the one that ended it. */
 const statusIn = (text: string) => {
   const match = /[^\d]?([45]\d{2})(?=[\s:)]|$)/.exec(text)
 
   return match ? Number(match[1]) : undefined
 }
 
-/**
- * Whose problem a provider's failure sentence names, or undefined when it names none of them.
- *
- * The provider's own sentence is what says whether the key, the endpoint or the model is the wrong
- * one; this only classifies it. Two callers want the same answer for different reasons: a
- * connectivity probe reports the reason next to the sentence, and a failed chat request picks the
- * sentence the user reads from the reason. An unclassified failure stays on the raw sentence rather
- * than guessing at a cause.
- */
+/** A probe reports the reason beside the sentence; a failed chat request picks the sentence from it. */
 export const providerFailureOf = (message: string): ModelProviderTestFailure | undefined => {
   const text = message.toLowerCase()
   const status = statusIn(text)
 
+  // A sentence can name both a quota and a rate limit, so the narrower cause is checked first.
   if (
     /unsupported_country_region_territory|country, region, or territory not supported/.test(text)
   ) {

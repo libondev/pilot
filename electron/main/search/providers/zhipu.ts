@@ -1,12 +1,17 @@
 import type { SearchHit, SearchRequest } from '../types.js'
 import { isRecord } from '../../../../shared/core/guards.js'
-import { failureOf, hitOf, postJson, snippetOf, stringOf, truncate } from '../../web/http.js'
+import {
+  codeOf,
+  failureOf,
+  hitOf,
+  postJson,
+  snippetOf,
+  stringOf,
+  truncate,
+} from '../../web/http.js'
 import { searchQueryLimits } from '../types.js'
 
 const endpoint = 'https://open.bigmodel.cn/api/paas/v4/web_search'
-
-const codeOf = (value: unknown) =>
-  typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 
 export const searchZhipu = async (request: SearchRequest): Promise<SearchHit[]> => {
   const { response, body, text } = await postJson({

@@ -37,10 +37,7 @@ const cloneModel = (model: DeepReadonly<ModelDefinition>): ModelDefinition => ({
     : {}),
 })
 
-/**
- * Every draft the UI can show starts here, so a new `ProviderDraft` field is added in one place
- * instead of in the empty form, the edit form and each preset.
- */
+/** Every draft the UI can show starts here, so a new field is added once rather than in three places. */
 const emptyModel = (): ModelDefinition => ({
   id: '',
   name: '',

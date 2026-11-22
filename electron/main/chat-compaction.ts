@@ -4,7 +4,6 @@ import type {
   ChatMessage,
   ChatPicture,
   ChatSession,
-  ChatUsage,
 } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { TranscriptReadOptions } from './chat-transcript.js'
@@ -40,43 +39,30 @@ import { textOf } from './message-text.js'
 import { providerFetch } from './provider-fetch.js'
 
 /**
- * Everything that turns a stored conversation into the context a request sends, and the one thing
- * that replaces its oldest part with a summary. The raw messages are never touched: a compaction
- * point is a seq on the session, so the renderer keeps showing the full history while the model sees
- * the summary and the messages above that seq.
- *
- * No Electron import lives here: the budget, the cut and the request shape stay pure enough to reason
- * about on their own, and the run engine is the only caller that owns any state.
+ * The stored conversation as the context a request sends, plus the one thing that replaces its oldest
+ * part with a summary. A compaction point is a seq on the session, so the renderer keeps the full
+ * history while the model sees the summary. No Electron import: the pieces stay pure.
  */
 
 // --- replay --------------------------------------------------------------------------------------
 
 const zeroCost = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 })
 
-/**
- * The usage a replayed turn reports. Real numbers matter even though the request is not billed
- * again: the newest one is the anchor the context estimate is measured from, and a zero would turn
- * every estimate into a text approximation of what the provider already counted exactly.
- */
-const replayUsage = (usage: ChatUsage | undefined): Usage => ({
-  input: usage?.input ?? 0,
-  output: usage?.output ?? 0,
-  cacheRead: usage?.cacheRead ?? 0,
-  cacheWrite: usage?.cacheWrite ?? 0,
-  totalTokens: usage?.totalTokens ?? 0,
+/** Never sent, so every count is zero and the estimate keeps the newest real request as its anchor. */
+const zeroUsage = (): Usage => ({
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
   cost: zeroCost(),
 })
 
 /**
- * What a conversation sends, read back from the messages each row stored.
- *
- * Nothing here turns parts into messages: rounds, continue turns, parallel tool batches and whatever
- * a later feature adds are written to `messages.transcript` at the moment they are sent, so a replay
- * cannot reconstruct them differently. The parts a reply is made of stay a description of the reply
- * for the reader; the request is not derived from them.
- *
- * A row from before that column existed (or one whose run died before it stored anything) falls back
- * to its plain text, which is all it can still say.
+ * What a conversation sends, read back from the messages each row stored. Nothing turns parts into
+ * messages: rounds, continue turns and tool batches are written to `messages.transcript` when sent, so
+ * a replay cannot reconstruct them differently. A row from before that column existed falls back to
+ * its plain text.
  */
 
 const readOptionsOf = (
@@ -99,11 +85,7 @@ type Replay = {
   tokensBySeq: Map<number, number>
 }
 
-/**
- * The messages in a seq range, plus how much of the estimate each stored message owns. A row's
- * estimate is the sum of the messages it sent, which is what lets a cut be priced without replaying
- * the conversation again.
- */
+/** Messages in a seq range, plus each stored message's share of the estimate: a cut needs no replay. */
 const transcriptFrom = (
   session: ChatSession,
   provider: ModelProvider,
@@ -151,19 +133,15 @@ const transcriptFrom = (
   return { messages, tokensBySeq }
 }
 
-/**
- * The synthetic user message a compaction point becomes. The wrapper is what makes the model read it
- * as history rather than as a request. Its timestamp is the stored compaction time, never
- * `Date.now()`: the bytes of a request have to be identical between turns, and a usage anchor older
- * than this prefix stops counting as an anchor in the estimate below.
- */
-/**
- * The wrapper is a fixed string, and the advisor recognises it to keep the summary when it cuts the
- * conversation down to its newest turns.
- */
+/** The advisor recognises it to keep the summary when it cuts to the newest turns. */
 export const compactionSummaryPrefix =
   'The conversation history before this point was compacted into the following summary:'
 
+/**
+ * The wrapper makes the model read it as history rather than a request. Its timestamp is the stored
+ * compaction time, never `Date.now()`: the bytes must be identical between turns, and an older anchor
+ * stops counting in the estimate.
+ */
 const summaryMessage = (compaction: ChatContextCompaction): UserMessage => ({
   role: 'user',
   content: `${compactionSummaryPrefix}\n\n<summary>\n${compaction.summary}\n</summary>`,
@@ -171,10 +149,8 @@ const summaryMessage = (compaction: ChatContextCompaction): UserMessage => ({
 })
 
 /**
- * A prompt whose run was stopped before producing a byte has no reply to replay, and two user
- * messages in a row read to the model like one was never seen — one model answered a "重试" that
- * had a question sitting unanswered ahead of it. Claude Code writes the same sentinel into its
- * transcript. The text and timestamp are deterministic, so the prefix stays cacheable.
+ * Two user messages in a row read to the model like one was never seen. Claude Code writes the same
+ * sentinel; text and timestamp are deterministic, so the prefix stays cacheable.
  */
 const interruptedSentinel = '[Request interrupted by the user before any answer]'
 
@@ -195,7 +171,7 @@ const repairUnansweredPrompts = (
         api: provider.protocol as Api,
         provider: provider.id,
         model: modelId,
-        usage: replayUsage(undefined),
+        usage: zeroUsage(),
         stopReason: 'stop',
         timestamp: previous.timestamp,
       })
@@ -211,10 +187,7 @@ const repairUnansweredPrompts = (
   return repaired
 }
 
-/**
- * Whether a picture may travel to this conversation's model at all: one that never declared its
- * modalities keeps the permissive default, the same one the request itself is built from.
- */
+/** An undeclared modality keeps the permissive default the request itself is built from. */
 export const modelReadsImages = (provider: ModelProvider, modelId: string) => {
   const declared = provider.models.find((entry) => entry.id === modelId)?.modalities?.input
 
@@ -222,12 +195,8 @@ export const modelReadsImages = (provider: ModelProvider, modelId: string) => {
 }
 
 /**
- * The messages a request sends: the compaction summary, then everything above its seq. `upToSeq`
- * gives the summary request the same bytes the run sent, cut at its compaction point.
- *
- * `pruneBefore` is the conversation's stored prune boundary: everything at or below it replays its
- * tool output as a placeholder. Passing the stored value, rather than working one out from the
- * history, is what keeps a long conversation's prompt byte-identical from turn to turn.
+ * `pruneBefore` is the stored prune boundary: everything at or below it replays its tool output as a
+ * placeholder. Passing the stored value keeps a long conversation's prompt byte-identical per turn.
  */
 export const contextMessages = (
   session: ChatSession,
@@ -251,13 +220,9 @@ export type FixedTokens = {
 }
 
 /**
- * The newest usage block that still describes the current prefix, plus whatever came after it —
- * pi's estimator. Every round's assistant message carries the usage of the request that produced it,
- * so the anchor is the newest of them and the trailing messages are exactly what its input did not
- * contain yet.
- *
- * The replayed messages carry neither the system prompt nor the tool declarations, so the fixed
- * prefix is only added when no usage can vouch for it: an anchor's input already included both.
+ * The newest usage block that still describes the current prefix, plus what came after it — pi's
+ * estimator. The anchor's input already included the system prompt and declarations, so the fixed
+ * prefix is only added when no usage can vouch for it.
  */
 export const estimateContextTokensFromAnchor = (
   messages: readonly Message[],
@@ -319,25 +284,26 @@ const retainedTokens = (
   return total
 }
 
+/** The context a summary leaves behind: fixed prefix, summary, retained messages. */
+const afterCutTokens = (fixed: FixedTokens, summaryTokens: number, retained: number) =>
+  fixed.systemPrompt + fixed.tools + summaryTokens + retained
+
 /**
  * Where to cut, in whole stored messages. The current turn and the newest finished turn are always
- * kept; older turns are kept as well for as long as the target still holds, because every kept
- * message is one the summary does not have to carry.
+ * kept; older turns while the target still holds, since every kept message is one the summary does
+ * not carry.
  *
- * Null means there is nothing worth cutting: no finished turn, nothing above the current point, or
- * a cut that would not lower the estimate enough to pay for itself.
+ * Null means nothing worth cutting: no finished turn, nothing above the current point, or a cut that
+ * would not pay for itself.
  */
 const planCut = (input: CutInput): CutPlan | null => {
   const { messages, tokensBySeq, compactedSeq, fixed, budget, estimateBefore } = input
   const starts = turnStarts(messages)
   const price = (fromIndex: number) =>
-    fixed.systemPrompt +
-    fixed.tools +
-    budget.summaryBudget +
-    retainedTokens(messages, tokensBySeq, fromIndex)
+    afterCutTokens(fixed, budget.summaryBudget, retainedTokens(messages, tokensBySeq, fromIndex))
 
-  // The newest turn that already has a complete reply. The pending user message of a run that just
-  // started sits after it, so the same cut keeps that too
+  // The newest turn with a complete reply; a pending prompt of a just-started run sits after it, so
+  // the same cut keeps that too
   let keepIndex = -1
 
   for (let index = starts.length - 1; index >= 0; index -= 1) {
@@ -361,7 +327,7 @@ const planCut = (input: CutInput): CutPlan | null => {
     return null
   }
 
-  // Extend the kept part one turn at a time while it stays inside the target. Both limits only get
+  // Extend the kept part one turn at a time while it stays inside the target; both limits only get
   // worse further back, so the first turn that does not fit ends the search
   for (let index = keepIndex - 1; index > 0; index -= 1) {
     const start = starts[index]
@@ -376,8 +342,8 @@ const planCut = (input: CutInput): CutPlan | null => {
 
   const estimateAfter = price(keepFrom)
 
-  // Keeping the newest turn alone can already be over target; that is accepted rather than splitting
-  // a run, but a cut that saves next to nothing is not worth asking the model for a summary
+  // Keeping the newest turn alone can already be over target; that is accepted rather than splitting a
+  // run, but a cut that saves next to nothing is not worth asking for a summary
   if (estimateBefore - estimateAfter < budget.minReduction) {
     return null
   }
@@ -400,16 +366,13 @@ const estimateAfterCompaction = (
     }
   }
 
-  return (
-    fixed.systemPrompt + fixed.tools + estimateMessageTokens(summaryMessage(compaction)) + retained
-  )
+  return afterCutTokens(fixed, estimateMessageTokens(summaryMessage(compaction)), retained)
 }
 
 // --- summary -------------------------------------------------------------------------------------
 
 const summaryInstruction = (session: ChatSession, summaryBudget: number, strict: boolean) => {
-  // The plan is an input to the summary, not part of it: what the assistant writes into the summary is
-  // what survives, so the summary does not change on every todo update
+  // The plan is an input to the summary, not part of it: a todo update must not change the summary
   const plan = session.todos.length
     ? [
         'The plan as it stands right now, from the tool that maintains it:',
@@ -504,8 +467,7 @@ const requestSummary = async (
     return { failed: 'aborted' }
   }
 
-  // Checked before the error stop: most providers report an overflow as one, and `length` with no
-  // text is the other shape it takes
+  // Checked before the error stop: most providers report an overflow as one
   if (isContextOverflow(final, input.budget.contextWindow)) {
     return { failed: 'overflow' }
   }
@@ -526,9 +488,8 @@ const requestSummary = async (
 }
 
 /**
- * A summary request is a byte-for-byte prefix of the request the conversation sends anyway — same
- * prompt, same declarations, the same replayed messages up to the cut. Only the last instruction is
- * new, so the provider serves everything before it from its cache.
+ * A summary request is a byte-for-byte prefix of the request the conversation sends anyway, so only the
+ * last instruction is new and everything before it comes from the provider's cache.
  */
 const runSummary = async (input: CompactionInput, plan: CutPlan): Promise<SummaryRun> => {
   const { session, provider } = input
@@ -562,8 +523,8 @@ const runSummary = async (input: CompactionInput, plan: CutPlan): Promise<Summar
       return result
     }
 
-    // Over budget on the summary itself: swallow half of what this compaction could have covered
-    // and try once more, rather than splitting the history into several summaries
+    // Over budget on the summary itself: swallow half of what this compaction could have covered and
+    // try once more, rather than splitting the history into several summaries
     requested = true
     const shorter = from + Math.floor((cutSeq - from) / 2)
 
@@ -575,11 +536,11 @@ const runSummary = async (input: CompactionInput, plan: CutPlan): Promise<Summar
       images: modelReadsImages(provider, session.model.modelId),
       pruneBefore: 0,
     })
-    const estimateAfter =
-      input.fixed.systemPrompt +
-      input.fixed.tools +
-      input.budget.summaryBudget +
-      [...shorterReplay.tokensBySeq.values()].reduce((total, value) => total + value, 0)
+    const estimateAfter = afterCutTokens(
+      input.fixed,
+      input.budget.summaryBudget,
+      [...shorterReplay.tokensBySeq.values()].reduce((total, value) => total + value, 0),
+    )
 
     if (input.estimateBefore - estimateAfter < input.budget.minReduction) {
       return result
@@ -604,7 +565,6 @@ type CompactionInput = {
   /** The frozen prompt and declarations this conversation sends. */
   systemPrompt: string
   tools: Context['tools']
-  /** The estimated sizes of both fixed parts, which no cut can shrink. */
   fixed: FixedTokens
   budget: ContextBudget
   signal: AbortSignal
@@ -615,8 +575,8 @@ type CompactionInput = {
 }
 
 /**
- * Compacts one conversation: plans a cut, asks the model for a summary of exactly the range it
- * covers, checks that the result really shrinks the context, and moves the stored point forward.
+ * Plans a cut, asks for a summary of exactly that range, checks the result really shrinks the context,
+ * and moves the stored point forward.
  *
  * Model-side failures are returned rather than thrown: the caller decides whether that is an error
  * (manual) or a warning followed by the request as it was (automatic).
@@ -677,8 +637,7 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
     input.fixed,
   )
 
-  // Re-measured on the real text: a summary that came back too long can leave the context where it
-  // was, and then the point must not move
+  // Re-measured on the real text: a summary that came back too long must not move the point
   if (input.estimateBefore - next.estimatedTokens < budget.minReduction) {
     return { status: 'noop', reason: 'no-reduction' }
   }

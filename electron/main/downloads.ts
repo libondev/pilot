@@ -9,8 +9,7 @@ import { pickSavePath } from './dialogs.js'
 
 /**
  * Everything that leaves the app as a file: the folder a generated one lands in, the download
- * Chromium would otherwise save without an extension, and the one picture of a conversation the user
- * asks to keep. A browser's downloads live in the browser process; here that is the main process.
+ * Chromium would otherwise save without an extension, and one picture of a conversation.
  */
 
 /** The folder a generated page or report lands in out of the box. */

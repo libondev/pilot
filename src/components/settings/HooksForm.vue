@@ -3,7 +3,7 @@ import type { HookHandlerType } from '../../../shared/hooks/fields.js'
 import type { CommonHookHandler, HookEvent, HookMatcherGroup } from '../../../shared/hooks/types.js'
 import { isRecord } from '../../../shared/core/guards.js'
 import { hookHandlerTypes } from '../../../shared/hooks/fields.js'
-import { hookEvents } from '../../../shared/hooks/types.js'
+import { wiredHookEvents } from '../../../shared/hooks/types.js'
 
 const model = defineModel<{ event: HookEvent; group: HookMatcherGroup }>({ required: true })
 const { t } = useI18n()
@@ -11,7 +11,7 @@ const { t } = useI18n()
 const label = (key: string) => `settings.hooks.form.${key}`
 const fieldLabel = (key: string) => t(`settings.hooks.guide.fields.${key}`)
 
-const eventOptions = hookEvents.map((event) => ({ value: event, label: event }))
+const eventOptions = wiredHookEvents.map((event) => ({ value: event, label: event }))
 const typeOptions = hookHandlerTypes.map((type) => ({ value: type, label: type }))
 const onFailureOptions = [
   { value: 'continue', label: 'continue' },

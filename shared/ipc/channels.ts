@@ -1,8 +1,6 @@
 /**
- * The one place an IPC channel name is written. The preload calls these names and the main process
- * registers handlers under them, so a name that exists on one side only — a typo, a rename applied
- * to one file — fails the typecheck here instead of failing silently at runtime, where an invoke
- * with no handler just never settles.
+ * The one place a channel name is written, so a name on one side only fails the typecheck here
+ * instead of an invoke with no handler never settling at runtime.
  */
 export const ipcChannels = {
   window: {
@@ -62,10 +60,8 @@ export const ipcChannels = {
   hooks: {
     get: 'hooks:get',
     save: 'hooks:save',
-    delete: 'hooks:delete',
     changed: 'hooks:changed',
     records: 'hooks:records',
-    runs: 'hooks:runs',
     clearRecords: 'hooks:clear-records',
     trust: 'hooks:trust',
     untrust: 'hooks:untrust',
@@ -87,6 +83,14 @@ export const ipcChannels = {
     reveal: 'skills:reveal',
     preview: 'skills:preview',
     install: 'skills:install',
+  },
+  agents: {
+    list: 'agents:list',
+    save: 'agents:save',
+    create: 'agents:create',
+    delete: 'agents:delete',
+    open: 'agents:open',
+    changed: 'agents:changed',
   },
   commands: {
     list: 'commands:list',

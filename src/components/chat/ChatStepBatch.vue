@@ -6,12 +6,12 @@ import ChatToolMedia from './ChatToolMedia.vue'
 import { mediaImagesOf, toolStatus, type ToolMedia } from './part-rules.js'
 
 const props = defineProps<{
-  /** The steps this fold summarizes; the rows themselves come in through the default slot. */
+  /** The steps this fold summarizes; the rows come in through the default slot. */
   parts: readonly ChatPart[]
   streaming?: boolean
   /** The run is still writing this batch, so it stays open unless the reader closed it. */
   live?: boolean
-  /** Pictures the batch's calls returned; the strip sits outside the fold, so folding keeps them. */
+  /** Pictures the calls returned; the strip sits outside the fold, so folding keeps them. */
   media?: readonly ToolMedia[]
   messageId: string
 }>()
@@ -34,14 +34,12 @@ const running = computed(
     toolParts.value.some((part) => toolStatus(part, props.streaming) === 'running'),
 )
 
-// The strip stays under the fold, so the header only has to say the pictures are there
 const pictures = computed(() => mediaImagesOf(props.media ?? []).length)
 
-// Naming what the batch is made of reads better than "6 steps" for a run of one kind
 const title = computed(() => {
   const count = props.parts.length
   const tools = toolParts.value.length
-  // A script's own calls are the work this batch actually did, so they belong in the summary
+  // A script's own calls are the work the batch did, so they belong in the summary
   const calls = toolParts.value.reduce((total, part) => total + (part.calls?.length ?? 0), 0)
 
   if (tools === 0) {
@@ -58,12 +56,11 @@ const title = computed(() => {
   return tools === count ? t('chat.steps.tools', { count }) : t('chat.steps.count', { count })
 })
 
-/** How this batch wants to stand. A click settles it; until then it follows the run. */
+/** A click settles it; until then the fold follows the run. */
 const open = ref(props.live === true)
 
 const touched = ref(false)
 
-// A click is the reader's own choice, so the run no longer moves the fold after it
 const setOpen = (value: boolean) => {
   touched.value = true
   open.value = value

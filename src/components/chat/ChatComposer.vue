@@ -19,8 +19,9 @@ import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
 import ITablerPlus from '~icons/tabler/plus'
 import ITablerSend from '~icons/tabler/send'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
-import { maxChatImages, maxChatImagesTotalBytes } from '../../../shared/chat/chat.js'
+import { maxChatImages, maxChatImagesTotalBytes, sameModel } from '../../../shared/chat/chat.js'
 import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
+import { isSendMode } from '../../../shared/settings/send-mode.js'
 import {
   attachmentSrc,
   clipboardImages,
@@ -38,11 +39,12 @@ import {
   searchChatFiles,
 } from '../../composables/chat/files.js'
 import { chatSkills, loadChatSkills } from '../../composables/chat/skills.js'
-import { chatContainers } from '../../composables/chat/state.js'
+import { containerOf } from '../../composables/chat/state.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { lookupModelVision } from '../../settings/model-limits.js'
+import ChatAgentSelect from './ChatAgentSelect.vue'
 import ChatApprovalSelect from './ChatApprovalSelect.vue'
 import ChatContextUsage from './ChatContextUsage.vue'
 import ChatDiscardDialog from './ChatDiscardDialog.vue'
@@ -50,14 +52,11 @@ import ChatModelSelect from './ChatModelSelect.vue'
 import ChatModelSwitchDialog from './ChatModelSwitchDialog.vue'
 import { filterCommandGroups } from './composer-completion.js'
 
-/** The composer is the input surface of the open conversation: the message box, the model picker
- * (which carries the effort slider) and the context gauge. Sending is emitted, so the page owns
- * the navigation that a conversation's first message triggers. */
+/** Sending is emitted, not navigated: the URL already names the conversation. */
 const emit = defineEmits<{ send: [text: string, html: string]; cancelEdit: [] }>()
 
 const { t, te } = useI18n()
 
-// The conversation this composer belongs to, provided by the page that renders it
 const chat = useChatSessionContext()
 const {
   chat: activeChat,
@@ -76,8 +75,7 @@ const currentModel = computed(() => activeChat.value?.session.model)
 
 const pendingModel = ref<ChatModelRef | null>(null)
 
-// A switch on a conversation with history starts a new cache prefix on the new model. Warn before
-// paying for that; a draft has nothing cached and switches straight away.
+// Switching a conversation with history starts a new cache prefix: warn before paying for it.
 const onModelChange = (value: ChatModelRef) => {
   const current = activeChat.value
 
@@ -85,11 +83,7 @@ const onModelChange = (value: ChatModelRef) => {
     return
   }
 
-  if (
-    current.session.model &&
-    current.session.model.providerId === value.providerId &&
-    current.session.model.modelId === value.modelId
-  ) {
+  if (current.session.model && sameModel(current.session.model, value)) {
     return
   }
 
@@ -119,9 +113,7 @@ const confirmModelSwitch = (dontAsk: boolean) => {
   }
 }
 
-// Advisory only: the catalog says the model cannot see, so the box says so before a request fails.
-// Looked up when there is an image to warn about, which is also what keeps the catalog unparsed until
-// someone attaches one.
+// Advisory only, and looked up lazily so the catalog stays unparsed until an image is attached.
 const modelSeesImages = ref<boolean | undefined>(undefined)
 let visionLookup = 0
 
@@ -148,15 +140,12 @@ watch(
   { immediate: true },
 )
 
-// The box holds mention HTML so a `/` command can be a chip; everything downstream (queue, edit
-// resend, the message itself) keeps speaking plain text. The session owns the markup and the text
-// together, so the editor binds the same ref it writes through.
+// The box holds mention HTML so a `/` command can be a chip; everything downstream keeps plain text.
 const composerHtml = sessionHtml
 
 const MAX_HISTORY = 50
 
-// What the box held when a message was sent, chips included: recalling the stored message instead
-// would put the expanded prompt back
+// The box's markup, chips included: recalling the stored message would put the expanded prompt back.
 const sentHistory = ref<string[]>([])
 
 // 0 is the live draft, n is n steps back into the history
@@ -165,7 +154,6 @@ let draftBeforeRecall = ''
 
 const composerEl = shallowRef<HTMLElement>()
 
-/** The contenteditable the popover wraps; writing HTML or moving the caret needs the element. */
 const editorOf = () =>
   composerEl.value?.querySelector<HTMLElement>('[contenteditable="true"]') ?? null
 
@@ -196,7 +184,7 @@ const remember = (html: string) => {
   sentHistory.value = [...sentHistory.value, html].slice(-MAX_HISTORY)
 }
 
-/** The part of the box before or after the caret, which is empty only at the edge of the text. */
+/** Empty only at the edge of the text, which is how recall tells a caret from a boundary. */
 const caretSpanTo = (editor: HTMLElement, edge: 'start' | 'end') => {
   const selection = window.getSelection()
   const caret = selection?.rangeCount ? selection.getRangeAt(0) : null
@@ -228,7 +216,6 @@ const placeCaretAtEnd = (editor: HTMLElement) => {
   editor.focus({ preventScroll: true })
 }
 
-/** Focuses the editor with the caret at the end, for actions that fill the box from elsewhere. */
 const focus = () => {
   void nextTick(() => {
     const editor = editorOf()
@@ -261,7 +248,6 @@ const recallKey = (event: KeyboardEvent) => {
   }
 
   if (event.key === 'ArrowUp') {
-    // A caret in the middle of the text belongs to the text, not to the history
     if (historyStep === 0 && caretSpanTo(editor, 'start') !== '') {
       return false
     }
@@ -326,11 +312,8 @@ const onEditorKeydown = (event: KeyboardEvent) => {
   emit('cancelEdit')
 }
 
-// The commands, skills and files of the workspace this conversation is filed under; a draft has one
 const containerRoots = computed<WorkspaceRoot[]>(
-  () =>
-    chatContainers.value.find((entry) => entry.id === activeChat.value?.session.containerId)
-      ?.roots ?? [],
+  () => containerOf(activeChat.value?.session.containerId)?.roots ?? [],
 )
 
 const rootPaths = computed(() => containerRoots.value.map((root) => root.path))
@@ -345,7 +328,7 @@ watch(
   { immediate: true },
 )
 
-/** The chips a mention would insert, in the HTML shape the editor parses back into chips. */
+/** In the chip markup pxd parses back into mentions. */
 const mentionHtmlOf = (paths: readonly string[]) =>
   paths
     .map((path) => {
@@ -357,11 +340,7 @@ const mentionHtmlOf = (paths: readonly string[]) =>
     })
     .join(' ')
 
-/**
- * Chips go to the end of the box, in the order they were dropped. Written through the model value
- * rather than the editor's caret: a drop has no caret to insert at, and this survives the editor
- * having been re-rendered under us.
- */
+/** A drop has no caret, so this writes the model value; that also survives a re-render. */
 const appendMentions = (paths: readonly string[]) => {
   if (!paths.length) {
     return
@@ -373,10 +352,7 @@ const appendMentions = (paths: readonly string[]) => {
   writeComposer(`${current}${separator}${mentionHtmlOf(paths)}`)
 }
 
-/**
- * A drop is the user's own pick, so no ignore rule filters it here or in the main process — a
- * `.gitignore` does not get to veto a file someone dragged in by hand.
- */
+/** A drop is the user's own pick, so no ignore rule filters it here or in the main process. */
 const addDroppedPaths = async (paths: readonly string[]) => {
   if (!paths.length) {
     return
@@ -385,7 +361,6 @@ const addDroppedPaths = async (paths: readonly string[]) => {
   appendMentions(await mentionChatFiles(paths))
 }
 
-/** A drop of an image is the same gesture as a paste: the picture travels with the message. */
 const attachImages = async (files: readonly File[]) => {
   if (!files.length) {
     return
@@ -393,8 +368,7 @@ const attachImages = async (files: readonly File[]) => {
 
   const { images, dropped } = await readImages(files)
 
-  // The main process refuses a request over this total after the box has been cleared, so the box
-  // refuses the overflow first and keeps the user's text where it is
+  // The main process refuses an over-total request after the box is cleared, so the box refuses first.
   let room =
     maxChatImagesTotalBytes -
     chatAttachments.value.reduce((sum, image) => sum + imageBytes(image), 0)
@@ -420,7 +394,6 @@ const attachImages = async (files: readonly File[]) => {
   }
 }
 
-/** What the last paste or drop left behind: unreadable files, images past a cap, or ones already there. */
 const attachNotice = ref({ unreadable: 0, over: 0, total: false, duplicate: 0 })
 const hookNotice = ref('')
 
@@ -433,12 +406,7 @@ const dismissAttachNotice = () => {
   attachNotice.value = { unreadable: 0, over: 0, total: false, duplicate: 0 }
 }
 
-/**
- * A paste is claimed here, in the capture phase, before the editor's own handler: that one inserts
- * the clipboard's markup as text, and a screenshot has none to insert. Anything without an image is
- * left to it untouched, and a paste into a field the editor does not own (the `@` list's search) is
- * not ours to take either.
- */
+/** Claims images in the capture phase: the editor's own handler would insert their markup as text. */
 const onPaste = (event: ClipboardEvent) => {
   const editor =
     event.target instanceof Element ? event.target.closest('[contenteditable="true"]') : null
@@ -458,18 +426,13 @@ const onPaste = (event: ClipboardEvent) => {
   void attachImages(files)
 }
 
-/**
- * A built-in is a row in the same list as a user's commands, so one of those with the same name has
- * already replaced it. A translated description wins over the file's own, which is what a new
- * built-in shows until someone adds the key.
- */
+/** A built-in shares the list with the user's commands, so a translated key wins over its own text. */
 const descriptionOf = (command: CommandTemplate) => {
   const key = `chat.builtin.${command.name}`
 
   return te(key) ? t(key) : command.description
 }
 
-// Offered with the workspace's own commands; one switched off in settings is not offered at all
 const builtinOptions = (): ListOption[] =>
   chatCommands.value
     .filter((command) => command.source === 'builtin' && isBuiltinEnabled(command.name))
@@ -496,8 +459,7 @@ const commandGroups = computed<ListOptions>(() => {
       description: template.description,
       icon: ITablerTerminal2,
     }))
-  // A template and a skill may share a name; the template is the one that wins, so the skill is
-  // hidden rather than offered twice with the same outcome
+  // A template beats a skill of the same name, so the skill is hidden rather than offered twice
   const skills = chatSkills.value
     .filter((skill) => !chatCommands.value.some((template) => template.name === skill.name))
     .map<ListOption>((skill) => ({
@@ -521,18 +483,17 @@ const commandGroups = computed<ListOptions>(() => {
   ]
 })
 
-// `@main.ts#L10-20` mentions a range: the suffix is not part of any path, so it is split off before
-// the search and put back on the way in
+// `@main.ts#L10-20`: the range suffix is split off before the search and put back on the way in.
 const RANGE = /#L\d+(?:-\d+)?$/
 
 const fileOption = (file: MentionFile, range = ''): ListOption => {
   const suffix = file.dir ? '' : range
 
   return {
-    // What the chip is spelled with: the absolute path the tools resolve as it is
+    // The chip is spelled with the absolute path the tools resolve as it is
     label: `${file.path}${suffix}`,
     value: `${file.path}${suffix}`,
-    // What the row shows: short enough to read, and the same spelling the highlights are cut from
+    // The row shows the short spelling the highlights are cut from
     display: `${file.display}${suffix}`,
     icon: file.dir ? ITablerFolder : ITablerFile,
   }
@@ -544,19 +505,16 @@ const composerHint = computed(() =>
   currentModel.value ? t('chat.hint.placeholder') : t('chat.pickModel'),
 )
 
-// What the popover is currently filtering on, so the list can mark the characters that matched
 const mentionQuery = ref('')
 
-// One popover, two subjects: `/` offers what the user can invoke, `@` offers what can be pointed at
+// One popover, two subjects: `/` offers what the user can invoke, `@` what can be pointed at
 const optionsFor = (trigger: string): ListOptions => {
-  // Called when the popover opens, before anything is typed
   mentionQuery.value = ''
 
   return trigger === '@' ? fileOptions.value : commandGroups.value
 }
 
-// Files are searched in the main process, which holds the index: a workspace is far too big to
-// filter here. Commands answer with an array so the list updates in the same tick as the keystroke.
+// Files are searched in the main process, which holds the index; commands answer in the same tick.
 const filterOptions = (query: string, trigger: string): ListOptions | Promise<ListOptions> => {
   mentionQuery.value = query
 
@@ -574,22 +532,16 @@ const filterOptions = (query: string, trigger: string): ListOptions | Promise<Li
 
 const mentionRef = shallowRef<InstanceType<typeof PMention>>()
 
-/** Picked paths become chips exactly as a drop does. */
 const pickFiles = async () => {
   await addDroppedPaths(await pickChatFiles())
 }
 
-/**
- * The `+` menu: the two subjects the triggers open, plus the native picker for a file someone cannot
- * name. A path picked outside the workspace is still a mention; the tools take absolute paths.
- */
 const insertEntries = computed(() => [
   { label: t('chat.insert.files'), value: 'files' },
   { label: t('chat.insert.commands'), value: '/' },
   { label: t('chat.insert.context'), value: '@' },
 ])
 
-/** The keystroke that opens the same list, for the entries that have one. */
 const insertHint = (value: unknown) => (value === '/' || value === '@' ? value : '')
 
 const openInsert = (value: unknown) => {
@@ -607,7 +559,6 @@ const openInsert = (value: unknown) => {
   setTimeout(() => mentionRef.value?.openSuggest(value))
 }
 
-/** The label split where the query matched, so the list can show why an entry is there. */
 const segmentsOf = (text: string) => {
   const match = mentionQuery.value ? fuzzyMatch(text, mentionQuery.value) : null
 
@@ -643,8 +594,7 @@ const sendBtnDisabled = computed(() => {
 
 const mainButtonProps = computed(() => ({
   icon: true,
-  // A pending stop stays clickable: the click is what forces it to land at once. `loading` would
-  // disable the button, so the spinner is drawn by the slot instead.
+  // A pending stop stays clickable, so the slot draws the spinner: `loading` would disable the button.
   title: chatWaitingForThought.value ? t('chat.stoppingThought') : undefined,
   class:
     chatStreaming.value || chatCompacting.value
@@ -661,8 +611,7 @@ const actionIcon = computed(() =>
     : ITablerSend,
 )
 
-// Only the two modes are options: stopping lives in the menu's footer slot, where selecting it
-// cannot pollute the controlled model value
+// Only the two modes: stopping lives in the footer slot, so it cannot pollute the model value.
 const modeOptions = computed(() => [
   {
     label: t('chat.mode.queue'),
@@ -677,7 +626,7 @@ const modeOptions = computed(() => [
 ])
 
 const onModeChange = (value: unknown) => {
-  if (value === 'queue' || value === 'interject') {
+  if (isSendMode(value)) {
     void setSetting('sendMode', value)
   }
 }
@@ -686,8 +635,7 @@ const submit = async () => {
   hookNotice.value = ''
   commandNotice.value = null
 
-  // A built-in command that acts on the app runs here rather than becoming a message, and it does
-  // not need a model: the box only has to hold the command itself
+  // A built-in that acts on the app runs here, with no model: the box only holds the command itself
   const targets = { templates: expandableTemplates.value, skills: chatSkills.value }
   const action = composerActionOf(composerHtml.value, targets)
 
@@ -715,8 +663,7 @@ const submit = async () => {
     return
   }
 
-  // A built-in command and a file the user wrote are the same thing here: a template, expanded as
-  // the message is sent
+  // A built-in and a file the user wrote are the same here: a template, expanded as it is sent
   const expanded = expandComposerText(composerHtml.value, targets).trim()
   const hook = (await api?.hooks.expandPrompt(expanded)) ?? { text: expanded }
 
@@ -731,11 +678,10 @@ const submit = async () => {
     return
   }
 
-  // The notice was about what the box held, and the box is on its way out
   dismissAttachNotice()
 
-  // Recorded before the session clears the box, and before the send is known to have landed: a
-  // failed send puts the same text back, which `remember` then ignores as a duplicate
+  // Recorded before the session clears the box: a failed send puts the same text back, which
+  // `remember` then skips as a duplicate
   remember(composerHtml.value)
   historyStep = 0
   draftBeforeRecall = ''
@@ -744,7 +690,6 @@ const submit = async () => {
   emit('send', text, composerHtml.value)
 }
 
-// The dialog did the work; the command that opened it is no longer in the box
 const onDiscarded = (result: GitDiscardResult) => {
   discardOpen.value = false
   chat.setComposer('', '')
@@ -759,7 +704,6 @@ const onDiscarded = (result: GitDiscardResult) => {
   focus()
 }
 
-// Stop while a reply streams and the box is empty, or while a summary is being written.
 const mainIsStop = computed(
   () =>
     chatCompacting.value ||
@@ -768,7 +712,6 @@ const mainIsStop = computed(
 
 const onMainClick = () => {
   if (mainIsStop.value) {
-    // A stop that is already pending is moved by this click to land at once
     void chat.abort()
 
     return
@@ -976,6 +919,8 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         </template>
       </PMenu>
 
+      <ChatAgentSelect />
+
       <ChatApprovalSelect />
 
       <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
@@ -1019,9 +964,10 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
   border-end-end-radius: var(--radius-lg);
 }
 
-.pxd-mention-editor {
+.pxd-mention-editor.pxd-mention-editor.pxd-input--border {
   border-top-left-radius: var(--radius-lg);
   border-top-right-radius: var(--radius-lg);
+  box-shadow: none;
 }
 
 .chat-composer {

@@ -19,7 +19,6 @@ const props = defineProps<{ target: PanelTarget }>()
 const { t } = useI18n()
 const { panel } = usePanesContext()
 
-// The panel dispatches on the kind it already carries; this is the one view that lists a container
 const containerId = computed(() =>
   props.target.kind === 'changes' ? props.target.containerId : '',
 )
@@ -107,7 +106,6 @@ const markClass = (file?: GitFileChange) =>
 const titleOf = (file?: GitFileChange) =>
   file ? (file.from ? `${file.from} → ${file.path}` : file.path) : ''
 
-/** A file row shows its name, a project row its name and how many files under it changed. */
 const nodeText = (node: ChangesNode) =>
   node.file ? baseName(node.label) : `${node.label}(${node.project?.files.length ?? 0})`
 

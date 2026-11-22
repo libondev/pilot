@@ -1,11 +1,6 @@
 import type { ProviderThinkingParams } from './model-provider-schema.js'
 
-/**
- * The common thinking parameter formats, named by the request body they produce rather than by a
- * dialect: the values are what an endpoint's own docs show, so the form fills them in and the user
- * can also hand-edit them. pi merges each level's object into the body only when that level is
- * requested.
- */
+/** Named by the body they produce, not by a dialect: the values are what an endpoint's docs show. */
 export type ThinkingFormatPreset = {
   id: string
   params: ProviderThinkingParams
@@ -14,7 +9,7 @@ export type ThinkingFormatPreset = {
 export const thinkingFormatPresets: readonly ThinkingFormatPreset[] = [
   {
     // DeepSeek, Xiaomi MiMo, Z.ai GLM: {"thinking": {"type": "enabled" | "disabled"}}
-    // The parameter is a binary toggle, so every level past `off` sends the same body.
+    // A binary toggle, so every level past `off` sends the same body.
     id: 'thinking',
     params: {
       off: { thinking: { type: 'disabled' } },
@@ -47,8 +42,8 @@ export const thinkingFormatPresets: readonly ThinkingFormatPreset[] = [
     },
   },
   {
-    // Generic reasoning_effort. `max` maps to the largest value OpenAI's APIs accept; endpoints
-    // that reject `xhigh` fail visibly, which the model's maxEffort flag is there to prevent.
+    // Generic reasoning_effort. `max` maps to `xhigh`, OpenAI's largest value; an endpoint that
+    // rejects it needs a custom body or a level alias.
     id: 'reasoning_effort',
     params: {
       off: { reasoning_effort: 'none' },
@@ -64,10 +59,7 @@ export const thinkingFormatPresets: readonly ThinkingFormatPreset[] = [
 export const thinkingFormatParams = (id: string): ProviderThinkingParams | undefined =>
   thinkingFormatPresets.find((preset) => preset.id === id)?.params
 
-/**
- * Endpoints pi cannot recognize but whose parameter format is known. An explicit `thinkingParams`
- * on the provider always wins; this only fills the gap so the common providers work with no setup.
- */
+/** Endpoints pi cannot recognize but whose format is known; an explicit `thinkingParams` wins. */
 const detectedEndpoints: readonly { includes: string; preset: string }[] = [
   { includes: 'xiaomimimo.com', preset: 'thinking' },
   { includes: 'api.deepseek.com', preset: 'thinking' },

@@ -80,6 +80,7 @@
       "output": "输出",
       "estimated": "这是上次压缩后的估算值，收到下一条回复后会换成实测值",
       "compact": "压缩历史",
+      "details": "上下文详情",
       "compacting": "正在压缩…",
       "compacted": "历史已压缩，消息仍保留在对话里",
       "compactNoCut": "暂时无需压缩：至少要有两轮完整对话才能折叠出新的一层",
@@ -120,7 +121,7 @@
     },
     "refreshContext": {
       "title": "刷新提示词与工具集",
-      "description": "下一条消息将按当前设置重建提示词与工具集，模型侧已缓存的上下文前缀会失效并全量重新计费。提示词与工具集在对话开始时冻结；规则文件（AGENTS.md、skills 或自定义指令）变化后，需要在这里手动刷新才会生效。",
+      "description": "下一条消息将按当前设置重建提示词与工具集（包括智能体的当前定义），模型侧已缓存的上下文前缀会失效并全量重新计费。提示词与工具集在对话开始时冻结；规则文件（AGENTS.md、skills、自定义指令）或智能体变化后，需要在这里手动刷新才会生效。",
       "cancel": "取消",
       "confirm": "刷新"
     },
@@ -128,7 +129,7 @@
     "sources": {
       "title": "来源"
     },
-    "codemode": {
+    "nested": {
       "calls": "{count} 次嵌套调用",
       "status": {
         "running": "运行中",
@@ -242,6 +243,17 @@
     "importChat": "导入对话",
     "copySessionId": "复制对话 ID",
     "importedTitle": "导入的对话",
+    "groupDetail": "多个智能体一起参与的群聊",
+    "agent": {
+      "default": "默认智能体",
+      "defaultHint": "设置里启用的工具、技能和指令文件。",
+      "hint": "选择这条新对话使用的智能体。",
+      "locked": "发送第一条消息后就固定了智能体。想切换请开一个新对话。",
+      "deleted": "已删除的智能体",
+      "loading": "正在加载智能体…",
+      "modelUnavailable": "模型不可用",
+      "modelUnavailableHint": "这个智能体指定了 {model}，但本机没有配置它，将沿用当前模型。"
+    },
     "pause": {
       "title": "继续本次回复？",
       "rounds": "本次回复已经回到模型 {used} 次，达到设置中的上限",
@@ -252,13 +264,14 @@
     },
     "approval": {
       "title": "执行此操作？",
-      "nestedTitle": "允许脚本调用 {tool}？",
+      "nestedTitle": "允许 {via} 调用 {tool}？",
       "always": "始终允许",
       "confirm": "批准后这次工具调用会在你的机器上执行",
       "reasons": {
         "pilot-config": "该操作会修改 Pilot 自身的配置，对所有对话生效",
         "dangerous": "该命令命中了危险命令模式，每次都需要确认",
         "outside": "目标路径在工作区文件夹之外",
+        "worker": "worker 子代理修改文件必须得到你的批准",
         "default": "该操作会写入文件或执行命令",
         "guarded": "当前审批模式下每次工具调用都会先询问"
       }
@@ -305,6 +318,9 @@
     }
   },
   "errors": {
+    "agents": {
+      "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入智能体。"
+    },
     "chat": {
       "busy": "这个对话仍在运行，请先停止再重试",
       "compactionFailed": "历史压缩失败，未做任何改动",
@@ -387,7 +403,7 @@
         "idInvalid": "服务名需要 1-64 个字符，且不能包含控制字符",
         "idRequired": "服务需要一个名称",
         "notObject": "每个服务都必须是一个 JSON 对象",
-        "transportUnsupported": "暂不支持旧版 SSE，请改用服务的 HTTP 地址",
+        "transportUnsupported": "不支持这种 MCP 传输方式，请使用 stdio 或 HTTP 地址。",
         "typeUnknown": "未知的连接方式：{type}",
         "urlRequired": "远程服务需要提供 URL",
         "urlScheme": "{url} 需要以 http:// 或 https:// 开头"
@@ -463,7 +479,8 @@
         "version": "不支持 hooks.json 版本 {version}，请使用版本 1。"
       },
       "draft": {
-        "notObject": "hook 设置无效。"
+        "notObject": "hook 设置无效。",
+        "sourceReadOnly": "只能编辑用户级 hooks.json；{source} 为只读。"
       },
       "http": {
         "urlNotAllowed": "hook 的 URL 不在 hooks.allowedHttpHookUrls 中。"
@@ -516,7 +533,8 @@
       "file": "文件",
       "changes": "工作区变更",
       "browser": "浏览器",
-      "turn-diff": "本轮改动"
+      "turn-diff": "本轮改动",
+      "context": "上下文"
     },
     "changes": {
       "search": "筛选文件",
@@ -548,6 +566,30 @@
       "truncated": "文件较大，只能比较开头部分。",
       "binary": "二进制文件，没有可显示的 diff。",
       "noDiff": "没有差异：文件最后的内容与开始时相同。"
+    },
+    "context": {
+      "session": "会话",
+      "messages": "消息数",
+      "provider": "提供商",
+      "model": "模型",
+      "limit": "上下文限制",
+      "used": "总数",
+      "percent": "使用率",
+      "input": "输入",
+      "output": "输出",
+      "cache": "缓存（读/写）",
+      "cacheHit": "缓存命中",
+      "cost": "预估费用",
+      "userMessages": "用户消息",
+      "assistantMessages": "助手消息",
+      "createdAt": "创建时间",
+      "updatedAt": "最后活动",
+      "compaction": "压缩",
+      "compactedAt": "压缩时间",
+      "folded": "已折叠消息",
+      "estimatedTokens": "压缩后估算",
+      "inContext": "当前上下文消息",
+      "gone": "这个对话已不存在。"
     }
   },
   "settings": {
@@ -582,6 +624,86 @@
       "hint": "随每个对话读取，与共享的 ~/.agents/AGENTS.md 同层，工作区的 AGENTS.md 会覆盖两者。新对话生效，已打开的对话会一直用它开始时的那份，直到你刷新",
       "label": "自定义提示词",
       "placeholder": "例如：用中文回答，尽量简短，一句话能说清就不要列点……"
+    },
+    "agents": {
+      "add": "新建智能体",
+      "addTitle": "新建智能体",
+      "cancel": "取消",
+      "create": "创建",
+      "defaultName": "新智能体",
+      "description": {
+        "hint": "选择器里显示的一行说明。",
+        "label": "说明",
+        "placeholder": "只读代码并汇报发现，从不改文件"
+      },
+      "edit": "编辑智能体",
+      "editTitle": "编辑智能体",
+      "invalid": "文件无效",
+      "model": {
+        "hint": "选择这个智能体时应用；之后你仍然可以改模型。本机没有的模型会被忽略，不会替换当前模型。",
+        "label": "模型",
+        "none": "不设置",
+        "unavailable": "不可用：{model}"
+      },
+      "name": {
+        "hint": "显示在智能体选择器里，也出现在模型读到的区块中，所以取一个能说明用途的名字会更好用。",
+        "label": "名称",
+        "placeholder": "研究员"
+      },
+      "noMatch": "没有匹配的智能体。",
+      "openFile": "打开文件",
+      "prompt": {
+        "hint": "文件正文：随每个以该智能体开始的对话读取，优先级与你的长期偏好相同。新对话生效；已打开的对话会保留开始时冻结的那份，直到你刷新。",
+        "label": "指令",
+        "placeholder": "例如：你只阅读代码并汇报发现，永远不要修改文件。"
+      },
+      "remove": "删除智能体",
+      "removeHint": "删除这个智能体的文件。已开始的对话仍使用开始时冻结的指令和工具。",
+      "save": "保存文件",
+      "search": "按名称、说明或指令筛选智能体",
+      "shadowed": "被覆盖",
+      "shadowedBy": "同一个 id 已被其他智能体使用，这个文件不生效。",
+      "target": {
+        "global": "全局",
+        "label": "创建到",
+        "roots": "该工作区有 {count} 个文件夹，智能体将创建在第一个文件夹中。",
+        "workspace": "指定工作区",
+        "workspaceLabel": "工作区",
+        "workspaceMissing": "该工作区没有已保存的文件夹，无法写入智能体。"
+      },
+      "skills": {
+        "hint": "技能按名字引用，文件才能跨机器使用。“仅使用我的”只保留你选中的名字；本机不存在的技能自然不贡献内容。",
+        "label": "技能",
+        "pick": "选择该智能体可以读取的技能",
+        "scope": {
+          "all": "全部",
+          "mine": "仅使用我的"
+        }
+      },
+      "source": {
+        "builtin": "内置，只读",
+        "global": "全局",
+        "workspace": "工作区：{name}"
+      },
+      "instructions": {
+        "hint": "“仅用正文”只发送这个文件自己的正文，不读用户和工作区的指令文件。全局自定义提示词仍然对每个对话生效，包括这一个。",
+        "label": "指令文件",
+        "scope": {
+          "all": "全部",
+          "body": "仅用正文"
+        }
+      },
+      "tools": {
+        "hint": "在“工具”页启用的工具都可以在这里收窄。那里关掉的工具在每个智能体里都是关的：智能体不能授予全局没有开放的能力。",
+        "label": "工具",
+        "offGlobally": "已在全局工具设置中关闭，任何智能体都无法启用。"
+      },
+      "toolModes": {
+        "always": "总是",
+        "inherit": "默认",
+        "lazy": "延迟",
+        "off": "关闭"
+      }
     },
     "fonts": {
       "code": {
@@ -756,7 +878,6 @@
         "baseUrl": "API 基础地址",
         "baseUrlPlaceholder": "https://api.deepseek.com/v1",
         "headers": "自定义请求头",
-        "headersHint": "每次请求这个服务商时都会带上",
         "headersStored": "以明文保存在 providers.json；同名请求头会覆盖应用发送的所有同名头",
         "headersJsonInvalid": "请求头不是有效的 JSON：{message}",
         "headersShapeInvalid": "请求头必须是「名称到字符串值」的 JSON 对象",
@@ -811,6 +932,10 @@
       "appearance": {
         "title": "外观"
       },
+      "agents": {
+        "hint": "智能体就是 ~/.agents/agents 或工作区 .agents/agents 里的 markdown 文件，在新对话发送第一条消息前于输入框中选择。frontmatter 记录名称、说明、模型、工具和技能，正文就是指令文本。智能体只能收窄全局已启用的能力，不能加宽；修改智能体只影响新对话。",
+        "title": "智能体"
+      },
       "general": {
         "title": "常规"
       },
@@ -830,7 +955,7 @@
         "title": "技能"
       },
       "tools": {
-        "hint": "选择助手在这台电脑上可以使用什么，以及它是第一轮就直接加载，还是用到时才加载。改动从新开的对话开始生效；禁用某个工具时，已打开的对话也会立即停止使用它",
+        "hint": "选择助手在这台电脑上可以使用什么，以及每个工具是总是加载、延迟加载还是关闭。改动从新开的对话开始生效；关闭某个工具时，已打开的对话也会立即停止使用它",
         "title": "工具"
       },
       "hooks": {
@@ -879,8 +1004,8 @@
         }
       },
       "subagentModel": {
-        "label": "探索子代理模型",
-        "hint": "explore 工具用它来跑代码搜索。它只读代码并返回结论，通常用更便宜的模型就够了。所选模型不可用时自动回退为继承"
+        "label": "子代理模型",
+        "hint": "explore 与 worker 子代理使用的模型。explore 只读代码，worker 可以改文件，所以更便宜的模型可能适合探索、但不一定适合每个 worker 任务。所选模型不可用时自动回退为继承"
       },
       "advisorModel": {
         "label": "顾问模型",
@@ -891,18 +1016,19 @@
         "hint": "顾问读取最近 N 轮：一轮是一条用户消息加上助理对它的全部回复（含其中的工具调用，不是一次工具调用算一轮）。0 表示整段对话，当前进行中的这一轮始终包含在内"
       },
       "bulk": {
-        "always": "全部直接加载",
+        "always": "全部总是",
         "description": "作用于下面所有工具，含 MCP。恢复默认会回到各工具自带的默认",
         "label": "批量设置工具状态",
-        "lazy": "全部按需加载",
+        "lazy": "全部延迟",
         "reset": "恢复默认"
       },
       "mode": {
-        "always": "直接加载",
-        "lazy": "按需加载",
-        "off": "禁用"
+        "always": "总是",
+        "lazy": "延迟",
+        "off": "关闭"
       },
-      "upFrontNote": "{count} 个工具直接加载。声明超过 {limit} 个时模型更容易选错，把不常用的改成按需加载通常更好",
+      "upFrontNote": "{count} 个工具总是加载。声明超过 {limit} 个时模型更容易选错，把不常用的改成延迟通常更好",
+      "locked": "Pilot 运行所必需，始终可用，不能关闭。",
       "maxCalls": {
         "hint": "一次回复中最多执行多少次工具调用。达到上限会暂停并询问是否继续",
         "label": "单次回复工具调用数"
@@ -1004,7 +1130,6 @@
       "notice": "Hook {kind}：{message}",
       "recordsEmpty": "还没有 hook 执行记录。",
       "recordsTitle": "最近执行",
-      "clearRecords": "清除",
       "refresh": "刷新",
       "test": "试运行",
       "title": "Hooks",
@@ -1111,6 +1236,10 @@
     "web_search": {
       "description": "联网搜索，返回标题、链接和摘要",
       "label": "搜索网页"
+    },
+    "worker": {
+      "description": "把独立的编辑任务交给子代理；它可以读取、搜索、编辑和写入文件，只返回摘要和改动的文件列表",
+      "label": "执行（子代理）"
     },
     "write": {
       "description": "新建文件，或覆盖文件的全部内容",

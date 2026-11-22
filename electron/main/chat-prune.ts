@@ -3,9 +3,8 @@ import type { Message } from '@earendil-works/pi-ai'
 import { estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate'
 
 /**
- * The two things a transcript needs on its own, without a compaction run around them: how a tool
- * result is framed in the transcript, and how the bulk of an old one is dropped to stay in the
- * window. Kept apart from the compaction engine so the sub-agent, which never compacts, does not
+ * How a tool result is framed in the transcript, and how the bulk of an old one is dropped to stay in
+ * the window. Kept apart from the compaction engine so the sub-agent, which never compacts, does not
  * depend on the whole of it.
  */
 
@@ -17,7 +16,7 @@ export const toolResultText = (name: string, output: string) =>
 
 // --- tool output pruning -------------------------------------------------------------------------
 
-/** Outputs shorter than this are not worth a placeholder: the call and its arguments cost more. */
+/** Outputs shorter than this are not worth a placeholder: the call costs more. */
 const pruneMinChars = 500
 
 /** How many of the newest turns keep their tool output in full. */
@@ -34,11 +33,9 @@ type PrunedContext = {
 }
 
 /**
- * The last seq whose tool output may be replaced: everything below the newest `keepTurns` prompts.
- *
- * The run stores this rather than working it out per turn. A boundary that follows the newest turns
- * moves on every request, and every request then differs from the last one somewhere in the middle
- * of the prompt, which is where a provider's cached prefix ends.
+ * The run stores this rather than working it out per turn: a boundary that follows the newest turns
+ * moves on every request, and every request then differs from the last one somewhere in the middle of
+ * the prompt, which is where a provider's cached prefix ends.
  */
 export const pruneBoundaryOf = (messages: readonly ChatMessage[], keepTurns: number) => {
   const prompts = messages.flatMap((message, index) => (message.role === 'user' ? [index] : []))
@@ -47,15 +44,12 @@ export const pruneBoundaryOf = (messages: readonly ChatMessage[], keepTurns: num
     return 0
   }
 
-  // The message right before the oldest prompt that keeps its output whole
   return messages[prompts[prompts.length - keepTurns] - 1].seq
 }
 
 /**
- * Replaces the output of tool results from turns older than `keepToolTurns` with a placeholder. The
- * calls stay, so the transcript keeps its shape and the model still knows what it ran; only the bulk
- * goes. Deterministic for a given history, so a provider's cached prefix changes at most once per
- * turn, when a result crosses the window.
+ * The calls stay, so the transcript keeps its shape and the model still knows what it ran. Deterministic
+ * for a given history, so a provider's cached prefix changes at most once per turn.
  */
 export const pruneToolResults = (
   messages: readonly Message[],

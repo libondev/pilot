@@ -34,7 +34,6 @@ export const modelProvidersFile = () => dataPath(modelProvidersFileName)
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0
 
-// Error params are strings, so an invalid value is reported as written rather than as [object Object]
 const parsePositiveInteger = (value: unknown, code: string) => {
   if (value === undefined) {
     return undefined
@@ -47,11 +46,7 @@ const parsePositiveInteger = (value: unknown, code: string) => {
   return Math.floor(value)
 }
 
-/**
- * Aliases are read after the level list, so an entry naming a stop the model does not declare is a
- * configuration that contradicts itself: the slider would never reach it and the wire value would
- * never be sent.
- */
+/** Aliases are read after the level list, so an undeclared stop could never be reached. */
 const parseThinkingLevelAliases = (
   value: unknown,
   levels: readonly ChatThinkingLevel[],
@@ -95,8 +90,10 @@ const parseModalityList = (value: unknown, field: string): string[] => {
       throw new AppError('models.model.modalitiesInvalid', { field })
     }
 
-    if (!list.includes(entry)) {
-      list.push(entry.trim())
+    const modality = entry.trim()
+
+    if (!list.includes(modality)) {
+      list.push(modality)
     }
   }
 
@@ -107,11 +104,7 @@ const parseModalityList = (value: unknown, field: string): string[] => {
   return list
 }
 
-/**
- * Prices are USD per million tokens. A missing cache rate is zero, which is what a provider that
- * publishes none bills; a negative or non-numeric rate is a configuration error rather than a free
- * model, so it is rejected instead of clamped.
- */
+/** USD per million tokens; a missing cache rate is zero, a negative one is rejected. */
 const parseCostRates = (value: unknown): ModelCostRates | undefined => {
   if (value === undefined) {
     return undefined
@@ -171,8 +164,7 @@ const parseModel = (value: unknown): ModelDefinition => {
   )
   const maxTokens = parsePositiveInteger(value.maxTokens, 'models.model.maxTokensInvalid')
 
-  // Legacy booleans become the levels they imply, so pre-scale configurations keep working; an
-  // explicit `thinkingLevels` list wins when both are present.
+  // Legacy booleans become the levels they imply; an explicit `thinkingLevels` list wins.
   if (value.reasoning !== undefined && typeof value.reasoning !== 'boolean') {
     throw new AppError('models.model.reasoningInvalid')
   }
@@ -198,8 +190,8 @@ const parseModel = (value: unknown): ModelDefinition => {
 
     levels.sort((a, b) => modelThinkingLevels.indexOf(a) - modelThinkingLevels.indexOf(b))
   } else if (value.reasoning === true) {
-    // The legacy boolean says "can think" without saying whether it can be switched off, so it
-    // declares no `off` stop, and it predates the tiers either side of the middle of the scale
+    // The legacy boolean says "can think" without saying it can be switched off, and predates the
+    // tiers either side of the middle of the scale
     for (const level of modelThinkingLevels) {
       if (level !== 'off' && level !== 'minimal' && (level !== 'max' || value.maxEffort === true)) {
         levels.push(level)
@@ -270,10 +262,7 @@ const parseThinkingParams = (value: unknown): ProviderThinkingParams | undefined
 /** RFC 9110 token: the only header names a fetch implementation takes without quoting. */
 const headerNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
-/**
- * Header names have no case, so a second spelling replaces the first entry instead of being sent
- * twice; the last spelling wins because it is the one the user typed most recently.
- */
+/** Names have no case, so a second spelling replaces the first; the last one wins. */
 const parseProviderHeaders = (value: unknown): ProviderHeaders | undefined => {
   if (value === undefined) {
     return undefined
@@ -423,18 +412,14 @@ export const readModelProviders = (): ModelProvider[] => {
 export const saveModelProvider = (provider: ModelProvider) => {
   const { id, ...config } = provider
 
-  // Patch the provider instead of rewriting the file: another provider, or a comment the user added
-  // by hand, must survive an edit made in the app.
+  // Patch rather than rewrite: another provider, or a comment the user added, must survive an edit.
   patchJsonFile(modelProvidersFile(), [
     [['version'], 1],
     [['providers', id], config],
   ])
 }
 
-/**
- * Flips one provider without touching the rest of its configuration: the editor's key handling and
- * the form's draft never take part, so a switch cannot fail on a field the user did not edit.
- */
+/** Flips one provider without touching the rest, so a switch cannot fail on an untouched field. */
 export const setModelProviderDisabled = (provider: ModelProvider, disabled: boolean) => {
   const { disabled: _stored, ...rest } = provider
 
@@ -477,8 +462,7 @@ export const parseProviderDraft = (value: unknown): ProviderDraft => {
     throw new AppError('models.draft.keyForbidden')
   }
 
-  // The entry a key lives under is the main process's business: a draft never carries it, so editing
-  // a form cannot move a stored key to a different entry
+  // A draft never carries the entry a key lives under, so a form cannot move a stored key
   const { credentialId: _ignored, ...draftConfig } = config
 
   return {

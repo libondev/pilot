@@ -3,9 +3,8 @@ import { onMounted, ref, watch } from 'vue'
 type Run = (action: () => Promise<void>) => Promise<boolean>
 
 /**
- * The load cycle every source section runs: once on mount, and again whenever one of `deps` says
- * something it reads has changed. `deps` is compared through its JSON form, so a section lists every
- * value it depends on in one place instead of spreading the same condition over several watchers.
+ * The load cycle every source section runs: on mount, and again whenever `deps` changes. `deps` is
+ * compared through its JSON form, so a section lists its dependencies in one place.
  */
 export const useSectionRefresh = (
   run: Run,

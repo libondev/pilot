@@ -1,11 +1,9 @@
 /**
- * A `/` command: a markdown file whose body becomes the user message. Arguments typed after the name
- * fill the body's bash-style placeholders, so a fixed workflow is one word in the composer.
+ * A `/` command: a markdown file whose body becomes the user message, with arguments filling its
+ * bash-style placeholders.
  *
- * `source` is where the file was found, which is also its precedence: workspace beats global, an
- * imported source beats a built-in, and the commands shipped with the app are the weakest of all.
- * Shown in the dropdown and the settings page, because a precedence nobody can see is a precedence
- * that reads like a bug.
+ * `source` is also the precedence: workspace beats global, an imported source beats a built-in, and the
+ * commands shipped with the app are the weakest.
  */
 export type CommandScope = 'global' | 'workspace' | 'imported' | 'builtin'
 
@@ -31,9 +29,7 @@ export type CommandTemplate = {
 }
 
 /**
- * One command as the settings page lists it. `workspace` is the workspace whose own files put it
- * there, or `null` when every workspace gets it; a workspace that overrides a shared name lists its
- * own file under itself.
+ * `workspace` is the workspace whose own files put it there, or `null` when every workspace gets it.
  */
 export type CommandRow = CommandTemplate & {
   workspace: { id: string; name: string } | null
@@ -47,8 +43,8 @@ export type CommandSourceInfo = {
 }
 
 /**
- * Split an argument string the way a shell would, so a quoted phrase stays one argument. An empty
- * quoted string counts as an argument rather than as nothing.
+ * The way a shell would, so a quoted phrase stays one argument; an empty quoted string is an argument,
+ * not nothing.
  */
 export const parseCommandArgs = (argsString: string): string[] => {
   const args: string[] = []
@@ -97,9 +93,8 @@ export const parseCommandArgs = (argsString: string): string[] => {
 const argsPhrase = (args: readonly string[]): string => args.join(' ')
 
 /**
- * Fill a template body: `$1` / `$2` positionally, `$@` / `$ARGUMENTS` for all of them, `${2:-fallback}`
- * when one is missing, `${@:2}` / `${@:2:3}` to slice. Replacement happens on the template only, so an
- * argument that itself reads `$1` stays literal text.
+ * `$1` / `$2` positionally, `$@` / `$ARGUMENTS` for all, `${2:-fallback}` when missing, `${@:2}` and
+ * `${@:2:3}` to slice. Replaced on the template only, so an argument reading `$1` stays literal.
  */
 export const substituteArgs = (content: string, args: readonly string[]): string =>
   content.replace(

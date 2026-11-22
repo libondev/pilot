@@ -7,6 +7,7 @@ import ITablerBellRingingFilled from '~icons/tabler/bell-ringing-filled'
 import ITablerCircleCheckFilled from '~icons/tabler/circle-check-filled'
 import ITablerLoader from '~icons/tabler/loader'
 import ITablerPlugConnectedX from '~icons/tabler/plug-connected-x'
+import ITablerUsersGroup from '~icons/tabler/users-group'
 import { isWorkspaceFile } from '../../../shared/chat/chat.js'
 import {
   deleteChat,
@@ -100,8 +101,7 @@ const expand = (keys: readonly string[]) => {
   }
 }
 
-// Only nodes that appeared are opened: a conversation that changes title or starts running must not
-// undo a branch the user collapsed.
+// A conversation that changes title or starts running must not undo a branch the user collapsed.
 watch(
   () => tree.value.map((node) => node.value),
   (values) => {
@@ -132,6 +132,8 @@ watch(
 
 const missingWorkspace = (value: unknown) => containerOf(value)?.available === false
 
+const containerKindOf = (value: unknown) => containerOf(value)?.kind ?? null
+
 const onSelect = (value: unknown) => {
   if (typeof value === 'string' && value.startsWith('s:')) {
     void router.push(`/sessions/${value.slice(2)}`)
@@ -151,8 +153,7 @@ const addContainer = async (kind: 'folder' | 'workspace') => {
   }
 }
 
-// Drops are taken by the sidebar alone, so nothing else in the window has a drop target. A depth
-// rather than a flag: every child the pointer crosses sends its own enter and leave.
+// A depth rather than a flag: every child the pointer crosses sends its own enter and leave.
 const dragDepth = ref(0)
 const dragActive = computed(() => dragDepth.value > 0)
 
@@ -186,8 +187,7 @@ const onDragLeave = (event: DragEvent) => {
   }
 }
 
-// The path decides what a drop becomes, but only a folder or a workspace file is worth handing over:
-// the list may hold dozens of entries, and the main process would refuse the rest one by one.
+// Only a folder or a workspace file is handed over: the main process would refuse the rest one by one.
 const droppedPaths = (event: DragEvent) =>
   Array.from(event.dataTransfer?.items ?? []).flatMap((item) => {
     const file = item.kind === 'file' ? item.getAsFile() : null
@@ -224,9 +224,7 @@ const onDrop = async (event: DragEvent) => {
   }
 }
 
-// The one confirmation popover covers every row, so the row under it is tracked here rather than
-// inside the row: `confirm` carries no target of its own. Workspaces and sessions share the
-// popover, so the copy switches on which kind of row the click came from.
+// The one popover covers every row, so the row under it is tracked here: `confirm` carries no target.
 type RemovingTarget = { kind: 'workspace' | 'session'; id: string }
 
 const removing = ref<RemovingTarget | null>(null)
@@ -264,7 +262,6 @@ const confirmRemove = async () => {
   }
 }
 
-// The rename box replaces one row's label; the tree owns what a row is called and how a rename lands.
 const { renaming, renameText, renameInput, beginRename, commitRename } = useInlineRename({
   nameOf: (value) => containerOf(value)?.name ?? sessionOf(value)?.title ?? '',
   commit: (value, next) => {
@@ -371,7 +368,8 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
         >
           <template #node-icon="{ node, depth, expanded }">
             <template v-if="!depth">
-              <ITablerFolderOpen v-if="expanded" />
+              <ITablerUsersGroup v-if="containerKindOf(node.value) === 'group'" />
+              <ITablerFolderOpen v-else-if="expanded" />
               <ITablerFolder v-else />
             </template>
 

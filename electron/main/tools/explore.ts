@@ -1,21 +1,21 @@
 import { object, string } from 'zod'
+import { subagentProfiles } from '../../../shared/tools/subagent-profiles.js'
 import { defineTool } from './define.js'
 
 /**
- * The one tool that hands work to a context of its own. It exists to keep the conversation small: a
- * search that would flood this transcript with raw output is answered here with a paragraph instead.
+ * The one tool that hands work to a context of its own, to keep the conversation small: a search that
+ * would flood this transcript with raw output is answered here with a paragraph instead.
  *
- * It is read-only on purpose. Writing is the parent's job, behind the approval gate, and a sub-agent
- * cannot be shown an approval card — the user is not watching this context. The name says explore so
- * the model reaches for it to find things, not to change them.
+ * Read-only on purpose: writing belongs to the parent behind the approval gate, and a sub-agent cannot
+ * be shown an approval card — the user is not watching this context.
  */
 
-export const exploreName = 'explore'
+const exploreName = 'explore'
 
 export const exploreModule = defineTool({
   name: exploreName,
   label: 'Explore (sub-agent)',
-  defaultMode: 'always',
+  defaultMode: subagentProfiles.explore.defaultMode,
   description: [
     'Search the codebase in a separate context and receive only the conclusion.',
     'It pays off when an answer takes several searches or several files to read, or when the raw output would flood this conversation; one file or one known string is cheaper to read here.',

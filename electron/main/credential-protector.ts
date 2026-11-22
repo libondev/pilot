@@ -6,8 +6,7 @@ import process from 'node:process'
 /**
  * The Linux backends that wrap the key in the desktop keyring. Listed as what is accepted rather than
  * what is not: `basic_text` is the fixed key Chromium falls back to (obfuscation, not encryption) and
- * `unknown` is what the call reports before `ready`, so anything new fails closed until it is named
- * here on purpose.
+ * `unknown` is what the call reports before `ready`, so anything new fails closed.
  */
 const secureBackends = new Set(['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6'])
 
@@ -38,14 +37,11 @@ export const protectorAvailability = async (): Promise<ProtectorAvailability> =>
  *
  * Both directions use the async safeStorage API, because the synchronous `encryptString` and
  * `decryptString` are deprecated. Existing secrets still read here: Electron guarantees that data
- * written by `encryptString` decrypts with `decryptStringAsync`, which is why the on-disk scheme did
- * not have to move.
+ * written by `encryptString` decrypts with `decryptStringAsync`.
  *
- * `shouldReEncrypt` is dropped deliberately. Electron sets it when the key was rotated or a stronger
- * one became available, and acting on it means writing the value back into secrets.json — a file only
- * the store may write, and a rewrite this layer cannot make atomic with the caller's read. What that
- * costs: a secret stays under the older key instead of being upgraded. If that ever matters, the
- * store is where to fix it, by re-sealing a value it just read.
+ * `shouldReEncrypt` is dropped deliberately: acting on it means writing the value back into
+ * secrets.json, a file only the store may write, and a rewrite this layer cannot make atomic with the
+ * caller's read. A secret therefore stays under the older key after a rotation.
  */
 export const osProtector: SecretProtector = {
   protect: async (plaintext) =>

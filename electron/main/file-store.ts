@@ -11,8 +11,7 @@ export type FileStore<T> = {
   subscribe: (listener: (state: FileState<T>) => void) => () => void
 }
 
-// Keyed by file name: the watcher is not recursive and there is one settings directory, so a name is
-// unique among the files that can produce an event.
+// Keyed by file name: the watcher is not recursive and there is one settings directory.
 const reloaders = new Map<string, () => void>()
 let watching = false
 
@@ -52,8 +51,7 @@ export const createFileStore = <T>(file: string, read: () => T, fallback: T): Fi
     try {
       next = { value: read(), error: null }
     } catch (error) {
-      // Keep the last readable value and hand the reason to consumers, so a broken file neither takes
-      // the app down nor leaves the window silently stale
+      // Keep the last readable value and hand the reason to consumers
       logError('settings', `failed to reload ${name}`, error)
       next = { value: current.value, error: messageOf(error) }
     }

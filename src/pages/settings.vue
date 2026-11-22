@@ -29,8 +29,7 @@ const active = ref<SettingsSection>(
 )
 
 // The choice is remembered for the next visit and mirrored into the query, so a reload, a link to
-// /settings?section=... and the recorded last route all land in the same place. Immediate, because a
-// link that names a section is also the section the user is now on.
+// /settings?section=... and the recorded last route all land in the same place.
 watch(
   active,
   (value) => {
@@ -55,6 +54,7 @@ watch(
 const sectionViews: Record<SettingsSection, Component> = {
   general: asyncView(() => import('../components/settings/GeneralSection.vue')),
   appearance: asyncView(() => import('../components/settings/AppearanceSection.vue')),
+  agents: asyncView(() => import('../components/settings/AgentsSection.vue')),
   tools: asyncView(() => import('../components/settings/ToolsSection.vue')),
   mcp: asyncView(() => import('../components/settings/McpSection.vue')),
   instructions: asyncView(() => import('../components/settings/InstructionsSection.vue')),
@@ -82,6 +82,7 @@ const sectionNode = (section: SettingsSection, label: string): SettingsNavNode =
 const navNodes = computed<SettingsNavNode[]>(() => [
   sectionNode('general', t('settings.sections.general.title')),
   sectionNode('appearance', t('settings.sections.appearance.title')),
+  sectionNode('agents', t('settings.sections.agents.title')),
   sectionNode('mcp', t('settings.sections.mcp.title')),
   sectionNode('tools', t('settings.sections.tools.title')),
   sectionNode('instructions', t('settings.sections.instructions.title')),

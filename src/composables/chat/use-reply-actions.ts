@@ -26,10 +26,7 @@ const scrollParentOf = (element: HTMLElement) => {
   return undefined
 }
 
-/**
- * The three actions that replace a finished reply — regenerate, continue, switch variant — each
- * with the guard that keeps a second click from racing the first.
- */
+/** Regenerate, continue and switch variant, each guarded against a second click racing the first. */
 export const useReplyActions = ({
   chat,
   sessionId,
@@ -76,10 +73,9 @@ export const useReplyActions = ({
 
     switchingVariant.value = true
 
-    // Two answers to one question rarely have the same length, so the bubble changes height under
-    // the pointer. When its start is already scrolled past, the reader is looking at the end of it —
-    // the row this button lives in — so that end is what has to stay put; the list itself keeps
-    // scrollTop, which would otherwise move the row out from under the click.
+    // Two answers rarely have the same length, so the bubble changes height under the pointer. When
+    // its start is already scrolled past, the reader is looking at its end, so that end stays put;
+    // the list itself keeps scrollTop, which would otherwise move the row out from under the click.
     const bubble = (event?.currentTarget as HTMLElement | null)?.closest<HTMLElement>(
       '[data-index]',
     )

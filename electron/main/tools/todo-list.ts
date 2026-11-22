@@ -6,9 +6,9 @@ import { defineTool } from './define.js'
  * The plan tool. Its items mirror pxd's `TodoOption` for the same reason ask_user mirrors the
  * questionnaire: the renderer binds the stored list to the component untouched.
  *
- * Write semantics, not patch semantics: the model sends the whole list on every call, so a step
- * that keeps its position also keeps its identity and only its status changes. A patch format
- * would need ids the model has to remember across turns, which it does not reliably do.
+ * Write semantics, not patch semantics: the model sends the whole list on every call, so a step that
+ * keeps its position keeps its identity. A patch format would need ids the model has to remember
+ * across turns.
  */
 
 const statusSchema = z.enum(['pending', 'in_progress', 'completed', 'canceled'])

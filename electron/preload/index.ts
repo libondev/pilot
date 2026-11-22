@@ -1,3 +1,4 @@
+import type { Agent, AgentRow } from '../../shared/agents/profile.js'
 import type {
   ChatAbortMode,
   ChatAnswers,
@@ -78,14 +79,11 @@ const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
   return () => ipcRenderer.off(channel, listener)
 }
 
-// The one place the renderer-side result type is asserted. The `api` annotation below is still the
-// contract: a channel that changes shape has to change here and in shared/ipc/ipc-api.ts together.
+// `api` is annotated with the contract type; the names come from shared/ipc/channels.ts, so both
+// ends agree. The main process's handler return type is not checked by this annotation.
 const invoke = <T>(channel: string, ...args: unknown[]) =>
   ipcRenderer.invoke(channel, ...args) as Promise<T>
 
-// The annotation is the contract: a channel that changes shape has to change here and in
-// shared/ipc/ipc-api.ts at the same time. The names come from shared/ipc/channels.ts, so the two
-// ends of every channel agree by construction.
 const api: ElectronApi = {
   setChromeColors: (colors: ChromeColors) =>
     ipcRenderer.send(ipcChannels.window.setChromeColors, colors),
@@ -151,19 +149,17 @@ const api: ElectronApi = {
   hooks: {
     get: () => invoke<FileState<HookState>>(ipcChannels.hooks.get),
     save: (config: HookConfig) => invoke<FileState<HookState>>(ipcChannels.hooks.save, config),
-    delete: (id: string) => invoke<FileState<HookState>>(ipcChannels.hooks.delete, id),
     onChange: (callback: (state: FileState<HookState>) => void) =>
       subscribe(ipcChannels.hooks.changed, callback),
     onRecord: (callback: (records: HookRunRecord[]) => void) =>
       subscribe(ipcChannels.hooks.records, callback),
     onNotice: (callback: (notice: HookNotice) => void) =>
       subscribe(ipcChannels.hooks.notice, callback),
-    runs: () => invoke<HookRunRecord[]>(ipcChannels.hooks.runs),
     clearRecords: () => invoke<FileState<HookState>>(ipcChannels.hooks.clearRecords),
     trust: (root: string) => invoke<FileState<HookState>>(ipcChannels.hooks.trust, root),
     untrust: (root: string) => invoke<FileState<HookState>>(ipcChannels.hooks.untrust, root),
-    test: (id: string, sample: HookInput) =>
-      invoke<HookRunRecord>(ipcChannels.hooks.test, id, sample),
+    test: (id: string, handlerIndex: number, sample: HookInput) =>
+      invoke<HookRunRecord>(ipcChannels.hooks.test, id, handlerIndex, sample),
     expandPrompt: (text: string) =>
       invoke<{ text: string; blockReason?: string }>(ipcChannels.hooks.expandPrompt, text),
   },
@@ -185,6 +181,16 @@ const api: ElectronApi = {
     reveal: (path: string) => invoke<void>(ipcChannels.skills.reveal, path),
     preview: (source: string) => invoke<RemoteSkillCatalog>(ipcChannels.skills.preview, source),
     install: (request: SkillInstallRequest) => invoke<void>(ipcChannels.skills.install, request),
+  },
+  agents: {
+    list: (workspaces: SettingsWorkspace[]) =>
+      invoke<AgentRow[]>(ipcChannels.agents.list, workspaces),
+    save: (path: string, agent: Agent) => invoke<AgentRow>(ipcChannels.agents.save, path, agent),
+    create: (agent: Agent, workspace: SettingsWorkspace | null) =>
+      invoke<AgentRow>(ipcChannels.agents.create, agent, workspace),
+    delete: (path: string) => invoke<void>(ipcChannels.agents.delete, path),
+    open: (path: string) => invoke<void>(ipcChannels.agents.open, path),
+    onChange: (callback: () => void) => subscribe(ipcChannels.agents.changed, callback),
   },
   commands: {
     list: (roots: string[]) => invoke<CommandTemplate[]>(ipcChannels.commands.list, roots),
@@ -245,14 +251,20 @@ const api: ElectronApi = {
     markRead: (id: string) => invoke<void>(ipcChannels.chat.markRead, id),
     setActive: (id: string | null) => ipcRenderer.send(ipcChannels.chat.setActive, id),
     draft: (id: string) => invoke<ChatDraft | undefined>(ipcChannels.chat.draft, id),
-    saveDraft: (id: string, html: string, containerId: string) =>
-      invoke<void>(ipcChannels.chat.saveDraft, id, html, containerId),
+    saveDraft: (
+      id: string,
+      html: string,
+      containerId: string,
+      agentId?: string | null,
+      model?: ChatModelRef | null,
+    ) => invoke<void>(ipcChannels.chat.saveDraft, id, html, containerId, agentId, model),
     draftImages: (id: string) => invoke<ChatDraftImage[]>(ipcChannels.chat.draftImages, id),
     saveDraftImages: (id: string, images: readonly ChatDraftImage[]) =>
       invoke<void>(ipcChannels.chat.saveDraftImages, id, images),
     start: (
       id: string,
       containerId: string,
+      agentId: string | null,
       model: ChatModelRef,
       effort: ChatEffortLevel,
       text: string,
@@ -263,6 +275,7 @@ const api: ElectronApi = {
         ipcChannels.chat.start,
         id,
         containerId,
+        agentId,
         model,
         effort,
         text,

@@ -29,8 +29,8 @@ useViewTransition(router, {
 
 if (import.meta.hot) {
   // vue-router replaces every record with the raw generated routes on a page edit, and the layout
-  // wrappers setupLayouts() built at startup are not part of that module, so rebuilding them here
-  // keeps the layout (and its sidebar) mounted across HMR instead of dropping it with the records.
+  // wrappers setupLayouts() built at startup are not in that module, so rebuilding them here keeps
+  // the layout mounted across HMR instead of dropping it with the records.
   handleHotUpdate(router, (nextRoutes: RouteRecordRaw[]) => {
     router.clearRoutes()
 

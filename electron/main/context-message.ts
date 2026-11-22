@@ -1,6 +1,6 @@
 /**
- * Dynamic facts travel in messages, never in the cached system prompt: the model answering can change
- * between turns, and a frozen prompt would keep naming the one the conversation started on.
+ * Dynamic facts travel in messages, never in the cached system prompt: a frozen prompt would keep
+ * naming the model the conversation started on.
  */
 export const contextMessageOf = (
   now: Date,

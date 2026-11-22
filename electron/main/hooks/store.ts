@@ -19,10 +19,11 @@ import {
 } from '../../../shared/hooks/config.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
-import { readSettingsOr, updateSettings } from '../../../shared/settings/settings.js'
 import { broadcastToWindows } from '../broadcast.js'
 import { createFileStore, type FileStore } from '../file-store.js'
 import { logWarn } from '../log.js'
+import { currentSettings } from '../settings-store.js'
+import { writeSettings } from '../settings-write.js'
 import { hookRecords } from './records.js'
 import { clearSessionHookEntries } from './session-hooks.js'
 
@@ -63,8 +64,7 @@ const readWorkspaceFile = (file: string, source: HookSource): ParsedHooks => {
     workspaceCache.set(file, { mtimeMs: stats.mtimeMs, size: stats.size, parsed })
     return parsed
   } catch (error) {
-    // A broken project file is kept as a warning instead of a silent empty layer: without it the
-    // user sees "my hook stopped working" with nothing to point at
+    // A broken project file is kept as a warning instead of a silent empty layer
     const issue = messageOf(error)
     const next = workspaceCache.get(file)
 
@@ -83,7 +83,7 @@ const workspaceWarnings = (): string[] =>
     .sort()
 
 export const trustedRoots = (): string[] => {
-  const value = readSettingsOr()[settingsKeys.hooks.trustedWorkspaces]
+  const value = currentSettings()[settingsKeys.hooks.trustedWorkspaces]
 
   if (Array.isArray(value)) {
     return value.filter((entry): entry is string => typeof entry === 'string').map(normalizeRoot)
@@ -151,15 +151,16 @@ export const hookState = (): FileState<HookState> => {
     HookMatcherGroup[],
   ][]) {
     for (const group of groups) {
-      for (const handler of group.hooks) {
+      group.hooks.forEach((handler, handlerIndex) => {
         hooks.push({
           id: group.id,
           source: group.source,
           event,
           ...(group.matcher ? { matcher: group.matcher } : {}),
+          handlerIndex,
           handler,
         })
-      }
+      })
     }
   }
 
@@ -183,7 +184,7 @@ export const reloadUserHooks = () => globalStore.reload()
 export const trustRoot = (root: string) => {
   const trusted = new Set(trustedRoots())
   trusted.add(normalizeRoot(root))
-  updateSettings({ [settingsKeys.hooks.trustedWorkspaces]: [...trusted] })
+  writeSettings({ [settingsKeys.hooks.trustedWorkspaces]: [...trusted] })
   // Skill frontmatter hooks are registered once per session: trust has to be able to redo that
   untrustedChecks.clear()
   clearSessionHookEntries()
@@ -193,7 +194,7 @@ export const trustRoot = (root: string) => {
 export const untrustRoot = (root: string) => {
   const normalized = normalizeRoot(root)
   const trusted = trustedRoots().filter((entry) => entry !== normalized)
-  updateSettings({ [settingsKeys.hooks.trustedWorkspaces]: trusted })
+  writeSettings({ [settingsKeys.hooks.trustedWorkspaces]: trusted })
   untrustedChecks.clear()
   clearSessionHookEntries()
   broadcastState()

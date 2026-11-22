@@ -65,7 +65,6 @@ const imageClass = computed(() =>
       />
     </button>
 
-    <!-- A thumbnail has no room for a sentence: the icon says it failed and clicking tries again -->
     <button
       v-else-if="failed && thumb"
       type="button"

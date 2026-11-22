@@ -1,12 +1,11 @@
 import { z } from 'zod'
 
-/** What a stored approval rule does when its scope matches again. */
 export type ApprovalAction = 'allow' | 'deny'
 
 /**
- * One "always" answer, stored in settings: the tool it named, the scope it covered — a normalized
- * command for `bash`, a directory for the path tools, an empty string for a whole tool — and what
- * the user chose. A call that matches no rule falls back to the mode and the tool defaults.
+ * One "always" answer: the tool it named, the scope it covered — a normalized command for `bash`, a
+ * directory for the path tools, an empty string for a whole tool — and what the user chose. A call
+ * that matches no rule falls back to the mode and the tool defaults.
  */
 export type ApprovalRule = {
   tool: string
@@ -55,7 +54,6 @@ export const approvalRulesCodec = z.codec(z.array(z.any()), z.array(ruleSchema),
   encode: (value) => value.map((rule) => ({ ...rule })),
 })
 
-/** Adds one rule, replacing any earlier rule for the same scope. */
 export const withApprovalRule = (rules: ApprovalRule[], rule: ApprovalRule): ApprovalRule[] => [
   ...rules.filter((entry) => entry.tool !== rule.tool || entry.arg !== rule.arg),
   rule,

@@ -1,18 +1,17 @@
 import { execFile } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { toPosixPath } from '../../shared/core/path-text.js'
 import { createIgnoreLookup } from './git-ignore.js'
 
 /**
  * Walking a folder without Git: the one traversal the `@` index and the `find` tool share, so the
- * files they can see are decided by the same rules rather than by two copies of them.
+ * files they can see are decided by the same rules.
  *
- * Breadth first, because a cap should cut the deepest part of a tree rather than one unlucky
- * branch, and because a shallow file is the better answer for both a mention list and a search.
+ * Breadth first, because a cap should cut the deepest part of a tree rather than one unlucky branch,
+ * and because a shallow file is the better answer for both a mention list and a search.
  *
- * The caps stay with the caller: a dropdown and a search answer different questions, and the budget
- * is the one place that difference is allowed to show. Everything else — which folders are skipped,
- * what the ignore rules hide, the order files come in — is decided here.
+ * The caps stay with the caller: a dropdown and a search answer different questions.
  */
 
 const GIT_TIMEOUT = 10_000
@@ -60,7 +59,20 @@ export const listWithGit = (dir: string): Promise<string[] | null> =>
   new Promise((resolve) => {
     execFile(
       'git',
-      ['-C', dir, 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '.'],
+      [
+        '--no-optional-locks',
+        '-c',
+        'core.quotepath=false',
+        '-C',
+        dir,
+        'ls-files',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        '-z',
+        '--',
+        '.',
+      ],
       { timeout: GIT_TIMEOUT, maxBuffer: 256 * 1024 * 1024, windowsHide: true },
       (error, stdout) => {
         resolve(error ? null : stdout.split('\0').filter(Boolean))
@@ -140,9 +152,7 @@ export async function* walkFiles(
 
       emitted += 1
       yield {
-        path: relative(root, absolute)
-          .split(/[\\/]+/)
-          .join('/'),
+        path: toPosixPath(relative(root, absolute)),
         abs: absolute,
       }
     }

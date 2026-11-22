@@ -4,12 +4,9 @@ import { logError } from './log.js'
 
 /**
  * pi's `grep` and `find` drive external binaries (`rg`, `fd`) that it does not ship: it looks in its
- * own cache, then on PATH, then downloads from GitHub — which fails on machines that cannot reach
- * GitHub, and a search then fails outright.
- *
- * Pilot ships ripgrep as an npm dependency instead. The binary travels in a platform package from
- * the npm registry, so installing Pilot's dependencies is all it takes; putting its folder on PATH
- * here is what makes pi's PATH probe find it.
+ * own cache, then on PATH, then downloads from GitHub, which fails on machines that cannot reach it.
+ * Pilot ships ripgrep as an npm dependency, and putting its folder on PATH is what makes pi's PATH
+ * probe find it.
  */
 export const prepareToolPath = () => {
   try {

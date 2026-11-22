@@ -5,16 +5,13 @@ import { i18n } from '../../i18n/index.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { attachmentSrc } from './attachments.js'
 
-/** A picture plus the data URL built from it: that string copies the whole picture, so it is kept. */
+/** A picture plus the data URL built from it; that string copies the whole picture, so it is kept. */
 type CachedImage = ChatImage & { src: string }
 
 /** Bytes by message and part id: part ids repeat across replies. */
 const cache = new Map<string, CachedImage>()
 
-/**
- * Decoded bytes the cache may hold. A count is the wrong unit here: one generated picture can be
- * five megabytes, and thirty-two of them would be a resident copy of a conversation's whole output.
- */
+/** Decoded bytes the cache may hold: one generated picture can be five megabytes. */
 const maxCachedBytes = 48 * 1024 * 1024
 
 let cachedBytes = 0
@@ -55,7 +52,6 @@ const keep = (key: string, image: ChatImage): CachedImage => {
 // Two draws of the same picture (the bubble and the preview it opens) share one request
 const pending = new Map<string, Promise<CachedImage | undefined>>()
 
-/** Seeds the cache from bytes that arrived with a part. */
 const rememberImage = (messageId: string, image: ChatPicture) => {
   if (image.data) {
     keep(keyOf(messageId, image.id), { mimeType: image.mimeType, data: image.data })
@@ -91,7 +87,7 @@ export const ensureImage = (
 
 const loaders = new Map<string, () => Promise<string>>()
 const maxAttempts = 4
-/** The wait grows per attempt, and the total covers one snapshot interval of the run that writes the row. */
+/** The wait grows per attempt; the total covers one snapshot interval of the run that writes the row. */
 const retryDelayMs = 400
 const maxLoaders = 128
 
@@ -140,10 +136,7 @@ export const imageLoader = (messageId: string, part: ChatPicture): (() => Promis
   return loader
 }
 
-/**
- * What the preview component takes: one item per picture, each with a stable loader and a name a
- * screen reader can read. Calling it on every render is fine — the loaders are memoised.
- */
+/** What the preview component takes; loaders are memoised, so calling it per render is fine. */
 export const previewItemsOf = (
   messageId: string,
   parts: readonly { id: string; mimeType: string; name?: string; data?: string }[],

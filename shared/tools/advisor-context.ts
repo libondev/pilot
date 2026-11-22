@@ -1,6 +1,6 @@
 /**
- * How many turns the advisor reads. One turn is a user message plus everything the assistant did
- * in reply; shared by the settings form and the run engine.
+ * How many turns the advisor reads; one turn is a user message plus the assistant's reply. Shared by
+ * the settings form and the run engine.
  */
 
 export const advisorTurnsDefault = 6

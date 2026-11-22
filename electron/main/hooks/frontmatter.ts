@@ -1,24 +1,15 @@
 import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
 import type { HookMatcherGroup } from '../../../shared/hooks/types.js'
 import { parseFrontmatter } from '@earendil-works/pi-coding-agent'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { isRecord } from '../../../shared/core/guards.js'
 import { parseHooksFile } from '../../../shared/hooks/config-schema.js'
 import { logWarn } from '../log.js'
+import { markdownFilesIn } from '../markdown.js'
 import { hasSessionHooks, setSessionHooks } from './session-hooks.js'
 import { trustedRoots } from './store.js'
-
-const markdownFiles = (dir: string): string[] => {
-  if (!existsSync(dir)) {
-    return []
-  }
-
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.md'))
-    .map((entry) => join(dir, entry.name))
-}
 
 /** Skills and commands can declare session-scoped hooks in their frontmatter. */
 export const registerFrontmatterHooks = (sessionId: string, roots: readonly NamedRoot[]) => {
@@ -48,7 +39,7 @@ export const registerFrontmatterHooks = (sessionId: string, roots: readonly Name
   const entries: { id: string; groups: HookMatcherGroup[] }[] = []
 
   for (const [kind, dir] of dirs) {
-    for (const file of markdownFiles(dir)) {
+    for (const file of markdownFilesIn(dir)) {
       let frontmatter: Record<string, unknown>
 
       try {

@@ -16,13 +16,14 @@ import type { TurnFileBefore } from '../../shared/ipc/ipc-api.js'
 import { ipcMain } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { dirname, relative, resolve, sep } from 'node:path'
+import { dirname, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { listChatContainers } from '../../shared/chat/chat-store.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { defaultWorkspacePath } from './default-workspace.js'
+import { isInside } from './tools/paths.js'
 
 const run = promisify(execFile)
 
@@ -41,7 +42,7 @@ type Count = { added: number; removed: number; binary: boolean }
 
 /**
  * `--no-optional-locks` keeps the panel's polling from writing the index, and `core.quotepath=false`
- * is what leaves a CJK path spelled as itself instead of as an octal escape.
+ * leaves a CJK path spelled as itself instead of an octal escape.
  */
 const git = async (cwd: string, args: string[]) => {
   const { stdout } = await run(
@@ -57,9 +58,6 @@ const git = async (cwd: string, args: string[]) => {
 
   return stdout
 }
-
-const isInside = (path: string, parent: string) =>
-  path === parent || path.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`)
 
 /** The two-column prefixes `git status` uses for an unmerged path, plus the same-side add/delete pair. */
 const isConflict = (xy: string) => xy.includes('U') || xy === 'AA' || xy === 'DD'
@@ -85,8 +83,8 @@ const statusOf = (xy: string): GitChangeStatus | null => {
 }
 
 /**
- * `XY path` records, NUL terminated. A rename owns two fields — the destination first, then the
- * source — so the fields cannot be read one by one.
+ * `XY path` records, NUL terminated. A rename owns two fields — destination then source — so the fields
+ * cannot be read one by one.
  */
 const readStatus = (stdout: string) => {
   const fields = stdout.split('\0')
@@ -120,10 +118,7 @@ const readStatus = (stdout: string) => {
   return entries
 }
 
-/**
- * `added\tremoved\tpath`, `-` instead of a number for a binary file. A rename leaves the path
- * empty and carries the source and the destination after it, in that order.
- */
+/** `added\tremoved\tpath`, `-` for a binary file; a rename leaves the path empty and carries both after. */
 const readNumstat = (stdout: string) => {
   const parts = stdout.split('\0')
   const counts = new Map<string, Count>()
@@ -183,25 +178,30 @@ const readIfSmall = (path: string, limit: number) => {
 }
 
 /** An untracked file never went through git, so its counts come from the file on disk. */
-const countOnDisk = (path: string): Count => {
+const diskCounts = (path: string): { count: Count; text: boolean } => {
   const content = readIfSmall(path, MAX_TEXT_BYTES)
 
   if (!content) {
-    return { added: 0, removed: 0, binary: false }
+    return { count: { added: 0, removed: 0, binary: false }, text: false }
   }
 
   if (content.includes(0)) {
-    return { added: 0, removed: 0, binary: true }
+    return { count: { added: 0, removed: 0, binary: true }, text: false }
   }
 
   const text = content.toString('utf8')
 
   return {
-    added: text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0,
-    removed: 0,
-    binary: false,
+    count: {
+      added: text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0,
+      removed: 0,
+      binary: false,
+    },
+    text: true,
   }
 }
+
+const countOnDisk = (path: string): Count => diskCounts(path).count
 
 const numstatOf = async (cwd: string) => {
   try {
@@ -254,7 +254,7 @@ const rootsOf = (containerId: string): NamedRoot[] => {
   const roots: NamedRoot[] = []
 
   for (const root of named) {
-    if (!roots.some((seen) => isInside(root.path, seen.path))) {
+    if (!roots.some((seen) => isInside(seen.path, root.path))) {
       roots.push(root)
     }
   }
@@ -369,7 +369,7 @@ const fileOf = async (project: string, change: GitFileRequest): Promise<GitFileT
   const root = resolve(project)
   const target = resolve(root, change.path)
 
-  if (!isInside(target, root)) {
+  if (!isInside(root, target)) {
     return { ok: false, reason: 'missing' }
   }
 
@@ -431,19 +431,9 @@ const repoTopOf = async (path: string) => {
 
 /** Counts for a path git has no numstat for: an untracked file, or one too large to read. */
 const addedCountOf = (path: string): Count | undefined => {
-  const content = readIfSmall(path, MAX_TEXT_BYTES)
+  const counts = diskCounts(path)
 
-  if (!content || content.includes(0)) {
-    return undefined
-  }
-
-  const text = content.toString('utf8')
-
-  return {
-    added: text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0,
-    removed: 0,
-    binary: false,
-  }
+  return counts.text ? counts.count : undefined
 }
 
 /**
@@ -495,7 +485,6 @@ export const gitTurnBaseline = async (roots: readonly string[]): Promise<GitTurn
   return baseline
 }
 
-/** A status only git knows, in the words the reply's summary uses. */
 const changeOf = (status: GitChangeStatus, existed: boolean): ChatFileChange['status'] =>
   status === 'deleted'
     ? 'deleted'

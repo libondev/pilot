@@ -1,7 +1,7 @@
 /**
  * A service reads the page on its own network, so a page this machine cannot reach — blocked by
  * region, by a JavaScript wall, by an anti-bot challenge — is often readable through it. Reading a
- * page is slower than answering a search query, which is why the timeout is longer here.
+ * page is slower than a search query, hence the longer timeout.
  */
 export const remoteFetchTimeoutMs = 30_000
 

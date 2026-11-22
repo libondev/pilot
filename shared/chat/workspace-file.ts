@@ -5,7 +5,7 @@ import { isRecord } from '../core/guards.js'
 
 /**
  * `native` also resolves the 8.3 name and the real case on Windows, so one folder cannot become two
- * containers depending on which of its paths was picked.
+ * containers.
  */
 export const canonicalPath = (value: string) => {
   const resolved = resolve(value)
@@ -13,7 +13,7 @@ export const canonicalPath = (value: string) => {
   try {
     return realpathSync.native(resolved)
   } catch {
-    // A path that is already gone still has to name something: it is shown as unavailable instead.
+    // Still has to name something: a gone path shows as unavailable instead.
     return resolved
   }
 }
@@ -30,7 +30,7 @@ const rootOf = (entry: unknown): WorkspaceRoot | undefined => {
   return { path: value.path.trim(), name: name || null }
 }
 
-/** Reads stored roots, which older versions wrote as a plain array of path strings. */
+/** Older versions wrote this as a plain array of path strings. */
 export const parseWorkspaceRoots = (value: unknown): WorkspaceRoot[] => {
   const roots: WorkspaceRoot[] = []
 
@@ -50,8 +50,8 @@ export const parseWorkspaceRoots = (value: unknown): WorkspaceRoot[] => {
 }
 
 /**
- * The `folders` array of a workspace file, each path resolved against the file's own directory.
- * Null means the file cannot be read or parsed, which is not the same as a file that lists none.
+ * Each path resolves against the file's own directory. Null means unreadable or unparsable, which is not
+ * the same as a file that lists none.
  */
 export const readWorkspaceRoots = (file: string): WorkspaceRoot[] | null => {
   try {

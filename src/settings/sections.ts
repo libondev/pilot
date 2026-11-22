@@ -3,6 +3,7 @@
 export const settingsSections = [
   'general',
   'appearance',
+  'agents',
   'mcp',
   'tools',
   'instructions',
@@ -17,9 +18,8 @@ export type SettingsSection = (typeof settingsSections)[number]
 export const isSettingsSection = (value: unknown): value is SettingsSection =>
   settingsSections.includes(value as SettingsSection)
 
-// Fixed rows a section's page renders, as their label keys; list pages (mcp, instructions,
-// skills, commands, providers) show data-driven rows only, so they carry no static
-// entries.
+// Fixed rows a section's page renders, as their label keys; list pages (mcp, instructions, skills,
+// commands, providers) show data-driven rows only, so they carry no static entries.
 export const settingsSectionEntries: Partial<Record<SettingsSection, readonly string[]>> = {
   general: [
     'settings.defaultWorkspace.label',
@@ -43,6 +43,7 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
     'settings.tools.maxCalls.label',
     'settings.tools.maxExtensions.label',
   ],
+  agents: ['settings.agents.prompt.label', 'settings.agents.tools.label'],
   instructions: ['settings.customPrompt.label'],
 }
 

@@ -21,18 +21,11 @@ import { headBefore } from './git-diff.js'
 import { logError } from './log.js'
 
 /**
- * File snapshots behind `/rewind`: what a turn is about to change, kept until the conversation is
- * cut or the window expires.
- *
- * Only the model's own file tools are captured — `write` and `edit` name their target, so the file
- * is known before it is touched. `bash` is deliberately out of scope: a shell can modify anything,
- * so nothing it does is tracked, and the rollback dialog says as much.
- *
- * The same buffer answers the reply's summary of the turn; `touched` keeps every path the tools named,
- * so a file too large to snapshot is still listed there even though it cannot be compared or restored.
- *
- * Blobs are content addressed on disk instead of in SQLite: a snapshot is a file copy, the database
- * only keeps the index, and dropping a row actually returns the disk.
+ * File snapshots behind `/rewind`: what a turn is about to change, kept until the conversation is cut
+ * or the window expires. Only `write` and `edit` are captured, because they name their target; `bash`
+ * is out of scope, since a shell can modify anything. `touched` keeps every path the tools named, so a
+ * file too large to snapshot is still listed though it cannot be restored. Blobs are content addressed
+ * on disk, so dropping a row returns the disk.
  */
 
 /** A file larger than this is not captured: one snapshot must not cost a conversation's budget. */
@@ -47,7 +40,7 @@ export const checkpointRetentionDays = 30
 /** Total snapshot bytes across the app; the oldest conversations are evicted above it. */
 export const checkpointMaxBytes = 2 * 1024 ** 3
 
-/** Concurrent turns on one conversation do not exist, so every turn owns its own capture buffer. */
+/** Concurrent turns on one conversation do not exist, so every turn owns its own buffer. */
 export type Turn = {
   sessionId: string
   seq: number
@@ -104,7 +97,6 @@ const contentHashOf = (path: string): string | null => {
   return content ? hashOf(content) : null
 }
 
-/** Whether something is still a file, without reading a byte of it. */
 const stillThere = (path: string) => {
   try {
     return statSync(path).isFile()
@@ -131,7 +123,7 @@ const storeBlob = (content: Buffer) => {
   return hash
 }
 
-/** The prompt this turn answers: the newest user message, which the run already wrote. */
+/** The newest user message, which the run already wrote before the turn. */
 export const openTurn = (sessionId: string): Turn | null => {
   const row = chatDatabase()
     .prepare(
@@ -144,8 +136,8 @@ export const openTurn = (sessionId: string): Turn | null => {
 }
 
 /**
- * Called before a tool runs. Only `write` and `edit` are captured, and only the first time a path
- * is touched this turn: the earliest content is the state a rollback has to restore.
+ * Called before a tool runs; only the first touch of a path this turn, since the earliest content is
+ * what a rollback has to restore.
  */
 export const captureBefore = (
   turn: Turn | null,
@@ -178,8 +170,7 @@ const rememberBefore = (
 
   const path = resolvePath(raw.path).path
 
-  // The first touch decides what the file looked like before the turn; a later one would read it
-  // back mid-turn
+  // The first touch decides the before state; a later one would read the file back mid-turn
   if (turn.touched.has(path)) {
     return
   }
@@ -189,7 +180,7 @@ const rememberBefore = (
   turn.touched.set(path, { existed: content !== undefined })
 
   if (!content) {
-    // A `write` that creates the file: the rollback deletes it again
+    // The rollback deletes a file the turn created
     turn.files.set(path, { path, beforeHash: null, afterHash: null })
 
     return
@@ -209,7 +200,7 @@ const rememberBefore = (
 /** The text a snapshot holds, or undefined when the blob is gone or unreadable. */
 const textOf = (content: Buffer | undefined) => content?.toString('utf8')
 
-/** The lines of a text, with a final newline not read as an empty line of its own. */
+/** A final newline is not an empty line of its own. */
 const linesOf = (text: string) => {
   if (!text) {
     return []
@@ -219,8 +210,8 @@ const linesOf = (text: string) => {
 }
 
 /**
- * How many lines a change wrote and dropped, without a diff library: the lines the two versions share
- * at the start and at the end are not part of the change, and both leftovers are.
+ * Without a diff library: the lines the two versions share at the start and at the end are not part of
+ * the change, and both leftovers are.
  */
 const lineStats = (before: string, after: string) => {
   const from = linesOf(before)
@@ -242,7 +233,6 @@ const lineStats = (before: string, after: string) => {
   return { added: toEnd - start + 1, removed: fromEnd - start + 1 }
 }
 
-/** One entry per path this turn touched, with what can be said about it from the snapshot. */
 const changesOf = (turn: Turn, files: readonly CheckpointFile[]): ChatFileChange[] => {
   const captured = new Map(files.map((file) => [file.path, file]))
   const changes: ChatFileChange[] = []
@@ -312,10 +302,8 @@ const changesOf = (turn: Turn, files: readonly CheckpointFile[]): ChatFileChange
 
 /**
  * Closes the turn: each captured file is read back to remember what the turn left behind, and the
- * whole set is stored as one checkpoint. A turn that changed nothing stores nothing.
- *
- * The summary comes from the same read, so the reply lists what the checkpoint could restore instead
- * of what the tools claimed.
+ * set is stored as one checkpoint; a turn that changed nothing stores nothing. The summary comes from
+ * the same read, so the reply lists what the checkpoint could restore, not what the tools claimed.
  */
 export const commitTurn = (turn: Turn | null, keep: number): ChatFileChange[] => {
   if (!turn) {
@@ -344,12 +332,10 @@ export const commitTurn = (turn: Turn | null, keep: number): ChatFileChange[] =>
 }
 
 /**
- * The file as the turn that answered prompt `seq` found it, and whether something has changed it
- * again since. Null when retention has already dropped that turn: a diff without its "before" would
- * be a fiction, so the panel says the snapshot is gone instead.
+ * The file as the turn that answered prompt `seq` found it, and whether something changed it since.
+ * Null when retention dropped that turn: a diff without its "before" would be a fiction.
  *
- * `base` picks where that "before" comes from: a checkpoint, or HEAD for a file git saw change while
- * it was clean, which is exactly what the turn started from.
+ * `base` picks the "before": a checkpoint, or HEAD for a file git saw change while it was clean.
  */
 export const turnBefore = async (sessionId: string, seq: number, path: string, base?: 'head') => {
   if (base === 'head') {
@@ -409,8 +395,7 @@ const planOf = (entries: readonly CheckpointEntry[]): RollbackFilePlan[] => {
       // A null `before` is the file the turn created, so the rollback deletes it again
       action: entry.beforeHash ? 'restore' : 'delete',
       beforeHash: entry.beforeHash,
-      // A file already sitting at `before` needs no warning: either it was never touched after the
-      // turn, or the user rewound it by hand (or with "files only") and this would be a no-op
+      // A file already at `before` needs no warning: it was never touched, or already rewound by hand
       conflict:
         entry.beforeHash !== null &&
         left !== null &&
@@ -451,8 +436,8 @@ const writeBytes = (path: string, content: Buffer) => {
 }
 
 /**
- * Restores the plan and reports what it could not do. Files are restored first: a message cut that
- * succeeded while a file failed would leave the conversation claiming work that is still on disk.
+ * Files are restored first: a message cut that succeeded while a file failed would leave the
+ * conversation claiming work that is still on disk.
  */
 export const applyRollback = (plan: RollbackPlan): RollbackResult => {
   let restored = 0

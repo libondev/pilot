@@ -2,8 +2,8 @@
 import { computed } from 'vue'
 import ITablerInfoCircle from '~icons/tabler/info-circle'
 
-// An icon that explains something on demand, so the screen stays free of always-on help text.
-// The button keeps the explanation reachable by keyboard and screen readers.
+// The tooltip carries the text; the button's aria-label is what keeps it reachable without a pointer.
+// `data-agent-hidden` keeps the icon out of the agent snapshot.
 const props = defineProps<{
   label: string
   text: string

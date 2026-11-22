@@ -1,6 +1,6 @@
 /**
- * A title is read in a narrow column, so it has to be the words the user wrote: what they attached,
- * quoted or pasted is dropped before the first line of prose is kept.
+ * Read in a narrow column, so attachments, quotes and pasted code are dropped before the first line of
+ * prose is kept.
  */
 
 const maxLength = 60
@@ -53,7 +53,7 @@ const tidy = (line: string) =>
     .replace(/\s+/g, ' ')
     .trim()
 
-/** Pasted code survives the fence removal when it was never fenced, e.g. one copied line. */
+/** Pasted code that was never fenced, e.g. one copied line, outlives the fence removal. */
 const looksLikeCode = (line: string) => {
   if (/[;{}]\s*$/.test(line)) {
     return true
@@ -77,8 +77,8 @@ const withoutLinks = (line: string) =>
     .replace(markup, ' ')
 
 const titleOfLine = (line: string) => {
-  // A mention is dropped whole: the chip already showed the path, and a list of them would be the
-  // only thing left of the title. A path typed into the sentence keeps its file name instead.
+  // A mention is dropped whole: the chip already showed the path. A path typed into the sentence keeps
+  // its file name.
   const stripped = withoutLinks(line).replace(mention, ' ')
 
   if (!hasWord(stripped.replace(barePath, ' '))) {
@@ -90,7 +90,7 @@ const titleOfLine = (line: string) => {
   return text && !looksLikeCode(text) ? text : ''
 }
 
-/** What is left when a message held nothing but attachments, so a bare path still names something. */
+/** What is left when a message held nothing but attachments. */
 const fallbackLine = (line: string) =>
   tidy(
     withoutLinks(line)

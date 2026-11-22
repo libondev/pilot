@@ -68,8 +68,6 @@ export const registerFilePreview = () => {
     return path ?? ''
   })
 
-  // The composer's twin of it: a message may name several files, and none of them has to be in the
-  // index yet
   ipcMain.handle(ipcChannels.files.pickMany, () =>
     pickPaths({ properties: ['openFile', 'multiSelections'] }),
   )

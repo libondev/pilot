@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import type { ChatCompactionOutcome } from '../../../shared/chat/chat.js'
+import PPopover from 'pxd/components/popover'
 import { computed, onBeforeUnmount, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { chatCatalog } from '../../composables/chat/catalog.js'
 import { useChatContext } from '../../composables/chat/use-chat-context.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+import { usePanesContext } from '../../contexts/panes.js'
 
 const { t, n } = useI18n()
 
 const chat = useChatSessionContext()
+const { panel } = usePanesContext()
 const {
   chat: activeChat,
   draft: activeDraft,
@@ -16,7 +19,6 @@ const {
   compacting: chatCompacting,
 } = chat
 
-// The gauge of the conversation this composer belongs to, not of whatever happens to be open
 const { limit, estimated, used, percent, breakdown, output, cachePercent, cost, loadCatalogCosts } =
   useChatContext(
     () => activeChat.value?.session,
@@ -50,8 +52,7 @@ const contextText = computed(() => {
   return estimated.value ? t('chat.contextUsageEstimated', values) : t('chat.contextUsage', values)
 })
 
-// Keyed on what is used, the way the arc is drawn: the colour leaves the neutral band once the
-// window starts filling up, and turns red before it is full
+// Keyed on percent used, like the arc: neutral until the window fills, red before it is full
 const contextGaugeColors = {
   0: 'var(--color-gray-1000)',
   70: 'var(--color-amber-600)',
@@ -77,7 +78,7 @@ const compactionHint = shallowRef('')
 let hideTimer: ReturnType<typeof setTimeout> | undefined
 let promiseToken = 0
 
-/** What the last attempt did, in one line. `null` means it never ran: the action was disabled. */
+/** `null` means it never ran: the action was disabled. */
 const hintOf = (outcome: ChatCompactionOutcome | 'failed' | null) => {
   switch (outcome) {
     case 'compacted':
@@ -96,6 +97,22 @@ const hintOf = (outcome: ChatCompactionOutcome | 'failed' | null) => {
 }
 
 const busy = computed(() => activeDraft.value || chatStreaming.value || chatCompacting.value)
+
+const canReview = computed(() => (activeChat.value?.session.messages.length ?? 0) > 0)
+
+// Opening the page beside the popover would leave the popover hanging over it
+const usagePopover = shallowRef<InstanceType<typeof PPopover>>()
+
+const openDetails = () => {
+  const current = activeChat.value?.session
+
+  if (!current) {
+    return
+  }
+
+  panel.open({ kind: 'context', sessionId: current.id, title: current.title })
+  void usagePopover.value?.hide()
+}
 
 const compactContext = () => {
   const token = ++promiseToken
@@ -137,6 +154,7 @@ onBeforeUnmount(() => {
 
 <template>
   <PPopover
+    ref="usagePopover"
     trigger="click"
     position="top-end"
     content-class="p-2 bg-background-100 shadow-border-menu rounded-xl text-xs w-56"
@@ -163,14 +181,34 @@ onBeforeUnmount(() => {
 
       <PContextUsage v-if="data.length" class="min-w-40 mbs-1" :data="data" :total="limit" />
 
-      <div v-if="canOfferCompact" class="border-t mbs-2 pbs-2 px-2 -mx-2">
+      <div v-if="canOfferCompact || canReview" class="border-t mbs-2 pbs-2 px-2 -mx-2">
         <div v-if="compactionHint" class="text-xs mbe-1 text-foreground-secondary">
           {{ compactionHint }}
         </div>
 
-        <PButton full-width :disabled="busy" @click="compactContext">
-          {{ t('chat.context.compact') }}
-        </PButton>
+        <div class="flex items-center justify-end gap-1">
+          <PButton
+            v-if="canOfferCompact"
+            size="xs"
+            class="flex-1"
+            :disabled="busy"
+            @click="compactContext"
+          >
+            {{ t('chat.context.compact') }}
+          </PButton>
+
+          <PButton
+            v-if="canReview"
+            icon
+            size="xs"
+            :full-width="!canOfferCompact"
+            :title="t('chat.context.details')"
+            :aria-label="t('chat.context.details')"
+            @click="openDetails"
+          >
+            <ITablerChartPie />
+          </PButton>
+        </div>
       </div>
     </template>
   </PPopover>

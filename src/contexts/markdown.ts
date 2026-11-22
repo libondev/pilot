@@ -1,8 +1,7 @@
 import type { InjectionKey, Ref } from 'vue'
 import { inject, provide, ref } from 'vue'
 
-// Symbol.for registers globally: a hot update re-evaluates this module and provide/inject still
-// resolve to the same symbol instead of each getting a fresh one.
+// Symbol.for survives a hot update, so provide and inject still resolve to the same symbol.
 const MARKDOWN_STREAMING = Symbol.for('fe.markdown.streaming') as InjectionKey<Ref<boolean>>
 
 /** Read by the parts that fetch something: a source still being written is not a broken one. */

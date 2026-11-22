@@ -20,6 +20,10 @@ const detailOf = (container: ChatContainer) => {
     return defaultWorkspaceDir.value || t('chat.defaultWorkspaceHint')
   }
 
+  if (container.kind === 'group') {
+    return t('chat.groupDetail')
+  }
+
   return container.file ?? container.roots.map((root) => root.name ?? root.path).join(', ')
 }
 
@@ -72,7 +76,7 @@ const add = async (kind: 'folder' | 'workspace') => {
           <ITablerMessageCircle v-if="container.kind === 'default'" class="shrink-0" />
           <ITablerFileCode v-else-if="container.kind === 'workspace'" class="shrink-0" />
           <ITablerFolder v-else-if="container.kind === 'folder'" class="shrink-0" />
-          <ITablerRobot v-else class="shrink-0" />
+          <ITablerUsersGroup v-else class="shrink-0" />
 
           <span class="min-w-0 flex-1">
             <span class="block truncate text-sm text-foreground">{{ nameOf(container) }}</span>

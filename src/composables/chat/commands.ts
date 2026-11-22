@@ -7,14 +7,7 @@ import {
   type CommandAction,
 } from '../../../shared/commands/commands.js'
 
-/**
- * Turns a `/` command into the message it stands for. The command may be a chip the popover inserted
- * or plain text typed by hand; either way its arguments are the rest of its line, so a break ends
- * them and the lines after it survive untouched.
- *
- * A name is a prompt template first and a skill second: the template is what the user wrote for this
- * shorthand, the skill is a file the model reads on demand.
- */
+/** Turns a `/` command into the message it stands for; arguments are the rest of its line. */
 
 type MentionTokens = ReturnType<typeof parseMentionHtml>
 
@@ -57,9 +50,8 @@ const isSlashChip = (token: MentionToken): token is Extract<MentionToken, { type
   token.type === 'mention' && token.trigger === '/'
 
 /**
- * The action a box holding nothing but one command asks for. A command with arguments or anything
- * else beside it stays text: an action has nothing to substitute, and guessing would run a
- * destructive call the user did not mean.
+ * The action a box holding nothing but one command asks for. An action has nothing to substitute, so
+ * guessing could run a destructive call the user did not mean.
  */
 export const composerActionOf = (html: string, targets: ComposerTargets): CommandAction | null => {
   const tokens = parseMentionHtml(html)

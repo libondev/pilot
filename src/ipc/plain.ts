@@ -1,13 +1,7 @@
 /**
- * Everything that crosses the IPC boundary has to be a plain value.
- *
- * `ipcRenderer.invoke` structure-clones its arguments, and a structure clone cannot copy a Proxy.
- * Vue hands proxies out of `ref`/`reactive` and from every prop typed with an object, so a payload
- * that came straight from component state fails with the unhelpful "An object could not be cloned."
- * before the main process ever sees the call.
- *
- * Wrap object payloads in `plain()` at the call site. Payloads built as an object literal in the same
- * expression are already plain and can be passed as they are.
+ * Everything crossing the IPC boundary must be plain: `invoke` structure-clones its arguments, and a
+ * clone cannot copy a Vue proxy. A payload straight from component state fails with "An object could
+ * not be cloned." before the main process sees it; wrap object payloads in `plain()` at the call site.
  */
 const isPlainObject = (value: object) => {
   const prototype: unknown = Object.getPrototypeOf(value)

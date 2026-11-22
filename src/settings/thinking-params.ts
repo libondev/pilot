@@ -5,10 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { thinkingParamLevels } from '../../shared/providers/model-provider-schema.js'
 import { thinkingFormatPresets } from '../../shared/providers/thinking-params.js'
 
-/**
- * The label half of the format list in shared/providers/thinking-params.ts. Values are message
- * keys, not translations, so the catalogs stay the only place a string lives.
- */
+/** The label half of the format list; values are message keys. */
 const formatKeys: Record<string, string> = {
   thinking: 'settings.providers.thinkingFormats.thinkingType',
   enable_thinking: 'settings.providers.thinkingFormats.enableThinking',
@@ -16,10 +13,7 @@ const formatKeys: Record<string, string> = {
   reasoning_effort: 'settings.providers.thinkingFormats.reasoningEffort',
 }
 
-/**
- * The entries of the provider form's thinking-format select: auto-detection first, the known
- * formats next, and hand-written JSON last.
- */
+/** Entries of the thinking-format select: auto first, the known formats, then hand-written JSON. */
 export const useThinkingFormatOptions = () => {
   const { t } = useI18n()
 
@@ -34,10 +28,8 @@ export const useThinkingFormatOptions = () => {
 }
 
 /**
- * Which select entry a thinking configuration is: `auto` when nothing is set, the id of the preset
- * whose per-level parameters it reproduces exactly, or `custom`. The form derives the selection
- * from the stored parameters, so a configuration saved before this select existed still reads back
- * as the format that produced it.
+ * Which select entry a configuration is: `auto` when nothing is set, the preset whose per-level
+ * parameters it reproduces, or `custom`. A configuration saved before the select still reads back.
  */
 export const thinkingFormatIdOf = (params: ProviderThinkingParams | undefined): string => {
   if (!params || thinkingParamLevels.every((level) => params[level] === undefined)) {

@@ -89,9 +89,8 @@ const parse = (text: string): ChatSuggestion[] => {
 }
 
 /**
- * A side request rather than a tool: a tool in the main loop would let the model call it mid-turn,
- * and the call would become part of the transcript. This runs once per successful run, on the last
- * exchange, and a failure only costs the chips.
+ * A side request rather than a tool: a tool in the main loop would let the model call it mid-turn and
+ * the call would become part of the transcript. A failure only costs the chips.
  */
 export const suggestReplies = async (input: {
   prompt: string

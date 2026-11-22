@@ -1,14 +1,15 @@
 import type { AgentUiCall, AgentUiInput, AgentUiMethod } from '../../shared/ipc/agent-ui.js'
 import { BrowserWindow, ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 
 /**
  * The main process's end of `pilot_ui`. A tool cannot read a Vue component, so the question is sent
  * to the page and the answer comes back on `ui:reply`, matched by id.
  *
- * The window is looked up per call rather than captured: a window closed and reopened must answer
- * with the page it has now, and a run that outlives the window gets an error instead of a hang.
+ * The window is looked up per call rather than captured: a window closed and reopened must answer with
+ * the page it has now, and a run that outlives the window gets an error instead of a hang.
  */
 
 /** A page answers in a render, so a read that takes this long means the page is gone or stuck. */
@@ -24,9 +25,6 @@ type Waiting = {
 }
 
 const waiting = new Map<string, Waiting>()
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null
 
 export const registerAgentUi = () => {
   ipcMain.on(ipcChannels.ui.reply, (_event, reply: unknown) => {

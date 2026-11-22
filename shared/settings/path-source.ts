@@ -2,10 +2,8 @@ import { z } from 'zod'
 
 /**
  * A path the user added by hand — an instruction file, a skill source or a command source — plus the
- * switch that keeps it listed while it is out of the prompt. The three lists store the same shape and
- * obey the same rules, so they are read by the same code: a broken entry is dropped rather than
- * taking the list with it, and a repeated path keeps its first entry, which is what makes adding the
- * same path twice a no-op instead of a second copy in the prompt.
+ * switch that keeps it listed while it is out of the prompt. The three lists share this shape: a
+ * broken entry is dropped and a repeated path keeps its first entry, so adding one twice is a no-op.
  */
 export type PathSourceEntry = {
   path: string

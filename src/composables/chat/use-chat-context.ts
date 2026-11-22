@@ -7,22 +7,16 @@ import type {
 import type { ModelCostRates } from '../../../shared/providers/model-catalog.js'
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, ref, toValue } from 'vue'
-import { promptTokensOf, sameModel, usageCostOf } from '../../../shared/chat/chat.js'
+import { modelValueOf, promptTokensOf, sameModel, usageCostOf } from '../../../shared/chat/chat.js'
 import { zeroModelCost } from '../../../shared/providers/model-catalog.js'
 import { lookupModelCost } from '../../settings/model-limits.js'
 
-/**
- * What the composer's popover shows: the newest request's prompt plus its output, because that is
- * what the next request sends. The window comes from the catalog so a session whose provider is
- * gone still has a limit; whether a compaction would help is decided by the main process.
- */
+/** What the composer's popover shows: the newest measured prompt plus its output. */
 export type ChatContextUsage = {
-  /** The model's window, or 0 when no model is picked or its provider is gone. */
   limit: number
   /** The newest request's prompt and output, or the estimate a compaction left behind. */
   used: number
   percent: number
-  /** The prompt side of `used`; with `output` it adds up to `used`. */
   breakdown: ChatUsageContext
   output: number
   /** Share of this reply's prompts the cache served; absent on a first reply that read nothing. */
@@ -54,7 +48,6 @@ const emptyContext = (): ChatUsageContext => ({
   messages: 0,
 })
 
-/** The newest reply that measured a prompt; its usage is the context the next request sends. */
 const latestUsageOf = (source: ChatContextSource) => {
   for (let index = source.messages.length - 1; index >= 0; index -= 1) {
     const message = source.messages[index]
@@ -115,7 +108,6 @@ export const useChatContext = (
     () => used.value > 0 && prompt.value === 0 && compaction.value !== undefined,
   )
 
-  // Over the whole turn: the round that read the cache is rarely the one it ended on.
   const cachePercent = computed(() => {
     const measured = usage.value
 
@@ -132,7 +124,6 @@ export const useChatContext = (
 
     const first = toValue(session)?.messages.find((message) => message.usage)
 
-    // Nothing could have been read before the first reply
     if (totals.cacheRead === 0 && latest.value?.seq === first?.seq) {
       return undefined
     }
@@ -141,13 +132,11 @@ export const useChatContext = (
   })
 
   // Each reply remembers the model that wrote it, so a conversation that switched models is priced
-  // per reply. A saved price wins; a model the user never priced falls back to the catalog, loaded
-  // on demand when the usage popover opens. A row from before the choice was stored contributes
-  // nothing rather than being priced at today's model.
+  // per reply. A saved price wins, else the catalog. A row from before the model was stored is free.
   const catalogCosts = ref(new Map<string, ModelCostRates>())
   const lookedUp = new Set<string>()
 
-  const costKey = (model: ChatModelRef) => `${model.providerId}/${model.modelId}`
+  const costKey = (model: ChatModelRef) => modelValueOf(model)
 
   const cost = computed(() => {
     const source = toValue(session)
@@ -173,10 +162,6 @@ export const useChatContext = (
     }, 0)
   })
 
-  /**
-   * Loads catalog prices for the models this conversation used but the user never priced. Called
-   * when the usage popover opens, so a chat nobody inspects never parses the catalog.
-   */
   const loadCatalogCosts = async () => {
     const source = toValue(session)
 
@@ -235,6 +220,7 @@ export const useChatContext = (
     limit,
     used,
     percent,
+    usage,
     breakdown: computed(() => usage.value?.context ?? emptyContext()),
     output,
     cachePercent,

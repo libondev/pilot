@@ -12,7 +12,6 @@ type EmitContext = {
   runId?: string
   cwd?: string
   roots?: readonly string[]
-  notice?: (notice: HookNotice) => void
   onNotice?: (notice: HookNotice) => void
 }
 
@@ -30,7 +29,6 @@ export const emitHookEvent = (event: HookEvent, input: HookInputLike, ctx: EmitC
     runId: ctx.runId ?? '',
     cwd: ctx.cwd ?? process.cwd(),
     roots: ctx.roots ?? [],
-    notice: ctx.notice,
     onNotice: ctx.onNotice ?? ((notice) => broadcastToWindows(ipcChannels.hooks.notice, notice)),
   }).catch((error: unknown) => {
     logError('hooks', `failed to emit ${event}`, error)

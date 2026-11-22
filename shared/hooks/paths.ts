@@ -24,8 +24,8 @@ export const hookVarsOf = (input: HookInput, cwd: string): HookVars => ({
 })
 
 /**
- * Substitution is limited to the names above: an unknown one is left as written, because a silently
- * emptied path is harder to diagnose than a literal that shows up in the error.
+ * An unknown name is left as written: an emptied path is harder to diagnose than a literal in the
+ * error.
  */
 export const expandPlaceholders = (text: string, vars: HookVars): string =>
   text.replace(

@@ -10,7 +10,6 @@ void api?.settings.downloadsDir().then((path) => {
   downloads.value = path
 })
 
-/** The folder a conversation without a workspace of its own writes generated files into. */
 export const defaultWorkspaceDir = computed(
   () => appSettings.value.defaultWorkspaceDir || downloads.value,
 )

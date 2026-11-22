@@ -8,11 +8,8 @@ import { electronApi as api } from './ipc/electron-api.js'
 import { router } from './router'
 import './styles/global.css'
 
-/**
- * A failure nothing caught — a component, an event handler, a promise — is the one kind a user
- * cannot report usefully, because it leaves no trace they can see. It goes to the app log; the
- * window keeps running, which is what the default handlers would have done anyway.
- */
+// An uncaught failure leaves no trace the user can report, so it goes to the app log; the window
+// keeps running, which is what the default handlers would do anyway.
 const watchForFailures = () => {
   const report = (message: string, detail: string) => api?.log.error(message, detail)
 

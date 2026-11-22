@@ -21,6 +21,7 @@ import { backoffRetry } from 'pxd/utils/backoff-retry'
 import { AppError } from '../../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import { redactSecrets } from '../../../shared/core/redact.js'
+import { truncateText } from '../../../shared/core/text.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import {
   mcpToolName,
@@ -34,18 +35,15 @@ import {
   saveMcpServer,
 } from '../../../shared/mcp/mcp-servers.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
-import { readSettings, updateSettings } from '../../../shared/settings/settings.js'
 import { broadcastToWindows } from '../broadcast.js'
 import { createFileStore } from '../file-store.js'
 import { emitConfigChange } from '../hooks/emit.js'
 import { logError } from '../log.js'
+import { currentSettings } from '../settings-store.js'
+import { writeSettings } from '../settings-write.js'
 import { authorizeServer, NeedsAuthorizationError, silentProvider } from './oauth.js'
 
-/**
- * MCP servers are child processes, so this file owns their lifecycle and nothing else. The tool
- * registry reads a synchronised snapshot instead of awaiting a handshake: `resolveTools` builds its
- * declarations synchronously, and a server that is still starting simply contributes nothing yet.
- */
+/** MCP servers are child processes, so this file owns their lifecycle; the registry reads a snapshot. */
 
 type McpTool = {
   /** What the model sees and the toggle is stored under. */
@@ -222,15 +220,18 @@ const open = async (server: McpServer, tail: string[]) => {
 }
 
 /** A server writes its own descriptions; a pathological one must not fill the prompt on its own. */
-const capText = (text: string, limit: number, note: string) =>
-  text.length > limit ? `${text.slice(0, limit)}\n\n${note}` : text
+const capText = (text: string, limit: number, note: string) => {
+  const cut = truncateText(text, limit)
+
+  return cut === text ? text : `${cut}\n\n${note}`
+}
 
 const toolEntries = (serverId: string, tools: readonly McpServerTool[]): McpTool[] =>
   tools.map((entry) => ({
     name: mcpToolName(serverId, entry.name),
     original: entry.name,
-    // The description is the instruction the model follows, so it is sent as written up to a
-    // bound no real server reaches; cutting it short would change how the tool is used
+    // The description is the instruction the model follows, so it is sent as written up to a bound
+    // no real server reaches
     description: capText(
       entry.description?.trim() || entry.name,
       maxToolDescriptionChars,
@@ -241,8 +242,8 @@ const toolEntries = (serverId: string, tools: readonly McpServerTool[]): McpTool
   }))
 
 /**
- * Closes what is connected without invalidating an attempt: `connect` uses it to start from a clean
- * slate. Bumping the generation here would make the caller's own attempt look stale.
+ * Closes what is connected without invalidating an attempt: `connect` starts from a clean slate, and
+ * bumping the generation here would make the caller's own attempt look stale.
  */
 const closeConnection = async (id: string) => {
   const connection = connections.get(id)
@@ -268,7 +269,7 @@ const forgetToolToggles = (serverId: string) => {
   let stored: Settings = {}
 
   try {
-    stored = readSettings()
+    stored = currentSettings()
   } catch {
     return
   }
@@ -287,7 +288,7 @@ const forgetToolToggles = (serverId: string) => {
   }
 
   try {
-    updateSettings({ [settingsKeys.tools.toggles]: Object.fromEntries(kept) })
+    writeSettings({ [settingsKeys.tools.toggles]: Object.fromEntries(kept) })
   } catch (error) {
     logError('mcp', 'failed to drop stale tool toggles', error)
   }
@@ -392,9 +393,8 @@ const clientOf = async (id: string) => {
 }
 
 /**
- * MCP content is richer than what a tool result may carry: audio, resource links and embedded
- * resources are flattened to text, and a very long text block is cut so one call cannot flood the
- * conversation.
+ * MCP content is richer than a tool result: audio, resource links and embedded resources are
+ * flattened to text, and a long block is cut so one call cannot flood the conversation.
  */
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '')
 
@@ -474,8 +474,8 @@ export const callHookTool = async (server: string, tool: string, args: unknown) 
 }
 
 /**
- * The registry's view: one module per tool the connected servers listed. It is read synchronously on
- * every run, which is why a connection that is still starting simply has no tools yet.
+ * The registry's view: one module per tool the connected servers listed. Read synchronously on every
+ * run, which is why a connection that is still starting has no tools yet.
  */
 export const mcpToolModules = (): ToolModule[] =>
   [...connections.entries()].flatMap(([id, connection]) =>
@@ -500,15 +500,12 @@ export const mcpToolModules = (): ToolModule[] =>
     })),
   )
 
-/** How long the first turn of a conversation waits for servers that are still starting. */
+/**
+ * How long a conversation's first turn waits for servers that are still starting: that turn freezes
+ * the tool list into the conversation, so a missing server would be missing for good.
+ */
 const readyWaitMs = 1500
 
-/**
- * The first turn freezes the tool list into the conversation, so a server that was still starting
- * would be missing from it for good. Waiting a bound amount of time removes that race without
- * holding up the app: everything already connected is used immediately, and a slow server still
- * limits itself to this one wait.
- */
 /** Hook tool calls wait for one connecting server instead of failing while its handshake runs. */
 export const whenMcpServerReady = async (id: string, ms = 15_000, signal?: AbortSignal) => {
   const attempt = attempts.get(id)
@@ -583,9 +580,9 @@ const rememberConfigs = (servers: readonly McpServer[]) => {
 }
 
 /**
- * Applies what a change to the file did, whoever wrote it. New and changed servers reconnect, removed
- * and disabled ones drop. Our own saves refresh `knownConfigs` before the watcher fires, so they
- * reconcile nothing here — their connect already happened in the IPC handler.
+ * Applies what a change to the file did, whoever wrote it: new and changed servers reconnect, removed
+ * and disabled ones drop. Our own saves refresh `knownConfigs` first, so their connect happens in the
+ * IPC handler instead.
  */
 const reconcileServers = async (servers: readonly McpServer[]) => {
   const seen = new Map(servers.map((server) => [server.id, configKeyOf(server)]))
@@ -633,10 +630,9 @@ const restart = async (id: string) => {
 }
 
 /**
- * Stores a server and applies it: the file first, then the reconnect, the stale process and the
- * toggles. The settings page writes through here rather than to the file, because a bare write would
- * leave three things behind — the baseline the watcher compares against, the process of a renamed
- * id, and the tool toggles stored under an id that no longer exists.
+ * Stores a server and applies it: the file first, then the reconnect, the stale process and the tool
+ * toggles. Writing through here keeps the watcher's baseline, a renamed id's process and its stored
+ * toggles consistent.
  */
 export const applyMcpServer = async (draft: McpServerDraft) => {
   saveMcpServer(draft)
@@ -675,14 +671,13 @@ export const removeMcpServer = async (id: string) => {
 
 export const registerMcp = () => {
   // The file is edited by hand or by another process as often as by this app: the page always shows
-  // what is in it, and a change made outside this window connects on its own, like Cursor's does.
+  // what is in it, and an outside change connects on its own.
   const config = createFileStore(mcpServersFile(), readMcpServers, [])
 
   try {
     rememberConfigs(readMcpServers())
   } catch {
-    // A broken file has no baseline; fixing it later reconciles every entry, which is what a repair
-    // wants anyway
+    // A broken file has no baseline; fixing it later reconciles every entry
   }
 
   config.subscribe(() => {

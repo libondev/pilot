@@ -1,25 +1,22 @@
 <script setup lang="ts">
+import type { ApprovalMode } from '../../../shared/settings/approval-mode.js'
 import { computed, markRaw } from 'vue'
 import ITablerShieldCheck from '~icons/tabler/shield-check'
 import ITablerShieldHalf from '~icons/tabler/shield-half'
 import ITablerShieldQuestion from '~icons/tabler/shield-question'
+import { approvalModes, isApprovalMode } from '../../../shared/settings/approval-mode.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 
-/**
- * When a tool call asks before it runs, next to the model because it belongs to the same decision:
- * how much this conversation may do on its own. One setting for the whole app — the main process
- * reads it per call, so a change applies from the next call of a run that is already going.
- */
-
-type ApprovalMode = 'partial' | 'ask' | 'allow'
+/** One setting for the whole app: the main process reads it per call, so a change applies from the
+ * next call of a run that is already going. */
 
 const icons = {
   partial: markRaw(ITablerShieldHalf),
   ask: markRaw(ITablerShieldQuestion),
   allow: markRaw(ITablerShieldCheck),
-}
+} satisfies Record<ApprovalMode, unknown>
 
-const modes = Object.keys(icons) as readonly ApprovalMode[]
+const modes = approvalModes
 
 const { t } = useI18n()
 
@@ -35,8 +32,8 @@ const options = computed(() =>
 const currentIcon = computed(() => icons[appSettings.value.toolApprovalMode])
 
 const change = (value: unknown) => {
-  if (modes.includes(value as ApprovalMode)) {
-    void setSetting('toolApprovalMode', value as ApprovalMode)
+  if (isApprovalMode(value)) {
+    void setSetting('toolApprovalMode', value)
   }
 }
 </script>

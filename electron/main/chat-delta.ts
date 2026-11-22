@@ -1,13 +1,11 @@
 /**
- * Coalesces stream chunks on their way to the renderer. A fast model emits a delta per token, and one
- * IPC message per token costs more than drawing it, so chunks for the same part are held for about a
- * frame and sent as one.
+ * Coalesces stream chunks for the renderer: one IPC message per token costs more than drawing it.
  *
- * Staying ahead of anything that carries the full text is the caller's job: a part event or a state
- * snapshot that overtakes a buffered delta appends the same text twice.
+ * The caller must flush before anything carrying full text: a part event or state snapshot that
+ * overtakes a buffered delta appends the same text twice.
  */
 
-export type DeltaBuffer = {
+type DeltaBuffer = {
   push: (partId: string, delta: string) => void
   flush: () => void
 }

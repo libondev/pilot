@@ -1,13 +1,10 @@
 import type { WorkspaceRoot } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
+import { withApi } from '../../ipc/action.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { createScopedList } from './scoped-list.js'
 
-/**
- * The files an `@` mention can name. One list is prefetched per workspace for the popover to open
- * with, and every keystroke asks the main process again — it holds the index, this side only holds
- * what was shown last.
- */
+/** The files an `@` mention can name; the main process holds the index, not this side. */
 
 /** Copied field by field: roots come out of reactive state, and the IPC clone rejects proxies. */
 const plainRoots = (roots: readonly WorkspaceRoot[]) =>
@@ -21,47 +18,29 @@ export const chatFiles = list.rows
 
 export const loadChatFiles = list.read
 
-export const searchChatFiles = async (
+export const searchChatFiles = (
   roots: readonly WorkspaceRoot[],
   query: string,
-): Promise<readonly MentionFile[]> => {
-  if (!api) {
-    return []
-  }
+): Promise<readonly MentionFile[]> =>
+  withApi(
+    (client) => client.files.search(plainRoots(roots), query),
+    [],
+    () => undefined,
+  )
 
-  try {
-    return await api.files.search(plainRoots(roots), query)
-  } catch {
-    return []
-  }
-}
-
-/** Dropped paths as absolute mention paths; anything gone is left out. */
-export const mentionChatFiles = async (paths: readonly string[]): Promise<readonly string[]> => {
-  if (!api || !paths.length) {
-    return []
-  }
-
-  try {
-    return await api.files.mention([...paths])
-  } catch (cause) {
-    api.log.error('files:mention failed', String(cause))
-
-    return []
-  }
-}
+export const mentionChatFiles = (paths: readonly string[]): Promise<readonly string[]> =>
+  paths.length
+    ? withApi(
+        (client) => client.files.mention([...paths]),
+        [],
+        (cause) => api?.log.error('files:mention failed', String(cause)),
+      )
+    : Promise.resolve([])
 
 /** The native picker, for paths a person cannot type. Empty when the dialog was cancelled. */
-export const pickChatFiles = async (): Promise<readonly string[]> => {
-  if (!api) {
-    return []
-  }
-
-  try {
-    return await api.files.pickMany()
-  } catch (cause) {
-    api.log.error('files:pickMany failed', String(cause))
-
-    return []
-  }
-}
+export const pickChatFiles = (): Promise<readonly string[]> =>
+  withApi(
+    (client) => client.files.pickMany(),
+    [],
+    (cause) => api?.log.error('files:pickMany failed', String(cause)),
+  )

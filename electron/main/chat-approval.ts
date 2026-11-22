@@ -6,25 +6,25 @@ import type {
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { ApprovalRule } from '../../shared/settings/approvals.js'
 import type { ResolvedPath } from './tools/paths.js'
-import { dirname, isAbsolute, relative } from 'node:path'
+import { dirname } from 'node:path'
 import { isRecord } from '../../shared/core/guards.js'
+import { isApprovalMode, defaultApprovalMode } from '../../shared/settings/approval-mode.js'
 import { parseApprovalRules, withApprovalRule } from '../../shared/settings/approvals.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readSettingsOr, updateSettings } from '../../shared/settings/settings.js'
 import { codemodeName } from '../../shared/tools/codemode.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { logError } from './log.js'
 import { createPauseRegistry } from './pause-registry.js'
+import { currentSettings } from './settings-store.js'
+import { writeSettings } from './settings-write.js'
+import { isInside } from './tools/paths.js'
 import { pilotConfigName, pilotConfigWriteActions } from './tools/types.js'
 
 /**
  * The gate a tool call passes before it runs: parameter rules first (a dangerous command, a path
  * outside the workspace), then the rules an "always" answer stored, then the mode and the tool
- * defaults. The mode and the rules are read per call, so a settings edit or a fresh "always" applies
- * from the next tool call on — these are run guards, not part of the frozen prompt.
+ * defaults. Both are read per call, so these are run guards, not part of the frozen prompt.
  */
-
-export type ApprovalMode = 'partial' | 'allow' | 'ask'
 
 export type ApprovalVerdict = {
   action: 'allow' | 'ask' | 'deny'
@@ -38,12 +38,12 @@ export type ApprovalVerdict = {
 /** Tools that ask on their own in the "partial" mode: they write, or they run anything. */
 const guardedTools = new Set(['bash', 'write', 'edit'])
 
-/** How much of a script the approval card shows before the reader opens the tool row. */
+/** Lines of a script the card shows before the reader opens the tool row. */
 const scriptPreviewLines = 20
 
 /**
- * Commands that ask even when a stored rule would let them through, and whose approval can never be
- * remembered. Heuristics on purpose: the mode is the real gate, these only refuse to be bypassed.
+ * Commands that ask even when a stored rule would let them through, and can never be remembered.
+ * Heuristics on purpose: the mode is the real gate, these only refuse to be bypassed.
  */
 const dangerousPatterns: RegExp[] = [
   // `rm -rf` in every flag order, one cluster (`-rf`, `-fr`, `-vrf`) or split (`rm -r -f`)
@@ -56,12 +56,6 @@ const dangerousPatterns: RegExp[] = [
   /\bsudo\b/i,
 ]
 
-const isInside = (root: string, path: string) => {
-  const rest = relative(root, path)
-
-  return rest === '' || (!rest.startsWith('..') && !isAbsolute(rest))
-}
-
 const argsOf = (args: unknown): Record<string, unknown> => (isRecord(args) ? args : {})
 
 /** A config call names an action rather than a command or a file, and that is what a rule stores. */
@@ -69,9 +63,8 @@ const configActionOf = (tool: string, args: Record<string, unknown>): string | n
   tool === pilotConfigName && typeof args.action === 'string' ? args.action : null
 
 /**
- * A config write is a write: it edits Pilot's own files and can start a process, so the "partial"
- * mode asks for it like it asks for `write`. The reads (`settings.get`, `mcp.list`) pass, because a
- * model that has to ask before looking will not look.
+ * A config write is a write: it edits Pilot's own files and can start a process, so "partial" asks
+ * for it like for `write`. The reads pass, because a model that must ask before looking will not look.
  */
 const isConfigWrite = (tool: string, args: Record<string, unknown>) => {
   const action = configActionOf(tool, args)
@@ -149,11 +142,11 @@ const matches = (rule: ApprovalRule, tool: string, scope: string | null) =>
 
 /** An unreadable or hand-edited settings file falls back to the defaults, never to an error. */
 const policyOf = () => {
-  const raw = readSettingsOr()
+  const raw = currentSettings()
   const mode = raw[settingsKeys.tools.approvalMode]
 
   return {
-    mode: mode === 'allow' || mode === 'ask' || mode === 'partial' ? mode : 'partial',
+    mode: isApprovalMode(mode) ? mode : defaultApprovalMode,
     rules: parseApprovalRules(raw[settingsKeys.tools.approvals]),
   }
 }
@@ -193,8 +186,8 @@ export const reviewToolCall = (input: {
     return { action: 'ask', reason: 'guarded', scope, command }
   }
 
-  // The workspace's own files are not what this touches: it edits Pilot's configuration, which can
-  // start a process the next time the app launches, so it asks even though it names no path
+  // It edits Pilot's configuration, which can start a process on the next launch, so it asks even
+  // though it names no path
   if (isConfigWrite(input.tool, args)) {
     return { action: 'ask', reason: 'pilot-config', scope, command }
   }
@@ -222,7 +215,7 @@ export const saveHookPermissions = (value: unknown) => {
 
 export const saveApprovalRule = (rule: ApprovalRule) => {
   try {
-    updateSettings({
+    writeSettings({
       [settingsKeys.tools.approvals]: withApprovalRule(policyOf().rules, rule),
     })
   } catch (error) {
@@ -232,15 +225,15 @@ export const saveApprovalRule = (rule: ApprovalRule) => {
 }
 
 /**
- * The tool call a run is holding until the user decides. The `scope` rides along as meta rather than
- * in the pause, so the rule an "always" answer stores never has to reach the renderer.
+ * The `scope` rides along as meta rather than in the pause, so the rule an "always" answer stores
+ * never reaches the renderer.
  */
 const pending = createPauseRegistry<ChatApprovalPause, ChatApprovalDecision, string | null>(
   'approval',
   () => ({ resolve: 'rejected' }),
 )
 
-/** The ask a session is waiting on, or undefined when its run is not asking anything. */
+/** Undefined when the session's run is not asking anything. */
 export const approvalPauseOf = pending.pauseOf
 
 /** Publishes the ask and resolves with the user's decision; an aborted run resolves with `rejected`. */
@@ -285,7 +278,12 @@ export const answerApproval = (
     return false
   }
 
-  if (decision === 'approved' && remember && typeof entry.meta === 'string') {
+  if (
+    decision === 'approved' &&
+    remember &&
+    entry.pause.rememberable &&
+    typeof entry.meta === 'string'
+  ) {
     saveApprovalRule({ tool: entry.pause.tool, arg: entry.meta, action: 'allow' })
   }
 

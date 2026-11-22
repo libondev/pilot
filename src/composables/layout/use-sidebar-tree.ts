@@ -8,15 +8,13 @@ type SidebarTreeNode = { value: string; label: string; children?: SidebarTreeNod
 export const containerValue = (id: string) => `c:${id}`
 export const sessionValue = (id: string) => `s:${id}`
 
-// Values are prefixed because a container and a session share the id space. The indexes live here,
-// not in the composable, so a node row can resolve its own value without building a second copy.
-// Archived rows are in here too: a node of either list has to resolve.
+// Values are prefixed because a container and a session share the id space; the indexes include
+// archived rows, since a node of either list has to resolve.
 const sessionIndex = computed(() => new Map(sessions.value.map((session) => [session.id, session])))
 const containerIndex = computed(
   () => new Map(chatContainers.value.map((container) => [container.id, container])),
 )
 
-/** Turns a node value back into the row it was built from. */
 export const sessionOf = (value: unknown) =>
   typeof value === 'string' && value.startsWith('s:')
     ? sessionIndex.value.get(value.slice(2))
@@ -28,8 +26,7 @@ export const containerOf = (value: unknown) =>
     : undefined
 
 /**
- * A container's display name. The built-in default one has no name of its own worth showing: it is
- * listed under its localized label everywhere the tree, the picker and the chat header name one.
+ * A container's display name; the built-in default shows its localized label instead of a stored name.
  */
 export const useContainerName = () => {
   const { t } = useI18n()

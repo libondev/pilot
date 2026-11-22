@@ -11,11 +11,10 @@ const scoreOf = (option: ListOption, needle: string) => {
     return match.score
   }
 
-  // A command can also be found by what it does, which only beats no match at all
+  // A command is also found by what it does, which only beats no match at all
   return option.description?.toLowerCase().includes(needle) ? 1 : 0
 }
 
-/** Keeps the groups but drops what no longer matches, each group ranked by its best rows. */
 export const filterCommandGroups = (groups: ListOptions, query: string): ListOptions => {
   const needle = query.trim().toLowerCase()
 

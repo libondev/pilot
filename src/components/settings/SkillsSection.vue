@@ -14,11 +14,8 @@ import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 import SkillDownloadModal from './SkillDownloadModal.vue'
 
-/**
- * Three layers: the sources the user imported (with their switches), then every skill the prompt can
- * hold, grouped by who sees it — first the ones every workspace reads, then one group per saved
- * workspace, since a workspace's `.agents/skills` only reaches that workspace.
- */
+// Three layers: the imported sources with their switches, then every skill the prompt can hold,
+// grouped by who sees it; a workspace's `.agents/skills` only reaches that workspace.
 
 const { t } = useI18n()
 
@@ -50,10 +47,7 @@ type SkillGroup = { key: string; title: string; rows: SkillRow[] }
 
 const headingOf = useGroupTitle()
 
-/**
- * Rows arrive in the order they are shown — everything every workspace sees first, then one block per
- * workspace — so grouping only has to keep that order.
- */
+// Rows arrive already in display order, so grouping only has to keep it
 const groups = computed<SkillGroup[]>(() => {
   const grouped = new Map<string, SkillGroup>()
 
@@ -75,8 +69,7 @@ const groups = computed<SkillGroup[]>(() => {
   }))
 })
 
-// Adding or removing a source changes what has to be loaded; a switch does too, since it changes
-// which sources are enabled. A saved workspace is another set of `.agents/skills` to read.
+// A source's switch changes which files are read, so the key includes it beside the rows and workspaces.
 const { loading, refresh } = useSectionRefresh(
   run,
   () => [
@@ -99,10 +92,8 @@ const { loading, refresh } = useSectionRefresh(
   },
 )
 
-/**
- * Writes the switch into the skill's frontmatter — the file owns the flag, so it stays true for
- * every agent that reads it, not just this app.
- */
+// The switch lives in the skill's frontmatter: the file owns the flag, so it holds for every agent
+// that reads it.
 const setDiscoverable = async (path: string, value: unknown) => {
   if (typeof value !== 'boolean' || !api) {
     return

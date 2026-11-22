@@ -2,7 +2,6 @@ import type { ChatMessage } from '../../../shared/chat/chat.js'
 import type { Ref } from 'vue'
 import { computed } from 'vue'
 
-/** The list a page renders: stored messages, plus the reply that is still being written. */
 export type ListedMessage = ChatMessage | { id: string; kind: 'streaming' }
 
 type CapabilityContext = {
@@ -13,23 +12,18 @@ type CapabilityContext = {
   followUps: Readonly<Ref<boolean>>
 }
 
-/** The follow-ups stored on a finished reply; anything else on its parts is a step, not a button. */
+/** Only the follow-ups of a finished reply; anything else on its parts is a step. */
 export const suggestionsFor = (item: ChatMessage) =>
   (item.parts ?? []).flatMap((part) => (part.type === 'suggestions' ? part.items : []))
 
-/** The files the turn changed, listed under the reply rather than inside its words. */
-export const changesFor = (item: ChatMessage) =>
-  (item.parts ?? []).flatMap((part) => (part.type === 'changes' ? part.files : []))
+const changesPartOf = (item: ChatMessage) =>
+  (item.parts ?? []).findLast((part) => part.type === 'changes')
 
-/** The prompt that turn answered, which is what its diff reads its checkpoint by. */
-export const changesSeqOf = (item: ChatMessage) =>
-  (item.parts ?? []).findLast((part) => part.type === 'changes')?.seq ?? 0
+export const changesFor = (item: ChatMessage) => changesPartOf(item)?.files ?? []
 
-/**
- * What a reader can do with a reply follows from three facts — whether it is the last one, whether
- * it says anything, and whether the conversation can still be changed — so each affordance is a
- * named combination of them rather than a condition written into the template.
- */
+/** `0` when the turn recorded none, which is the checkpoint a diff reads. */
+export const changesSeqOf = (item: ChatMessage) => changesPartOf(item)?.seq ?? 0
+
 export const createMessageCapabilities = ({
   items,
   streaming,
@@ -37,8 +31,7 @@ export const createMessageCapabilities = ({
   editing,
   followUps,
 }: CapabilityContext) => {
-  // Only the last reply can be regenerated and only a prompt edited: both cut the conversation, and
-  // a reply in flight would be cut by a run the main process is still holding.
+  // Both cut the conversation, and a reply in flight would be cut by a run the main process holds.
   const lastReplyId = computed(() => {
     if (streaming.value) {
       return undefined
@@ -59,7 +52,7 @@ export const createMessageCapabilities = ({
 
   const isLastReply = (item: ChatMessage) => lastReplyId.value === item.id
 
-  /** A failed reply has no text to offer even when a partial one was streamed. */
+  /** A failed reply has no text to offer, even if a partial one was streamed. */
   const hasReplyText = (item: ChatMessage) => !item.error && Boolean(item.content)
 
   const canCopyReply = (item: ChatMessage) => hasReplyText(item) && !item.interrupted
@@ -68,7 +61,7 @@ export const createMessageCapabilities = ({
 
   const canRegenerate = (item: ChatMessage) => isLastReply(item) && writable.value
 
-  /** Only a reply the reader stopped has a rest to write; one that ended on its own is done. */
+  /** Only a reply the reader stopped has a rest to write. */
   const canContinue = (item: ChatMessage) =>
     isLastReply(item) &&
     writable.value &&

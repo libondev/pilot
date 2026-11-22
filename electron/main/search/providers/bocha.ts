@@ -1,12 +1,17 @@
 import type { SearchHit, SearchRequest } from '../types.js'
 import { isRecord } from '../../../../shared/core/guards.js'
-import { failureOf, hitOf, postJson, snippetOf, stringOf, truncate } from '../../web/http.js'
+import {
+  codeOf,
+  failureOf,
+  hitOf,
+  postJson,
+  snippetOf,
+  stringOf,
+  truncate,
+} from '../../web/http.js'
 import { searchQueryLimits } from '../types.js'
 
 const endpoint = 'https://api.bochaai.com/v1/web-search'
-
-const codeOf = (value: unknown) =>
-  typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 
 export const searchBocha = async (request: SearchRequest): Promise<SearchHit[]> => {
   const { response, body, text } = await postJson({

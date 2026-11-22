@@ -45,9 +45,8 @@ export const withCredentialErrorAsync = async <T>(run: () => Promise<T>): Promis
   }
 }
 
-// The renderer can only read what exists. Keys are written and removed as part of saving a provider
-// (`models.save`), and no channel ever returns a decrypted one: that value only travels from this
-// store to the provider client.
+// The renderer can only read what exists. Keys are written through `models.save`, and no channel
+// returns a decrypted one: that value only travels from this store to the provider client.
 export const registerCredentials = () => {
   ipcMain.handle(ipcChannels.credentials.status, async (): Promise<CredentialStatus> =>
     withCredentialErrorAsync(async () => ({

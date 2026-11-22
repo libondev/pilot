@@ -8,12 +8,8 @@ import type {
 import type { ToolCall } from '@earendil-works/pi-ai'
 
 /**
- * The parts a reply is made of, folded one stream event at a time.
- *
- * Every function here returns the next list instead of changing one. The run keeps every side
- * effect — sending a part to the window, snapshotting it, executing the call it describes — so this
- * file is only a description of what an event does to a reply. That is what lets a recorded run be
- * replayed and a reply be built in a test without a provider.
+ * The parts a reply is made of: every function returns the next list instead of changing one, and the
+ * run keeps every side effect, which is what lets a recorded run be replayed.
  */
 
 /** Our own parts are `p0`, `p1`… within one reply; a tool part keeps the provider's call id. */
@@ -31,24 +27,22 @@ const nextPartId = (parts: readonly ChatPart[]) => {
   return `p${next}`
 }
 
-/** What one event did to the list. */
 export type Folded = {
   parts: ChatPart[]
-  /** A part the event grew, so only its chunk has to be sent on. */
+  /** Only its chunk has to be sent on. */
   grown?: ChatPart
-  /** A part the event added, which has to be sent whole. */
+  /** Has to be sent whole. */
   added?: ChatPart
 }
 
 const unchanged = (parts: readonly ChatPart[]): Folded => ({ parts: [...parts] })
 
 /**
- * Text extends the part the reply ends with when that part is text, and starts one otherwise: an
- * answer carries on across a second round of the same turn, and across a continue that appended to
- * the reply it was asked to extend.
+ * Text extends the part the reply ends with when that part is text: an answer carries on across a
+ * second round, and across a continue that appended to the reply it was asked to extend.
  *
- * The parts describe the reply for the reader. What the model is sent is the row's transcript, so a
- * round boundary is nothing this fold has to preserve.
+ * What the model is sent is the row's transcript, so a round boundary is nothing this fold has to
+ * preserve.
  */
 export const withTextDelta = (parts: readonly ChatPart[], text: string): Folded => {
   const last = parts.at(-1)
@@ -112,8 +106,7 @@ export const withThinkingEnd = (parts: readonly ChatPart[], end: ThinkingEnd): F
 }
 
 /**
- * Some adapters never emit an end event; the first event that is not thinking closes the block, and
- * how long it took is all that is left to write.
+ * Some adapters never emit an end event; the first event that is not thinking closes the block.
  */
 export const withThinkingDuration = (parts: readonly ChatPart[], durationMs: number): Folded => {
   const last = parts.at(-1)
@@ -143,9 +136,9 @@ export type ToolOutcome = {
   output: string
   isError?: boolean
   durationMs?: number
-  /** Pages a web tool found, drawn as cards beside the call. */
+  /** Drawn as cards beside the call. */
   sources?: readonly ChatSource[]
-  /** Pictures the call returned, replayed as blocks on the tool result. */
+  /** Replayed as blocks on the tool result. */
   images?: readonly ChatPicture[]
 }
 
@@ -174,9 +167,8 @@ export const withToolOutput = (
 }
 
 /**
- * A call a script made, drawn inside the card of the tool that ran it. Like a source card this is
- * display only, so the parent's own output and timing stay as they are; the call is matched by id so
- * a later update replaces the line instead of appending a second one.
+ * Display only, like a source card, so the parent's own output and timing stay as they are; the call
+ * is matched by id so a later update replaces the line instead of appending a second one.
  */
 export const withNestedCall = (
   parts: readonly ChatPart[],
@@ -198,13 +190,11 @@ export const withNestedCall = (
   return { parts: parts.map((entry, i) => (i === index ? grown : entry)), grown }
 }
 
-/** The line a call gets when the run ended before the tool said anything. */
 export const unclosedToolOutput = '[aborted before the tool returned a result]'
 
 /**
- * Calls still running when a run ends. The card would spin forever and a replay has no result to
- * pair with the call, so each one is closed with a note. A call inside a script is closed the same
- * way: its parent's card would otherwise keep saying "running" for a run that is gone.
+ * The card would spin forever and a replay has no result to pair with the call. A call inside a
+ * script is closed the same way: its parent's card would otherwise say "running" for a run that is gone.
  */
 export const withOpenToolsClosed = (parts: readonly ChatPart[]) => {
   const closed: ChatToolPart[] = []
@@ -239,7 +229,6 @@ export const withOpenToolsClosed = (parts: readonly ChatPart[]) => {
   return { parts: next, closed }
 }
 
-/** A part the run builds itself and numbers (`p…`): a notice, a declaration list. */
 export const withNewPart = (
   parts: readonly ChatPart[],
   build: (id: string) => ChatPart,

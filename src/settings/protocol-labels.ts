@@ -1,11 +1,7 @@
 import type { ModelProviderProtocol } from '../../shared/providers/model-provider-schema.js'
 import { useI18n } from 'vue-i18n'
 
-/**
- * The protocol list is defined once in shared/providers/model-provider-schema.ts; this is the label
- * half of it.
- * Values are message keys, not translations, so the catalogs stay the only place a string lives.
- */
+/** The label half of the protocol list; values are message keys. */
 const protocolKeys: Record<ModelProviderProtocol, string> = {
   'openai-completions': 'settings.providers.protocols.openai',
   'openai-responses': 'settings.providers.protocols.openaiResponses',

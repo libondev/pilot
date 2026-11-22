@@ -1,5 +1,4 @@
 import type { PageContent } from '../fetch/types.js'
-import type { AgentToolResult } from '@earendil-works/pi-agent-core'
 import { Readability } from '@mozilla/readability'
 import { session } from 'electron'
 import { parseHTML } from 'linkedom'
@@ -8,24 +7,20 @@ import { isIP } from 'node:net'
 import TurndownService from 'turndown'
 import * as z from 'zod'
 import { messageOf } from '../../../shared/core/guards.js'
+import { truncateText } from '../../../shared/core/text.js'
 import { isWebFetchService } from '../../../shared/tools/web-fetch.js'
 import { fetchProviderOf, remoteFetch } from '../fetch/index.js'
-import { defineTool } from './define.js'
+import { defineTool, textResult } from './define.js'
 
 /**
  * Fetch a URL as text, in the main process.
  *
- * `session.fromPartition` keeps fetched sites away from the app's own cookies, and Chromium's stack
- * is what makes the system proxy and the OS certificate store work — a plain Node fetch ignores both.
- * Of the local addresses only loopback is reachable: checking a dev server is a routine request, a
- * router on the LAN is not.
+ * Chromium's stack is what makes the system proxy and the OS certificate store work, and the session
+ * partition keeps fetched sites away from the app's own cookies. Of the local addresses only loopback
+ * is reachable: a router on the LAN is not.
  *
- * Readability picks the article out of a page and Turndown turns it into Markdown, so navigation and
- * cookie banners do not spend the model's context, and links, lists and code blocks survive.
- *
- * A service chosen in Settings → Tools → Web fetch moves the request to that service instead: a page
- * that refuses this machine — a login wall, a JavaScript app, a regional block — is read from its
- * network and comes back in the same shape.
+ * Readability picks the article out of a page and Turndown turns it into Markdown. A service chosen in
+ * Settings → Tools → Web fetch moves the request there instead, for a page that refuses this machine.
  */
 
 const requestTimeoutMs = 15_000
@@ -51,12 +46,6 @@ const netSession = () => {
   return fetchSession
 }
 
-const resultOf = (text: string, isError = false): AgentToolResult<unknown> => ({
-  content: [{ type: 'text', text }],
-  details: {},
-  ...(isError ? { isError: true } : {}),
-})
-
 /** The head the built-in path writes, with the service named so the answer says who read the page. */
 const remoteResultOf = (provider: string, url: string, page: PageContent, maxChars: number) => {
   const head = [
@@ -76,7 +65,7 @@ const remoteResultOf = (provider: string, url: string, page: PageContent, maxCha
       ? `\n\n[Text truncated at ${maxChars} characters. Call web_fetch again with a larger maxChars to read more.]`
       : ''
 
-  return `${head}\n\n${page.text.slice(0, maxChars)}${note}`
+  return `${head}\n\n${truncateText(page.text, maxChars)}${note}`
 }
 
 const withTimeout = async <T>(promise: Promise<T>, ms: number): Promise<T> => {
@@ -429,13 +418,13 @@ export const webFetchModule = defineTool({
     const target = parseTarget(params.url)
 
     if ('error' in target) {
-      return resultOf(target.error, true)
+      return textResult(target.error, true)
     }
 
     const refused = await unreachableHost(target.url)
 
     if (refused) {
-      return resultOf(refused, true)
+      return textResult(refused, true)
     }
 
     // A service reads the page on its own network, which is what it is selected for: a site that
@@ -448,9 +437,9 @@ export const webFetchModule = defineTool({
       try {
         const page = await remoteFetch({ provider, url: target.url.href, maxChars, signal })
 
-        return resultOf(remoteResultOf(provider, target.url.href, page, maxChars))
+        return textResult(remoteResultOf(provider, target.url.href, page, maxChars))
       } catch (error) {
-        return resultOf(`Web fetch through ${provider} failed: ${messageOf(error)}`, true)
+        return textResult(`Web fetch through ${provider} failed: ${messageOf(error)}`, true)
       }
     }
 
@@ -469,7 +458,7 @@ export const webFetchModule = defineTool({
         headers: { accept: acceptHeader },
       })
     } catch (error) {
-      return resultOf(requestError(error), true)
+      return textResult(requestError(error), true)
     }
 
     const finalUrl = response.url || target.url.href
@@ -480,7 +469,7 @@ export const webFetchModule = defineTool({
     if ('error' in finalTarget) {
       discard(response)
 
-      return resultOf('The site redirected to a URL that cannot be fetched.', true)
+      return textResult('The site redirected to a URL that cannot be fetched.', true)
     }
 
     const blocked = await unreachableHost(finalTarget.url)
@@ -488,7 +477,7 @@ export const webFetchModule = defineTool({
     if (blocked) {
       discard(response)
 
-      return resultOf(blocked, true)
+      return textResult(blocked, true)
     }
 
     if (!response.ok) {
@@ -496,7 +485,7 @@ export const webFetchModule = defineTool({
 
       const status = `${response.status}${response.statusText ? ` ${response.statusText}` : ''}`
 
-      return resultOf(`The site returned HTTP ${status} for ${finalUrl}.`, true)
+      return textResult(`The site returned HTTP ${status} for ${finalUrl}.`, true)
     }
 
     const contentType = response.headers.get('content-type') ?? ''
@@ -507,7 +496,7 @@ export const webFetchModule = defineTool({
     try {
       body = await readBody(response, maxBodyBytes)
     } catch (error) {
-      return resultOf(requestError(error), true)
+      return textResult(requestError(error), true)
     }
 
     const charset = charsetOf(contentType, body.bytes)
@@ -526,7 +515,7 @@ export const webFetchModule = defineTool({
       (!mime && !body.bytes.subarray(0, 512).includes(0))
 
     if (!text) {
-      return resultOf(
+      return textResult(
         `The response is ${mime || 'binary data'}, which web_fetch cannot read. It returns text and HTML only.`,
         true,
       )
@@ -543,7 +532,7 @@ export const webFetchModule = defineTool({
       .join('\n')
 
     if (!extracted.text) {
-      return resultOf(
+      return textResult(
         `${head}\n\nThe page returned no readable text. It may need JavaScript or a login, which web_fetch cannot handle.`,
       )
     }
@@ -554,6 +543,6 @@ export const webFetchModule = defineTool({
       ? `\n\n[Text truncated at ${maxChars} characters. Call web_fetch again with a larger maxChars to read more.]`
       : ''
 
-    return resultOf(`${head}\n\n${extracted.text.slice(0, maxChars)}${note}`)
+    return textResult(`${head}\n\n${truncateText(extracted.text, maxChars)}${note}`)
   },
 })

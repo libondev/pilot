@@ -8,7 +8,7 @@ import { credentialStore, withCredentialErrorAsync } from '../credentials.js'
 
 /**
  * Search and fetch spend one key per vendor, so a save writes the vendor's entry and drops the
- * per-tool entries an earlier build wrote. An empty key is how the renderer removes one.
+ * per-tool entries an older naming scheme wrote. An empty key is how the renderer removes one.
  */
 const saveKey = (provider: WebKeyProviderId, apiKey: unknown) =>
   withCredentialErrorAsync(async () => {

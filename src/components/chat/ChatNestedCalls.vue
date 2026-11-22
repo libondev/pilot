@@ -3,13 +3,10 @@ import type { ChatNestedCall, ChatToolPart } from '../../../shared/chat/chat.js'
 import PCodeBlock from 'pxd/components/code-block'
 import PToolCall from 'pxd/components/tool-call'
 import { computed } from 'vue'
+import { prettyJson } from '../../utils/code-output.js'
 import { toolStatus } from './part-rules.js'
 
-/**
- * The row of the tool that runs a script. The script itself is the call's input, and what the reader
- * needs beside it is the list of calls it made: a script that touched twenty files should not look
- * like one silent step.
- */
+/** A tool whose work is its nested calls: codemode's script, or the task handed to the worker. */
 
 const props = defineProps<{
   part: ChatToolPart
@@ -18,37 +15,35 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-/** `part.input` is the call's arguments as JSON; the code is the only field that matters here. */
-const script = computed(() => {
+const inputOf = computed(() => {
   try {
     const parsed: unknown = JSON.parse(props.part.input)
 
-    if (typeof parsed === 'object' && parsed !== null && 'code' in parsed) {
-      const { code } = parsed as { code?: unknown }
+    if (typeof parsed === 'object' && parsed !== null) {
+      if ('code' in parsed) {
+        const { code } = parsed as { code?: unknown }
 
-      if (typeof code === 'string') {
-        return code
+        if (typeof code === 'string') {
+          return { text: code, language: 'js' }
+        }
+      }
+
+      if ('prompt' in parsed) {
+        const { prompt } = parsed as { prompt?: unknown }
+
+        if (typeof prompt === 'string') {
+          return { text: prompt, language: 'markdown' }
+        }
       }
     }
-  } catch {
-    // A stored row that is not JSON is shown as it was written
-  }
+  } catch {}
 
-  return props.part.input
+  return { text: props.part.input, language: '' }
 })
 
-/** The slot replaces the block pxd used to render, and that block pretty-printed JSON. */
-const outputOf = computed(() => {
-  const output = props.part.output ?? ''
+const outputOf = computed(() => prettyJson(props.part.output ?? ''))
 
-  try {
-    return { text: JSON.stringify(JSON.parse(output), null, 2), language: 'json' }
-  } catch {
-    return { text: output, language: undefined }
-  }
-})
-
-const statusOf = (call: ChatNestedCall) => t(`chat.codemode.status.${call.status}`)
+const statusOf = (call: ChatNestedCall) => t(`chat.nested.status.${call.status}`)
 
 const durationOf = (call: ChatNestedCall) => {
   if (call.durationMs === undefined) {
@@ -69,7 +64,7 @@ const durationOf = (call: ChatNestedCall) => {
     :expand="false"
   >
     <template #input>
-      <PCodeBlock :content="script" language="js" copy-btn="hover" />
+      <PCodeBlock :content="inputOf.text" :language="inputOf.language" copy-btn="hover" />
     </template>
 
     <template #output>
@@ -77,7 +72,7 @@ const durationOf = (call: ChatNestedCall) => {
         <div
           v-if="part.calls?.length"
           role="list"
-          :aria-label="t('chat.codemode.calls', { count: part.calls.length })"
+          :aria-label="t('chat.nested.calls', { count: part.calls.length })"
           class="flex max-h-48 flex-col gap-1 overflow-y-auto pe-1"
         >
           <div

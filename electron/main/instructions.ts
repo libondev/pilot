@@ -1,3 +1,4 @@
+import type { Agent } from '../../shared/agents/profile.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type {
   DiscoveredInstructionFile,
@@ -16,29 +17,27 @@ import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { workspaceInstructionFile } from '../../shared/settings/instructions.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readSettingsOr, updateSettings } from '../../shared/settings/settings.js'
 import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
 import { pickMarkdownSources } from './dialogs.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { pathSourceEntries } from './path-sources.js'
+import { currentSettings } from './settings-store.js'
+import { writeSettings } from './settings-write.js'
 
 /**
- * Instruction files, gathered for one run: the enabled ones the user added — the machine-wide
- * `~/.agents` file among them, because it is added to that list — plus each workspace root's chain
- * of context files, discovered like pi does it. All of them reach the system prompt with their
- * path, so the model can say which file a rule came from and two files that disagree stay
- * distinguishable.
+ * The enabled files the user added (the machine-wide `~/.agents` one among them) plus each root's chain
+ * of context files, discovered like pi does it. All reach the prompt with their path, so the model can
+ * cite the file a rule came from.
  */
 export type InstructionFile = {
   path: string
   content: string
-  /** Which priority tier the prompt puts the file in: a user-added source or a discovered workspace chain. */
   scope: 'user' | 'workspace'
 }
 
 /**
- * One context file per directory, most specific name first — pi's candidate order, so a repo that
- * carries both an override and a plain file gets the one meant to win.
+ * One context file per directory, most specific name first — pi's order, so a repo carrying both an
+ * override and a plain file gets the one meant to win.
  */
 const contextFileCandidates = [
   'AGENTS.override.md',
@@ -48,32 +47,25 @@ const contextFileCandidates = [
   'CLAUDE.MD',
 ]
 
-/**
- * Where a machine keeps the rules every tool reads, next to the shared `skills` directory. It is a
- * normal entry in the list rather than a hidden one, so its switch and its remove button mean what
- * they look like.
- */
+/** A normal entry in the list, so its switch and its remove button mean what they look like. */
 const sharedInstructionPath = (home: string) => join(home, '.agents', workspaceInstructionFile)
 
 /**
- * Offers that file the first time the app runs, so a user who keeps rules in `~/.agents` does not
- * have to find and add it. Only a missing key counts as "never set up": an empty list is a user who
- * removed the row on purpose, and it is not offered again.
+ * Offered on the first run. Only a missing key counts as "never set up": an empty list is a removal.
  */
 export const seedDefaultInstructionFile = () => {
-  if (readSettingsOr()[settingsKeys.instructions.files] !== undefined) {
+  if (currentSettings()[settingsKeys.instructions.files] !== undefined) {
     return
   }
 
   const path = canonicalPath(sharedInstructionPath(homedir()))
 
-  // Nothing to offer on a machine that does not keep one: a row that is missing from day one would
-  // only be noise
+  // A machine that does not keep one gets no row: it would only be noise
   if (!existsSync(path)) {
     return
   }
 
-  updateSettings({ [settingsKeys.instructions.files]: [{ path, enabled: true }] })
+  writeSettings({ [settingsKeys.instructions.files]: [{ path, enabled: true }] })
 }
 
 const readText = (path: string): string | null => {
@@ -117,8 +109,8 @@ const contextFileOf = (dir: string): { path: string; content: string } | null =>
 type GitPaths = { repoDir: string; commonGitDir: string }
 
 /**
- * The git layout a worktree check needs, found by walking up: a linked worktree's `.git` is a file
- * pointing at a git dir that carries `commondir`, an ordinary repo's is the directory itself.
+ * Found by walking up: a linked worktree's `.git` is a file pointing at a git dir that carries
+ * `commondir`, an ordinary repo's is the directory itself.
  */
 const findGitPaths = (dir: string): GitPaths | null => {
   let current = dir
@@ -176,10 +168,8 @@ const findGitPaths = (dir: string): GitPaths | null => {
 }
 
 /**
- * The path in the main repo a worktree's context file shadows: a worktree that symlinks its
- * AGENTS.md to the main repo's file would otherwise have the same rules injected twice, once per
- * chain. False for an ordinary repo (the two roots coincide) and for a sibling worktree, whose main
- * repo is not an ancestor.
+ * A worktree that symlinks its AGENTS.md to the main repo's file would get the same rules injected
+ * twice. False for an ordinary repo (roots coincide) and for a sibling worktree (no ancestor).
  */
 const shadowedContextFile = (root: string): string | undefined => {
   const gitPaths = findGitPaths(root)
@@ -206,8 +196,8 @@ const shadowedContextFile = (root: string): string | undefined => {
 }
 
 /**
- * One root's chain, weakest first: the topmost ancestor that keeps a context file down to the
- * root's own, so a file later in the prompt can override the rules of the ones before it.
+ * One root's chain, weakest first: the topmost ancestor holding a context file down to the root's own,
+ * so a later file in the prompt can override the ones before it.
  */
 const rootChain = (root: string): { path: string; content: string; tier: InstructionTier }[] => {
   const shadowed = shadowedContextFile(root)
@@ -217,15 +207,13 @@ const rootChain = (root: string): { path: string; content: string; tier: Instruc
   while (true) {
     const file = contextFileOf(current)
 
-    // Compare the directory's real path, not the file's: a worktree AGENTS.md that symlinks to the
-    // main repo's file resolves to the shadowed path itself
+    // The directory's real path, not the file's: a symlinked worktree AGENTS.md resolves to the shadowed path
     const isShadowed =
       shadowed !== undefined &&
       file !== null &&
       join(canonicalPath(current), basename(file.path)) === shadowed
 
     if (file && !isShadowed) {
-      // Unshift, so the walk that goes upwards still produces a top-down chain
       chain.unshift({
         path: file.path,
         content: file.content,
@@ -248,14 +236,29 @@ const instructionEntries = (): PathSourceEntry[] =>
   pathSourceEntries(settingsKeys.instructions.files)
 
 /**
- * The files a run of this workspace uses, deduplicated by their real path: a file added by hand that
- * happens to be a root's AGENTS.md is injected once, and an ancestor two roots share is not
- * repeated. Order is the user's list first, then each root's chain weakest to strongest, so a
- * workspace file can override a global rule by coming later in the prompt.
+ * The event fires once per session, not per process; a conversation that ended will not load again.
  */
-const announcedInstructions = new Set<string>()
+const announcedInstructions = new Map<string, Set<string>>()
 
-export const instructionFiles = (roots: readonly NamedRoot[]): InstructionFile[] => {
+export const forgetInstructionAnnouncements = (sessionId: string) => {
+  announcedInstructions.delete(sessionId)
+}
+
+/**
+ * Deduplicated by real path. Order is the user's list first, then each root's chain weakest to
+ * strongest, so a workspace file overrides a global rule by coming later in the prompt.
+ */
+export const instructionFiles = (
+  roots: readonly NamedRoot[],
+  agent?: Agent | null,
+  sessionId?: string,
+): InstructionFile[] => {
+  // `only` is the agent's portable mode: the body is the whole instruction set, so nothing from the
+  // user's list or a workspace chain reaches the prompt
+  if (agent?.profile.instructionScope === 'only') {
+    return []
+  }
+
   const files: InstructionFile[] = []
   const seen = new Set<string>()
 
@@ -286,15 +289,27 @@ export const instructionFiles = (roots: readonly NamedRoot[]): InstructionFile[]
     }
   }
 
-  for (const file of files) {
-    if (!announcedInstructions.has(file.path)) {
-      announcedInstructions.add(file.path)
-      emitHookEvent('InstructionsLoaded', {
-        hook_event_name: 'InstructionsLoaded',
-        load_reason: 'session_start',
-        file_path: file.path,
-        scope: file.scope,
-      })
+  if (sessionId) {
+    const announced = announcedInstructions.get(sessionId) ?? new Set<string>()
+
+    announcedInstructions.set(sessionId, announced)
+
+    for (const file of files) {
+      if (announced.has(file.path)) {
+        continue
+      }
+
+      announced.add(file.path)
+      emitHookEvent(
+        'InstructionsLoaded',
+        {
+          hook_event_name: 'InstructionsLoaded',
+          load_reason: 'session_start',
+          file_path: file.path,
+          scope: file.scope,
+        },
+        { sessionId, cwd: roots[0]?.path, roots: roots.map((root) => root.path) },
+      )
     }
   }
 
@@ -303,7 +318,7 @@ export const instructionFiles = (roots: readonly NamedRoot[]): InstructionFile[]
 
 /**
  * One workspace's chain, weakest first. Dedup mirrors `instructionFiles`, so a file the user listed
- * is not shown twice and an ancestor two roots share appears once, at its first chance.
+ * is not shown twice.
  */
 const workspaceChain = (roots: readonly NamedRoot[]): DiscoveredInstructionFile[] => {
   const seen = new Set<string>()
@@ -331,10 +346,9 @@ const workspaceChain = (roots: readonly NamedRoot[]): DiscoveredInstructionFile[
 }
 
 /**
- * The chains the settings page shows, one per saved workspace: which files a conversation in that
- * workspace picks up without them being added. Listing all of them keeps the page the same whichever
- * workspace the window was opened from. A workspace with nothing of its own is left out, so it does
- * not get a heading over an empty card.
+ * One per saved workspace: which files a conversation there picks up without them being added.
+ * Listing all of them keeps the page the same whichever workspace the window was opened from, and a
+ * workspace with nothing of its own is left out.
  */
 export const discoveredInstructionFiles = (
   workspaces: readonly SettingsWorkspace[],
@@ -345,7 +359,6 @@ export const discoveredInstructionFiles = (
     return files.length ? [{ workspace: { id: workspace.id, name: workspace.name }, files }] : []
   })
 
-/** What the settings page shows per row, including a file that no longer exists. */
 const inspectInstructionFiles = (paths: readonly string[]): InstructionFileInfo[] =>
   paths.map((path) => {
     const content = readText(path)

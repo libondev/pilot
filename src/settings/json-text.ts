@@ -9,7 +9,6 @@ export const prettyJson = (text: string): { text: string } | { message: string }
   }
 }
 
-/** The reformatted text, or undefined when the input is not JSON at all. */
 export const formattedJsonOf = (raw: string): string | undefined => {
   const formatted = prettyJson(raw)
 

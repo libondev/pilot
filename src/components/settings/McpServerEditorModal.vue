@@ -91,8 +91,7 @@ const validate = (raw: string): Diagnostic[] => {
 
 let settled: ReturnType<typeof setTimeout> | undefined
 
-// The editor underlines the character; the note carries the sentence, and neither waits for the
-// user to press the button to tell them the JSON is broken
+// The editor underlines the character; the note carries the sentence, before any button press
 watch(text, (value) => {
   clearTimeout(settled)
 

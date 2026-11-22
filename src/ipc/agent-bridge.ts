@@ -3,11 +3,7 @@ import { createAgent } from 'pxd/agent'
 import { stepIsAllowed } from './agent-policy.js'
 import { electronApi as api } from './electron-api.js'
 
-/**
- * The page's end of `pilot_ui`: the model runs in the main process, the components it asks about
- * live here, and this answers what the bridge can see right now. What a step may do alone is
- * `stepIsAllowed`, which reads the marks the page put on its own controls.
- */
+/** The page's end of `pilot_ui`; `stepIsAllowed` decides what a step may do alone. */
 
 const answer = async (agent: ReturnType<typeof createAgent>, call: AgentUiCall) => {
   switch (call.method) {

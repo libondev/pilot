@@ -3,12 +3,6 @@ import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { promptTokensOf } from '../../shared/chat/chat.js'
 
-/**
- * What a request cost and what it was made of. Split out of the run engine because none of it touches
- * the run: every function here is a conversion between what the provider reported and what the
- * renderer draws.
- */
-
 export const usageOf = (message: AssistantMessage): ChatUsage => ({
   input: message.usage.input,
   output: message.usage.output,
@@ -31,14 +25,14 @@ export const estimateToolsTokens = (
     ),
   )
 
-/** The fixed part of a request. `skills` is a slice of the prompt text, not a fourth block. */
+/** `skills` is a slice of the prompt text, not a fourth block. */
 export type PromptSizes = {
   systemPrompt: number
   skills: number
   tools: number
 }
 
-/** One prompt split into what it was made of; `times` repeats the fixed part a request paid again. */
+/** `times` repeats the fixed part a request paid again. */
 const splitOf = (prompt: number, fixed: PromptSizes, times = 1): ChatUsageContext => {
   const skills = Math.min(fixed.skills, fixed.systemPrompt)
 
@@ -53,8 +47,7 @@ const splitOf = (prompt: number, fixed: PromptSizes, times = 1): ChatUsageContex
 /**
  * Splits a prompt into its fixed part (estimated) and the conversation itself (the remainder), so the
  * parts add up to the exact prompt the provider reported. pi-ai's adapters keep `input`, `cacheRead`
- * and `cacheWrite` disjoint, so their sum is the whole prompt: system prompt, tool schemas and
- * messages together. `requests` gives the same split for the reply's summed rounds.
+ * and `cacheWrite` disjoint, so their sum is the whole prompt.
  */
 export const withContextBreakdown = (
   usage: ChatUsage | undefined,
@@ -96,12 +89,10 @@ const sumContext = (a: ChatUsageContext, b: ChatUsageContext): ChatUsageContext 
 })
 
 /**
- * A continued reply's row already holds the rounds of the answer it extends, and the run that
- * appends to it only knows its own. The totals describe every request the reply made, so the earlier
- * ones are added; the last-request fields stay those of the request that just finished.
- *
- * A row stored before the rounds were summed has no totals, and its own fields are the fallback the
- * reader uses too.
+ * A continued reply's row already holds the rounds of the answer it extends; the totals describe
+ * every request the reply made, so the earlier ones are added, while the last-request fields stay
+ * those of the request that just finished. A row stored before rounds were summed has no totals, and
+ * its own fields are the fallback the reader uses too.
  */
 export const withEarlierTotals = (
   usage: ChatUsage | undefined,

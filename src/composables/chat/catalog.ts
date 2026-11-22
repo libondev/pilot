@@ -2,13 +2,9 @@ import type { ChatModelCatalog, ChatModelRef } from '../../../shared/chat/chat.j
 import { computed, readonly, ref } from 'vue'
 import { modelValueOf, sameModel } from '../../../shared/chat/chat.js'
 import { errorText } from '../../i18n/errors.js'
-import { electronApi as api } from '../../ipc/electron-api.js'
+import { withApi } from '../../ipc/action.js'
 
-/**
- * The model catalog and everything derived from it: which models a select offers, how a model is
- * spelled as a setting value and whether the open conversation may think at all. Refreshed whenever
- * the provider settings change, so an edit in settings is reflected without a restart.
- */
+/** The model catalog and what is derived from it: the select's options and the effort stops of a model. */
 
 const catalog = ref<ChatModelCatalog>({ models: [], error: null })
 const catalogLoading = ref(false)
@@ -24,9 +20,8 @@ const modelChoiceOf = (model: ChatModelRef | null | undefined) =>
   model && catalog.value.models.find((entry) => sameModel(entry, model))
 
 /**
- * The effort stops a model offers: exactly what the model declares, `off` included only when the
- * model says it can be switched off. Empty for a model that declared nothing, which hides the slider
- * entirely; a slider that is shown puts `default` in front of these.
+ * The effort stops a model offers: exactly what it declares, with `off` only when it says it can be
+ * switched off. Empty hides the slider; a shown slider puts `default` in front of these.
  */
 export const modelEffortLevelsOf = (model: ChatModelRef | null | undefined) => [
   ...(modelChoiceOf(model)?.thinkingLevels ?? []),
@@ -37,24 +32,26 @@ export const modelEffortLabelsOf = (model: ChatModelRef | null | undefined) =>
   modelChoiceOf(model)?.thinkingLevelLabels ?? {}
 
 export const refreshChatCatalog = async () => {
-  if (!api) {
-    return
-  }
-
   catalogLoading.value = true
 
-  try {
-    catalog.value = await api.chat.catalog()
-  } catch (cause) {
-    catalog.value = { models: [], error: errorText(cause) }
-  } finally {
-    catalogLoading.value = false
+  const next = await withApi(
+    (api) => api.chat.catalog(),
+    undefined,
+    (cause) => {
+      catalog.value = { models: [], error: errorText(cause) }
+    },
+  )
+
+  if (next) {
+    catalog.value = next
   }
+
+  catalogLoading.value = false
 }
 
 /**
  * The value a select and settings.json use for a model. Kept beside its parser so the two cannot
- * drift apart: provider ids are slugs, so the first slash is the boundary and a model id keeps its own.
+ * drift: provider ids are slugs, so the first slash is the boundary and a model id keeps its own.
  */
 
 type ChatModelOption = { value: string; label: string }
@@ -62,7 +59,6 @@ type ChatModelOptionEntry =
   | ChatModelOption
   | { type: 'group'; label: string; options: ChatModelOption[] }
 
-/** One `group` entry per provider: the select renders these as list-group headers. */
 export const chatModelOptions = computed<ChatModelOptionEntry[]>(() => {
   const groups = new Map<string, { type: 'group'; label: string; options: ChatModelOption[] }>()
 

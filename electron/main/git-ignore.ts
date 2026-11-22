@@ -1,15 +1,14 @@
 import ignore from 'ignore'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { toPosixPath } from '../../shared/core/path-text.js'
 
 /**
- * One tree's ignore rules: the `.gitignore` files from a base folder down, asked as a question
- * about a path. The `@` walk and the `find` tool both use this, so what they can see is one set of
- * files rather than two answers to the same question.
+ * One tree's ignore rules: the `.gitignore` files from a base folder down, asked as a question about a
+ * path. The `@` walk and the `find` tool both use this, so what they can see is one set of files.
  *
  * A rule belongs to the file that wrote it, so each file gets its own matcher and the path is taken
- * relative to that file's folder. Deeper files come later in the chain — the order git resolves
- * them in, where the last opinion wins.
+ * relative to that file's folder. Deeper files come later — the order git resolves them in.
  */
 
 type IgnoreRules = {
@@ -29,8 +28,6 @@ const parseIgnoreFile = (content: string, base: string): IgnoreRules | null => {
   return hasRule ? { base, matcher: ignore().add(text) } : null
 }
 
-const toPosix = (value: string) => value.split(/[\\/]+/).join('/')
-
 /** Whether the chain excludes a path; `build/` matches only a folder, `build` matches either. */
 const isIgnored = (rules: readonly IgnoreRules[], absolute: string, dir: boolean): boolean => {
   let ignored = false
@@ -43,7 +40,7 @@ const isIgnored = (rules: readonly IgnoreRules[], absolute: string, dir: boolean
       continue
     }
 
-    const verdict = rule.matcher.test(dir ? `${toPosix(rel)}/` : toPosix(rel))
+    const verdict = rule.matcher.test(dir ? `${toPosixPath(rel)}/` : toPosixPath(rel))
 
     if (verdict.ignored) {
       ignored = true

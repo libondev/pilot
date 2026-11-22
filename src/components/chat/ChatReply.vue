@@ -20,8 +20,8 @@ const shown = computed(() => shownParts(props.parts ?? []))
 // Only the trailing part can still be growing, and only while the run is in flight
 const liveId = computed(() => (props.streaming ? (shown.value.at(-1)?.id ?? '') : ''))
 
-// What the reply is made of and how it is grouped are rules of their own, in part-rules.ts. Each
-// block also carries its pictures, drawn beside the block instead of inside the fold.
+// What the reply is made of and how it is grouped are rules of their own, in part-rules.ts; each
+// block also carries its pictures, drawn beside it rather than inside the fold.
 const blocks = computed(() =>
   groupParts(shown.value, {
     liveId: liveId.value,

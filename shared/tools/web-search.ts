@@ -1,7 +1,4 @@
-/**
- * The search services web_search can use, shared by the main process, the settings page and the
- * preload. Exa is the only one that works without a key.
- */
+/** The search services web_search can use. */
 export const webSearchProviders = ['exa', 'deepseek', 'zhipu', 'volcano', 'baidu', 'bocha'] as const
 
 export type WebSearchProviderId = (typeof webSearchProviders)[number]

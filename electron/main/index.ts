@@ -17,8 +17,8 @@ import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { titleBarHeight, type ChromeColors, type TrayText } from '../../shared/ipc/ipc-api.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readSettings } from '../../shared/settings/settings.js'
 import { pilotHome } from '../../shared/storage/json-file.js'
+import { registerAgents } from './agents.js'
 import { disposeBrowser, ownsBrowserContents, registerBrowser } from './browser/index.js'
 import {
   flushRuns,
@@ -42,6 +42,7 @@ import { registerInstructions } from './instructions.js'
 import { logError, logInfo, registerLogs } from './log.js'
 import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
 import { registerModelProviders } from './model-providers.js'
+import { currentSettings } from './settings-store.js'
 import { registerSettings } from './settings.js'
 import { disposeSkillSources } from './skill-remote.js'
 import { registerSkills } from './skills.js'
@@ -59,9 +60,8 @@ process.env.APP_ROOT = path.join(__dirname, '../..')
 // uninstaller on the way through. Pinned here so the CLI, which cannot call app.getPath(), agrees.
 process.env.PILOT_HOME ??= pilotHome(app.getPath('home'))
 
-// The log is the only place a packaged build can leave these. The monitor keeps Electron's own
-// handling of an exception; a rejected promise is logged and the app keeps running, which is what a
-// background task failing should cost. Both write to the same file as everything else.
+// The log is the only place a packaged build can leave these: the monitor keeps Electron's own
+// handling of an exception, and a rejected promise is logged while the app keeps running.
 process.on('uncaughtExceptionMonitor', (error) => {
   logError('app', 'uncaught exception in the main process', error)
 })
@@ -109,7 +109,7 @@ app.on('web-contents-created', (_event, contents) => {
     return
   }
 
-  // The app never leaves its own origin; external links go to the system browser
+  // External links go to the system browser
   contents.on('will-navigate', (event, url) => {
     if (isInternalUrl(url)) {
       return
@@ -153,7 +153,7 @@ const LAST_ROUTE_KEY = settingsKeys.startup.lastRoute
 
 const initialRoute = () => {
   try {
-    const settings = readSettings()
+    const settings = currentSettings()
     const route = settings[RESTORE_ROUTE_KEY] === 'last' ? settings[LAST_ROUTE_KEY] : undefined
 
     return typeof route === 'string' &&
@@ -173,7 +173,7 @@ const KEEP_IN_TRAY_KEY = settingsKeys.window.keepInTray
 // A key that was never written follows the schema's default of true, so only an explicit false quits.
 const keepsInTray = () => {
   try {
-    return readSettings()[KEEP_IN_TRAY_KEY] !== false
+    return currentSettings()[KEEP_IN_TRAY_KEY] !== false
   } catch {
     return true
   }
@@ -266,7 +266,6 @@ async function createWindow() {
   const mainWindow = new BrowserWindow(options)
   win = mainWindow
 
-  // The renderer reports the real palette right after mount, so hold the window back until then
   mainWindow.once('ready-to-show', () => mainWindow.show())
 
   // Captured before the window goes: a closed window must not keep a conversation marked as watched
@@ -381,6 +380,7 @@ void app.whenReady().then(async () => {
   registerAgentUi()
   registerInstructions()
   registerSkills()
+  registerAgents()
   registerCommands()
   registerWorkspaceFiles()
   registerFilePreview()

@@ -2,10 +2,7 @@
 import { ref } from 'vue'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 
-/**
- * Confirms dropping the frozen prompt and tool list. The rebuild itself only happens on the next
- * send — that is also why this must not run while a reply is in flight, which the caller guards.
- */
+/** The rebuild happens on the next send, which is why the caller guards against a reply in flight. */
 defineProps<{ open: boolean }>()
 
 const emit = defineEmits<{ close: [] }>()

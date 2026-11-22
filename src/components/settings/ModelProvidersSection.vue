@@ -36,10 +36,7 @@ const keyringMessage = useKeyringMessage()
 const keyLost = (provider: ProviderView) =>
   provider.auth === 'api-key' && Boolean(provider.credentialId) && !credentialOf(provider)
 
-/**
- * A card only mentions the key when it cannot be used. Which key is stored is the editor's business -
- * it shows the hint in the empty field - so the list stays a summary of what each provider is.
- */
+/** The card names the key only when it cannot be used; which key is stored is the editor's business. */
 const keyWarning = (provider: ProviderView) => {
   if (provider.auth === 'none' || credentialOf(provider)) {
     return ''
@@ -54,20 +51,15 @@ const openCreate = () => {
 }
 
 const openEdit = (provider: ProviderView) => {
-  // A result describes the configuration that produced it; editing drops it, so an old verdict
-  // cannot outlive the fix that was just made.
+  // A result describes the configuration that produced it, so editing drops it
   testResults.delete(provider.id)
   editing.value = provider
   editorOpen.value = true
 }
 
-/**
- * A provider carries `disabled: true` once it is switched off; the field being absent is the normal
- * state. Flipping it goes through its own channel, so the rest of the configuration is left as it was.
- */
+/** Absent means enabled; flipping the flag goes through its own channel. */
 const isDisabled = (provider: ProviderView) => provider.disabled === true
 
-// The section's own failures: deleting and switching both report here rather than beside the card.
 const actionError = ref('')
 
 const toggle = async (provider: ProviderView, value: unknown) => {
@@ -85,8 +77,7 @@ const toggle = async (provider: ProviderView, value: unknown) => {
   }
 }
 
-// The one confirmation popover covers every card, so the card under it is tracked here: `confirm`
-// carries no target of its own, and the trash button reports the provider on its way to opening it.
+// The one popover covers every card, so the card under it is tracked here: `confirm` carries no target.
 const removing = ref<ProviderView | null>(null)
 
 const confirmRemove = async () => {
@@ -102,13 +93,11 @@ const confirmRemove = async () => {
   try {
     await deleteModelProvider(provider.id)
   } catch (cause) {
-    // The popover has closed by now, so the reason shows where the section's other errors live
     actionError.value = errorText(cause)
   }
 }
 
-// One entry per provider waiting on its probe: a second click on the same button starts nothing
-// new, while other providers can be tested at the same time.
+// One entry per provider waiting on its probe: a second click starts nothing new.
 const testing = reactive(new Set<string>())
 
 const testResults = reactive(new Map<string, ModelProviderTestResult>())
@@ -125,7 +114,7 @@ const failureText = (result: TestFailure) =>
 
 const testOutcome = (provider: ProviderView) => testResults.get(provider.id)
 
-// A region block is not a configuration mistake, so it keeps the failure icon but not the red.
+// A region block is not a configuration mistake: failure icon, but not the red
 const testClass = (provider: ProviderView) => {
   if (testing.has(provider.id)) {
     return 'bg-blue-100 text-blue-900'

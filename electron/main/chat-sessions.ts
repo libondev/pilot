@@ -25,6 +25,7 @@ import { ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
+import { isAgentId } from '../../shared/agents/profile.js'
 import { reclaimSpace } from '../../shared/chat/chat-db.js'
 import {
   addChatContainer,
@@ -67,18 +68,16 @@ import {
 } from '../../shared/chat/chat.js'
 import { readDraftImages, writeDraftImages } from '../../shared/chat/draft-images.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
-import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
+import { namedRootsOrHome, type NamedRoot } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { redactSecrets } from '../../shared/core/redact.js'
 import { CredentialError } from '../../shared/credentials/credential-store.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import {
-  defaultModelContextWindow,
-  defaultModelMaxTokens,
-} from '../../shared/providers/model-provider-schema.js'
+import { modelLimitsOf } from '../../shared/providers/model-provider-schema.js'
 import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
+import { agentFor } from './agents.js'
 import { closeTabsOfSession } from './browser/index.js'
 import { answerApproval } from './chat-approval.js'
 import { answerLimit } from './chat-limits.js'
@@ -109,13 +108,13 @@ import { copyChatImage, saveChatImage } from './downloads.js'
 import { dispatch } from './hooks/dispatch.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { clearSessionHooks, resetSessionStart } from './hooks/session-hooks.js'
+import { forgetInstructionAnnouncements } from './instructions.js'
 import { logError, logInfo, logWarn } from './log.js'
 import { forgetLoadedTools } from './tools/index.js'
 
 /**
- * The IPC surface of the chat: one handler per channel, each validating its input, calling the store
- * or the run engine (chat-run.ts) and broadcasting what changed. No streaming, no tool execution and
- * no prompt assembly happens here.
+ * The IPC surface of the chat: one handler per channel, validating its input and calling the store or
+ * the run engine. No streaming, tool execution or prompt assembly happens here.
  */
 
 const readSession = (id: string): ChatSession | undefined => {
@@ -125,6 +124,13 @@ const readSession = (id: string): ChatSession | undefined => {
     throw failedFrom(error)
   }
 }
+
+/** The folders a conversation runs in: its container's roots, or the default workspace. */
+const workspaceRootsOf = (containerId: string | undefined): NamedRoot[] =>
+  namedRootsOrHome(
+    listChatContainers().find((entry) => entry.id === containerId)?.roots ?? [],
+    defaultWorkspacePath(),
+  )
 
 const load = (id: string): ChatSession => {
   const session = readSession(id)
@@ -160,8 +166,7 @@ const assertModel = async (ref: ChatModelRef) => {
     })
   }
 
-  // A disabled provider keeps its configuration but must not answer: the select hides its models, and
-  // this is what a conversation that already points at one is told when it tries to send.
+  // A disabled provider must not answer, so a conversation already pointing at one is told on send
   if (found.provider.disabled === true) {
     throw new AppError('chat.providerDisabled', { provider: found.provider.name })
   }
@@ -204,18 +209,12 @@ const asEffort = (value: unknown): ChatEffortLevel => {
   return value
 }
 
-/**
- * A request the app could not act on. The detail names the field or value that was wrong, for the
- * log; the user gets the one sentence the catalog has for the code, because "answers" or
- * "container kind" is a developer's word for what they already typed.
- */
+/** A request the app could not act on: the detail is for the log, the user gets a catalog sentence. */
 const invalidRequest = (detail: string) => new AppError('chat.invalid', undefined, { detail })
 
 /**
- * A store or filesystem failure is not a bad request: the caller sent something valid and the app
- * could not carry it out. The reason goes to the log rather than to the screen — it is
- * platform-specific English that changes with the machine — while the user gets an action they can
- * take. A coded error passes through untouched; its detail is the only part worth recording.
+ * A store or filesystem failure is not a bad request. The reason goes to the log (platform-specific
+ * English), the user gets an action they can take, and a coded error passes through with its detail.
  */
 const failedFrom = (error: unknown) => {
   if (error instanceof AppError) {
@@ -250,6 +249,16 @@ const asText = (value: unknown, field: string) => {
   return value.trim()
 }
 
+/** An agent id from the window, valid only while that file is visible from the conversation's folders. */
+const asAgentId = (value: unknown, roots: readonly NamedRoot[]): string | null =>
+  isAgentId(value) &&
+  agentFor(
+    roots.map((root) => root.path),
+    value,
+  )
+    ? value
+    : null
+
 const asPrompt = (value: unknown, withImages: boolean) => {
   if (typeof value !== 'string' || (!value.trim() && !withImages)) {
     throw invalidRequest('empty prompt')
@@ -259,8 +268,8 @@ const asPrompt = (value: unknown, withImages: boolean) => {
 }
 
 /**
- * The prompt as the box showed it. Optional, and dropped when it matches what is sent: a `/` command
- * expands to its template for the model, while the reader keeps seeing `/name args`.
+ * Dropped when it matches what is sent: a `/` command expands to its template for the model, while the
+ * reader keeps seeing `/name args`.
  */
 const asDisplay = (value: unknown, prompt: string) => {
   if (value === undefined || value === null) {
@@ -278,10 +287,7 @@ const asDisplay = (value: unknown, prompt: string) => {
 
 const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/
 
-/**
- * Images come from the renderer's clipboard, so they are validated here rather than trusted: an
- * endpoint rejects an unsupported type or an oversized request long after the prompt was stored.
- */
+/** From the renderer's clipboard, so validated here: an endpoint rejects a bad or oversized one late. */
 const asImages = (value: unknown): ChatImage[] => {
   if (value === undefined) {
     return []
@@ -320,8 +326,8 @@ const asImages = (value: unknown): ChatImage[] => {
 }
 
 /**
- * The composer's pictures: the same checks as a prompt's, plus the id that names them on disk. That
- * id becomes a file name, so anything that is not a uuid is refused rather than escaped.
+ * The same checks as a prompt's, plus the id. That id becomes a file name, so anything that is not a
+ * uuid is refused rather than escaped.
  */
 const asDraftImages = (value: unknown): ChatDraftImage[] => {
   if (!Array.isArray(value) || value.length > maxChatImages) {
@@ -392,8 +398,7 @@ const containerFromPath = (kind: 'folder' | 'workspace', target: string): ChatCo
       : addChatContainer({
           kind: 'workspace',
           name: basename(target, '.code-workspace'),
-          // An unreadable file still becomes a container: its conversations are in the database, and
-          // it is shown as unavailable rather than silently dropped.
+          // Unreadable, but its conversations are in the database: shown as unavailable, not dropped
           roots: readWorkspaceRoots(target) ?? [],
           file: target,
         })
@@ -414,8 +419,8 @@ const containerFromPath = (kind: 'folder' | 'workspace', target: string): ChatCo
 }
 
 /**
- * What the path can become, decided by what is on disk rather than by what the drop said: a folder
- * is a workspace, a `.code-workspace` file is an import, and anything else is not ours.
+ * Decided by what is on disk: a folder is a workspace, a `.code-workspace` file is an import, anything
+ * else is not ours.
  */
 const containerKindOf = (target: string): 'folder' | 'workspace' | null => {
   try {
@@ -434,8 +439,7 @@ const addContainerByPath = (value: unknown): ChatContainer | null => {
     throw invalidRequest('container path')
   }
 
-  // Canonical before it is stored: the same folder reached through a symlink or a short name must
-  // resolve to the container that already exists rather than create a second one.
+  // Canonical before storing: the same folder via a symlink or short name must resolve to the one container
   const target = canonicalPath(value)
   const kind = containerKindOf(target)
 
@@ -479,8 +483,7 @@ const catalog = (): ChatModelCatalog => {
     const credentialIds = new Set(entries.map((entry) => entry.id))
 
     return {
-      // A disabled provider contributes no models at all: the select groups by provider, so an empty
-      // switch already leaves no header behind
+      // Disabled providers contribute no models: the select groups by provider, so no empty header shows
       models: providers
         .filter((provider) => provider.disabled !== true)
         .flatMap((provider) =>
@@ -491,8 +494,7 @@ const catalog = (): ChatModelCatalog => {
             modelName: model.name ?? model.id,
             thinkingLevels: model.thinkingLevels ?? [],
             thinkingLevelLabels: thinkingLabelsOf(model),
-            contextWindow: model.contextWindow ?? defaultModelContextWindow,
-            maxTokens: model.maxTokens ?? defaultModelMaxTokens,
+            ...modelLimitsOf(model),
             ...(model.cost ? { cost: model.cost } : {}),
             available:
               provider.auth === 'none' ||
@@ -520,11 +522,7 @@ const withRunClaim = async <T>(id: string, start: (run: ChatRun) => Promise<T>):
 
 const submitHooks = async (id: string, prompt: string): Promise<string> => {
   const session = readSession(id)
-  const containerId = session?.containerId
-  const roots = namedRootsOrHome(
-    listChatContainers().find((entry) => entry.id === containerId)?.roots ?? [],
-    defaultWorkspacePath(),
-  )
+  const roots = workspaceRootsOf(session?.containerId)
   const cwd = roots[0].path
   const outcome = await dispatch(
     'UserPromptSubmit',
@@ -536,7 +534,7 @@ const submitHooks = async (id: string, prompt: string): Promise<string> => {
       cwd,
       roots: roots.map((root) => root.path),
       ...(session?.effort ? { effort: session.effort } : {}),
-      notice: (notice) => logInfo('hooks', notice.message),
+      onNotice: (notice) => logInfo('hooks', notice.message),
     },
   )
 
@@ -577,8 +575,7 @@ const send = async (
     const runId = randomUUID()
 
     try {
-      // The prompt and the lease are one transaction: from here on, a crash leaves a recoverable run
-      // instead of a question with no answer.
+      // The prompt and the lease are one transaction: a crash leaves a recoverable run, not a question
       beginRun({
         sessionId: id,
         runId,
@@ -596,12 +593,13 @@ const send = async (
 }
 
 /**
- * First message of a draft. The session row is created here, in the same transaction as the user
- * message, so an opened-but-unused conversation never exists as a session.
+ * First message of a draft: the session row is created in the same transaction, so an
+ * opened-but-unused conversation never exists as a session.
  */
 const start = async (
   id: string,
   containerId: string,
+  agentId: unknown,
   model: unknown,
   effort: unknown,
   text: unknown,
@@ -611,13 +609,16 @@ const start = async (
   const attached = asImages(images)
   const body = asPrompt(text, attached.length > 0)
   const shown = asDisplay(display, body)
+  const roots = workspaceRootsOf(containerId)
+  // A file deleted between the pick and the send falls back to the built-in behaviour
+  const agent = asAgentId(agentId, roots)
 
   if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
 
-  // A draft that already became a session (a second submit, or an id restored after a restart) is
-  // an ordinary send: re-creating it would discard the model the conversation is actually using.
+  // Already a session (a second submit, or an id restored after a restart) is an ordinary send:
+  // re-creating it would discard the model the conversation is actually using.
   if (readSession(id)) {
     return send(id, body, attached, shown)
   }
@@ -638,6 +639,7 @@ const start = async (
       startSession({
         id,
         containerId,
+        agentId: agent,
         model: ref,
         effort: level,
         runId,
@@ -693,8 +695,8 @@ const continueReply = async (id: string): Promise<ChatSessionState> => {
       throw failedFrom(error)
     }
 
-    // The row is the one already on screen; the run appends to its parts rather than starting empty.
-    // Follow-ups belong to the answer that just ended, so they are dropped before the new text lands.
+    // The row is already on screen, so the run appends to its parts; follow-ups of the answer that just
+    // ended are dropped before the new text lands.
     run.parts = begun.parts.filter((part) => part.type !== 'suggestions')
     run.continuing = true
 
@@ -725,8 +727,7 @@ const switchVariant = (id: string, messageId: string, direction: unknown): ChatS
     throw failedFrom(error)
   }
 
-  // The answer changed under every window that has this conversation on screen, and its row now
-  // carries a different timestamp for the list
+  // Every window showing this conversation saw the answer change, and its row carries a new timestamp
   const next = load(id)
 
   emitMessagesReset(next)
@@ -756,11 +757,9 @@ const refreshContext = (id: string) => {
   resetSessionStart(id)
   closeTabsOfSession(id)
 
-  const roots = namedRootsOrHome(
-    listChatContainers().find((entry) => entry.id === session.containerId)?.roots ?? [],
-    defaultWorkspacePath(),
-  )
+  const roots = workspaceRootsOf(session.containerId)
 
+  forgetInstructionAnnouncements(id)
   emitHookEvent(
     'SessionEnd',
     { hook_event_name: 'SessionEnd', reason: 'clear' },
@@ -809,10 +808,8 @@ const editResend = async (
 }
 
 /**
- * Pulls a conversation back to a prompt. The two halves are independent: a user may want the files
- * back and keep reading the conversation, or cut the messages and leave the disk alone. Files are
- * restored before the messages are cut, so a failed restore cannot leave a conversation that lost
- * its messages while the broken work is still on disk.
+ * The two halves are independent: files back while reading on, or messages cut with the disk untouched.
+ * Files are restored first, so a failed restore cannot lose messages while the broken work stays.
  */
 const rollback = (id: string, messageId: string, restore: unknown): ChatRollbackOutcome => {
   if (isBusy(id)) {
@@ -850,7 +847,6 @@ const rollback = (id: string, messageId: string, restore: unknown): ChatRollback
   return { state: stateOf(next), ...applied }
 }
 
-/** What the confirmation dialog shows: how much a rollback would remove and what it would touch. */
 const rollbackPreview = (id: string, messageId: string): ChatRollbackPreview | null => {
   const plan = planRollback(id, messageId)
 
@@ -884,10 +880,7 @@ const setModel = async (id: string, ref: ChatModelRef): Promise<ChatSessionState
   const session = load(id)
   const fromModel = modelRefText(session.model)
   const toModel = modelRefText(ref)
-  const roots = namedRootsOrHome(
-    listChatContainers().find((entry) => entry.id === session.containerId)?.roots ?? [],
-    defaultWorkspacePath(),
-  )
+  const roots = workspaceRootsOf(session.containerId)
   const pre = await dispatch(
     'PreModelSwitch',
     { hook_event_name: 'PreModelSwitch', from_model: fromModel, to_model: toModel },
@@ -959,6 +952,8 @@ const isChatArchive = (value: unknown): value is ChatArchive => {
     typeof session.providerId !== 'string' ||
     typeof session.modelId !== 'string' ||
     typeof session.effort !== 'string' ||
+    (session.agentId !== undefined && typeof session.agentId !== 'string') ||
+    (session.agentTools !== undefined && typeof session.agentTools !== 'string') ||
     !Array.isArray(archive.messages) ||
     archive.messages.length > 100_000 ||
     !Array.isArray(archive.variants) ||
@@ -1056,16 +1051,15 @@ const importChat = async (fallbackTitle: unknown): Promise<string | null> => {
     throw failedFrom(error)
   }
 
-  // A conversation that exists but is missing from the list until the next restart reads as a
-  // failed import
+  // A conversation that exists but is missing from the list until the next restart reads as a failed import
   broadcastSessions()
 
   return newId
 }
 
 export const registerChatSessions = () => {
-  // Before any window exists: a lease left open by a process that is no longer running becomes an
-  // interrupted reply, so the first list the renderer reads is already the recovered one.
+  // Before any window exists: a lease left open by a dead process becomes an interrupted reply, so the
+  // first list the renderer reads is already the recovered one.
   try {
     const recovered = recoverInterruptedRuns()
 
@@ -1073,8 +1067,7 @@ export const registerChatSessions = () => {
       logWarn('chat', `recovered ${recovered.length} interrupted run(s)`)
     }
   } catch (error) {
-    // A database that cannot be recovered from is still better served by starting the app than by
-    // refusing to open; the affected conversation will simply show no reply.
+    // Starting the app beats refusing to open; the affected conversation simply shows no reply
     logError('chat', 'failed to recover interrupted runs', error)
   }
 
@@ -1143,8 +1136,7 @@ export const registerChatSessions = () => {
       : false,
   )
 
-  // The "before" side of a turn's diff: one file of the checkpoint the prompt left behind, or HEAD
-  // for a file git reported while it was clean
+  // The "before" side of a turn's diff: a checkpoint file, or HEAD for one git saw change while clean
   ipcMain.handle(
     ipcChannels.chat.turnBefore,
     (_event, sessionId: unknown, seq: unknown, path: unknown, base: unknown) =>
@@ -1178,13 +1170,26 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(
     ipcChannels.chat.saveDraft,
-    (_event, value: unknown, html: unknown, containerId: unknown) => {
+    (
+      _event,
+      value: unknown,
+      html: unknown,
+      containerId: unknown,
+      agentId: unknown,
+      model: unknown,
+    ) => {
       if (typeof html !== 'string') {
         throw invalidRequest('draft html')
       }
 
       try {
-        saveChatDraft(asId(value), html, asId(containerId, 'container id'))
+        saveChatDraft(
+          asId(value),
+          html,
+          asId(containerId, 'container id'),
+          isAgentId(agentId) ? agentId : null,
+          model ? asModelRef(model) : null,
+        )
       } catch (error) {
         throw failedFrom(error)
       }
@@ -1213,13 +1218,23 @@ export const registerChatSessions = () => {
       _event,
       value: unknown,
       containerId: unknown,
+      agentId: unknown,
       model: unknown,
       effort: unknown,
       text: unknown,
       images: unknown,
       display: unknown,
     ) =>
-      start(asId(value), asId(containerId, 'container id'), model, effort, text, images, display),
+      start(
+        asId(value),
+        asId(containerId, 'container id'),
+        agentId,
+        model,
+        effort,
+        text,
+        images,
+        display,
+      ),
   )
 
   ipcMain.handle(
@@ -1358,9 +1373,11 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.archive, (_event, value: unknown) => {
     const id = asId(value)
+    const session = readSession(id)
+    const roots = workspaceRootsOf(session?.containerId)
 
     try {
-      if (readSession(id)) {
+      if (session) {
         archiveChatSession(id, true)
       } else {
         // A conversation that was never sent has no messages to keep, so there is nothing to archive
@@ -1370,10 +1387,11 @@ export const registerChatSessions = () => {
       throw failedFrom(error)
     }
 
+    forgetInstructionAnnouncements(id)
     emitHookEvent(
       'SessionEnd',
       { hook_event_name: 'SessionEnd', reason: 'other' },
-      { sessionId: id, cwd: defaultWorkspacePath() },
+      { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
     )
     broadcastSessions()
   })
@@ -1390,6 +1408,7 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.deleteChat, (_event, value: unknown) => {
     const id = asId(value)
+    const roots = workspaceRootsOf(readSession(id)?.containerId)
 
     // Stop the stream first: a run that keeps writing into a session that no longer exists would
     // broadcast a state the sidebar can no longer place.
@@ -1404,10 +1423,11 @@ export const registerChatSessions = () => {
     // Its messages and pictures are gone from the table; the pages go back to the file system
     reclaimSpace()
     clearSessionHooks(id)
+    forgetInstructionAnnouncements(id)
     emitHookEvent(
       'SessionEnd',
       { hook_event_name: 'SessionEnd', reason: 'other' },
-      { sessionId: id, cwd: defaultWorkspacePath() },
+      { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
     )
     broadcastSessions()
   })

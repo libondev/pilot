@@ -2,34 +2,24 @@ import { statSync } from 'node:fs'
 import { basename, matchesGlob, relative } from 'node:path'
 import * as z from 'zod'
 import { listWithGit, walkFiles } from '../file-walk.js'
-import { defineTool } from './define.js'
+import { defineTool, textResult } from './define.js'
 import { isInside } from './paths.js'
 
 /**
  * Find files by glob, without `fd`.
  *
  * pi's own `find` shells out to `fd`, which it looks up on PATH and otherwise downloads from GitHub —
- * a machine behind a proxy, or one that is simply offline, gets "fd is not available and could not be
- * downloaded" instead of a search. The walk happens in-process through `walkFiles`, the same
- * traversal the `@` index uses, and names are matched with the platform's glob engine.
+ * a machine behind a proxy, or one that is simply offline, gets "fd is not available" instead of a
+ * search. This walks in-process through `walkFiles`, the same traversal the `@` index uses.
  *
- * Ignore rules are the ones the `@` list uses, so both answer with the same files:
- *
- * 1. `git ls-files` — the authoritative answer inside a working tree, with nested `.gitignore`
- *    files, `.git/info/exclude` and the repository's own configuration already applied.
- * 2. `walkFiles`, which applies `SKIP_DIRS` and the `.gitignore` files from the tree's base down,
- *    for a folder Git cannot answer for. The base is the workspace folder holding the search
- *    folder, or the search folder itself when it sits outside the workspace — the same base the `@`
- *    index walks from.
+ * Ignore rules are the ones the `@` list uses: `git ls-files` inside a working tree (nested
+ * `.gitignore`, `.git/info/exclude` and the repository's configuration applied), otherwise
+ * `walkFiles` from the base of the workspace folder that holds the search folder.
  *
  * What is still ours: a pattern without a slash names a file anywhere in the tree (fd's reading),
- * paths come back with `/` whatever the platform separator is, and the output is sorted shallow
- * first so the same search answers in the same order whether Git or the walk found the files.
- *
- * The `@` index keeps a cache of its entries; this walks rather than borrow it, because that cache
- * is a dropdown's budget — 5000 files, a second stale — and a search must not inherit a cap that
- * drops files silently. A wildcard also leaves a leading dot alone (`*.ts` misses `.foo.ts`, as
- * `fd` reads it), while the mention list may still offer that file.
+ * paths come back with `/`, and the output is sorted shallow first. It walks rather than borrow the
+ * `@` index's cache, whose budget (5000 files, a second stale) drops files silently. A wildcard
+ * leaves a leading dot alone (`*.ts` misses `.foo.ts`, as `fd` reads it).
  */
 
 // A long list costs every later turn and models read only its beginning: the default trades a
@@ -40,8 +30,6 @@ const maxLimit = 10_000
 const maxScanned = 50_000
 
 const slash = (path: string) => path.split(/[\\/]+/).join('/')
-
-const resultOf = (text: string) => ({ content: [{ type: 'text' as const, text }], details: {} })
 
 const depthOf = (path: string) => path.split('/').length
 
@@ -106,7 +94,7 @@ export const findModule = defineTool({
     const pattern = params.pattern.trim().replace(/\\/g, '/')
 
     if (!pattern) {
-      return resultOf('Pass a glob pattern, for example "*.ts" or "src/**/*.test.ts".')
+      return textResult('Pass a glob pattern, for example "*.ts" or "src/**/*.test.ts".')
     }
 
     const target = host.resolvePath(params.path ?? '.').path
@@ -117,7 +105,7 @@ export const findModule = defineTool({
     try {
       isDirectory = statSync(target).isDirectory()
     } catch {
-      return resultOf(`The path "${target}" does not exist.`)
+      return textResult(`The path "${target}" does not exist.`)
     }
 
     // A file target answers one question: does this name match? No walk, same glob engine
@@ -125,12 +113,12 @@ export const findModule = defineTool({
       const name = basename(target)
 
       return matchesGlob(name, pattern)
-        ? resultOf(name)
-        : resultOf(`No files found matching "${pattern}" under ${target}.`)
+        ? textResult(name)
+        : textResult(`No files found matching "${pattern}" under ${target}.`)
     }
 
-    // `*.ts` means "any file with that name, at any depth" to the person typing it. fd reads a
-    // slash-less pattern as a name rather than a path, and so does this.
+    // `*.ts` means "any file with that name, at any depth" to the person typing it; fd reads a
+    // slash-less pattern as a name, and so does this.
     const search = pattern.includes('/') ? pattern : `**/${pattern}`
     const base = baseOf(host.roots, target)
     const prefix = base === target ? '' : slash(relative(base, target))
@@ -162,7 +150,7 @@ export const findModule = defineTool({
     sortPaths(found)
 
     if (!found.length) {
-      return resultOf(
+      return textResult(
         scanned >= maxScanned
           ? `No files found matching "${pattern}" in the first ${maxScanned} files under ${target}. Narrow the path or the pattern.`
           : `No files found matching "${pattern}" under ${target}.`,
@@ -176,6 +164,6 @@ export const findModule = defineTool({
           ? `\n\n[Only the first ${maxScanned} files were searched. Narrow the path or the pattern for a complete answer]`
           : ''
 
-    return resultOf(`${found.join('\n')}${note}`)
+    return textResult(`${found.join('\n')}${note}`)
   },
 })

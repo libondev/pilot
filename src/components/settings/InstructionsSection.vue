@@ -16,11 +16,8 @@ import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingsSection from './SettingsSection.vue'
 
-/**
- * The user's own instruction files, then one group per workspace for what that workspace's chain
- * discovers on its own — read-only, since those files apply by existing. Every workspace is listed,
- * not just the open one, so the page reads the same wherever the window was opened from.
- */
+// User files lead; each workspace's discovered chain follows, read-only because those files apply
+// by existing. Every saved workspace is listed, not just the open one.
 
 const { t, n } = useI18n()
 
@@ -31,12 +28,9 @@ const { entries, paths, error, run, add, remove, toggle } = usePathSources(
 
 const info = ref<Record<string, InstructionFileInfo>>({})
 
-/**
- * The custom block. PTextarea is controlled by model-value, so the typed text lives here until it is
- * committed; `committed` is what the settings file currently holds, which is what lets a change made
- * elsewhere (another window, or the CLI) replace the draft without throwing away half-typed text on
- * every unrelated settings update.
- */
+// The typed text lives here until it is committed; `committed` is what the settings file holds, so a
+// change made elsewhere (another window, the CLI) replaces the draft without discarding half-typed
+// text on every unrelated update.
 const customDraft = ref(appSettings.value.customPrompt)
 let committed = appSettings.value.customPrompt
 
@@ -62,13 +56,11 @@ const commitCustomPrompt = (value: unknown) => {
   void setSetting('customPrompt', text)
 }
 
-/** Every saved workspace, since each one contributes the chain a conversation there picks up. */
 const workspaces = useSettingsWorkspaces()
 
 const chains = ref<InstructionChain[]>([])
 
-// Adding or removing a row changes what has to be measured; a switch does not. A saved workspace is
-// another chain to read.
+// Only the rows and the workspace list change what has to be measured; a toggle does not.
 const { loading, refresh } = useSectionRefresh(
   run,
   () => [paths.value, workspaces.value.map((entry) => `${entry.id}:${entry.roots.join(',')}`)],
@@ -104,7 +96,7 @@ const metaOf = (path: string) => {
   )
 }
 
-/** The line a row leads with: where the file sits in the injection order, disabled files excepted. */
+/** The line a row leads with; a disabled row gets none. */
 const priorityLine = (entry: PathSourceEntry) => {
   const rank = priorityOf(entry)
 
@@ -118,7 +110,7 @@ const { panel } = usePanesContext()
 const reveal = (path: string) => void api?.instructions.reveal(path)
 const preview = (path: string) => panel.open({ kind: 'file', path })
 
-/** Injection rank among the user's enabled files; a disabled row injects nothing and gets none. */
+/** Injection rank among the enabled files, or `null` when the row injects nothing. */
 const priorityOf = (entry: PathSourceEntry): number | null => {
   let rank = 0
 
@@ -185,14 +177,12 @@ const headingOf = useGroupTitle()
 
     <PNote v-if="error" variant="error" :text="error" />
 
-    <!-- A workspace with its own chain is not empty: its group below carries it -->
     <PNote
       v-if="!loading && !entries.length && !chains.length"
       :text="t('settings.instructions.empty')"
     />
 
     <div v-else class="flex flex-col gap-4">
-      <!-- The user's files reach every conversation, so they lead and stand apart from the workspaces -->
       <div v-if="entries.length" class="flex flex-col gap-2">
         <h3 class="text-xs font-medium text-foreground-secondary">
           {{ headingOf(t('settings.instructions.shared'), entries.length) }}
@@ -267,7 +257,6 @@ const headingOf = useGroupTitle()
         </div>
       </div>
 
-      <!-- One group per workspace: its chain reaches the conversations filed under it only -->
       <div v-for="chain in chains" :key="chain.workspace.id" class="flex flex-col gap-2">
         <h3 class="text-xs font-medium text-foreground-secondary">
           {{ headingOf(chain.workspace.name, chain.files.length) }}

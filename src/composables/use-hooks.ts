@@ -7,6 +7,7 @@ import type {
 } from '../../shared/hooks/types.js'
 import { readonly, ref } from 'vue'
 import { errorText } from '../i18n/errors.js'
+import { whenApi } from '../ipc/action.js'
 import { electronApi as api } from '../ipc/electron-api.js'
 import { plain } from '../ipc/plain.js'
 
@@ -81,51 +82,44 @@ export const refreshHooks = async () => {
 }
 
 export const saveUserHooks = async (config: HookConfig) => {
-  if (!api) {
-    return
+  const next = await whenApi((api) => api.hooks.save(plain(config)))
+
+  if (next) {
+    apply(next)
   }
-
-  apply(await api.hooks.save(plain(config)))
-}
-
-export const deleteHook = async (id: string) => {
-  if (!api) {
-    return
-  }
-
-  apply(await api.hooks.delete(id))
 }
 
 export const trustHookRoot = async (root: string) => {
-  if (!api) {
-    return
-  }
+  const next = await whenApi((api) => api.hooks.trust(root))
 
-  apply(await api.hooks.trust(root))
+  if (next) {
+    apply(next)
+  }
 }
 
 export const untrustHookRoot = async (root: string) => {
-  if (!api) {
-    return
-  }
+  const next = await whenApi((api) => api.hooks.untrust(root))
 
-  apply(await api.hooks.untrust(root))
+  if (next) {
+    apply(next)
+  }
 }
 
 export const clearHookRecords = async () => {
-  if (!api) {
-    return
-  }
+  const next = await whenApi((api) => api.hooks.clearRecords())
 
-  apply(await api.hooks.clearRecords())
-  lastRecord.value = null
+  if (next) {
+    apply(next)
+    lastRecord.value = null
+  }
 }
 
-export const testHook = async (id: string, sample: HookInput) => {
-  if (!api) {
-    return
-  }
-
+export const testHook = async (id: string, handlerIndex: number, sample: HookInput) => {
   error.value = ''
-  lastRecord.value = await api.hooks.test(id, plain(sample))
+
+  const record = await whenApi((api) => api.hooks.test(id, handlerIndex, plain(sample)))
+
+  if (record) {
+    lastRecord.value = record
+  }
 }

@@ -7,10 +7,9 @@ import { ipcChannels } from '../../shared/ipc/channels.js'
 import { dataPath } from '../../shared/storage/json-file.js'
 
 /**
- * The app's own log, beside settings.json. It exists for the one thing a console cannot do: still be
- * there tomorrow, when the user reports what went wrong. Two megabytes and one rotated generation,
- * because a log that grows without limit is its own bug; redacted line by line, because the message
- * of a failed provider request can carry the key it was sent with.
+ * The app's own log, beside settings.json: still there tomorrow, when the user reports what went
+ * wrong. Two megabytes and one rotated generation; redacted line by line, because the message of a
+ * failed provider request can carry the key it was sent with.
  *
  * Nothing here is allowed to throw. A log that cannot be written must not become a second failure on
  * top of the one it was meant to record.
@@ -45,9 +44,8 @@ const rotateIfFull = (file: string) => {
 }
 
 /**
- * The `cause` chain is where a wrapped failure keeps its reason — the SDKs raise their own error
- * over a network failure and only link the original underneath. Five links is deeper than anything
- * builds one.
+ * The `cause` chain is where a wrapped failure keeps its reason — the SDKs raise their own error over
+ * a network failure and only link the original underneath.
  */
 const causesOf = (error: Error): string[] => {
   const lines: string[] = []
@@ -122,7 +120,7 @@ export const registerLogs = () => {
   ipcMain.handle(ipcChannels.log.openFolder, () => openLogFolder())
 
   // A component that throws on every render would otherwise write the same line thousands of times a
-  // second and make the main process thrash on fsync; one repeat a second still tells the story.
+  // second; one repeat a second still tells the story.
   let lastMessage = ''
   let lastAt = 0
 

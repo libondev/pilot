@@ -1,12 +1,8 @@
 import { nextTick, ref, shallowRef, watch } from 'vue'
 
-/**
- * The state behind renaming a row in place: one open box, the text it holds, and the input it has to
- * hand focus to. What a row is called and how a rename lands are the caller's knowledge, so any list
- * of rows can reuse the box.
- */
+/** The state behind renaming a row in place; what a rename commits is the caller's knowledge. */
 export const useInlineRename = (options: {
-  /** The label the row shows now; the box starts from it, and an unchanged name closes without a call. */
+  /** The label the row shows now; the box starts from it. */
   nameOf: (value: string) => string
   /** Applies the new name. Only called with a non-empty, changed one. */
   commit: (value: string, next: string) => void
@@ -40,7 +36,6 @@ export const useInlineRename = (options: {
 
     const next = renameText.value.trim()
 
-    // An empty or unchanged name closes the box without a call
     if (!next || next === options.nameOf(value)) {
       return
     }

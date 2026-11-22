@@ -1,14 +1,10 @@
-// Types and validation shared by the renderer and the main process. Keep this file free of Node
-// imports: the renderer bundles it, and it has no Node runtime to resolve them against.
+// Types and validation shared by the renderer and the main process: keep this free of Node imports.
+// The file is the shared `mcpServers` shape, where a key is a server's id, tool-name prefix and name.
 import { AppError } from '../core/app-error.js'
 import { describeValue, isRecord } from '../core/guards.js'
+import { fnv1a } from '../core/hash.js'
 
-/**
- * MCP server configuration in the shape the desktop clients share: one `mcpServers` object keyed by
- * server name. A key is the server's id, its tool-name prefix and its display name at once, so a
- * configuration pasted from another client needs no translation.
- */
-export const mcpTransports = ['stdio', 'http', 'sse'] as const
+export const mcpTransports = ['stdio', 'http'] as const
 
 export type McpTransport = (typeof mcpTransports)[number]
 
@@ -21,7 +17,7 @@ export type McpServerConfig = {
   /** Plaintext by design, as the other clients store it: the file is the user's own. */
   env?: Record<string, string>
   cwd?: string
-  /** http and sse: the endpoint. */
+  /** http: the endpoint. */
   url?: string
   headers?: Record<string, string>
   /** Parked without being deleted: not connected, and contributes no tools. */
@@ -30,13 +26,9 @@ export type McpServerConfig = {
 
 export type McpServer = McpServerConfig & { id: string }
 
-/**
- * `off` is a parked server; `error` keeps its message until the next attempt; `needs-auth` is a
- * remote server that answered 401, which the user resolves with the authorize button.
- */
+/** `off` is parked; `needs-auth` answered 401 and needs the authorize button. */
 export type McpServerStatus = 'off' | 'connecting' | 'ready' | 'error' | 'needs-auth'
 
-/** One row of the settings page. `config` is what the editor reopens with. */
 export type McpServerInfo = {
   id: string
   config: McpServerConfig
@@ -67,9 +59,8 @@ const nonEmptyString = (value: unknown): string | undefined => {
   return text ? text : undefined
 }
 
-// Error params are strings, so an invalid value is reported as written rather than as [object Object]
-// The shared config files carry plain strings; a number or null in an env map is tolerated the way
-// other clients tolerate it, because a pasted snippet is the usual way a server gets here.
+// Error params are strings, so an invalid value is reported as written rather than [object Object].
+// A pasted snippet is how a server arrives, so numbers and nulls are tolerated as other clients do.
 const stringMap = (value: unknown, code: string): Record<string, string> | undefined => {
   if (value === undefined || value === null) {
     return undefined
@@ -247,11 +238,7 @@ export const parseMcpServerDraft = (value: unknown): McpServerDraft => {
   }
 }
 
-/**
- * The secrets.json entry an OAuth registration and its tokens live under. Derived from the server
- * id rather than stored, so a renamed server simply gets a new entry and nothing has to be cleaned
- * up when the old one goes.
- */
+/** The secrets.json entry an OAuth registration and its tokens live under, derived from the server id. */
 export const mcpOAuthCredentialId = (serverId: string) =>
   `mcp-oauth-${segmentOf(serverId).slice(0, 40) || 'server'}-${hashOf(serverId)}`
 
@@ -262,22 +249,12 @@ const toolNameLimit = 64
 
 const segmentOf = (value: string) => value.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '')
 
-/** FNV-1a, four base-36 characters: enough to keep two truncated names apart, short enough to afford. */
-const hashOf = (value: string) => {
-  let hash = 0x811c9dc5
-
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index)
-    hash = Math.imul(hash, 0x01000193)
-  }
-
-  return (hash >>> 0).toString(36).padStart(4, '0').slice(-4)
-}
+/** Four base-36 characters: enough to keep two truncated names apart, short enough to afford. */
+const hashOf = (value: string) => fnv1a(value).toString(36).padStart(4, '0').slice(-4)
 
 /**
- * The name the model sees and the toggle is stored under. The server and tool segments are
- * sanitised because a server name is free-form while a tool name is not; the tool's own name reaches
- * the server untouched, carried beside this one instead of being parsed back out of it.
+ * The name the model sees and the toggle is stored under; the tool's own name reaches the server
+ * beside it, untransformed.
  */
 export const mcpToolNamePrefix = (serverId: string) =>
   `${mcpToolPrefix}${segmentOf(serverId) || 'server'}__`

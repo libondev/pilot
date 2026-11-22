@@ -22,9 +22,10 @@ declare module 'virtual:model-catalog' {
 }
 
 // The shape of the bridge is declared once, in shared/ipc/ipc-api.ts, and the preload annotates its
-// object with that same type. This file only says "the preload puts one on window": it stays free of
-// top-level imports so it remains an ambient script, which is what lets the wildcard module above and
-// this interface merge into the global scope instead of augmenting it.
+// object with that same type. This file only says "the preload puts one on window, when there is a
+// preload": the browser dev server has none, so the property is optional. It stays free of top-level
+// imports so it remains an ambient script, which is what lets the wildcard module above and this
+// interface merge into the global scope instead of augmenting it.
 interface Window {
-  electronAPI: import('../shared/ipc/ipc-api.js').ElectronApi
+  electronAPI?: import('../shared/ipc/ipc-api.js').ElectronApi
 }

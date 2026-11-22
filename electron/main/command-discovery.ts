@@ -15,11 +15,12 @@ import { isCommandAction } from '../../shared/commands/commands.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { builtinCommandsDir } from './builtin-assets.js'
+import { markdownStem } from './markdown.js'
 import { enabledPathSources } from './path-sources.js'
+import { sourceChain } from './source-chain.js'
 
 /**
- * Command discovery: where the `*.md` files live, what they are called, and which source wins. No
- * Electron here, so the walk is testable without a window.
+ * Command discovery: where the `*.md` files live, what they are called, and which source wins.
  *
  * Folders are namespaces: `prompts/review/pr.md` becomes `/review:pr`, the same shape Claude Code
  * uses. The prefix applies to the folder part only — the leaf keeps its frontmatter `name` or file
@@ -56,7 +57,7 @@ const readTemplate = (filePath: string, scope: CommandScope): CommandTemplate | 
   }
 
   const declared = typeof frontmatter.name === 'string' ? frontmatter.name.trim() : ''
-  const name = declared || basename(filePath).replace(/\.md$/i, '')
+  const name = declared || markdownStem(filePath)
   const description =
     typeof frontmatter.description === 'string' && frontmatter.description.trim()
       ? frontmatter.description.trim()
@@ -147,10 +148,9 @@ const enabledCommandSources = () => enabledPathSources(settingsKeys.commands.fil
 
 /**
  * Every `/` command the workspace chain offers, by name. A later source replaces an earlier one, so
- * the nearer file wins: a workspace's command beats the global one of the same name, and the
- * primary folder beats another folder's. The commands shipped with the app go first, which makes
- * them the weakest — their files are the ones a user is meant to override. Instructions resolve the
- * same way.
+ * the nearer file wins: a workspace's command beats the global one of the same name, and the primary
+ * folder beats another folder's. The commands shipped with the app go first, so a user's file
+ * overrides them.
  */
 export const commandRows = (
   roots: readonly NamedRoot[],
@@ -158,19 +158,17 @@ export const commandRows = (
   home: string = homedir(),
 ): CommandTemplate[] => {
   const found = new Map<string, CommandTemplate>()
-  const sources: { path: string; scope: CommandScope }[] = [
-    { path: builtinCommandsDir(), scope: 'builtin' },
-    ...enabledCommandSources().map((path) => ({ path, scope: 'imported' as const })),
-    { path: join(home, '.agents', 'commands'), scope: 'global' },
-    ...[...roots].reverse().map((root) => ({
-      path: join(root.path, '.agents', 'commands'),
-      scope: 'workspace' as const,
-    })),
-  ]
+  const sources = sourceChain({
+    winner: 'last',
+    local: roots.map((root) => ({ path: join(root.path, '.agents', 'commands') })),
+    globalDir: join(home, '.agents', 'commands'),
+    builtinDir: builtinCommandsDir(),
+    imported: enabledCommandSources(),
+  })
 
   for (const source of sources) {
     if (existsSync(source.path)) {
-      readSource(source.path, source.scope, found)
+      readSource(source.path, source.layer, found)
     }
   }
 
@@ -180,7 +178,7 @@ export const commandRows = (
 /**
  * The settings page's list: the commands every workspace gets, then what each workspace's own
  * `.agents/commands` adds or overrides. Dedup is by real path, so a file two workspaces share is
- * listed once and a workspace's copy of a shared name still appears as its own row.
+ * listed once.
  */
 export const allCommandRows = (workspaces: readonly SettingsWorkspace[]): CommandRow[] => {
   const shared = commandRows([])

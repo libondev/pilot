@@ -3,14 +3,6 @@ import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
 import { maxChatImageBytes, maxChatImages } from '../../shared/chat/chat.js'
 
-/**
- * The pieces of a tool batch that do not depend on the conversation: how many run at once, how a
- * batch is widened without letting the worker pool out of control, and how a result or a refusal is
- * worded. The batch itself stays in the run engine, because clearing and running a call reach into
- * the transcript, the approval gate and the pause state.
- */
-
-/** One call of a batch, from the moment it is cleared to the moment its result is emitted. */
 export type PlannedCall = {
   call: ToolCall
   tool?: AgentTool<any>
@@ -18,9 +10,8 @@ export type PlannedCall = {
   output?: string
   isError?: boolean
   durationMs?: number
-  /** The call was refused before it ran, so a nested caller can tell a denial from a failure. */
+  /** Set when the call was refused before it ran, so a nested caller can tell a denial from a failure. */
   refused?: boolean
-  /** What PostToolUse added for this call; the run folds it into the result it records. */
   hookContext?: string
   /** Machine-readable result, when the tool declared an `outputSchema`. */
   structured?: unknown
@@ -29,9 +20,8 @@ export type PlannedCall = {
 }
 
 /**
- * At most this many calls of one batch run at once. A batch is what the model asked to do in the
- * same breath, so running them one after another only adds their durations together; the cap keeps a
- * model that asks for twelve commands from opening twelve processes at once.
+ * The cap keeps a model that asks for twelve commands from opening twelve processes at once; they run
+ * together because a batch is what it asked to do in the same breath.
  */
 export const toolConcurrency = 4
 
@@ -55,9 +45,9 @@ export const runLimited = async <T>(
 }
 
 /**
- * A counting semaphore for calls that arrive one at a time. `runLimited` needs the whole list up
- * front, which a script's calls do not give us; the release it hands back is idempotent so a caller
- * can free the slot in a `finally` without racing the abort it caught.
+ * For calls that arrive one at a time: `runLimited` needs the whole list up front, which a script's
+ * calls do not give us. The release it hands back is idempotent so a caller can free the slot in a
+ * `finally` without racing the abort it caught.
  */
 export type Limiter = {
   /** Rejects with an `AbortError`-named error when `signal` fires while waiting. */
@@ -123,7 +113,7 @@ export const createLimiter = (limit: number): Limiter => {
         }
       }
 
-      // One abort listener per waiter: a shared listener would have to scan the queue on every fire
+      // One abort listener per waiter: a shared one would scan the queue on every fire
       signal?.addEventListener('abort', onAbort, { once: true })
       waiting.push(entry)
       admit()
@@ -140,7 +130,7 @@ export const toolOutputOf = (result: AgentToolResult<unknown>) =>
 
 /**
  * The pictures a call returned, kept beside the text: they travel to the model as content blocks and
- * to the renderer as thumbnails, neither of which a `[image/png image]` line can do.
+ * to the renderer as thumbnails.
  */
 export const toolImagesOf = (result: AgentToolResult<unknown>): ChatImage[] =>
   result.content.flatMap((block) =>
@@ -148,8 +138,8 @@ export const toolImagesOf = (result: AgentToolResult<unknown>): ChatImage[] =>
   )
 
 /**
- * The same caps a prompt gets, because a result is one too: a single oversized picture is left to
- * the text that described it, and one call never carries more pictures than a message could.
+ * A single oversized picture is left to the text that described it, and one call never carries more
+ * pictures than a message could.
  */
 export const cappedToolImages = (images: readonly ChatImage[]): ChatImage[] =>
   images

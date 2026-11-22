@@ -2,12 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { chatDatabase, transaction } from './chat-db.js'
 
 /**
- * The history a rollback needs: what the files looked like just before a turn ran. One checkpoint
- * per turn that changed something, keyed by the prompt's seq so the same cut that removes messages
- * removes the snapshots standing behind them.
+ * What the files looked like just before a turn ran, keyed by the prompt's seq so the cut that removes
+ * messages removes the snapshots behind them.
  *
- * The content itself lives beside the database, addressed by hash; this module only keeps the index
- * and lets the triggers in chat-db.ts count the references.
+ * The content lives beside the database, addressed by hash; the triggers in chat-db.ts count references.
  */
 
 export type CheckpointFile = {
@@ -18,7 +16,7 @@ export type CheckpointFile = {
   afterHash: string | null
 }
 
-/** One file as a rollback sees it: the earliest checkpoint that mentions the path wins. */
+/** A rollback takes the earliest checkpoint that mentions a path. */
 export type CheckpointEntry = CheckpointFile & {
   seq: number
   createdAt: string
@@ -30,7 +28,7 @@ export type CheckpointInput = {
   files: readonly CheckpointFile[]
 }
 
-/** A blob row must exist before the files reference it: the insert trigger only raises `refs`. */
+/** The insert trigger only raises `refs`, so the blob row has to exist first. */
 export const retainBlob = (hash: string, size: number) => {
   chatDatabase()
     .prepare(
@@ -62,8 +60,8 @@ export const insertCheckpoint = (input: CheckpointInput) =>
   })
 
 /**
- * Every file a rollback to `seq` has to handle, oldest checkpoint first. A path touched by several
- * turns appears once per turn, which is what lets the caller keep the earliest `before`.
+ * Oldest first. A path touched by several turns appears once per turn, which lets the caller keep the
+ * earliest `before`.
  */
 export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry[] => {
   const rows = chatDatabase()
@@ -92,14 +90,13 @@ export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry
   }))
 }
 
-/** Drops the snapshots of a cut: the prompt at `seq` no longer exists, so neither do its files. */
+/** The prompt at `seq` no longer exists, so neither do its snapshots. */
 export const dropCheckpointsFrom = (sessionId: string, seq: number) => {
   chatDatabase()
     .prepare('delete from checkpoints where session_id = ? and seq >= ?')
     .run(sessionId, seq)
 }
 
-/** The rolling window: a conversation keeps its most recent `keep` checkpoints, not every one. */
 export const pruneSessionCheckpoints = (sessionId: string, keep: number) => {
   chatDatabase()
     .prepare(
@@ -110,7 +107,6 @@ export const pruneSessionCheckpoints = (sessionId: string, keep: number) => {
     .run(sessionId, keep)
 }
 
-/** Retention sweep: a checkpoint older than the window is not worth its disk. */
 export const expireCheckpoints = (before: string) => {
   chatDatabase().prepare('delete from checkpoints where created_at < ?').run(before)
 }
@@ -120,8 +116,8 @@ export const dropSessionCheckpoints = (sessionId: string) => {
 }
 
 /**
- * Takes the blobs nothing references any more and returns them, so the caller can unlink the files.
- * Rows with `refs = 0` are normal: a crash between writing a blob and its checkpoint leaves one.
+ * Returns the blobs nothing references any more so the caller can unlink the files. `refs = 0` is
+ * normal: a crash between writing a blob and its checkpoint leaves one.
  */
 export const releaseStaleBlobs = (): { hash: string; size: number }[] =>
   transaction(() => {

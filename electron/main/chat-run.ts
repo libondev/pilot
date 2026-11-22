@@ -1,3 +1,4 @@
+import type { Agent } from '../../shared/agents/profile.js'
 import type {
   ChatAbortMode,
   ChatEvent,
@@ -14,7 +15,6 @@ import type {
   ChatSessionSummary,
   ChatUsage,
   ChatUsageRequest,
-  ChatWaitingKind,
 } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { HookEvent, HookNotice } from '../../shared/hooks/types.js'
@@ -34,6 +34,7 @@ import {
   listChatSessions,
   readChatSession,
   renameChatSession,
+  readSessionAgentTools,
   readSessionSystemPrompt,
   readSessionPromptStamp,
   replyMessageIdOf,
@@ -43,6 +44,7 @@ import {
   savePromptTranscript,
   saveReplyParts,
   saveReplyTranscript,
+  updateSessionAgentTools,
   updateSessionPruneBefore,
   updateSessionSystemPrompt,
   updateSessionTodos,
@@ -70,9 +72,9 @@ import {
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readSettings, readSettingsOr } from '../../shared/settings/settings.js'
 import { readAdvisorTurns } from '../../shared/tools/advisor-context.js'
 import { runAdvisor } from './advisor.js'
+import { agentFor } from './agents.js'
 import { broadcastToWindows } from './broadcast.js'
 import {
   askApproval,
@@ -94,6 +96,7 @@ import { askLimitContinue, limitPauseOf } from './chat-limits.js'
 import { createNestedCalls } from './chat-nested.js'
 import { outputImagesOf } from './chat-output-images.js'
 import {
+  type Folded,
   withNewPart,
   withNestedCall,
   withOpenToolsClosed,
@@ -143,9 +146,10 @@ import { whenMcpReady } from './mcp/manager.js'
 import { textOf } from './message-text.js'
 import { pauseKindOf } from './pause-registry.js'
 import { lastNetworkFailure, providerFetch } from './provider-fetch.js'
+import { currentSettings } from './settings-store.js'
 import { disposeSkillSources } from './skill-remote.js'
 import { estimateSkillsTokens, skillsHint } from './skills.js'
-import { runExplore, configuredModelOf } from './subagent.js'
+import { runExplore, runWorker, configuredModelOf } from './subagent.js'
 import {
   buildSystemPrompt,
   isPromptCurrent,
@@ -154,33 +158,34 @@ import {
   readPromptBlocks,
 } from './system-prompt.js'
 import { askUserName } from './tools/ask-user.js'
-import { declaredTools, forgetLoadedTools, resolveTools, toolLimits } from './tools/index.js'
+import {
+  agentToolModes,
+  declaredTools,
+  forgetLoadedTools,
+  resolveTools,
+  toolLimits,
+} from './tools/index.js'
 import { createPathResolver } from './tools/paths.js'
 
 /**
- * In-memory run state: claims, streamed parts, revisions and which window is watching. The store
- * keeps the durable half; the IPC surface stays in chat-sessions.ts.
+ * In-memory run state: claims, streamed parts and revisions. The store keeps the durable half.
  */
 
 /** The turn a continue sends; it asks for the next words without becoming a stored message. */
 const continueInstruction =
   'Continue from exactly where the previous reply stopped. Do not repeat anything already written; begin with the next word or sentence.'
 
-/** Whether a recorded message is the result of a given call. */
 const isResultFor = (message: Message, callId: string) =>
   message.role === 'toolResult' && message.toolCallId === callId
 
-/** One turn in flight. */
 export type ChatRun = {
   controller: AbortController
   parts: ChatPart[]
   /** The reply row a reloading window reads pictures from. */
   replyId?: string
-  /** Sends the buffered chunk before anything that carries the full parts. */
   flushDeltas?: () => void
   /** A summary paid by this run; the claim is still the run's. */
   compacting?: boolean
-  /** This run appends to the last reply instead of writing a new one. */
   continuing?: boolean
   /** What the reply cost before this run appended to it, so its totals stay the reply's own. */
   resumeUsage?: ChatUsage
@@ -190,7 +195,6 @@ export type ChatRun = {
   hookContext: string[]
   /** A stop asked for while a thought was open: it lands when that thought closes. */
   stopAfterThinking?: boolean
-  /** Whether the request in flight is inside a thinking block right now. */
   thinkingOpen?: boolean
 }
 
@@ -218,7 +222,6 @@ const hookCtx = (
   cwd,
   roots: roots.map((root) => root.path),
   ...(effort ? { effort } : {}),
-  notice: (notice: HookNotice) => broadcastToWindows(ipcChannels.hooks.notice, notice),
   onNotice: (notice: HookNotice) => broadcastToWindows(ipcChannels.hooks.notice, notice),
 })
 
@@ -236,7 +239,6 @@ export const setActiveSession = (windowId: number, sessionId: string | null) => 
   }
 }
 
-/** The conversation a window is showing, so another module can hand something to it. */
 export const activeSessionOf = (windowId: number) =>
   viewing.get(windowId) ?? suspended.get(windowId) ?? null
 
@@ -271,7 +273,6 @@ const runOf = (id: string) => {
   return claim?.kind === 'run' ? claim.run : undefined
 }
 
-/** Anything that changes the conversation waits for the one slot: sending and compacting exclude each other. */
 export const isBusy = (id: string) => claims.has(id)
 
 /** Aborts the run or the manual compaction in flight; `false` means the conversation is idle. */
@@ -314,8 +315,7 @@ export const claimRun = (id: string): ChatRun => {
   return run
 }
 
-/** The same slot, held by a summary request instead of a turn. */
-export const claimCompaction = (id: string): AbortController => {
+const claimCompaction = (id: string): AbortController => {
   if (claims.has(id)) {
     throw new AppError('chat.busy')
   }
@@ -366,16 +366,13 @@ export const dropRun = (id: string) => {
 
 const broadcast = (event: ChatEvent) => broadcastToWindows(ipcChannels.chat.event, event)
 
-/** What the conversation's run is parked on, if anything; the pause itself stays in the window. */
-const waitingKindOf = (sessionId: string): ChatWaitingKind | null => pauseKindOf(sessionId) ?? null
-
-// A run is a lease held in memory, so the list the sidebar reads has to be assembled here rather
-// than in the store: a run left behind in another container must still show as busy.
+// A run is a lease held in memory, so the sidebar's list is assembled here rather than in the store:
+// a run left behind in another container must still show as busy.
 export const listSummaries = (): ChatSessionSummary[] =>
   listChatSessions().map((session) => ({
     ...session,
     running: runOf(session.id) !== undefined,
-    waiting: waitingKindOf(session.id),
+    waiting: pauseKindOf(session.id) ?? null,
   }))
 
 export const broadcastSessions = () => {
@@ -410,14 +407,12 @@ const bumpRevision = (id: string) => {
 
 const revisionOf = (id: string) => revisions.get(id) ?? 0
 
-/** Everything about the conversation except its transcript. */
 const metaOf = (session: ChatSession): ChatSessionMeta => {
   const { messages: _messages, ...meta } = session
 
   return meta
 }
 
-/** The run's slice: what a `run` event carries, and the half of a snapshot that never reaches disk. */
 const runStateOf = (sessionId: string): ChatRunState => {
   const run = runOf(sessionId)
   const claim = claims.get(sessionId)
@@ -461,8 +456,7 @@ export const emitSession = (session: ChatSession) => {
   })
 }
 
-/** The run moved: a pause opened or closed, its parts started, its flag flipped. */
-export const emitRun = (session: ChatSession) => {
+const emitRun = (session: ChatSession) => {
   flushRunDeltas(session.id)
 
   broadcast({
@@ -490,8 +484,8 @@ export const emitState = (session: ChatSession) => {
 }
 
 /**
- * The forced write of each in-flight reply, so a quit can keep the text written since the last
- * snapshot. Empty at rest: a run registers in `executeRun` and is removed when it settles.
+ * The forced write of each in-flight reply, so a quit keeps the text written since the last snapshot.
+ * Empty at rest.
  */
 const partFlushers = new Map<string, () => void>()
 
@@ -506,7 +500,6 @@ export const flushRuns = () => {
   }
 }
 
-// The one place a run ends: drop the claim, record the outcome, tell the renderer.
 const settle = (session: ChatSession, run: ChatRun, error: string | undefined) => {
   partFlushers.delete(session.id)
 
@@ -536,10 +529,7 @@ const settle = (session: ChatSession, run: ChatRun, error: string | undefined) =
   broadcastSessions()
 }
 
-/**
- * The file tools' record of a path wins: git only knows what the worktree looks like, not which tool
- * wrote it.
- */
+/** The file tools' record wins: git only knows the worktree, not which tool wrote it. */
 const withGitChanges = (
   tools: readonly ChatFileChange[],
   git: readonly ChatFileChange[],
@@ -557,8 +547,8 @@ const withGitChanges = (
 }
 
 /**
- * A continued turn answers the same prompt, so its summary replaces the half already stored: a path
- * both halves touched keeps the status of the first and the counts of the whole.
+ * A continued turn answers the same prompt, so its summary replaces the earlier half: first status,
+ * whole counts.
  */
 const mergeChanges = (
   earlier: readonly ChatFileChange[],
@@ -604,14 +594,12 @@ const whenAborted = (signal: AbortSignal) =>
     signal.addEventListener('abort', () => resolve(), { once: true })
   })
 
-// Both the openai and the anthropic SDKs reduce every network failure to this one fixed sentence,
-// whatever actually happened to the socket
+// Both the openai and the anthropic SDKs reduce every network failure to this one fixed sentence
 const connectionErrorMessage = 'Connection error.'
 
 /**
- * The sentence alone is useless on screen. The reason itself dies inside the SDK, except where the
- * request was made — the fetch wrapper kept it under the run's own abort signal, the one object
- * every request of this run shares.
+ * On screen: the reason dies inside the SDK, except where the request was made — the fetch wrapper
+ * kept it under the run's own abort signal, which every request of the run shares.
  */
 const failureDetailOf = (message: string | undefined, signal: AbortSignal): string | undefined => {
   if (message !== connectionErrorMessage) {
@@ -626,22 +614,24 @@ const failureDetailOf = (message: string | undefined, signal: AbortSignal): stri
 // A crash costs at most one flush window of the reply. Writing on every token would commit thousands
 // of times per answer; writing less often would lose more than a sentence.
 
-/**
- * The folders a run works in, the primary one first, so a run reaches the workspace it is filed
- * under: a `.code-workspace` contributes every folder it lists, not just the first. The built-in
- * container has no path of its own and works in the configured default folder, else downloads.
- */
-const workspaceOf = (session: ChatSession): NamedRoot[] =>
-  namedRootsOrHome(
-    listChatContainers().find((entry) => entry.id === session.containerId)?.roots ?? [],
-    defaultWorkspacePath(),
-  )
+const containerOf = (session: ChatSession) =>
+  listChatContainers().find((entry) => entry.id === session.containerId)
 
 /**
- * The provider's entry for the model a conversation uses, with a runtime that resolves its key from
- * the credential store. Sending and compacting both need the pair, and a model the provider no
- * longer lists fails the same way in both.
+ * A `.code-workspace` contributes every folder it lists. The built-in container works in the
+ * configured default folder, else downloads.
  */
+const workspaceOf = (session: ChatSession): NamedRoot[] =>
+  namedRootsOrHome(containerOf(session)?.roots ?? [], defaultWorkspacePath())
+
+/** Null for the built-in behaviour and for a file deleted since, which keeps a plain prompt as it was. */
+const agentOf = (session: ChatSession, roots: readonly NamedRoot[]): Agent | null =>
+  agentFor(
+    roots.map((root) => root.path),
+    session.agentId,
+  )
+
+/** Its runtime resolves the key from the credential store; sending and compacting both need the pair. */
 const openModel = (session: ChatSession, providers: ModelProvider[], provider: ModelProvider) => {
   const resolveKey: ProviderKeyResolver = async (entry) =>
     entry.credentialId ? await credentialStore.get(entry.credentialId) : undefined
@@ -661,45 +651,58 @@ const openModel = (session: ChatSession, providers: ModelProvider[], provider: M
 const composePrompt = (
   roots: readonly NamedRoot[],
   toolset: Toolset,
+  agent: Agent | null,
+  sessionId?: string,
   customPrompt = readCustomPrompt(),
   blocks = readPromptBlocks(),
 ) =>
   buildSystemPrompt({
     blocks,
     roots,
-    instructions: instructionFiles(roots),
-    skills: skillsHint(roots),
+    instructions: instructionFiles(roots, agent, sessionId),
+    skills: skillsHint(roots, agent),
     toolset,
     customPrompt,
+    agent: agent ? { name: agent.name, prompt: agent.prompt } : null,
   })
 
 /**
  * The prompt a conversation keeps: built on its first run and stored with it, then replayed byte for
- * byte on every later turn. Providers cache a request prefix, so a prompt rebuilt per turn — because
- * an instruction file or the custom block was edited, say — throws that cache away and re-bills the
- * whole conversation. An edit therefore reaches the next new conversation, not one that is already
- * open; `chat:refreshContext` is how a user asks for it in the open one, once, deliberately.
+ * byte. Providers cache a request prefix, so rebuilding per turn — because an instruction file was
+ * edited, say — throws that cache away and re-bills the whole conversation. An edit reaches the next
+ * new conversation; `chat:refreshContext` is how a user asks for it in the open one.
  *
- * The single exception is a prompt stored by an older build. Rebuilding it costs one cache miss that
- * the restart which installed that build has already paid for.
+ * A prompt stored by an older build is the one exception: its rebuild costs one cache miss the
+ * restart has already paid for.
  */
-const promptFor = (session: ChatSession, roots: readonly NamedRoot[], toolset: Toolset) => {
+const promptFor = (
+  session: ChatSession,
+  roots: readonly NamedRoot[],
+  toolset: Toolset,
+  agent: Agent | null,
+) => {
   // Read once and reused: the stamp catches an edited packaged block without bumping a version number
   const blocks = readPromptBlocks()
   const frozen = readSessionSystemPrompt(session.id)
 
-  if (frozen !== null && isPromptCurrent(readSessionPromptStamp(session.id), blocks)) {
-    return frozen
+  if (frozen !== null) {
+    // The agent was deleted after this conversation started: a rebuild would silently drop the
+    // instructions the chat was started with.
+    if (session.agentId && agent === null) {
+      return frozen
+    }
+
+    if (isPromptCurrent(readSessionPromptStamp(session.id), blocks)) {
+      return frozen
+    }
   }
 
-  const prompt = composePrompt(roots, toolset, undefined, blocks)
+  const prompt = composePrompt(roots, toolset, agent, session.id, undefined, blocks)
 
   try {
     // The stale path lands here too: the row is overwritten, so the next turn reads the new text
-    // instead of composing it again
     updateSessionSystemPrompt(session.id, prompt, promptStampOf(blocks))
   } catch (error) {
-    // The run can go ahead with it either way; the next turn simply builds the same text again
     logError('chat', 'failed to store the system prompt', error)
   }
 
@@ -729,11 +732,7 @@ const executeRun = async (
   let final: AssistantMessage | undefined
   // Time the reply spent generating, summed over every request and over an earlier half it continues
   let decodeMs = run.resumeDecodeMs ?? 0
-  /**
-   * The turn's clock. The prompt is already stored when the run starts, so this is where the user's
-   * message turned into a request; a regenerate or a continue starts a new turn from here. A
-   * monotonic clock: the system time can be adjusted mid-run, a duration cannot.
-   */
+  /** The turn starts when the prompt row is written. Monotonic: system time can move, a duration cannot. */
   const turnStartedAt = performance.now()
   // Everything the turn took, tools and pauses between requests included
   let durationMs: number | undefined
@@ -760,19 +759,17 @@ const executeRun = async (
   // which is why every one of them writes back through `setParts`.
   let parts = run.parts
   /**
-   * The request this turn builds: the conversation read back from its rows, plus what the run has sent
-   * since it started. Declared here rather than inside the turn because `record` appends to it.
+   * The conversation read back from its rows, plus what the run sent since. Declared here because
+   * `record` appends to it.
    */
   let messages: Message[] = []
 
-  // The run's own `roots`/`host.cwd` live inside the try block; the events emitted after it (a
-  // displayed message, a failed stop) still need the same scope
+  // The run's own roots/cwd live inside the try block; the events emitted after it still need them
   const hookRoots = workspaceOf(session)
   const hookCwd = hookRoots[0].path
 
   // What git saw before the turn, read just before the first tool can write: the file tools name
-  // their paths, but a formatter or a shell command does not, and this is how the reply still lists
-  // those files. A reply that only talks never pays for it.
+  // their paths, but a formatter or a shell command does not. A reply that only talks never pays for it.
   let turnGit: Promise<GitTurnBaseline> | undefined
   const ensureGitBaseline = () => (turnGit ??= gitTurnBaseline(hookRoots.map((root) => root.path)))
 
@@ -819,26 +816,35 @@ const executeRun = async (
     snapshotParts()
   }
 
-  const emitHookNotice = (notice: HookNotice) => {
-    const folded = withNewPart(parts, (partId) => ({
-      id: partId,
-      type: 'notice',
-      code: 'hookMessage',
-      message: notice.message,
-      ...(notice.translation ? { translation: notice.translation } : {}),
-    }))
-
+  /** Applies one fold and sends whichever part it changed, so a call site cannot forget the second half. */
+  const commit = (folded: Folded) => {
     setParts(folded.parts)
 
-    if (folded.grown) {
-      emit(folded.grown)
+    const changed = folded.grown ?? folded.added
+
+    if (changed) {
+      emit(changed)
     }
+
+    return folded
+  }
+
+  const emitHookNotice = (notice: HookNotice) => {
+    commit(
+      withNewPart(parts, (partId) => ({
+        id: partId,
+        type: 'notice',
+        code: 'hookMessage',
+        message: notice.message,
+        ...(notice.translation ? { translation: notice.translation } : {}),
+      })),
+    )
   }
 
   /**
-   * A script's calls arrive in bursts: `Promise.all` over forty paths emits forty starting lines in
-   * one tick, and each one sends the whole part. Collecting them to the end of the tick keeps that
-   * burst to a single IPC message per parent, without a timer that could fire after the run settled.
+   * A script's calls arrive in bursts: forty paths in one tick would each send the whole parent part.
+   * Collecting to the end of the tick keeps that to one IPC message, without a timer that could fire
+   * after the run settled.
    */
   const pendingNestedShows = new Map<string, ChatNestedCall[]>()
   let nestedShowsQueued = false
@@ -894,14 +900,13 @@ const executeRun = async (
 
   const runHookCtx = (signal: AbortSignal, hookRoots: readonly NamedRoot[], cwd: string) => ({
     ...hookCtx(id, runId, signal, hookRoots, cwd, session.effort),
-    notice: emitHookNotice,
+    onNotice: emitHookNotice,
     onStop: stopFromHook,
   })
 
   /**
-   * The messages this reply has sent, in order: its turns, the tool results they asked for and the
-   * answer at the end. They are stored on the row before the next request needs them, so a later turn
-   * sends those bytes back rather than rebuilding them from the parts.
+   * The messages this reply has sent, in order. They reach the row before the next request needs them,
+   * so a later turn sends those bytes back instead of rebuilding them from the parts.
    */
   const sent: TranscriptEntry[] = []
   // A continue appends to the reply it continues: the rounds already on the row stay above this run's
@@ -1006,18 +1011,14 @@ const executeRun = async (
   // A generated picture is a part of its own: it is not words, and the transcript cannot replay it
   const appendOutputImages = () => {
     for (const image of outputImages.slice(appendedOutputImages)) {
-      const folded = withPart(parts, {
-        id: randomUUID(),
-        type: 'output-image',
-        data: image.data,
-        mimeType: image.mimeType,
-      })
-
-      setParts(folded.parts)
-
-      if (folded.added) {
-        emit(folded.added)
-      }
+      commit(
+        withPart(parts, {
+          id: randomUUID(),
+          type: 'output-image',
+          data: image.data,
+          mimeType: image.mimeType,
+        }),
+      )
     }
 
     appendedOutputImages = outputImages.length
@@ -1031,10 +1032,7 @@ const executeRun = async (
     }
   }
 
-  /**
-   * A thinking block goes back to the provider only when the protocol accepts it and its signature was
-   * stored. Applied before a message is recorded, so what the row carries is what the request sent.
-   */
+  /** A block goes back to the provider only when the protocol accepts it and it was signed. */
   const keepThinking = (block: AssistantMessage['content'][number]) =>
     provider.protocol !== 'openai-completions' &&
     block.type === 'thinking' &&
@@ -1059,17 +1057,20 @@ const executeRun = async (
     const { models, model } = runtime
 
     // `default` asks for no level, and pi reads a request without one as `off`: the provider's `off`
-    // parameters would then go out as an explicit "switch thinking off" instead of the endpoint's
-    // own preset. Only this run's requests take the stripped copy — a summary and an advisor ask for
-    // a level of their own, so they keep the registered model whole.
+    // parameters would go out as an explicit "switch thinking off". Only this run's requests take the
+    // stripped copy — a summary and an advisor ask for their own level.
     const requestModel = effort === 'default' ? withoutThinkingLevelParams(model) : model
 
     opened = runtime
 
     const roots = workspaceOf(session)
     const cwd = roots[0].path
-    // Once per session per process: whatever it injects is written into the first turn's prompt and
-    // read back from the transcript, so a per-turn dispatch would only stack the same text again
+    // Resolved before the tool host: the explore sub-agent and the advisor read the agent's own
+    // instructions too, so a conversation does not change its rules when it delegates.
+    const agent = agentOf(session, roots)
+    const profile = agent?.profile ?? null
+    // Once per session per process: what it injects is read back from the transcript, so a per-turn
+    // dispatch would only stack the same text again
     const resumed = session.messages.some((message) => message.role === 'assistant')
     const sessionStart = hasSessionStarted(id)
       ? emptyOutcome()
@@ -1119,7 +1120,6 @@ const executeRun = async (
       void disposeSkillSources()
     }
 
-    /** A pause reaches the open window as a run event and the sidebar as a list push. */
     const notifyPause = () => {
       emitRun(session)
       broadcastSessions()
@@ -1137,25 +1137,47 @@ const executeRun = async (
           prompt,
           roots,
           host,
+          agent,
           models,
           model: configuredModelOf({
             providers,
             models,
             fallback: model,
-            stored: readSettings()[settingsKeys.tools.subagentModel],
+            stored: currentSettings()[settingsKeys.tools.subagentModel],
           }),
           signal: signal ?? controller.signal,
           sessionId: id,
         }),
+      work: (prompt, signal, parentId) =>
+        runWorker({
+          prompt,
+          roots,
+          host,
+          agent,
+          models,
+          model: configuredModelOf({
+            providers,
+            models,
+            fallback: model,
+            stored: currentSettings()[settingsKeys.tools.subagentModel],
+          }),
+          signal: signal ?? controller.signal,
+          sessionId: id,
+          parentId,
+          callTool: (input) =>
+            host.callTool?.(input) ??
+            Promise.resolve({ output: 'Nested calls are unavailable.', isError: true }),
+        }),
       // Read when the tool runs, not when the host is built: the run keeps appending to this list
       advise: (question, signal) => {
-        const settings = readSettings()
+        const settings = currentSettings()
 
         return runAdvisor({
           question,
           transcript: messages,
           turns: readAdvisorTurns(settings[settingsKeys.tools.advisorTurns]),
           roots,
+          agent,
           models,
           model: configuredModelOf({
             providers,
@@ -1167,8 +1189,7 @@ const executeRun = async (
           signal: signal ?? controller.signal,
         })
       },
-      // Read when the tool runs: `byName` grows with a `tool_search`, and `disabled` is that run's
-      // list. A script sees the same set a direct call could reach, minus what the gate refuses.
+      // Read when the tool runs: `byName` grows with a `tool_search`, and `disabled` is that run's list.
       callable: () =>
         [...byName.values()]
           .filter((tool) => !disabled.has(tool.name))
@@ -1197,7 +1218,7 @@ const executeRun = async (
             const created = await dispatch('TaskCreated', taskInput('TaskCreated'), ctx)
 
             if (created.blockReason) {
-              ctx.notice?.({
+              ctx.onNotice?.({
                 kind: 'system',
                 message: `Task creation blocked: ${created.blockReason}`,
                 translation: {
@@ -1215,7 +1236,7 @@ const executeRun = async (
             const completed = await dispatch('TaskCompleted', taskInput('TaskCompleted'), ctx)
 
             if (completed.blockReason) {
-              ctx.notice?.({
+              ctx.onNotice?.({
                 kind: 'system',
                 message: `Task completion blocked: ${completed.blockReason}`,
                 translation: {
@@ -1250,6 +1271,13 @@ const executeRun = async (
     const declared: AgentTool<any>[] = []
     // The declarations this conversation started with; null until this run decides and stores them
     let toolNames = readSessionToolNames(session.id)
+    // What an agent conversation froze on its first turn, or what its profile resolves to now. Null on
+    // a plain conversation, which keeps the live toggles in charge there.
+    let agentTools = readSessionAgentTools(session.id)
+
+    if (!agentTools && profile) {
+      agentTools = agentToolModes(profile)
+    }
 
     // This run freezes the tool list, so give starting servers a bounded chance to appear first
     if (!toolNames && !controller.signal.aborted) {
@@ -1260,6 +1288,7 @@ const executeRun = async (
     const toolset = resolveTools(host, {
       sessionId: session.id,
       ...(toolNames ? { frozen: toolNames } : {}),
+      ...(agentTools ? { modes: agentTools } : {}),
       onLoaded: (loaded) => {
         for (const tool of loaded) {
           byName.set(tool.name, tool)
@@ -1272,9 +1301,8 @@ const executeRun = async (
     const { tools, disabled } = toolset
 
     /**
-     * The one gate of this run. The batch the model asked for and the calls a script makes share it,
-     * which is what keeps the conversation on a single pause: the batch clears its calls in order,
-     * and a script's calls arrive while those are running.
+     * The one gate of this run: the batch and a script's calls share it, which keeps the conversation
+     * on a single pause.
      */
     const gate = createCallGate({
       sessionId: id,
@@ -1302,6 +1330,17 @@ const executeRun = async (
     if (!toolNames && !controller.signal.aborted) {
       toolNames = toolset.names
       storeToolNames(session.id, toolNames)
+
+      // The modes are frozen beside the names: an edit of the agent or of a global toggle must not
+      // change what runs under a prefix the provider cached.
+      if (agentTools && profile) {
+        try {
+          updateSessionAgentTools(session.id, agentTools)
+        } catch (error) {
+          // A snapshot that could not be stored costs one turn's frozen set, never the answer
+          logError('chat', 'failed to store the agent tool set', error)
+        }
+      }
     }
 
     // A tool loaded on an earlier turn is executable again, even though it is not declared here
@@ -1309,12 +1348,12 @@ const executeRun = async (
       byName.set(name, tool)
     }
 
-    const prompt = promptFor(session, roots, toolset)
+    const prompt = promptFor(session, roots, toolset, agent)
     const fixed: FixedTokens = {
       systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(tools),
     }
-    fixedPromptTokens = { ...fixed, skills: estimateSkillsTokens(roots) }
+    fixedPromptTokens = { ...fixed, skills: estimateSkillsTokens(roots, agent) }
 
     const budget = contextBudgetOf(model.contextWindow, model.maxTokens)
 
@@ -1337,10 +1376,9 @@ const executeRun = async (
       .filter(Boolean)
       .join('\n\n')
 
-    // The prompt's turn is written before anything is read: whatever this run sends, the row already
-    // says it sent. A regenerate reuses the row and may run on another model, so it is written again
-    // rather than patched. A continue leaves it alone: that prompt was already sent, with its reminder,
-    // and rewriting the bytes the provider cached would cost the whole prefix.
+    // The prompt's turn is written before anything is read: whatever this run sends, the row says it
+    // sent. A regenerate reuses the row and may run on another model, so it is written again rather
+    // than patched. A continue leaves it alone: rewriting bytes the provider cached costs the prefix.
     if (promptMessage && !run.continuing) {
       const leading = leadingReplyOf(session, promptMessage)
 
@@ -1362,8 +1400,8 @@ const executeRun = async (
       }
     }
 
-    // The stored boundary, not one worked out from the history: recomputing it per turn would move
-    // the rewrite and end the provider's cached prefix every time.
+    // The stored boundary, not one worked out from the history: recomputing it per turn would end the
+    // provider's cached prefix every time.
     let pruneBeforeSeq = readSessionPruneBefore(id)
 
     /** The bytes this conversation's next request carries, boundary included. */
@@ -1453,9 +1491,8 @@ const executeRun = async (
     let lastCompactAt = 0
 
     /**
-     * Keeps the next request inside the window. The summary replaces the prefix wholesale, so it is
-     * tried first; pruning is the fallback. Pruning costs nothing but bytes, so it is not held back
-     * by the summary's cooldown: only the model call is.
+     * Keeps the next request inside the window. The summary replaces the prefix wholesale, so it goes
+     * first; pruning only costs bytes, so only the summary's cooldown holds anything back.
      */
     const makeRoom = async () => {
       if (controller.signal.aborted || budget.inputBudget <= 0 || estimate < budget.trigger) {
@@ -1477,9 +1514,8 @@ const executeRun = async (
         }
       }
 
-      // The boundary moves only when the turn it protects has aged out of the kept window. Moving it
-      // further, or working it out afresh each turn, would rewrite the middle of the prompt and
-      // invalidate everything a provider had cached after that point.
+      // The boundary moves only when the turn it protects ages out of the kept window. Working it out
+      // afresh each turn would rewrite the middle of the prompt and end everything cached after it.
       const boundary = pruneBoundaryOf(session.messages, keepToolTurns)
 
       if (boundary <= pruneBeforeSeq) {
@@ -1527,9 +1563,8 @@ const executeRun = async (
     let overflowRetried = false
 
     /**
-     * A script's calls draw on the same budget as the calls the model sent directly. They cannot
-     * open the budget pause themselves — that would need a second pause while the script is running —
-     * so a call over the limit simply fails and the model is told to wrap up.
+     * A script's calls draw on the same budget. They cannot open the budget pause — that needs a second
+     * pause while the script runs — so a call over the limit fails and the model is told to wrap up.
      */
     const nested = createNestedCalls({
       gate,
@@ -1552,8 +1587,7 @@ const executeRun = async (
 
     /**
      * Pauses the run on a spent budget. False means the run ends: the user stopped it, or every
-     * extension is gone. A long task is not a loop, and only the user can tell the two apart, so
-     * both limits ask instead of stopping.
+     * extension is gone. Only the user can tell a long task from a loop, so both limits ask.
      */
     const askBudget = async (reason: 'rounds' | 'calls', used: number, limit: number) => {
       if (extensions >= limits.maxExtensions) {
@@ -1607,8 +1641,8 @@ const executeRun = async (
         }
       }
 
-      // The estimate is anchored on the last usage the provider reported, which is a round behind by
-      // now: measure what this run has actually appended, and make room before asking again
+      // The estimate is anchored on the last usage the provider reported, a round behind by now:
+      // measure what this run appended, and make room before asking again
       if (rounds > 0) {
         estimate = estimateContextTokensFromAnchor(messages, fixed)
 
@@ -1629,14 +1663,12 @@ const executeRun = async (
       const stream = models.streamSimple(requestModel, context, options)
       const calls: ToolCall[] = []
       let current: AssistantMessage | undefined
-      // Whether the reply's tail is a thinking block that has not been closed yet
       let thinkingOpen = false
       let thinkingStartedAt = 0
       let thinkingLastDeltaAt = 0
       /**
-       * When each block was actually being written. Text, thinking and tool-call arguments are all
-       * billed as output, so all three count; the gaps between blocks are the model changing what it
-       * is doing rather than decoding, so they do not.
+       * When each block was written. Text, thinking and tool-call arguments are all billed as output;
+       * the gaps between blocks are the model changing what it does.
        */
       const decodeSpans = new Map<number, { startedAt: number; endedAt: number }>()
 
@@ -1672,21 +1704,13 @@ const executeRun = async (
           Math.round((thinkingLastDeltaAt || performance.now()) - thinkingStartedAt),
         )
 
-        setParts(folded.parts)
         thinkingOpen = false
         run.thinkingOpen = false
-
-        if (folded.grown) {
-          emit(folded.grown)
-        }
-
+        commit(folded)
         stopAfterThinking()
       }
 
-      /**
-       * A stop that waited for the thought lands here: the block is complete and signed, so the
-       * reply keeps it, and only what came after it is cut.
-       */
+      /** The block is complete and signed by now, so the reply keeps it and only what follows is cut. */
       const stopAfterThinking = () => {
         if (!run.stopAfterThinking) {
           return
@@ -1697,8 +1721,8 @@ const executeRun = async (
       }
 
       for await (const event of stream) {
-        // The model starts writing with one of these; `start` alone is only the request going out.
-        // Only the run's first request answers how long the user waited for the model to speak.
+        // The model starts writing with one of these; only the run's first request answers how long
+        // the user waited for the model to speak.
         if (
           ttftMs === undefined &&
           (event.type === 'text_start' ||
@@ -1730,15 +1754,11 @@ const executeRun = async (
         if (event.type === 'thinking_start') {
           const folded = withThinkingStart(parts)
 
-          setParts(folded.parts)
           thinkingOpen = true
           run.thinkingOpen = true
           thinkingStartedAt = performance.now()
           thinkingLastDeltaAt = 0
-
-          if (folded.added) {
-            emit(folded.added)
-          }
+          commit(folded)
 
           continue
         }
@@ -1759,22 +1779,18 @@ const executeRun = async (
               blocks[event.contentIndex]?.type === 'thinking'
                 ? blocks[event.contentIndex]
                 : [...blocks].reverse().find((entry) => entry.type === 'thinking')
-            const folded = withThinkingEnd(parts, {
-              text: event.content,
-              durationMs: Math.round(
-                (thinkingLastDeltaAt || performance.now()) - thinkingStartedAt,
-              ),
-              ...(block?.type === 'thinking' && block.thinkingSignature
-                ? { signature: block.thinkingSignature }
-                : {}),
-              ...(block?.type === 'thinking' && block.redacted ? { redacted: true } : {}),
-            })
-
-            setParts(folded.parts)
-
-            if (folded.grown) {
-              emit(folded.grown)
-            }
+            commit(
+              withThinkingEnd(parts, {
+                text: event.content,
+                durationMs: Math.round(
+                  (thinkingLastDeltaAt || performance.now()) - thinkingStartedAt,
+                ),
+                ...(block?.type === 'thinking' && block.thinkingSignature
+                  ? { signature: block.thinkingSignature }
+                  : {}),
+                ...(block?.type === 'thinking' && block.redacted ? { redacted: true } : {}),
+              }),
+            )
           }
 
           thinkingOpen = false
@@ -1786,14 +1802,8 @@ const executeRun = async (
         if (event.type === 'toolcall_end') {
           closeThinking()
 
-          const folded = withToolCall(parts, event.toolCall)
-
-          setParts(folded.parts)
+          commit(withToolCall(parts, event.toolCall))
           calls.push(event.toolCall)
-
-          if (folded.added) {
-            emit(folded.added)
-          }
 
           continue
         }
@@ -1816,8 +1826,8 @@ const executeRun = async (
         current = await stream.result()
       }
 
-      // Counted before the retry check: a failed request was still billed for its prompt. One that
-      // reported no prompt never reached the model, so it paid no fixed part either.
+      // Counted before the retry check: a failed request was still billed for its prompt, while one
+      // that reported no prompt never reached the model.
       if (promptTokensOf(current.usage) > 0) {
         requests += 1
         totals.requests.push({
@@ -1833,13 +1843,12 @@ const executeRun = async (
       totals.cacheRead += current.usage.cacheRead
       totals.cacheWrite += current.usage.cacheWrite
       totals.output += current.usage.output
-      // Added here rather than where the reply ends: a request that only fed a retry or a Stop hook
-      // wrote output that `totals` counted, so its time belongs in the same denominator
+      // Added here, not where the reply ends: a failed request still wrote output that `totals` counted
       decodeMs += decodeSpan()
 
       // The turn is over as far as the model is concerned unless it asked for tools
       if (current.stopReason !== 'toolUse' || !calls.length || controller.signal.aborted) {
-        // An overflow the local estimate missed: one summary and one retry. Tools already run keep
+        // An overflow the local estimate missed: one summary and one retry; tools already run keep
         // their results, so nothing executes twice.
         if (
           !overflowRetried &&
@@ -1925,8 +1934,7 @@ const executeRun = async (
       }
 
       // Results are recorded in call order, whatever order they finished in: a transcript only reads
-      // back if every call is followed by its own result
-      // A script's last transition may still be queued for the end of the tick
+      // back if every call is followed by its result. A script's last transition may still be queued.
       flushNestedShows()
 
       for (const entry of planned) {
@@ -1938,19 +1946,16 @@ const executeRun = async (
           : (entry.output ?? '')
         const images = (entry.images ?? []).map((image) => ({ id: randomUUID(), ...image }))
         const sources = entry.isError ? undefined : sourcesOf(entry.call.name, output)
-        const folded = withToolOutput(parts, entry.call.id, {
-          output,
-          ...(entry.isError ? { isError: true } : {}),
-          ...(typeof entry.durationMs === 'number' ? { durationMs: entry.durationMs } : {}),
-          ...(sources ? { sources } : {}),
-          ...(images.length ? { images } : {}),
-        })
 
-        setParts(folded.parts)
-
-        if (folded.grown) {
-          emit(folded.grown)
-        }
+        commit(
+          withToolOutput(parts, entry.call.id, {
+            output,
+            ...(entry.isError ? { isError: true } : {}),
+            ...(typeof entry.durationMs === 'number' ? { durationMs: entry.durationMs } : {}),
+            ...(sources ? { sources } : {}),
+            ...(images.length ? { images } : {}),
+          }),
+        )
 
         record(
           {
@@ -2043,7 +2048,6 @@ const executeRun = async (
   // A script cut off by the stop may still have a call queued for the end of the tick
   flushNestedShows()
 
-  // Close tools that never returned, so the card stops spinning and the transcript has a result
   const closed = withOpenToolsClosed(parts)
 
   setParts(closed.parts)
@@ -2053,13 +2057,13 @@ const executeRun = async (
   }
 
   // The answer itself was never put back on a request — the loop ends before it would be — but the row
-  // has to carry it: the next turn reads the whole reply back from the row, answer included
+  // has to carry it: the next turn reads the whole reply back from the row.
   if (final) {
     sent.push({ message: forModel(final) })
   }
 
   // A call the run never answered is stored with the placeholder its card shows: a request must never
-  // end on a tool call that nothing follows
+  // end on a tool call that nothing follows.
   for (const part of closed.closed) {
     if (part.type !== 'tool' || sent.some((entry) => isResultFor(entry.message, part.id))) {
       continue
@@ -2098,18 +2102,11 @@ const executeRun = async (
   }
 
   // Adapters that emit no deltas still put their text in the final message. A continued reply already
-  // has a text part, so its output is appended to that part rather than dropped as a duplicate; one
-  // that ends in a tool block gets a part of its own instead.
+  // has a text part, so its output is appended there; one ending in a tool block gets its own part.
   const content = text || (final ? textOf(final) : '')
 
   if (content && !text) {
-    const folded = withTextDelta(parts, content)
-
-    setParts(folded.parts)
-
-    if (folded.grown) {
-      emit(folded.grown)
-    }
+    commit(withTextDelta(parts, content))
   }
 
   // A picture the run had to drop leaves a line behind: the reply would otherwise look complete
@@ -2184,8 +2181,8 @@ const executeRun = async (
     // The reply row carries the reason, so the state does not repeat it as a banner over the page
     error = undefined
   } catch (writeError) {
-    // The run itself may have been fine: what failed is the write, and the answer exists only in
-    // memory once this returns. Saying "request failed" would blame the provider for a full disk.
+    // The run itself may have been fine: what failed is the write, and saying "request failed" would
+    // blame the provider for a full disk.
     logError('chat', 'failed to store the finished reply', writeError)
     error = new AppError('chat.replyNotSaved', undefined, {
       detail: redactSecrets(messageOf(writeError)),
@@ -2209,8 +2206,8 @@ const executeRun = async (
     logError('chat', 'failed to store the checkpoint', checkpointError)
   }
 
-  // The reply now says what it changed, so the next reader does not have to reconstruct it from the
-  // tool calls. Stored like the follow-ups: a part of the reply, written after it ended.
+  // The next reader should not reconstruct this from the tool calls. Stored like the follow-ups: a
+  // part of the reply, written after it ended.
   if (changed.length > 0) {
     const earlier = parts.find((part) => part.type === 'changes')
     const files = mergeChanges(earlier?.type === 'changes' ? earlier.files : [], changed)
@@ -2238,7 +2235,7 @@ const executeRun = async (
 
   // Chips are proposed after the reply is on screen, outside its transcript and tool budget
   if (outcome === 'done' && !error && content && opened) {
-    const settings = readSettingsOr()
+    const settings = currentSettings()
     const runtime = opened
 
     if (settings[settingsKeys.chat.followUpSuggestions] === true) {
@@ -2308,8 +2305,8 @@ const executeRun = async (
 }
 
 /**
- * Common tail of every turn: the prompt and the lease are already committed, and the run is already
- * claimed, so this only marks it in flight and lets the stream run.
+ * Common tail of every turn: the prompt and the lease are committed and the run is claimed, so this
+ * only marks it in flight and lets the stream run.
  */
 export const beginTurn = (
   session: ChatSession,
@@ -2384,9 +2381,16 @@ export const compactChatSession = async (
       throw new AppError('hooks.compactBlocked', { reason: pre.blockReason })
     }
 
-    const toolset = declaredTools(roots, session.id, readSessionToolNames(session.id) ?? undefined)
+    const toolset = declaredTools(
+      roots,
+      session.id,
+      readSessionToolNames(session.id) ?? undefined,
+      readSessionAgentTools(session.id) ?? undefined,
+    )
     // Not stored: the following run builds the same text, and this one sends no prompt
-    const prompt = readSessionSystemPrompt(session.id) ?? composePrompt(roots, toolset)
+    const prompt =
+      readSessionSystemPrompt(session.id) ??
+      composePrompt(roots, toolset, agentOf(session, roots), session.id)
     const fixed: FixedTokens = {
       systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(toolset.tools),
@@ -2419,7 +2423,7 @@ export const compactChatSession = async (
       emitHookEvent(
         'PostCompact',
         { hook_event_name: 'PostCompact', trigger: 'manual' },
-        { ...ctx, notice: (notice) => logInfo('hooks', notice.message) },
+        { ...ctx, onNotice: (notice) => logInfo('hooks', notice.message) },
       )
     }
 

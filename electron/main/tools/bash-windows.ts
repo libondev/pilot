@@ -8,16 +8,14 @@ import { join } from 'node:path'
  * What Windows adds to a bash call, and why it cannot be left to the shell.
  *
  * A `-c` script reaches bash as one command-line argument, and MSYS — the runtime under Git Bash —
- * unescapes `\\` to `\` while reading that argument. A script whose text needs a literal backslash
- * therefore arrives one level short: the JavaScript literal `'C:\\Program Files'` reaches node as
- * `'C:\Program Files'`, whose `\P` is a plain `P`, and the call fails with ENOENT. Writing the
- * script to a file keeps its bytes off the command line; the stub that runs it holds no backslash
- * of its own.
+ * unescapes `\\` to `\` while reading it. A script whose text needs a literal backslash therefore
+ * arrives one level short: `'C:\\Program Files'` reaches node as `'C:\Program Files'`, whose `\P` is
+ * a plain `P`, and the call fails with ENOENT. Writing the script to a file keeps its bytes off the
+ * command line; the stub that runs it holds no backslash of its own.
  *
- * A native Windows program (where.exe, tasklist, ...) writes in the console's code page, which is
- * GBK on a Chinese system, while the tool decodes the bytes as UTF-8: every non-ASCII line comes
- * back as replacement characters. Switching the console to UTF-8 before the command makes those
- * programs write something the model can read.
+ * A native Windows program (where.exe, tasklist, ...) writes in the console's code page — GBK on a
+ * Chinese system — while the tool decodes the bytes as UTF-8. Switching the console to UTF-8 first
+ * makes those programs write something the model can read.
  */
 
 /** Every script folder this process creates starts with it; that is how the sweep finds them. */
@@ -55,8 +53,8 @@ const slashOf = (path: string) => path.replaceAll('\\', '/')
 
 /**
  * The script's path travels in the environment, not on the command line: a temp folder can hold a
- * space, an apostrophe or a character outside ASCII, and neither quoting nor the argv rewrite can be
- * trusted with those. The stub only names the variable.
+ * space, an apostrophe or a character outside ASCII, which neither quoting nor the argv rewrite can be
+ * trusted with.
  */
 const scriptVariable = 'PILOT_BASH_SCRIPT'
 

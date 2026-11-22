@@ -24,7 +24,7 @@ export type CredentialStoreDeps = {
   file: () => string
   machine: () => string
   protector: SecretProtector
-  // Asynchronous because the OS keystore is: Electron deprecated the synchronous availability check
+  // Async because the OS keystore is: Electron deprecated the synchronous check
   availability: () => Promise<ProtectorAvailability>
 }
 
@@ -96,9 +96,8 @@ const assertAvailable = (availability: ProtectorAvailability) => {
 }
 
 export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStore => {
-  // Encrypting spans an await, so a read-modify-write of the file is no longer atomic on its own:
-  // two saves of different providers could each read the same file and the later write would drop
-  // the other. Mutations therefore queue behind one another.
+  // Encrypting spans an await, so a read-modify-write of the file is not atomic on its own: two
+  // saves could read the same file and the later write would drop the other. Mutations queue.
   let tail: Promise<unknown> = Promise.resolve()
 
   const serialized = <T>(run: () => Promise<T>): Promise<T> => {
@@ -117,9 +116,8 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
     const id = checkId(credentialId)
     const key = apiKey.trim()
 
-    // Only emptiness is rejected on purpose: a provider's key may be short or oddly formatted, and
-    // guessing its shape here would refuse keys the provider itself accepts. `hintFor` handles the
-    // short case by showing no tail at all.
+    // Only emptiness is rejected: a provider's key may be short or oddly formatted, and guessing its
+    // shape would refuse keys the provider accepts. `hintFor` shows no tail for a short key.
     if (!key) {
       throw new CredentialError('invalid', 'An API key cannot be empty.')
     }

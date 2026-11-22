@@ -6,10 +6,9 @@ import { dataDir } from '../storage/json-file.js'
 import { chatImageExtensionOf, chatSessionIdPattern } from './chat.js'
 
 /**
- * The pictures of an unsent prompt, kept as files rather than as part of the draft row: that row is
- * rewritten by every keystroke of the box, and a screenshot is megabytes wide. One directory per
- * draft, with an index that names its pictures, so a draft and its pictures cannot go out of step —
- * a file the index does not list is deleted on the next write.
+ * Kept as files rather than in the draft row: that row is rewritten by every keystroke and a screenshot
+ * is megabytes wide. One directory per draft with an index, so a file the index does not list is deleted
+ * on the next write.
  */
 
 /** Ids become file names here, so anything else never reaches the file system. */
@@ -59,9 +58,8 @@ const readBase64 = async (file: string): Promise<string | undefined> => {
 }
 
 /**
- * The pictures an unsent prompt holds, in the order the box shows them. Asynchronous because these
- * are files: the IPC handler used to read them synchronously in the main process, where the disk
- * delay blocked every other reply the window was waiting for.
+ * In the order the box shows them. Asynchronous because these are files: a synchronous read in the main
+ * process blocks every other reply the window waits for.
  */
 export const readDraftImages = async (draftId: string): Promise<ChatDraftImage[]> => {
   if (!usableId(draftId)) {
@@ -84,10 +82,7 @@ export const readDraftImages = async (draftId: string): Promise<ChatDraftImage[]
   return images.flat()
 }
 
-/**
- * Stores them as they stand: files already on disk are left alone, dropped pictures are deleted, and
- * an empty box removes the directory instead of leaving an empty one behind.
- */
+/** Files already on disk are left alone; an empty box removes the directory. */
 export const writeDraftImages = (draftId: string, images: readonly ChatDraftImage[]) => {
   if (!usableId(draftId)) {
     return

@@ -7,8 +7,7 @@ type PaneCollapsedKey = 'sidebarCollapsed' | 'rightPanelCollapsed'
 
 const SAVE_DELAY = 300
 
-// A pane is a view of two settings rather than a private copy: settings.json is what the CLI writes
-// and what the next launch reads, so width and collapsed state belong there too.
+// A pane is a view of two settings: settings.json is what the CLI writes and the next launch reads.
 export const useStoredPane = (options: {
   width: PaneWidthKey
   collapsed: PaneCollapsedKey
@@ -57,10 +56,8 @@ export const useStoredPane = (options: {
   watch([sizes, collapsed], () => {
     const size = sizes.value[index]
 
-    // A narrow window makes pxd drop its own floors (the pair no longer fits the container), which
-    // also drops the fold threshold. Both are put back here, synchronously: a drag below half the
-    // floor folds the pane, one below the floor but above half of it settles on the floor, and
-    // nothing waits for the settings round-trip to do it.
+    // A narrow window makes pxd drop its own floors and the fold threshold with them; both are put
+    // back synchronously: below half the floor folds, below the floor settles on the floor.
     if (size <= options.min / 2) {
       if (!collapsed.value) {
         collapsed.value = true

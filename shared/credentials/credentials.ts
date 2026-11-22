@@ -6,21 +6,15 @@ import { isRecord } from '../core/guards.js'
 export const secretsFileName = 'secrets.json'
 
 /**
- * The on-disk cipher format, in one place: `scheme` is recorded on every entry, and `version` is
- * embedded both in the envelope header and in the HKDF purpose, so bumping one without the other
- * would produce entries that report "unsupported scheme" and envelopes that report "malformed".
- *
- * `v1` also covers the move from the deprecated `encryptString`/`decryptString` to their async pair:
- * Electron guarantees the older output decrypts with `decryptStringAsync`, so the bytes never
- * changed. Bump this only when the envelope itself does — anything else turns every stored key
- * unreadable on the next launch.
+ * The on-disk cipher format in one place: `version` sits in both the envelope header and the HKDF
+ * purpose, so bumping one without the other makes every stored key unreadable. `v1` also covers
+ * safeStorage's older sync output, which still decrypts with the async pair.
  */
 export const credentialCipher = {
   scheme: 'safeStorage+device-v1',
   version: 'v1',
 } as const
 
-// Stored per entry so a later protector can be added without guessing what an older cipher contains.
 export const secretScheme = credentialCipher.scheme
 
 /** Binds the envelope version into the associated data, so a future format cannot read this one. */
@@ -54,8 +48,8 @@ export type ProtectorAvailability =
   | { available: true }
   | { available: false; reason: 'missing' | 'insecure' }
 
-// A credential id is also a JSON key and a reference from providers.json, so keep it to characters that
-// cannot be mistaken for a path segment. __proto__ already fails the leading-character rule.
+// A credential id is also a JSON key and a reference from providers.json, so it avoids characters
+// that could be mistaken for a path segment. __proto__ already fails the leading-character rule.
 const credentialIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const reservedIds = new Set(['constructor', 'prototype'])
 

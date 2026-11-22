@@ -80,6 +80,7 @@
       "output": "Output",
       "estimated": "Estimated from the last compaction; the next reply replaces it.",
       "compact": "Compact history",
+      "details": "Context details",
       "compacting": "Compacting…",
       "compacted": "History compacted. The messages stay in the chat.",
       "compactNoCut": "Nothing to compact yet: a cut needs two complete exchanges to fold away.",
@@ -120,7 +121,7 @@
     },
     "refreshContext": {
       "title": "Refresh prompt & tools",
-      "description": "The next message rebuilds the prompt and tools from the current settings, and the provider's cached context is discarded and billed again in full. The prompt and tools are frozen when the conversation starts; changes to rules (AGENTS.md, skills or custom instructions) take effect only after refreshing here.",
+      "description": "The next message rebuilds the prompt and tools from the current settings — the agent's current definition included — and the provider's cached context is discarded and billed again in full. The prompt and tools are frozen when the conversation starts; changes to rules (AGENTS.md, skills, custom instructions or the agent) take effect only after refreshing here.",
       "cancel": "Cancel",
       "confirm": "Refresh"
     },
@@ -128,7 +129,7 @@
     "sources": {
       "title": "Sources"
     },
-    "codemode": {
+    "nested": {
       "calls": "{count} nested call | {count} nested calls",
       "status": {
         "running": "Running",
@@ -242,6 +243,17 @@
     "importChat": "Import chat",
     "copySessionId": "Copy session ID",
     "importedTitle": "Imported chat",
+    "groupDetail": "Group chat for several agents",
+    "agent": {
+      "default": "Default Agent",
+      "defaultHint": "The tools, skills and instruction files enabled in settings.",
+      "hint": "Choose the agent this new chat starts as.",
+      "locked": "The agent is fixed once the first message is sent. Start a new chat to switch.",
+      "deleted": "Deleted agent",
+      "loading": "Loading agents…",
+      "modelUnavailable": "Model unavailable",
+      "modelUnavailableHint": "This agent names {model}, which is not configured on this computer. The current model is used instead."
+    },
     "pause": {
       "title": "Continue this reply?",
       "rounds": "This reply has gone back to the model {used} times — the limit in settings.",
@@ -252,13 +264,14 @@
     },
     "approval": {
       "title": "Run this?",
-      "nestedTitle": "Run {tool} from a script?",
+      "nestedTitle": "Allow {tool} for {via}?",
       "always": "Always allow",
       "confirm": "Approving runs this tool call on your machine.",
       "reasons": {
         "pilot-config": "This changes Pilot's own configuration, which affects every chat.",
         "dangerous": "This matches a dangerous pattern and always needs confirmation.",
         "outside": "The target is outside the workspace folders.",
+        "worker": "A worker sub-agent changes files only with your approval.",
         "default": "This writes files or runs commands.",
         "guarded": "Every tool call asks first in this approval mode."
       }
@@ -305,6 +318,9 @@
     }
   },
   "errors": {
+    "agents": {
+      "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the agent."
+    },
     "chat": {
       "busy": "This chat is still running. Stop it before trying again.",
       "compactionFailed": "The history could not be compacted. Nothing was changed.",
@@ -387,7 +403,7 @@
         "idInvalid": "The server name must be 1-64 characters without control characters.",
         "idRequired": "The server needs a name.",
         "notObject": "A server must be a JSON object.",
-        "transportUnsupported": "Legacy SSE is not supported yet. Use the HTTP endpoint of the server instead.",
+        "transportUnsupported": "This MCP transport is not supported. Use stdio or an HTTP endpoint.",
         "typeUnknown": "Unknown transport: {type}.",
         "urlRequired": "A remote server needs a URL.",
         "urlScheme": "{url} must start with http:// or https://."
@@ -463,7 +479,8 @@
         "version": "hooks.json version {version} is not supported; use version 1."
       },
       "draft": {
-        "notObject": "The hook settings were invalid."
+        "notObject": "The hook settings were invalid.",
+        "sourceReadOnly": "Only the user hooks file can be edited; {source} is read-only."
       },
       "http": {
         "urlNotAllowed": "The hook's URL is not in hooks.allowedHttpHookUrls."
@@ -516,7 +533,8 @@
       "file": "File",
       "changes": "Changes",
       "browser": "Browser",
-      "turn-diff": "Change"
+      "turn-diff": "Change",
+      "context": "Context"
     },
     "changes": {
       "search": "Filter files",
@@ -548,6 +566,30 @@
       "truncated": "Large file: only its beginning is compared.",
       "binary": "Binary file: there is no diff to show.",
       "noDiff": "No difference: the file ends up as it started."
+    },
+    "context": {
+      "session": "Chat",
+      "messages": "Messages",
+      "provider": "Provider",
+      "model": "Model",
+      "limit": "Context limit",
+      "used": "Tokens in context",
+      "percent": "Used",
+      "input": "Input tokens",
+      "output": "Output tokens",
+      "cache": "Cache tokens (read / write)",
+      "cacheHit": "Cache hit",
+      "cost": "Estimated cost",
+      "userMessages": "User messages",
+      "assistantMessages": "Assistant messages",
+      "createdAt": "Created",
+      "updatedAt": "Last activity",
+      "compaction": "Compaction",
+      "compactedAt": "Compacted",
+      "folded": "Folded messages",
+      "estimatedTokens": "Estimated tokens after compaction",
+      "inContext": "Messages in context",
+      "gone": "This chat no longer exists."
     }
   },
   "settings": {
@@ -581,7 +623,87 @@
     "customPrompt": {
       "hint": "Read with every chat, alongside the shared ~/.agents/AGENTS.md; a workspace's AGENTS.md overrides both. New chats pick it up; an open chat keeps its prompt until you refresh it.",
       "label": "Custom prompt",
-      "placeholder": "For example: answer in Chinese, keep it short, skip the bullet lists for a one-line answer…"
+      "placeholder": "For example: answer in Chinese, keep it short, skip the bullet lists for a one-line answer."
+    },
+    "agents": {
+      "add": "New agent",
+      "addTitle": "New agent",
+      "cancel": "Cancel",
+      "create": "Create",
+      "defaultName": "New agent",
+      "description": {
+        "hint": "One line the picker shows.",
+        "label": "Description",
+        "placeholder": "Reads code and reports findings, never edits"
+      },
+      "edit": "Edit agent",
+      "editTitle": "Edit agent",
+      "invalid": "Invalid file",
+      "model": {
+        "hint": "Applied when this agent is picked; you can still change the model afterwards. A model this computer cannot reach is left alone.",
+        "label": "Model",
+        "none": "Not set",
+        "unavailable": "Unavailable: {model}"
+      },
+      "name": {
+        "hint": "Shown in the agent picker and in the block the model reads, so a name that says what the agent is for helps.",
+        "label": "Name",
+        "placeholder": "Researcher"
+      },
+      "noMatch": "No agent matches the search.",
+      "openFile": "Open file",
+      "prompt": {
+        "hint": "The file's body: read with every chat that starts as this agent, ranked with your standing instructions. New chats pick it up; an open chat keeps the prompt it froze until you refresh it.",
+        "label": "Instructions",
+        "placeholder": "For example: you only read code and report findings; never edit a file."
+      },
+      "remove": "Delete agent",
+      "removeHint": "Deletes this agent's file. Conversations already started keep the instructions and tools they froze.",
+      "save": "Save file",
+      "search": "Filter agents by name, description or instructions",
+      "shadowed": "Shadowed",
+      "shadowedBy": "Another agent already uses this id, so this file is not used.",
+      "target": {
+        "global": "Global",
+        "label": "Create in",
+        "roots": "This workspace has {count} folders; the agent goes into the first one.",
+        "workspace": "Specified workspace",
+        "workspaceLabel": "Workspace",
+        "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the agent."
+      },
+      "skills": {
+        "hint": "Skills are referred to by name, so a file stays portable. “Only mine” keeps just the names you choose; a skill that does not exist here simply contributes nothing.",
+        "label": "Skills",
+        "pick": "Pick the skills this agent may read",
+        "scope": {
+          "all": "All",
+          "mine": "Only mine"
+        }
+      },
+      "source": {
+        "builtin": "Built-in, read-only",
+        "global": "Global",
+        "workspace": "Workspace: {name}"
+      },
+      "instructions": {
+        "hint": "“Body only” sends this file's body alone and drops the user's and the workspace's instruction files. The global custom prompt still applies to every conversation, this one included.",
+        "label": "Instruction files",
+        "scope": {
+          "all": "All",
+          "body": "Body only"
+        }
+      },
+      "tools": {
+        "hint": "Any tool enabled on the Tools page can be narrowed here. A tool turned off there stays off in every agent; an agent cannot grant what the global configuration does not.",
+        "label": "Tools",
+        "offGlobally": "Turned off in the global tool settings, so no agent can enable it."
+      },
+      "toolModes": {
+        "always": "Always",
+        "inherit": "Default",
+        "lazy": "Delayed",
+        "off": "Off"
+      }
     },
     "fonts": {
       "code": {
@@ -756,7 +878,6 @@
         "baseUrl": "API base URL",
         "baseUrlPlaceholder": "https://api.deepseek.com/v1",
         "headers": "Custom request headers",
-        "headersHint": "Sent with every request to this provider.",
         "headersStored": "Stored as plain text in providers.json; a header here overrides every header the app sends, of the same name.",
         "headersJsonInvalid": "The headers are not valid JSON: {message}",
         "headersShapeInvalid": "Headers must be a JSON object of names to string values.",
@@ -811,6 +932,10 @@
       "appearance": {
         "title": "Appearance"
       },
+      "agents": {
+        "hint": "Agents are markdown files in ~/.agents/agents or a workspace's .agents/agents, picked in the composer before a new chat's first message. The frontmatter carries the name, description, model, tools and skills; the body is the instruction text. An agent narrows what is enabled globally, never widens it, and editing one reaches new chats only.",
+        "title": "Agents"
+      },
       "general": {
         "title": "General"
       },
@@ -830,7 +955,7 @@
         "title": "Skills"
       },
       "tools": {
-        "hint": "What the assistant may use on this computer, and whether it sees a tool from the first turn or only loads it when it needs one. A new chat picks up changes; turning a tool off also stops it in open chats.",
+        "hint": "What the assistant may use on this computer, and whether each tool is always loaded, delayed, or off. A new chat picks up changes; turning a tool off also stops it in open chats.",
         "title": "Tools"
       },
       "hooks": {
@@ -879,8 +1004,8 @@
         }
       },
       "subagentModel": {
-        "label": "Explore sub-agent model",
-        "hint": "The model the explore tool searches with. It only reads code and returns a conclusion, so a cheaper model is often enough. A model that no longer exists falls back to the chat's model."
+        "label": "Sub-agent model",
+        "hint": "The model the explore and worker sub-agents run on. Explore only reads code; the worker can edit files, so a cheaper model may fit exploration but not every worker task. A model that no longer exists falls back to the chat's model."
       },
       "advisorModel": {
         "label": "Advisor model",
@@ -891,18 +1016,19 @@
         "hint": "How much of the conversation the advisor reads: the newest N turns, where one turn is a user message plus everything the assistant did in reply — tool calls included, not one turn each. 0 sends the whole conversation; the turn in progress is always included."
       },
       "bulk": {
-        "always": "All up front",
+        "always": "All always",
         "description": "Applies to every tool below, MCP included. Reset returns each to its shipped default.",
         "label": "Batch settings tools",
-        "lazy": "All on demand",
+        "lazy": "All delayed",
         "reset": "Reset"
       },
       "mode": {
-        "always": "Up front",
-        "lazy": "On demand",
+        "always": "Always",
+        "lazy": "Delayed",
         "off": "Off"
       },
-      "upFrontNote": "{count} tools load up front. Past about {limit} schemas a model starts to pick worse, so moving the ones you rarely use to on demand usually helps.",
+      "upFrontNote": "{count} tools are always loaded. Past about {limit} schemas a model starts to pick worse, so moving the ones you rarely use to delayed usually helps.",
+      "locked": "Required by Pilot itself, so it is always available and cannot be turned off.",
       "maxCalls": {
         "hint": "How many tool calls one reply may run in total. Reaching it pauses the reply and asks whether to keep going.",
         "label": "Tool calls per reply"
@@ -1004,7 +1130,6 @@
       "notice": "Hook {kind}: {message}",
       "recordsEmpty": "No hook has run yet.",
       "recordsTitle": "Recent runs",
-      "clearRecords": "Clear",
       "refresh": "Refresh",
       "test": "Test",
       "title": "Hooks",
@@ -1111,6 +1236,10 @@
     "web_search": {
       "description": "Search the web and return titles, links and snippets.",
       "label": "Search the web"
+    },
+    "worker": {
+      "description": "Hand a self-contained edit task to a sub-agent; it can read, search, edit and write files, and returns a summary plus the files it changed.",
+      "label": "Worker (sub-agent)"
     },
     "write": {
       "description": "Create a file or replace all of its content.",

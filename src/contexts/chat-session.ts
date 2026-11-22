@@ -2,12 +2,10 @@ import type { ChatSession } from '../composables/chat/session.js'
 import { inject, onUnmounted, provide, type InjectionKey } from 'vue'
 import { createChatSession } from '../composables/chat/session.js'
 
-// Symbol.for registers globally: after a hot update re-evaluates this module, provide and inject
-// still resolve to the same symbol instead of each getting a fresh one.
+// Symbol.for survives a hot update, so provide and inject still resolve to the same symbol.
 const CHAT_SESSION = Symbol.for('fe.chat.session') as InjectionKey<ChatSession>
 
-// One per chat page: the page owns the conversation state and the parts of it that must not outlive
-// the view, and releases the rest when it goes away.
+/** One per chat page: the page releases what must not outlive the view. */
 export const provideChatSession = () => {
   const session = createChatSession()
 

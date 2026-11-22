@@ -2,9 +2,8 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:cr
 import { assertCredentialId, credentialCipher, secretPurpose } from './credentials.js'
 
 /**
- * The platform half of the envelope: safeStorage in the app, a stand-in in tests. Values are opaque
- * strings so the envelope does not have to know how the OS keystore represents its output. Both
- * sides are asynchronous because Electron deprecated every synchronous safeStorage call.
+ * The platform half of the envelope: safeStorage in the app, a stand-in in tests; async because
+ * Electron deprecated every synchronous safeStorage call.
  */
 export type SecretProtector = {
   protect: (plaintext: string) => Promise<string>
@@ -36,9 +35,8 @@ const deriveKey = (credentialId: string, machineId: string, salt: Buffer) =>
 const encode = (buffer: Buffer) => buffer.toString('base64url')
 
 /**
- * Encrypt with a key derived from this machine, then wrap that envelope in the OS keystore. Both
- * layers are required to read the value back: the first blocks a copied file, the second blocks
- * another account on the same computer.
+ * Encrypt with a key derived from this machine, then wrap that envelope in the OS keystore: the first
+ * layer blocks a copied file, the second another account on the same computer.
  */
 export const sealSecret = async (
   credentialId: string,

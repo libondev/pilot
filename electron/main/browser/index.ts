@@ -34,8 +34,8 @@ import {
   watchScript,
 } from './page-script.js'
 
-// The app's own browser: Electron's Chromium, driven over the DevTools protocol.
-// A tab is a window, scoped to the conversation that opened it.
+// The app's own browser: Electron's Chromium over the DevTools protocol; a tab is a window scoped to
+// the conversation that opened it.
 
 // Long enough for a heavy page, short enough that a model is not left waiting.
 const navigationTimeoutMs = 30_000
@@ -72,7 +72,6 @@ type Tab = {
   popups: string[]
   // The last navigation refused, said back to the model.
   refused: string
-  // Where this tab is going while the load is in flight.
   pendingUrl?: string
   // Opt-in: Runtime.enable is observable from the page.
   console: Capture<ConsoleEntry>
@@ -118,7 +117,6 @@ const captureLimit = 300
 const entryTextLimit = 2_000
 
 const tabs = new Map<string, Tab>()
-// Which tab each conversation is looking at.
 const activeBySession = new Map<string, string>()
 let counter = 0
 
@@ -143,7 +141,7 @@ const isHttpUrl = (value: string) => {
 }
 
 // A bare host becomes https; anything that is not a web page is refused.
-export const absoluteUrl = (value: string) => {
+const absoluteUrl = (value: string) => {
   const text = value.trim()
 
   if (!text) {
@@ -187,7 +185,6 @@ const tabOf = (id: string, sessionId?: string) => {
   return tab
 }
 
-// The tab a call acts on: the one it names, or the conversation's current one.
 const targetOf = (sessionId: string, id?: string) => {
   if (id) {
     return tabOf(id, sessionId)
@@ -244,7 +241,6 @@ const send = async <T>(contents: WebContents, method: string, params?: Record<st
 const runInPage = async <T>(contents: WebContents, code: string) =>
   (await contents.executeJavaScriptInIsolatedWorld(browserWorldId, [{ code }])) as T
 
-// A slow page is not a failure.
 const settle = (contents: WebContents, ms: number) =>
   new Promise<void>((resolve) => {
     if (!contents.isLoading()) {
@@ -413,7 +409,7 @@ const prepareSession = (contents: WebContents) => {
   sessionPrepared = true
 
   // Downloads go to the user's own folder; the tab that started one is told, so the model can name
-  // the file it produced instead of guessing where it went
+  // the file it produced.
   session.on('will-download', (_event, item, initiator) => {
     const tab = initiator
       ? [...tabs.values()].find((entry) => {
@@ -546,7 +542,6 @@ const forgetTab = (tab: Tab) => {
   }
 }
 
-// The one way a tab comes into being.
 const adopt = (
   sessionId: string,
   options: { id?: string; active: boolean; view?: WebContentsViewType; window?: BrowserWindowType },
@@ -648,7 +643,6 @@ const guardContents = (tab: Tab) => {
     pushState()
   })
 
-  // The panel follows the page it shows
   contents.on('did-start-loading', pushState)
   contents.on('did-stop-loading', () => {
     tab.pendingUrl = undefined
@@ -700,7 +694,6 @@ const tabState = (tab: Tab) => {
   }
 }
 
-/** What the panel shows about one tab. */
 const stateOf = (tab: Tab): BrowserTabState => {
   const contents = contentsOf(tab)
 
@@ -780,7 +773,6 @@ const consoleText = (args: unknown) => {
   return args.map(remoteText).join(' ').slice(0, entryTextLimit)
 }
 
-// Secret-looking query values are replaced.
 const secretParam = /token|key|secret|password|passwd|code|signature|sig|session|auth|credential/i
 
 const redactUrl = (value: string) => {
@@ -1176,7 +1168,7 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
   })
 
   // The page the panel is showing if it belongs to no conversation, else the newest page of the
-  // user's own, else a new one. A page a conversation is on is never the one this replaces.
+  // user's own, else a new one. A page a conversation is on is never replaced.
   const ownTab = () => {
     const current = shown()
 
@@ -1206,8 +1198,8 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
           ? ownTab()
           : (shown() ?? createTab({ sessionId: panelSession }))
 
-      // Nothing is open, so the address bar opens a page of the user's own: it belongs to no
-      // conversation, which keeps the agent out of it
+      // Nothing is open, so the address bar opens a page of the user's own: no conversation owns
+      // it, which keeps the agent out of it
       if (tab.id !== selected) {
         selected = tab.id
         sync()
@@ -1338,7 +1330,6 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
   })
 }
 
-// Detaches every target and drops every window.
 export const disposeBrowser = () => {
   const open = [...tabs.values()]
 
@@ -1365,7 +1356,7 @@ export const disposeBrowser = () => {
   }
 }
 
-export const startNavigation = (tab: Tab, value: string) => {
+const startNavigation = (tab: Tab, value: string) => {
   const url = absoluteUrl(value)
   const contents = contentsOf(tab)
 
@@ -1652,7 +1643,6 @@ export const fill = async (input: {
 
   return { tab: tab.id, kind: 'text' as const, value: input.value }
 }
-// Attaches files the way the system dialog would, without opening it.
 export const upload = async (input: {
   sessionId: string
   tab?: string

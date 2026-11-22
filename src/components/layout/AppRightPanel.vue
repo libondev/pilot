@@ -78,6 +78,7 @@ onBeforeUnmount(() => {
           >
             <ITablerGitCompare v-if="tab.kind === 'changes'" class="size-3 shrink-0" />
             <ITablerFileDiff v-else-if="tab.kind === 'turn-diff'" class="size-3 shrink-0" />
+            <ITablerChartPie v-else-if="tab.kind === 'context'" class="size-3 shrink-0" />
             <span class="min-w-0 truncate">{{ titleOf(tab) }}</span>
             <span
               class="cursor-pointer p-1 rounded-sm -me-1 outline-none self-focus-ring hover:bg-background-hover active:bg-background-active motion-safe:transition-colors"

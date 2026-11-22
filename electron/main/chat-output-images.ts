@@ -38,9 +38,8 @@ const mimeOfFormat = (format: unknown): string | undefined => {
 }
 
 /**
- * Base64 carries the file's magic bytes at its head, which is what decides the type when a provider
- * declares no format. Labelling a JPEG as PNG is not fatal in every renderer, so guessing is worse
- * than reading what is actually there.
+ * Base64 carries the file's magic bytes at its head, which decides the type when a provider declares
+ * no format: labelling a JPEG as PNG is not fatal everywhere, but guessing is worse than reading.
  */
 const mimeOfBytes = (data: string): string => {
   if (data.startsWith('/9j/')) {
@@ -185,9 +184,9 @@ const responsesImages = (chunk: Record<string, unknown>): ChatImage[] => {
 }
 
 /**
- * Whatever the protocol, as accepted pictures; a chunk that carries none answers an empty list.
- * `onRemoteImage` fires when a provider hands back a link instead of bytes — the caller decides
- * whether that is worth a log line, since a streaming response repeats the same chunk shape.
+ * Whatever the protocol, as accepted pictures. `onRemoteImage` fires when a provider hands back a link
+ * instead of bytes; the caller decides whether that is worth a log line, since a streaming response
+ * repeats the same chunk shape.
  */
 export const outputImagesOf = (
   chunk: unknown,

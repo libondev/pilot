@@ -4,11 +4,7 @@ import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 
-/**
- * A stored list of paths with a switch each — instruction files, skill sources, command sources. The
- * three sections differ in what they load and how they show it; the list itself, and the rules for
- * changing it, are the same, so they live here once.
- */
+/** A stored list of paths with a switch each, shared by the instruction, skill and command sections. */
 export type PathSourceSetting = 'commandSources' | 'instructionFiles' | 'skillSources'
 
 export const usePathSources = (
@@ -18,10 +14,9 @@ export const usePathSources = (
   const entries = computed<readonly PathSourceEntry[]>(() => appSettings.value[name])
   const paths = computed(() => entries.value.map((entry) => entry.path))
 
-  /** The section's one error slot: what it last failed at, cleared by the next call that works. */
   const error = ref('')
 
-  /** Runs a call and writes its reason into the section's one error slot; true when it failed. */
+  /** Runs a call and writes its reason into `error`; true when it failed. */
   const run = async (action: () => Promise<void>): Promise<boolean> => {
     try {
       await action()
@@ -34,8 +29,8 @@ export const usePathSources = (
   }
 
   /**
-   * Copied field by field: an array read out of reactive state carries proxies the IPC clone rejects.
-   * Every write below goes through it, which is what keeps that requirement in one place.
+   * Copied field by field: an array out of reactive state carries proxies the IPC clone rejects.
+   * Every write below goes through it, so that requirement lives in one place.
    */
   const plain = (list: readonly PathSourceEntry[]): PathSourceEntry[] =>
     list.map((entry) => ({ path: entry.path, enabled: entry.enabled }))

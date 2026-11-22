@@ -9,7 +9,7 @@ const props = defineProps<{
   image: ChatPicture
   alt?: string
   variant?: 'full' | 'thumb'
-  /** A picture in a set opens the whole set at its own index. */
+  /** Opens the whole set at this picture's index rather than only this picture. */
   openWith?: () => void
 }>()
 

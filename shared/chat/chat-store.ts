@@ -1,3 +1,4 @@
+import type { ToolMode } from '../tools/tool-catalog.js'
 import type {
   ChatContainer,
   ChatContainerKind,
@@ -21,6 +22,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { AppError } from '../core/app-error.js'
+import { isRecord } from '../core/guards.js'
+import { isToolMode } from '../tools/tool-catalog.js'
 import { chatDatabase, messagesColumns, sessionsColumns, transaction } from './chat-db.js'
 import { titleFromPrompt } from './chat-title.js'
 import {
@@ -32,17 +35,15 @@ import {
   parseChatTodos,
   parseChatUsageContext,
   parseChatUsageTotals,
+  parseModelValue,
   persistedPartOf,
 } from './chat.js'
 import { dropCheckpointsFrom } from './checkpoints.js'
 import { forgetDraftImages, pruneDraftImages } from './draft-images.js'
 import { parseWorkspaceRoots, readWorkspaceRoots } from './workspace-file.js'
 
-// Every row maps back to the same `ChatSession` shape the renderer already understands, so the IPC
-// contract did not change when the storage did.
-
-/** A stored summary. `running` and `waiting` are memory state, added by the main process on the way out. */
-export type ChatSessionRecord = Omit<ChatSessionSummary, 'running' | 'waiting'>
+/** Memory state added by the main process on the way out, never stored. */
+type ChatSessionRecord = Omit<ChatSessionSummary, 'running' | 'waiting'>
 
 type SessionRow = {
   id: string
@@ -53,10 +54,12 @@ type SessionRow = {
   provider_id: string
   model_id: string
   effort: string
+  agent_id: string | null
   todos: string | null
   system_prompt: string | null
   prompt_stamp: string | null
   tool_names: string | null
+  agent_tools: string | null
   context_summary: string | null
   context_compacted_seq: number | null
   context_compacted_at: string | null
@@ -80,6 +83,8 @@ type SummaryRow = {
 type DraftRow = {
   id: string
   container_id: string
+  agent_id: string | null
+  model: string | null
   html: string
   created_at: string
   updated_at: string
@@ -91,7 +96,6 @@ type ContainerRow = {
   name: string
   roots: string
   file: string | null
-  icon: string | null
   created_at: string
 }
 
@@ -147,8 +151,7 @@ const assertContainerId = (id: string) => {
 
 const roleOf = (value: string): ChatRole => (value === 'user' ? 'user' : 'assistant')
 
-// The column's check constraint is the only writer, so an unexpected value means a hand-edited file;
-// falling back to `default` leaves the endpoint's own preset rather than picking a level for it
+// An unexpected value means a hand-edited row; `default` leaves the endpoint's preset.
 const effortOf = (value: string): ChatEffortLevel =>
   isChatEffortLevel(value) ? value : defaultChatEffort
 
@@ -179,14 +182,13 @@ const usageOf = (row: MessageRow): ChatUsage | undefined => {
   }
 }
 
-// The plain text of a message, joined from its text parts — the only place the text is stored
+// The plain text lives only in the text parts
 const textContentOf = (parts: ChatPart[]) =>
   parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
 
 /**
- * The parts of a message as its row stores them: a picture's bytes move to `message_images` and the
- * JSON keeps the reference. `replace` drops the rows the message no longer has, which is what an edit
- * needs; a snapshot only adds what is new, so a picture is written once per run rather than per tick.
+ * A picture's bytes move to `message_images` and the JSON keeps the reference. `replace` drops the image
+ * rows first; `merge` only adds what is new, so a snapshot does not rewrite a picture every tick.
  */
 const storeParts = (
   db: DatabaseSync,
@@ -204,7 +206,6 @@ const storeParts = (
   )
 
   for (const part of parts) {
-    // A prompt's own picture, a reply's, or the ones a tool returned
     const pictures: readonly ChatPicture[] =
       part.type === 'tool'
         ? (part.images ?? [])
@@ -229,8 +230,7 @@ const storeParts = (
 const messageOf = (row: MessageRow): ChatMessage => {
   const usage = usageOf(row)
   const parts = parseChatParts(row.parts)
-  // A stopped run is not a failure, and the migration turned the rows that said so in their error
-  // into the mark, so the column is the only place a stop is read from
+  // A stopped run is not a failure: the column is the only place a stop is read from
   const stopped = Boolean(row.stopped)
   const error = row.error && !stopped ? row.error : undefined
 
@@ -258,8 +258,7 @@ const messageOf = (row: MessageRow): ChatMessage => {
   }
 }
 
-// A row with no parts and no note has nothing to render: a run stopped before its first token used
-// to leave one behind
+// A row with no parts and no note has nothing to render
 const isBlank = (message: ChatMessage) =>
   !message.parts?.length && !message.error && !message.interrupted && !message.stopped
 
@@ -284,7 +283,7 @@ const summaryOf = (row: SummaryRow): ChatSessionRecord => ({
 })
 
 const kindOf = (value: string): ChatContainerKind => {
-  if (value === 'folder' || value === 'workspace' || value === 'agent') {
+  if (value === 'folder' || value === 'workspace' || value === 'group') {
     return value
   }
 
@@ -299,16 +298,16 @@ const rootsOf = (value: string): WorkspaceRoot[] => {
   }
 }
 
-// A missing root only costs the workspace its path: the messages are in the database, so the
-// conversations stay readable and are only marked as detached from the disk.
+// A missing root only costs the workspace its path: the messages are in the database, so conversations
+// stay readable and are only marked as detached.
 const availableOf = ({ kind, roots }: { kind: ChatContainerKind; roots: WorkspaceRoot[] }) =>
-  kind === 'default' || kind === 'agent' || roots.some((root) => existsSync(root.path))
+  kind === 'default' || kind === 'group' || roots.some((root) => existsSync(root.path))
 
 const containerOf = (row: ContainerRow): ChatContainer => {
   const kind = kindOf(row.kind)
   const stored = rootsOf(row.roots)
-  // The workspace file is the source of truth, so a `folders` edit after the import is picked up on
-  // the next read. Unreadable files fall back to what was stored when they were last readable.
+  // The workspace file is the source of truth, so a `folders` edit is picked up on the next read. An
+  // unreadable file falls back to what was stored when it was last readable.
   const fresh = kind === 'workspace' && row.file ? readWorkspaceRoots(row.file) : null
   const roots = fresh ?? stored
 
@@ -318,18 +317,14 @@ const containerOf = (row: ContainerRow): ChatContainer => {
     name: row.name,
     roots,
     file: row.file,
-    icon: row.icon,
     createdAt: row.created_at,
     available: availableOf({ kind, roots }),
   }
 }
 
-const containerColumns = 'id, kind, name, roots, file, icon, created_at'
+const containerColumns = 'id, kind, name, roots, file, created_at'
 
-/**
- * A workspace can be removed between the moment a draft is opened and the moment it is sent. The
- * row would then name a container nothing lists, and the conversation would vanish from the tree.
- */
+/** A row that names a container nothing lists would vanish from the tree; it lands in the built-in one. */
 const liveContainerId = (db: DatabaseSync, id: string) =>
   id === defaultChatContainerId || db.prepare('select 1 from containers where id = ?').get(id)
     ? id
@@ -342,18 +337,14 @@ export const listChatContainers = (): ChatContainer[] =>
       .all() as ContainerRow[]
   ).map(containerOf)
 
-export type NewChatContainer = {
+type NewChatContainer = {
   kind: Exclude<ChatContainerKind, 'default'>
   name: string
   roots: WorkspaceRoot[]
   file: string | null
-  icon?: string | null
 }
 
-/**
- * A folder or workspace file is identified by its path, so opening the same one twice returns the
- * container that already exists instead of a second one holding half the conversations.
- */
+/** Opening the same folder or workspace file twice returns the container that already exists. */
 export const addChatContainer = (input: NewChatContainer): ChatContainer => {
   const db = chatDatabase()
   const roots = JSON.stringify(input.roots)
@@ -376,9 +367,9 @@ export const addChatContainer = (input: NewChatContainer): ChatContainer => {
   const now = new Date().toISOString()
 
   db.prepare(
-    `insert into containers (id, kind, name, roots, file, icon, created_at, updated_at)
-     values (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, input.kind, input.name, roots, input.file, input.icon ?? null, now, now)
+    `insert into containers (id, kind, name, roots, file, created_at, updated_at)
+     values (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(id, input.kind, input.name, roots, input.file, now, now)
 
   return containerOf({
     id,
@@ -386,7 +377,6 @@ export const addChatContainer = (input: NewChatContainer): ChatContainer => {
     name: input.name,
     roots,
     file: input.file,
-    icon: input.icon ?? null,
     created_at: now,
   })
 }
@@ -412,10 +402,7 @@ export const removeChatContainer = (id: string) =>
     db.prepare(`delete from containers where id = ? and kind <> 'default'`).run(containerId)
   })
 
-/**
- * Renames the container. The built-in default one is shown under a localized name rather than its
- * stored one, so it is left as it is for the same reason it cannot be removed.
- */
+/** The built-in one is shown under a localized name, so its stored name is left alone. */
 export const renameChatContainer = (id: string, name: string): ChatContainer => {
   const db = chatDatabase()
   const containerId = assertContainerId(id)
@@ -450,6 +437,8 @@ const draftOf = (row: DraftRow | undefined): ChatDraft | undefined => {
   return {
     id: row.id,
     containerId: row.container_id ?? defaultChatContainerId,
+    agentId: row.agent_id ?? null,
+    model: parseModelValue(row.model),
     html: row.html,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -460,9 +449,9 @@ type NewMessage = {
   id: string
   sessionId: string
   role: ChatRole
-  /** The plain text of the message, stored as its first text part. */
+  /** Stored as its first text part. */
   text: string
-  /** What the reader typed, when it differs from `text` (a `/` command and its expansion). */
+  /** When it differs from `text` (a `/` command and its expansion). */
   display?: string
   createdAt: string
   parts?: ChatPart[]
@@ -473,26 +462,24 @@ type NewMessage = {
   decodeMs?: number
   ttftMs?: number
   interrupted?: boolean
-  /** The user stopped this reply; it is still part of the conversation. */
   stopped?: boolean
   /** What this row sends to the model; null when it contributes no message of its own. */
   transcript?: string
-  /** False for the reply a run is still writing; finished by `finishRun`, by default. */
+  /** False for the reply a run is still writing. */
   finished?: boolean
-  /** Set on a regenerated reply: which answer it is, and how many the prompt has. */
+  /** Which answer it is, and how many the prompt has. */
   variantIndex?: number
   variantCount?: number
 }
 
-// `seq` is assigned inside the statement so two writers cannot read the same maximum and then both
-// insert it: the insert is atomic and the unique index fails the loser.
+// `seq` is assigned inside the statement so two writers cannot read the same maximum and both insert it.
 const insertMessage = (db: DatabaseSync, message: NewMessage) => {
   const parts = [
     ...(message.text ? [{ id: randomUUID(), type: 'text' as const, text: message.text }] : []),
     ...(message.parts ?? []),
   ]
   // The row names the picture parts, but the bytes can only be written once that row exists: their
-  // foreign key points at it. So the insert lands first and the blobs follow.
+  // foreign key points at it. The insert lands first, the blobs follow.
   const refs = parts.map(persistedPartOf)
 
   db.prepare(
@@ -532,11 +519,7 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
   storeParts(db, message.id, parts, 'merge')
 }
 
-/**
- * A compaction point is either complete or absent. A half-written one — an interrupted transaction
- * is not the only way to get one, a hand-edited database is another — is treated as absent, so the
- * conversation replays its full history instead of sending a summary of nothing.
- */
+/** Complete or absent: a half-written value reads as no compaction, so the full history replays. */
 const compactionOf = (row: SessionRow): ChatContextCompaction | undefined => {
   const { context_summary: summary, context_compacted_seq: seq, context_compacted_at: at } = row
   const estimated = row.context_estimated_tokens
@@ -548,11 +531,7 @@ const compactionOf = (row: SessionRow): ChatContextCompaction | undefined => {
   return { summary, compactedSeq: seq, compactedAt: at, estimatedTokens: estimated }
 }
 
-/**
- * One conversation, as the model would replay it. `unfinished` is the run engine's own door: the
- * reply being written sits in the table from the first token, and no other reader may see a bubble
- * the user is still watching arrive.
- */
+// `unfinished` is the run engine's own door: no other reader may see a still-arriving bubble
 export const readChatSession = (
   id: string,
   options: { unfinished?: boolean } = {},
@@ -560,7 +539,7 @@ export const readChatSession = (
   const db = chatDatabase()
   const row = db
     .prepare(
-      `select id, container_id, title, created_at, updated_at, provider_id, model_id, effort,
+      `select id, container_id, agent_id, title, created_at, updated_at, provider_id, model_id, effort,
               todos, context_summary, context_compacted_seq, context_compacted_at,
               context_estimated_tokens
          from sessions where id = ?`,
@@ -585,6 +564,7 @@ export const readChatSession = (
   return {
     id: row.id,
     containerId: row.container_id,
+    agentId: row.agent_id ?? null,
     title: row.title,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -605,7 +585,7 @@ export const sessionUpdatedAt = (id: string): string | undefined => {
   return row?.updated_at
 }
 
-/** The reply row a run writes into; its parts exist before the run ends, which is what a live window reads. */
+/** Its parts exist before the run ends, which is what a live window reads. */
 export const replyMessageIdOf = (runId: string): string | undefined => {
   const row = chatDatabase().prepare('select message_id from runs where id = ?').get(runId) as
     | { message_id: string }
@@ -625,20 +605,14 @@ export const readMessageImage = (messageId: string, partId: string): ChatImage |
     : undefined
 }
 
-/**
- * The bytes of one of a message's pictures. A part read back from a row names the picture; the one
- * the run is still holding carries it, so no read is needed for a picture that never reached disk yet.
- */
+/** A row part names the picture; a live one carries it, so no read is needed before it reaches disk. */
 export const readPartImage = (messageId: string, part: ChatPicture): ChatImage | undefined =>
   part.data === undefined
     ? readMessageImage(messageId, part.id)
     : { data: part.data, mimeType: part.mimeType }
 
-// Ordered by creation, not by activity: a conversation keeps its place when it is answered, which is
-// what makes a long list stay navigable.
-// Archived conversations stay in the list, flagged: the sidebar filters them rather than dropping
-// them, because the renderer needs them to offer a way back. Drafts are not listed: a New chat is
-// reached through its workspace, and its row holds only the unsent text.
+// Ordered by creation, not activity: a conversation keeps its place when it is answered. Archived ones
+// stay listed so the renderer can offer a way back; drafts are not listed.
 export const listChatSessions = (): ChatSessionRecord[] => {
   const rows = chatDatabase()
     .prepare(
@@ -652,50 +626,39 @@ export const listChatSessions = (): ChatSessionRecord[] => {
   return rows.map(summaryOf)
 }
 
-/**
- * Records that the user has seen the conversation's latest reply. The guard keeps opening a
- * conversation that is already read from committing, which is the common case.
- */
+/** The guard keeps opening an already-read conversation from committing, which is the common case. */
 export const markSessionRead = (id: string) =>
   chatDatabase()
     .prepare('update sessions set unread = 0 where id = ? and unread <> 0')
     .run(assertSessionId(id))
 
-/** Hides a conversation from the list without touching its messages, or brings it back. */
 export const archiveChatSession = (id: string, archived: boolean) => {
   chatDatabase()
     .prepare('update sessions set archived_at = ? where id = ?')
     .run(archived ? new Date().toISOString() : null, assertSessionId(id))
 }
 
-/** Swaps the model without touching `updated_at`: only a message makes a conversation newer. */
+/** Only a message makes a conversation newer, so the model swap leaves `updated_at` alone. */
 export const updateSessionModel = (id: string, model: ChatModelRef) => {
   chatDatabase()
     .prepare('update sessions set model_id = ?, provider_id = ? where id = ?')
     .run(model.modelId, model.providerId, assertSessionId(id))
 }
 
-/** Same rule as the model: the next request uses it, the conversation does not become newer. */
 export const updateSessionEffort = (id: string, effort: ChatEffortLevel) => {
   chatDatabase()
     .prepare('update sessions set effort = ? where id = ?')
     .run(effort, assertSessionId(id))
 }
 
-/**
- * The todoList tool's plan, replaced whole on every call. Like the model and the effort, it is not a
- * message: writing it leaves the conversation's place in the list alone.
- */
+/** Replaced whole on every call; like the model and the effort, it leaves the list order alone. */
 export const updateSessionTodos = (id: string, todos: readonly ChatTodo[]) => {
   chatDatabase()
     .prepare('update sessions set todos = ? where id = ?')
     .run(todos.length ? JSON.stringify(todos) : null, assertSessionId(id))
 }
 
-/**
- * The prompt this conversation was started with. Null for one that never ran, which is what lets the
- * next run build and store it; every later turn reads it back instead of rebuilding.
- */
+/** Null for a conversation that never ran, which lets the next run build and store it. */
 export const readSessionSystemPrompt = (id: string): string | null => {
   const row = chatDatabase()
     .prepare('select system_prompt from sessions where id = ?')
@@ -704,11 +667,7 @@ export const readSessionSystemPrompt = (id: string): string | null => {
   return row?.system_prompt ?? null
 }
 
-/**
- * Every stored transcript of a conversation, keyed by the row that owns it. Read separately from
- * `readChatSession` because the renderer never needs it: it is what the model is sent, not what the
- * conversation shows.
- */
+/** Read apart from `readChatSession`: it is what the model is sent, not what the conversation shows. */
 export const readSessionTranscript = (sessionId: string): Map<string, string | null> => {
   const rows = chatDatabase()
     .prepare('select id, transcript from messages where session_id = ?')
@@ -717,7 +676,6 @@ export const readSessionTranscript = (sessionId: string): Map<string, string | n
   return new Map(rows.map((row) => [row.id, row.transcript]))
 }
 
-/** Which build wrote the frozen prompt. Null on a conversation from before the stamp was tracked. */
 export const readSessionPromptStamp = (id: string): string | null => {
   const row = chatDatabase()
     .prepare('select prompt_stamp from sessions where id = ?')
@@ -726,22 +684,18 @@ export const readSessionPromptStamp = (id: string): string | null => {
   return row?.prompt_stamp ?? null
 }
 
-/**
- * Drops the frozen prompt and tool list so the next run rebuilds both from the settings of that
- * moment. Only legal while the conversation has no run in flight.
- */
+/** Only legal while the conversation has no run in flight. */
 export const clearSessionFrozenContext = (id: string) => {
   chatDatabase()
     .prepare(
-      'update sessions set system_prompt = null, tool_names = null, prompt_stamp = null where id = ?',
+      `update sessions
+          set system_prompt = null, tool_names = null, prompt_stamp = null, agent_tools = null
+        where id = ?`,
     )
     .run(assertSessionId(id))
 }
 
-/**
- * Drops the frozen prompt of every conversation in a container. The tool list is kept: it does not
- * depend on the folder, only the prompt does.
- */
+/** Only the prompt depends on the folder, so the tool list is kept. */
 export const clearContainerFrozenContext = (containerId: string) =>
   chatDatabase()
     .prepare('update sessions set system_prompt = null, prompt_stamp = null where container_id = ?')
@@ -754,11 +708,7 @@ export const updateSessionSystemPrompt = (id: string, prompt: string, stamp: str
     .run(prompt, stamp, assertSessionId(id))
 }
 
-/**
- * The tool declarations this conversation was started with, in order. Null for one that never ran,
- * which is what lets the next run decide them; every later turn replays the same list so the request
- * prefix never changes. A conversation that only ever wrote something unreadable reads as null too.
- */
+/** Null when the conversation never ran, which lets the next run decide them; later turns replay this list. */
 export const readSessionToolNames = (id: string): string[] | null => {
   const row = chatDatabase()
     .prepare('select tool_names from sessions where id = ?')
@@ -785,11 +735,44 @@ export const updateSessionToolNames = (id: string, names: readonly string[]) => 
     .run(JSON.stringify(names), assertSessionId(id))
 }
 
-/**
- * Replaces the compaction point in one statement. The guard makes it forward-only: two compacting
- * callers that both read the old point cannot leave the newer summary with the older one's seq, and
- * a reply that lands meanwhile is still above the new point. Returns whether the row was written.
- */
+/** Null for a plain workspace and for an agent conversation that never ran: both use the live toggles. */
+export const readSessionAgentTools = (id: string): Record<string, ToolMode> | null => {
+  const row = chatDatabase()
+    .prepare('select agent_tools from sessions where id = ?')
+    .get(assertSessionId(id)) as { agent_tools: string | null } | undefined
+
+  if (!row?.agent_tools) {
+    return null
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(row.agent_tools)
+
+    if (!isRecord(parsed)) {
+      return null
+    }
+
+    const modes: Record<string, ToolMode> = {}
+
+    for (const [name, mode] of Object.entries(parsed)) {
+      if (isToolMode(mode)) {
+        modes[name] = mode
+      }
+    }
+
+    return modes
+  } catch {
+    return null
+  }
+}
+
+export const updateSessionAgentTools = (id: string, modes: Record<string, ToolMode>) => {
+  chatDatabase()
+    .prepare('update sessions set agent_tools = ? where id = ?')
+    .run(JSON.stringify(modes), assertSessionId(id))
+}
+
+/** Forward-only, so two callers that read the old point cannot leave the newer summary with the older seq. */
 export const updateSessionCompaction = (id: string, compaction: ChatContextCompaction): boolean => {
   const result = chatDatabase()
     .prepare(
@@ -811,10 +794,8 @@ export const updateSessionCompaction = (id: string, compaction: ChatContextCompa
 }
 
 /**
- * Where the replay stops keeping tool output whole, as the last seq it replaces; 0 means nothing is
- * pruned yet. It is stored rather than recomputed per turn so the rewrite stays at the same place:
- * providers cache a request by prefix, and moving the placeholder one turn forward would change
- * bytes in the middle of every following request.
+ * The last seq the replay replaces; 0 prunes nothing. Stored rather than recomputed: moving it would
+ * change bytes mid-prefix and end the provider's cache.
  */
 export const readSessionPruneBefore = (id: string): number => {
   const row = chatDatabase()
@@ -824,7 +805,7 @@ export const readSessionPruneBefore = (id: string): number => {
   return row?.prune_before_seq ?? 0
 }
 
-/** Forward only: a boundary never has to move back, and a smaller one would un-prune bytes. */
+/** Forward only: a smaller boundary would un-prune bytes. */
 export const updateSessionPruneBefore = (id: string, seq: number) => {
   chatDatabase()
     .prepare(
@@ -834,7 +815,6 @@ export const updateSessionPruneBefore = (id: string, seq: number) => {
     .run(seq, assertSessionId(id), seq)
 }
 
-/** A rename is not a message either: the conversation keeps its place in the list. */
 export const renameChatSession = (id: string, title: string): ChatSession => {
   const session = readChatSession(id)
 
@@ -851,15 +831,14 @@ export const deleteChatSession = (id: string) => {
   const db = chatDatabase()
   const sessionId = assertSessionId(id)
 
-  // Unsent text has no foreign key to the session, so it has to go explicitly; messages, runs and
-  // chunks follow through `on delete cascade`.
+  // Unsent text has no foreign key to the session; messages and runs follow `on delete cascade`.
   db.prepare('delete from drafts where id = ?').run(sessionId)
   db.prepare('delete from sessions where id = ?').run(sessionId)
   // The pictures of that unsent text are files, which no foreign key reaches
   forgetDraftImages(sessionId)
 }
 
-const draftColumns = 'id, container_id, html, created_at, updated_at'
+const draftColumns = 'id, container_id, agent_id, model, html, created_at, updated_at'
 
 export const readChatDraft = (id: string): ChatDraft | undefined =>
   draftOf(
@@ -868,17 +847,18 @@ export const readChatDraft = (id: string): ChatDraft | undefined =>
       .get(assertSessionId(id)) as DraftRow | undefined,
   )
 
-/**
- * The box of one conversation, as its mention HTML; an empty box drops the row, because the text is
- * all it holds. The workspace is written on the insert only: a draft keeps the one it was opened
- * in, and one removed afterwards is stored under the built-in workspace rather than under an id
- * nothing lists.
- */
-export const saveChatDraft = (id: string, html: string, containerId: string) => {
+/** An empty box with no agent picked drops the row; the workspace is written on the insert only. */
+export const saveChatDraft = (
+  id: string,
+  html: string,
+  containerId: string,
+  agentId: string | null = null,
+  model: ChatModelRef | null = null,
+) => {
   const db = chatDatabase()
   const sessionId = assertSessionId(id)
 
-  if (!html) {
+  if (!html && !agentId) {
     db.prepare('delete from drafts where id = ?').run(sessionId)
 
     return
@@ -887,42 +867,41 @@ export const saveChatDraft = (id: string, html: string, containerId: string) => 
   const now = new Date().toISOString()
 
   db.prepare(
-    `insert into drafts (id, container_id, html, created_at, updated_at) values (?, ?, ?, ?, ?)
-     on conflict (id) do update set html = excluded.html, updated_at = excluded.updated_at`,
-  ).run(sessionId, liveContainerId(db, containerId), html, now, now)
+    `insert into drafts (id, container_id, agent_id, model, html, created_at, updated_at)
+     values (?, ?, ?, ?, ?, ?, ?)
+     on conflict (id) do update
+       set agent_id = excluded.agent_id, model = excluded.model, html = excluded.html,
+           updated_at = excluded.updated_at`,
+  ).run(
+    sessionId,
+    liveContainerId(db, containerId),
+    agentId,
+    model ? `${model.providerId}/${model.modelId}` : null,
+    html,
+    now,
+    now,
+  )
 }
 
-/**
- * Abandoned drafts are the one kind of row nothing else cleans up: a conversation deletes its draft
- * when the first message is sent, and deleting a conversation takes its box with it.
- */
+/** Nothing else cleans these up: a conversation deletes its draft on its first message. */
 export const pruneChatDrafts = () => {
   chatDatabase()
     .prepare('delete from drafts where updated_at < ?')
     .run(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
-  // Same window for the pictures, which no row owns once its draft is gone
   pruneDraftImages(30 * 24 * 60 * 60 * 1000)
 }
 
-export type BeginRunInput = {
+type BeginRunInput = {
   sessionId: string
   runId: string
   /** Generated before the request starts, so recovery and retries cannot create a duplicate reply. */
   replyId: string
   /** May be empty: a prompt that carries images needs no words. */
   prompt: string
-  /** What the box showed, when it differs from `prompt`: a `/` command and its expansion. */
   display?: string
-  /** Stored on the prompt's row as parts, which is also what the replay reads them back from. */
   images?: readonly ChatImage[]
 }
 
-/**
- * The reply row, opened empty the moment the run starts. Everything that reads a conversation then
- * sees the same history the request is built from: the run only ever appends to a row that is
- * already there, so a request rebuilt mid-turn — a compaction, a retry — needs no splice.
- */
-/** A prompt's images as stored parts; the id is generated here because every part is keyed by one. */
 const partsOfImages = (images: readonly ChatImage[] | undefined): ChatPart[] =>
   (images ?? []).map((image) => ({
     id: randomUUID(),
@@ -932,7 +911,10 @@ const partsOfImages = (images: readonly ChatImage[] | undefined): ChatPart[] =>
     ...(image.name ? { name: image.name } : {}),
   }))
 
-// Stamped from the session row at open: that is the model this run reads and uses
+/**
+ * Opened empty when the run starts, so the run only appends to a row already there and a request rebuilt
+ * mid-turn needs no splice.
+ */
 const openReply = (
   db: DatabaseSync,
   reply: { id: string; sessionId: string; createdAt: string },
@@ -952,11 +934,7 @@ const openReply = (
   })
 }
 
-/**
- * Writes the user message and the run lease together. If the process dies at any point after this
- * returns, the pair is either both on disk or neither is — there is no state where a lease refers to
- * a message that was never saved.
- */
+/** The user message and the run lease land together, so a lease never refers to an unsaved message. */
 const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
   const sessionId = assertSessionId(input.sessionId)
   const session = db.prepare('select title from sessions where id = ?').get(sessionId) as
@@ -968,8 +946,6 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
   }
 
   const now = new Date().toISOString()
-  // The store owns what gets persisted, so the prompt is normalised here rather than trusting every
-  // caller to have trimmed it already.
   const prompt = input.prompt.trim()
   const title = session.title || titleFromPrompt(prompt)
 
@@ -983,8 +959,7 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
     ...(input.images?.length ? { parts: partsOfImages(input.images) } : {}),
   })
 
-  // A new message makes the conversation live again, so an archived one comes back to the list.
-  // Writing a message also means the user has read whatever was there before it.
+  // A new message also means the user read whatever was there before it.
   db.prepare(
     `update sessions set title = ?, updated_at = ?, archived_at = null, unread = 0
       where id = ?`,
@@ -1007,10 +982,7 @@ export const beginRun = (input: BeginRunInput) =>
 
 // --- regenerate and edit -------------------------------------------------------------------------
 
-/**
- * Drops compaction once the summary covers messages the cut removed: the model would otherwise read
- * a summary of things it can no longer see. A summary still covering existing messages stays.
- */
+/** Drops a summary covering messages the cut removed: the model would read a summary of what it cannot see. */
 const dropStaleCompaction = (db: DatabaseSync, sessionId: string) => {
   db.prepare(
     `update sessions set context_summary = null, context_compacted_seq = null,
@@ -1021,8 +993,8 @@ const dropStaleCompaction = (db: DatabaseSync, sessionId: string) => {
 }
 
 /**
- * Drops a summary that covers `seq`: the text it replaced is no longer what the row holds. A summary
- * ending above the message still describes a prefix the change never touched, so it stays.
+ * Drops a summary that ends at or above `seq`, whose text is no longer what the row holds; one ending
+ * above the message describes a prefix the change never touched.
  */
 const dropCompactionCovering = (db: DatabaseSync, sessionId: string, seq: number) => {
   db.prepare(
@@ -1032,7 +1004,7 @@ const dropCompactionCovering = (db: DatabaseSync, sessionId: string, seq: number
   ).run(sessionId, seq)
 }
 
-/** Keeps the prune boundary inside what a cut left behind; a boundary of 0 prunes nothing. */
+/** Keeps the prune boundary inside what a cut left behind. */
 const clampPruneBefore = (db: DatabaseSync, sessionId: string, seq: number) => {
   const boundary = Math.max(0, seq)
 
@@ -1042,7 +1014,6 @@ const clampPruneBefore = (db: DatabaseSync, sessionId: string, seq: number) => {
   ).run(boundary, sessionId, boundary)
 }
 
-/** Marks the conversation live again, the way a fresh message would; a todo list is left as it is. */
 const touchSession = (db: DatabaseSync, sessionId: string) => {
   db.prepare('update sessions set updated_at = ?, archived_at = null, unread = 0 where id = ?').run(
     new Date().toISOString(),
@@ -1068,7 +1039,7 @@ const openRunLease = (
 
 // --- duplicate and fork --------------------------------------------------------------------------
 
-export type DuplicateSessionInput = {
+type DuplicateSessionInput = {
   sourceId: string
   /** Fresh id for the copy, generated before the transaction starts. */
   newId: string
@@ -1076,12 +1047,7 @@ export type DuplicateSessionInput = {
   untilSeq?: number
 }
 
-/**
- * Copies a conversation, or forks one at a message: a new session receives its own rows up to
- * `untilSeq`. Messages get fresh ids — the primary key is global — and the run history stays behind,
- * since it describes runs of the source. A compaction point is kept only while it still covers
- * messages the copy owns; a fork above it loses the summary, like any cut would.
- */
+/** Messages get fresh ids (the primary key is global); a compaction point survives only if the copy owns it. */
 export const duplicateSession = (input: DuplicateSessionInput) =>
   transaction(() => {
     const db = chatDatabase()
@@ -1094,6 +1060,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
           system_prompt: string | null
           prompt_stamp: string | null
           tool_names: string | null
+          agent_tools: string | null
           context_summary: string | null
           context_compacted_seq: number | null
           context_compacted_at: string | null
@@ -1108,13 +1075,12 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
     const untilSeq = input.untilSeq ?? Number.MAX_SAFE_INTEGER
     const now = new Date().toISOString()
     const title = source.title ? `forked · ${source.title}` : source.title
-    // A summary covering messages the copy does not own is dropped, the way any cut past it would
     const compacted = source.context_compacted_seq
     const keepCompaction = compacted !== null && compacted <= untilSeq
 
     db.prepare(
       `insert into sessions (${sessionsColumns})
-       values (?, ?, ?, ?, null, null, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       values (?, ?, ?, ?, null, null, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       input.newId,
       title,
@@ -1124,10 +1090,12 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       source.model_id,
       source.effort,
       source.container_id,
+      source.agent_id,
       source.todos,
       source.system_prompt,
       source.prompt_stamp,
       source.tool_names,
+      source.agent_tools,
       keepCompaction ? source.context_summary : null,
       keepCompaction ? source.context_compacted_seq : null,
       keepCompaction ? source.context_compacted_at : null,
@@ -1180,11 +1148,9 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
         row.duration_ms,
         row.decode_ms,
         row.ttft_ms,
-        // The select only takes finished rows, so the copy writes the same value the default would
         1,
         row.variant_index,
         row.variant_count,
-        // The copy replays the same messages: its part ids are kept, so the refs still resolve
         row.transcript,
         row.display,
       )
@@ -1230,7 +1196,7 @@ type ReplySnapshot = {
   providerId?: string
   modelId?: string
   parts?: ChatPart[]
-  /** The messages this answer sent; an archived answer comes back with the history it had. */
+  /** An archived answer comes back with the history it had. */
   transcript?: string
   error?: string
   interrupted?: boolean
@@ -1251,6 +1217,9 @@ export type ChatArchive = {
     providerId: string
     modelId: string
     effort: ChatEffortLevel
+    /** Absent in files written before the agent mode was stored. */
+    agentId?: string
+    agentTools?: string
     todos?: ChatTodo[]
     systemPrompt?: string
     promptStamp?: string
@@ -1262,9 +1231,8 @@ export type ChatArchive = {
     providerId?: string
     modelId?: string
     parts: ChatPart[]
-    /** What the row sends to the model; absent from a file written before it was stored. */
+    /** Absent from a file written before it was stored. */
     transcript?: string
-    /** The prompt as it was shown, when that differs from what was sent. */
     display?: string
     createdAt: string
     error?: string
@@ -1358,9 +1326,8 @@ const attachImages = (
 }
 
 /**
- * Writes one conversation as plain JSON: ids are dropped and seq is kept, so a variant can still name
- * the prompt it answers. Picture bytes travel inside the parts that reference them, which is the one
- * shape both a stored message and a snapshot can restore from.
+ * ids are dropped and seq kept so a variant can still name its prompt. Picture bytes travel inside the
+ * parts that reference them.
  */
 export const exportChatSession = (sessionId: string): ChatArchive => {
   const db = chatDatabase()
@@ -1447,6 +1414,8 @@ export const exportChatSession = (sessionId: string): ChatArchive => {
       providerId: session.provider_id,
       modelId: session.model_id,
       effort: effortOf(session.effort),
+      ...(session.agent_id ? { agentId: session.agent_id } : {}),
+      ...(session.agent_tools ? { agentTools: session.agent_tools } : {}),
       ...(todos?.length ? { todos } : {}),
       ...(session.system_prompt ? { systemPrompt: session.system_prompt } : {}),
       ...(session.prompt_stamp ? { promptStamp: session.prompt_stamp } : {}),
@@ -1457,10 +1426,7 @@ export const exportChatSession = (sessionId: string): ChatArchive => {
   }
 }
 
-/**
- * Creates a conversation from a file: every id is fresh, seq is reassigned in file order, and the
- * variants' prompt names are remapped. Pictures are written back from the parts that carry them.
- */
+/** Every id is fresh and the variants' prompt seqs are remapped. */
 export const importChatSession = (archive: ChatArchive, fallbackTitle: string): string =>
   transaction(() => {
     const db = chatDatabase()
@@ -1471,9 +1437,11 @@ export const importChatSession = (archive: ChatArchive, fallbackTitle: string): 
     db.prepare(
       `insert into sessions
          (id, container_id, title, created_at, updated_at, archived_at, run_status, unread,
-          provider_id, model_id, effort, todos, system_prompt, prompt_stamp, tool_names,
-          context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens)
-       values (?, ?, ?, ?, ?, null, null, 0, ?, ?, ?, ?, ?, ?, ?, null, null, null, null)`,
+          provider_id, model_id, effort, agent_id, agent_tools, todos, system_prompt, prompt_stamp,
+          tool_names, context_summary, context_compacted_seq, context_compacted_at,
+          context_estimated_tokens)
+       values (?, ?, ?, ?, ?, null, null, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+               null, null, null, null)`,
     ).run(
       id,
       defaultChatContainerId,
@@ -1483,6 +1451,8 @@ export const importChatSession = (archive: ChatArchive, fallbackTitle: string): 
       archive.session.providerId,
       archive.session.modelId,
       effortOf(archive.session.effort),
+      archive.session.agentId ?? null,
+      archive.session.agentTools ?? null,
       archive.session.todos ? JSON.stringify(archive.session.todos) : null,
       archive.session.systemPrompt ?? null,
       archive.session.promptStamp ?? null,
@@ -1605,10 +1575,7 @@ const snapshotOf = (row: MessageRow): ReplySnapshot => {
   }
 }
 
-/**
- * Keeps the answer a regenerate or a switch is about to replace. An empty answer is not worth a
- * snapshot: there is nothing to go back to, and a blank variant would render as a broken version.
- */
+/** An empty answer is not worth a snapshot: nothing to go back to, and it would render as a broken version. */
 const archiveReply = (db: DatabaseSync, sessionId: string, promptId: string, row: MessageRow) => {
   if (!row.parts && !row.error && !row.stopped && !row.interrupted) {
     return
@@ -1632,7 +1599,7 @@ const archiveReply = (db: DatabaseSync, sessionId: string, promptId: string, row
   )
 }
 
-/** Writes a snapshot back into the live row; its picture rows are kept, so `merge` is the mode. */
+/** Its picture rows are kept, hence `merge`. */
 const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnapshot) => {
   const usage = snapshot.usage
 
@@ -1665,10 +1632,6 @@ const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnaps
   )
 }
 
-/**
- * A run that produced nothing after a regenerate still has the answer it replaced archived. Putting
- * it back is better than an empty bubble or a missing reply, which would leave the prompt unanswered.
- */
 const restoreArchivedReply = (db: DatabaseSync, run: RunRow) => {
   const row = db
     .prepare('select id, seq from messages where id = ? and session_id = ?')
@@ -1709,11 +1672,7 @@ const restoreArchivedReply = (db: DatabaseSync, run: RunRow) => {
   return true
 }
 
-/**
- * Regenerate: the last reply runs again and the answer it held is archived first. The row is reused
- * rather than cut and re-inserted, so its pictures, seq and checkpoints stay put and the new answer
- * becomes the next version. Archived answers are keyed by the prompt, which a regenerate keeps.
- */
+/** The row is reused, so its pictures, seq and checkpoints stay put and the new answer is the next version. */
 export const beginRegenerateRun = (input: { sessionId: string; runId: string }) =>
   transaction(() => {
     const db = chatDatabase()
@@ -1760,10 +1719,7 @@ export const beginRegenerateRun = (input: { sessionId: string; runId: string }) 
     return last.id
   })
 
-/**
- * Moves the live row to the previous or next archived answer. The row stays the same, so the
- * conversation keeps its order and a run started afterwards still writes into it.
- */
+/** The row stays the same, so a run started afterwards still writes into it. */
 export const switchReplyVariant = (input: {
   sessionId: string
   messageId: string
@@ -1811,7 +1767,6 @@ export const switchReplyVariant = (input: {
       return
     }
 
-    // The answer being left becomes the archived one for its index
     archiveReply(db, sessionId, promptId, row)
     applySnapshot(db, row.id, snapshot)
     db.prepare('update messages set variant_index = ?, variant_count = ? where id = ?').run(
@@ -1823,8 +1778,7 @@ export const switchReplyVariant = (input: {
       'delete from reply_variants where session_id = ? and prompt_id = ? and variant_index = ?',
     ).run(sessionId, promptId, index)
 
-    // An answer inside the summarized prefix was written into the summary as it stood then; the
-    // summary would keep describing a reply the conversation no longer shows
+    // An answer inside the summarized prefix was written into the summary as it stood then
     dropCompactionCovering(db, sessionId, row.seq)
 
     db.prepare('update sessions set updated_at = ? where id = ?').run(
@@ -1834,11 +1788,8 @@ export const switchReplyVariant = (input: {
   })
 
 /**
- * Continue: the last reply keeps its row and its text; the run appends what comes next. A run lease
- * is opened against the existing row, so recovery and the live state read the same reply.
- *
- * A stopped reply is the ordinary case here: the reader stopped it and now wants the rest. One cut
- * short by the app closing is not, since its text may end mid-token and nobody chose to end it.
+ * The lease is opened against the existing row, so recovery and the live state read the same reply; a
+ * reply cut short by the app closing may end mid-token and is not resumable.
  */
 export const beginContinueRun = (input: { sessionId: string; runId: string }) =>
   transaction(() => {
@@ -1863,8 +1814,7 @@ export const beginContinueRun = (input: { sessionId: string; runId: string }) =>
 
     touchSession(db, sessionId)
 
-    // The usage and the clock come along so the reply keeps one set of totals and one rate across
-    // both halves of its text
+    // So the reply keeps one set of totals and one rate across both halves of its text
     return {
       replyId: last.id,
       parts: parseChatParts(last.parts) ?? [],
@@ -1873,19 +1823,16 @@ export const beginContinueRun = (input: { sessionId: string; runId: string }) =>
     }
   })
 
-/**
- * Edit and resend: the prompt is replaced in place and every message after it is cut. Works for any
- * prompt in the history; the UI only offers the last one.
- */
+/** Replaces the prompt in place and cuts every message after it; the UI only offers the last prompt. */
 export const beginEditRun = (input: {
   sessionId: string
   messageId: string
   runId: string
   replyId: string
   text: string
-  /** What the box showed, when it differs from `text`: a `/` command and its expansion. */
+  /** A `/` command and its expansion. */
   display?: string
-  /** The prompt's images as the box holds them: an edit replaces the row's parts with these. */
+  /** An edit replaces the row's parts with these. */
   images?: readonly ChatImage[]
 }) =>
   transaction(() => {
@@ -1916,16 +1863,14 @@ export const beginEditRun = (input: {
       sessionId,
       input.messageId,
     )
-    // The turns above this prompt are gone, so their snapshots have nothing left to roll back to
     dropCheckpointsFrom(sessionId, row.seq + 1)
-    // New messages reuse the seqs this cut freed; a boundary past them would prune them on arrival
     clampPruneBefore(db, sessionId, row.seq)
     touchSession(db, sessionId)
     dropStaleCompaction(db, sessionId)
     openRunLease(db, input)
   })
 
-/** Rollback: removes the prompt and everything after it; the prompt goes back to the composer. */
+/** Removes the prompt and everything after it; the prompt goes back to the composer. */
 export const rollbackToPrompt = (input: { sessionId: string; messageId: string }) =>
   transaction(() => {
     const db = chatDatabase()
@@ -1941,30 +1886,26 @@ export const rollbackToPrompt = (input: { sessionId: string; messageId: string }
     db.prepare('delete from messages where session_id = ? and seq >= ?').run(sessionId, row.seq)
     // New messages reuse the seqs this cut freed; a boundary past them would prune them on arrival
     clampPruneBefore(db, sessionId, row.seq - 1)
-    // The prompt itself is gone: nothing can be rewound to these snapshots any more
     dropCheckpointsFrom(sessionId, row.seq)
     touchSession(db, sessionId)
     dropStaleCompaction(db, sessionId)
   })
 
-export type StartSessionInput = {
+type StartSessionInput = {
   id: string
   containerId: string
+  /** null is the built-in behaviour. */
+  agentId?: string | null
   model: ChatModelRef
   effort: ChatEffortLevel
   prompt: string
-  /** What the box showed, when it differs from `prompt`: a `/` command and its expansion. */
   display?: string
   images?: readonly ChatImage[]
   runId: string
   replyId: string
 }
 
-/**
- * Creates the conversation and its first turn in one transaction. That is what keeps an empty
- * conversation from ever existing: until this runs there is only a draft row, so a process that dies
- * between "New chat" and the first message leaves nothing behind that looks like a conversation.
- */
+/** One transaction, so an empty conversation never exists: until this runs there is only a draft. */
 export const startSession = (input: StartSessionInput) => {
   const begun = transaction(() => {
     const db = chatDatabase()
@@ -1974,11 +1915,12 @@ export const startSession = (input: StartSessionInput) => {
     // `or ignore`: a second submit for the same id must reuse the row, not fail or replace its model
     db.prepare(
       `insert or ignore into sessions
-         (id, container_id, title, created_at, updated_at, provider_id, model_id, effort)
-       values (?, ?, '', ?, ?, ?, ?, ?)`,
+         (id, container_id, agent_id, title, created_at, updated_at, provider_id, model_id, effort)
+       values (?, ?, ?, '', ?, ?, ?, ?, ?)`,
     ).run(
       id,
       liveContainerId(db, assertContainerId(input.containerId)),
+      input.agentId ?? null,
       now,
       now,
       input.model.providerId,
@@ -1995,7 +1937,6 @@ export const startSession = (input: StartSessionInput) => {
       ...(input.images ? { images: input.images } : {}),
     })
 
-    // The draft has become a conversation; its row must not outlive it
     db.prepare('delete from drafts where id = ?').run(id)
 
     return begun
@@ -2008,10 +1949,8 @@ export const startSession = (input: StartSessionInput) => {
 }
 
 /**
- * The parts streamed so far, as one row per run. A tool output or a thinking block never reaches
- * chunks, so this is what lets a recovered reply show the steps it took instead of a wall of text,
- * and it is also where the text itself lives. Replaced whole rather than appended: a snapshot is
- * the whole story, and thinking and tool steps are not append-only.
+ * A tool output or a thinking block never reaches the transcript, so this is where the text lives and
+ * what lets a recovered reply show its steps. Replaced whole.
  */
 export const saveReplyParts = (runId: string, parts: readonly ChatPart[]) => {
   const db = chatDatabase()
@@ -2030,9 +1969,8 @@ export const saveReplyParts = (runId: string, parts: readonly ChatPart[]) => {
 }
 
 /**
- * What the run has sent so far, as one column on the reply row. Written at every round boundary and
- * once more when the answer ends: the row's transcript is the history the next turn replays, so it
- * has to be complete before the request that needs it, never rebuilt from the parts afterwards.
+ * Written at every round boundary: the transcript is the history the next turn replays, never rebuilt
+ * from the parts.
  */
 export const saveReplyTranscript = (runId: string, transcript: string | null) => {
   const db = chatDatabase()
@@ -2047,7 +1985,6 @@ export const saveReplyTranscript = (runId: string, transcript: string | null) =>
   db.prepare('update messages set transcript = ? where id = ?').run(transcript, row.message_id)
 }
 
-/** The messages a reply has sent so far. A continue reads them back and appends to them. */
 export const readReplyTranscript = (runId: string): string | null => {
   const row = chatDatabase()
     .prepare(
@@ -2060,16 +1997,15 @@ export const readReplyTranscript = (runId: string): string | null => {
   return row?.transcript ?? null
 }
 
-/** A prompt's own turn, written before the first request so the run reads back what it sends. */
 export const savePromptTranscript = (messageId: string, transcript: string | null) => {
   chatDatabase()
     .prepare('update messages set transcript = ? where id = ?')
     .run(transcript, messageId)
 }
 
-export type RunOutcome = 'done' | 'error' | 'aborted'
+type RunOutcome = 'done' | 'error' | 'aborted'
 
-export type FinishRunInput = {
+type FinishRunInput = {
   runId: string
   parts?: ChatPart[]
   /** The messages this reply sent, ending with the answer it produced. */
@@ -2084,11 +2020,7 @@ export type FinishRunInput = {
   read?: boolean
 }
 
-/**
- * Closes the reply the run was writing and the lease together. The row already exists, so this is
- * the moment it stops being provisional: the final parts replace whatever the snapshots had written,
- * and the row joins the conversation every reader sees.
- */
+/** The final parts replace whatever the snapshots had written. */
 export const finishRun = (input: FinishRunInput) =>
   transaction(() => {
     const db = chatDatabase()
@@ -2097,7 +2029,6 @@ export const finishRun = (input: FinishRunInput) =>
       .get(input.runId) as RunRow | undefined
 
     if (!run) {
-      // The session was deleted while the reply was in flight; there is nothing left to attach it to
       return
     }
 
@@ -2132,15 +2063,12 @@ export const finishRun = (input: FinishRunInput) =>
         run.session_id,
       )
     } else if (restoreArchivedReply(db, run)) {
-      // The regenerate produced nothing; the answer it replaced comes back instead of a gap
     } else if (stopped) {
-      // Nothing was said, but the reader still has to see that the prompt was stopped rather than
-      // left hanging: the row keeps the mark and replays as nothing, so the transcript is unchanged
+      // Nothing was said, but the reader still has to see that the prompt was stopped
       db.prepare(
         'update messages set stopped = 1, finished = 1, interrupted = 0 where id = ? and session_id = ?',
       ).run(run.message_id, run.session_id)
     } else {
-      // A run that produced nothing leaves nothing behind: no empty bubble for the reader
       db.prepare('delete from messages where id = ? and session_id = ?').run(
         run.message_id,
         run.session_id,
@@ -2157,15 +2085,7 @@ export const finishRun = (input: FinishRunInput) =>
     )
   })
 
-/**
- * Called once at startup. The app holds a single-instance lock and no code re-opens a lease, so any
- * lease still open here belongs to a process that is no longer running: the reply row already holds
- * whatever the last snapshot wrote, so this only has to stop calling it provisional and say what
- * happened.
- *
- * The old pid is not checked on purpose — after a reboot it can be recycled, which would make a real
- * crash look alive. The lock is the stronger signal.
- */
+/** Any lease still open belongs to a process that is no longer running: the app holds a single-instance lock. */
 export const recoverInterruptedRuns = () =>
   transaction(() => {
     const db = chatDatabase()
@@ -2190,8 +2110,7 @@ export const recoverInterruptedRuns = () =>
       recovered.push(run.session_id)
     }
 
-    // A settled lease has no reader left: the reply is finished and carries its own outcome. Keeping
-    // the table to what a live process is holding is what makes an open row the whole recovery signal.
+    // Keeping the table to what a live process holds makes an open row the whole recovery signal
     db.prepare('delete from runs where ended_at is not null').run()
 
     return recovered

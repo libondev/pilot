@@ -5,19 +5,15 @@ import type {
 import { thinkingFormatParams } from '../../shared/providers/thinking-params.js'
 
 /**
- * Starting points for the add form. A preset is a provider without the fields the user supplies
- * (the key) or the main process generates (the id), so it is derived from the draft type rather than
- * redeclared beside it. `draftFromPreset` turns one into a form value.
+ * Starting points for the add form: a provider without the key and id the user or main process supplies.
  */
 export type ProviderPreset = Omit<ProviderDraft, 'apiKey' | 'id'> & { id: string }
 
-/** A preset before its models are attached: only the service's own properties are written by hand. */
 type ProviderPresetTemplate = Omit<ProviderPreset, 'models'> & { models?: ModelDefinition[] }
 
 /**
- * The model list is absent from every entry a catalog can describe. It is read from the installed
- * `@opencode-ai/models` snapshot instead (shared/providers/preset-catalog.ts), so a preset names the
- * models the vendor serves today rather than the ones it served when this file was last touched.
+ * No entry carries a model list: it is read from the installed `@opencode-ai/models` snapshot, so a
+ * preset names what the vendor serves today.
  */
 export const providerPresets: ProviderPresetTemplate[] = [
   {
@@ -94,7 +90,6 @@ export const providerPresets: ProviderPresetTemplate[] = [
     baseUrl: 'http://localhost:1234/v1',
     protocol: 'openai-completions',
     auth: 'none',
-    // Same as Ollama: the ids the catalog lists for LM Studio are not what a given install serves
     models: [],
   },
 ]
@@ -108,10 +103,7 @@ const presetModels = async () => {
   return presets
 }
 
-/**
- * The preset with its model list attached. Undefined for an id this build does not ship, which is
- * also what a template string the form passes through looks like.
- */
+/** The preset with its model list attached; undefined for an id this build does not ship. */
 export const loadProviderPreset = async (id: string): Promise<ProviderPreset | undefined> => {
   const template = providerPresets.find((entry) => entry.id === id)
 

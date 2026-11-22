@@ -59,7 +59,6 @@ const removeKey = ref(false)
 const saving = ref(false)
 const error = ref('')
 
-// The rows editor owns the model list and its catalog prefill; save drains its lookup queue first.
 const modelRows = ref<InstanceType<typeof ProviderModelRows> | null>(null)
 
 const existingCredential = computed(() =>
@@ -72,8 +71,6 @@ const keyLost = computed(
     !existingCredential.value,
 )
 
-// The field also records what is stored: the hint of the saved key sits where a new key would be
-// typed, so the label row carries no text beside it.
 const apiKeyPlaceholder = computed(() => {
   const credential = existingCredential.value
 
@@ -84,7 +81,6 @@ const apiKeyPlaceholder = computed(() => {
   return credential ? credential.hint : t('settings.providers.form.apiKeyPlaceholder')
 })
 
-// One control, two states: the row reads as a removal until it is pressed, then offers the way back.
 const savedKeyAction = computed(() =>
   removeKey.value ? t('settings.providers.form.keepKey') : t('settings.providers.form.removeKey'),
 )
@@ -93,8 +89,7 @@ const protocolOptions = computed(() =>
   providerProtocols.map((value) => ({ value, label: protocolLabel(value) })),
 )
 
-// Locale-independent on purpose: it is the JSON shape itself, which the catalogs cannot hold —
-// vue-i18n reads raw braces as placeholder syntax
+// Locale-independent: vue-i18n reads raw braces as placeholder syntax, so this JSON cannot live in a catalog
 const thinkingParamsPlaceholder = '{"thinking":{"type":"disabled"}}'
 
 // JSON strings while editing; they are parsed into `thinkingParams` only when the draft is saved
@@ -108,19 +103,17 @@ const thinkingParamsText = reactive<Record<ThinkingParamLevel, string>>({
   max: '',
 })
 
-// JSON while editing; it becomes `headers` only when the draft is saved, so a half-typed map is kept
 const headersText = ref('')
-// Folded away unless the provider already carries headers, because most endpoints need none
 const headersOpen = ref(false)
 
-// PCollapse is heading-sized by default (1.5rem/600); the trigger sits among 12px form labels
+// PCollapse is 1.5rem/600 by default; this trigger sits among 12px form labels
 const headersStyle = {
   '--collapse-padding': '0.5rem',
   '--collapse-font-size': '0.75rem',
   '--collapse-font-weight': '500',
 }
 
-// Locale-independent on purpose: it is the JSON shape itself, not prose
+// Locale-independent on purpose, same reason as the thinking placeholder
 const headersPlaceholder = '{"X-Api-Version": "2024-06-01"}'
 
 const syncHeadersText = () => {
@@ -128,8 +121,8 @@ const syncHeadersText = () => {
   headersOpen.value = Boolean(draft.value.headers)
 }
 
-// Picking "custom" has to keep the grid open even while the fields still equal a preset, so the
-// selection is the derived match unless the user is editing the JSON by hand.
+// Picking "custom" keeps the grid open even while the fields still equal a preset, so the selection
+// is the derived match unless the user edits the JSON by hand.
 const customEditing = ref(false)
 
 const thinkingFormatSelection = computed(() => {
@@ -175,8 +168,8 @@ const presetOptions = computed(() => [
   ...providerPresets.map((preset) => ({ value: preset.id, label: preset.name })),
 ])
 
-// The limits lookup prefers the provider it is named by, so a preset whose form id differs from its
-// catalog provider hands the catalog one on; anything else looks itself up, or by host
+// The limits lookup prefers the provider it is named by: a preset whose form id differs hands the
+// catalog provider on, and anything else looks itself up, or by host
 const catalogHint = computed(() => presetCatalogProviders[presetId.value] ?? presetId.value)
 
 const keyringMessage = useKeyringMessage()
@@ -200,7 +193,6 @@ watch(
 
     reset()
 
-    // The rows are a child, so their prices are filled after the reset has rendered
     void nextTick(() => modelRows.value?.prefillCosts())
   },
   { immediate: true },
@@ -219,8 +211,6 @@ const changeProtocol = (value: unknown) => {
   }
 }
 
-// The select is the form's state, derived from the fields: a switch fills its per-level parameters,
-// auto-detect empties them, and custom opens the fields for hand-editing as they are
 const changeThinkingFormat = (value: unknown) => {
   if (typeof value !== 'string') {
     return
@@ -289,8 +279,6 @@ const applyPreset = async (value: unknown) => {
   syncHeadersText()
 }
 
-// One control, two states: the row reads as a removal until it is pressed, then offers the way back,
-// which is why the pending text and the label are the only things that change.
 const toggleSavedKey = () => {
   removeKey.value = !removeKey.value
 
@@ -365,7 +353,7 @@ const headersOfText = (): ProviderHeaders | undefined => {
   return text ? (JSON.parse(text) as ProviderHeaders) : undefined
 }
 
-// Recomputed per keystroke: the map is small, and the count has to follow the text, not the draft
+// The count follows the text, not the draft, so it stays right mid-edit
 const headerIssue = computed(() => headerIssueOf(headersText.value))
 const headerCount = computed(() =>
   headerIssue.value ? 0 : Object.keys(headersOfText() ?? {}).length,
@@ -373,8 +361,8 @@ const headerCount = computed(() =>
 
 const headerDiagnostics = (text: string): Diagnostic[] => diagnosticsOf(headerIssueOf(text))
 
-// The main process owns the rules (shared/providers/model-providers.ts) and rejects with a coded error, which
-// errorText translates, so the form does not repeat the checks.
+// The main process owns the rules (shared/providers/model-providers.ts) and rejects with a coded
+// error that errorText translates, so the form does not repeat the checks.
 const save = async () => {
   saving.value = true
   error.value = ''

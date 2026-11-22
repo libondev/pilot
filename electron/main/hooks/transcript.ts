@@ -37,8 +37,8 @@ const capTranscriptLines = (lines: readonly string[]): readonly string[] => {
 }
 
 /**
- * Pilot stores conversations in SQLite, but hook scripts read `transcript_path`.
- * Export a read-only snapshot just before dispatch so those scripts keep working.
+ * Pilot stores conversations in SQLite, but hook scripts read `transcript_path`: a read-only snapshot
+ * is exported just before dispatch so those scripts keep working.
  */
 const writeTranscript = (file: string, lines: readonly string[]) => {
   writeFileSync(file, lines.length ? `${lines.join('\n')}\n` : '', { mode: 0o600 })

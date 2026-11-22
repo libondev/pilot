@@ -4,20 +4,12 @@ import type { Model, Provider } from '@opencode-ai/models'
 import { modelThinkingLevels } from '../chat/chat.js'
 import { modelCostRatesOf } from './model-catalog.js'
 
-/**
- * Where a built-in preset gets its models. The list is not written by hand: a vendor renames and
- * retires endpoints faster than this file would be edited, so the models come from the catalog the
- * app already installs (`@opencode-ai/models`). build/model-catalog.ts runs the selection once at
- * build time and the form reads the result.
- */
+/** Where a preset gets its models: the installed catalog, projected at build time. */
 
 /** How many models a preset starts with: a starting point, not a second catalog to browse. */
 export const presetModelCount = 3
 
-/**
- * The catalog provider each preset draws from. A preset that is absent keeps a hand-written list -
- * a local server serves whatever its user pulled, so no catalog describes it.
- */
+/** The catalog provider each preset draws from; an absent one keeps a hand-written list. */
 export const presetCatalogProviders: Readonly<Record<string, string>> = {
   anthropic: 'anthropic',
   deepseek: 'deepseek',
@@ -29,14 +21,9 @@ export const presetCatalogProviders: Readonly<Record<string, string>> = {
   openrouter: 'openrouter',
 }
 
-/**
- * A checkpoint is the same model released again: the vendor appends the date to the name
- * ("DeepSeek V4 Flash 0731", "GPT-4o (2024-11-20)", "Qwen3 30B A3B 2507") and stops serving the one
- * before it. Both spellings are therefore one model, and only the newest of them belongs in a preset.
- */
+/** A checkpoint is the same model released again under a dated name, so both are one family. */
 const checkpointTail = /[\s(]+(?:\d{4}-\d{2}-\d{2}|\d{2}-\d{2}|\d{6}|\d{8}|\d{4})\)?$/
 
-/** The name with every trailing checkpoint removed, which is what two releases of a model share. */
 const familyNameOf = (name: string) => {
   let current = name.trim()
 
@@ -57,7 +44,6 @@ const isOffering = (model: Model) => {
 
   return (
     (model.type === undefined || model.type === 'chat') &&
-    // A retired model is not served any more, so it cannot be a sensible default
     model.status !== 'deprecated' &&
     outputs.includes('text') &&
     outputs.every((output) => output === 'text' || output === 'image')
@@ -65,10 +51,8 @@ const isOffering = (model: Model) => {
 }
 
 /**
- * What a preset declares for a model that can think: the middle stops always, `off` when the
- * catalog offers a way to switch thinking off (a toggle, or an effort value naming the absence of
- * reasoning), and `max` only when the catalog lists that tier. A model that cannot think declares
- * nothing at all, which is what hides the chat's effort slider.
+ * Middle stops always, `off` and `max` only when the catalog lists them; nothing when the model
+ * cannot think, which hides the effort slider.
  */
 const thinkingLevelsOf = (model: Model): ChatThinkingLevel[] => {
   if (model.reasoning !== true) {
@@ -132,11 +116,7 @@ const newer = (candidate: Candidate, seen: Candidate) =>
     ? candidate.name.length > seen.name.length
     : candidate.released > seen.released
 
-/**
- * The models a preset starts with: the newest release of each model family, newest first. One entry
- * per family is what keeps a post-trained checkpoint from being listed beside the release it
- * replaced - only the checkpoint survives, because it is the newer of the two.
- */
+/** The newest release of each family, newest first; one entry per family skips replaced checkpoints. */
 export const pickPresetModels = (provider: Provider | undefined): ModelDefinition[] => {
   if (!provider) {
     return []

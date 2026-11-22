@@ -16,8 +16,7 @@ defineProps<{
 const route = useRoute()
 const router = useRouter()
 
-// The pane state is provided once in App and injected here: the header owns the toggles, and the
-// layout that shows the columns reads the same instance.
+// Provided once in App: the header owns the toggles, the columns read the same instance.
 const { sidebar, right, toggleSidebar, toggleRight } = usePanesContext()
 const sidebarVisible = computed(() => !sidebar.collapsed.value)
 const rightVisible = computed(() => !right.collapsed.value)
@@ -47,9 +46,8 @@ const newChatPath = computed(() =>
 
 useHotkey('Mod+N', () => void router.push(newChatPath.value))
 
-// The platform convention for preferences, and the header's gear is the same destination; the page
-// keeps its own section, so a plain /settings lands where the user left off. Already there: nothing
-// to navigate, and pushing would only add a history entry behind the current one.
+// The platform convention for preferences; /settings resumes the section the user left, so a plain
+// push is enough.
 useHotkey('Mod+,', () => {
   if (route.path !== '/settings') {
     void router.push('/settings')
@@ -57,7 +55,7 @@ useHotkey('Mod+,', () => {
 })
 
 // The page paints the caption strip itself, so the tokens it reads are reported to the main process,
-// which paints the native overlay and the window background outside the renderer.
+// which paints the native overlay outside the renderer.
 const canvas = document.createElement('canvas').getContext('2d')
 
 const toHex = (cssColor: string) => {

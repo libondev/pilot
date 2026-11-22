@@ -21,15 +21,11 @@ import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generati
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models'
-import {
-  defaultModelContextWindow,
-  defaultModelInput,
-  defaultModelMaxTokens,
-  isRequestModality,
-} from './model-provider-schema.js'
+import { zeroModelCost } from './model-catalog.js'
+import { defaultModelInput, isRequestModality, modelLimitsOf } from './model-provider-schema.js'
 import { detectThinkingParams } from './thinking-params.js'
 
-// Decryption is asynchronous (safeStorage only offers async calls now), so a resolver may be too
+// Decryption is async (safeStorage offers only async calls), so a resolver may be too
 export type ProviderKeyResolver = (
   provider: ModelProvider,
 ) => string | undefined | Promise<string | undefined>
@@ -47,13 +43,7 @@ const providerStreams = (protocol: ModelProviderProtocol): ProviderStreams => {
   }
 }
 
-/**
- * The wire value the Max thinking tier maps to, per protocol. Anthropic's adaptive-thinking models
- * take `max` effort directly and the Responses API tops out at `xhigh`; chat-completions endpoints
- * keep `high` on the wire, because the per-level parameters merge last and a dialect's `max` entry
- * (for example `{"reasoning_effort":"xhigh"}`) overrides it. Google has no level past `high`, so no
- * map entry: pi clamps a stray `max` back down instead of sending a value the endpoint rejects.
- */
+/** The wire value Max maps to per protocol; no entry means pi clamps `max` to `high`. */
 const maxThinkingLevel = (
   protocol: ModelProviderProtocol,
 ): 'high' | 'max' | 'xhigh' | undefined => {
@@ -70,21 +60,13 @@ const maxThinkingLevel = (
 }
 
 // pi's Model type requires a cost; a model the user never priced is free
-const noCost: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+const noCost: ModelCost = zeroModelCost
 
-/**
- * pi's own catalog is the only place that records which Claude releases accept thinking only as
- * adaptive and which refuse to be switched off; a provider built from settings carries no compat.
- */
+/** pi's catalog is the only record of which Claude releases refuse to be switched off thinking. */
 const anthropicCatalogModel = (id: string) =>
   (ANTHROPIC_MODELS as Record<string, Model<'anthropic-messages'>>)[id]
 
-/**
- * Values pi-ai needs that the settings form does not ask for. `reasoning` must mirror the model's
- * declared capability regardless of what a run asks for: pi only sends the provider's explicit
- * disable flag for a model that declares reasoning, and providers whose thinking is on by default
- * think anyway without it.
- */
+/** `reasoning` must mirror the declared capability: pi's disable flag needs it. */
 const toPiModel = (
   provider: ModelProvider,
   model: ModelDefinition,
@@ -97,23 +79,18 @@ const toPiModel = (
   const catalog =
     provider.protocol === 'anthropic-messages' ? anthropicCatalogModel(model.id) : undefined
 
-  // Without a map entry pi treats `max` as unsupported and clamps it to `high`, which is exactly
-  // what a model without the tier should get — including a session that still carries the level.
   const wireMax = thinkingLevels.includes('max') ? maxThinkingLevel(provider.protocol) : undefined
 
-  // `null` is pi's own spelling of "this level is unsupported", and `off` is one of its levels: a
-  // model whose declaration carries no `off` is registered with `off: null`, so pi refuses to send
-  // a disable flag even for a request that still asks for it. A model the catalog marks the same
-  // way keeps that even when the settings declare `off`: the endpoint rejects the flag.
+  // `null` is pi's "this level is unsupported". A model without `off` in its declaration is
+  // registered with `off: null`, as is one the catalog marks that way.
   const offUnsupported = catalog?.thinkingLevelMap?.off === null
   const thinkingLevelMap: ThinkingLevelMap = {
     ...(wireMax ? { max: wireMax } : {}),
     ...((reasoning && !thinkingLevels.includes('off')) || offUnsupported ? { off: null } : {}),
   }
 
-  // A model's own wire value wins over the protocol default above: this is how a stop the app calls
-  // `max` reaches an endpoint that names the same tier "ultra". Levels outside the declaration are
-  // skipped, which the parser already rejects on the way in.
+  // A model's own wire value wins over the protocol default above: this is how `max` reaches an
+  // endpoint that names the tier "ultra". Levels outside the declaration never get here.
   for (const level of thinkingLevels) {
     const wire = model.thinkingLevelAliases?.[level]?.wire
 
@@ -128,28 +105,21 @@ const toPiModel = (
     api: provider.protocol,
     provider: provider.id,
     baseUrl: provider.baseUrl,
-    // A model the catalog never described keeps both: pi swaps an image for "(image omitted)", and a
-    // text-only endpoint naming the problem itself beats a screenshot that vanished without a word
+    // A model the catalog never described keeps both: pi swaps an image for "(image omitted)", and
+    // a text-only endpoint naming the problem beats a screenshot that vanished without a word
     input: input.length > 0 ? input : [...defaultModelInput],
     cost: model.cost ? { ...model.cost } : noCost,
     reasoning,
-    contextWindow: model.contextWindow ?? defaultModelContextWindow,
-    maxTokens: model.maxTokens ?? defaultModelMaxTokens,
-    // pi sends effort-based thinking only for a model whose compat says so; without this the
-    // request carries the legacy token budget that newer Claude releases reject.
+    ...modelLimitsOf(model),
+    // Without this the request carries the legacy token budget newer Claude releases reject.
     ...(catalog?.compat?.forceAdaptiveThinking ? { compat: { forceAdaptiveThinking: true } } : {}),
-    // pi merges the level's object into the request body only when that level is requested, so
-    // `off` entries are the one thing that can reach an endpoint pi does not recognize
+    // pi merges the level's object into the body only when that level is requested.
     ...(thinkingParams ? { samplingParamsByThinkingLevel: thinkingParams } : {}),
     ...(Object.keys(thinkingLevelMap).length > 0 ? { thinkingLevelMap } : {}),
   }
 }
 
-/**
- * The same model with no per-level request parameters, for a run that asks for no level at all. pi
- * reads a request without `reasoning` as `off` and merges that entry, which on an endpoint with a
- * thinking toggle is an explicit "switch thinking off" rather than the preset the run wanted.
- */
+/** The model without per-level parameters: pi reads a request without `reasoning` as `off`. */
 export const withoutThinkingLevelParams = (model: Model<Api>): Model<Api> => {
   if (!model.samplingParamsByThinkingLevel) {
     return model
@@ -183,12 +153,7 @@ const providerAuth = (provider: ModelProvider, resolveKey: ProviderKeyResolver):
   },
 })
 
-/**
- * pi's last hook before dispatch: it runs after auth and request headers, and adapters merge the result
- * above their own identity, model and session-affinity headers, so a provider value wins over all of
- * them. Only body headers the SDK writes afterwards (`content-type`) still win. Names are compared
- * case-insensitively, like pi does.
- */
+/** Last hook before dispatch; its headers win over the adapter's, but not `content-type`. */
 export const providerHeaderOverride = (
   headers: ProviderHeaders | undefined,
 ): { transformHeaders?: (assembled: ProviderHeaders) => ProviderHeaders } => {

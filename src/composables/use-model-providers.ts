@@ -7,6 +7,7 @@ import type {
 import { computed, readonly, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorText } from '../i18n/errors.js'
+import { whenApi, withApi } from '../ipc/action.js'
 import { electronApi as api } from '../ipc/electron-api.js'
 import { plain } from '../ipc/plain.js'
 
@@ -26,16 +27,13 @@ export const modelProvidersError = readonly(error)
 export const modelProvidersLoading = readonly(loading)
 
 /**
- * The saved key metadata for a provider. `credentialId` names the entry; a provider without one has
- * no key yet, which is different from a key whose entry has gone missing.
+ * The saved key metadata for a provider; `credentialId` names the entry, and a provider without one has
+ * no key yet, unlike a key whose entry has gone missing.
  */
 export const credentialOf = (provider: { credentialId?: string }) =>
   provider.credentialId ? providerCredentials.value[provider.credentialId] : undefined
 
-/**
- * The provider list and the editor show the same warning when the keyring cannot hold a secret, so
- * the wording is derived in one place instead of twice.
- */
+/** The provider list and the editor share one wording for a keyring that cannot hold a secret. */
 export const useKeyringMessage = () => {
   const { t } = useI18n()
 
@@ -68,17 +66,19 @@ const applyStatus = (status: {
 }
 
 const refreshStatus = async () => {
-  if (!api) {
-    return
-  }
+  const status = await withApi(
+    (api) => api.credentials.status(),
+    undefined,
+    (cause) => {
+      api?.log.error(
+        'credential status read failed',
+        cause instanceof Error ? (cause.stack ?? cause.message) : String(cause),
+      )
+    },
+  )
 
-  try {
-    applyStatus(await api.credentials.status())
-  } catch (cause) {
-    api.log.error(
-      'credential status read failed',
-      cause instanceof Error ? (cause.stack ?? cause.message) : String(cause),
-    )
+  if (status) {
+    applyStatus(status)
   }
 }
 
@@ -94,48 +94,51 @@ const subscribeChanges = () => {
 }
 
 export const refreshModelProviders = async () => {
-  if (!api) {
-    return
-  }
-
   subscribeChanges()
   error.value = ''
   loading.value = true
 
-  try {
-    const [models] = await Promise.all([api.models.get(), refreshStatus()])
+  const [models] = await Promise.all([
+    withApi(
+      (api) => api.models.get(),
+      undefined,
+      (cause) => {
+        error.value = errorText(cause)
+      },
+    ),
+    refreshStatus(),
+  ])
+
+  if (models) {
     apply(models)
-  } catch (cause) {
-    error.value = errorText(cause)
-  } finally {
-    loading.value = false
   }
+
+  loading.value = false
 }
 
 export const saveModelProvider = async (draft: ProviderDraft) => {
-  if (!api) {
-    return
-  }
+  // The only door to the channel, so this is where reactive state stops: a proxy cannot be cloned.
+  const next = await whenApi((api) => api.models.save(plain(draft)))
 
-  // This composable is the only door to the channel, so it is also where reactive state stops: the
-  // form keeps its draft in a `ref`, and a proxy cannot be structure-cloned.
-  apply(await api.models.save(plain(draft)))
-  await refreshStatus()
+  if (next) {
+    apply(next)
+    await refreshStatus()
+  }
 }
 
 export const setProviderDisabled = async (id: string, disabled: boolean) => {
-  if (!api) {
-    return
-  }
+  const next = await whenApi((api) => api.models.setDisabled(id, disabled))
 
-  apply(await api.models.setDisabled(id, disabled))
+  if (next) {
+    apply(next)
+  }
 }
 
 export const deleteModelProvider = async (id: string) => {
-  if (!api) {
-    return
-  }
+  const next = await whenApi((api) => api.models.delete(id))
 
-  apply(await api.models.delete(id))
-  await refreshStatus()
+  if (next) {
+    apply(next)
+    await refreshStatus()
+  }
 }

@@ -1,33 +1,19 @@
 import {
-  zeroModelCost,
   type ModelCatalog,
   type ModelCatalogEntry,
   type ModelCatalogProvider,
   type ModelCostRates,
   type ModelModalities,
 } from '../../shared/providers/model-catalog.js'
-import {
-  defaultModelContextWindow,
-  defaultModelMaxTokens,
-} from '../../shared/providers/model-provider-schema.js'
+import { modelLimitsOf } from '../../shared/providers/model-provider-schema.js'
 
 /**
- * What the form offers when the catalog has never heard of the id the user typed. Deliberately the
- * same pair a saved model without limits gets at request time, so prefilling a field never changes
- * what leaving it empty would have done.
+ * What the form offers when the catalog has never heard of the id: the same pair a saved model without
+ * limits gets at request time.
  */
-export const fallbackModelLimits: ModelLimits = {
-  context: defaultModelContextWindow,
-  output: defaultModelMaxTokens,
-}
+export const fallbackModelLimits: ModelLimits = modelLimitsOf({})
 
-/** What an unknown model costs: nothing, which is also what the runtime reads into a missing cost. */
-export const fallbackModelCost: ModelCostRates = zeroModelCost
-
-export type ModelLimits = {
-  context: number
-  output: number
-}
+export type ModelLimits = ReturnType<typeof modelLimitsOf>
 
 export type ModelLimitsHints = {
   /** The provider the form starts from, when the catalog knows it by the same id. */
@@ -40,11 +26,9 @@ type ModelLimitsIndex = {
   providers: ModelCatalog['providers']
   /** Most commonly published limits per model id, so one optimistic listing cannot set the preset. */
   byId: Map<string, ModelCatalogEntry>
-  /** The same, reachable from a spelling that differs only in case or separators. */
   bySpelling: Map<string, ModelCatalogEntry>
   /** Most commonly published prices per model id, voted on separately from the limits. */
   costsById: Map<string, ModelCostRates>
-  /** The same, reachable from the same forgiving spellings as the limits. */
   costsBySpelling: Map<string, ModelCostRates>
   /** Input modalities per model id (and spelling), unioned across listings: one saying image is enough. */
   inputs: Map<string, readonly string[]>
@@ -52,14 +36,11 @@ type ModelLimitsIndex = {
 
 let index: Promise<ModelLimitsIndex> | undefined
 
-/** Identity of a limits pair, for tallying the entries that publish the same figures. */
 const limitsKey = (limits: ModelCatalogEntry) => `${limits.context ?? ''}|${limits.output ?? ''}`
 
-/** The same idea for prices: listings that agree on all four rates vote together. */
 const costKey = (cost: ModelCostRates) =>
   `${cost.input}|${cost.output}|${cost.cacheRead}|${cost.cacheWrite}`
 
-/** The catalog answers with its own words, so a modality it starts publishing needs no change here. */
 const takesImages = (inputs: readonly string[]) => inputs.includes('image')
 
 const tally = (tallies: Map<string, Map<string, number>>, outer: string, inner: string) => {
@@ -221,17 +202,29 @@ const candidates = (id: string) => {
   return cut === -1 ? [trimmed] : [trimmed, trimmed.slice(cut + 1)]
 }
 
-const resolve = (state: ModelLimitsIndex, id: string, hints: ModelLimitsHints) => {
+/**
+ * The lookup both limits and prices take: the provider the form points at first, then the most
+ * commonly published entry for the id, then its forgiving spelling. `pick` differs between them.
+ */
+const resolveWith = <T>(
+  state: ModelLimitsIndex,
+  id: string,
+  hints: ModelLimitsHints,
+  pick: (entry: ModelCatalogEntry) => T | undefined,
+  byId: ReadonlyMap<string, T>,
+  bySpelling: ReadonlyMap<string, T>,
+): T | undefined => {
   const provider: ModelCatalogProvider | undefined = providerOf(state, hints)
 
   for (const candidate of candidates(id)) {
     const local = provider?.models[candidate]
+    const own = local ? pick(local) : undefined
 
-    if (local) {
-      return local
+    if (own) {
+      return own
     }
 
-    const known = state.byId.get(candidate) ?? state.bySpelling.get(spellingOf(candidate))
+    const known = byId.get(candidate) ?? bySpelling.get(spellingOf(candidate))
 
     if (known) {
       return known
@@ -241,37 +234,20 @@ const resolve = (state: ModelLimitsIndex, id: string, hints: ModelLimitsHints) =
   return undefined
 }
 
-/**
- * Prices resolve like limits, with one difference: a provider-specific entry that publishes no
- * price does not hide a price another listing of the same model carries.
- */
+const resolve = (state: ModelLimitsIndex, id: string, hints: ModelLimitsHints) =>
+  resolveWith(state, id, hints, (entry) => entry, state.byId, state.bySpelling)
+
+/** Prices resolve like limits, except that an entry with no price does not hide another listing's. */
 const resolveCost = (
   state: ModelLimitsIndex,
   id: string,
   hints: ModelLimitsHints,
-): ModelCostRates | undefined => {
-  const provider: ModelCatalogProvider | undefined = providerOf(state, hints)
-
-  for (const candidate of candidates(id)) {
-    const local = provider?.models[candidate]?.cost
-
-    if (local) {
-      return local
-    }
-
-    const known = state.costsById.get(candidate) ?? state.costsBySpelling.get(spellingOf(candidate))
-
-    if (known) {
-      return known
-    }
-  }
-
-  return undefined
-}
+): ModelCostRates | undefined =>
+  resolveWith(state, id, hints, (entry) => entry.cost, state.costsById, state.costsBySpelling)
 
 /**
- * Whether the catalog lists `id` as taking image input, resolved the way the limits are. Undefined
- * means the catalog has never heard of the model, which is a cue to warn about nothing.
+ * Whether the catalog lists `id` as taking image input. Undefined means it has never heard of the
+ * model, which is a cue to warn about nothing.
  */
 export const lookupModelVision = async (
   id: string,
@@ -303,10 +279,7 @@ export const lookupModelVision = async (
   return undefined
 }
 
-/**
- * The modalities the catalog publishes for `id`, resolved the way the limits are. Undefined means
- * the model is unknown, which leaves the saved model without a modality object.
- */
+/** The modalities the catalog publishes for `id`; undefined leaves the saved model without them. */
 export const lookupModelModalities = async (
   id: string,
   hints: ModelLimitsHints = {},
@@ -320,10 +293,7 @@ export const lookupModelModalities = async (
   return published ? { input: [...published.input], output: [...published.output] } : undefined
 }
 
-/**
- * The prices the catalog publishes for `id`, resolved the way the limits are. Undefined means the
- * catalog publishes none, which is the caller's cue to fall back to zero.
- */
+/** The prices the catalog publishes for `id`; undefined is the caller's cue to fall back to zero. */
 export const lookupModelCost = async (
   id: string,
   hints: ModelLimitsHints = {},
@@ -335,10 +305,7 @@ export const lookupModelCost = async (
   return resolveCost(await loadIndex(), id, hints)
 }
 
-/**
- * The limits the catalog publishes for `id`, read from the provider the form points at when the
- * catalog knows it. Undefined means the model is unknown, which is the caller's cue to fall back.
- */
+/** The limits the catalog publishes for `id`; undefined is the caller's cue to fall back. */
 export const lookupModelLimits = async (
   id: string,
   hints: ModelLimitsHints = {},
@@ -354,8 +321,5 @@ export const lookupModelLimits = async (
   }
 
   // A missing figure is a gap in the catalog rather than a limit, so it falls back
-  return {
-    context: limits.context ?? fallbackModelLimits.context,
-    output: limits.output ?? fallbackModelLimits.output,
-  }
+  return modelLimitsOf({ contextWindow: limits.context, maxTokens: limits.output })
 }

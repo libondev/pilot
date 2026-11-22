@@ -4,9 +4,8 @@ import path from 'node:path'
 import process from 'node:process'
 
 /**
- * The OS installation's identity, read at runtime and never written by Pilot. It is not a secret; it
- * only has to be unique to this installation so a copied secrets file cannot be opened elsewhere. A
- * reinstall or a new computer yields a new id, which is the intended failure mode.
+ * The OS installation's identity, read at runtime and never written; it only has to be unique, so a
+ * copied secrets file cannot be opened elsewhere.
  */
 let cached: string | undefined
 

@@ -6,15 +6,12 @@ import type { ToolCall } from '@earendil-works/pi-ai'
 import { isRecord } from '../../shared/core/guards.js'
 
 /**
- * The path a script's tool call takes. It is not a shortcut: the call is budgeted, shown on its
- * parent's row, cleared and run by the same `CallGate` a direct call uses, and its PostToolUse
- * context is handed back so the parent's result carries it.
- *
- * The one thing that differs is where it is displayed. A nested call has no part of its own, so its
- * state travels inside the parent tool part, and its id is namespaced with the parent's.
+ * Not a shortcut: the call is budgeted, shown on its parent's row, cleared and run by the same
+ * `CallGate` a direct call uses. It differs only in where it is displayed — no part of its own, so its
+ * state travels inside the parent tool part under a namespaced id.
  */
 
-export type NestedCalls = {
+type NestedCalls = {
   call: (input: NestedCallInput) => Promise<NestedCallOutcome>
   /** Every PostToolUse context collected under one parent call; taking it clears it. */
   takeHookContext: (parentId: string) => string | undefined
@@ -85,8 +82,8 @@ export const createNestedCalls = (deps: {
 
     deps.show(parentId, shown)
 
-    // The user's stop and the script's end both cancel the call; the script's own signal also fires
-    // when the sandbox closes, so a call it never awaited does not outlive its parent.
+    // The user's stop and the script's end both cancel the call; the script's signal also fires when
+    // the sandbox closes, so a call it never awaited does not outlive its parent.
     const signal = AbortSignal.any([deps.runSignal, input.signal])
     const cancelled = (): NestedCallOutcome => {
       deps.show(parentId, { ...shown, status: 'cancelled' })
@@ -111,6 +108,7 @@ export const createNestedCalls = (deps: {
       const entry = await deps.gate.clear(toolCall, {
         signal,
         parent: { id: parentId, tool: parentTool },
+        ...(input.forceApproval ? { forceApproval: true } : {}),
       })
 
       if (entry.refused !== true) {

@@ -14,7 +14,7 @@ export type GitFileChange = {
   binary: boolean
 }
 
-/** What the panel asks one file's two versions for; a rename names both sides. */
+/** A rename names both sides. */
 export type GitFileRequest = {
   path: string
   from: string | null
@@ -27,7 +27,7 @@ export type GitProjectState = 'ok' | 'missing' | 'notRepository' | 'noGit'
 export type GitProjectChanges = {
   /** The workspace's own label for the root, else the folder's name. */
   label: string
-  /** The root as an absolute path: the file call names it back. */
+  /** Absolute, so the file call can name it back. */
   path: string
   state: GitProjectState
   files: GitFileChange[]
@@ -35,11 +35,11 @@ export type GitProjectChanges = {
 
 export type GitWorkspaceChanges = {
   projects: GitProjectChanges[]
-  /** The per-file cap was hit, so the list stops before the workspace does. */
+  /** The cap was hit, so the list stops before the workspace does. */
   truncated: boolean
 }
 
-/** One path whose worktree content differs from the index: what discarding unstaged changes drops. */
+/** Worktree content that differs from the index: what discarding unstaged changes drops. */
 export type GitUnstagedFile = {
   path: string
   added: number
@@ -47,7 +47,6 @@ export type GitUnstagedFile = {
   binary: boolean
 }
 
-/** One root of the container and the unstaged changes it holds. */
 export type GitUnstagedProject = {
   label: string
   path: string
@@ -68,10 +67,7 @@ export type GitDiscardResult = {
   failures: { path: string; reason: string }[]
 }
 
-/**
- * Both sides of one file, as an editor needs them. A conflicted file is not a special case: its
- * worktree side already holds the markers.
- */
+/** A conflicted file's `current` already holds the markers. */
 export type GitFileText =
   | { ok: true; original: string; current: string; binary: boolean }
   | { ok: false; reason: 'missing' | 'unreadable' | 'tooLarge' }

@@ -1,21 +1,23 @@
+import type { AgentProfile } from '../../../shared/agents/profile.js'
 import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
 import type { ToolInfo, ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { DeferredTool, ToolHost, ToolModule, Toolset } from './types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { ipcMain } from 'electron'
+import { narrowToolMode } from '../../../shared/agents/profile.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
-import { readSettingsOr } from '../../../shared/settings/settings.js'
 import { defaultToolMode, parseToolModes } from '../../../shared/tools/tool-catalog.js'
 import { readToolLimit } from '../../../shared/tools/tool-limits.js'
+import { currentSettings } from '../settings-store.js'
 import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
 import { createToolSearchModule, toolSearchName, type SearchableTool } from './tool-search.js'
 import { registerWebKeySettings } from './web-key-settings.js'
 
 /**
- * The only surface the run engine and the IPC layer see: a tool set resolved for one host, and the
- * catalog the settings page lists. Implementations stay behind registry.ts and its modules.
+ * The only surface the run engine and the IPC layer see: a tool set for one host, and the catalog the
+ * settings page lists.
  */
 
 type ToolToggles = Record<string, ToolMode>
@@ -31,7 +33,7 @@ type ToolSettings = {
 
 /** An unreadable or hand-edited settings file falls back to the defaults, never to an error. */
 const readToolSettings = (): ToolSettings => {
-  const raw = readSettingsOr()
+  const raw = currentSettings()
 
   return {
     toggles: parseToolModes(raw[settingsKeys.tools.toggles]),
@@ -49,9 +51,34 @@ export const toolLimits = () => {
 }
 
 /**
- * A locked tool ignores the override, so a hand-edited or CLI-written settings file cannot disable
- * something the app needs. An absent override otherwise keeps the module's default, which is what
- * makes adding a tool need no migration.
+ * The global per-tool modes as the settings page wrote them: a new conversation resolves its own set
+ * from these plus the agent's narrowing, and freezes the result.
+ */
+const readToolToggles = (): Record<string, ToolMode> => readToolSettings().toggles
+
+/**
+ * The resolved modes a new conversation of this agent starts from, one entry per registered tool.
+ * Resolved here because only the registry knows a module's default mode and whether it is locked: an
+ * agent must not promote a tool that ships `off` (something that costs money, say) nor demote a
+ * locked one.
+ */
+export const agentToolModes = (profile: AgentProfile): Record<string, ToolMode> => {
+  const toggles = readToolToggles()
+  const modes: Record<string, ToolMode> = {}
+
+  for (const module of toolModules()) {
+    modes[module.name] =
+      module.locked === true
+        ? 'always'
+        : narrowToolMode(modeOf(module, toggles), profile.tools[module.name])
+  }
+
+  return modes
+}
+
+/**
+ * A locked tool ignores the override, so a hand-edited settings file cannot disable something the app
+ * needs. An absent override keeps the module's default, so adding a tool needs no migration.
  */
 const modeOf = (module: ToolModule, toggles: ToolToggles): ToolMode =>
   module.locked === true
@@ -62,19 +89,17 @@ const modeOf = (module: ToolModule, toggles: ToolToggles): ToolMode =>
 const summaryLimit = 200
 
 const summaryOf = (description: string) => {
-  // One entry is one line, and an MCP server is free to send its description with line breaks
+  // An MCP server is free to send its description with line breaks
   const text = description.replace(/\s+/g, ' ').trim()
   const end = text.indexOf('. ')
-  // A description with no sentence break would otherwise reach the prompt whole
   const sentence = end === -1 ? text : text.slice(0, end + 1)
 
   return sentence.length > summaryLimit ? `${sentence.slice(0, summaryLimit)}…` : sentence
 }
 
 /**
- * Tools a conversation loaded earlier, so a load survives the turns of that conversation instead of
- * being redone before every message. Memory only: a restart starts each conversation from the tools
- * that load up front again, and the model simply loads what it needs when it gets there.
+ * Tools a conversation loaded earlier, so a load survives that conversation's turns. Memory only: a
+ * restart starts each conversation from the tools that load up front.
  */
 const loadedBySession = new Map<string, Set<string>>()
 
@@ -86,31 +111,26 @@ export const forgetLoadedTools = (sessionId: string) => {
 type ResolveOptions = {
   sessionId: string
   /**
-   * The declarations this conversation sent on its first turn, `tool_search` included when it had one.
-   * Present from the second turn on: the set is then rebuilt from this list instead of the current
-   * settings, because a request prefix that changes — one tool turned on or off — makes the provider
-   * drop everything it had cached. A new conversation is what applies a toggle.
+   * The declarations this conversation sent on its first turn, `tool_search` included when it had
+   * one. From the second turn on the set is rebuilt from this list rather than the current settings:
+   * a changed request prefix makes the provider drop everything it had cached.
    */
   frozen?: readonly string[]
-  /**
-   * Called with the tools a load just made available. The run declares them on its next request;
-   * without this the model would hold names it cannot call.
-   */
+  /** Called with the tools a load just made available, so the run declares them on its next request. */
   onLoaded?: (tools: Toolset['tools']) => void
-  /**
-   * Restricts the set to these names, enabled or not. A sub-agent's run builds a tool set of its
-   * own from this, which is how its whitelist stays a property of the run rather than of the
-   * conversation.
-   */
+  /** Restricts the set to these names, enabled or not: a sub-agent's run builds its tools from this. */
   only?: readonly string[]
+  /**
+   * The whole mode map to use instead of the global toggles. An agent conversation passes the map it
+   * froze on its first turn, so a later edit — of the agent or of a global toggle — cannot change the
+   * executable set under a request prefix a provider already cached.
+   */
+  modes?: Record<string, ToolMode>
 }
 
-/**
- * This run's tools. The settings file is read once per call, so a mode change reaches the next
- * message and nothing mid-turn.
- */
 export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset => {
-  const { toggles } = readToolSettings()
+  // An agent's frozen map replaces the global one wholesale; the settings file is read once per call
+  const toggles = options.modes ?? readToolSettings().toggles
   // Read once: a server that finishes connecting mid-turn must not change this run's declarations
   const modules = toolModules()
   const active = modules.filter(
@@ -128,7 +148,7 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     previouslyLoaded?.has(module.name) === true
 
   // A frozen list is the whole answer, disabled tools included: they stay declared so the prefix is
-  // unchanged, and `disabled` is what refuses the call when the model asks for one anyway.
+  // unchanged, and `disabled` refuses the call.
   const declared =
     frozen?.flatMap((name) => {
       const module = byName.get(name)
@@ -201,8 +221,8 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
           left.name.localeCompare(right.name),
       )
   const tools = declared.map((module) => module.create(host))
-  // A frozen conversation keeps `tool_search` exactly where it was: it is the last declaration on
-  // the first turn, so its presence is decided by that list rather than by what is left to load.
+  // A frozen conversation keeps `tool_search` where it was: that list decides its presence, not what
+  // is left to load.
   const withToolSearch = frozen ? frozen.includes(toolSearchName) : pending.size > 0
 
   if (withToolSearch) {
@@ -234,8 +254,8 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     tools,
     // A snapshot: the prompt is built once per run and must not describe later loads
     deferred: catalog(),
-    // The prompt is frozen on a conversation's first turn. Take every enabled tool, not just the
-    // declared ones, or a deferred tool's guideline would never appear in that frozen prompt.
+    // The prompt is frozen on a conversation's first turn, so every enabled tool contributes its
+    // guideline, or a deferred tool's would never appear.
     guidelines: active.flatMap((module) => (module.guideline ? [module.guideline] : [])),
     names: tools.map((tool) => tool.name),
     available,
@@ -259,14 +279,14 @@ const declarationHost = (roots: readonly NamedRoot[]): ToolHost => ({
 
 /**
  * The declarations alone, for the token estimate of a conversation that is not running. Building a
- * tool is pure, so this measures exactly what the next run of that tool set would send — including
- * whatever the conversation had already loaded.
+ * tool is pure, so this measures exactly what that tool set's next run would send.
  */
 export const declaredTools = (
   roots: readonly NamedRoot[],
   sessionId: string,
   frozen?: readonly string[],
-): Toolset => resolveTools(declarationHost(roots), { sessionId, frozen })
+  modes?: Record<string, ToolMode>,
+): Toolset => resolveTools(declarationHost(roots), { sessionId, frozen, modes })
 
 /** The settings page's list: every registered tool with the state the toggles give it. */
 const toolCatalog = (): ToolInfo[] => {

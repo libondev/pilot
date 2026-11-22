@@ -2,17 +2,15 @@ import type { ChatLimitDecision, ChatLimitPause } from '../../shared/chat/chat.j
 import { createPauseRegistry } from './pause-registry.js'
 
 /**
- * The tool budget a run ran out of, held until the user decides. An aborted run resolves with `stop`
- * rather than staying parked on a prompt nobody can answer.
+ * An aborted run resolves with `stop` rather than staying parked on a prompt nobody can answer.
  */
 const pending = createPauseRegistry<ChatLimitPause, ChatLimitDecision>('limit', () => ({
   resolve: 'stop',
 }))
 
-/** The pause a session is waiting on, or undefined when its run is not asking anything. */
+/** Undefined when the session's run is not asking anything. */
 export const limitPauseOf = pending.pauseOf
 
-/** Publishes the pause and resolves with the user's decision. */
 export const askLimitContinue = (input: {
   sessionId: string
   reason: ChatLimitPause['reason']

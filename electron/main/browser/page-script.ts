@@ -4,7 +4,7 @@
 // A world of our own: 0 is the page's main world.
 export const browserWorldId = 1001
 
-// Everything a person could aim at; shadow DOM is not traversed.
+// Everything a person could aim at; open shadow roots are traversed by the snapshot below.
 const interactiveSelector = [
   'a[href]',
   'button',
@@ -180,7 +180,6 @@ export const unmarkScript = (token: string) => `(() => {
   return true
 })()`
 
-// What the input now holds.
 export const filesOfScript = (ref: string) => `(() => {
   ${prelude(ref)}
   const files = element.files ? Array.from(element.files) : []

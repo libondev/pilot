@@ -33,7 +33,7 @@ import {
   waitFor,
   withStop,
 } from '../browser/index.js'
-import { defineTool } from './define.js'
+import { defineTool, textResult } from './define.js'
 
 // Electron's Chromium, with the user's own sign-ins. A `tab` belongs to this conversation
 // and a `ref` to one snapshot: both are short-lived, because the page is the source of truth.
@@ -156,8 +156,6 @@ const needed = (value: string | undefined, message: string) => {
 
   return value
 }
-
-const resultOf = (text: string) => ({ content: [{ type: 'text' as const, text }], details: {} })
 
 const run = async (
   params: BrowserParams,
@@ -425,7 +423,7 @@ export const browserModule = defineTool({
 
       const text = await withStop(run(params, sessionId, resolvePath, signal), signal)
 
-      return resultOf(text ?? '')
+      return textResult(text ?? '')
     } catch (error) {
       // Stopping the run is not a page that refused: it ends the call as an error, not as an answer
       if (signal?.aborted) {
@@ -434,7 +432,7 @@ export const browserModule = defineTool({
 
       // Everything else — a page that refused, a ref that went stale, a tab that was closed — is an
       // answer the model can act on, not a crash of the run
-      return resultOf(error instanceof Error ? error.message : String(error))
+      return textResult(error instanceof Error ? error.message : String(error))
     }
   },
 })

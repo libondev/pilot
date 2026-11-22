@@ -21,7 +21,7 @@ const alt = computed(() => {
   return typeof value === 'string' ? value : undefined
 })
 
-// A URL arrives a character at a time while the reply streams; half-written ones only fail to load
+// A URL arrives a character at a time while streaming; every prefix would fail to load
 watch(
   () => src.value,
   (value) => {
@@ -51,8 +51,8 @@ watch(
   },
 )
 
-// A link in an answer is not a request to fetch anything: loading it would tell that host the user
-// is reading this conversation, so a remote picture waits for a click. Inline data never leaves.
+// A link is not a request to fetch anything: loading it would tell that host the user is reading
+// this conversation, so a remote picture waits for a click. Inline data never leaves.
 const remote = computed(() => /^https?:\/\//i.test(shown.value))
 const allowedSrc = ref('')
 const blocked = computed(() => remote.value && allowedSrc.value !== shown.value)

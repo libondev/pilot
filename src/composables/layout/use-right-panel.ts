@@ -15,6 +15,8 @@ export type PanelTarget =
       /** The turn started with the file clean, so its "before" is HEAD rather than a snapshot. */
       base?: 'head'
     }
+  /** One conversation's context usage; `title` is what its tab shows. */
+  | { kind: 'context'; sessionId: string; title: string }
 
 export type PanelKind = PanelTarget['kind']
 
@@ -34,11 +36,17 @@ const keyOf = (target: PanelTarget) =>
     ? `changes:${target.containerId}`
     : target.kind === 'browser'
       ? 'browser'
-      : `${target.kind}:${target.path}`
+      : target.kind === 'context'
+        ? `context:${target.sessionId}`
+        : `${target.kind}:${target.path}`
 
-/** A view named by the resource it shows; the changes list and the browser name their own tab. */
+/** A view named by its resource; the changes list, the browser and context page name themselves. */
 const titleOf = (target: PanelTarget) =>
-  target.kind === 'file' || target.kind === 'turn-diff' ? baseName(target.path) : ''
+  target.kind === 'context'
+    ? target.title
+    : target.kind === 'file' || target.kind === 'turn-diff'
+      ? baseName(target.path)
+      : ''
 
 let nextId = 0
 
@@ -58,6 +66,8 @@ export const useRightPanel = (options: { reveal: () => void; conceal: () => void
     if (existing) {
       // A diff tab stands for the newest patch of that file, not the one it opened with
       existing.target = target
+      // A conversation can be renamed while its tab stays open
+      existing.title = titleOf(target)
       activate(existing.id)
 
       return existing

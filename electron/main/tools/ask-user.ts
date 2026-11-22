@@ -3,8 +3,8 @@ import * as z from 'zod'
 import { defineTool } from './define.js'
 
 /**
- * The question tool. It mirrors pxd's `QuestionnaireQuestion`, because the renderer hands the
- * parsed arguments straight to the component, and it blocks the run until `host.ask` resolves.
+ * The question tool. It mirrors pxd's `QuestionnaireQuestion`, because the renderer hands the parsed
+ * arguments straight to the component, and it blocks the run until `host.ask` resolves.
  */
 
 const questionSchema = z.object({

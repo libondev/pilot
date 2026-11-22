@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ChatFileChange } from '../../../shared/chat/chat.js'
 import { computed, ref } from 'vue'
-import { chatContainers } from '../../composables/chat/state.js'
+import { containerOf } from '../../composables/chat/state.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import ChatFold from './ChatFold.vue'
@@ -16,18 +16,13 @@ const expanded = ref(false)
 
 const sessionId = computed(() => chat.chat.value?.session.id ?? '')
 
-const roots = computed(
-  () =>
-    chatContainers.value.find((entry) => entry.id === chat.chat.value?.session.containerId)
-      ?.roots ?? [],
-)
+const roots = computed(() => containerOf(chat.chat.value?.session.containerId)?.roots ?? [])
 
 const slashed = (path: string) => path.replaceAll('\\', '/')
 
 const withoutTrailing = (path: string) => path.replace(/\/+$/, '')
 
-// The answer names a file the way the workspace does; the root label only earns its place in a
-// workspace that has more than one folder
+// The root label only earns its place in a workspace that has more than one folder
 const pathOf = (path: string) => {
   const value = slashed(path)
   const root = roots.value.find((entry) =>
@@ -56,7 +51,7 @@ const total = computed(() =>
   ),
 )
 
-// A file too large to compare has no counts; the row says so by leaving them out
+// A file too large to compare carries no counts
 const measured = computed(() => props.files.some((file) => file.added !== undefined))
 
 const mark: Record<ChatFileChange['status'], string> = {
@@ -71,10 +66,10 @@ const markClass: Record<ChatFileChange['status'], string> = {
   deleted: 'text-red-700',
 }
 
-// A row opens the diff of the file in this turn, not the file: what the turn did is the question
+// A row opens the file's diff in this turn, not the file: what the turn did is the question
 const open = (file: ChatFileChange) => {
   // Git saw a file that was already dirty before the turn: nothing recorded where the turn started,
-  // so the file itself is the only honest thing to open
+  // so the file itself is the only thing to open
   if (file.fromGit && !file.fromHead) {
     panel.open({ kind: 'file', path: file.path })
 
@@ -90,7 +85,6 @@ const open = (file: ChatFileChange) => {
   })
 }
 
-// The row's tooltip says what a click does: a diff where one exists, the file where it does not
 const hintOf = (file: ChatFileChange) =>
   file.fromGit && !file.fromHead
     ? t('chat.changes.openFile', { path: file.path })

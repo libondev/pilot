@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
  * answered by request id and read by session id. Nothing survives the process.
  */
 
-/** The kind of pause each session is holding; the one place exclusivity is enforced and read. */
+/** The kind of pause each session is holding; the one place exclusivity is enforced. */
 const occupied = new Map<string, ChatWaitingKind>()
 
 /** The kind of pause a session is holding, if any. */

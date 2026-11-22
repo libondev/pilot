@@ -8,14 +8,14 @@ import ChatStoredImage from './ChatStoredImage.vue'
 const props = defineProps<{
   messageId: string
   image: ChatOutputImagePart
-  /** Which picture of the reply this is, so several of them are told apart by a screen reader. */
+  /** 1-based position in the reply, which the alt text reads. */
   index?: number
 }>()
 
 const { t } = useI18n()
 
-// Both answer false when the row is gone or the dialog was closed, and a failed write is no worse
-// than a cancelled one: the picture stays where it was
+// Both answer false when the row is gone or the dialog closed; a failed write is no worse than a
+// cancelled one, and the picture stays where it was
 const save = () => api?.chat.saveImage(props.messageId, props.image.id).catch(() => false)
 const copy = () => api?.chat.copyImage(props.messageId, props.image.id).catch(() => false)
 </script>

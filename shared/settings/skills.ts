@@ -8,7 +8,7 @@ export type SkillSourceInfo = {
   error?: string
 }
 
-/** One skill as the settings page lists it: what enters the prompt, wherever it came from. */
+/** A skill as the settings page lists it, wherever it came from. */
 export type SkillRow = {
   name: string
   description: string
@@ -16,13 +16,13 @@ export type SkillRow = {
   /** True when the skill came from a default directory rather than an imported source. */
   auto: boolean
   /**
-   * The workspace the skill belongs to, or `null` when every workspace offers it. A workspace's
-   * skills are only in that workspace's prompt, so the column is what tells the two kinds apart.
+   * The workspace the skill belongs to, or `null` when every workspace offers it; a workspace's
+   * skills only reach that workspace's prompt.
    */
   workspace: { id: string; name: string } | null
   /** `true` keeps the skill out of the prompt: the model cannot find it, `/name` still can. */
   disableModelInvocation: boolean
-  /** The skills the build ships live inside the app bundle, so their switch cannot be written. */
+  /** Shared `readonly` because the build ships these inside the app bundle. */
   readonly: boolean
 }
 
@@ -43,7 +43,6 @@ export type SkillInstallScope = 'global' | 'workspace'
 export type SkillInstallRequest = {
   /** Exactly what the user typed in the dialog. */
   source: string
-  /** The ids the catalog offered and the user kept. */
   ids: string[]
   scope: SkillInstallScope
   /** The workspace folders to write into when the scope is `workspace`: every one gets a copy. */

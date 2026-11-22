@@ -6,17 +6,12 @@ import * as z from 'zod'
 
 /**
  * The one place zod and pi meet. A tool declares a zod schema and an `execute` that receives the
- * parsed value; this file turns that into the tool object pi wants:
+ * parsed value; this file turns that into the tool object pi wants.
  *
- * - `parameters` must be JSON Schema, because pi serialises it straight into the provider request.
- *   `z.toJSONSchema` produces it, and pi's own argument validator accepts that output (draft
- *   2020-12, `minItems` and friends enforced).
- * - pi types `parameters` as its `TSchema`, so the conversion is cast once here instead of in every
- *   tool. Naming the parameter type through `Tool` keeps this file free of a TypeBox import.
- * - pi is not the one validating our calls: our run loop executes whatever the model sent, so the
- *   parse below is what turns "the model sent garbage" into a readable error result.
- * - the run's abort signal reaches the tool, so a request that waits on the network stops when the
- *   user stops the reply.
+ * `parameters` must be JSON Schema, because pi serialises it into the provider request: `z.toJSONSchema`
+ * produces it, and pi types that field as `TSchema`, so the cast lives here once instead of in every
+ * tool. pi does not validate our calls — our run loop executes whatever the model sent — so the parse
+ * below is what turns "the model sent garbage" into a readable error result.
  */
 
 type ToolParameters = Tool['parameters']
@@ -49,6 +44,13 @@ const invalidArguments = (name: string, error: z.ZodError) =>
       .map((issue) => `${issue.path.join('.') || 'arguments'}: ${issue.message}`)
       .join('; ')}`,
   )
+
+/** The text result every tool returns; `isError` is what tells the model the call failed. */
+export const textResult = (text: string, isError = false): AgentToolResult<unknown> => ({
+  content: [{ type: 'text', text }],
+  details: {},
+  ...(isError ? { isError: true } : {}),
+})
 
 type ToolDefinition<TSchema extends z.ZodType> = {
   name: string

@@ -22,8 +22,8 @@ const {
   effortLabels: chatEffortLabels,
 } = useChatSessionContext()
 
-// The level id is the label unless the model renamed it. `default` is the app's own mark rather than
-// a stop a model can name, so it is never looked up and never translated.
+// The level id is the label unless the model renamed it. `default` is the app's own mark, never
+// looked up or translated.
 const effortLabel = (level: ChatEffortLevel) =>
   level === 'default' ? level : (chatEffortLabels.value[level] ?? level)
 
@@ -31,10 +31,7 @@ const effectiveEffort = computed<ChatEffortLevel>(() =>
   clampEffortLevel(chatEffort.value, chatEffortLevels.value),
 )
 
-/**
- * The slider's stops: `default` ahead of the model's own, and none at all for a model that cannot
- * think — an empty list is what hides the slider.
- */
+/** `default` ahead of the model's own stops; an empty list is what hides the slider. */
 const sliderLevels = computed<ChatEffortLevel[]>(() =>
   chatEffortLevels.value.length ? ['default', ...chatEffortLevels.value] : [],
 )

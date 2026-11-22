@@ -4,8 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
-// The confirmation for `/discard`. What would go is the dialog's own subject, so it reads the
-// preview itself and the composer only learns what happened.
+// The confirmation for `/discard`: it reads its own preview, and the composer only learns the result.
 
 const props = defineProps<{ open: boolean; containerId: string }>()
 

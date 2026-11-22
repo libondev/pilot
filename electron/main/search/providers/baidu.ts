@@ -1,12 +1,9 @@
 import type { JsonResponse } from '../../web/http.js'
 import type { SearchHit, SearchRequest } from '../types.js'
 import { isRecord } from '../../../../shared/core/guards.js'
-import { failureOf, hitOf, postJson, snippetOf, stringOf } from '../../web/http.js'
+import { codeOf, failureOf, hitOf, postJson, snippetOf, stringOf } from '../../web/http.js'
 
 const endpoint = 'https://qianfan.baidubce.com/v2/ai_search/web_search'
-
-const codeOf = (value: unknown) =>
-  typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 
 export const searchBaidu = async (request: SearchRequest): Promise<SearchHit[]> => {
   const body = {

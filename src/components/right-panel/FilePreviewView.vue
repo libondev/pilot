@@ -12,7 +12,6 @@ const props = defineProps<{ target: PanelTarget }>()
 
 const { t } = useI18n()
 
-// The panel dispatches on the kind it already carries; this is the one view that reads a path
 const path = computed(() => (props.target.kind === 'file' ? props.target.path : ''))
 
 const content = ref('')

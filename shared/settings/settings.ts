@@ -6,10 +6,8 @@ export const settingsFile = () => dataPath('settings.json')
 export const readSettings = () => readJson<Settings>(settingsFile()) ?? {}
 
 /**
- * The read for a caller that has to keep working without its settings. `readSettings` throws on a
- * hand-edited file, which is the right answer for a caller that cannot do anything sane without the
- * value it asked for; a caller whose defaults already work wants this one instead, so that one bad
- * file does not fail a whole run.
+ * The read for a caller that has to keep working without its settings: `readSettings` throws on a
+ * hand-edited file, which would otherwise fail a whole run over one bad file.
  */
 export const readSettingsOr = (fallback: Settings = {}): Settings => {
   try {

@@ -1,4 +1,3 @@
-/** What the settings page needs per row: the file behind a path, and what it costs in the prompt. */
 export type InstructionFileInfo = {
   path: string
   name: string
@@ -12,8 +11,8 @@ export type InstructionFileInfo = {
 export type InstructionTier = 'ancestor' | 'root'
 
 /**
- * A file the workspace chain picks up on its own, weakest first. It is not in the user's list: it
- * applies by existing, and the settings page shows it read-only so the list matches the prompt.
+ * A file the workspace chain picks up on its own, weakest first. It applies by existing rather than
+ * by being in the user's list, so the settings page shows it read-only.
  */
 export type DiscoveredInstructionFile = {
   path: string

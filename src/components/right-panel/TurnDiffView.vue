@@ -6,9 +6,8 @@ import { electronApi } from '../../ipc/electron-api.js'
 import FileDiff from './FileDiff.vue'
 import PanelToolbar from './PanelToolbar.vue'
 
-// One file of one turn: the checkpoint's "before" against the file as it is now. The checkpoint does
-// not keep the turn's own "after", so a file touched again later is labelled instead of pretending
-// this is exactly what the turn left behind.
+// One file of one turn: the checkpoint's "before" against the file as it is now. The checkpoint keeps
+// no "after", so a file touched again later is labelled instead of passed off as the turn's result.
 
 const props = defineProps<{ target: PanelTarget }>()
 
@@ -77,7 +76,6 @@ const load = async () => {
 
 watch([path, seq, sessionId, base], () => void load(), { immediate: true })
 
-// The source is one click away from the diff, which is where the rest of the file lives
 const openFile = () => {
   panel.open({ kind: 'file', path: path.value })
 }

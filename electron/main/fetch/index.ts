@@ -1,18 +1,18 @@
 import type { WebFetchServiceId } from '../../../shared/tools/web-fetch.js'
 import type { PageContent } from './types.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
-import { readSettingsOr } from '../../../shared/settings/settings.js'
 import {
   defaultWebFetchProvider,
   isWebFetchProvider,
   webFetchNeedsKey,
 } from '../../../shared/tools/web-fetch.js'
+import { currentSettings } from '../settings-store.js'
 import { webKeyOf } from '../web/key.js'
 import { fetchAdapters } from './providers/index.js'
 
 /** Which provider web_fetch reads through; a hand-edited value falls back to the built-in fetcher. */
 export const fetchProviderOf = () => {
-  const stored = readSettingsOr()[settingsKeys.tools.webFetchProvider]
+  const stored = currentSettings()[settingsKeys.tools.webFetchProvider]
 
   return isWebFetchProvider(stored) ? stored : defaultWebFetchProvider
 }

@@ -11,14 +11,10 @@ import { cappedToolImages, deniedOutput, toolImagesOf, toolOutputOf } from './ch
 import { logWarn } from './log.js'
 
 /**
- * The gate every tool call passes: the batch the model asked for, and the calls a script makes from
- * inside another tool. Both are cleared one at a time and run through the same policy, hooks,
- * approval card, `/rewind` snapshot and PostToolUse steps, so a nested call has no path of its own
- * that could skip one of them.
- *
- * The run engine used to hold this logic inline. It moved here because `pause-registry` allows one
- * pause per conversation: the batch clears its calls in order, and a script arrives while they are
- * running, so the two callers have to share one queue.
+ * The gate every tool call passes: the batch the model asked for and the calls a script makes. Both are
+ * cleared one at a time and run through the same policy, hooks, approval card, `/rewind` snapshot and
+ * PostToolUse steps, so a nested call has no path that could skip one. One queue for both, because
+ * `pause-registry` allows one pause per conversation.
  */
 
 export type ClearOptions = {
@@ -28,6 +24,8 @@ export type ClearOptions = {
    * because a nested call has no part of its own, and hooks learn which tool issued it.
    */
   parent?: { id: string; tool: string }
+  /** A write a side agent may not make without the user seeing it, whatever the approval mode. */
+  forceApproval?: boolean
 }
 
 export type CallGate = {
@@ -56,7 +54,6 @@ export type CallGateDeps = {
   captureBefore: (tool: string, args: unknown) => void
 }
 
-/** The hook payload a call describes, with the extra field a nested call adds. */
 const toolHookInput = (
   call: ToolCall,
   cwd: string,
@@ -90,7 +87,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
   }
 
   const clearOne = async (call: ToolCall, options: ClearOptions): Promise<PlannedCall> => {
-    const { signal, parent } = options
+    const { signal, parent, forceApproval } = options
     // A frozen conversation keeps a disabled tool declared; refusing it here is what applies it
     const tool = deps.isDisabled(call.name) ? undefined : deps.lookup(call.name)
 
@@ -135,6 +132,10 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
         resolvePath: deps.resolvePath,
       })
 
+      if (forceApproval === true && review.action !== 'deny') {
+        review = { ...review, action: 'ask', reason: 'worker' }
+      }
+
       if (review.action === 'deny') {
         return denied(review.reason)
       }
@@ -158,6 +159,10 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
           resolvePath: deps.resolvePath,
         })
 
+        if (forceApproval === true && review.action !== 'deny') {
+          review = { ...review, action: 'ask', reason: 'worker' }
+        }
+
         if (review.action === 'deny') {
           return denied(review.reason)
         }
@@ -167,10 +172,11 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
         review = { ...review, action: 'ask' }
       }
 
-      // A hook may relax a soft ask; these two are the policy's own floor and stay asked
+      // A hook may relax a soft ask; these are the policy's own floor and stay asked
       const hardAsk =
-        review.action === 'ask' &&
-        (review.reason === 'dangerous' || review.reason === 'pilot-config')
+        forceApproval === true ||
+        (review.action === 'ask' &&
+          (review.reason === 'dangerous' || review.reason === 'pilot-config'))
 
       if (hardAsk && pre.permissionDecision === 'allow') {
         logWarn('hooks', 'a PreToolUse hook tried to allow a call the policy still asks about', {
@@ -194,7 +200,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
           deps.savePermissions(permission.updatedPermissions)
         }
 
-        // The same floor applies to the permission hook: it cannot allow what the policy asks
+        // The floor holds for the permission hook too: it cannot allow what the policy asks
         if (permission.permissionDecision !== 'allow' || hardAsk) {
           const decision = await deps.askApproval({
             sessionId: deps.sessionId,
@@ -204,7 +210,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
               tool: call.name,
               command: review.command,
               reason: review.reason,
-              rememberable: review.scope !== null,
+              rememberable: forceApproval !== true && review.scope !== null,
               ...(parent ? { via: parent.tool } : {}),
             },
             scope: review.scope,

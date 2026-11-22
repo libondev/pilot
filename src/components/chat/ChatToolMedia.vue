@@ -15,7 +15,7 @@ const { t } = useI18n()
 /** Every picture the block holds, the ones behind a count included: the viewer walks all of them. */
 const images = computed(() => mediaImagesOf(props.media))
 
-/** A superseded live view has no picture standing, and no place in the strip. */
+/** A superseded live view has nothing standing, and no place in the strip. */
 const drawn = computed(() => props.media.filter((group) => group.shown.length > 0))
 
 const drawnIds = computed(

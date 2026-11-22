@@ -2,25 +2,22 @@ import type { MentionFile } from '../../shared/chat/file-mention.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import { LRUCache } from 'lru-cache'
 import { statSync } from 'node:fs'
-import { join, sep } from 'node:path'
+import { join } from 'node:path'
 import { fuzzyMatch } from '../../shared/chat/fuzzy.js'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
+import { toPosixPath } from '../../shared/core/path-text.js'
 import { listWithGit, walkFiles } from './file-walk.js'
 
 /**
  * The index behind `@`. A git folder is read from `git ls-files`, so tracked and untracked-but-not-
- * ignored files come back in one call and the project's own ignore rules are respected; anything
- * else is walked. Folders join the index for free: every ancestor of a file is one, so mentioning a
- * directory needs no second walk. The result is cached for a moment, because a mention filters an
- * array on every keystroke.
+ * ignored files come back in one call with the project's own ignore rules applied; anything else is
+ * walked. Folders join the index for free: every ancestor of a file is one. The result is cached for
+ * a moment, because a mention filters an array on every keystroke.
  *
- * Each entry carries two spellings of one path. `path` is absolute and is what a mention sends, the
- * same form a dropped file gets. `display` is what the dropdown shows: relative to its folder, with
- * the folder's label in front when the workspace holds several. Both are decided here, where the
- * roots and their labels live, so the renderer never parses a path.
+ * `path` is absolute — the form a mention sends, the same one a dropped file gets. `display` is what
+ * the dropdown shows: relative to its folder, with the folder's label in front when the workspace
+ * holds several. Both are decided here, so the renderer never parses a path.
  */
-
-const toPosix = (value: string) => value.split(sep).join('/')
 
 // Almost every keystroke filters, but a file created a second ago should still show up
 const INDEX_TTL = 1000
@@ -30,13 +27,9 @@ const MAX_FILES = 5000
 const MAX_DEPTH = 12
 const MAX_RESULTS = 50
 const MAX_GIT_FILES = 100_000
-/**
- * One entry is one workspace's index, so a handful covers switching back and forth; a long session
- * that visits more is bounded by the TTL, which also purges what nobody is typing into.
- */
+/** One entry is one workspace's index; a long session that visits more is bounded by the TTL. */
 const MAX_INDEXES = 6
 
-/** A file or folder as the index holds it. */
 type Entry = MentionFile
 
 const indexes = new LRUCache<string, Entry[]>({
@@ -53,7 +46,7 @@ const keyOf = (roots: readonly NamedRoot[]) =>
 
 const fromGit = (root: NamedRoot, paths: readonly string[], prefixed: boolean): Entry[] =>
   paths.slice(0, MAX_GIT_FILES).map((path) => ({
-    path: toPosix(join(root.path, path)),
+    path: toPosixPath(join(root.path, path)),
     display: prefixed ? `${root.label}/${path}` : path,
     name: path.slice(path.lastIndexOf('/') + 1),
     dir: false,
@@ -64,7 +57,7 @@ const walkRoot = async (root: NamedRoot, prefixed: boolean): Promise<Entry[]> =>
 
   for await (const file of walkFiles(root.path, { maxFiles: MAX_FILES, maxDepth: MAX_DEPTH })) {
     files.push({
-      path: toPosix(file.abs),
+      path: toPosixPath(file.abs),
       display: prefixed ? `${root.label}/${file.path}` : file.path,
       name: file.path.slice(file.path.lastIndexOf('/') + 1),
       dir: false,
@@ -80,7 +73,7 @@ const walkRoot = async (root: NamedRoot, prefixed: boolean): Promise<Entry[]> =>
  */
 const dirsOf = (files: readonly Entry[], root: NamedRoot, prefixed: boolean): Entry[] => {
   const dirs = new Map<string, Entry>()
-  const base = toPosix(root.path).replace(/\/+$/, '')
+  const base = toPosixPath(root.path).replace(/\/+$/, '')
   const label = prefixed ? `${root.label}/` : ''
 
   for (const file of files) {
@@ -154,11 +147,7 @@ const depthOf = (path: string) => path.split('/').length
 
 type Scored = { entry: Entry; score: number }
 
-/**
- * Ranking: how well the query matches the path as shown and how much of the name it covers. With
- * nothing typed there is no match to rank, so the list is a browse of the files alone — a folder
- * offered on its own says nothing — and a hidden one sinks.
- */
+/** Ranking: how well the query matches the shown path and how much of the name it covers. */
 const rank = (entries: readonly Entry[], needle: string): Scored[] => {
   const scored: Scored[] = []
 
@@ -231,11 +220,9 @@ export const searchWorkspaceFiles = async (
 }
 
 /**
- * A dropped path in the spelling a mention uses: absolute, with `/` separators, so it means the same
- * thing whichever workspace the file sits in. Undefined only when the path is gone.
- *
- * Ignore rules are deliberately not applied: a drop is a decision no `.gitignore` overrides. Search
- * and the `find` tool still hide what the project ignores, because the model's own `grep` does too.
+ * A dropped path in the spelling a mention uses: absolute, with `/` separators, or undefined when the
+ * path is gone. Ignore rules are deliberately not applied — a drop is a decision no `.gitignore`
+ * overrides — while search and `find` still hide what the project ignores.
  */
 export const mentionPathOf = (absolute: string): string | undefined => {
   let target: string
@@ -248,6 +235,6 @@ export const mentionPathOf = (absolute: string): string | undefined => {
     return undefined
   }
 
-  // `split(sep)` rather than a regex: a UNC path starts with two separators that have to survive
-  return `${toPosix(target)}${dir ? '/' : ''}`
+  // Only the backslashes change: a UNC path starts with two separators that have to survive
+  return `${toPosixPath(target)}${dir ? '/' : ''}`
 }

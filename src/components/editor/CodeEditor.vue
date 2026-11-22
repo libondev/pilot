@@ -44,7 +44,6 @@ const props = defineProps<{
   placeholder?: string
   autofocus?: boolean
   readonly?: boolean
-  /** Long lines wrap by default: the panels this editor fills are narrow. */
   wrap?: boolean
   language?: LanguageName
   validate?: (text: string) => Diagnostic[]
@@ -59,8 +58,7 @@ const emit = defineEmits<{ submit: [] }>()
 
 const { t } = useI18n()
 
-// The search panel brings its own English strings, which would otherwise sit untranslated in a
-// localized UI
+// The search panel ships English strings, which would otherwise sit untranslated in a localized UI
 const phrases = (): Extension =>
   EditorState.phrases.of({
     Find: t('editor.search.find'),
@@ -119,14 +117,11 @@ const languageCompartment = new Compartment()
 
 let view: EditorView | undefined
 
-// `editable: false` is deliberately not used for a read-only view: it takes focus and keyboard
-// selection away with it, and a preview nobody can select is a picture of the file rather than the
-// file. `EditorState.readOnly` alone refuses every change while Ctrl+A and Ctrl+C keep working.
+// `EditorState.readOnly` refuses changes while Ctrl+A and Ctrl+C keep working; `editable: false`
+// would take focus and selection with it, and a preview nobody can select is a picture of the file.
 const editableOf = (readonly: boolean): Extension =>
   readonly ? [EditorState.readOnly.of(true)] : []
 
-// The active line is a caret affordance, so a read-only view leaves it out rather than looking
-// editable.
 const presentationOf = (readonly: boolean, wrap: boolean): Extension => [
   ...(wrap ? [EditorView.lineWrapping] : []),
   ...(readonly ? [] : [highlightActiveLine(), highlightActiveLineGutter()]),
@@ -188,11 +183,10 @@ const extensionsOf = (): Extension[] => [
   search({ top: true }),
   phrases(),
   highlightSelectionMatches(),
-  // The modal clips its content, and a tooltip mounted inside the editor would be cut off at its
-  // edge; on body it is positioned against the viewport instead
+  // The modal clips its content, so a tooltip mounted inside would be cut off; on body it is
+  // positioned against the viewport instead
   tooltips({ parent: document.body }),
   keymap.of([
-    // Saving from the keyboard is the modal's own action, not an editor command
     {
       key: 'Mod-Enter',
       run: () => {
@@ -241,8 +235,8 @@ watch(
   },
 )
 
-// The model is also written from outside (the format button), so a change the view did not produce
-// has to be replayed into it — as one edit, which keeps it undoable
+// The model is also written from outside (the format button), so replay an outside change into the
+// view as one edit, which keeps it undoable
 watch(
   () => model.value,
   (value) => {

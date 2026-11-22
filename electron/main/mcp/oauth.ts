@@ -16,12 +16,9 @@ import { mcpOAuthCredentialId } from '../../../shared/mcp/mcp-schema.js'
 import { credentialStore } from '../credentials.js'
 
 /**
- * OAuth for remote servers, now on pi's toolkit: discovery, dynamic registration, PKCE, the code
- * exchange and the refresh are `@earendil-works/pi-mcp/oauth`; what is left here is storage in our
- * encrypted credentials, the browser hand-off and the silent-vs-interactive split.
- *
- * State lives in secrets.json under one entry per server, encrypted the same way as an API key. It
- * never reaches the renderer; the settings page only learns that a server needs authorization.
+ * OAuth for remote servers: discovery, registration, PKCE, the exchange and the refresh are
+ * `@earendil-works/pi-mcp/oauth`; this file keeps the state in our encrypted credentials, hands the
+ * browser off and splits silent from interactive. The state never reaches the renderer.
  */
 
 /** Thrown by the silent provider: the flow needs a browser, and no browser is opened unattended. */
@@ -84,9 +81,8 @@ const providerOf = (
   })
 
 /**
- * The provider used while connecting: it may refresh an existing token, but it never opens a
- * browser, because a connect happens at startup and in the background. A 401 with nothing to
- * refresh ends as `NeedsAuthorizationError`, which the manager turns into the needs-auth state.
+ * The provider used while connecting: it may refresh an existing token, but never opens a browser. A
+ * 401 with nothing to refresh ends as `NeedsAuthorizationError`, the needs-auth state.
  */
 export const silentProvider = (serverId: string, serverUrl: string): AuthProvider =>
   adaptOAuthProvider(
@@ -106,9 +102,9 @@ const completionPage = (page: { ok: boolean; message?: string }) =>
   }</body>`
 
 /**
- * The interactive flow behind the authorize button: register if needed, show the browser, take the
- * code from pi's loopback callback server, exchange it, and store the tokens for the next
- * connection. A stored refresh token that still works signs in without the browser at all.
+ * The authorize button: register if needed, show the browser, take the code from pi's loopback
+ * callback server, exchange it, store the tokens. A stored refresh token that still works signs in
+ * without the browser.
  */
 export const authorizeServer = async (serverId: string, serverUrl: string) => {
   const stored = await readState(serverId)

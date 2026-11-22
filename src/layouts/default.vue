@@ -27,6 +27,7 @@ const { sizes: rightSizes, collapsed: rightCollapsed, defaultSizes: rightDefault
           v-model:collapsed="rightCollapsed"
           reverse
           unit="px"
+          class="secondary-sidebar"
           :min-size="rightMinSize"
           :default-value="rightDefaults"
         >
@@ -44,3 +45,9 @@ const { sizes: rightSizes, collapsed: rightCollapsed, defaultSizes: rightDefault
     </PResizable>
   </div>
 </template>
+
+<style>
+.secondary-sidebar [data-collapsed='true'] {
+  pointer-events: none;
+}
+</style>

@@ -7,12 +7,9 @@ import type {
 import { computed, ref, watch } from 'vue'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 
-/**
- * The confirmation for a rewind. What a rollback would cut is this dialog's own subject, so it reads
- * the preview itself and the page only learns what happened.
- */
+/** Reads its own preview; the page only learns the outcome. */
 const props = defineProps<{
-  /** The prompt to rewind to; null keeps the dialog closed. */
+  /** The prompt to rewind to; `null` keeps the dialog closed. */
   target: { id: string; content: string } | null
 }>()
 

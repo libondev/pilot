@@ -1,9 +1,9 @@
-import type { HookConfig, HookInput } from '../../../shared/hooks/types.js'
+import type { HookInput } from '../../../shared/hooks/types.js'
 import { ipcMain } from 'electron'
 import { AppError } from '../../../shared/core/app-error.js'
 import { isRecord } from '../../../shared/core/guards.js'
 import { parseHooksDraft } from '../../../shared/hooks/config-schema.js'
-import { hooksFile, readHooks, saveHooks } from '../../../shared/hooks/config.js'
+import { hooksFile, saveHooks } from '../../../shared/hooks/config.js'
 import { readSetupRequest, setupRequestFile } from '../../../shared/hooks/setup.js'
 import { isHookEvent } from '../../../shared/hooks/types.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
@@ -54,8 +54,6 @@ export const registerHooks = () => {
   })
 
   ipcMain.handle(ipcChannels.hooks.get, () => hookState())
-  ipcMain.handle(ipcChannels.hooks.records, () => hookState().value.records)
-  ipcMain.handle(ipcChannels.hooks.runs, () => hookState().value.records)
   ipcMain.handle(ipcChannels.hooks.clearRecords, () => {
     clearHookRecords()
     broadcastState()
@@ -68,35 +66,6 @@ export const registerHooks = () => {
     reloadUserHooks()
     broadcastState()
     configChanged()
-    return hookState()
-  })
-
-  ipcMain.handle(ipcChannels.hooks.delete, (_event, id: unknown) => {
-    if (typeof id !== 'string') {
-      return hookState()
-    }
-
-    const config: HookConfig = readHooks().config
-    const next: HookConfig = {
-      version: 1,
-      hooks: {},
-    }
-
-    for (const [event, groups] of Object.entries(config.hooks)) {
-      const kept = groups.filter((group) => group.id !== id)
-
-      if (kept.length) {
-        Object.assign(next.hooks, { [event]: kept })
-      }
-    }
-
-    if (JSON.stringify(next.hooks) !== JSON.stringify(config.hooks)) {
-      saveHooks(next)
-      reloadUserHooks()
-      broadcastState()
-      configChanged()
-    }
-
     return hookState()
   })
 
@@ -118,31 +87,38 @@ export const registerHooks = () => {
     return hookState()
   })
 
-  ipcMain.handle(ipcChannels.hooks.test, async (_event, id: unknown, sample: unknown) => {
-    if (typeof id !== 'string') {
-      throw new AppError('hooks.test.invalidId')
-    }
+  ipcMain.handle(
+    ipcChannels.hooks.test,
+    async (_event, id: unknown, handlerIndex: unknown, sample: unknown) => {
+      if (typeof id !== 'string') {
+        throw new AppError('hooks.test.invalidId')
+      }
 
-    const input = requireHookInput(sample)
-    const found = hookState()
-      .value.hooks.filter((view) => view.id === id)
-      .map((view) => ({ handler: view.handler, source: view.source }))
-      .at(0)
+      const input = requireHookInput(sample)
+      const index =
+        typeof handlerIndex === 'number' && Number.isInteger(handlerIndex) && handlerIndex >= 0
+          ? handlerIndex
+          : 0
+      const found = hookState()
+        .value.hooks.filter((view) => view.id === id && view.event === input.hook_event_name)
+        .map((view) => ({ handler: view.handler, source: view.source }))
+        .at(index)
 
-    if (!found) {
-      throw new AppError('hooks.test.notFound')
-    }
+      if (!found) {
+        throw new AppError('hooks.test.notFound')
+      }
 
-    const result = await runHookHandler(input, found.handler, found.source, {
-      signal: new AbortController().signal,
-      cwd: input.cwd,
-    })
-    const capped = capHookOutput(result, input.session_id)
-    const record = hookRunRecordOf(capped, input.hook_event_name)
+      const result = await runHookHandler(input, found.handler, found.source, {
+        signal: new AbortController().signal,
+        cwd: input.cwd,
+      })
+      const capped = capHookOutput(result, input.session_id)
+      const record = hookRunRecordOf(capped, input.hook_event_name)
 
-    recordHook(record)
-    return record
-  })
+      recordHook(record)
+      return record
+    },
+  )
 
   ipcMain.handle(ipcChannels.hooks.expandPrompt, async (_event, value: unknown) => {
     if (typeof value !== 'string') {

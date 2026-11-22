@@ -2,8 +2,8 @@ import type { ImagePreviewItem } from 'pxd'
 import { nextTick, shallowRef } from 'vue'
 
 /**
- * One viewer per window: a `PImagePreview` mounts a teleport, an overlay and a focus trap even when
- * it is never opened, so one per picture cost a chat's worth of them.
+ * One viewer for the conversation on screen: a `PImagePreview` mounts a teleport, overlay and focus
+ * trap even unopened, so one per picture cost too much.
  */
 
 type ImageViewerHandle = { open: (index?: number) => void }
@@ -14,7 +14,6 @@ let latest = 0
 
 export const imageViewerItems = items
 
-/** The newest registration opens, which is what a window with two panes wants. Answers the unbind. */
 export const bindImageViewer = (handle: ImageViewerHandle) => {
   handles.push(handle)
 
@@ -28,7 +27,7 @@ export const bindImageViewer = (handle: ImageViewerHandle) => {
 }
 
 /**
- * `data` is a prop, so the host has only seen `next` after the next tick. An overtaken request is
+ * `data` is a prop, so the host has only seen `next` after the next tick; an overtaken request is
  * dropped rather than applied to the items that replaced it.
  */
 export const openImageViewer = async (next: readonly ImagePreviewItem[], index = 0) => {

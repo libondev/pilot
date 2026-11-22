@@ -98,7 +98,7 @@ const guarded = async <T>(work: () => Promise<T>, source: string): Promise<T> =>
 
 /**
  * One row per name: `installSkills` selects by name, so a second folder declaring a name already
- * listed would either install the first one anyway or fail the whole selection as ambiguous.
+ * listed would either install the first one or fail the selection as ambiguous.
  */
 const catalogOf = (handle: SkillSource): RemoteSkillInfo[] => {
   const names = new Set<string>()
@@ -202,8 +202,8 @@ export const disposeSkillSources = async () => {
 }
 
 /**
- * The request, checked field by field: everything here names a file to write, so a payload the
- * dialog did not build is refused rather than trusted.
+ * The request, checked field by field: everything here names a file to write, so a payload the dialog
+ * did not build is refused.
  */
 const installRequestOf = (value: unknown): SkillInstallRequest => {
   if (!isRecord(value)) {

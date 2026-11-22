@@ -1,10 +1,7 @@
 import type { ChatImage } from '../../../shared/chat/chat.js'
 import { isChatImageMimeType, maxChatImageBytes } from '../../../shared/chat/chat.js'
 
-/**
- * A paste is turned into a message attachment here rather than on the main side: the clipboard hands
- * the renderer a `File`, and a canvas is the only image pipeline this app already has.
- */
+/** A paste becomes an attachment in the renderer: the clipboard hands over a `File`, the canvas decodes. */
 
 /** Long edge the providers still read at full detail; anything larger is downscaled, not refused. */
 const maxEdge = 1568
@@ -15,7 +12,6 @@ const keepOriginalBytes = 1.5 * 1024 * 1024
 /** Decoded bytes of one image, from its base64 length: four characters carry three bytes. */
 export const imageBytes = (image: ChatImage) => Math.floor((image.data.length * 3) / 4)
 
-/** The data URL a preview and the message bubble both render. */
 export const attachmentSrc = (image: ChatImage) => `data:${image.mimeType};base64,${image.data}`
 
 const base64Of = (blob: Blob) =>
@@ -84,20 +80,15 @@ const imageOf = async (file: File): Promise<ChatImage | undefined> => {
 
     const image = fits ? { mimeType: file.type, data: await base64Of(file) } : reencode(bitmap)
 
-    // The name is what a thumbnail tooltip reads and what the draft store keeps
     return image ? { ...image, ...(file.name ? { name: file.name } : {}) } : undefined
   } finally {
     bitmap.close()
   }
 }
 
-/**
- * What a paste or a drop may carry as an attachment: the formats every provider takes as-is, which
- * are also the ones the canvas can decode. An SVG or a video stays a path mention instead.
- */
+/** The formats every provider takes as-is, which are also the ones the canvas can decode. */
 export const isAttachableImage = (file: File) => isChatImageMimeType(file.type)
 
-/** The images a paste carries: a screenshot has one, a copied page may offer several. */
 export const clipboardImages = (data: DataTransfer | null): File[] =>
   Array.from(data?.items ?? []).flatMap((item) => {
     const file = item.kind === 'file' ? item.getAsFile() : null
@@ -105,10 +96,9 @@ export const clipboardImages = (data: DataTransfer | null): File[] =>
     return file && isAttachableImage(file) ? [file] : []
   })
 
-/** What a paste or a drop produced; `dropped` counts the files that could not be decoded. */
+/** `dropped` counts the files that could not be decoded. */
 export type ReadImagesResult = { images: ChatImage[]; dropped: number }
 
-/** Reads and normalises them in order; an image the browser cannot decode is counted, not thrown. */
 export const readImages = async (files: readonly File[]): Promise<ReadImagesResult> => {
   const images: ChatImage[] = []
 

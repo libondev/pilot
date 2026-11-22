@@ -4,10 +4,9 @@ import type { Tool } from '@earendil-works/pi-ai'
 import { createToolSearchExtension } from '@earendil-works/pi-coding-agent'
 
 /**
- * pi's `tool_search`, adapted to our registry: the extension factory is given a stub that speaks our
- * load path, so a search ranks pending tools with pi's BM25 and the matches are declared on the next
- * request through the same `onLoaded` callback any other load uses. There is no exact-name load and
- * no catalog listing any more — a query both finds and loads.
+ * pi's `tool_search`, adapted to our registry: the extension factory gets a stub that speaks our load
+ * path, so a search ranks pending tools with pi's BM25 and the matches are declared on the next
+ * request through the same `onLoaded` callback any other load uses. A query both finds and loads.
  */
 
 export const toolSearchName = 'tool_search'

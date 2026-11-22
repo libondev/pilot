@@ -16,12 +16,9 @@ const failureCodes: Partial<Record<ModelProviderTestFailure, string>> = {
 }
 
 /**
- * Turns a provider's failed-request sentence into the text the renderer shows.
- *
- * The sentence is written for whoever reads the provider's docs, not for the person at the window, so
- * a recognised failure is replaced by a line that says what to do about it; the original still goes to
- * the log through `detail`. An unrecognised one keeps the raw text, since guessing at a cause is worse
- * than passing on what the provider said.
+ * A recognised failure becomes a line saying what to do about it; the provider's own sentence still
+ * reaches the log through `detail`. An unrecognised one keeps the raw text, since guessing at a cause
+ * is worse than passing on what the provider said.
  */
 export const chatFailureOf = (detail: string | undefined, provider: string): string => {
   const text = redactSecrets(detail?.trim() || 'Unknown provider error')

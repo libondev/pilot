@@ -7,7 +7,7 @@ import { defineTool } from './define.js'
  * to judge — nothing here can force or limit how often it asks.
  */
 
-export const advisorName = 'advisor'
+const advisorName = 'advisor'
 
 export const advisorModule = defineTool({
   name: advisorName,

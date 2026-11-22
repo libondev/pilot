@@ -1,10 +1,4 @@
-import type {
-  CommonHookHandler,
-  HookConfig,
-  HookEvent,
-  HookMatcherGroup,
-  HookSource,
-} from './types.js'
+import type { HookConfig, HookEvent, HookMatcherGroup, HookSource } from './types.js'
 // Shared storage only: the CLI and both Electron processes read the same file without an IPC hop.
 import { dataPath, patchJsonFile, readJson, type JsonChange } from '../storage/json-file.js'
 import { emptyHooksConfig, parseHooksFile, type ParsedHooks } from './config-schema.js'
@@ -43,8 +37,8 @@ const stableKey = (value: unknown): string => {
 }
 
 /**
- * Layers append rather than replace. Deduplication is scoped to one event and one matcher: the same
- * script registered for PreToolUse and PostToolUse, or for two different matchers, is two hooks.
+ * Layers append rather than replace. Deduplication is scoped to one event and one matcher, so the
+ * same script for two events or two matchers is two hooks.
  */
 export const mergeHookSources = (sources: readonly HooksSource[]): HookConfig => {
   const merged: HookConfig = emptyHooksConfig()
@@ -204,5 +198,3 @@ export const ifMatches = (
 
   return matcher.test(path)
 }
-
-export const handlerKey = (handler: CommonHookHandler): string => stableKey(handler)

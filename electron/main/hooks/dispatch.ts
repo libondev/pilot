@@ -1,7 +1,6 @@
 import type { ChatEvent } from '../../../shared/chat/chat.js'
 import type {
   CommonHookHandler,
-  HookApprovalMode,
   HookEvent,
   HookInput,
   HookInputLike,
@@ -13,9 +12,10 @@ import type {
 import { isRecord } from '../../../shared/core/guards.js'
 import { compileMatcher, ifMatches, matcherMatches } from '../../../shared/hooks/config.js'
 import { mergeResults } from '../../../shared/hooks/protocol.js'
-import { permissionModeOf } from '../../../shared/hooks/tool-names.js'
+import { hookPermissionMode } from '../../../shared/hooks/types.js'
+import { isApprovalMode } from '../../../shared/settings/approval-mode.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
-import { readSettingsOr } from '../../../shared/settings/settings.js'
+import { currentSettings } from '../settings-store.js'
 import { hookEnvFileFor, readHookEnv } from './env-file.js'
 import { capHookOutput } from './output.js'
 import { hookRunRecordOf } from './record.js'
@@ -36,7 +36,6 @@ export type DispatchContext = {
   effort?: string
   transcriptPath?: string
   emit?: (event: ChatEvent) => void
-  notice?: (notice: HookNotice) => void
   onNotice?: (notice: HookNotice) => void
   onStop?: (reason: string, event: HookEvent) => void
 }
@@ -74,6 +73,13 @@ const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
     return values
   }
 
+  // The watch hands both the absolute path and the base name, so an exact name or a path regex matches
+  if (event === 'FileChanged') {
+    return [textOf(input.file_path), textOf(input.matcher)].filter(
+      (value): value is string => value !== undefined,
+    )
+  }
+
   const field =
     event === 'SessionStart' || event === 'ConfigChange'
       ? 'source'
@@ -85,8 +91,8 @@ const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
             ? 'notification_type'
             : event === 'SubagentStart' || event === 'SubagentStop'
               ? 'agent_type'
-              : event === 'FileChanged'
-                ? 'file_path'
+              : event === 'DirectoryAdded'
+                ? 'path'
                 : undefined
 
   const value = field ? textOf(input[field]) : undefined
@@ -96,8 +102,8 @@ const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
 const record = (result: HookResult, event: HookEvent) => recordHook(hookRunRecordOf(result, event))
 
 /**
- * A transcript is a file rewrite, so it is only materialised when a handler actually reads it:
- * `JSON.stringify` and object spread both trigger the getter, every other path pays nothing.
+ * A transcript is a file rewrite, so it is only materialised when a handler reads it: `JSON.stringify`
+ * and object spread both trigger the getter, every other path pays nothing.
  */
 const lazyField = (target: object, key: string, resolve: () => string) => {
   let value: string | undefined
@@ -131,13 +137,7 @@ const collectJobs = (
       }
 
       if (handler.statusMessage) {
-        const notice: HookNotice = { kind: 'status', message: handler.statusMessage }
-
-        if (ctx.onNotice) {
-          ctx.onNotice(notice)
-        } else {
-          ctx.notice?.(notice)
-        }
+        ctx.onNotice?.({ kind: 'status', message: handler.statusMessage })
       }
 
       jobs.push({
@@ -161,8 +161,8 @@ export const dispatch = async (
   // Remembered for the settings UI even when nothing matches: this is a string operation, no I/O
   rememberRoots(ctx.roots)
 
-  // Told before the match, because a project hook that never runs is exactly what this explains.
-  // The result is cached per root set, so a workspace's files are stat-ed once per process.
+  // Told before the match, because a project hook that never runs is what this explains. Cached per
+  // root set, so a workspace's files are stat-ed once per process.
   for (const root of untrustedWithHooks(ctx.roots)) {
     warnOnce(`project hooks in ${root} are ignored until the workspace is trusted`)
   }
@@ -174,7 +174,7 @@ export const dispatch = async (
     return mergeResults([])
   }
 
-  if (readSettingsOr()[settingsKeys.hooks.disableAll] === true) {
+  if (currentSettings()[settingsKeys.hooks.disableAll] === true) {
     return mergeResults([])
   }
 
@@ -185,15 +185,15 @@ export const dispatch = async (
     return mergeResults([])
   }
 
+  const approval = currentSettings()[settingsKeys.tools.approvalMode]
+
   const payload: HookInput = {
     ...input,
     hook_event_name: event,
     session_id: ctx.sessionId,
     cwd: ctx.cwd,
     ...(ctx.effort ? { effort: { level: ctx.effort } } : {}),
-    permission_mode: permissionModeOf(
-      readSettingsOr()[settingsKeys.tools.approvalMode] as HookApprovalMode | undefined,
-    ),
+    permission_mode: hookPermissionMode(isApprovalMode(approval) ? approval : undefined),
   }
 
   if (ctx.transcriptPath || ctx.sessionId) {
@@ -234,7 +234,7 @@ export const dispatch = async (
         const message = result.stderr || result.stdout || 'A background hook requested attention'
 
         queueHookReminder(ctx.sessionId, message)
-        ctx.notice?.({
+        ctx.onNotice?.({
           kind: 'system',
           message,
           translation: { key: 'chat.hookNotice.background', params: { reason: message } },
@@ -264,11 +264,7 @@ export const dispatch = async (
   }
 
   for (const notice of outcome.notices) {
-    if (ctx.onNotice) {
-      ctx.onNotice(notice)
-    } else {
-      ctx.notice?.(notice)
-    }
+    ctx.onNotice?.(notice)
   }
 
   return outcome

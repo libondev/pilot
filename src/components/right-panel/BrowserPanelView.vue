@@ -7,8 +7,8 @@ import type {
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
-// The browser's own toolbar; the page itself is a native view main puts in the box this component
-// leaves for it. The box is measured, so the view lines up with the panel at any zoom.
+// The browser's own toolbar; the page is a native view main puts in the box this component leaves
+// for it. The box is measured, so the view lines up with the panel at any zoom.
 
 const props = defineProps<{ target: PanelTarget }>()
 
@@ -60,9 +60,8 @@ const report = () => {
   )
 }
 
-// A native view always paints above the page, so an overlay cannot cover it. Sampling the panel's
-// own points tells whether something is on top; the view comes off while it is, and goes back when
-// the overlay closes. The page keeps running either way.
+// A native view always paints above the page, so an overlay cannot cover it: the panel's own points
+// are sampled to tell whether something is on top, and the view comes off while it is.
 const checkCover = () => {
   const element = frame.value
 
@@ -118,7 +117,6 @@ const select = async (tab: string) => apply(await api?.select(tab))
 const close = async (tab: string) => apply(await api?.close(tab))
 const share = async (tab: string) => apply(await api?.share(tab))
 
-// The button is a toggle, so its label says what pressing it does — and why it is off
 const shareLabel = computed(() => {
   if (current.value?.shared) {
     return t('browser.unshare')
@@ -132,7 +130,6 @@ function onEscKeydown() {
   typing.value = false
 }
 
-// PInput reports every key on one event, so the two the address bar acts on are told apart here
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter') {
     event.preventDefault()
@@ -248,7 +245,6 @@ onBeforeUnmount(() => {
         @keydown="onKeydown"
       />
 
-      <!-- A toggle: the page is either the conversation's business or the user's own -->
       <PToggleButton
         icon
         size="sm"

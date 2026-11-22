@@ -7,11 +7,8 @@ import { useSettingsWorkspaces } from '../../composables/settings/use-settings-w
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 
-/**
- * Two steps, because one is not enough to be honest: the source is read first and its skills listed,
- * then the ones the user kept are written. A repository of ten skills is a menu, and a dialog that
- * silently installed all ten would be a surprise rather than a download.
- */
+// Two steps: the source is read and its skills listed, then only the ones kept are written. A
+// repository of ten skills is a menu, and installing all of them would be a surprise.
 
 const open = defineModel<boolean>({ required: true })
 
@@ -81,7 +78,7 @@ watch(open, (visible) => {
 })
 
 // A list belongs to the text that produced it: editing the source drops it, so the button can never
-// install skills the dialog is no longer showing
+// install skills the dialog no longer shows.
 watch(source, () => {
   catalog.value = null
   picked.value = []

@@ -8,12 +8,8 @@ import { errorText } from '../../i18n/errors.js'
 import SettingRow from './SettingRow.vue'
 
 /**
- * One web service's rows: which provider a tool uses, and the key that provider needs. Saving and
- * clearing are passed in because each service keeps its key under its own credential id, and the
- * provider the key belongs to is the page's state, not this component's.
- *
- * The rows carry no card of their own: the page puts both services in one, so the two are read as
- * two halves of the same setting rather than as two settings.
+ * Saving and clearing are passed in because each service keeps its key under its own credential id;
+ * the rows carry no card of their own, since the page puts both services in one.
  */
 const props = defineProps<{
   providerLabel: string
@@ -23,9 +19,8 @@ const props = defineProps<{
   keyLabel: string
   keyHint: string
   keyPlaceholder: string
-  /** False for the built-in fetcher, which has no service behind it and nothing to authenticate. */
+  /** False for the built-in fetcher, which has no service behind it. */
   showKey: boolean
-  /** Replaces the key rows when the vendor's key is already entered elsewhere on the page. */
   note?: string
   credential?: CredentialInfo
   availability: ProtectorAvailability
@@ -59,7 +54,6 @@ const keyringMessage = computed(() => {
   )
 })
 
-// The draft belonged to the previous provider, so a switch clears it instead of offering to save it
 const changeProvider = (value: unknown) => {
   if (typeof value !== 'string') {
     return

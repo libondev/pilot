@@ -1,7 +1,6 @@
 /**
- * How far one reply may go before it pauses for the user, and what an unset key means. Both sides
- * need the same numbers: the settings form shows them, and the run engine reads the file directly
- * without ever seeing the form's decoded defaults.
+ * How far one reply may go before it pauses. Both sides need the same numbers: the form shows them
+ * and the run engine reads the file directly, never seeing decoded defaults.
  */
 export const toolLimitDefaults = {
   maxRounds: 64,
@@ -18,7 +17,7 @@ export const toolLimitBounds = {
 
 export type ToolLimit = keyof typeof toolLimitBounds
 
-/** The one clamp the form and the engine share: round first, then hold the value inside its bounds. */
+/** The one clamp the form and the engine share. */
 export const clampToolLimit = (value: number, limit: ToolLimit) => {
   const { min, max } = toolLimitBounds[limit]
 

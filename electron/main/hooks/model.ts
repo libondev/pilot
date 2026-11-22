@@ -4,8 +4,8 @@ import { AppError } from '../../../shared/core/app-error.js'
 import { readModelProviders } from '../../../shared/providers/model-providers.js'
 import { createModelRuntime } from '../../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
-import { readSettings } from '../../../shared/settings/settings.js'
 import { credentialStore } from '../credentials.js'
+import { currentSettings } from '../settings-store.js'
 
 /** The single model choice for prompt and agent hooks, shared by both handlers. */
 export const hookModel = async () => {
@@ -18,7 +18,7 @@ export const hookModel = async () => {
   const models = createModelRuntime(providers, async (entry) =>
     entry.credentialId ? credentialStore.get(entry.credentialId) : undefined,
   )
-  const ref = parseModelValue(readSettings()[settingsKeys.hooks.backgroundModel])
+  const ref = parseModelValue(currentSettings()[settingsKeys.hooks.backgroundModel])
   const provider =
     (ref ? providers.find((entry) => entry.id === ref.providerId) : undefined) ?? providers[0]!
   const modelId =

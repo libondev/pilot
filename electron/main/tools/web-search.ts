@@ -1,18 +1,11 @@
-import type { AgentToolResult } from '@earendil-works/pi-agent-core'
 import * as z from 'zod'
 import { messageOf } from '../../../shared/core/guards.js'
 import { searchWeb, type WebSearchResult } from '../search/index.js'
-import { defineTool } from './define.js'
+import { defineTool, textResult } from './define.js'
 import { webFetchName } from './web-fetch.js'
 
 const defaultLimit = 5
 const maxLimit = 10
-
-const resultOf = (text: string, isError = false): AgentToolResult<unknown> => ({
-  content: [{ type: 'text', text }],
-  details: {},
-  ...(isError ? { isError: true } : {}),
-})
 
 const formatOf = (query: string, result: WebSearchResult) => {
   const lines = [`Web search results (provider: ${result.provider}) for "${query}":`, '']
@@ -60,7 +53,7 @@ export const webSearchModule = defineTool({
     const query = params.query.trim()
 
     if (!query) {
-      return resultOf('Pass the keywords to search for.', true)
+      return textResult('Pass the keywords to search for.', true)
     }
 
     try {
@@ -71,12 +64,12 @@ export const webSearchModule = defineTool({
       })
 
       if (!result.hits.length) {
-        return resultOf(`No web results for "${query}" (provider: ${result.provider}).`)
+        return textResult(`No web results for "${query}" (provider: ${result.provider}).`)
       }
 
-      return resultOf(formatOf(query, result))
+      return textResult(formatOf(query, result))
     } catch (error) {
-      return resultOf(`Web search failed: ${messageOf(error)}`, true)
+      return textResult(`Web search failed: ${messageOf(error)}`, true)
     }
   },
 })

@@ -3,14 +3,8 @@ import en from '../locales/en.json'
 import zhCN from '../locales/zh-CN.json'
 import { DEFAULT_LOCALE, type AppLocale } from './locales.js'
 
-// legacy: false drops the Options API flavour, so the bundler can tree-shake it; globalInjection
-// then still exposes `$t` in every template, which is what templates here use. A component calls
-// useI18n() only when it needs `t` outside a template, or `te`, `locale`, `d` or `n`.
-//
-// The messages are pre-compiled at build time by @intlify/unplugin-vue-i18n (see vite.config.ts), so
-// nothing compiles messages at runtime and the app needs no 'unsafe-eval' in its CSP.
-// Token counts read better compact than as full digits: `n(value, 'tokens')` renders 45231 as
-// "45.2K" in English and "4.5万" in Chinese, following each locale's own scaling unit.
+// legacy: false lets the bundler tree-shake the Options API flavour; globalInjection still exposes
+// `$t` in templates. Messages are pre-compiled at build time, so the CSP needs no 'unsafe-eval'.
 export const i18n = createI18n({
   legacy: false,
   globalInjection: true,

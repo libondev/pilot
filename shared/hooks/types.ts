@@ -1,13 +1,12 @@
-/** The three approval modes Pilot stores; kept here so shared code never imports the main process. */
-export type HookApprovalMode = 'partial' | 'allow' | 'ask'
+import type { ApprovalMode } from '../settings/approval-mode.js'
+import { isApprovalMode } from '../settings/approval-mode.js'
+
+/** The hook wire format's name for the approval mode; the values live in settings. */
+export type HookApprovalMode = ApprovalMode
 
 /**
- * Every event name Pilot understands. Events whose trigger point does not exist yet stay in the
- * union so configurations can be written before their call sites are added.
- *
- * `SubagentStop` accepts `continue:false` and `decision:block` for shape compatibility, but neither
- * resumes the sub-agent: its loop has already finished. Both only reach the caller as feedback text.
- * Use `PostToolUse` on the explore tool when a conclusion has to be rejected.
+ * Every event name Pilot understands; events with no trigger point yet stay in the union so
+ * configurations can be written ahead of their call sites.
  */
 export const hookEvents = [
   'SessionStart',
@@ -46,6 +45,19 @@ export const hookEvents = [
 ] as const
 
 export type HookEvent = (typeof hookEvents)[number]
+
+/**
+ * Kept for shape compatibility but never emitted: configurations may name them, the form does not.
+ */
+const unwiredHookEvents = new Set<HookEvent>([
+  'TeammateIdle',
+  'WorktreeCreate',
+  'WorktreeRemove',
+  'Elicitation',
+  'ElicitationResult',
+])
+
+export const wiredHookEvents = hookEvents.filter((event) => !unwiredHookEvents.has(event))
 
 export const isHookEvent = (value: unknown): value is HookEvent =>
   typeof value === 'string' && (hookEvents as readonly string[]).includes(value)
@@ -143,6 +155,8 @@ export type HookInput = {
   from_model?: string
   to_model?: string
   file_path?: string
+  /** The base name a file watch reported beside `file_path`. */
+  matcher?: string
   [key: string]: unknown
 }
 
@@ -188,10 +202,7 @@ export type HookNoticeKind = 'status' | 'system' | 'terminal'
 export type HookNotice = {
   kind: HookNoticeKind
   message: string
-  /**
-   * The renderer i18n key for text Pilot itself wrote. A hook's own output has no key and is shown
-   * as `message`; `message` is also the fallback when the catalog has no entry.
-   */
+  /** The renderer i18n key for text Pilot wrote; a hook's own output has none and shows `message`. */
   translation?: { key: string; params?: Record<string, string> }
 }
 
@@ -254,10 +265,12 @@ export type HookView = {
   source: HookSource
   event: HookEvent
   matcher?: string
+  /** Where the handler sits inside its group's `hooks` list; the test action runs this one. */
+  handlerIndex: number
   handler: CommonHookHandler
 }
 
-/** The renderer's mirror: every layer's hooks, their trust state and the latest run records. */
+/** The renderer's mirror: every layer's hooks, trust state and latest run records. */
 export type HookState = {
   hooks: HookView[]
   warnings: string[]
@@ -266,7 +279,7 @@ export type HookState = {
 }
 
 export const hookPermissionMode = (mode: HookApprovalMode | undefined, raw?: unknown): string => {
-  if (raw === 'allow' || raw === 'ask' || raw === 'partial') {
+  if (isApprovalMode(raw)) {
     return raw === 'allow' ? 'bypassPermissions' : 'default'
   }
 

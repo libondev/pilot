@@ -11,6 +11,8 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AgentEditorModal: typeof import('./../components/settings/AgentEditorModal.vue')['default']
+    AgentsSection: typeof import('./../components/settings/AgentsSection.vue')['default']
     AppearanceSection: typeof import('./../components/settings/AppearanceSection.vue')['default']
     AppHeader: typeof import('./../components/layout/AppHeader.vue')['default']
     AppRightPanel: typeof import('./../components/layout/AppRightPanel.vue')['default']
@@ -19,6 +21,7 @@ declare module 'vue' {
     AsyncViewLoading: typeof import('./../components/common/AsyncViewLoading.vue')['default']
     BrowserPanelView: typeof import('./../components/right-panel/BrowserPanelView.vue')['default']
     ChangesView: typeof import('./../components/right-panel/ChangesView.vue')['default']
+    ChatAgentSelect: typeof import('./../components/chat/ChatAgentSelect.vue')['default']
     ChatApprovalSelect: typeof import('./../components/chat/ChatApprovalSelect.vue')['default']
     ChatCodemodeCall: typeof import('./../components/chat/ChatCodemodeCall.vue')['default']
     ChatComposer: typeof import('./../components/chat/ChatComposer.vue')['default']
@@ -31,6 +34,7 @@ declare module 'vue' {
     ChatMarkdown: typeof import('./../components/chat/ChatMarkdown.vue')['default']
     ChatModelSelect: typeof import('./../components/chat/ChatModelSelect.vue')['default']
     ChatModelSwitchDialog: typeof import('./../components/chat/ChatModelSwitchDialog.vue')['default']
+    ChatNestedCalls: typeof import('./../components/chat/ChatNestedCalls.vue')['default']
     ChatOutputImage: typeof import('./../components/chat/ChatOutputImage.vue')['default']
     ChatPartRow: typeof import('./../components/chat/ChatPartRow.vue')['default']
     ChatRefreshContextDialog: typeof import('./../components/chat/ChatRefreshContextDialog.vue')['default']
@@ -45,6 +49,7 @@ declare module 'vue' {
     ChatView: typeof import('./../components/chat/ChatView.vue')['default']
     CodeEditor: typeof import('./../components/editor/CodeEditor.vue')['default']
     CommandsSection: typeof import('./../components/settings/CommandsSection.vue')['default']
+    ContextView: typeof import('./../components/right-panel/ContextView.vue')['default']
     FileDiff: typeof import('./../components/right-panel/FileDiff.vue')['default']
     FilePreviewView: typeof import('./../components/right-panel/FilePreviewView.vue')['default']
     GeneralSection: typeof import('./../components/settings/GeneralSection.vue')['default']
@@ -58,6 +63,7 @@ declare module 'vue' {
     ITablerArrowBackUp: typeof import('~icons/tabler/arrow-back-up')['default']
     ITablerArrowLeft: typeof import('~icons/tabler/arrow-left')['default']
     ITablerArrowRight: typeof import('~icons/tabler/arrow-right')['default']
+    ITablerChartPie: typeof import('~icons/tabler/chart-pie')['default']
     ITablerChevronRight: typeof import('~icons/tabler/chevron-right')['default']
     ITablerCirclePlus2: typeof import('~icons/tabler/circle-plus2')['default']
     ITablerClearFormatting: typeof import('~icons/tabler/clear-formatting')['default']
@@ -97,6 +103,7 @@ declare module 'vue' {
     ITablerTool: typeof import('~icons/tabler/tool')['default']
     ITablerTrash: typeof import('~icons/tabler/trash')['default']
     ITablerUsers: typeof import('~icons/tabler/users')['default']
+    ITablerUsersGroup: typeof import('~icons/tabler/users-group')['default']
     ITablerWorld: typeof import('~icons/tabler/world')['default']
     ITablerX: typeof import('~icons/tabler/x')['default']
     MarkdownImage: typeof import('./../components/chat/markdown/MarkdownImage.vue')['default']

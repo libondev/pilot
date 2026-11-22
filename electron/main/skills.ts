@@ -1,3 +1,4 @@
+import type { Agent } from '../../shared/agents/profile.js'
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
@@ -16,10 +17,10 @@ import { builtinSkillsDir } from './builtin-assets.js'
 import { pickMarkdownSources } from './dialogs.js'
 import { enabledPathSources } from './path-sources.js'
 import { installRemoteSkills, remoteSkillCatalog } from './skill-remote.js'
+import { sourceChain } from './source-chain.js'
 
-// Workspace folders first: `loadSkills` keeps the first skill of a name, so the nearer one wins —
-// the same precedence templates and instruction files have. The app's own skills come last, so any
-// skill a user writes overrides the one that ships with the build.
+// Workspace folders first: `loadSkills` keeps the first skill of a name, so the nearer one wins; the
+// app's own skills come last.
 const workspaceSkillDirs = (rootPaths: readonly string[]) =>
   rootPaths.map((path) => join(path, '.agents', 'skills')).filter((dir) => existsSync(dir))
 
@@ -54,7 +55,7 @@ const escapeXml = (value: string) =>
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&apos;')
 
-// The body is what the read tool loads; five long descriptions used to cost more than the bodies
+// The body is what the read tool loads; a long description costs more than the body would
 const skillSummary = (description: string) => {
   const text = description.trim().replace(/\s+/g, ' ')
   const chars = Array.from(text)
@@ -83,27 +84,32 @@ const skillsPrompt = (skills: readonly { name: string; description: string; file
 
 /**
  * The system-prompt block, or an empty string when nothing holds a skill. Scoped on purpose: that
- * workspace's own `.agents/skills`, plus the ones every workspace reads — never another workspace's.
+ * workspace's own `.agents/skills` plus the ones every workspace reads, never another workspace's.
  */
-export const skillsHint = (roots: readonly NamedRoot[]): string => {
+export const skillsHint = (roots: readonly NamedRoot[], agent?: Agent | null): string => {
   const rootPaths = roots.map((root) => root.path)
-  const { skills } = loadFor(rootPaths, [
-    ...workspaceSkillDirs(rootPaths),
-    ...globalSkillDirs(),
-    ...enabledSkillPaths(),
-  ])
+  const dirs = sourceChain({
+    winner: 'first',
+    local: rootPaths.map((path) => ({ path: join(path, '.agents', 'skills') })),
+    globalDir: join(homedir(), '.agents', 'skills'),
+    builtinDir: builtinSkillsDir(),
+  })
+    .map((source) => source.path)
+    .filter((dir) => existsSync(dir))
+  const { skills } = loadFor(rootPaths, [...dirs, ...enabledSkillPaths()])
+  const chosen = agent?.profile.skillScope === 'only' ? new Set(agent.profile.skillNames) : null
+  const list = chosen ? skills.filter((skill) => chosen.has(skill.name)) : skills
 
-  return skills.length ? skillsPrompt(skills) : ''
+  return list.length ? skillsPrompt(list) : ''
 }
 
 /**
- * How much of the prompt the block costs. The block is part of the prompt text, and a frozen prompt
- * is replayed without rebuilding it, so the estimate is taken again wherever it is split apart.
- * Unreadable sources cost the slice, not the run.
+ * How much of the prompt the block costs. A frozen prompt is replayed without rebuilding it, so the
+ * estimate is taken again wherever it is split apart.
  */
-export const estimateSkillsTokens = (roots: readonly NamedRoot[]) => {
+export const estimateSkillsTokens = (roots: readonly NamedRoot[], agent?: Agent | null) => {
   try {
-    return estimateTextTokens(skillsHint(roots))
+    return estimateTextTokens(skillsHint(roots, agent))
   } catch {
     return 0
   }
@@ -111,12 +117,7 @@ export const estimateSkillsTokens = (roots: readonly NamedRoot[]) => {
 
 /**
  * Every skill those workspaces offer, one row each: the ones every workspace sees first, then each
- * workspace's own, tagged with where it came from. Canonical paths dedupe across the whole list.
- *
- * This is the only place that reads more than one workspace, and it runs on request only — the
- * settings page asks when it is opened, and the composer asks about the one conversation it serves.
- * Nothing warms it up at startup and nothing caches it, so no directory is walked before it is
- * needed.
+ * workspace's own. Read on request only, so no directory is walked before it is needed.
  */
 export const skillRows = (workspaces: readonly SettingsWorkspace[]): SkillRow[] => {
   const rows: SkillRow[] = []
@@ -194,8 +195,8 @@ const MODEL_INVOCATION_KEY = 'disable-model-invocation'
 const isModelInvocationKey = (line: string) => /^disable-model-invocation\s*:/.test(line)
 
 /**
- * The same file with that one flag set: `true` writes the key, `false` drops it. Text only — every
- * other line, comment and line ending of the user's file survives as it was written.
+ * The same file with that one flag set: `true` writes the key, `false` drops it. Every other line,
+ * comment and line ending of the user's file survives.
  */
 const withModelInvocation = (content: string, discoverable: boolean): string => {
   const bom = content.startsWith('\uFEFF') ? '\uFEFF' : ''
@@ -233,7 +234,7 @@ const withModelInvocation = (content: string, discoverable: boolean): string => 
 
 /**
  * Writes the switch into the skill's own frontmatter rather than a settings file: the flag belongs to
- * the skill, so every reader of that file agrees on it. A read-only or vanished file is left alone.
+ * the skill, so every reader of that file agrees on it.
  */
 const setSkillDiscoverable = (path: string, discoverable: boolean) => {
   const target = canonicalPath(path)

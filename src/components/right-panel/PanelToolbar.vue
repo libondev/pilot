@@ -2,14 +2,13 @@
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 
 const props = defineProps<{
-  /** The resource on screen; empty hides nothing, it just leaves the row to the buttons. */
   title?: string
   /**
-   * Whether the viewer has a file to open in a tab of its own: `undefined` hides the button,
-   * `false` keeps it in place but disabled (a deleted file has nothing to open).
+   * `undefined` hides the open button, `false` keeps it disabled (a deleted file has nothing to open).
    */
   openable?: boolean
   busy?: boolean
+  wrap?: boolean
 }>()
 
 defineEmits<{ open: []; refresh: [] }>()
@@ -45,6 +44,7 @@ const wrapped = computed({
     </PButton>
 
     <PToggleButton
+      v-if="props.wrap !== false"
       v-model="wrapped"
       icon
       size="xxs"

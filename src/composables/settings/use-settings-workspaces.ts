@@ -3,9 +3,8 @@ import { computed } from 'vue'
 import { containers } from '../chat/state.js'
 
 /**
- * Every saved workspace, not just the open one: each one contributes the `.agents` folder a
- * conversation there reads. The default container has none, and the roots are copied out of reactive
- * state, because an IPC argument is structure-cloned and a clone cannot copy a proxy.
+ * Every saved workspace: each contributes the `.agents` folder a conversation there reads. The roots
+ * are copied because an IPC argument is structure-cloned, and a clone cannot copy a proxy.
  */
 export const useSettingsWorkspaces = () =>
   computed<SettingsWorkspace[]>(() =>

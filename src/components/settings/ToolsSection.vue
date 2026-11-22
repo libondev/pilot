@@ -40,11 +40,8 @@ import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
-/**
- * The toggles are derived from the registry in the main process, so a new tool appears here without
- * touching this file: only its copy has to exist. The list is read once per visit; a change made by
- * another process (the CLI) shows up on the next one.
- */
+// Rows come from the main process's tool registry, so a new tool appears here once its copy exists
+// in the locales; the list is read once per visit.
 
 const { t, te } = useI18n()
 
@@ -70,7 +67,7 @@ const searchProviderOptions = computed(() =>
   })),
 )
 
-/** The entry a vendor's key is in: the shared one, or the per-tool one an older build wrote. */
+/** The first entry a vendor's key has: the shared id, or a per-tool one. */
 const credentialOf = (provider: WebKeyProviderId) =>
   webKeyCredentialIds(provider)
     .map((id) => credentialEntries.value[id])
@@ -101,7 +98,6 @@ const fetchProviderOptions = computed(() =>
 
 const fetchCredential = computed(() => credentialOf(fetchProvider.value))
 
-// One key per vendor: when both tools name the same one, the fetch row says so instead of asking again
 const fetchSharesSearchKey = computed(() => fetchProvider.value === searchProvider.value)
 
 const fetchKeyNote = computed(() =>
@@ -124,8 +120,6 @@ const grouped = computed(() =>
 
 const headingOf = useGroupTitle()
 
-// MCP tools carry their server, and a server with no tool yet is simply absent: a second grouping
-// level is what keeps two servers' tools apart without inventing a name for each row
 const mcpServers = computed(() => {
   const byServer = new Map<string, ToolInfo[]>()
 
@@ -143,10 +137,7 @@ const mcpServers = computed(() => {
 const labelKey = (name: string) => `tools.${name}.label`
 const descriptionKey = (name: string) => `tools.${name}.description`
 
-/**
- * The catalog's copy wins, and a tool it does not know yet falls back to what the registry reports:
- * rendering a raw key is the one outcome that tells the user nothing.
- */
+/** Catalog copy wins; a tool the catalog does not know falls back to the registry's own strings. */
 const labelOf = (row: ToolInfo) => {
   const key = labelKey(row.name)
 
@@ -163,15 +154,13 @@ const modeOptions = computed(() =>
   toolModes.map((mode) => ({ value: mode, label: t(`settings.tools.mode.${mode}`) })),
 )
 
-// The three glyphs the rows and the bulk buttons share: loaded up front, stowed until searched, gone
 const modeIcons = {
   always: markRaw(ITablerBolt),
   lazy: markRaw(ITablerPackage),
   off: markRaw(ITablerBan),
 }
 
-// MCP tools arrive with a handshake, and their copy comes from the server, so only the built-in ones
-// are expected in the locale catalogs
+// MCP tools carry the server's own copy, so only built-in tools are expected in the locales
 const warnMissingCopy = () => {
   if (!import.meta.env.DEV) {
     return
@@ -218,7 +207,6 @@ const loadTools = async () => {
   warnMissingCopy()
 }
 
-// A server that was still connecting when the page opened shows its tools once it is up
 let unsubscribe: (() => void) | undefined
 
 onMounted(() => {
@@ -229,13 +217,9 @@ onMounted(() => {
 
 onUnmounted(() => unsubscribe?.())
 
-/** A row's stored override, or the module default when it has none. */
 const storedModeOf = (row: ToolInfo) => appSettings.value.toolToggles[row.name] ?? row.defaultMode
 
-/**
- * Records one row's choice in place. A choice that matches the module default is not written at all:
- * the tool then follows a later change to that default instead of freezing today's value.
- */
+/** A choice matching the module default is not written: the tool then follows a later change to it. */
 const putMode = (toggles: Record<string, ToolMode>, row: ToolInfo, mode: ToolMode) => {
   if (mode === row.defaultMode) {
     delete toggles[row.name]
@@ -256,13 +240,12 @@ const setMode = async (row: ToolInfo, value: unknown) => {
   row.mode = value
   await setSetting('toolToggles', toggles)
 
-  // A rejected write rolls the setting back, and the row would keep showing what was clicked
+  // A rejected write rolls the setting back, so re-read rather than keep the clicked value
   if (storedModeOf(row) !== value) {
     await loadTools()
   }
 }
 
-/** One write for the whole list: a locked tool keeps its mode, since the main process ignores it anyway. */
 const setAll = async (mode: ToolMode) => {
   const toggles = { ...appSettings.value.toolToggles }
   const targets = rows.value.filter((row) => !row.locked)
@@ -279,7 +262,6 @@ const setAll = async (mode: ToolMode) => {
   }
 }
 
-/** Dropping the overrides is the only way back to what each tool thinks of itself, so the list is re-read. */
 const resetModes = async () => {
   await setSetting('toolToggles', {})
   await loadTools()
@@ -295,8 +277,7 @@ const modelOptions = computed(() => [
   })),
 ])
 
-// A stored value that no longer resolves — the model was removed, its provider disabled — falls
-// back to inherit, and the select shows that rather than a dead entry.
+// A stored value that no longer resolves (model removed, provider disabled) falls back to inherit.
 const knownModel = (stored: string) =>
   modelOptions.value.some((option) => option.value === stored) ? stored : ''
 
@@ -340,7 +321,7 @@ const setFetchProvider = (value: unknown) => {
   void setSetting('webFetchProvider', value)
 }
 
-// Both handlers let the failure through: the block that called them shows its own message
+// Both handlers let a failure through: the block that called them shows its own message
 const saveSearchKey = async (apiKey: string) => {
   if (!api) {
     return
@@ -612,6 +593,7 @@ const revoke = (rule: ApprovalRule) => {
           :label-suffix="`(${row.name})`"
           :label-class="row.mode === 'off' ? 'line-through text-foreground-secondary' : ''"
           :description="descriptionOf(row)"
+          :hint="row.locked ? t('settings.tools.locked') : ''"
         >
           <template #default="{ labelId }">
             <PToggleButtonGroup
@@ -654,6 +636,7 @@ const revoke = (rule: ApprovalRule) => {
             :label="labelOf(row)"
             :description="descriptionOf(row)"
             :label-class="row.mode === 'off' ? 'line-through text-foreground-secondary' : ''"
+            :hint="row.locked ? t('settings.tools.locked') : ''"
           >
             <template #default="{ labelId }">
               <PToggleButtonGroup

@@ -66,18 +66,18 @@ Other commands:
   ├─┬ src
 + │ ├─┬ components
 + │ │ ├─┬ chat
-+ │ │ │ └── ModelSelect.vue
++ │ │ │ └── ChatModelSelect.vue   model picker; ChatView and ChatComposer carry the conversation
 + │ │ ├─┬ common
-+ │ │ │ └── ConfirmDeleteModal.vue   the "delete this?" dialog both lists use
++ │ │ │ └── InfoHint.vue   the one-line hint beside a label
 + │ │ ├─┬ layout
 + │ │ │ ├── AppHeader.vue   caption strip: theme sync + sidebar toggle
 + │ │ │ └── AppSidebar.vue  conversation list
 + │ │ └─┬ settings
 + │ │   └── ...         provider list, provider editor, setting row
 + │ ├─┬ composables
-+ │ │ └── ...         app settings, chat state, model providers, sidebar, delete confirmation
++ │ │ └── ...         app settings, chat state, model providers, panes, hooks, MCP
 + │ ├─┬ contexts
-+ │ │ └── sidebar.ts   the one sidebar instance per window
++ │ │ └── ...         the chat session and pane instances a page provides
 + │ ├─┬ i18n
 + │ │ ├── index.ts    vue-i18n instance + applyLocale()
 + │ │ ├── locales.ts  shipped locales, language labels, system-locale matching
@@ -108,7 +108,7 @@ Other commands:
 + │ ├── settings      settings.json schema, flat keys, reader + patch writer
 + │ ├── credentials   secret types, cipher, credential store, machine id
 + │ ├── providers     provider/model schema, parser + validator, pi-ai runtime
-+ │ ├── chat          chat types and the session file store
++ │ ├── chat          chat types, the SQLite session store and the transcript parsers
 + │ └── ipc           the ElectronApi contract both sides implement
 + ├── cli             the `pilot` command, bundled to cli-dist
 + ├── pnpm-workspace.yaml   catalog + overrides (vite is aliased to vite-plus-core)

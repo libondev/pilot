@@ -12,13 +12,12 @@ import { pilotUiModule } from './pilot-ui.js'
 import { todoListModule } from './todo-list.js'
 import { webFetchModule } from './web-fetch.js'
 import { webSearchModule } from './web-search.js'
+import { workerModule } from './worker.js'
 
 /**
- * The one list. Adding a tool is one import and one entry here — the settings page, the toggles and
- * the prompt estimate all read it, so nothing else has to learn about it.
- *
- * A function rather than an array because MCP tools arrive and leave with their servers: the caller
- * reads the current set synchronously, and a server that is still connecting contributes nothing.
+ * The one list: the settings page, the toggles and the prompt estimate all read it. MCP tools are
+ * read per call because they arrive and leave with their servers, and a server that is still
+ * connecting contributes nothing.
  */
 const builtinToolModules: readonly ToolModule[] = [
   ...builtinModules,
@@ -32,6 +31,7 @@ const builtinToolModules: readonly ToolModule[] = [
   pilotUiModule,
   codemodeModule,
   exploreModule,
+  workerModule,
   advisorModule,
 ]
 

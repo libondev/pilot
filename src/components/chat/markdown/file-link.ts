@@ -1,6 +1,6 @@
 import type { WorkspaceRoot } from '../../../../shared/chat/chat.js'
 
-/** A scheme names something that is not on this disk; a drive letter looks like one but is a path. */
+/** A scheme names something not on this disk; a drive letter looks like one but is a path. */
 const hasScheme = /^[a-z][\w+.-]*:/i
 const isDrivePath = /^[a-z]:[\\/]/i
 
@@ -11,10 +11,8 @@ const withoutTrailing = (path: string) => path.replace(/[\\/]+$/, '')
 /** The label a prompt addresses a root by, which is what an answer may prefix a path with. */
 const labelOf = (root: WorkspaceRoot) => (root.name?.trim() || baseName(root.path)).toLowerCase()
 
-/**
- * One spelling for the tab key and the title it shows, so `./src/a.ts` and `src/a.ts` are one file.
- * A leading part is kept, which is how an already absolute path survives untouched.
- */
+/** One spelling for the tab key and its title, so `./src/a.ts` and `src/a.ts` are one file; a leading
+ * part is kept, which is how an absolute path survives untouched. */
 const normalise = (path: string) =>
   path
     .replaceAll('\\', '/')
@@ -28,14 +26,9 @@ const normalise = (path: string) =>
     }, [])
     .join('/')
 
-/**
- * The file a link in an answer points at, empty for anything that is not a path — an URL, an anchor
- * or a reference another host serves.
- *
- * An answer writes a path the way the prompt names one: relative to a workspace root, sometimes
- * behind that root's label (`frontend/src/app.ts`), so the label is tried first and the working
- * directory — the container's first root — is the fallback.
- */
+/** The file a link points at, empty for anything that is not a path — a URL, an anchor, a scheme. An
+ * answer may prefix a path with a root's label (`frontend/src/app.ts`), so the label is tried first
+ * and the container's first root is the fallback. */
 export const linkFilePath = (href: string, roots: readonly WorkspaceRoot[]): string => {
   const value = href.trim()
 

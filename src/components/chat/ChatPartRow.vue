@@ -4,9 +4,11 @@ import PCodeBlock from 'pxd/components/code-block'
 import { computed, ref } from 'vue'
 import { sourcesOf } from '../../../shared/chat/tool-sources.js'
 import { codemodeName } from '../../../shared/tools/codemode.js'
+import { workerName } from '../../../shared/tools/worker.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
-import ChatCodemodeCall from './ChatCodemodeCall.vue'
+import { prettyJson } from '../../utils/code-output.js'
 import ChatMarkdown from './ChatMarkdown.vue'
+import ChatNestedCalls from './ChatNestedCalls.vue'
 import ChatOutputImage from './ChatOutputImage.vue'
 import ChatSources from './ChatSources.vue'
 import { heldForApproval, toolStatus } from './part-rules.js'
@@ -15,9 +17,9 @@ const props = defineProps<{
   part: ChatPart
   messageId: string
   streaming?: boolean
-  /** The part is the one the run is still writing, so its header reads as in progress. */
+  /** The run is still writing this part, so its header reads as in progress. */
   live?: boolean
-  /** Position of an output image among the reply's pictures, counting from 1. */
+  /** 1-based position among the reply's pictures. */
   ordinal?: number
 }>()
 
@@ -28,7 +30,7 @@ const { t } = useI18n()
 
 const chat = useChatSessionContext()
 
-/** A stored part carries its cards; one saved before they existed is read from the output it kept. */
+/** A stored part carries its cards; otherwise they are read from the output it kept. */
 const sourcesFor = (part: ToolPart) => part.sources ?? sourcesOf(part.name, part.output)
 
 const thinkingTitle = computed(() => (props.live ? t('chat.thinking') : t('chat.thought')))
@@ -39,23 +41,18 @@ const approval = computed(() => chat.approval.value)
 /** This row is the card, not the call: the answer arrives before the call has an output. */
 const pendingApproval = computed(() => heldForApproval(props.part, approval.value, props.streaming))
 
-/** A call a script asked for says so, even though the card sits on the script's row. */
 const approvalTitle = computed(() =>
   approval.value?.via
-    ? t('chat.approval.nestedTitle', { tool: approval.value.tool })
+    ? t('chat.approval.nestedTitle', { tool: approval.value.tool, via: approval.value.via })
     : t('chat.approval.title'),
 )
 
-/** The slot replaces the block pxd used to render, and that block pretty-printed JSON. */
-const codeOf = (output: string) => {
-  try {
-    return { text: JSON.stringify(JSON.parse(output), null, 2), language: 'json' }
-  } catch {
-    return { text: output, language: undefined }
-  }
-}
+const outputCode = computed(() =>
+  props.part.type === 'tool'
+    ? prettyJson(props.part.output ?? '')
+    : { text: '', language: undefined },
+)
 
-/** A notice either names a key or carries the sentence a hook wrote. */
 const noticeText = (part: NoticePart) => {
   if (part.code !== 'hookMessage') {
     return t(`chat.notice.${part.code}`, { count: part.count })
@@ -118,7 +115,11 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
   />
 
   <template v-else-if="part.type === 'tool'">
-    <ChatCodemodeCall v-if="part.name === codemodeName" :part="part" :streaming="streaming" />
+    <ChatNestedCalls
+      v-if="part.name === codemodeName || part.name === workerName"
+      :part="part"
+      :streaming="streaming"
+    />
 
     <PToolCall
       v-else
@@ -129,13 +130,8 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
       :output="part.output"
       :expand="false"
     >
-      <!-- Pictures are an answer, not a detail: the reply draws them outside the fold -->
       <template v-if="part.output" #output>
-        <PCodeBlock
-          :content="codeOf(part.output).text"
-          :language="codeOf(part.output).language"
-          copy-btn="hidden"
-        />
+        <PCodeBlock :content="outputCode.text" :language="outputCode.language" copy-btn="hidden" />
       </template>
     </PToolCall>
 

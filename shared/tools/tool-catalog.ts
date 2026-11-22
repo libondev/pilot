@@ -1,7 +1,4 @@
-/**
- * What the settings page needs to know about a tool, and nothing more: the registry that produces
- * these lives in the main process, so the renderer never imports a tool implementation.
- */
+/** What the settings page needs to know about a tool; the renderer never imports one. */
 
 import { isRecord } from '../core/guards.js'
 
@@ -9,9 +6,8 @@ import { isRecord } from '../core/guards.js'
 export type ToolGroup = 'workspace' | 'web' | 'app' | 'chat' | 'mcp'
 
 /**
- * How a tool reaches the model. `always` is declared from a conversation's first turn, `lazy` only
- * once `tool_search` looks it up, `off` never. Past roughly twenty declared schemas a model's tool
- * choice starts to slip, which is why `lazy` is the default rather than `always`.
+ * How a tool reaches the model: `always` from the first turn, `lazy` once `tool_search` finds it,
+ * `off` never. Past ~20 declared schemas a model's tool choice slips, hence `lazy`.
  */
 export const toolModes = ['always', 'lazy', 'off'] as const
 
@@ -23,10 +19,7 @@ export const isToolMode = (value: unknown): value is ToolMode =>
 /** What a tool with no stored mode and no module default gets. */
 export const defaultToolMode: ToolMode = 'lazy'
 
-/**
- * Tools declared up front past this many are worth a word: choosing between dozens of schemas is
- * where a model's tool choice starts to slip. A suggestion only — nothing changes by itself.
- */
+/** Declaring more than this many up front is worth a suggestion; nothing changes by itself. */
 export const upFrontSuggestionThreshold = 20
 
 /** The stored record, cleaned: one unreadable entry does not cost the others their mode. */
@@ -52,10 +45,7 @@ export type ToolInfo = {
   name: string
   group: ToolGroup
   mode: ToolMode
-  /**
-   * What the tool uses with no override. A bulk change compares against it, so a tool left on its
-   * default keeps following later versions of that default instead of freezing today's value.
-   */
+  /** What the tool uses with no override; a bulk change compares against it. */
   defaultMode: ToolMode
   /** The app relies on the tool, so it cannot be turned off. */
   locked: boolean

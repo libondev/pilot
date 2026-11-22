@@ -7,19 +7,16 @@ export type ErrorPayload = {
 }
 
 /**
- * `detail` is the diagnostic half of an error: what the code alone does not say. It is logged and
- * never shown — the catalog entry for the code is everything the user reads — so it may name a
- * field, a path or a provider's own message. `params` is the other half: values a catalog entry
- * interpolates, which means a key no entry mentions is a value nobody will ever see.
+ * `detail` is the diagnostic half: logged and never shown. `params` is what a catalog entry
+ * interpolates.
  */
 export type AppErrorOptions = ErrorOptions & {
   detail?: string
 }
 
 /**
- * An error the renderer can translate. Electron drops everything but `message` when an IPC call
- * rejects, so the code and params travel inside the message itself; `detail` stays behind, in the
- * log of whichever process raised it.
+ * An error the renderer can translate. Electron keeps only `message` when an IPC call rejects, so the
+ * code and params travel inside it; `detail` stays in the log of the process that raised it.
  */
 export class AppError extends Error {
   readonly code: string
@@ -50,9 +47,8 @@ const isPayload = (value: unknown): value is ErrorPayload => {
 }
 
 /**
- * The payload of one message. A rejection from the main process arrives wrapped in the channel it
- * came from — "Error invoking remote method 'x': AppError: {...}" — so the object is also looked for
- * after that prefix rather than only at the start.
+ * A rejection from the main process arrives wrapped in its channel — "Error invoking remote method
+ * 'x': AppError: {...}" — so the payload is also looked for after that prefix.
  */
 const payloadOf = (message: string): ErrorPayload | null => {
   const start = message.indexOf('{')

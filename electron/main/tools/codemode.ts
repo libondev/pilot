@@ -15,14 +15,9 @@ import { pilotUiName } from './pilot-ui.js'
 import { toolSearchName } from './tool-search.js'
 
 /**
- * Code mode: one model-visible tool that runs a small JavaScript program where the only capability
- * is calling other tools. The script's own output is what reaches the context; each call it makes
- * goes through the run's gate, so it is budgeted, approved and snapshotted exactly like a call the
- * model sent directly.
- *
- * The heavy part — a QuickJS VM in a worker thread — lives in `@earendil-works/pi-codemode`, which is
- * imported when the tool first runs: nothing about it loads at startup, and a run that never uses
- * the tool never pays for the wasm.
+ * Code mode: one model-visible tool that runs a small JavaScript program whose only capability is
+ * calling other tools. Each call goes through the run's gate, so it is budgeted, approved and
+ * snapshotted like a direct call; the QuickJS VM is imported on first use.
  */
 
 /** Tools a script may not call, and why. Each one is exposed as a stub that says so. */
@@ -64,8 +59,8 @@ const releaseWorker = () => {
 }
 
 /**
- * Waits for a worker slot in arrival order. The wait is bounded and cancellable: a script that
- * cannot start should say so, not hang the turn behind two long-running ones.
+ * Waits for a worker slot in arrival order. Bounded and cancellable: a script that cannot start says
+ * so instead of hanging the turn behind two long-running ones.
  */
 const reserveWorker = (signal: AbortSignal, timeoutMs: number) =>
   new Promise<'reserved' | 'aborted' | 'timeout'>((resolve) => {
@@ -108,8 +103,8 @@ const valueTextOf = (value: unknown) =>
   typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))
 
 /**
- * Lays the script's output out so the model can tell the items apart: numbered when there is more
- * than one, `console.*` collected at the end so it does not interrupt what the script chose to show.
+ * Numbered when there is more than one item, `console.*` collected at the end so it cannot interrupt
+ * what the script chose to show.
  */
 const layoutOutput = (items: readonly CodemodeOutputItem[]) => {
   const texts: string[] = []
@@ -157,7 +152,7 @@ const sliceTail = (text: string, units: number) => {
 
 /**
  * Keeps the start and the end of an oversized output. Lines are not the unit: the most common large
- * output is one `JSON.stringify` line, and a line-based truncator would drop all of it.
+ * output is one `JSON.stringify` line.
  */
 const clampText = (text: string, maxChars: number) => {
   if (text.length <= maxChars) {
@@ -209,16 +204,13 @@ const errorHeadOf = (error: Extract<CodemodeResult, { ok: false }>['error']) => 
   return `Script sandbox failed: ${error.message}`
 }
 
-export type FormattedCodemode = {
+type FormattedCodemode = {
   text: string
   images: { type: 'image'; data: string; mimeType: string }[]
 }
 
-/**
- * What the model reads. Pure on purpose: the boundaries worth testing (one long line, no output, a
- * failure after some output) are all decided here, without starting a worker.
- */
-export const formatCodemodeResult = (input: {
+/** Pure on purpose: the boundaries worth testing are decided here, without starting a worker. */
+const formatCodemodeResult = (input: {
   result: CodemodeResult
   wallMs: number
   maxOutputTokens: number
@@ -321,9 +313,8 @@ const typesOf = (declaration: ToolDeclaration) => {
 }
 
 /**
- * Rendering a declaration is not free, and a run makes the same declarations on every codemode
- * call. The input schema object is stable for a tool's lifetime, so it makes a safe cache key: a
- * server that reconnects, or a tool that is rebuilt, brings a new one.
+ * Rendering a declaration is not free, and a run repeats it on every codemode call. The input schema
+ * object is stable for a tool's lifetime, so it is a safe cache key.
  */
 const samples = new WeakMap<object, string>()
 

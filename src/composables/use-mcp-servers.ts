@@ -1,6 +1,7 @@
 import type { McpServerDraft, McpServerInfo, McpState } from '../../shared/mcp/mcp-schema.js'
 import { readonly, ref } from 'vue'
 import { errorText } from '../i18n/errors.js'
+import { whenApi } from '../ipc/action.js'
 import { electronApi as api } from '../ipc/electron-api.js'
 import { plain } from '../ipc/plain.js'
 
@@ -49,35 +50,35 @@ export const refreshMcpServers = async () => {
 }
 
 export const saveMcpServer = async (draft: McpServerDraft) => {
-  if (!api) {
-    return
-  }
-
   // The form keeps its values in a `ref`, so the payload has to stop being reactive here
-  apply(await api.mcp.save(plain(draft)))
+  const next = await whenApi((api) => api.mcp.save(plain(draft)))
+
+  if (next) {
+    apply(next)
+  }
 }
 
 export const deleteMcpServer = async (id: string) => {
-  if (!api) {
-    return
-  }
+  const next = await whenApi((api) => api.mcp.delete(id))
 
-  apply(await api.mcp.delete(id))
+  if (next) {
+    apply(next)
+  }
 }
 
 export const restartMcpServer = async (id: string) => {
-  if (!api) {
-    return
-  }
+  const next = await whenApi((api) => api.mcp.restart(id))
 
-  apply(await api.mcp.restart(id))
+  if (next) {
+    apply(next)
+  }
 }
 
 /** Resolves after the browser round trip, so the caller can keep the row busy until then. */
 export const authorizeMcpServer = async (id: string) => {
-  if (!api) {
-    return
-  }
+  const next = await whenApi((api) => api.mcp.authorize(id))
 
-  apply(await api.mcp.authorize(id))
+  if (next) {
+    apply(next)
+  }
 }

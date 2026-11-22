@@ -13,11 +13,8 @@ import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
-/**
- * Two layers, like the skill list: the sources the user imported with their switches, and below them
- * every command the composer offers — imported and discovered alike — grouped by who gets it, the
- * ones every workspace gets first, then each workspace's own `.agents/commands`.
- */
+// Two layers, like the skill list: the imported sources with their switches, then every command the
+// composer offers, grouped by who gets it.
 
 const { t, te } = useI18n()
 
@@ -30,14 +27,12 @@ const info = ref<Record<string, CommandSourceInfo>>({})
 const rows = ref<CommandRow[]>([])
 const query = ref('')
 
-/** Every saved workspace, since each one's `.agents/commands` is what the page has to list. */
 const workspaces = useSettingsWorkspaces()
 
-/** The built-ins are their own block above, with the switches; this list is everything else. */
 const builtinRows = computed(() => rows.value.filter((row) => row.source === 'builtin'))
 const listedRows = computed(() => rows.value.filter((row) => row.source !== 'builtin'))
 
-/** A built-in keeps its translated description; the file's own is what a new one shows. */
+/** A built-in keeps its translated copy; anything else shows the file's own description. */
 const descriptionOf = (command: CommandRow) => {
   const key = `chat.builtin.${command.name}`
 
@@ -46,10 +41,7 @@ const descriptionOf = (command: CommandRow) => {
 
 const term = computed(() => query.value.trim().toLowerCase())
 
-/**
- * One box filters the whole page, so a name found anywhere brings its row into view — including a
- * built-in, which has no path of its own, and a source, which is matched by the commands it holds.
- */
+// One box filters the whole page; a source matches through the names it holds rather than its path.
 const builtinMatches = computed(() =>
   term.value
     ? builtinRows.value.filter((row) =>
@@ -80,7 +72,6 @@ type CommandGroup = { key: string; title: string; rows: CommandRow[] }
 
 const headingOf = useGroupTitle()
 
-/** Rows arrive grouped already — the shared ones first, then one block per workspace. */
 const groups = computed<CommandGroup[]>(() => {
   const grouped = new Map<string, CommandGroup>()
 
@@ -110,8 +101,7 @@ const noMatch = computed(
     !filteredRows.value.length,
 )
 
-// Adding or removing a source changes what has to be loaded; a switch does too, since it changes
-// which sources are enabled. A saved workspace is another `.agents/commands` to read.
+// A source's switch changes which files are read, so the key includes it beside the rows and workspaces.
 const { refresh } = useSectionRefresh(
   run,
   () => [
@@ -134,7 +124,7 @@ const { refresh } = useSectionRefresh(
   },
 )
 
-/** Only the switched-off ones are written, so a built-in added later is available by default. */
+/** Only switched-off built-ins are written, so one added later is available by default. */
 const toggleBuiltin = (name: string, value: unknown) => {
   if (typeof value !== 'boolean') {
     return

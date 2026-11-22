@@ -1,17 +1,14 @@
 import * as z from 'zod'
 import { callAgentUi } from '../ui-bridge.js'
-import { defineTool } from './define.js'
+import { defineTool, textResult } from './define.js'
 
 /**
- * Reads and, on one page, drives Pilot's own window through the pxd agent bridge.
+ * Reads and, on one page, drives Pilot's own window through the pxd agent bridge. Only components the
+ * page declares to that bridge answer, so this is Pilot's interface and not a page the conversation
+ * happens to be about.
  *
- * Without it the model can only reason about the interface from its source, which tells it what a
- * control is supposed to do rather than what it shows right now — a disabled button, a value the
- * user just typed, a dialog left open. Only components the page declares to that bridge answer, so
- * this is Pilot's interface and not a page the conversation happens to be about.
- *
- * The gate that decides what a step may do lives in the renderer, next to the components: a step
- * only writes a value, and only while the settings page is open. See `src/ipc/agent-bridge.ts`.
+ * The gate that decides what a step may do lives in the renderer, next to the components: a step only
+ * writes a value, and only while the settings page is open. See `src/ipc/agent-bridge.ts`.
  */
 
 const stepSchema = z.object({
@@ -42,8 +39,6 @@ const uiSchema = z.object({
     .optional()
     .describe('act: how many milliseconds the whole run may take (default: 30000).'),
 })
-
-const resultOf = (text: string) => ({ content: [{ type: 'text' as const, text }], details: {} })
 
 /** Said again after a refusal, because the rule is easy to forget between two runs. */
 const refusalNote = [
@@ -98,15 +93,15 @@ export const pilotUiModule = defineTool({
     } catch (error) {
       // A closed window or a page that changed under the call is not an argument mistake, so it
       // comes back as an answer the model can read rather than as a thrown error
-      return resultOf(error instanceof Error ? error.message : String(error))
+      return textResult(error instanceof Error ? error.message : String(error))
     }
 
     if (Array.isArray(data) && data.length === 0) {
-      return resultOf('No components are exposed on the current page. Open a page and ask again.')
+      return textResult('No components are exposed on the current page. Open a page and ask again.')
     }
 
     const text = JSON.stringify(data, null, 2)
 
-    return resultOf(refused(data) ? `${text}\n\n${refusalNote}` : text)
+    return textResult(refused(data) ? `${text}\n\n${refusalNote}` : text)
   },
 })

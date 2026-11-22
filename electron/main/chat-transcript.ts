@@ -6,23 +6,15 @@ import {
   readSessionTranscript,
 } from '../../shared/chat/chat-store.js'
 import { imagesOf, outputImagePartsOf } from '../../shared/chat/chat.js'
+import { isRecord } from '../../shared/core/guards.js'
 import { prunedToolOutput } from './chat-prune.js'
 
 /**
- * The messages a conversation actually sent, stored rather than rebuilt.
- *
- * A request is not derived from the parts a reply is made of: the order of thinking blocks, the point
- * where one round ends and the next begins, the turn a continue sends and the tool declarations a
- * load added are all written down here as the run sends them. Replaying is a read, so the bytes a
- * provider cached cannot drift from the bytes the next turn sends — no matter which part types, round
- * shapes or block kinds a later feature adds.
- *
- * One row's transcript holds what that row contributed, in order: a prompt its own user message, a
- * reply its rounds with their tool results. Pictures are named by the part that owns the bytes, so
- * the column never carries base64 and a copy of a row keeps its history.
+ * The messages a conversation actually sent, stored rather than rebuilt: the order of thinking blocks,
+ * where a round ends and the declarations a load added are written here as the run sends them, so the
+ * bytes a provider cached cannot drift. Pictures are named by the part that owns them, never base64.
  */
 
-/** One message as it goes into the column: the wire object, plus the parts that own its pictures. */
 export type TranscriptEntry = {
   message: Message
   /** The part id of each image block in `message.content`, in block order. */
@@ -37,20 +29,18 @@ type StoredImage = {
   data?: string
 }
 
-/** Where a transcript is read back for: the model's tastes, and where the conversation prunes. */
 export type TranscriptReadOptions = {
   /** A model that cannot read pictures gets none: its adapter would reject the request outside. */
   images: boolean
   /** Messages at or below this seq replay their tool output as a placeholder. */
   pruneBefore: number
-  /** Anthropic-style providers need a signed thinking block back; an OpenAI-shaped adapter strips it. */
+  /** Anthropic-style providers need a signed thinking block back; an OpenAI-shaped one strips it. */
   stripThinking: boolean
 }
 
 /**
- * The per-turn reminder rides the user turn it belongs to. An adapter with no mid-conversation system
- * message folds every system message into the leading prompt, so a reminder sent as one would move
- * the whole transcript — and end the provider's cached prefix — on every turn.
+ * The per-turn reminder rides the user turn it belongs to: an adapter that folds system messages into
+ * the leading prompt would otherwise move the transcript — and end the cached prefix — every turn.
  */
 export const withContext = (
   content: UserMessage['content'],
@@ -68,10 +58,7 @@ export const withContext = (
 }
 
 // Sent with the next prompt, which is how "make it blue" reaches the model that drew the picture
-export const returnedImageNote = '[the image you returned in the previous reply]'
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
+const returnedImageNote = '[the image you returned in the previous reply]'
 
 const isStoredImage = (value: unknown): value is StoredImage =>
   isRecord(value) && value.type === 'image'
@@ -130,8 +117,7 @@ export const appendedTranscript = (
     const parsed: unknown = JSON.parse(current)
     earlier = Array.isArray(parsed) ? parsed : []
   } catch {
-    // A column that cannot be parsed is the only record of what was sent; starting over is worse
-    // than appending to nothing, so the run's own messages are all that is written
+    // Starting over would lose the only record of what was sent
     earlier = []
   }
 
@@ -153,9 +139,8 @@ const asMessage = (value: unknown): Message | undefined => {
 }
 
 /**
- * A stored message as the request needs it: pictures resolved back from their part, thinking dropped
- * for an adapter that would strip it anyway, and old tool output replaced inside a pruned prefix.
- * Each of the three is a function of stored fields alone, so the same row replays the same bytes.
+ * Pictures resolved from their part, thinking dropped for an adapter that would strip it, old output
+ * replaced inside a pruned prefix. Each is a function of stored fields alone.
  */
 const readMessageOf = (
   value: unknown,
@@ -201,8 +186,7 @@ const readMessageOf = (
     return [block]
   })
 
-  // A block that was only thinking leaves nothing for an adapter that strips it: the message it was
-  // is not part of this request at all
+  // Only thinking leaves nothing for an adapter that strips it: the message is not part of the request
   if (content.length === 0) {
     return undefined
   }
@@ -210,7 +194,6 @@ const readMessageOf = (
   return { ...message, content } as Message
 }
 
-/** The messages one row contributed, in the order it sent them. */
 export const messagesOfTranscript = (
   raw: string | null,
   row: { id: string; seq: number },
@@ -239,7 +222,6 @@ export const messagesOfTranscript = (
   })
 }
 
-/** One prompt's pictures as blocks, in the order the message carries them. */
 const imageBlocks = (
   messageId: string,
   parts: readonly ChatPicture[],
@@ -268,9 +250,8 @@ export type PromptOptions = {
 }
 
 /**
- * A prompt row as the request sends it. Built once, at the moment the run starts, and stored: the
- * reminder, the pictures and the note about the previous reply are all frozen into the bytes that
- * were sent instead of being recomputed from the row on every later turn.
+ * Built once when the run starts, and stored: the reminder, the pictures and the note about the
+ * previous reply are frozen into the bytes that were sent.
  */
 export const promptMessageOf = (message: ChatMessage, options: PromptOptions): TranscriptEntry => {
   const own = options.images ? imagesOf(message) : []
@@ -296,7 +277,6 @@ export const promptMessageOf = (message: ChatMessage, options: PromptOptions): T
   }
 }
 
-/** The reply whose pictures a prompt sends back: the nearest one above it. */
 export const leadingReplyOf = (
   session: ChatSession,
   prompt: ChatMessage,
@@ -318,7 +298,7 @@ export const leadingReplyOf = (
 
 /**
  * A reply row from before its transcript was stored, or one whose run died before it wrote any: its
- * words are all that can be known, so the model reads the answer without the steps that made it.
+ * words are all that can be known.
  */
 export const replyFallbackOf = (
   message: ChatMessage,

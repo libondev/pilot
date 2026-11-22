@@ -1,7 +1,6 @@
 import type {
   ModelProvider,
   ModelProvidersState,
-  ModelProviderTestFailure,
   ModelProviderTestResult,
 } from '../../shared/providers/model-provider-schema.js'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
@@ -43,8 +42,7 @@ const snapshot = (): ModelProvidersState => {
   return { providers: state.value, error: state.error }
 }
 
-// Ids used by an orphaned secret must not be handed out again, or the new provider would appear to
-// have no key while a stale one still exists in secrets.json.
+/** Ids used by an orphaned secret must not be reused, or the new provider shows no key while a stale one exists. */
 const reservedIds = () => {
   try {
     return credentialStore.list().map((entry) => entry.id)
@@ -53,18 +51,17 @@ const reservedIds = () => {
   }
 }
 
-// Two providers may name the same secret on purpose, so dropping one of them must not take the
-// entry away from the others; only the last user removes it.
+// Two providers may name the same secret on purpose: only the last user removes it.
 const sharedByOthers = (providers: ModelProvider[], key: string | undefined, exceptId: string) =>
   key !== undefined &&
   providers.some((provider) => provider.id !== exceptId && provider.credentialId === key)
 
 /**
- * Validates one draft, stores a key if it carries one, and writes the provider. Returns the id it
- * landed on, because a new provider gets one generated from its name. The settings page writes
- * through here, so a provider named twice lands on one id.
+ * Validates one draft, stores a key if it carries one, and writes the provider. The settings page
+ * writes through here, so a provider named twice lands on one id; a new provider gets an id generated
+ * from its name, which the caller needs back.
  */
-export const saveProviderDraft = async (
+const saveProviderDraft = async (
   value: unknown,
 ): Promise<{ id: string; state: ModelProvidersState }> =>
   withCredentialErrorAsync(async () => {
@@ -84,14 +81,12 @@ export const saveProviderDraft = async (
     }
 
     const previous = byId.get(id)
-    // An existing provider keeps writing to the entry it names; a key saved for the first time
-    // gets its own entry, named after the provider.
+    // A first key gets its own entry, named after the provider.
     const credentialId = previous?.credentialId ?? id
     let storedCredentialId = previous?.credentialId
     let createdKey = false
 
     if (draft.auth === 'none' || draft.removeApiKey) {
-      // Switching to a keyless provider, or removing the key, owns no secret any more
       if (!sharedByOthers(providers, previous?.credentialId, id)) {
         if (previous?.credentialId) {
           await credentialStore.delete(previous.credentialId)
@@ -132,8 +127,7 @@ export const saveProviderDraft = async (
     return { id, state: snapshot() }
   })
 
-/** Removes a provider and the key nobody else names, whoever asked for the delete. */
-export const deleteProviderById = async (id: string): Promise<ModelProvidersState> =>
+const deleteProviderById = async (id: string): Promise<ModelProvidersState> =>
   withCredentialErrorAsync(async () => {
     const providers = readModelProviders()
     const provider = providers.find((entry) => entry.id === id)
@@ -143,7 +137,6 @@ export const deleteProviderById = async (id: string): Promise<ModelProvidersStat
     }
 
     // The secret goes first: if that fails both sides stay intact and the delete can be retried.
-    // A shared entry survives while another provider still names it.
     const credentialId = provider.credentialId
 
     if (credentialId && !sharedByOthers(providers, credentialId, id)) {
@@ -156,13 +149,6 @@ export const deleteProviderById = async (id: string): Promise<ModelProvidersStat
     return snapshot()
   })
 
-/**
- * The provider's own sentence is what the user reads; `providerFailureOf` only says whose problem it
- * is. A failed chat asks the same question of the same sentence and answers it in the catalog.
- */
-const testFailureReason = (message: string): ModelProviderTestFailure | undefined =>
-  providerFailureOf(message)
-
 /** Enough of a reply to prove the path works, and small enough that the bill is invisible. */
 const probeTokens = 16
 
@@ -173,11 +159,10 @@ const probePrompt = 'ping'
 
 /**
  * One tiny request through the same runtime, fetch and protocol adapter a chat uses: a check that
- * took a different route would prove the wrong thing. A switched-off provider is probed as enabled —
- * deciding whether to switch it back on is the reason to test it. The key never leaves the main
- * process; only the provider's own sentence comes back.
+ * took a different route would prove the wrong thing. A switched-off provider is probed as enabled,
+ * and the key never leaves the main process.
  */
-export const testProviderById = async (id: string): Promise<ModelProviderTestResult> => {
+const testProviderById = async (id: string): Promise<ModelProviderTestResult> => {
   const provider = readModelProviders().find((entry) => entry.id === id)
 
   if (!provider) {
@@ -243,14 +228,14 @@ export const testProviderById = async (id: string): Promise<ModelProviderTestRes
     if (final.stopReason === 'error') {
       const message = final.errorMessage ?? 'The provider rejected the request.'
 
-      return { ok: false, message, reason: testFailureReason(message) }
+      return { ok: false, message, reason: providerFailureOf(message) }
     }
 
     return { ok: true, model: definition.name || definition.id, ms: Date.now() - started }
   } catch (error) {
     const message = messageOf(error)
 
-    return { ok: false, message, reason: testFailureReason(message) }
+    return { ok: false, message, reason: providerFailureOf(message) }
   } finally {
     clearTimeout(timer)
   }

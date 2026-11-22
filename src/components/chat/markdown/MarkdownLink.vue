@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { MarkdownNode } from './node.js'
 import { computed } from 'vue'
-import { chatContainers } from '../../../composables/chat/state.js'
+import { containerOf } from '../../../composables/chat/state.js'
 import { useChatSessionContext } from '../../../contexts/chat-session.js'
 import { usePanesContext } from '../../../contexts/panes.js'
 import { electronApi } from '../../../ipc/electron-api.js'
@@ -17,16 +17,12 @@ const href = computed(() => {
   return typeof value === 'string' ? value : ''
 })
 
-const roots = computed(
-  () =>
-    chatContainers.value.find((entry) => entry.id === chat.chat.value?.session.containerId)
-      ?.roots ?? [],
-)
+const roots = computed(() => containerOf(chat.chat.value?.session.containerId)?.roots ?? [])
 
 const path = computed(() => linkFilePath(href.value, roots.value))
 
-// A page the answer cites is read beside the conversation, in Pilot's own browser. Only http and
-// https are pages that browser shows: a "mailto:" or an anchor is neither a file nor a page here.
+// A cited page is read in Pilot's browser, which shows only http(s): a "mailto:" is neither a file
+// nor a page here.
 const url = computed(() => {
   if (path.value) {
     return ''

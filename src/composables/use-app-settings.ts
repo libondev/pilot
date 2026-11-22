@@ -18,15 +18,15 @@ import {
   type SettingsValues,
 } from '../settings/schema.js'
 
-// The renderer owns the values. The main process reads startup.* at launch and the instructions and
-// tools keys when it needs them. Keys are flat "module.name" strings, so the CLI can set them too.
+// The renderer owns the values; the main process reads startup.* and the instructions/tools keys on
+// demand. Keys are flat "module.name" strings, so the CLI can set them too.
 const ROUTE_SAVE_DELAY = 300
 
 const state = ref<SettingsValues>(defaultSettings())
 const error = ref('')
 
 // The OS preference is an accessibility floor rather than a default: when it is on, the app must not
-// animate even if the stored setting says otherwise, so the settings switch shows it as on and locked.
+// animate even if the stored setting says otherwise, so the switch shows it as on and locked.
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
 const systemReduced = ref(motionPreference.matches)
 
@@ -36,8 +36,8 @@ export const effectiveReduceMotion = computed(() => systemReduced.value || state
 let appliedReduceMotion: boolean | undefined
 
 // pxd derives every animation duration from --duration and useMotionReduced() watches the root
-// element, so one inline property reaches the whole component library. Removing it falls back to the
-// theme default and to prefers-reduced-motion.
+// element, so one inline property reaches the whole library; removing it falls back to the theme and
+// to prefers-reduced-motion.
 const applyReduceMotion = () => {
   const reduced = effectiveReduceMotion.value
 
@@ -56,7 +56,6 @@ const applyReduceMotion = () => {
   root.style.removeProperty('--duration')
 }
 
-// Follow the OS setting while the window stays open, including when it changes mid-session
 motionPreference.addEventListener('change', (event) => {
   systemReduced.value = event.matches
   applyReduceMotion()
@@ -66,7 +65,6 @@ motionPreference.addEventListener('change', (event) => {
 // was already on before launch
 applyReduceMotion()
 
-// navigator.language cannot change while the document lives, so one read is enough
 const systemLocale = navigator.language
 
 export const effectiveLocale = computed(() => resolveLocale(state.value.locale, systemLocale))
@@ -90,9 +88,8 @@ const applyEffectiveLocale = () => {
 
 applyEffectiveLocale()
 
-// The content zooms through CSS instead of webContents, so the caption strip above it — the header
-// the app paints and the native button bar — keeps its natural size at every level. App.vue reads the
-// variable; removing it falls back to the unzoomed layout.
+// The content zooms through CSS instead of webContents, so the caption strip above it keeps its
+// natural size. App.vue reads the variable.
 let appliedZoom: ZoomPercent | undefined
 
 const applyZoom = () => {
@@ -140,7 +137,6 @@ const applyFonts = () => {
   applyFont('--font-user-mono', codeFont)
 }
 
-// One place so a new setting with a side effect does not have to remember every caller
 const applyEffects = () => {
   applyReduceMotion()
   applyEffectiveLocale()
@@ -162,7 +158,7 @@ const apply = (next: FileState<Settings>) => {
   applyEffects()
 }
 
-// Runs before mount, so the first painted frame already has the reduced-motion override in place
+// Runs before mount, so the first painted frame already has the reduced-motion override
 export const initAppSettings = async () => {
   if (!api) {
     return
@@ -195,7 +191,6 @@ export const setSetting = async <K extends SettingName>(name: K, value: SettingV
   }
 }
 
-// Records the page after every navigation, so the next launch can reopen it.
 export const trackLastRoute = (router: Router) => {
   if (!api) {
     return
@@ -227,8 +222,8 @@ export const trackLastRoute = (router: Router) => {
       return
     }
 
-    // With restoring off the launch always starts at "/", and recording that would erase the page
-    // the user actually left last time, so only later navigations count
+    // With restoring off the launch always starts at "/", and recording that would erase the page the
+    // user actually left, so only later navigations count
     if (initial && state.value.restoreRoute === 'home') {
       return
     }

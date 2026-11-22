@@ -11,10 +11,7 @@ type ChatDropContext = {
 
 const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes('Files') === true
 
-/**
- * Dropping onto the chat: a picture goes in as the picture itself, anything else as a mention — the
- * same split a paste makes.
- */
+/** A picture drops in as itself, anything else as a mention: the same split a paste makes. */
 export const useChatDrop = ({ disabled, addImages, addPaths }: ChatDropContext) => {
   // Drops are counted rather than flagged: every child the pointer crosses sends its own enter/leave
   const dragDepth = ref(0)

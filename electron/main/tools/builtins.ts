@@ -13,8 +13,8 @@ import {
 import { bashToolOptions } from './bash-windows.js'
 
 /**
- * pi's file tools, one module each so they sit in the same list and the same toggles as the custom
- * ones. Descriptions and schemas stay pi's: they are model-facing and already tuned.
+ * pi's file tools, one module each so they share the list and toggles of the custom ones.
+ * Descriptions and schemas stay pi's: model-facing and already tuned.
  */
 type BuiltinDefinition = {
   name: string
@@ -43,8 +43,8 @@ const definitions: BuiltinDefinition[] = [
 ]
 
 /**
- * The note goes after the tool's own output rather than before it: `read` numbers lines, so anything
- * prepended would shift every number the model then uses to place an edit.
+ * The note goes after the tool's own output: `read` numbers lines, so anything prepended would shift
+ * every number the model then uses to place an edit.
  */
 const withNote = (result: AgentToolResult<any>, note: string) => {
   const content = [...result.content]
@@ -60,13 +60,11 @@ const withNote = (result: AgentToolResult<any>, note: string) => {
 }
 
 /**
- * A tool that takes a `path` resolves it against the single directory it was built with, which for a
- * workspace is only the primary folder. The path is therefore made absolute here, before the tool
- * sees it; whatever a tool leaves out still falls back to its own directory. When the model did not
- * name a folder, the result says which one it landed in, so a bare path in a multi-folder workspace
- * cannot be read into the wrong project without the model noticing.
- *
- * The schema decides, so a tool with no path argument (`bash`) is left exactly as pi built it.
+ * A tool that takes a `path` resolves it against the single directory it was built with, which in a
+ * workspace is only the primary folder, so the path is made absolute here before the tool sees it.
+ * When the model named no folder the result says which one it landed in, so a bare path in a
+ * multi-folder workspace cannot be read into the wrong project without the model noticing. A tool
+ * with no path argument (`bash`) is left exactly as pi built it.
  */
 const withResolvedPath = (
   tool: AgentTool<any>,

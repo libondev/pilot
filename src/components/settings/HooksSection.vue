@@ -90,7 +90,6 @@ const persist = async () => {
     return
   }
 
-  // Dropping the edit instead of queueing it is how a form loses what the user just typed
   if (busy.value) {
     pendingSave = true
     return
@@ -104,7 +103,6 @@ const persist = async () => {
     lastSaved = json
     await refreshHooks()
 
-    // Hydrating would replace a draft that moved again while this save was running
     if (!pendingSave) {
       hydrate()
     }
@@ -272,7 +270,7 @@ const test = async (view: HookView | HookRow) => {
   busy.value = true
 
   try {
-    await testHook(view.id, {
+    await testHook(view.id, view.handlerIndex, {
       hook_event_name: view.event,
       session_id: '',
       // An empty cwd would spawn the handler with no working directory at all
@@ -352,6 +350,7 @@ onMounted(() => {
                   source: 'user',
                   event: entry.event,
                   ...(entry.group.matcher ? { matcher: entry.group.matcher } : {}),
+                  handlerIndex: index,
                   handler,
                 })
               "
@@ -378,7 +377,7 @@ onMounted(() => {
         <div class="divide-y">
           <SettingRow
             v-for="view in otherViews"
-            :key="`${view.id}:${view.handler.type}`"
+            :key="`${view.id}:${view.handlerIndex}`"
             :label="view.event"
             :description="describeHandler(view.handler)"
           >
@@ -429,12 +428,13 @@ onMounted(() => {
         <div class="mb-2 flex items-center justify-between">
           <p class="text-xs text-foreground-secondary">{{ t('settings.hooks.recordsTitle') }}</p>
           <PButton
+            icon
             size="xs"
             variant="ghost"
             :disabled="!hooks.records.length"
             @click="clearHookRecords"
           >
-            {{ t('settings.hooks.clearRecords') }}
+            <ITablerTrash />
           </PButton>
         </div>
         <PNote v-if="!hooks.records.length">{{ t('settings.hooks.recordsEmpty') }}</PNote>
