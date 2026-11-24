@@ -7,25 +7,12 @@
  */
 export type CommandScope = 'global' | 'workspace' | 'imported' | 'builtin'
 
-/**
- * The built-in commands that do something to the app itself instead of becoming a message. A file
- * declares one with `action:` in its frontmatter; the composer runs it and never sends the body.
- */
-export const commandActions = ['discard-unstaged'] as const
-
-export type CommandAction = (typeof commandActions)[number]
-
-export const isCommandAction = (value: unknown): value is CommandAction =>
-  typeof value === 'string' && (commandActions as readonly string[]).includes(value)
-
 export type CommandTemplate = {
   name: string
   description: string
   content: string
   path: string
   source: CommandScope
-  /** Set on a command the app executes itself; its content is never sent to the model. */
-  action?: CommandAction
 }
 
 /**

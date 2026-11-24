@@ -1,11 +1,8 @@
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
+import type { AppAction } from '../../actions/types.js'
 import { parseMentionHtml } from 'pxd/utils/mention-html'
-import {
-  parseCommandArgs,
-  substituteArgs,
-  type CommandAction,
-} from '../../../shared/commands/commands.js'
+import { parseCommandArgs, substituteArgs } from '../../../shared/commands/commands.js'
 
 /** Turns a `/` command into the message it stands for; arguments are the rest of its line. */
 
@@ -51,9 +48,9 @@ const isSlashChip = (token: MentionToken): token is Extract<MentionToken, { type
 
 /**
  * The action a box holding nothing but one command asks for. An action has nothing to substitute, so
- * guessing could run a destructive call the user did not mean.
+ * guessing could run a destructive operation the user did not mean.
  */
-export const composerActionOf = (html: string, targets: ComposerTargets): CommandAction | null => {
+export const composerActionOf = (html: string, actions: readonly AppAction[]): AppAction | null => {
   const tokens = parseMentionHtml(html)
   const chips = tokens.filter(isSlashChip)
   const text = tokens
@@ -69,11 +66,7 @@ export const composerActionOf = (html: string, targets: ComposerTargets): Comman
         ? text.slice(1)
         : ''
 
-  if (!name) {
-    return null
-  }
-
-  return targets.templates.find((entry) => entry.name === name)?.action ?? null
+  return name ? (actions.find((action) => action.name === name) ?? null) : null
 }
 
 const splitLine = (text: string): { line: string; rest: string } => {

@@ -3,6 +3,8 @@ import type { CommandRow, CommandSourceInfo } from '../../../shared/commands/com
 import { computed, ref } from 'vue'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { fileNameOf } from '../../../shared/core/file-name.js'
+import { appActions } from '../../actions/index.js'
+import { isActionEnabled } from '../../composables/chat/builtin-actions.js'
 import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
@@ -17,6 +19,8 @@ import SettingsSection from './SettingsSection.vue'
 // composer offers, grouped by who gets it.
 
 const { t, te } = useI18n()
+
+const actionNames = new Set(appActions.map((action) => action.name))
 
 const { entries, paths, error, run, add, remove, toggle } = usePathSources(
   'commandSources',
@@ -35,11 +39,29 @@ const listedRows = computed(() => rows.value.filter((row) => row.source !== 'bui
 /** A built-in keeps its translated copy; anything else shows the file's own description. */
 const descriptionOf = (command: CommandRow) => {
   const key = `chat.builtin.${command.name}`
+  const text = te(key) ? t(key) : command.description
 
-  return te(key) ? t(key) : command.description
+  // A workspace command cannot win the name back while the action exists; say so instead of
+  // listing two entries that look equivalent.
+  return actionNames.has(command.name) ? `${text} · ${t('settings.commands.shadowed')}` : text
+}
+
+/** Actions are code, so their copy comes from the catalog rather than a file. */
+const actionDescription = (name: string) => {
+  const key = `chat.action.${name}`
+
+  return te(key) ? t(key) : ''
 }
 
 const term = computed(() => query.value.trim().toLowerCase())
+
+const actionMatches = computed(() =>
+  term.value
+    ? appActions.filter((action) =>
+        `${action.name} ${actionDescription(action.name)}`.toLowerCase().includes(term.value),
+      )
+    : appActions,
+)
 
 // One box filters the whole page; a source matches through the names it holds rather than its path.
 const builtinMatches = computed(() =>
@@ -96,6 +118,7 @@ const groups = computed<CommandGroup[]>(() => {
 const noMatch = computed(
   () =>
     Boolean(term.value) &&
+    !actionMatches.value.length &&
     !builtinMatches.value.length &&
     !entryMatches.value.length &&
     !filteredRows.value.length,
@@ -141,6 +164,23 @@ const toggleBuiltin = (name: string, value: unknown) => {
   void setSetting('commandToggles', next)
 }
 
+/** Only switched-off actions are written, so one added later is available by default. */
+const toggleAction = (name: string, value: unknown) => {
+  if (typeof value !== 'boolean') {
+    return
+  }
+
+  const next = { ...appSettings.value.actionToggles }
+
+  if (value) {
+    delete next[name]
+  } else {
+    next[name] = false
+  }
+
+  void setSetting('actionToggles', next)
+}
+
 const sourceMetaOf = (path: string) => {
   const row = info.value[path]
 
@@ -181,11 +221,34 @@ const reveal = (path: string) => {
     <PNote v-if="error" variant="error" :text="error" />
 
     <PSearchInput
-      v-if="rows.length || entries.length"
+      v-if="rows.length || entries.length || appActions.length"
       v-model="query"
       :placeholder="t('settings.commands.search')"
       :aria-label="t('settings.commands.search')"
     />
+
+    <div v-if="actionMatches.length" class="flex flex-col gap-1">
+      <p class="text-xs text-foreground-secondary">{{ t('settings.commands.actions') }}</p>
+
+      <div class="divide-y rounded-lg border bg-background-100">
+        <SettingRow
+          v-for="action in actionMatches"
+          :key="action.name"
+          :label="`/${action.name}`"
+          :description="actionDescription(action.name)"
+          :label-class="
+            isActionEnabled(action.name) ? '' : 'line-through text-foreground-secondary'
+          "
+        >
+          <template #default>
+            <PToggle
+              :model-value="isActionEnabled(action.name)"
+              @change="toggleAction(action.name, $event)"
+            />
+          </template>
+        </SettingRow>
+      </div>
+    </div>
 
     <div v-if="builtinMatches.length" class="flex flex-col gap-1">
       <p class="text-xs text-foreground-secondary">{{ t('settings.commands.builtin') }}</p>

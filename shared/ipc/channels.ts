@@ -80,6 +80,7 @@ export const ipcChannels = {
     inspect: 'skills:inspect',
     list: 'skills:list',
     discoverable: 'skills:discoverable',
+    discoverableAll: 'skills:discoverableAll',
     reveal: 'skills:reveal',
     preview: 'skills:preview',
     install: 'skills:install',

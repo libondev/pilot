@@ -3,7 +3,7 @@
     "name": "Pilot"
   },
   "common": {
-    "loadFailed": "该内容加载失败。",
+    "loadFailed": "该内容加载失败",
     "retry": "重试"
   },
   "chat": {
@@ -23,7 +23,7 @@
     "model": "模型",
     "modelSwitch": {
       "title": "切换模型会重建缓存",
-      "description": "缓存按模型分开保存，切换到 {model} 后需要重新建立，下一轮可能按完整输入计费；切回原模型时旧缓存仍可能命中。",
+      "description": "缓存按模型分开保存，切换到 {model} 后需要重新建立，下一轮可能按完整输入计费；切回原模型时旧缓存仍可能命中",
       "dontAsk": "不再提示",
       "confirm": "仍然切换",
       "cancel": "取消"
@@ -31,7 +31,7 @@
     "loading": "加载中…",
     "archive": "归档对话",
     "unarchive": "恢复对话",
-    "archivedNotice": "这是已归档的对话，恢复后才能继续。",
+    "archivedNotice": "这是已归档的对话，恢复后才能继续",
     "showArchived": "显示已归档的对话",
     "deleteChat": "删除对话",
     "deleteChatDescription": "将永久删除该对话及其全部消息，且无法恢复",
@@ -111,7 +111,7 @@
     "rollback": "回滚到此消息",
     "rollbackConfirm": {
       "title": "回滚到此消息",
-      "description": "从这里截断消息；之后几轮改动过的文件也可以一并还原。",
+      "description": "从这里截断消息；之后几轮改动过的文件也可以一并还原",
       "summary": "{messages} 条消息 · {files} 个文件",
       "both": "消息和文件",
       "conversation": "仅回滚消息",
@@ -121,7 +121,7 @@
     },
     "refreshContext": {
       "title": "刷新提示词与工具集",
-      "description": "下一条消息将按当前设置重建提示词与工具集（包括智能体的当前定义），模型侧已缓存的上下文前缀会失效并全量重新计费。提示词与工具集在对话开始时冻结；规则文件（AGENTS.md、skills、自定义指令）或智能体变化后，需要在这里手动刷新才会生效。",
+      "description": "下一条消息将按当前设置重建提示词与工具集（包括智能体的当前定义），模型侧已缓存的上下文前缀会失效并全量重新计费。提示词与工具集在对话开始时冻结；规则文件（AGENTS.md、skills、自定义指令）或智能体变化后，需要在这里手动刷新才会生效",
       "cancel": "取消",
       "confirm": "刷新"
     },
@@ -143,7 +143,7 @@
       "title": "本轮改动 {count} 个文件",
       "open": "查看 {path} 的改动",
       "openFile": "打开 {path}",
-      "scope": "列表包含通过 edit、write 工具改动的文件，以及本轮 git 检测到的变化；在非 git 目录中由 shell 命令改动的文件仍不会出现在这里。",
+      "scope": "列表包含通过 edit、write 工具改动的文件，以及本轮 git 检测到的变化；在非 git 目录中由 shell 命令改动的文件仍不会出现在这里",
       "status": {
         "created": "新增",
         "modified": "修改",
@@ -167,6 +167,7 @@
       "builtin": "内置"
     },
     "mention": {
+      "actions": "应用操作",
       "builtin": "内置",
       "commands": "命令",
       "search": "筛选…",
@@ -179,13 +180,22 @@
       "commands": "命令",
       "context": "上下文"
     },
+    "action": {
+      "compact": "立即把对话上下文压缩成摘要",
+      "discard": "撤销当前工作区所有未暂存的修改",
+      "blockedBusy": "请等当前回复结束后再运行 /{name}。",
+      "blockedEditing": "请先取消消息编辑，再运行 /{name}。",
+      "compactEmpty": "当前还没有可压缩的对话。",
+      "compactUnavailable": "当前无法压缩上下文。",
+      "failed": "操作执行失败。"
+    },
     "builtin": {
       "commit": "提交当前改动，提交信息跟随仓库历史风格",
       "continue": "把当前任务推到底：先盘点剩余，再逐项做完，不再反问",
       "debug": "从证据出发：复现、假设、验证，再说明根因",
-      "discard": "撤销当前工作区所有未暂存的修改（会先确认）",
       "feat": "先找现有实现：优先复用仓库与社区的成熟方案，避免重复造轮子",
       "grill": "逐轮访谈需求，直到设计决策全部明确",
+      "handoff": "把当前会话整理成交接文档，供新会话直接接手",
       "plan": "只做调研并给出实施计划，不修改任何内容",
       "ping": "以最小请求测试当前选中的模型能否正常调用",
       "refactor": "审计并重构指定功能：契约漂移、过度设计、历史债务与重复代码",
@@ -195,16 +205,14 @@
     },
     "discard": {
       "title": "撤销未暂存的修改",
-      "description": "工作区中所有未暂存的修改都会恢复到暂存区里的内容，无法撤销。",
+      "description": "工作区中所有未暂存的修改都会恢复到暂存区里的内容，无法撤销",
       "summary": "将撤销 {count} 个文件的修改",
-      "none": "当前工作区没有未暂存的修改。",
-      "kept": "已暂存的修改和未跟踪的文件不受影响。",
+      "none": "当前工作区没有未暂存的修改",
+      "kept": "已暂存的修改和未跟踪的文件不受影响",
       "cancel": "取消",
       "confirm": "撤销 {count} 个文件",
       "done": "已撤销 {count} 个文件的修改",
-      "failed": "{count} 个目录恢复失败",
-      "busy": "请等待当前回复结束后再撤销修改。",
-      "editing": "请先取消消息编辑，再撤销修改。"
+      "failed": "{count} 个目录恢复失败"
     },
     "queueRemove": "从队列移除",
     "queueSendNow": "立即发送",
@@ -246,13 +254,13 @@
     "groupDetail": "多个智能体一起参与的群聊",
     "agent": {
       "default": "默认智能体",
-      "defaultHint": "设置里启用的工具、技能和指令文件。",
-      "hint": "选择这条新对话使用的智能体。",
-      "locked": "发送第一条消息后就固定了智能体。想切换请开一个新对话。",
+      "defaultHint": "设置里启用的工具、技能和指令文件",
+      "hint": "选择这条新对话使用的智能体",
+      "locked": "发送第一条消息后就固定了智能体，需要切换时请开一个新对话",
       "deleted": "已删除的智能体",
       "loading": "正在加载智能体…",
       "modelUnavailable": "模型不可用",
-      "modelUnavailableHint": "这个智能体指定了 {model}，但本机没有配置它，将沿用当前模型。"
+      "modelUnavailableHint": "这个智能体指定了 {model}，但本机没有配置它，将沿用当前模型"
     },
     "pause": {
       "title": "继续本次回复？",
@@ -319,7 +327,7 @@
   },
   "errors": {
     "agents": {
-      "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入智能体。"
+      "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入智能体"
     },
     "chat": {
       "busy": "这个对话仍在运行，请先停止再重试",
@@ -327,14 +335,14 @@
       "containerInvalid": "工作区 ID 无效",
       "containerMissing": "这个工作区已不存在",
       "editMissingPrompt": "这条消息不是提问，无法编辑重发",
-      "failureAuth": "服务商拒绝了这个密钥。请在设置里为 {provider} 保存新密钥。",
-      "failureEndpoint": "该接口地址上没有服务商应答。请检查设置里的接口地址。",
-      "failureModel": "服务商已不再提供这个模型。请换一个模型。",
-      "failureNetwork": "无法连接到服务商。请检查网络后重试。",
-      "failureProvider": "服务商自身出错了。稍后重发同一个提问通常可以恢复。",
-      "failureQuota": "服务商表示这个密钥的余额已用尽。请到服务商处充值，或换一个模型。",
-      "failureRate": "服务商正在限流这个密钥。稍等片刻再发送。",
-      "failureRegion": "服务商不在此地区提供服务，请求被拒绝。",
+      "failureAuth": "服务商拒绝了这个密钥。请在设置里为 {provider} 保存新密钥",
+      "failureEndpoint": "该接口地址上没有服务商应答。请检查设置里的接口地址",
+      "failureModel": "服务商已不再提供这个模型。请换一个模型",
+      "failureNetwork": "无法连接到服务商。请检查网络后重试",
+      "failureProvider": "服务商自身出错了。稍后重发同一个提问通常可以恢复",
+      "failureQuota": "服务商表示这个密钥的余额已用尽。请到服务商处充值，或换一个模型",
+      "failureRate": "服务商正在限流这个密钥。稍等片刻再发送",
+      "failureRegion": "服务商不在此地区提供服务，请求被拒绝",
       "imagesTooLarge": "这些图片一起发送太大了，删掉一张再试",
       "invalid": "请求无效",
       "keyMissing": "还没有为 {provider} 保存 API 密钥",
@@ -347,10 +355,10 @@
       "importInvalid": "这个文件不是 Pilot 对话",
       "importTooLarge": "文件过大，无法导入",
       "rollbackMissingPrompt": "这条消息不是提问，无法回滚到它",
-      "replyNotSaved": "这条回复没能保存，已经丢失。请检查磁盘剩余空间后重新发送。",
+      "replyNotSaved": "这条回复没能保存，已经丢失。请检查磁盘剩余空间后重新发送",
       "runFailed": "请求失败：{message}",
       "sessionIdInvalid": "对话 ID 无效",
-      "storeFailed": "Pilot 无法保存这次改动。请重试；如果反复出现，请从设置里打开日志。",
+      "storeFailed": "Pilot 无法保存这次改动。请重试；如果反复出现，请从设置里打开日志",
       "toolLimit": "本次回复用尽工具预算且没有继续次数，已停止"
     },
     "cli": {
@@ -403,7 +411,7 @@
         "idInvalid": "服务名需要 1-64 个字符，且不能包含控制字符",
         "idRequired": "服务需要一个名称",
         "notObject": "每个服务都必须是一个 JSON 对象",
-        "transportUnsupported": "不支持这种 MCP 传输方式，请使用 stdio 或 HTTP 地址。",
+        "transportUnsupported": "不支持这种 MCP 传输方式，请使用 stdio 或 HTTP 地址",
         "typeUnknown": "未知的连接方式：{type}",
         "urlRequired": "远程服务需要提供 URL",
         "urlScheme": "{url} 需要以 http:// 或 https:// 开头"
@@ -456,55 +464,55 @@
       }
     },
     "skills": {
-      "exists": "这些技能已存在：{names}。再次点击安装即可覆盖。",
-      "fetchFailed": "无法读取该技能来源。请检查地址、网络或代理设置后重试。",
-      "globalDirUnsupported": "当前版本的 skills 无法安装到 ~/.agents/skills。",
-      "installFailed": "技能写入失败。请检查该文件夹的权限后重试。",
-      "installFailedNames": "这些技能未能写入：{names}。请检查该文件夹的权限后重试。",
-      "installPartial": "已写入 {done} 个技能；{names} 失败或只写入了一部分。",
-      "noSkills": "在 {source} 中没有找到技能。技能是包含 SKILL.md 的文件夹。",
-      "requestInvalid": "安装请求不完整。",
-      "selectionFailed": "无法从该来源安装所选技能。请检查选择后重试。",
-      "sourceInaccessible": "无法访问该来源。可能是仓库名或路径写错，也可能是私有仓库需要凭据。请先确认地址；若确实是私有仓库，请配置 git 凭据（或 SSH 密钥）后重试。",
-      "sourceNotFound": "没有从该地址找到技能。请检查仓库名、链接或本地路径。",
-      "ssoBlocked": "该来源所在组织启用了 SAML SSO，HTTPS 访问被拒绝。请重新授权 GitHub 凭据，或改用 SSH 地址。",
-      "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入技能。"
+      "exists": "这些技能已存在：{names}。再次点击安装即可覆盖",
+      "fetchFailed": "无法读取该技能来源。请检查地址、网络或代理设置后重试",
+      "globalDirUnsupported": "当前版本的 skills 无法安装到 ~/.agents/skills",
+      "installFailed": "技能写入失败。请检查该文件夹的权限后重试",
+      "installFailedNames": "这些技能未能写入：{names}。请检查该文件夹的权限后重试",
+      "installPartial": "已写入 {done} 个技能；{names} 失败或只写入了一部分",
+      "noSkills": "在 {source} 中没有找到技能。技能是包含 SKILL.md 的文件夹",
+      "requestInvalid": "安装请求不完整",
+      "selectionFailed": "无法从该来源安装所选技能。请检查选择后重试",
+      "sourceInaccessible": "无法访问该来源。可能是仓库名或路径写错，也可能是私有仓库需要凭据。请先确认地址；若确实是私有仓库，请配置 git 凭据（或 SSH 密钥）后重试",
+      "sourceNotFound": "没有从该地址找到技能。请检查仓库名、链接或本地路径",
+      "ssoBlocked": "该来源所在组织启用了 SAML SSO，HTTPS 访问被拒绝。请重新授权 GitHub 凭据，或改用 SSH 地址",
+      "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入技能"
     },
-    "unknown": "出了点问题。请重试；如果反复出现，请从设置里打开日志。",
+    "unknown": "出了点问题。请重试；如果反复出现，请从设置里打开日志",
     "hooks": {
       "compactBlocked": "hook 阻止了压缩：{reason}",
       "config": {
-        "hooksInvalid": "hooks.json 的 hooks 字段必须是对象。",
-        "notObject": "hooks.json 必须包含一个 JSON 对象。",
-        "version": "不支持 hooks.json 版本 {version}，请使用版本 1。"
+        "hooksInvalid": "hooks.json 的 hooks 字段必须是对象",
+        "notObject": "hooks.json 必须包含一个 JSON 对象",
+        "version": "不支持 hooks.json 版本 {version}，请使用版本 1"
       },
       "draft": {
-        "notObject": "hook 设置无效。",
-        "sourceReadOnly": "只能编辑用户级 hooks.json；{source} 为只读。"
+        "notObject": "hook 设置无效",
+        "sourceReadOnly": "只能编辑用户级 hooks.json；{source} 为只读"
       },
       "http": {
-        "urlNotAllowed": "hook 的 URL 不在 hooks.allowedHttpHookUrls 中。"
+        "urlNotAllowed": "hook 的 URL 不在 hooks.allowedHttpHookUrls 中"
       },
       "mcp": {
-        "toolError": "hook 调用的 MCP 工具返回了错误。",
-        "toolNotFound": "未找到 hook 指定的 MCP 工具 {server}/{tool}。"
+        "toolError": "hook 调用的 MCP 工具返回了错误",
+        "toolNotFound": "未找到 hook 指定的 MCP 工具 {server}/{tool}"
       },
       "model": {
-        "noDecision": "hook 模型未返回决策。",
-        "noUserInput": "hook agent 无法询问用户。",
-        "unavailable": "未配置用于 hook 判定的模型。"
+        "noDecision": "hook 模型未返回决策",
+        "noUserInput": "hook agent 无法询问用户",
+        "unavailable": "未配置用于 hook 判定的模型"
       },
       "modelSwitchBlocked": "hook 阻止了切换模型：{reason}",
       "output": {
-        "hookEventInvalid": "hook 返回的 hookSpecificOutput 中 hookEventName 无效。",
-        "invalidJson": "hook 输出不是合法 JSON。"
+        "hookEventInvalid": "hook 返回的 hookSpecificOutput 中 hookEventName 无效",
+        "invalidJson": "hook 输出不是合法 JSON"
       },
       "promptBlocked": "hook 阻止了这次提问：{reason}",
       "promptStopped": "hook 停止了这次提问：{reason}",
       "test": {
-        "invalidId": "hook id 必须是文本。",
-        "invalidSample": "样例输入必须是 JSON 对象。",
-        "notFound": "没有找到该 hook。"
+        "invalidId": "hook id 必须是文本",
+        "invalidSample": "样例输入必须是 JSON 对象",
+        "notFound": "没有找到该 hook"
       }
     }
   },
@@ -519,7 +527,7 @@
     "showSidebarShortcut": "显示侧边栏（{mod}+B）"
   },
   "rightPanel": {
-    "empty": "打开的文件会显示在这里。",
+    "empty": "打开的文件会显示在这里",
     "openFile": "打开文件",
     "openBrowser": "打开浏览器",
     "hide": "隐藏右栏",
@@ -527,8 +535,8 @@
     "wrap": "自动换行",
     "refresh": "刷新",
     "openCurrent": "打开当前文件",
-    "binary": "这看起来是二进制文件，无法预览。",
-    "truncated": "文件较大，仅显示前 {size}。",
+    "binary": "这看起来是二进制文件，无法预览",
+    "truncated": "文件较大，仅显示前 {size}",
     "view": {
       "file": "文件",
       "changes": "工作区变更",
@@ -538,34 +546,34 @@
     },
     "changes": {
       "search": "筛选文件",
-      "truncated": "仅显示前 {count} 个变更文件。",
-      "empty": "这个工作区没有变更。",
-      "pick": "选择一个变更文件查看 diff。",
-      "noDiff": "这个文件没有文本变更。",
-      "binary": "二进制文件，没有可显示的 diff。",
-      "conflict": "这个文件还有未解决的冲突，下方的工作区版本仍带有冲突标记。",
+      "truncated": "仅显示前 {count} 个变更文件",
+      "empty": "这个工作区没有变更",
+      "pick": "选择一个变更文件查看 diff",
+      "noDiff": "这个文件没有文本变更",
+      "binary": "二进制文件，没有可显示的 diff",
+      "conflict": "这个文件还有未解决的冲突，下方的工作区版本仍带有冲突标记",
       "state": {
         "missing": "文件夹不存在",
         "notRepository": "不是 git 仓库",
         "noGit": "未安装 git"
       },
       "failure": {
-        "missing": "文件已不存在。",
-        "unreadable": "无法读取该 diff。",
-        "tooLarge": "diff 过大，无法显示。"
+        "missing": "文件已不存在",
+        "unreadable": "无法读取该 diff",
+        "tooLarge": "diff 过大，无法显示"
       }
     },
     "failure": {
-      "missing": "文件已不存在。",
-      "directory": "这个路径是文件夹，不是文件。",
-      "unreadable": "无法读取这个文件。"
+      "missing": "文件已不存在",
+      "directory": "这个路径是文件夹，不是文件",
+      "unreadable": "无法读取这个文件"
     },
     "turnDiff": {
-      "gone": "这一轮的快照已被清理，无法还原改动前的文件。",
-      "changedLater": "该文件在本轮之后又被修改过；diff 比较的是本轮开始前与文件当前的内容。",
-      "truncated": "文件较大，只能比较开头部分。",
-      "binary": "二进制文件，没有可显示的 diff。",
-      "noDiff": "没有差异：文件最后的内容与开始时相同。"
+      "gone": "这一轮的快照已被清理，无法还原改动前的文件",
+      "changedLater": "该文件在本轮之后又被修改过；diff 比较的是本轮开始前与文件当前的内容",
+      "truncated": "文件较大，只能比较开头部分",
+      "binary": "二进制文件，没有可显示的 diff",
+      "noDiff": "没有差异：文件最后的内容与开始时相同"
     },
     "context": {
       "session": "会话",
@@ -589,7 +597,7 @@
       "folded": "已折叠消息",
       "estimatedTokens": "压缩后估算",
       "inContext": "当前上下文消息",
-      "gone": "这个对话已不存在。"
+      "gone": "这个对话已不存在"
     }
   },
   "settings": {
@@ -599,20 +607,20 @@
     "modelInherit": "继承当前模型",
     "defaultWorkspace": {
       "label": "新文件的默认目录",
-      "hint": "对话没有自己的工作区时，生成的文件保存在这里。",
+      "hint": "对话没有自己的工作区时，生成的文件保存在这里",
       "change": "更改文件夹",
       "reset": "恢复默认"
     },
     "modelSwitchWarning": {
       "label": "切换模型时提示缓存影响",
-      "hint": "对话已有消息时会先询问，因为切换会重建缓存。"
+      "hint": "对话已有消息时会先询问，因为切换会重建缓存"
     },
     "followUpSuggestions": {
       "label": "后续建议",
-      "hint": "在完成的回复下显示下一步按钮。每条回复会多一次很短的模型请求。",
+      "hint": "在完成的回复下显示下一步按钮。每条回复会多一次很短的模型请求",
       "model": {
         "label": "建议生成模型",
-        "hint": "用于生成这些按钮。默认跟随当前对话的模型。"
+        "hint": "用于生成这些按钮。默认跟随当前对话的模型"
       }
     },
     "cli": {
@@ -632,7 +640,7 @@
       "create": "创建",
       "defaultName": "新智能体",
       "description": {
-        "hint": "选择器里显示的一行说明。",
+        "hint": "选择器里显示的一行说明",
         "label": "说明",
         "placeholder": "只读代码并汇报发现，从不改文件"
       },
@@ -640,39 +648,39 @@
       "editTitle": "编辑智能体",
       "invalid": "文件无效",
       "model": {
-        "hint": "选择这个智能体时应用；之后你仍然可以改模型。本机没有的模型会被忽略，不会替换当前模型。",
+        "hint": "选择这个智能体时应用；之后你仍然可以改模型。本机没有的模型会被忽略，不会替换当前模型",
         "label": "模型",
         "none": "不设置",
         "unavailable": "不可用：{model}"
       },
       "name": {
-        "hint": "显示在智能体选择器里，也出现在模型读到的区块中，所以取一个能说明用途的名字会更好用。",
+        "hint": "显示在智能体选择器里，也出现在模型读到的区块中，所以取一个能说明用途的名字会更好用",
         "label": "名称",
         "placeholder": "研究员"
       },
-      "noMatch": "没有匹配的智能体。",
+      "noMatch": "没有匹配的智能体",
       "openFile": "打开文件",
       "prompt": {
-        "hint": "文件正文：随每个以该智能体开始的对话读取，优先级与你的长期偏好相同。新对话生效；已打开的对话会保留开始时冻结的那份，直到你刷新。",
+        "hint": "文件正文：随每个以该智能体开始的对话读取，优先级与你的长期偏好相同。新对话生效；已打开的对话会保留开始时冻结的那份，直到你刷新",
         "label": "指令",
-        "placeholder": "例如：你只阅读代码并汇报发现，永远不要修改文件。"
+        "placeholder": "例如：你只阅读代码并汇报发现，永远不要修改文件"
       },
       "remove": "删除智能体",
-      "removeHint": "删除这个智能体的文件。已开始的对话仍使用开始时冻结的指令和工具。",
+      "removeHint": "删除这个智能体的文件。已开始的对话仍使用开始时冻结的指令和工具",
       "save": "保存文件",
       "search": "按名称、说明或指令筛选智能体",
       "shadowed": "被覆盖",
-      "shadowedBy": "同一个 id 已被其他智能体使用，这个文件不生效。",
+      "shadowedBy": "同一个 id 已被其他智能体使用，这个文件不生效",
       "target": {
         "global": "全局",
         "label": "创建到",
-        "roots": "该工作区有 {count} 个文件夹，智能体将创建在第一个文件夹中。",
+        "roots": "该工作区有 {count} 个文件夹，智能体将创建在第一个文件夹中",
         "workspace": "指定工作区",
         "workspaceLabel": "工作区",
-        "workspaceMissing": "该工作区没有已保存的文件夹，无法写入智能体。"
+        "workspaceMissing": "该工作区没有已保存的文件夹，无法写入智能体"
       },
       "skills": {
-        "hint": "技能按名字引用，文件才能跨机器使用。“仅使用我的”只保留你选中的名字；本机不存在的技能自然不贡献内容。",
+        "hint": "技能按名字引用，文件才能跨机器使用。“仅使用我的”只保留你选中的名字；本机不存在的技能自然不贡献内容",
         "label": "技能",
         "pick": "选择该智能体可以读取的技能",
         "scope": {
@@ -686,7 +694,7 @@
         "workspace": "工作区：{name}"
       },
       "instructions": {
-        "hint": "“仅用正文”只发送这个文件自己的正文，不读用户和工作区的指令文件。全局自定义提示词仍然对每个对话生效，包括这一个。",
+        "hint": "“仅用正文”只发送这个文件自己的正文，不读用户和工作区的指令文件。全局自定义提示词仍然对每个对话生效，包括这一个",
         "label": "指令文件",
         "scope": {
           "all": "全部",
@@ -694,9 +702,9 @@
         }
       },
       "tools": {
-        "hint": "在“工具”页启用的工具都可以在这里收窄。那里关掉的工具在每个智能体里都是关的：智能体不能授予全局没有开放的能力。",
+        "hint": "在“工具”页启用的工具都可以在这里收窄。那里关掉的工具在每个智能体里都是关的：智能体不能授予全局没有开放的能力",
         "label": "工具",
-        "offGlobally": "已在全局工具设置中关闭，任何智能体都无法启用。"
+        "offGlobally": "已在全局工具设置中关闭，任何智能体都无法启用"
       },
       "toolModes": {
         "always": "总是",
@@ -735,28 +743,34 @@
     },
     "commands": {
       "add": "添加命令",
+      "actions": "应用操作",
       "builtin": "内置命令",
       "imported": "导入来源",
       "noMatch": "没有匹配的命令",
       "none": "没有找到有效命令——来源需要带 description 的 .md 文件",
       "remove": "移除来源",
       "reveal": "在文件夹中显示",
-      "search": "按名称、描述或路径筛选命令",
+      "search": "按名称或描述筛选命令与操作",
+      "shadowed": "被同名应用操作覆盖",
       "shared": "所有工作区",
       "sourceNames": "1 条命令 | {count} 条命令"
     },
     "log": {
       "label": "日志文件",
-      "hint": "失败与上下文压缩的记录都写在这里。反馈问题时可以附上它。",
+      "hint": "失败与上下文压缩的记录都写在这里。反馈问题时可以附上它",
       "open": "打开日志文件夹"
     },
     "skills": {
       "add": "添加技能",
+      "discoverAll": {
+        "hint": "会写入每个技能文件：开启后模型可自动加载，关闭后只能通过 /name 调用",
+        "label": "全部技能可自动发现"
+      },
       "discoverable": "模型可自动加载——关闭后仅能通过 /name 调用",
       "download": {
         "action": "下载技能",
         "title": "下载技能",
-        "subtitle": "从 Git 仓库、URL 或本地路径安装技能。在你选定要保留哪些之前，不会写入任何文件。",
+        "subtitle": "从 Git 仓库、URL 或本地路径安装技能。在你选定要保留哪些之前，不会写入任何文件",
         "source": "下载源",
         "sourcePlaceholder": "owner/repo、Git 链接或本地路径",
         "check": "检查",
@@ -764,8 +778,8 @@
         "scopeGlobal": "全局",
         "scopeWorkspace": "指定工作区",
         "workspace": "工作区",
-        "roots": "会写入该工作区的全部 {count} 个文件夹。",
-        "workspaceMissing": "这个工作区没有已保存的文件夹，无处可写。请先在侧边栏添加一个。",
+        "roots": "会写入该工作区的全部 {count} 个文件夹",
+        "workspaceMissing": "这个工作区没有已保存的文件夹，无处可写。请先在侧边栏添加一个",
         "found": "{source}{'@'}{ref} 中有 1 个技能 | {count} 个技能在 {source}{'@'}{ref} 中",
         "skipped": "另有 {count} 个 SKILL.md 无效，已跳过",
         "install": "安装",
@@ -861,7 +875,7 @@
           "rate": "请求被限流，稍后再试：{message}",
           "region": "上游按国家/地区拒绝了请求，配置本身可能没有问题：{message}",
           "network": "网络无法到达该端点：{message}",
-          "timeout": "等待端点响应超时。",
+          "timeout": "等待端点响应超时",
           "provider": "上游返回了错误：{message}"
         },
         "ok": "连接正常，{model} 在 {ms} 毫秒内响应",
@@ -933,7 +947,7 @@
         "title": "外观"
       },
       "agents": {
-        "hint": "智能体就是 ~/.agents/agents 或工作区 .agents/agents 里的 markdown 文件，在新对话发送第一条消息前于输入框中选择。frontmatter 记录名称、说明、模型、工具和技能，正文就是指令文本。智能体只能收窄全局已启用的能力，不能加宽；修改智能体只影响新对话。",
+        "hint": "智能体就是 ~/.agents/agents 或工作区 .agents/agents 里的 markdown 文件，在新对话发送第一条消息前于输入框中选择。frontmatter 记录名称、说明、模型、工具和技能，正文就是指令文本。智能体只能收窄全局已启用的能力，不能加宽；修改智能体只影响新对话",
         "title": "智能体"
       },
       "general": {
@@ -947,7 +961,7 @@
         "title": "MCP"
       },
       "commands": {
-        "hint": "输入框里的斜杠命令，发送前会展开成一条消息。导入和全局来源对所有工作区生效；工作区自己的 .agents/commands 列在该工作区下，同名时它的优先",
+        "hint": "输入框里的斜杠入口：应用操作会直接执行，命令则在发送前展开成一条消息。导入和全局来源对所有工作区生效；工作区自己的 .agents/commands 列在该工作区下，同名时它的优先",
         "title": "命令"
       },
       "skills": {
@@ -983,12 +997,12 @@
         "title": "联网搜索",
         "provider": {
           "label": "搜索服务",
-          "hint": "web_search 使用哪家服务，查询会发送给该服务。Exa 可以不填 key，走限流的免费端点；其他服务需要各自的 API key。选定的服务会被严格使用，不会静默回退。"
+          "hint": "web_search 使用哪家服务，查询会发送给该服务。Exa 可以不填 key，走限流的免费端点；其他服务需要各自的 API key。选定的服务会被严格使用，不会静默回退"
         },
         "key": {
           "label": "搜索 API Key",
-          "hint": "保存在系统钥匙串中，不写入 settings.json。同一厂商的搜索与读取共用一把 key。",
-          "exaHint": "可选。不填时走 Exa 免费端点，可能被限流；填了走 REST API。",
+          "hint": "保存在系统钥匙串中，不写入 settings.json。同一厂商的搜索与读取共用一把 key",
+          "exaHint": "可选。不填时走 Exa 免费端点，可能被限流；填了走 REST API",
           "placeholder": "粘贴 API Key",
           "save": "保存 Key",
           "remove": "移除",
@@ -1028,7 +1042,7 @@
         "off": "关闭"
       },
       "upFrontNote": "{count} 个工具总是加载。声明超过 {limit} 个时模型更容易选错，把不常用的改成延迟通常更好",
-      "locked": "Pilot 运行所必需，始终可用，不能关闭。",
+      "locked": "Pilot 运行所必需，始终可用，不能关闭",
       "maxCalls": {
         "hint": "一次回复中最多执行多少次工具调用。达到上限会暂停并询问是否继续",
         "label": "单次回复工具调用数"
@@ -1053,16 +1067,16 @@
       },
       "webFetch": {
         "key": {
-          "hint": "保存在系统钥匙串中，不写入 settings.json。",
-          "jinaHint": "可选。不填时走 Jina Reader 的免费端点，每分钟约 20 次，可能被限流。",
+          "hint": "保存在系统钥匙串中，不写入 settings.json",
+          "jinaHint": "可选。不填时走 Jina Reader 的免费端点，每分钟约 20 次，可能被限流",
           "label": "读取 API Key",
           "placeholder": "粘贴 API Key",
           "remove": "移除",
           "save": "保存 Key",
-          "shared": "与联网搜索共用同一把 API Key：这个厂商的搜索和读取都认它，在上面填写一次即可。"
+          "shared": "与联网搜索共用同一把 API Key：这个厂商的搜索和读取都认它，在上面填写一次即可"
         },
         "provider": {
-          "hint": "web_fetch 用哪家服务读取网页。内置服务由本机直接访问目标站点，需要登录、需要 JavaScript 或封锁本机地址的页面会读不到；换成在线服务后，页面由对方读取，再以 Markdown 返回。选定的服务会被严格使用，不会静默回退。",
+          "hint": "web_fetch 用哪家服务读取网页。内置服务由本机直接访问目标站点，需要登录、需要 JavaScript 或封锁本机地址的页面会读不到；换成在线服务后，页面由对方读取，再以 Markdown 返回。选定的服务会被严格使用，不会静默回退",
           "label": "读取服务"
         },
         "providers": {
@@ -1081,61 +1095,61 @@
     "hooks": {
       "delete": "删除",
       "disableAll": {
-        "hint": "临时关闭全部已配置 hook，不删除任何配置。",
+        "hint": "临时关闭全部已配置 hook，不删除任何配置",
         "label": "启用 hooks"
       },
-      "empty": "尚未配置 hook。可编写 hooks.json，或在下方粘贴 目标 hook 规范 风格的配置。",
+      "empty": "尚未配置 hook。可编写 hooks.json，或在下方粘贴 目标 hook 规范 风格的配置",
       "guide": {
         "fields": {
           "command": {
-            "args": "参数列表，优先用它而不是把参数写进 command。",
-            "command": "要执行的命令或可执行文件。",
-            "shell": "命令是字符串时使用的 shell。"
+            "args": "参数列表，优先用它而不是把参数写进 command",
+            "command": "要执行的命令或可执行文件",
+            "shell": "命令是字符串时使用的 shell"
           },
           "common": {
-            "async": "后台执行，不阻塞当前流程。",
-            "asyncRewake": "后台 hook 阻塞后在下一轮提醒。",
-            "if": "可选规则，例如 bash(rm *) 或 write(*.ts)。",
-            "onFailure": "hook 报告失败时如何处理。",
-            "once": "成功后每个对话只执行一次。",
-            "statusMessage": "hook 执行时显示的简短状态。",
-            "timeout": "超时时间，单位是秒。",
-            "type": "处理器类型。"
+            "async": "后台执行，不阻塞当前流程",
+            "asyncRewake": "后台 hook 阻塞后在下一轮提醒",
+            "if": "可选规则，例如 bash(rm *) 或 write(*.ts)",
+            "onFailure": "hook 报告失败时如何处理",
+            "once": "成功后每个对话只执行一次",
+            "statusMessage": "hook 执行时显示的简短状态",
+            "timeout": "超时时间，单位是秒",
+            "type": "处理器类型"
           },
           "group": {
-            "hooks": "该 matcher 分组下的处理器。",
-            "matcher": "可选工具名模式，例如 bash|write 或 *。"
+            "hooks": "该 matcher 分组下的处理器",
+            "matcher": "可选工具名模式，例如 bash|write 或 *"
           },
           "http": {
-            "allowedEnvVars": "允许插值到 header 中的环境变量。",
-            "headers": "额外的请求头。",
-            "url": "接收 hook 输入 JSON 的 HTTP 地址。"
+            "allowedEnvVars": "允许插值到 header 中的环境变量",
+            "headers": "额外的请求头",
+            "url": "接收 hook 输入 JSON 的 HTTP 地址"
           },
           "mcp_tool": {
-            "input": "传给 MCP 工具的参数。",
-            "server": "已配置的 MCP server id。",
-            "tool": "该 server 上的工具名。"
+            "input": "传给 MCP 工具的参数",
+            "server": "已配置的 MCP server id",
+            "tool": "该 server 上的工具名"
           },
           "model": {
-            "model": "可选的 provider/model 覆盖。",
-            "prompt": "prompt / agent 处理器的指令。"
+            "model": "可选的 provider/model 覆盖",
+            "prompt": "prompt / agent 处理器的指令"
           },
           "root": {
-            "hooks": "事件名到 matcher 分组数组的映射。",
-            "version": "配置版本，填 1。"
+            "hooks": "事件名到 matcher 分组数组的映射",
+            "version": "配置版本，填 1"
           }
         }
       },
-      "hint": "在生命周期节点（如工具调用前后）自动执行的命令。JSON 结构遵循 Pilot 的 hook 配置格式；项目级 hook 需要显式信任工作区后才会运行。",
+      "hint": "在生命周期节点（如工具调用前后）自动执行的命令。JSON 结构遵循 Pilot 的 hook 配置格式；项目级 hook 需要显式信任工作区后才会运行",
       "notice": "Hook {kind}：{message}",
-      "recordsEmpty": "还没有 hook 执行记录。",
+      "recordsEmpty": "还没有 hook 执行记录",
       "recordsTitle": "最近执行",
       "refresh": "刷新",
       "test": "试运行",
       "title": "Hooks",
       "trust": "信任工作区",
-      "trustHint": "工作区中的 hook 在信任该工作区前不会执行。",
-      "noWorkspaces": "暂无已知工作区。",
+      "trustHint": "工作区中的 hook 在信任该工作区前不会执行",
+      "noWorkspaces": "暂无已知工作区",
       "untrusted": "未信任",
       "form": {
         "addGroup": "添加 hook",
@@ -1144,15 +1158,15 @@
         "removeHandler": "移除处理器",
         "event": "事件",
         "handlerType": "处理器类型",
-        "empty": "还没有配置 hook。",
+        "empty": "还没有配置 hook",
         "defaultShell": "默认 shell",
         "edit": "编辑",
         "addTitle": "添加 hook",
         "editTitle": "编辑 hook",
         "cancel": "取消",
         "save": "保存",
-        "invalid": "请先填写必填字段。",
-        "requiredHint": "带 * 的字段为必填项。",
+        "invalid": "请先填写必填字段",
+        "requiredHint": "带 * 的字段为必填项",
         "confirm": "hook 会在匹配的事件上执行 shell 命令或提示词",
         "removeConfirm": "删除这条 hook 以及它执行的全部内容"
       },
@@ -1178,7 +1192,7 @@
       "label": "配置应用"
     },
     "pilot_browser": {
-      "description": "打开并操作 Pilot 内置的浏览器。",
+      "description": "打开并操作 Pilot 内置的浏览器",
       "label": "使用内置浏览器"
     },
     "pilot_ui": {

@@ -167,6 +167,7 @@
       "builtin": "Built-in"
     },
     "mention": {
+      "actions": "App actions",
       "builtin": "Built-in",
       "commands": "Commands",
       "search": "Filter…",
@@ -179,13 +180,22 @@
       "commands": "Commands",
       "context": "Context"
     },
+    "action": {
+      "compact": "Compact the conversation's context into a summary now",
+      "discard": "Revert every unstaged change in this workspace",
+      "blockedBusy": "Wait for the current reply to finish before running /{name}.",
+      "blockedEditing": "Cancel the message edit before running /{name}.",
+      "compactEmpty": "There is no conversation to compact yet.",
+      "compactUnavailable": "The context cannot be compacted right now.",
+      "failed": "The action could not run."
+    },
     "builtin": {
       "commit": "Commit the changes, with a message in the style of the repository's history",
       "continue": "Carry the current task through what is left: take stock, then finish it without asking again",
       "debug": "Work from evidence: reproduce, hypothesize, verify, then state the root cause",
-      "discard": "Revert every unstaged change in this workspace, after a confirmation",
       "feat": "Look for an existing implementation first: reuse the repository or the community before writing new code",
       "grill": "Interview the user until the design decisions are settled",
+      "handoff": "Write a handoff document for a fresh agent",
       "plan": "Research the workspace and design a plan without changing anything",
       "ping": "Check that the selected model can be called, with a minimal probe",
       "refactor": "Audit a feature for contract drift, over-design, legacy debt and duplication",
@@ -202,9 +212,7 @@
       "cancel": "Cancel",
       "confirm": "Discard {count} file | Discard {count} files",
       "done": "Reverted {count} file | Reverted {count} files",
-      "failed": "{count} folder could not be restored | {count} folders could not be restored",
-      "busy": "Wait for the current reply to finish before discarding changes.",
-      "editing": "Cancel the message edit before discarding changes."
+      "failed": "{count} folder could not be restored | {count} folders could not be restored"
     },
     "queueRemove": "Remove from queue",
     "queueSendNow": "Send now",
@@ -735,13 +743,15 @@
     },
     "commands": {
       "add": "Add commands",
+      "actions": "App actions",
       "builtin": "Built-in commands",
       "imported": "Imported sources",
       "noMatch": "No commands match the search.",
       "none": "No valid commands found — a source needs .md files with a description.",
       "remove": "Remove source",
       "reveal": "Show in folder",
-      "search": "Filter commands by name, description or path",
+      "search": "Filter commands and actions by name or description",
+      "shadowed": "shadowed by the app action of the same name",
       "shared": "All workspaces",
       "sourceNames": "1 command | {count} commands"
     },
@@ -752,6 +762,10 @@
     },
     "skills": {
       "add": "Add skills",
+      "discoverAll": {
+        "hint": "Writes this into every skill file: on lets the model load them on its own, off leaves them to /name.",
+        "label": "All skills discoverable"
+      },
       "discoverable": "The model can load it on its own — off leaves it to /name",
       "download": {
         "action": "Download skills",
@@ -947,7 +961,7 @@
         "title": "MCP"
       },
       "commands": {
-        "hint": "Slash commands the composer expands before sending. Imported and global sources reach every workspace; a workspace's own .agents/commands is listed under that workspace because its copy wins there.",
+        "hint": "Slash entries the composer runs or expands before sending. Imported and global command sources reach every workspace; a workspace's own .agents/commands is listed under that workspace because its copy wins there.",
         "title": "Commands"
       },
       "skills": {

@@ -187,6 +187,8 @@ export type ElectronApi = {
     list: (workspaces: SettingsWorkspace[]) => Promise<SkillRow[]>
     /** `false` lets the model find the skill, `true` keeps it for `/name` only. */
     discoverable: (path: string, discoverable: boolean) => Promise<void>
+    /** The same write for every listed file; one that cannot be rewritten is skipped. */
+    discoverableAll: (paths: string[], discoverable: boolean) => Promise<void>
     reveal: (path: string) => Promise<void>
     /** The skills a source offers, without writing anything; several is a list, not an error. */
     preview: (source: string) => Promise<RemoteSkillCatalog>

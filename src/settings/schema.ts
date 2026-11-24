@@ -209,6 +209,8 @@ export const settings = {
   commandSources: define(settingsKeys.commands.files, pathSourceCodec, []),
   // Only the built-in commands the user switched off, so one added later stays available
   commandToggles: define(settingsKeys.commands.toggles, z.record(z.string(), z.boolean()), {}),
+  // Only the actions the user switched off, so one added later stays available
+  actionToggles: define(settingsKeys.actions.toggles, z.record(z.string(), z.boolean()), {}),
   // A temporary master switch; configured hooks stay in place while it is on
   hooksDisableAll: define(settingsKeys.hooks.disableAll, z.boolean(), false),
   hooksTrustedWorkspaces: define(settingsKeys.hooks.trustedWorkspaces, z.array(z.string()), []),

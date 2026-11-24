@@ -613,7 +613,7 @@ onMounted(() => {
               </div>
 
               <div
-                class="flex items-center gap-1 text-foreground-secondary flex-wrap ps-2.5 -mbs-2"
+                class="flex items-center gap-1 text-foreground-secondary flex-wrap ps-1.25 -mbs-2"
               >
                 <template v-if="hasVariants(item)">
                   <PButton

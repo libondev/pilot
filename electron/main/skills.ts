@@ -85,6 +85,7 @@ const skillsPrompt = (skills: readonly { name: string; description: string; file
 /**
  * The system-prompt block, or an empty string when nothing holds a skill. Scoped on purpose: that
  * workspace's own `.agents/skills` plus the ones every workspace reads, never another workspace's.
+ * Manual-only skills stay out: `/name` calls one directly, without the model choosing it.
  */
 export const skillsHint = (roots: readonly NamedRoot[], agent?: Agent | null): string => {
   const rootPaths = roots.map((root) => root.path)
@@ -98,7 +99,9 @@ export const skillsHint = (roots: readonly NamedRoot[], agent?: Agent | null): s
     .filter((dir) => existsSync(dir))
   const { skills } = loadFor(rootPaths, [...dirs, ...enabledSkillPaths()])
   const chosen = agent?.profile.skillScope === 'only' ? new Set(agent.profile.skillNames) : null
-  const list = chosen ? skills.filter((skill) => chosen.has(skill.name)) : skills
+  const list = skills.filter(
+    (skill) => !skill.disableModelInvocation && (!chosen || chosen.has(skill.name)),
+  )
 
   return list.length ? skillsPrompt(list) : ''
 }
@@ -270,6 +273,33 @@ export const registerSkills = () => {
     (_event, path: unknown, discoverable: unknown) => {
       if (typeof path === 'string' && path && typeof discoverable === 'boolean') {
         setSkillDiscoverable(path, discoverable)
+      }
+    },
+  )
+  ipcMain.handle(
+    ipcChannels.skills.discoverableAll,
+    (_event, paths: unknown, discoverable: unknown) => {
+      if (!Array.isArray(paths) || typeof discoverable !== 'boolean') {
+        return
+      }
+
+      const failed: string[] = []
+
+      // One unreadable file must not leave the rest untouched, so each write stands alone
+      for (const path of paths) {
+        if (typeof path !== 'string' || !path) {
+          continue
+        }
+
+        try {
+          setSkillDiscoverable(path, discoverable)
+        } catch (error) {
+          failed.push(`${path}: ${messageOf(error)}`)
+        }
+      }
+
+      if (failed.length) {
+        throw new Error(failed.join('\n'))
       }
     },
   )

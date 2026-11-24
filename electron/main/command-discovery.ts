@@ -11,7 +11,6 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
-import { isCommandAction } from '../../shared/commands/commands.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { builtinCommandsDir } from './builtin-assets.js'
@@ -62,7 +61,6 @@ const readTemplate = (filePath: string, scope: CommandScope): CommandTemplate | 
     typeof frontmatter.description === 'string' && frontmatter.description.trim()
       ? frontmatter.description.trim()
       : descriptionOf(body)
-  const action = isCommandAction(frontmatter.action) ? frontmatter.action : undefined
 
   return {
     name,
@@ -70,7 +68,6 @@ const readTemplate = (filePath: string, scope: CommandScope): CommandTemplate | 
     content: body,
     path: filePath,
     source: scope,
-    ...(action ? { action } : {}),
   }
 }
 

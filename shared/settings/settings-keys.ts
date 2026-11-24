@@ -75,6 +75,9 @@ export const settingsKeys = {
     files: 'commands.files',
     toggles: 'commands.toggles',
   },
+  actions: {
+    toggles: 'actions.toggles',
+  },
   hooks: {
     // A temporary master switch that leaves every configured handler in place
     disableAll: 'hooks.disableAllHooks',

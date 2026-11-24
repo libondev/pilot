@@ -178,6 +178,8 @@ const api: ElectronApi = {
       invoke<SkillRow[]>(ipcChannels.skills.list, workspaces),
     discoverable: (path: string, discoverable: boolean) =>
       invoke<void>(ipcChannels.skills.discoverable, path, discoverable),
+    discoverableAll: (paths: string[], discoverable: boolean) =>
+      invoke<void>(ipcChannels.skills.discoverableAll, paths, discoverable),
     reveal: (path: string) => invoke<void>(ipcChannels.skills.reveal, path),
     preview: (source: string) => invoke<RemoteSkillCatalog>(ipcChannels.skills.preview, source),
     install: (request: SkillInstallRequest) => invoke<void>(ipcChannels.skills.install, request),

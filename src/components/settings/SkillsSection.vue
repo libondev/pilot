@@ -43,6 +43,16 @@ const filteredRows = computed(() => {
   )
 })
 
+// The build's own skills sit inside the app bundle, so the master switch cannot rewrite them
+const writableRows = computed(() => rows.value.filter((row) => !row.readonly))
+
+// On only when every writable skill is discoverable; a mixed list reads as off
+const allDiscoverable = computed(
+  () =>
+    writableRows.value.length > 0 &&
+    writableRows.value.every((row) => !row.disableModelInvocation),
+)
+
 type SkillGroup = { key: string; title: string; rows: SkillRow[] }
 
 const headingOf = useGroupTitle()
@@ -108,6 +118,21 @@ const setDiscoverable = async (path: string, value: unknown) => {
   }
 }
 
+// Writes the same flag into every skill file, so the rows below all follow it
+const setAllDiscoverable = async (value: unknown) => {
+  if (typeof value !== 'boolean' || !api || !writableRows.value.length) {
+    return
+  }
+
+  const client = api
+  const paths = writableRows.value.map((row) => row.path)
+  const failed = await run(() => client.skills.discoverableAll(paths, value))
+
+  if (!failed) {
+    await refresh()
+  }
+}
+
 const sourceMetaOf = (path: string) => {
   const row = info.value[path]
 
@@ -154,6 +179,19 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
     </template>
 
     <PNote v-if="error" variant="error" :text="error" />
+
+    <SettingRow
+      class="p-0!"
+      :label="t('settings.skills.discoverAll.label')"
+      :description="t('settings.skills.discoverAll.hint')"
+    >
+      <PToggle
+        :model-value="allDiscoverable"
+        :disabled="!writableRows.length"
+        :aria-label="t('settings.skills.discoverAll.label')"
+        @change="setAllDiscoverable"
+      />
+    </SettingRow>
 
     <div v-if="entries.length" class="divide-y rounded-lg border bg-background-100">
       <SettingRow

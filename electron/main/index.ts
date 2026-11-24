@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   Menu,
+  nativeImage,
   nativeTheme,
   shell,
   Tray,
@@ -52,9 +53,12 @@ import { registerTools } from './tools/index.js'
 import { registerAgentUi } from './ui-bridge.js'
 import { registerWorkspaceFiles } from './workspace-files.js'
 
+declare const __APP_ID__: string
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-process.env.APP_ROOT = path.join(__dirname, '../..')
+const APP_ROOT = path.join(__dirname, '../..')
+process.env.APP_ROOT = APP_ROOT
 
 // Not userData: the installer owns that directory and wipes it on uninstall, and an update runs the
 // uninstaller on the way through. Pinned here so the CLI, which cannot call app.getPath(), agrees.
@@ -70,12 +74,19 @@ process.on('unhandledRejection', (reason) => {
   logError('app', 'unhandled rejection in the main process', reason)
 })
 
-const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
+const RENDERER_DIST = path.join(APP_ROOT, 'dist')
 const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
 
-// Set application name for Windows 10+ notifications
+// A packaged build copies build/icons to resources/icons; dev reads the project folder. The window
+// could borrow the executable's icon, but in dev that executable is Electron's.
+const ICON_DIR = app.isPackaged
+  ? path.join(process.resourcesPath, 'icons')
+  : path.join(APP_ROOT, 'build', 'icons')
+
+const iconFile = (size: number) => path.join(ICON_DIR, `${size}x${size}.png`)
+
 if (process.platform === 'win32') {
-  app.setAppUserModelId(app.getName())
+  app.setAppUserModelId(__APP_ID__)
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -195,11 +206,13 @@ const trayMenu = () =>
   ])
 
 const createTray = async () => {
-  // No icon ships with the app: the executable's own icon is the one the OS already associates with it.
-  // Windows downscales a large source for its notification area, macOS keeps the menu bar's small size.
-  const icon = await app.getFileIcon(process.execPath, {
-    size: process.platform === 'darwin' ? 'small' : 'normal',
-  })
+  // macOS draws a 1x 16px status item; Windows and Linux scale the 32px source for their DPI.
+  const shipped = nativeImage.createFromPath(iconFile(process.platform === 'darwin' ? 16 : 32))
+  const icon = shipped.isEmpty()
+    ? await app.getFileIcon(process.execPath, {
+        size: process.platform === 'darwin' ? 'small' : 'normal',
+      })
+    : shipped
   const created = new Tray(icon)
 
   tray = created
@@ -250,6 +263,7 @@ async function createWindow() {
   const options: BrowserWindowConstructorOptions = {
     title: 'Main window',
     titleBarStyle: 'hidden',
+    icon: iconFile(256),
     show: false,
     // Windows paints uncovered pixels with this, so it follows the title bar instead of white
     backgroundColor: chrome.backgroundColor,

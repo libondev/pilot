@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import type { GitDiscardResult, GitUnstaged } from '../../../shared/git/changes.js'
-import { computed, ref, watch } from 'vue'
+import type { GitUnstaged } from '../../../shared/git/changes.js'
+import type { ActionContext } from '../../actions/types.js'
+import { computed, onMounted, ref } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
-// The confirmation for `/discard`: it reads its own preview, and the composer only learns the result.
+// The confirmation for the discard action: it reads its own preview, and the composer learns only
+// the outcome it puts in `ctx.notice`.
 
-const props = defineProps<{ open: boolean; containerId: string }>()
+const props = defineProps<{ ctx: ActionContext }>()
 
 const emit = defineEmits<{
-  close: []
-  applied: [result: GitDiscardResult]
+  done: []
 }>()
 
 const { t } = useI18n()
@@ -32,7 +33,7 @@ const load = async () => {
   preview.value = null
 
   try {
-    preview.value = (await electronApi?.git.unstaged(props.containerId)) ?? null
+    preview.value = (await electronApi?.git.unstaged(props.ctx.containerId)) ?? null
   } catch (cause) {
     failure.value = errorText(cause)
   } finally {
@@ -40,17 +41,9 @@ const load = async () => {
   }
 }
 
-watch(
-  () => props.open,
-  (open) => {
-    if (open) {
-      void load()
-    }
-  },
-  { immediate: true },
-)
+onMounted(load)
 
-const discard = async () => {
+const apply = async () => {
   if (discarding.value || total.value === 0) {
     return
   }
@@ -59,10 +52,26 @@ const discard = async () => {
   failure.value = ''
 
   try {
-    const result = await electronApi?.git.discardUnstaged(props.containerId)
+    const result = await electronApi?.git.discardUnstaged(props.ctx.containerId)
 
     if (result) {
-      emit('applied', result)
+      props.ctx.notice(
+        result.failures.length
+          ? {
+              key: 'chat.discard.failed',
+              named: { count: result.failures.length },
+              count: result.failures.length,
+              error: true,
+            }
+          : {
+              key: 'chat.discard.done',
+              named: { count: result.files },
+              count: result.files,
+            },
+      )
+      props.ctx.clearComposer()
+      props.ctx.focus()
+      emit('done')
     }
   } catch (cause) {
     failure.value = errorText(cause)
@@ -76,10 +85,10 @@ const discard = async () => {
   <PModal
     width="560px"
     :loading="loading"
-    :model-value="open"
+    :model-value="true"
     :title="t('chat.discard.title')"
     :subtitle="t('chat.discard.description')"
-    @update:model-value="emit('close')"
+    @update:model-value="emit('done')"
   >
     <div class="flex flex-col gap-2">
       <PNote v-if="failure" variant="error" :text="failure" />
@@ -121,7 +130,7 @@ const discard = async () => {
     </div>
 
     <template #footer>
-      <PButton :disabled="discarding" @click="emit('close')">
+      <PButton :disabled="discarding" @click="emit('done')">
         {{ t('chat.discard.cancel') }}
       </PButton>
 
@@ -130,7 +139,7 @@ const discard = async () => {
         variant="error"
         :loading="discarding"
         :disabled="discarding"
-        @click="discard"
+        @click="apply"
       >
         {{ t('chat.discard.confirm', { count: total }, total) }}
       </PButton>

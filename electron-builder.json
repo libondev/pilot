@@ -15,10 +15,15 @@
     {
       "from": "cli-dist",
       "to": "cli"
+    },
+    {
+      "from": "build/icons",
+      "to": "icons"
     }
   ],
   "mac": {
     "target": ["dmg"],
+    "icon": "build/icon.icns",
     "artifactName": "${productName}-Mac-${version}-Installer.${ext}"
   },
   "win": {
@@ -28,6 +33,7 @@
         "arch": ["x64"]
       }
     ],
+    "icon": "build/icon.ico",
     "artifactName": "${productName}-Windows-${version}-Setup.${ext}"
   },
   "nsis": {
@@ -39,6 +45,7 @@
   },
   "linux": {
     "target": ["AppImage"],
+    "icon": "build/icons",
     "artifactName": "${productName}-Linux-${version}.${ext}"
   }
 }

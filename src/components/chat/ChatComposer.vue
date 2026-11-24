@@ -2,13 +2,13 @@
 import type { ChatModelRef, WorkspaceRoot } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
-import type { GitDiscardResult } from '../../../shared/git/changes.js'
+import type { ActionContext, ActionMessage, AppAction } from '../../actions/types.js'
 import type { ChatAttachment } from '../../composables/chat/session.js'
 import type { ListOption, ListOptions } from 'pxd'
 import PImagePreview from 'pxd/components/image-preview'
 import PMention from 'pxd/components/mention'
 import { mentionHtmlToText } from 'pxd/utils/mention-html'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import ITablerBolt from '~icons/tabler/bolt'
 import ITablerBook from '~icons/tabler/book'
 import ITablerFile from '~icons/tabler/file'
@@ -19,15 +19,18 @@ import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
 import ITablerPlus from '~icons/tabler/plus'
 import ITablerSend from '~icons/tabler/send'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
+import ITablerTool from '~icons/tabler/tool'
 import { maxChatImages, maxChatImagesTotalBytes, sameModel } from '../../../shared/chat/chat.js'
 import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
 import { isSendMode } from '../../../shared/settings/send-mode.js'
+import { appActions } from '../../actions/index.js'
 import {
   attachmentSrc,
   clipboardImages,
   imageBytes,
   readImages,
 } from '../../composables/chat/attachments.js'
+import { isActionEnabled } from '../../composables/chat/builtin-actions.js'
 import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
 import { chatCommands, loadChatCommands } from '../../composables/chat/command-catalog.js'
 import { expandComposerText, composerActionOf } from '../../composables/chat/commands.js'
@@ -47,7 +50,6 @@ import { lookupModelVision } from '../../settings/model-limits.js'
 import ChatAgentSelect from './ChatAgentSelect.vue'
 import ChatApprovalSelect from './ChatApprovalSelect.vue'
 import ChatContextUsage from './ChatContextUsage.vue'
-import ChatDiscardDialog from './ChatDiscardDialog.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
 import ChatModelSwitchDialog from './ChatModelSwitchDialog.vue'
 import { filterCommandGroups } from './composer-completion.js'
@@ -397,10 +399,74 @@ const attachImages = async (files: readonly File[]) => {
 const attachNotice = ref({ unreadable: 0, over: 0, total: false, duplicate: 0 })
 const hookNotice = ref('')
 
-// A built-in command that acts on the workspace instead of sending a message (`/discard`)
-const discardOpen = ref(false)
+// An action the composer runs without a model; its dialog, when it has one, is owned by the action.
+const activeAction = shallowRef<AppAction | null>(null)
 const commandNotice = ref<{ text: string; error?: boolean } | null>(null)
 const containerId = computed(() => chat.chat.value?.session.containerId ?? '')
+
+const showMessage = (message: ActionMessage | null) => {
+  commandNotice.value = message
+    ? {
+        text:
+          message.count === undefined
+            ? t(message.key, message.named ?? {})
+            : t(message.key, message.named ?? {}, message.count),
+        error: message.error,
+      }
+    : null
+}
+
+const actionContext: ActionContext = {
+  get containerId() {
+    return containerId.value
+  },
+  get hasConversation() {
+    const current = activeChat.value
+
+    return !!current && !chat.draft.value && current.session.messages.length > 0
+  },
+  get editing() {
+    return composerEditing.value
+  },
+  get busy() {
+    return chatStreaming.value || chatCompacting.value
+  },
+  clearComposer: () => chat.setComposer('', ''),
+  focus,
+  notice: showMessage,
+  compact: () => chat.compact(),
+}
+
+const runAction = async (action: AppAction) => {
+  const blocked = action.blockedBy?.(actionContext)
+
+  if (blocked) {
+    showMessage(blocked)
+
+    return
+  }
+
+  if (action.dialog) {
+    activeAction.value = action
+
+    return
+  }
+
+  try {
+    await action.run?.(actionContext)
+  } catch {
+    showMessage({ key: 'chat.action.failed', error: true })
+  }
+}
+
+watch(
+  () => activeChat.value?.session.id,
+  () => {
+    activeAction.value = null
+  },
+)
+
+const activeDialog = computed(() => activeAction.value?.dialog ?? null)
 
 const dismissAttachNotice = () => {
   attachNotice.value = { unreadable: 0, over: 0, total: false, duplicate: 0 }
@@ -433,9 +499,25 @@ const descriptionOf = (command: CommandTemplate) => {
   return te(key) ? t(key) : command.description
 }
 
+/** Every action name is reserved, even while the action is off, so a command cannot shadow one. */
+const actionNames = new Set(appActions.map((action) => action.name))
+
+const availableActions = computed(() => appActions.filter((action) => isActionEnabled(action.name)))
+
+const actionDescription = (action: AppAction) => {
+  const key = `chat.action.${action.name}`
+
+  return te(key) ? t(key) : ''
+}
+
 const builtinOptions = (): ListOption[] =>
   chatCommands.value
-    .filter((command) => command.source === 'builtin' && isBuiltinEnabled(command.name))
+    .filter(
+      (command) =>
+        command.source === 'builtin' &&
+        isBuiltinEnabled(command.name) &&
+        !actionNames.has(command.name),
+    )
     .map((command) => ({
       label: command.name,
       value: command.name,
@@ -446,13 +528,21 @@ const builtinOptions = (): ListOption[] =>
 // The switch also covers typing: a built-in turned off is plain text, not a command
 const expandableTemplates = computed(() =>
   chatCommands.value.filter(
-    (template) => template.source !== 'builtin' || isBuiltinEnabled(template.name),
+    (template) =>
+      !actionNames.has(template.name) &&
+      (template.source !== 'builtin' || isBuiltinEnabled(template.name)),
   ),
 )
 
 const commandGroups = computed<ListOptions>(() => {
+  const actions = availableActions.value.map<ListOption>((action) => ({
+    label: action.name,
+    value: action.name,
+    description: actionDescription(action),
+    icon: ITablerTool,
+  }))
   const templates = chatCommands.value
-    .filter((template) => template.source !== 'builtin')
+    .filter((template) => template.source !== 'builtin' && !actionNames.has(template.name))
     .map<ListOption>((template) => ({
       label: template.name,
       value: template.name,
@@ -461,6 +551,7 @@ const commandGroups = computed<ListOptions>(() => {
     }))
   // A template beats a skill of the same name, so the skill is hidden rather than offered twice
   const skills = chatSkills.value
+    .filter((skill) => !actionNames.has(skill.name))
     .filter((skill) => !chatCommands.value.some((template) => template.name === skill.name))
     .map<ListOption>((skill) => ({
       label: skill.name,
@@ -471,6 +562,9 @@ const commandGroups = computed<ListOptions>(() => {
   const builtins = builtinOptions()
 
   return [
+    ...(actions.length
+      ? [{ type: 'group' as const, label: t('chat.mention.actions'), options: actions }]
+      : []),
     ...(builtins.length
       ? [{ type: 'group' as const, label: t('chat.mention.builtin'), options: builtins }]
       : []),
@@ -635,26 +729,12 @@ const submit = async () => {
   hookNotice.value = ''
   commandNotice.value = null
 
-  // A built-in that acts on the app runs here, with no model: the box only holds the command itself
+  // An action runs here, with no model: the box only holds the command itself
   const targets = { templates: expandableTemplates.value, skills: chatSkills.value }
-  const action = composerActionOf(composerHtml.value, targets)
+  const action = composerActionOf(composerHtml.value, availableActions.value)
 
-  if (action === 'discard-unstaged') {
-    // The box is holding an earlier prompt: the command would throw that edit away as a side effect
-    if (composerEditing.value) {
-      commandNotice.value = { text: t('chat.discard.editing'), error: true }
-
-      return
-    }
-
-    // A reply in flight may still be writing the files this would restore
-    if (chatStreaming.value || chatCompacting.value) {
-      commandNotice.value = { text: t('chat.discard.busy'), error: true }
-
-      return
-    }
-
-    discardOpen.value = true
+  if (action) {
+    await runAction(action)
 
     return
   }
@@ -688,20 +768,6 @@ const submit = async () => {
 
   // The markup rides along so a failed send can put the chips back rather than their expansion
   emit('send', text, composerHtml.value)
-}
-
-const onDiscarded = (result: GitDiscardResult) => {
-  discardOpen.value = false
-  chat.setComposer('', '')
-
-  commandNotice.value = result.failures.length
-    ? {
-        text: t('chat.discard.failed', { count: result.failures.length }, result.failures.length),
-        error: true,
-      }
-    : { text: t('chat.discard.done', { count: result.files }, result.files) }
-
-  focus()
 }
 
 const mainIsStop = computed(
@@ -950,11 +1016,11 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       @confirm="confirmModelSwitch"
     />
 
-    <ChatDiscardDialog
-      :open="discardOpen"
-      :container-id="containerId"
-      @close="discardOpen = false"
-      @applied="onDiscarded"
+    <component
+      :is="activeDialog"
+      v-if="activeDialog"
+      :ctx="actionContext"
+      @done="activeAction = null"
     />
   </div>
 </template>
