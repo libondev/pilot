@@ -2,8 +2,8 @@ import * as z from 'zod'
 import {
   browserActions,
   captureActions,
-  pilotBrowserName,
   tabActions,
+  webBrowserName,
 } from '../../../shared/tools/browser.js'
 import {
   click,
@@ -375,7 +375,7 @@ const run = async (
 }
 
 export const browserModule = defineTool({
-  name: pilotBrowserName,
+  name: webBrowserName,
   label: 'Use the built-in browser',
   description: [
     'Drive the browser built into Pilot: the Chromium windows the app already contains, with the pages a person signs into inside this app.',

@@ -68,7 +68,7 @@ describe('tool copy', () => {
 
     // A scan that stopped finding the modules would make the assertion below vacuous
     expect([...names]).toEqual(
-      expect.arrayContaining(['codemode', 'explore', 'worker', 'advisor', 'pilot_browser']),
+      expect.arrayContaining(['codemode', 'explore', 'worker', 'advisor', 'web_browser']),
     )
     expect(names.size).toBeGreaterThan(15)
 

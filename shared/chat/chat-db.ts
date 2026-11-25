@@ -53,8 +53,7 @@ const sessionsBody = `
   system_prompt text,
   prompt_stamp text,
   tool_names text,
-  -- The effective per-tool modes this conversation froze on its first turn: it is what keeps a later
-  -- edit of the agent, or of a global toggle, from changing the set under a prefix the provider cached.
+  -- For an agent: the per-tool modes and the allowlist; frozen so an edit cannot change a cached prefix.
   agent_tools text,
   -- The compaction point: summary, last seq covered, when, the estimate after it. All null when never
   -- compacted; messages stay either way.

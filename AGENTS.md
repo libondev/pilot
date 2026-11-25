@@ -6,6 +6,13 @@ Index: https://pxd.libondev.cn/llms.txt. Any page is also raw Markdown: append `
 
 Every user-facing string goes through `$t('key')` (or `useI18n()` when a component needs `locale`, `d` or `n`); messages live in `src/locales/*.json`. Add a key to `en.json` and to every other catalog in the same change - `en` is the source language.
 
+Hint text (`InfoHint`, `*.hint`, section hints) follows the Comments rule: it earns its place by saying what the screen cannot show - a hidden mechanic, a side effect, a constraint, or where a value is also read. Do not explain how the feature exists (files, frontmatter keys, field placement) or restate the label; that belongs in a manual, not a hint.
+
+- Keep: "Editing an agent reaches new chats only."
+- Drop: "Agents are markdown files in ~/.agents/agents ...; the frontmatter carries the name, description, model, tools and skills."
+
+One sentence, a second only for a real exception.
+
 ## IPC payloads
 
 `window.electronAPI` arguments are structure-cloned, and a clone cannot copy a Proxy. State read from `ref`/`reactive`/props is always a Proxy, so unwrap object payloads with `plain()` from `src/ipc/plain.ts` at the call site; an object literal built in the same expression is already plain. A missed unwrap throws "An object could not be cloned." in the renderer before the main process sees the call, so a missing main-process log is the symptom.
@@ -27,8 +34,9 @@ A comment earns its place only by saying what the code cannot: a non-obvious con
 Do not keep or write:
 
 - a line that restates the code (`// save the draft`);
+- a walkthrough of the code's shape (what a branch, loop or field already says);
 - change history (`used to`, `moved here`, `earlier builds`, ticket numbers);
 - a design essay: a reason that needs a paragraph belongs in the commit message or a doc;
 - the same fact twice, or once per branch.
 
-JSDoc follows the same rule. One line for a unit or a null-vs-absent contract; nothing for a name that says it. Section banners are fine in a file long enough to need them.
+JSDoc follows the same rule: one line per unit or null-vs-absent contract, nothing for a name that says it. One sentence; a second only for a real exception. The hint copy in `src/locales` follows the same test with the screen as its subject. Section banners are fine in a file long enough to need them.

@@ -61,12 +61,17 @@ onUnmounted(() => clearTimeout(timer))
 </script>
 
 <template>
-  <ChatImageFigure v-if="shown && !blocked" :src="shown" :alt="alt" class="my-2" />
+  <ChatImageFigure
+    v-if="shown && !blocked"
+    :src="shown"
+    :alt="alt"
+    class="not-first:mbs-2 not-last:mbe-2"
+  />
 
   <button
     v-else-if="shown"
     type="button"
-    class="my-2 inline-flex items-center gap-1 rounded-md border bg-background-100 px-2 py-1 text-xs text-foreground-secondary hover:bg-background-200"
+    class="not-first:mbs-2 not-last:mbe-2 inline-flex items-center gap-1 rounded-md border bg-background-100 px-2 py-1 text-xs text-foreground-secondary hover:bg-background-200"
     @click="allowedSrc = shown"
   >
     {{ $t('chat.loadRemoteImage') }}

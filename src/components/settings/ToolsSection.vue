@@ -219,9 +219,11 @@ onUnmounted(() => unsubscribe?.())
 
 const storedModeOf = (row: ToolInfo) => appSettings.value.toolToggles[row.name] ?? row.defaultMode
 
-/** A choice matching the module default is not written: the tool then follows a later change to it. */
+/** A choice matching the module default follows a later change to it; off is the exception. */
 const putMode = (toggles: Record<string, ToolMode>, row: ToolInfo, mode: ToolMode) => {
-  if (mode === row.defaultMode) {
+  // Off is a capability decision, so it is kept even when it matches the default: an agent can still
+  // override it, and the picker says so instead of hiding the choice
+  if (mode === row.defaultMode && mode !== 'off') {
     delete toggles[row.name]
     return
   }

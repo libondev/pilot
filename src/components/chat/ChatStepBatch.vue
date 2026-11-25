@@ -82,7 +82,7 @@ watch(
     :open="open"
     sticky
     summary-class="chat-step-batch w-max text-sm"
-    content-class="flex flex-col gap-0.5 items-start pbs-1.5"
+    content-class="flex flex-col gap-1 items-start pbs-1.5"
     @update:open="setOpen"
   >
     <template #icon>

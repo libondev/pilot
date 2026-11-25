@@ -4,7 +4,7 @@ import type {
   ChatPicture,
   ChatToolPart,
 } from '../../../shared/chat/chat.js'
-import { pilotBrowserName } from '../../../shared/tools/browser.js'
+import { webBrowserName } from '../../../shared/tools/browser.js'
 
 /** Read alike by a call's own row and by the batch that folds it. */
 export type ToolStatus = 'running' | 'error' | 'completed'
@@ -117,7 +117,7 @@ export type ToolMedia = {
 
 /** A tool whose picture is the current state of a thing, so a newer one replaces it rather than
  * joining a set; anything not listed is read as a set. */
-const liveMediaTools: ReadonlySet<string> = new Set([pilotBrowserName])
+const liveMediaTools: ReadonlySet<string> = new Set([webBrowserName])
 
 /** A strip stays a strip: past this many, a set puts the rest behind a count that opens the viewer. */
 const maxShownMedia = 4

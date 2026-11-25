@@ -121,7 +121,7 @@
     },
     "refreshContext": {
       "title": "Refresh prompt & tools",
-      "description": "The next message rebuilds the prompt and tools from the current settings — the agent's current definition included — and the provider's cached context is discarded and billed again in full. The prompt and tools are frozen when the conversation starts; changes to rules (AGENTS.md, skills, custom instructions or the agent) take effect only after refreshing here.",
+      "description": "Rebuilds the prompt and tools from the current settings. The cached context is discarded, so the next message is billed in full again.",
       "cancel": "Cancel",
       "confirm": "Refresh"
     },
@@ -202,6 +202,16 @@
       "pull": "Pull the latest changes from the remote",
       "push": "Push the current branch to its remote",
       "retry": "Resume the task an interruption or failure cut short, with the same scope"
+    },
+    "builtinAgents": {
+      "codemode": {
+        "name": "Code mode",
+        "description": "Multi-step tool work as one JavaScript program, with the tools called from code."
+      },
+      "minimal": {
+        "name": "Minimal",
+        "description": "A one-line instruction with the shell and file tools; no inherited persona or skills."
+      }
     },
     "discard": {
       "title": "Discard unstaged changes",
@@ -617,10 +627,10 @@
     },
     "followUpSuggestions": {
       "label": "Follow-up suggestions",
-      "hint": "Show next-step buttons under a finished reply. Each reply costs one short extra request.",
+      "hint": "Each reply costs one short extra model request.",
       "model": {
         "label": "Suggestion model",
-        "hint": "Used to propose the buttons. The chat's own model by default."
+        "hint": "Defaults to the chat's model."
       }
     },
     "cli": {
@@ -629,7 +639,7 @@
       "label": "Enable CLI"
     },
     "customPrompt": {
-      "hint": "Read with every chat, alongside the shared ~/.agents/AGENTS.md; a workspace's AGENTS.md overrides both. New chats pick it up; an open chat keeps its prompt until you refresh it.",
+      "hint": "A workspace's AGENTS.md overrides it; agents set to This agent only skip it. New chats only; an open chat keeps its copy until you refresh.",
       "label": "Custom prompt",
       "placeholder": "For example: answer in Chinese, keep it short, skip the bullet lists for a one-line answer."
     },
@@ -637,6 +647,8 @@
       "add": "New agent",
       "addTitle": "New agent",
       "cancel": "Cancel",
+      "close": "Close",
+      "fork": "Fork agent",
       "create": "Create",
       "defaultName": "New agent",
       "description": {
@@ -646,22 +658,23 @@
       },
       "edit": "Edit agent",
       "editTitle": "Edit agent",
+      "viewTitle": "View agent",
       "invalid": "Invalid file",
       "model": {
-        "hint": "Applied when this agent is picked; you can still change the model afterwards. A model this computer cannot reach is left alone.",
+        "hint": "A model this computer cannot reach is left alone.",
         "label": "Model",
         "none": "Not set",
         "unavailable": "Unavailable: {model}"
       },
       "name": {
-        "hint": "Shown in the agent picker and in the block the model reads, so a name that says what the agent is for helps.",
+        "hint": "Shown in the agent picker and in the block the model reads.",
         "label": "Name",
         "placeholder": "Researcher"
       },
       "noMatch": "No agent matches the search.",
       "openFile": "Open file",
       "prompt": {
-        "hint": "The file's body: read with every chat that starts as this agent, ranked with your standing instructions. New chats pick it up; an open chat keeps the prompt it froze until you refresh it.",
+        "hint": "Read with every chat that starts as this agent. New chats only; an open chat keeps its copy until you refresh.",
         "label": "Instructions",
         "placeholder": "For example: you only read code and report findings; never edit a file."
       },
@@ -680,37 +693,47 @@
         "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the agent."
       },
       "skills": {
-        "hint": "Skills are referred to by name, so a file stays portable. “Only mine” keeps just the names you choose; a skill that does not exist here simply contributes nothing.",
+        "hint": "A skill this computer does not have simply contributes nothing.",
         "label": "Skills",
         "pick": "Pick the skills this agent may read",
         "scope": {
           "all": "All",
-          "mine": "Only mine"
+          "mine": "Only selected"
         }
       },
       "source": {
-        "builtin": "Built-in, read-only",
+        "builtin": "Built-in",
         "global": "Global",
         "workspace": "Workspace: {name}"
       },
       "instructions": {
-        "hint": "“Body only” sends this file's body alone and drops the user's and the workspace's instruction files. The global custom prompt still applies to every conversation, this one included.",
-        "label": "Instruction files",
+        "hint": "“This agent only” makes the body the only instruction source: no built-in identity or behaviour rules, no instruction files and no custom prompt. Context, safety rules, tools and skills still apply.",
+        "label": "Instruction sources",
         "scope": {
           "all": "All",
-          "body": "Body only"
+          "body": "This agent only"
         }
       },
       "tools": {
-        "hint": "Any tool enabled on the Tools page can be narrowed here. A tool turned off there stays off in every agent; an agent cannot grant what the global configuration does not.",
+        "allMcp": "All MCP tools",
+        "allMcpAlways": "Always declares every MCP tool in the first request; delayed is usually better.",
+        "allMcpHint": "Every MCP tool, including servers added later.",
+        "clear": "Clear",
+        "clearMcpOverrides": "Clear overrides",
+        "hint": "Only the tools listed here can be called; locked tools stay available. A tool that is off on the Tools page can be turned on for this agent.",
         "label": "Tools",
-        "offGlobally": "Turned off in the global tool settings, so no agent can enable it."
+        "offOverridable": "Off on the Tools page; this agent can turn it on.",
+        "search": "Delayed tools also add `tool_search`, which can load only the tools listed here.",
+        "selectAll": "Select all",
+        "subagents": "The explore and worker sub-agents keep their own fixed tool sets; this list does not change them.",
+        "unknown": "Listed in the file but not registered on this computer, so unusable right now: {names}"
       },
       "toolModes": {
         "always": "Always",
         "inherit": "Default",
         "lazy": "Delayed",
-        "off": "Off"
+        "off": "Not allowed",
+        "pattern": "Use MCP pattern"
       }
     },
     "fonts": {
@@ -757,7 +780,7 @@
     },
     "log": {
       "label": "Log file",
-      "hint": "Failures and context compactions are written here. Attach the file when you report a problem.",
+      "hint": "Failures and compactions are written here; attach it when reporting a problem.",
       "open": "Open log folder"
     },
     "skills": {
@@ -808,7 +831,7 @@
       "deleteConfirm": "Remove",
       "deleteDescription": "Removes {name} and its configuration. Its tools disappear from the assistant.",
       "deleteTitle": "Remove server",
-      "hint": "Servers that add tools to the assistant. Their tools appear on the Tools page once a server is connected.",
+      "hint": "Servers that add tools to the assistant.",
       "edit": "Edit server",
       "editSubtitle": "Edit as JSON. The key is the server name and the prefix of its tools, so renaming it renames the server.",
       "editTitle": "Edit MCP server",
@@ -947,29 +970,29 @@
         "title": "Appearance"
       },
       "agents": {
-        "hint": "Agents are markdown files in ~/.agents/agents or a workspace's .agents/agents, picked in the composer before a new chat's first message. The frontmatter carries the name, description, model, tools and skills; the body is the instruction text. An agent narrows what is enabled globally, never widens it, and editing one reaches new chats only.",
+        "hint": "Editing an agent reaches new chats only; an open chat keeps what it froze until you refresh it.",
         "title": "Agents"
       },
       "general": {
         "title": "General"
       },
       "instructions": {
-        "hint": "Your own prompt block, plus the markdown files every chat reads. Each directory up to a workspace root contributes AGENTS.override.md, else AGENTS.md, else CLAUDE.md; the shared ~/.agents/AGENTS.md joins in when it exists, and later files override earlier ones.",
+        "hint": "A later file overrides an earlier one; a workspace's rules win over the shared ~/.agents/AGENTS.md.",
         "title": "Instructions"
       },
       "mcp": {
         "title": "MCP"
       },
       "commands": {
-        "hint": "Slash entries the composer runs or expands before sending. Imported and global command sources reach every workspace; a workspace's own .agents/commands is listed under that workspace because its copy wins there.",
+        "hint": "Imported and global commands reach every workspace; a workspace's own copy wins there.",
         "title": "Commands"
       },
       "skills": {
-        "hint": "Reusable playbooks the assistant loads when a task matches. A skill you switch off leaves the prompt but stays callable as /name. A workspace's own skills are offered in that workspace only.",
+        "hint": "Switching a skill off drops it from the prompt but keeps it callable as /name. A workspace's own skills are offered only there.",
         "title": "Skills"
       },
       "tools": {
-        "hint": "What the assistant may use on this computer, and whether each tool is always loaded, delayed, or off. A new chat picks up changes; turning a tool off also stops it in open chats.",
+        "hint": "Turning a tool off stops it in open chats too; other changes reach new chats only. An agent can override these defaults for the tools it lists.",
         "title": "Tools"
       },
       "hooks": {
@@ -997,7 +1020,7 @@
         "title": "Web search",
         "provider": {
           "label": "Search provider",
-          "hint": "Which service web_search queries; queries go to that service. Exa works without a key on a rate-limited endpoint, the others need their own. The selected provider is used strictly, with no silent fallback."
+          "hint": "Queries go to that service. Exa works without a key but is rate-limited; the others need one. No silent fallback."
         },
         "key": {
           "label": "Search API key",
@@ -1019,15 +1042,15 @@
       },
       "subagentModel": {
         "label": "Sub-agent model",
-        "hint": "The model the explore and worker sub-agents run on. Explore only reads code; the worker can edit files, so a cheaper model may fit exploration but not every worker task. A model that no longer exists falls back to the chat's model."
+        "hint": "The model the explore and worker sub-agents run on; a missing model falls back to the chat's."
       },
       "advisorModel": {
         "label": "Advisor model",
-        "hint": "The model the advisor tool consults. Pick one at least as strong as the chat's model: it is asked only at the decisions worth a second opinion, but every call resends the turns it reads. Empty uses the chat's own model."
+        "hint": "The model the advisor consults; empty uses the chat's. Every call resends the turns it reads."
       },
       "advisorTurns": {
         "label": "Advisor context turns",
-        "hint": "How much of the conversation the advisor reads: the newest N turns, where one turn is a user message plus everything the assistant did in reply — tool calls included, not one turn each. 0 sends the whole conversation; the turn in progress is always included."
+        "hint": "Turns the advisor reads (one turn = a user message and its reply). 0 sends the whole conversation; the current turn is always included."
       },
       "bulk": {
         "always": "All always",
@@ -1039,20 +1062,20 @@
       "mode": {
         "always": "Always",
         "lazy": "Delayed",
-        "off": "Off"
+        "off": "Disabled"
       },
       "upFrontNote": "{count} tools are always loaded. Past about {limit} schemas a model starts to pick worse, so moving the ones you rarely use to delayed usually helps.",
       "locked": "Required by Pilot itself, so it is always available and cannot be turned off.",
       "maxCalls": {
-        "hint": "How many tool calls one reply may run in total. Reaching it pauses the reply and asks whether to keep going.",
+        "hint": "Tool calls one reply may run; reaching it pauses and asks whether to continue.",
         "label": "Tool calls per reply"
       },
       "maxExtensions": {
-        "hint": "How many times a reply may continue past its tool budget. 0 stops it at the budget without asking.",
+        "hint": "How many times a reply may continue past that budget; 0 stops without asking.",
         "label": "Continuations per reply"
       },
       "maxRounds": {
-        "hint": "How many times one reply may go back to the model after a tool call; calls made in parallel count as one round.",
+        "hint": "Model round-trips per reply after a tool call; parallel calls count as one.",
         "label": "Tool rounds per reply"
       },
       "approvals": {
@@ -1076,7 +1099,7 @@
           "shared": "Shares one API key with web search: this vendor accepts the same key for both, and the one above is it."
         },
         "provider": {
-          "hint": "Which service web_fetch reads pages with. The built-in fetcher reaches the site from this machine, so a page behind a login, behind JavaScript or blocked for this address cannot be read; an online service reads the page on its own network and returns Markdown. The selected provider is used strictly, with no silent fallback.",
+          "hint": "Built-in fetches from this machine, so login and JavaScript pages fail; an online service returns the page as Markdown. No silent fallback.",
           "label": "Fetch provider"
         },
         "providers": {
@@ -1140,7 +1163,7 @@
           }
         }
       },
-      "hint": "Commands that run at lifecycle points such as before and after tool calls. The JSON structure follows Pilot's hook schema; project-level hooks require an explicit workspace trust.",
+      "hint": "Run at lifecycle points. The JSON follows Pilot's hook schema; project-level hooks need explicit workspace trust.",
       "notice": "Hook {kind}: {message}",
       "recordsEmpty": "No hook has run yet.",
       "recordsTitle": "Recent runs",
@@ -1191,7 +1214,7 @@
       "description": "Read and change Pilot's own settings, slash commands and MCP servers.",
       "label": "Configure Pilot"
     },
-    "pilot_browser": {
+    "web_browser": {
       "description": "Open and drive the browser built into Pilot.",
       "label": "Use the built-in browser"
     },

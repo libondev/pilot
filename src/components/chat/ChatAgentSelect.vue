@@ -4,6 +4,7 @@ import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import { computed, watch } from 'vue'
 import ITablerBotId from '~icons/tabler/bot-id'
 import { modelValueOf, sameModel } from '../../../shared/chat/chat.js'
+import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { availableModels } from '../../composables/chat/catalog.js'
 import { containerOf } from '../../composables/chat/state.js'
@@ -14,6 +15,7 @@ import InfoHint from '../common/InfoHint.vue'
  * prefix the provider cached. */
 
 const { t } = useI18n()
+const { nameOf, descriptionOf: agentDescriptionOf } = useAgentCopy()
 
 const { setAgent, chat: activeChat, draft: isDraft } = useChatSessionContext()
 
@@ -52,17 +54,18 @@ const nameCounts = computed(() => {
   const counts = new Map<string, number>()
 
   for (const row of selectable.value) {
-    counts.set(row.name, (counts.get(row.name) ?? 0) + 1)
+    const name = nameOf(row)
+    counts.set(name, (counts.get(name) ?? 0) + 1)
   }
 
   return counts
 })
 
 const labelOf = (row: AgentRow) =>
-  (nameCounts.value.get(row.name) ?? 0) > 1 ? `${row.name} · ${sourceOf(row)}` : row.name
+  (nameCounts.value.get(nameOf(row)) ?? 0) > 1 ? `${nameOf(row)} · ${sourceOf(row)}` : nameOf(row)
 
 const descriptionOf = (row: AgentRow) =>
-  [row.source === 'workspace' ? sourceOf(row) : '', row.description || summaryOf(row.prompt)]
+  [row.source === 'workspace' ? sourceOf(row) : '', agentDescriptionOf(row) || summaryOf(row.prompt)]
     .filter(Boolean)
     .join(' · ')
 
@@ -100,7 +103,7 @@ const options = computed(() => {
   if (agentId.value && !selectable.value.some((row) => row.id === agentId.value)) {
     options.push({
       value: agentId.value,
-      label: known.value?.name ?? t(loading.value ? 'chat.agent.loading' : 'chat.agent.deleted'),
+      label: known.value ? nameOf(known.value) : t(loading.value ? 'chat.agent.loading' : 'chat.agent.deleted'),
     })
   }
 

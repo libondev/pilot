@@ -15,13 +15,10 @@ export const advisorModule = defineTool({
   group: 'chat',
   defaultMode: 'off',
   description: [
-    'Ask a second, usually stronger model for guidance, with this entire conversation in front of it.',
-    'Worth a call where a wrong decision is expensive: before committing to an approach on a long task, when the same error keeps coming back, or before claiming the work is done.',
-    'It reads the recent turns of this conversation, tool calls and results included, and answers with advice only — it cannot run tools, edit files or reach the user.',
+    'Use `advisor` when a decision is expensive to get wrong: before committing to a plan on a multi-step task, when an error keeps repeating, or before saying the work is finished.',
+    'It reads the recent turns of this conversation, tool calls and results included, and answers with advice only — it cannot run tools, edit files or reach the user. Ask one concrete question.',
     'Skip it for small or routine steps: each call sends the whole transcript again.',
   ].join(' '),
-  guideline:
-    'Call `advisor` when a decision is expensive to get wrong — before committing to a plan on a multi-step task, when an error keeps repeating, or before you say the work is finished. Ask it one concrete question.',
   schema: object({
     question: string().describe(
       'What you want reviewed or decided, and why it is not obvious. The advisor already sees this conversation, so do not repeat it.',

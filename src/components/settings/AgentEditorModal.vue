@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import type { Agent, AgentRow, AgentToolMode } from '../../../shared/agents/profile.js'
+import type { Agent, AgentRow } from '../../../shared/agents/profile.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import { computed, ref, watch } from 'vue'
 import { agentToolModeValues, emptyAgentProfile } from '../../../shared/agents/profile.js'
 import { parseModelValue, modelValueOf, sameModel } from '../../../shared/chat/chat.js'
+import {
+  isMcpToolPattern,
+  toolModeFor,
+  toolPatternMatches,
+} from '../../../shared/tools/tool-catalog.js'
 import { availableModels, chatModelOptions } from '../../composables/chat/catalog.js'
 import { lastChat } from '../../composables/chat/state.js'
 import { errorText } from '../../i18n/errors.js'
@@ -16,6 +21,7 @@ import SettingRow from './SettingRow.vue'
 
 const props = defineProps<{
   agent: AgentRow | null
+  preset?: AgentRow | null
   workspaces: SettingsWorkspace[]
 }>()
 
@@ -41,6 +47,13 @@ const skills = ref<SkillRow[]>([])
 const isNew = computed(() => !props.agent)
 const writable = computed(() => props.agent?.writable !== false)
 const deletable = computed(() => props.agent?.source === 'global' && props.agent.writable)
+const title = computed(() =>
+  isNew.value
+    ? t('settings.agents.addTitle')
+    : writable.value
+      ? t('settings.agents.editTitle')
+      : t('settings.agents.viewTitle'),
+)
 
 const scopeOptions = computed(() => [
   { value: 'global', label: t('settings.agents.target.global') },
@@ -72,19 +85,21 @@ const blank = (): Agent => ({
 
 const prepare = async () => {
   const agent = props.agent
+  const preset = props.preset
+  const source = agent ?? preset
 
-  draft.value = agent
+  draft.value = source
     ? {
-        id: agent.id,
-        name: agent.name,
-        description: agent.description,
-        model: agent.model,
-        prompt: agent.prompt,
+        id: agent ? agent.id : crypto.randomUUID(),
+        name: source.name,
+        description: source.description,
+        model: source.model,
+        prompt: source.prompt,
         profile: {
           ...emptyAgentProfile(),
-          ...agent.profile,
-          tools: { ...agent.profile.tools },
-          skillNames: [...agent.profile.skillNames],
+          ...source.profile,
+          tools: { ...source.profile.tools },
+          skillNames: [...source.profile.skillNames],
         },
       }
     : blank()
@@ -94,9 +109,16 @@ const prepare = async () => {
   // The conversation last opened is the workspace the user means; the first saved one is the fallback
   const recent = lastChat.value?.containerId
   const known = props.workspaces.some((entry) => entry.id === recent)
+  // A fork starts in the workspace it came from; a builtin or global one starts global
+  const presetWorkspace = !agent && preset ? (preset.workspace?.id ?? null) : null
+  const presetKnown = props.workspaces.some((entry) => entry.id === presetWorkspace)
 
-  scope.value = 'global'
-  workspaceId.value = known ? (recent ?? '') : (props.workspaces[0]?.id ?? '')
+  scope.value = presetKnown ? 'workspace' : 'global'
+  workspaceId.value = presetKnown
+    ? (presetWorkspace ?? '')
+    : known
+      ? (recent ?? '')
+      : (props.workspaces[0]?.id ?? '')
 
   if (!api) {
     return
@@ -120,6 +142,16 @@ watch(open, (value) => {
     void prepare()
   }
 })
+
+// A fork can replace the source while the modal is already open; the draft has to follow it
+watch(
+  () => [props.agent, props.preset] as const,
+  () => {
+    if (open.value) {
+      void prepare()
+    }
+  },
+)
 
 const update = (patch: Partial<Agent>) => {
   if (draft.value) {
@@ -211,35 +243,119 @@ const setModel = (value: unknown) => {
   update({ model: typeof value === 'string' ? parseModelValue(value) : null })
 }
 
+const mcpPatternFor = (tools: Agent['profile']['tools'], name: string) =>
+  Object.keys(tools).find((key) => isMcpToolPattern(key) && toolPatternMatches(key, name))
+
+/** Exact MCP overrides a pattern already covers; clearing one falls back to the pattern. */
+const exactMcpOverrides = computed(() => {
+  const tools = draft.value?.profile.tools ?? {}
+
+  return Object.keys(tools).filter(
+    (name) => !isMcpToolPattern(name) && mcpPatternFor(tools, name) !== undefined,
+  )
+})
+
 const setTool = (name: string, value: unknown) => {
+  const agent = draft.value
   const mode = agentToolModeValues.find((entry) => entry === value)
 
-  if (draft.value && mode) {
-    updateProfile({ tools: { ...draft.value.profile.tools, [name]: mode } })
+  if (!agent) {
+    return
   }
+
+  const next = { ...agent.profile.tools }
+
+  if (value === 'pattern') {
+    if (mcpPatternFor(next, name)) {
+      delete next[name]
+    } else {
+      return
+    }
+  } else if (!mode) {
+    return
+  } else if (mode === 'off' && (name === 'mcp__*' || !mcpPatternFor(next, name))) {
+    delete next[name]
+  } else {
+    next[name] = mode
+  }
+
+  updateProfile({ tools: next })
 }
 
-const toolModeOf = (name: string): AgentToolMode => draft.value?.profile.tools[name] ?? 'inherit'
+const clearMcpOverrides = () => {
+  const agent = draft.value
 
-/** Locked tools are always available, and a tool turned off globally cannot be reopened by a file. */
-const isReadOnly = (row: ToolInfo) => row.locked === true || row.mode === 'off'
+  if (!agent || !exactMcpOverrides.value.length) {
+    return
+  }
+
+  const next = { ...agent.profile.tools }
+
+  for (const name of exactMcpOverrides.value) {
+    delete next[name]
+  }
+
+  updateProfile({ tools: next })
+}
+
+/** `off` takes every name out; a bulk "all" keeps the modes already chosen for a tool. */
+const setAllTools = (mode: 'inherit' | 'off') => {
+  const agent = draft.value
+
+  if (!agent) {
+    return
+  }
+
+  if (mode === 'off') {
+    updateProfile({ tools: {} })
+    return
+  }
+
+  const next = { ...agent.profile.tools }
+
+  for (const row of tools.value) {
+    if (row.locked !== true && next[row.name] === undefined && !mcpPatternFor(next, row.name)) {
+      next[row.name] = 'inherit'
+    }
+  }
+
+  updateProfile({ tools: next })
+}
+
+const toolModeOf = (name: string) => {
+  const tools = draft.value?.profile.tools
+
+  return tools ? (toolModeFor(tools, name) ?? 'off') : 'off'
+}
+
+/** Locked tools are always available; every other mode is the agent's choice, global off included. */
+const isReadOnly = (row: ToolInfo) => row.locked === true
 
 const hintOf = (row: ToolInfo) =>
   row.locked
     ? t('settings.tools.locked')
     : row.mode === 'off'
-      ? t('settings.agents.tools.offGlobally')
+      ? t('settings.agents.tools.offOverridable')
       : ''
 
-const shownModeOf = (row: ToolInfo): AgentToolMode =>
-  row.locked ? 'always' : row.mode === 'off' ? 'off' : toolModeOf(row.name)
+const shownModeOf = (row: ToolInfo) => (row.locked ? 'always' : toolModeOf(row.name))
 
+/** The agent's stored modes; `off` is an explicit exclusion when a pattern would cover the tool. */
 const modeOptions = computed(() =>
   agentToolModeValues.map((mode) => ({
     value: mode,
     label: t(`settings.agents.toolModes.${mode}`),
   })),
 )
+
+/** A per-row reset is offered only when an exact MCP override hides a pattern. */
+const modeOptionsFor = (tool: ToolInfo) => {
+  const tools = draft.value?.profile.tools
+
+  return tools && tools[tool.name] !== undefined && mcpPatternFor(tools, tool.name)
+    ? [{ value: 'pattern', label: t('settings.agents.toolModes.pattern') }, ...modeOptions.value]
+    : modeOptions.value
+}
 
 const groupOrder: ToolGroup[] = ['workspace', 'web', 'app', 'chat', 'mcp']
 
@@ -248,6 +364,15 @@ const groupedTools = computed(() =>
     .map((group) => ({ group, tools: tools.value.filter((entry) => entry.group === group) }))
     .filter((entry) => entry.tools.length > 0),
 )
+
+/** Names the file lists but this computer does not register: a typo, or an MCP server that is not connected. */
+const unknownTools = computed(() => {
+  const known = new Set(tools.value.map((row) => row.name))
+
+  return Object.keys(draft.value?.profile.tools ?? {}).filter(
+    (name) => !known.has(name) && !isMcpToolPattern(name),
+  )
+})
 
 const labelKey = (name: string) => `tools.${name}.label`
 const descriptionKey = (name: string) => `tools.${name}.description`
@@ -266,12 +391,12 @@ const descriptionOf = (row: ToolInfo) => {
 
 const skillScopeOptions = computed(() => [
   { value: 'inherit', label: t('settings.agents.skills.scope.all') },
-  { value: 'only', label: t('settings.agents.skills.scope.mine') },
+  { value: 'isolated', label: t('settings.agents.skills.scope.mine') },
 ])
 
 const instructionScopeOptions = computed(() => [
   { value: 'inherit', label: t('settings.agents.instructions.scope.all') },
-  { value: 'only', label: t('settings.agents.instructions.scope.body') },
+  { value: 'isolated', label: t('settings.agents.instructions.scope.body') },
 ])
 
 const skillOptions = computed(() => {
@@ -292,11 +417,11 @@ const setSkills = (value: unknown) => {
 }
 
 const setSkillScope = (value: unknown) => {
-  updateProfile({ skillScope: value === 'only' ? 'only' : 'inherit' })
+  updateProfile({ skillScope: value === 'isolated' ? 'isolated' : 'inherit' })
 }
 
 const setInstructionScope = (value: unknown) => {
-  updateProfile({ instructionScope: value === 'only' ? 'only' : 'inherit' })
+  updateProfile({ instructionScope: value === 'isolated' ? 'isolated' : 'inherit' })
 }
 </script>
 
@@ -306,7 +431,7 @@ const setInstructionScope = (value: unknown) => {
     closeable
     width="42rem"
     content-class="scrollbar-gutter-stable"
-    :title="isNew ? t('settings.agents.addTitle') : t('settings.agents.editTitle')"
+    :title="title"
     :close-on-click-overlay="false"
     :close-on-press-escape="!saving"
   >
@@ -351,6 +476,7 @@ const setInstructionScope = (value: unknown) => {
           <PInput
             :model-value="draft.name"
             :max-length="120"
+            :disabled="!writable"
             :placeholder="t('settings.agents.name.placeholder')"
             @update:model-value="setText('name', $event)"
           />
@@ -369,6 +495,7 @@ const setInstructionScope = (value: unknown) => {
             class="w-full"
             :model-value="draftModelValue"
             :options="modelOptions"
+            :disabled="!writable"
             @update:model-value="setModel"
           />
         </label>
@@ -386,6 +513,7 @@ const setInstructionScope = (value: unknown) => {
         <PInput
           :model-value="draft.description"
           :max-length="500"
+          :disabled="!writable"
           :placeholder="t('settings.agents.description.placeholder')"
           @update:model-value="setText('description', $event)"
         />
@@ -404,6 +532,7 @@ const setInstructionScope = (value: unknown) => {
           :model-value="draft.prompt"
           :rows="8"
           :max-length="20000"
+          :disabled="!writable"
           trim-overflow
           show-word-limit
           :placeholder="t('settings.agents.prompt.placeholder')"
@@ -424,6 +553,7 @@ const setInstructionScope = (value: unknown) => {
           <PSelect
             :model-value="draft.profile.instructionScope"
             :options="instructionScopeOptions"
+            :disabled="!writable"
             @update:model-value="setInstructionScope"
           />
         </div>
@@ -440,16 +570,18 @@ const setInstructionScope = (value: unknown) => {
           <PSelect
             :model-value="draft.profile.skillScope"
             :options="skillScopeOptions"
+            :disabled="!writable"
             @update:model-value="setSkillScope"
           />
         </div>
       </div>
 
       <PSelect
-        v-if="draft.profile.skillScope === 'only'"
+        v-if="draft.profile.skillScope === 'isolated'"
         multiple
         filterable
         class="w-full"
+        :disabled="!writable"
         :placeholder="t('settings.agents.skills.pick')"
         :options="skillOptions"
         :model-value="draft.profile.skillNames"
@@ -457,7 +589,7 @@ const setInstructionScope = (value: unknown) => {
       />
 
       <div class="flex flex-col gap-2">
-        <div class="flex items-center gap-1">
+        <div class="flex items-end gap-1">
           <span class="text-xs font-medium text-foreground">
             {{ t('settings.agents.tools.label') }}
           </span>
@@ -466,6 +598,19 @@ const setInstructionScope = (value: unknown) => {
             :label="t('settings.agents.tools.label')"
             :text="t('settings.agents.tools.hint')"
           />
+
+          <PButton
+            variant="ghost"
+            :disabled="!writable"
+            class="ms-auto"
+            @click="setAllTools('inherit')"
+          >
+            {{ t('settings.agents.tools.selectAll') }}
+          </PButton>
+
+          <PButton variant="ghost" :disabled="!writable" @click="setAllTools('off')">
+            {{ t('settings.agents.tools.clear') }}
+          </PButton>
         </div>
 
         <div class="divide-y rounded-lg border bg-background-100">
@@ -486,13 +631,52 @@ const setInstructionScope = (value: unknown) => {
                 size="sm"
                 class="w-40"
                 :model-value="shownModeOf(tool)"
-                :options="modeOptions"
-                :disabled="isReadOnly(tool)"
+                :options="modeOptionsFor(tool)"
+                :disabled="!writable || isReadOnly(tool)"
                 @update:model-value="setTool(tool.name, $event)"
               />
             </SettingRow>
           </div>
+
+          <SettingRow
+            :label="t('settings.agents.tools.allMcp')"
+            :description="t('settings.agents.tools.allMcpHint')"
+          >
+            <PSelect
+              size="sm"
+              class="w-40"
+              :model-value="toolModeOf('mcp__*')"
+              :options="modeOptions"
+              :disabled="!writable"
+              @update:model-value="setTool('mcp__*', $event)"
+            />
+
+            <PButton
+              v-if="exactMcpOverrides.length"
+              size="sm"
+              variant="ghost"
+              :disabled="!writable"
+              @click="clearMcpOverrides"
+            >
+              {{ t('settings.agents.tools.clearMcpOverrides') }}
+            </PButton>
+          </SettingRow>
         </div>
+
+        <p class="text-xs text-foreground-secondary -mbs-1 ps-1">
+          {{ t('settings.agents.tools.subagents') }}; {{ t('settings.agents.tools.search') }}
+        </p>
+
+        <PNote
+          v-if="toolModeOf('mcp__*') === 'always'"
+          variant="warning"
+          :text="t('settings.agents.tools.allMcpAlways')"
+        />
+
+        <PNote
+          v-if="unknownTools.length && tools.length"
+          :text="t('settings.agents.tools.unknown', { names: unknownTools.join(', ') })"
+        />
       </div>
 
       <PNote v-if="error" variant="error" :text="error" />
@@ -511,7 +695,7 @@ const setInstructionScope = (value: unknown) => {
       </PButton>
 
       <PButton :disabled="saving" @click="open = false">
-        {{ t('settings.agents.cancel') }}
+        {{ writable ? t('settings.agents.cancel') : t('settings.agents.close') }}
       </PButton>
 
       <PButton

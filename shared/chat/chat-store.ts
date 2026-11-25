@@ -1,4 +1,4 @@
-import type { ToolMode } from '../tools/tool-catalog.js'
+import type { AgentToolSnapshot } from '../tools/tool-catalog.js'
 import type {
   ChatContainer,
   ChatContainerKind,
@@ -22,8 +22,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { AppError } from '../core/app-error.js'
-import { isRecord } from '../core/guards.js'
-import { isToolMode } from '../tools/tool-catalog.js'
+import { parseAgentToolSnapshot } from '../tools/tool-catalog.js'
 import { chatDatabase, messagesColumns, sessionsColumns, transaction } from './chat-db.js'
 import { titleFromPrompt } from './chat-title.js'
 import {
@@ -736,7 +735,7 @@ export const updateSessionToolNames = (id: string, names: readonly string[]) => 
 }
 
 /** Null for a plain workspace and for an agent conversation that never ran: both use the live toggles. */
-export const readSessionAgentTools = (id: string): Record<string, ToolMode> | null => {
+export const readSessionAgentTools = (id: string): AgentToolSnapshot | null => {
   const row = chatDatabase()
     .prepare('select agent_tools from sessions where id = ?')
     .get(assertSessionId(id)) as { agent_tools: string | null } | undefined
@@ -746,30 +745,16 @@ export const readSessionAgentTools = (id: string): Record<string, ToolMode> | nu
   }
 
   try {
-    const parsed: unknown = JSON.parse(row.agent_tools)
-
-    if (!isRecord(parsed)) {
-      return null
-    }
-
-    const modes: Record<string, ToolMode> = {}
-
-    for (const [name, mode] of Object.entries(parsed)) {
-      if (isToolMode(mode)) {
-        modes[name] = mode
-      }
-    }
-
-    return modes
+    return parseAgentToolSnapshot(JSON.parse(row.agent_tools))
   } catch {
     return null
   }
 }
 
-export const updateSessionAgentTools = (id: string, modes: Record<string, ToolMode>) => {
+export const updateSessionAgentTools = (id: string, snapshot: AgentToolSnapshot) => {
   chatDatabase()
     .prepare('update sessions set agent_tools = ? where id = ?')
-    .run(JSON.stringify(modes), assertSessionId(id))
+    .run(JSON.stringify(snapshot), assertSessionId(id))
 }
 
 /** Forward-only, so two callers that read the old point cannot leave the newer summary with the older seq. */

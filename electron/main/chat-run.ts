@@ -1,4 +1,4 @@
-import type { Agent } from '../../shared/agents/profile.js'
+import type { Agent, AgentRow } from '../../shared/agents/profile.js'
 import type {
   ChatAbortMode,
   ChatEvent,
@@ -159,7 +159,7 @@ import {
 } from './system-prompt.js'
 import { askUserName } from './tools/ask-user.js'
 import {
-  agentToolModes,
+  agentToolSnapshot,
   declaredTools,
   forgetLoadedTools,
   resolveTools,
@@ -625,7 +625,7 @@ const workspaceOf = (session: ChatSession): NamedRoot[] =>
   namedRootsOrHome(containerOf(session)?.roots ?? [], defaultWorkspacePath())
 
 /** Null for the built-in behaviour and for a file deleted since, which keeps a plain prompt as it was. */
-const agentOf = (session: ChatSession, roots: readonly NamedRoot[]): Agent | null =>
+const agentOf = (session: ChatSession, roots: readonly NamedRoot[]): AgentRow | null =>
   agentFor(
     roots.map((root) => root.path),
     session.agentId,
@@ -653,7 +653,6 @@ const composePrompt = (
   toolset: Toolset,
   agent: Agent | null,
   sessionId?: string,
-  customPrompt = readCustomPrompt(),
   blocks = readPromptBlocks(),
 ) =>
   buildSystemPrompt({
@@ -662,8 +661,14 @@ const composePrompt = (
     instructions: instructionFiles(roots, agent, sessionId),
     skills: skillsHint(roots, agent),
     toolset,
-    customPrompt,
-    agent: agent ? { name: agent.name, prompt: agent.prompt } : null,
+    customPrompt: readCustomPrompt(),
+    agent: agent
+      ? {
+          name: agent.name,
+          prompt: agent.prompt,
+          instructionScope: agent.profile.instructionScope,
+        }
+      : null,
   })
 
 /**
@@ -697,7 +702,7 @@ const promptFor = (
     }
   }
 
-  const prompt = composePrompt(roots, toolset, agent, session.id, undefined, blocks)
+  const prompt = composePrompt(roots, toolset, agent, session.id, blocks)
 
   try {
     // The stale path lands here too: the row is overwritten, so the next turn reads the new text
@@ -1271,24 +1276,23 @@ const executeRun = async (
     const declared: AgentTool<any>[] = []
     // The declarations this conversation started with; null until this run decides and stores them
     let toolNames = readSessionToolNames(session.id)
-    // What an agent conversation froze on its first turn, or what its profile resolves to now. Null on
-    // a plain conversation, which keeps the live toggles in charge there.
+    // What an agent conversation froze on its first turn; null on a plain conversation.
     let agentTools = readSessionAgentTools(session.id)
 
-    if (!agentTools && profile) {
-      agentTools = agentToolModes(profile)
-    }
-
-    // This run freezes the tool list, so give starting servers a bounded chance to appear first
+    // Let starting servers appear before the list freezes; a later one must not pass the agent's list.
     if (!toolNames && !controller.signal.aborted) {
       await Promise.race([whenMcpReady(), whenAborted(controller.signal)])
+    }
+
+    if (!agentTools && profile) {
+      agentTools = agentToolSnapshot(profile)
     }
 
     // Resolved once; only an explicit load changes it during the turn
     const toolset = resolveTools(host, {
       sessionId: session.id,
       ...(toolNames ? { frozen: toolNames } : {}),
-      ...(agentTools ? { modes: agentTools } : {}),
+      ...(agentTools ? { modes: agentTools.modes, allow: agentTools.allow } : {}),
       onLoaded: (loaded) => {
         for (const tool of loaded) {
           byName.set(tool.name, tool)
@@ -1331,8 +1335,7 @@ const executeRun = async (
       toolNames = toolset.names
       storeToolNames(session.id, toolNames)
 
-      // The modes are frozen beside the names: an edit of the agent or of a global toggle must not
-      // change what runs under a prefix the provider cached.
+      // The modes and allowlist freeze beside the names, so a later edit cannot change a cached prefix.
       if (agentTools && profile) {
         try {
           updateSessionAgentTools(session.id, agentTools)

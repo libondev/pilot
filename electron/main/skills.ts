@@ -67,7 +67,6 @@ const skillSummary = (description: string) => {
 
 const skillsPrompt = (skills: readonly { name: string; description: string; filePath: string }[]) =>
   [
-    'The following skills provide specialized instructions for specific tasks.',
     "Use the read tool to load a skill's file when the task matches its description.",
     'When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.',
     '',
@@ -98,7 +97,7 @@ export const skillsHint = (roots: readonly NamedRoot[], agent?: Agent | null): s
     .map((source) => source.path)
     .filter((dir) => existsSync(dir))
   const { skills } = loadFor(rootPaths, [...dirs, ...enabledSkillPaths()])
-  const chosen = agent?.profile.skillScope === 'only' ? new Set(agent.profile.skillNames) : null
+  const chosen = agent?.profile.skillScope === 'isolated' ? new Set(agent.profile.skillNames) : null
   const list = skills.filter(
     (skill) => !skill.disableModelInvocation && (!chosen || chosen.has(skill.name)),
   )

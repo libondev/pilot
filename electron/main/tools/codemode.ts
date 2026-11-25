@@ -355,7 +355,8 @@ export const codemodeModule = defineTool({
   group: 'chat',
   defaultMode: 'off',
   description: [
-    'Run JavaScript that calls other tools, and get back only what the script prints or returns. Use it to run independent calls together (Promise.all / Promise.allSettled), to chain calls whose arguments come from earlier results, or to cut a large result down before it reaches you.',
+    'Use codemode when a step needs several tool calls whose results feed later calls, or when you need only part of a large result. Run JavaScript that calls other tools and returns only what the script prints or returns. It can run independent calls together (Promise.all / Promise.allSettled), chain calls whose arguments come from earlier results, or cut a large result down before it reaches you.',
+    "Do not use it to run explore or advisor in bulk: those spend model tokens that this reply's tool budget does not count.",
     '',
     'The code is the body of an async function: top-level await and return work.',
     '- `await tools.<name>(args)` calls any tool declared in this request or listed under <deferred-tools>, with the arguments that tool takes. A name that is not a valid identifier is written with `_` (`my-tool` → `tools.my_tool`) or as `tools["my-tool"]`.',
@@ -366,8 +367,6 @@ export const codemodeModule = defineTool({
     "- Every call passes the same permission checks as a direct call and counts against this reply's tool-call budget; a call over the budget rejects. At most two scripts run at once in the whole app, so a third one waits for a worker.",
     '- An optional first line `// @options: {"timeout_ms": 60000, "max_output_tokens": 4000}` sets a deadline and an output budget. There is no deadline by default; output is capped at 10000 tokens (about 40000 characters), keeping its start and end.',
   ].join('\n'),
-  guideline:
-    "Prefer codemode when a step needs several tool calls whose results only feed later calls, or when you need only part of a large result. Do not use it to run explore or advisor in bulk: those spend model tokens that this reply's tool budget does not count.",
   schema: z.strictObject({ code: z.string().min(1) }),
   execute: async ({ code }, host: ToolHost, { signal, toolCallId }) => {
     const startedAt = performance.now()

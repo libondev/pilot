@@ -3,13 +3,10 @@ import type { ToolMode } from '../tools/tool-catalog.js'
 import { isRecord } from '../core/guards.js'
 import { fnv1a } from '../core/hash.js'
 
-// An agent only narrows the global configuration: a tool the user turned off stays off inside it,
-// which is what stops a repository file from granting a capability the user never allowed.
+// Global tool settings are the default agent's defaults: an agent may override them for the tools it
+// lists, and a tool it does not list is off.
 
-/**
- * `inherit` is the reason this is not `ToolMode`: "said nothing" and "turned off" have to stay
- * different, or an agent overriding one tool would silently turn off every other one.
- */
+/** How a tool named by an agent reaches the model. A tool the agent does not name is off. */
 export const agentToolModeValues = ['inherit', 'always', 'lazy', 'off'] as const
 
 export type AgentToolMode = (typeof agentToolModeValues)[number]
@@ -17,8 +14,8 @@ export type AgentToolMode = (typeof agentToolModeValues)[number]
 export const isAgentToolMode = (value: unknown): value is AgentToolMode =>
   typeof value === 'string' && (agentToolModeValues as readonly string[]).includes(value)
 
-/** `inherit` reads everything the workspace and the globals offer. */
-export const agentScopes = ['inherit', 'only'] as const
+/** `inherit` reads everything the workspace and the globals offer; `isolated` reads only the agent. */
+export const agentScopes = ['inherit', 'isolated'] as const
 
 export type AgentScope = (typeof agentScopes)[number]
 
@@ -29,20 +26,19 @@ export const isAgentScope = (value: unknown): value is AgentScope =>
 export const agentPromptLimit = 20000
 
 export type AgentProfile = {
-  /** Per-tool override. A name absent here follows the global toggle. */
+  /** The tools this agent may use, and how each reaches the model. Absent is off; an explicit off excludes a pattern. */
   tools: Record<string, AgentToolMode>
+  /** `isolated` reads only the names this agent picks; `inherit` reads the catalogs. */
   skillScope: AgentScope
   skillNames: string[]
-  /** `only` sends the body alone, which makes an agent portable between folders with different rules. */
+  /** `isolated` makes the body the only instruction source; context, rules, tools and skills keep their layers. */
   instructionScope: AgentScope
 }
 
 export type Agent = {
   id: string
   name: string
-  /** The one line the picker shows. */
   description: string
-  /** Applied when the agent is selected, then the user's own pick wins. Null leaves it alone. */
   model: ChatModelRef | null
   prompt: string
   profile: AgentProfile
@@ -94,27 +90,37 @@ export const fallbackAgentId = (path: string): string => {
   return `${slug(stem) || 'agent'}-${hash.toString(16).padStart(8, '0').slice(0, 8)}`
 }
 
-/** The override never widens: a tool turned off globally is off in every agent. */
-export const narrowToolMode = (global: ToolMode, agent: AgentToolMode | undefined): ToolMode => {
-  if (global === 'off') {
-    return 'off'
-  }
+/** `inherit` follows the default agent; `always` and `lazy` override it; `off` excludes. */
+export const narrowToolMode = (global: ToolMode, agent: AgentToolMode | undefined): ToolMode =>
+  agent === undefined || agent === 'inherit' ? global : agent
 
-  return agent === undefined || agent === 'inherit' ? global : agent
-}
-
-/** One unreadable entry does not cost the others their mode. */
+/**
+ * An array lists tools on global modes; a map adds each tool's mode. An explicit `off` (or `false`,
+ * which YAML may produce for an unquoted off) excludes a tool a pattern would otherwise cover.
+ */
 export const parseAgentTools = (value: unknown): Record<string, AgentToolMode> => {
   const tools: Record<string, AgentToolMode> = {}
+
+  if (Array.isArray(value)) {
+    for (const name of value) {
+      if (typeof name === 'string' && name.trim()) {
+        tools[name.trim()] = 'inherit'
+      }
+    }
+
+    return tools
+  }
 
   if (!isRecord(value)) {
     return tools
   }
 
   for (const [name, mode] of Object.entries(value)) {
-    if (name && isAgentToolMode(mode)) {
-      tools[name] = mode
+    if (!name) {
+      continue
     }
+
+    tools[name] = mode === false ? 'off' : isAgentToolMode(mode) ? mode : 'inherit'
   }
 
   return tools

@@ -13,7 +13,7 @@ const description = computed(() => `${props.label}: ${props.text}`)
 </script>
 
 <template>
-  <PTooltip :content="text" max-width="300" position="bottom" class="inline-flex shrink-0">
+  <PTooltip :content="text" max-width="300" position="bottom-start" class="inline-flex shrink-0">
     <button
       type="button"
       data-agent-hidden

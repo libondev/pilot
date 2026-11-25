@@ -32,12 +32,8 @@ export type AgentDocument = {
 const asText = (value: unknown, limit: number): string =>
   typeof value === 'string' ? value.slice(0, limit) : ''
 
-/** `skills:` may be the short form (`[review, test]`) or the explicit one with a scope. */
+/** `skills:` is `{ scope, names }`; absent or unreadable inherits the catalogs. */
 const parseSkills = (value: unknown): Pick<AgentProfile, 'skillScope' | 'skillNames'> => {
-  if (Array.isArray(value)) {
-    return { skillScope: 'only', skillNames: parseAgentSkillNames(value) }
-  }
-
   if (!isRecord(value)) {
     return { skillScope: 'inherit', skillNames: [] }
   }
@@ -49,20 +45,11 @@ const parseSkills = (value: unknown): Pick<AgentProfile, 'skillScope' | 'skillNa
 }
 
 /**
- * `instructions:` is either the scope alone (`inherit`, `only`) or a map with it. `only` sends the
- * body by itself, which is what makes an agent behave the same in every folder.
+ * `instructions:` is `{ scope }`; `isolated` sends the body by itself and drops the inherited
+ * instruction sources.
  */
-const parseInstructionScope = (value: unknown) => {
-  if (typeof value === 'string') {
-    return isAgentScope(value) ? value : 'inherit'
-  }
-
-  if (isRecord(value)) {
-    return isAgentScope(value.scope) ? value.scope : 'inherit'
-  }
-
-  return 'inherit'
-}
+const parseInstructionScope = (value: unknown) =>
+  isRecord(value) && isAgentScope(value.scope) ? value.scope : 'inherit'
 
 export const parseAgentDocument = (text: string, path: string): AgentDocument => {
   const parsed = parseFrontmatter<Record<string, unknown>>(text)
@@ -149,15 +136,21 @@ export const serializeAgentDocument = (
     entries.push(['model', `${agent.model.providerId}/${agent.model.modelId}`])
   }
 
-  if (Object.keys(profile.tools).length) {
-    entries.push(['tools', { ...profile.tools }])
+  const toolEntries = Object.entries(profile.tools)
+
+  if (toolEntries.length) {
+    // A plain list when every mode is the global one; otherwise a map whose keys are the whole list
+    const list = toolEntries.every(([, mode]) => mode === 'inherit')
+    entries.push(['tools', list ? toolEntries.map(([name]) => name) : { ...profile.tools }])
   }
 
-  if (profile.skillScope === 'only') {
-    entries.push(['skills', { scope: 'only', names: [...profile.skillNames] }])
+  if (profile.skillScope === 'isolated') {
+    entries.push(['skills', { scope: 'isolated', names: [...profile.skillNames] }])
   }
 
-  entries.push(['instructions', profile.instructionScope])
+  if (profile.instructionScope === 'isolated') {
+    entries.push(['instructions', { scope: 'isolated' }])
+  }
 
   for (const [key, value] of Object.entries(extra)) {
     // The known ones are emitted above from their parsed value; a stray duplicate would read twice

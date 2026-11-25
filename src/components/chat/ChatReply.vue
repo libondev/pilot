@@ -44,7 +44,7 @@ const rowProps = (entry: PartEntry) => ({
 </script>
 
 <template>
-  <div class="chat-reply flex flex-col gap-2 max-w-full">
+  <div class="chat-reply flex flex-col gap-1 max-w-full">
     <template v-for="block in blocks" :key="block.key">
       <ChatStepBatch
         v-if="block.kind === 'steps'"

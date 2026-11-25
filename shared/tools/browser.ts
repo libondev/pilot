@@ -1,6 +1,6 @@
-// What pilot_browser can do, kept free of Electron so any reader can share it.
+// What web_browser can do, kept free of Electron so any reader can share it.
 
-export const pilotBrowserName = 'pilot_browser'
+export const webBrowserName = 'web_browser'
 
 export const browserActions = [
   'navigate',

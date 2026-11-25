@@ -32,7 +32,7 @@ const definitions: BuiltinDefinition[] = [
     name: 'bash',
     create: createBashTool,
     guideline:
-      'Use edit and write to change files, not shell redirection, sed, tee or a script: a file written by the shell is only caught when git sees it, and it cannot be rolled back with the turn.',
+      'Prefer the file tools for changes: a file written by shell redirection, sed, tee or a script is only caught when git sees it, and it cannot be rolled back with the turn.',
   },
   { name: 'edit', create: createEditTool },
   { name: 'write', create: createWriteTool },

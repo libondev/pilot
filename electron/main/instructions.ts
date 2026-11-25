@@ -253,9 +253,9 @@ export const instructionFiles = (
   agent?: Agent | null,
   sessionId?: string,
 ): InstructionFile[] => {
-  // `only` is the agent's portable mode: the body is the whole instruction set, so nothing from the
+  // `isolated` is the agent's portable mode: the body is the whole instruction set, so nothing from the
   // user's list or a workspace chain reaches the prompt
-  if (agent?.profile.instructionScope === 'only') {
+  if (agent?.profile.instructionScope === 'isolated') {
     return []
   }
 

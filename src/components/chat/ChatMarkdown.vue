@@ -121,11 +121,12 @@ const shown = useThrottleMarkdownRender(
     padding: 0 0.25rem;
     line-height: 150%;
     font-weight: 400;
+    vertical-align: 1px;
     margin-inline-start: 0.125rem;
     background: var(--color-gray-100);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
-    font-size: 0.8125em;
+    font-size: 0.75rem;
   }
 
   blockquote {

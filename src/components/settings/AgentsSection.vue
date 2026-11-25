@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import type { AgentRow } from '../../../shared/agents/profile.js'
 import { computed, ref } from 'vue'
+import ITablerEye from '~icons/tabler/eye'
 import ITablerFolderOpen from '~icons/tabler/folder-open'
+import ITablerGitFork from '~icons/tabler/git-fork'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerRefresh from '~icons/tabler/refresh'
+import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
@@ -17,6 +20,7 @@ import SettingsSection from './SettingsSection.vue'
 // are where it changes.
 
 const { t } = useI18n()
+const { nameOf, descriptionOf: agentDescriptionOf } = useAgentCopy()
 
 const workspaces = useSettingsWorkspaces()
 const { rows, error, refresh } = useAgents(workspaces)
@@ -26,6 +30,7 @@ const headingOf = useGroupTitle()
 const query = ref('')
 const open = ref(false)
 const editing = ref<AgentRow | null>(null)
+const forking = ref<AgentRow | null>(null)
 
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -35,17 +40,27 @@ const filtered = computed(() => {
   }
 
   return rows.value.filter((row) =>
-    `${row.name} ${row.description} ${row.prompt}`.toLowerCase().includes(q),
+    `${nameOf(row)} ${agentDescriptionOf(row)} ${row.name} ${row.description} ${row.prompt}`
+      .toLowerCase()
+      .includes(q),
   )
 })
 
 const add = () => {
   editing.value = null
+  forking.value = null
   open.value = true
 }
 
 const edit = (row: AgentRow) => {
   editing.value = row
+  forking.value = null
+  open.value = true
+}
+
+const fork = (row: AgentRow) => {
+  editing.value = null
+  forking.value = row
   open.value = true
 }
 
@@ -54,7 +69,7 @@ const openFile = (path: string) => {
 }
 
 const summaryOf = (row: AgentRow) =>
-  row.error || row.description || row.prompt.trim().split('\n')[0] || ''
+  row.error || agentDescriptionOf(row) || row.prompt.trim().split('\n')[0] || ''
 
 type AgentGroup = { key: string; title: string; rows: AgentRow[] }
 
@@ -62,11 +77,16 @@ const groups = computed<AgentGroup[]>(() => {
   const grouped = new Map<string, AgentGroup>()
 
   for (const row of filtered.value) {
-    const key = row.workspace?.id ?? ''
+    const key = row.source === 'builtin' ? 'builtin' : (row.workspace?.id ?? '')
     let group = grouped.get(key)
 
     if (!group) {
-      group = { key, title: row.workspace?.name ?? t('settings.agents.source.global'), rows: [] }
+      const title =
+        row.source === 'builtin'
+          ? t('settings.agents.source.builtin')
+          : (row.workspace?.name ?? t('settings.agents.source.global'))
+
+      group = { key, title, rows: [] }
       grouped.set(key, group)
     }
 
@@ -123,7 +143,7 @@ const groups = computed<AgentGroup[]>(() => {
           <SettingRow
             v-for="row in group.rows"
             :key="row.path"
-            :label="row.name"
+            :label="nameOf(row)"
             :description="summaryOf(row)"
           >
             <template #badge>
@@ -141,14 +161,36 @@ const groups = computed<AgentGroup[]>(() => {
                 icon
                 size="xs"
                 variant="ghost"
-                :title="t('settings.agents.edit')"
-                :aria-label="t('settings.agents.edit')"
-                @click="edit(row)"
+                :title="t('settings.agents.fork')"
+                :aria-label="t('settings.agents.fork')"
+                @click="fork(row)"
               >
-                <ITablerPencil />
+                <ITablerGitFork />
               </PButton>
 
               <PButton
+                v-if="!row.error"
+                icon
+                size="xs"
+                variant="ghost"
+                :title="
+                  row.source === 'builtin'
+                    ? t('settings.agents.viewTitle')
+                    : t('settings.agents.edit')
+                "
+                :aria-label="
+                  row.source === 'builtin'
+                    ? t('settings.agents.viewTitle')
+                    : t('settings.agents.edit')
+                "
+                @click="edit(row)"
+              >
+                <ITablerEye v-if="row.source === 'builtin'" />
+                <ITablerPencil v-else />
+              </PButton>
+
+              <PButton
+                v-if="row.source !== 'builtin'"
                 icon
                 size="xs"
                 variant="ghost"
@@ -175,6 +217,7 @@ const groups = computed<AgentGroup[]>(() => {
     <AgentEditorModal
       v-model:open="open"
       :agent="editing"
+      :preset="forking"
       :workspaces="workspaces"
       @saved="refresh"
       @deleted="refresh"

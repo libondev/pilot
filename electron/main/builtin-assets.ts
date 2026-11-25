@@ -14,7 +14,7 @@ export const builtinCommandsDir = () => join(appRoot(), 'resources', 'builtin', 
 /** Skills shipped with the app; the folder is empty until one is worth bundling. */
 export const builtinSkillsDir = () => join(appRoot(), 'resources', 'builtin', 'skills')
 
-/** Agents shipped with the app; the folder is empty until one is worth bundling. */
+/** Agents shipped with the app. */
 export const builtinAgentsDir = () => join(appRoot(), 'resources', 'builtin', 'agents')
 
 /**

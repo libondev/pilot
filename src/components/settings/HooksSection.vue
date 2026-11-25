@@ -424,7 +424,7 @@ onMounted(() => {
         </SettingRow>
       </div>
 
-      <div class="rounded-lg border bg-background-100 p-3">
+      <div v-if="hooks.records.length" class="rounded-lg border bg-background-100 p-3">
         <div class="mb-2 flex items-center justify-between">
           <p class="text-xs text-foreground-secondary">{{ t('settings.hooks.recordsTitle') }}</p>
           <PButton
@@ -437,7 +437,6 @@ onMounted(() => {
             <ITablerTrash />
           </PButton>
         </div>
-        <PNote v-if="!hooks.records.length">{{ t('settings.hooks.recordsEmpty') }}</PNote>
 
         <div
           v-for="record in hooks.records.slice(0, 10)"
@@ -455,6 +454,7 @@ onMounted(() => {
 
         <PNote v-if="hookLastRecord?.error" variant="error">{{ hookLastRecord.error }}</PNote>
       </div>
+      <PNote v-else>{{ t('settings.hooks.recordsEmpty') }}</PNote>
     </div>
 
     <HookEditorModal
