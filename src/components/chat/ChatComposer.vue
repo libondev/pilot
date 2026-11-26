@@ -587,7 +587,6 @@ const fileOption = (file: MentionFile, range = ''): ListOption => {
     // The chip is spelled with the absolute path the tools resolve as it is
     label: `${file.path}${suffix}`,
     value: `${file.path}${suffix}`,
-    // The row shows the short spelling the highlights are cut from
     display: `${file.display}${suffix}`,
     icon: file.dir ? ITablerFolder : ITablerFile,
   }
@@ -937,6 +936,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       :triggers="['@', '/']"
       :rows="3"
       :max-rows="8"
+      inline-query
       position="top"
       :placeholder="composerHint"
       :options="optionsFor"

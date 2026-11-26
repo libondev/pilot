@@ -98,6 +98,8 @@ declare module 'vue' {
     ITablerSettings: typeof import('~icons/tabler/settings')['default']
     ITablerShare: typeof import('~icons/tabler/share')['default']
     ITablerShareOff: typeof import('~icons/tabler/share-off')['default']
+    ITablerStackMinus: typeof import('~icons/tabler/stack-minus')['default']
+    ITablerStackPlus: typeof import('~icons/tabler/stack-plus')['default']
     ITablerTextWrap: typeof import('~icons/tabler/text-wrap')['default']
     ITablerTextWrapDisabled: typeof import('~icons/tabler/text-wrap-disabled')['default']
     ITablerTool: typeof import('~icons/tabler/tool')['default']

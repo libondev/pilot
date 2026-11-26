@@ -368,9 +368,15 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
         >
           <template #node-icon="{ node, depth, expanded }">
             <template v-if="!depth">
-              <ITablerUsersGroup v-if="containerKindOf(node.value) === 'group'" />
-              <ITablerFolderOpen v-else-if="expanded" />
-              <ITablerFolder v-else />
+              <ITablerUsersGroup class="mbs-0.5" v-if="containerKindOf(node.value) === 'group'" />
+              <template v-else-if="containerKindOf(node.value) === 'workspace'">
+                <ITablerStackPlus v-if="expanded" class="mbs-0.5" />
+                <ITablerStackMinus v-else class="mbs-0.5" />
+              </template>
+              <template v-else>
+                <ITablerFolderOpen class="mbs-0.5" v-if="expanded" />
+                <ITablerFolder class="mbs-0.5" v-else />
+              </template>
             </template>
 
             <component

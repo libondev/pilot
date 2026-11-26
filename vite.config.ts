@@ -1,6 +1,7 @@
 import VueI18n from '@intlify/unplugin-vue-i18n/vite'
 import Tailwindcss from '@tailwindcss/vite'
 import Vue from '@vitejs/plugin-vue'
+import { readFileSync } from 'node:fs'
 import PxdResolver from 'pxd/resolver'
 import AutoImport from 'unplugin-auto-import/vite'
 import IconsResolver from 'unplugin-icons/resolver'
@@ -12,6 +13,14 @@ import Layouts from 'vite-plugin-vue-layouts-next'
 import { defineConfig, lazyPlugins } from 'vite-plus'
 import VueRouter from 'vue-router/vite'
 import { modelCatalog } from './build/model-catalog.js'
+
+const { appId } = JSON.parse(
+  readFileSync(new URL('./electron-builder.json', import.meta.url), 'utf8'),
+) as { appId?: string }
+
+if (!appId) {
+  throw new Error('electron-builder.json has no appId')
+}
 
 export default defineConfig(({ command }) => {
   const isServe = command === 'serve'
@@ -116,6 +125,7 @@ export default defineConfig(({ command }) => {
           input: 'electron/main/index.ts',
           plugins: [notBundle()],
           options: {
+            define: { __APP_ID__: JSON.stringify(appId) },
             build: {
               sourcemap,
               minify: isBuild,
