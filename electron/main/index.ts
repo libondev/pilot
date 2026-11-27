@@ -1,3 +1,4 @@
+import { cleanupSessionResources } from '@earendil-works/pi-ai/session-resources'
 import {
   app,
   BrowserWindow,
@@ -455,6 +456,12 @@ app.on('before-quit', (event) => {
     // A reply in flight is snapshotted once a second, and quitting is the one moment that can be
     // forced: without this the text after the last snapshot dies with the process
     flushRuns()
+
+    try {
+      cleanupSessionResources()
+    } catch (error) {
+      logError('chat', 'failed to release provider resources', error)
+    }
 
     // A database that cannot close must not leave the quit prevented forever
     try {

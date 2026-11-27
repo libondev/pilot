@@ -21,6 +21,7 @@ import type {
   ModelDefinition,
   ModelProvider,
 } from '../../shared/providers/model-provider-schema.js'
+import { cleanupSessionResources } from '@earendil-works/pi-ai/session-resources'
 import { ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -1424,6 +1425,12 @@ export const registerChatSessions = () => {
     reclaimSpace()
     clearSessionHooks(id)
     forgetInstructionAnnouncements(id)
+
+    try {
+      cleanupSessionResources(id)
+    } catch (error) {
+      logError('chat', 'failed to release provider resources', error)
+    }
     emitHookEvent(
       'SessionEnd',
       { hook_event_name: 'SessionEnd', reason: 'other' },

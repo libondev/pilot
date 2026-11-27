@@ -17,7 +17,7 @@ const shown = useThrottleMarkdownRender(
 
 <template>
   <div
-    class="chat-markdown markdown-body prose leading-relaxed not-first:mbs-1 not-last:mbe-1"
+    class="chat-markdown markdown-body prose leading-[1.75] tracking-wide not-first:mbs-1 not-last:mbe-1"
     :class="{ 'chat-markdown--compact': compact }"
   >
     <Suspense>
@@ -47,9 +47,9 @@ const shown = useThrottleMarkdownRender(
   line-height: 1.6;
 
   &.prose :is(h1, h2, h3, h4, h5, h6) {
-    font-size: 1em;
+    font-size: 1rem;
     font-weight: 500;
-    margin-block: 0.75em 0;
+    margin-block: 0.75rem 0;
   }
 
   &.prose :is(ul, ol) {
@@ -82,11 +82,11 @@ const shown = useThrottleMarkdownRender(
   h4,
   h5,
   h6 {
-    margin-block: 1em 0;
+    margin-block: 1rem 0;
   }
 
   p:not(:first-child) {
-    margin-block: 0.5em;
+    margin-block: 0.5rem;
   }
 
   h1 {
@@ -126,13 +126,13 @@ const shown = useThrottleMarkdownRender(
     background: var(--color-gray-100);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
-    font-size: 0.75rem;
+    font-size: 0.8571428571428571em;
   }
 
   blockquote {
     margin-trim: block;
-    margin-block: 0.5em;
-    padding-block: 0.25em;
+    margin-block: 0.5rem;
+    padding-block: 0.25rem;
     padding-inline-start: 0.75rem;
     border-inline-start: 0.1875rem solid var(--color-gray-300);
     color: var(--color-gray-900);
@@ -162,7 +162,7 @@ const shown = useThrottleMarkdownRender(
   }
 
   table {
-    margin-block: 0.5em;
+    margin-block: 0.5rem;
     border: 1px solid var(--color-border);
 
     th {

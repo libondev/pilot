@@ -28,7 +28,8 @@
     "prepare": "vp config",
     "lint": "vp lint --fix",
     "fix": "vp check --fix",
-    "fmt": "vp fmt"
+    "fmt": "vp fmt",
+    "deps:update": "node scripts/update-deps.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "catalog:",
@@ -63,6 +64,7 @@
     "jsonc-parser": "catalog:",
     "linkedom": "catalog:",
     "lru-cache": "catalog:",
+    "pxd": "catalog:",
     "skills": "catalog:",
     "turndown": "catalog:",
     "zod": "catalog:"

@@ -18,32 +18,28 @@ import { join } from 'node:path'
  * makes those programs write something the model can read.
  */
 
-/** Every script folder this process creates starts with it; that is how the sweep finds them. */
-const scriptPrefix = 'pilot-bash-'
+/** Resolved once: the probes hit the disk and PATH. */
+let cachedShell: ReturnType<typeof getShellConfig> | null | undefined
 
-/** Whether the resolved shell takes the script as a file instead of through `-c`. Computed once. */
-let scriptFileShell: boolean | undefined
-
-/**
- * WSL's legacy launcher already reads the script from stdin, and a Windows temp path does not exist
- * inside it; pi's own transport stays for that shell.
- */
-const needsScriptFile = () => {
+/** Null when no bash is found, so pi's own exec reports the paths it searched. */
+export const windowsShellConfig = () => {
   if (process.platform !== 'win32') {
-    return false
+    return null
   }
 
-  if (scriptFileShell === undefined) {
+  if (cachedShell === undefined) {
     try {
-      scriptFileShell = getShellConfig().commandTransport !== 'stdin'
+      cachedShell = getShellConfig()
     } catch {
-      // No shell at all: pi's own exec reports that, with the paths it searched
-      return false
+      cachedShell = null
     }
   }
 
-  return scriptFileShell
+  return cachedShell
 }
+
+/** Every script folder this process creates starts with it; that is how the sweep finds them. */
+const scriptPrefix = 'pilot-bash-'
 
 /**
  * A Windows path with forward separators reaches Git Bash as itself, and the command line is left
@@ -58,8 +54,8 @@ const slashOf = (path: string) => path.replaceAll('\\', '/')
  */
 const scriptVariable = 'PILOT_BASH_SCRIPT'
 
-const scriptedRequest = (command: string) => {
-  if (!needsScriptFile()) {
+const scriptedRequest = (command: string, withScriptFile: boolean) => {
+  if (!withScriptFile) {
     return undefined
   }
 
@@ -77,24 +73,30 @@ const scriptedRequest = (command: string) => {
   }
 }
 
-/** What the bash tool is built with on this platform: the script file, the code page, the hook env. */
-export const bashToolOptions = (env: () => Record<string, string>): BashToolOptions => ({
-  // The same shells the script file covers: WSL writes UTF-8 already and has no chcp.com
-  ...(needsScriptFile() ? { commandPrefix: 'chcp.com 65001 >/dev/null 2>&1' } : {}),
-  spawnHook: (ctx: BashSpawnContext) => {
-    const scripted = scriptedRequest(ctx.command)
+export const bashToolOptions = (env: () => Record<string, string>): BashToolOptions => {
+  const config = windowsShellConfig()
+  // WSL reads commands from stdin and cannot see a Windows temp path
+  const withScriptFile = config !== null && config.commandTransport !== 'stdin'
 
-    return {
-      ...ctx,
-      command: scripted?.command ?? ctx.command,
-      env: {
-        ...ctx.env,
-        ...env(),
-        ...(scripted ? { [scriptVariable]: scripted.script } : {}),
-      },
-    }
-  },
-})
+  return {
+    // Otherwise pi probes the disk and PATH again for every command
+    ...(config ? { shellPath: config.shell } : {}),
+    ...(withScriptFile ? { commandPrefix: 'chcp.com 65001 >/dev/null 2>&1' } : {}),
+    spawnHook: (ctx: BashSpawnContext) => {
+      const scripted = scriptedRequest(ctx.command, withScriptFile)
+
+      return {
+        ...ctx,
+        command: scripted?.command ?? ctx.command,
+        env: {
+          ...ctx.env,
+          ...env(),
+          ...(scripted ? { [scriptVariable]: scripted.script } : {}),
+        },
+      }
+    },
+  }
+}
 
 /**
  * Removes the script folders a killed call left behind. Runs once, before a run can create one: the

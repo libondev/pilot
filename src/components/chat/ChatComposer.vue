@@ -1030,7 +1030,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
   border-end-end-radius: var(--radius-lg);
 }
 
-.pxd-mention-editor.pxd-mention-editor.pxd-input--border {
+.pxd-mention--editor.pxd-mention--editor.pxd-input--border {
   border-top-left-radius: var(--radius-lg);
   border-top-right-radius: var(--radius-lg);
   box-shadow: none;

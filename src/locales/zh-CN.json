@@ -79,7 +79,6 @@
       "messages": "对话消息",
       "output": "输出",
       "estimated": "这是上次压缩后的估算值，收到下一条回复后会换成实测值",
-      "compact": "压缩历史",
       "details": "上下文详情",
       "compacting": "正在压缩…",
       "compacted": "历史已压缩，消息仍保留在对话里",

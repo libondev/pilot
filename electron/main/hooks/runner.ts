@@ -2,7 +2,6 @@ import type { HookEvent, HookInput, HookResult, HookStatus } from '../../../shar
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import process from 'node:process'
 import { AppError } from '../../../shared/core/app-error.js'
@@ -13,6 +12,7 @@ import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { callHookTool, whenMcpServerReady } from '../mcp/manager.js'
 import { currentSettings } from '../settings-store.js'
 import { runExplore } from '../subagent.js'
+import { windowsShellConfig } from '../tools/bash-windows.js'
 import { hookModel } from './model.js'
 
 export type RunContext = {
@@ -181,20 +181,24 @@ const resultOf = (
 const windowsScriptShell = (command: string) =>
   process.platform === 'win32' && /\.(cmd|bat)$/i.test(command)
 
-const windowsBash = [
-  'C:\\Program Files\\Git\\bin\\bash.exe',
-  'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
-]
-let cachedBash: string | null | undefined
+/** WSL's legacy launcher needs stdin, which a `shell:` spawn does not provide. */
+const bashShell = () => {
+  if (process.platform !== 'win32') {
+    return 'bash'
+  }
 
-/** The shell a `command` handler runs in, resolved once per process. */
+  const config = windowsShellConfig()
+
+  return config !== null && config.commandTransport !== 'stdin' ? config.shell : null
+}
+
 const resolveShell = (declared: 'bash' | 'powershell' | 'cmd' | undefined) => {
   if (declared === 'powershell') {
     return process.platform === 'win32' ? 'powershell.exe' : 'pwsh'
   }
 
   if (declared === 'bash') {
-    return 'bash'
+    return bashShell() ?? 'bash'
   }
 
   if (declared === 'cmd') {
@@ -207,14 +211,7 @@ const resolveShell = (declared: 'bash' | 'powershell' | 'cmd' | undefined) => {
 
   // The reference behaviour is a POSIX shell, so a Windows install uses Git Bash when it has one and
   // falls back to PowerShell rather than silently running cmd syntax
-  if (cachedBash === undefined) {
-    const shell = process.env.SHELL
-    cachedBash =
-      windowsBash.find((path) => existsSync(path)) ??
-      (shell && /bash/i.test(shell) && existsSync(shell) ? shell : null)
-  }
-
-  return cachedBash ?? 'powershell.exe'
+  return bashShell() ?? 'powershell.exe'
 }
 
 const quoteWindowsArg = (arg: string) =>

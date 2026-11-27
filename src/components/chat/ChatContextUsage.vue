@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import type { ChatCompactionOutcome } from '../../../shared/chat/chat.js'
 import PPopover from 'pxd/components/popover'
-import { computed, onBeforeUnmount, shallowRef } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { chatCatalog } from '../../composables/chat/catalog.js'
 import { useChatContext } from '../../composables/chat/use-chat-context.js'
@@ -10,31 +9,14 @@ import { usePanesContext } from '../../contexts/panes.js'
 
 const { t, n } = useI18n()
 
-const chat = useChatSessionContext()
+const { chat: activeChat } = useChatSessionContext()
 const { panel } = usePanesContext()
-const {
-  chat: activeChat,
-  draft: activeDraft,
-  streaming: chatStreaming,
-  compacting: chatCompacting,
-} = chat
 
 const { limit, estimated, used, percent, breakdown, output, cachePercent, cost, loadCatalogCosts } =
   useChatContext(
     () => activeChat.value?.session,
     () => chatCatalog.value.models,
   )
-
-/** A necessary condition only; whether the cut is worth it is decided by the main process. */
-const canOfferCompact = computed(() => {
-  const session = activeChat.value?.session
-  const point = session?.compaction
-  const prompts = (session?.messages ?? []).filter(
-    (message) => message.role === 'user' && (!point || message.seq > point.compactedSeq),
-  )
-
-  return prompts.length > 2
-})
 
 // Reads as used, so it matches the provider and drops again after a compaction.
 const contextText = computed(() => {
@@ -72,32 +54,6 @@ const data = computed(() =>
 
 const cacheHitRate = computed(() => cachePercent.value?.toFixed(1))
 
-const compaction = shallowRef<Promise<ChatCompactionOutcome | 'failed' | null>>()
-const compactionHint = shallowRef('')
-
-let hideTimer: ReturnType<typeof setTimeout> | undefined
-let promiseToken = 0
-
-/** `null` means it never ran: the action was disabled. */
-const hintOf = (outcome: ChatCompactionOutcome | 'failed' | null) => {
-  switch (outcome) {
-    case 'compacted':
-      return t('chat.context.compacted')
-    case 'nothing-to-cut':
-      return t('chat.context.compactNoCut')
-    case 'not-worth-cutting':
-      return t('chat.context.compactNotWorth')
-    case 'cancelled':
-      return t('chat.context.compactCancelled')
-    case 'failed':
-      return t('chat.context.compactFailed')
-    default:
-      return ''
-  }
-}
-
-const busy = computed(() => activeDraft.value || chatStreaming.value || chatCompacting.value)
-
 const canReview = computed(() => (activeChat.value?.session.messages.length ?? 0) > 0)
 
 // Opening the page beside the popover would leave the popover hanging over it
@@ -113,43 +69,6 @@ const openDetails = () => {
   panel.open({ kind: 'context', sessionId: current.id, title: current.title })
   void usagePopover.value?.hide()
 }
-
-const compactContext = () => {
-  const token = ++promiseToken
-  clearTimeout(hideTimer)
-  compactionHint.value = t('chat.context.compacting')
-  compaction.value = chat.compact()
-
-  compaction.value.then(
-    (value) => {
-      if (token !== promiseToken) {
-        return
-      }
-
-      compactionHint.value = hintOf(value)
-      clearCompactHint()
-    },
-    () => {
-      if (token !== promiseToken) {
-        return
-      }
-
-      compactionHint.value = t('chat.context.compactFailed')
-      clearCompactHint()
-    },
-  )
-}
-
-function clearCompactHint() {
-  hideTimer = setTimeout(() => {
-    compactionHint.value = ''
-  }, 2000)
-}
-
-onBeforeUnmount(() => {
-  clearTimeout(hideTimer)
-  promiseToken++
-})
 </script>
 
 <template>
@@ -181,34 +100,10 @@ onBeforeUnmount(() => {
 
       <PContextUsage v-if="data.length" class="min-w-40 mbs-1" :data="data" :total="limit" />
 
-      <div v-if="canOfferCompact || canReview" class="border-t mbs-2 pbs-2 px-2 -mx-2">
-        <div v-if="compactionHint" class="text-xs mbe-1 text-foreground-secondary">
-          {{ compactionHint }}
-        </div>
-
-        <div class="flex items-center justify-end gap-1">
-          <PButton
-            v-if="canOfferCompact"
-            size="xs"
-            class="flex-1"
-            :disabled="busy"
-            @click="compactContext"
-          >
-            {{ t('chat.context.compact') }}
-          </PButton>
-
-          <PButton
-            v-if="canReview"
-            icon-only
-            size="xs"
-            :full-width="!canOfferCompact"
-            :title="t('chat.context.details')"
-            :aria-label="t('chat.context.details')"
-            @click="openDetails"
-          >
-            <ITablerChartPie />
-          </PButton>
-        </div>
+      <div v-if="canReview" class="border-t mbs-2 pbs-2 px-2 -mx-2">
+        <PButton size="xs" full-width @click="openDetails">
+          {{ t('chat.context.details') }}
+        </PButton>
       </div>
     </template>
   </PPopover>

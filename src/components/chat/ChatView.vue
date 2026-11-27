@@ -795,9 +795,13 @@ onMounted(() => {
   overflow: clip;
 }
 
-/* The turn's file summary takes a line of its own, which leaves the actions and the meta their width */
 [data-role='assistant'] .pxd-bubble--footer {
   flex-wrap: wrap;
+}
+
+.pxd-mention,
+.pxd-bubble--content {
+  font-size: 0.9375rem;
 }
 
 .pxd-bubble-group--item:has(details[open]) {

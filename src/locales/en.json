@@ -79,7 +79,6 @@
       "messages": "Messages",
       "output": "Output",
       "estimated": "Estimated from the last compaction; the next reply replaces it.",
-      "compact": "Compact history",
       "details": "Context details",
       "compacting": "Compacting…",
       "compacted": "History compacted. The messages stay in the chat.",
