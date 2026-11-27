@@ -109,7 +109,7 @@ const groups = computed<AgentGroup[]>(() => {
   >
     <template #actions>
       <PButton
-        icon
+        icon-only
         :title="t('settings.refresh')"
         :aria-label="t('settings.refresh')"
         @click="refresh"
@@ -158,7 +158,7 @@ const groups = computed<AgentGroup[]>(() => {
             <template #default>
               <PButton
                 v-if="!row.error"
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 :title="t('settings.agents.fork')"
@@ -170,7 +170,7 @@ const groups = computed<AgentGroup[]>(() => {
 
               <PButton
                 v-if="!row.error"
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 :title="
@@ -191,7 +191,7 @@ const groups = computed<AgentGroup[]>(() => {
 
               <PButton
                 v-if="row.source !== 'builtin'"
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 :title="t('settings.agents.openFile')"

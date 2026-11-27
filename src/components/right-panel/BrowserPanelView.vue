@@ -192,7 +192,7 @@ onBeforeUnmount(() => {
   <div class="size-full flex flex-col">
     <div class="h-10 shrink-0 flex items-center gap-1 px-2 border-b">
       <PButton
-        icon
+        icon-only
         variant="ghost"
         size="xs"
         :disabled="!current?.canGoBack"
@@ -204,7 +204,7 @@ onBeforeUnmount(() => {
       </PButton>
 
       <PButton
-        icon
+        icon-only
         variant="ghost"
         size="xs"
         :disabled="!current?.canGoForward"
@@ -216,7 +216,7 @@ onBeforeUnmount(() => {
       </PButton>
 
       <PButton
-        icon
+        icon-only
         variant="ghost"
         size="xs"
         :disabled="!current?.url"
@@ -246,7 +246,7 @@ onBeforeUnmount(() => {
       />
 
       <PToggleButton
-        icon
+        icon-only
         size="sm"
         :model-value="current?.shared"
         variant="ghost"

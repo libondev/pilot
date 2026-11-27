@@ -94,7 +94,7 @@ onBeforeUnmount(() => {
       </div>
 
       <PButton
-        icon
+        icon-only
         size="xs"
         variant="ghost"
         class="ms-auto"
@@ -120,7 +120,7 @@ onBeforeUnmount(() => {
     <div v-else class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
       <ITablerFileSearch class="text-2xl text-foreground-secondary" />
 
-      <PText secondary class="text-xs">{{ $t('rightPanel.empty') }}</PText>
+      <PText variant="secondary" class="text-xs">{{ $t('rightPanel.empty') }}</PText>
 
       <PButton size="xs" class="px-2" variant="ghost" @click="openFromPicker()">
         <template #prefix>

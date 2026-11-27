@@ -205,7 +205,7 @@ const reveal = (path: string) => {
   >
     <template #actions>
       <PButton
-        icon
+        icon-only
         :title="t('settings.refresh')"
         :aria-label="t('settings.refresh')"
         @click="refresh"
@@ -288,7 +288,7 @@ const reveal = (path: string) => {
             <PToggle :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
 
             <PButton
-              icon
+              icon-only
               size="xs"
               variant="ghost"
               :title="t('settings.commands.reveal')"
@@ -299,7 +299,7 @@ const reveal = (path: string) => {
             </PButton>
 
             <PButton
-              icon
+              icon-only
               size="xs"
               variant="ghost"
               class="text-red-900"
@@ -335,7 +335,7 @@ const reveal = (path: string) => {
 
             <template #default>
               <PButton
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 :title="t('settings.commands.reveal')"

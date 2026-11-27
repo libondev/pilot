@@ -201,7 +201,7 @@ onMounted(() => {
 
       <PEmptyState
         v-if="!modelProviders.length && !modelProvidersError && !modelProvidersLoading"
-        :title="t('settings.providers.emptyTitle')"
+        :heading="t('settings.providers.emptyTitle')"
       >
         <template #icon>
           <ITablerServer class="text-4xl" />
@@ -214,7 +214,7 @@ onMounted(() => {
         v-else-if="modelProviders.length"
         trigger-selector="[data-remove-provider]"
         class="w-full"
-        :title="t('settings.providers.deleteTitle')"
+        :heading="t('settings.providers.deleteTitle')"
         :description="t('settings.providers.deleteDescription', { name: removing?.name ?? '' })"
         :confirm-text="t('settings.providers.deleteConfirm')"
         :cancel-text="t('settings.providers.cancel')"
@@ -251,7 +251,7 @@ onMounted(() => {
                 content-class="whitespace-pre-wrap break-words"
               >
                 <PButton
-                  icon
+                  icon-only
                   size="xs"
                   variant="ghost"
                   :aria-label="testTitle(provider)"
@@ -267,7 +267,7 @@ onMounted(() => {
               </PTooltip>
 
               <PButton
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 :title="t('settings.providers.edit')"
@@ -278,7 +278,7 @@ onMounted(() => {
               </PButton>
 
               <PButton
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 class="text-red-900"

@@ -40,7 +40,7 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
       "
     >
       <PButton
-        icon
+        icon-only
         size="xxs"
         variant="ghost"
         class="hover:bg-gray-alpha-200"
@@ -53,7 +53,7 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
 
       <PButton
         v-if="session.archived"
-        icon
+        icon-only
         size="xxs"
         variant="ghost"
         class="text-red-900 hover:bg-gray-alpha-200"
@@ -67,7 +67,7 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
       </PButton>
 
       <PButton
-        icon
+        icon-only
         size="xxs"
         variant="ghost"
         class="hover:bg-gray-alpha-200"
@@ -92,7 +92,7 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
     >
       <template v-if="container.kind !== 'default'">
         <PButton
-          icon
+          icon-only
           size="xxs"
           variant="ghost"
           data-remove-workspace
@@ -106,7 +106,7 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
         </PButton>
 
         <PButton
-          icon
+          icon-only
           size="xxs"
           variant="ghost"
           class="hover:bg-gray-alpha-200"
@@ -119,7 +119,7 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
       </template>
 
       <PButton
-        icon
+        icon-only
         size="xxs"
         variant="ghost"
         class="hover:bg-gray-alpha-200"

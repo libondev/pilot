@@ -31,7 +31,7 @@ const apply = async () => {
   <PModal
     width="440px"
     :model-value="open"
-    :title="$t('chat.refreshContext.title')"
+    :heading="$t('chat.refreshContext.title')"
     :subtitle="$t('chat.refreshContext.description')"
     @update:model-value="emit('close')"
   >

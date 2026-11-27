@@ -428,7 +428,7 @@ onMounted(() => {
         <div class="mb-2 flex items-center justify-between">
           <p class="text-xs text-foreground-secondary">{{ t('settings.hooks.recordsTitle') }}</p>
           <PButton
-            icon
+            icon-only
             size="xs"
             variant="ghost"
             :disabled="!hooks.records.length"

@@ -82,7 +82,7 @@ const apply = async (restore: ChatRollbackRestore) => {
   <PModal
     width="520px"
     :model-value="Boolean(target)"
-    :title="t('chat.rollbackConfirm.title')"
+    :heading="t('chat.rollbackConfirm.title')"
     :subtitle="t('chat.rollbackConfirm.description')"
     @update:model-value="emit('close')"
   >

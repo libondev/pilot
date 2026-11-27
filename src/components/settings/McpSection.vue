@@ -161,7 +161,7 @@ onMounted(() => {
         {{ t('settings.mcp.loading') }}
       </p>
 
-      <PEmptyState v-if="empty" :title="t('settings.mcp.emptyTitle')">
+      <PEmptyState v-if="empty" :heading="t('settings.mcp.emptyTitle')">
         <template #icon>
           <ITablerPlug class="text-4xl" />
         </template>
@@ -173,7 +173,7 @@ onMounted(() => {
         v-else-if="mcpServers.length"
         trigger-selector="[data-remove-server]"
         class="w-full"
-        :title="t('settings.mcp.deleteTitle')"
+        :heading="t('settings.mcp.deleteTitle')"
         :description="t('settings.mcp.deleteDescription', { name: removing?.id ?? '' })"
         :confirm-text="t('settings.mcp.deleteConfirm')"
         :cancel-text="t('settings.mcp.cancel')"
@@ -216,7 +216,7 @@ onMounted(() => {
               />
 
               <PButton
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 :disabled="busy[server.id] || isDisabled(server)"
@@ -228,7 +228,7 @@ onMounted(() => {
               </PButton>
 
               <PButton
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 :title="t('settings.mcp.edit')"
@@ -239,7 +239,7 @@ onMounted(() => {
               </PButton>
 
               <PButton
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 class="text-red-900"

@@ -32,7 +32,7 @@ const copy = () => api?.chat.copyImage(props.messageId, props.image.id).catch(()
         class="end-2 top-2 absolute flex gap-1 opacity-0 transition-opacity group-hover/image:opacity-100 focus-within:opacity-100"
       >
         <PButton
-          icon
+          icon-only
           size="xxs"
           variant="ghost"
           class="bg-background-100/90 rounded-full"
@@ -43,7 +43,7 @@ const copy = () => api?.chat.copyImage(props.messageId, props.image.id).catch(()
         </PButton>
 
         <PButton
-          icon
+          icon-only
           size="xxs"
           variant="ghost"
           class="bg-background-100/90 rounded-full"

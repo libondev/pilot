@@ -332,12 +332,12 @@ onMounted(() => void load())
           />
 
           <div v-else class="flex-1 flex items-center justify-center p-4 text-center">
-            <PText secondary class="text-xs">{{ t('rightPanel.changes.noDiff') }}</PText>
+            <PText variant="secondary" class="text-xs">{{ t('rightPanel.changes.noDiff') }}</PText>
           </div>
         </template>
 
         <div v-else class="flex-1 flex items-center justify-center p-4 text-center">
-          <PText secondary class="text-xs">{{ t('rightPanel.changes.pick') }}</PText>
+          <PText variant="secondary" class="text-xs">{{ t('rightPanel.changes.pick') }}</PText>
         </div>
       </div>
     </div>

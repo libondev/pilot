@@ -415,8 +415,8 @@ const save = async () => {
     closeable
     width="36rem"
     content-class="scrollbar-gutter-stable"
-    :title="provider ? t('settings.providers.editTitle') : t('settings.providers.addTitle')"
-    :close-on-click-overlay="false"
+    :heading="provider ? t('settings.providers.editTitle') : t('settings.providers.addTitle')"
+    :close-on-outside-click="false"
     :close-on-press-escape="!saving"
   >
     <div class="space-y-4 -me-1.5">
@@ -505,7 +505,7 @@ const save = async () => {
 
           <PButton
             v-if="existingCredential"
-            icon
+            icon-only
             variant="ghost"
             class="text-red-900"
             :title="savedKeyAction"
@@ -568,7 +568,7 @@ const save = async () => {
         :expand="headersOpen"
         @toggle="headersOpen = !headersOpen"
       >
-        <template #title>
+        <template #heading>
           <div class="flex gap-1.5 min-h-5 items-center">
             <span class="ps-1">{{ t('settings.providers.form.headers') }}</span>
 

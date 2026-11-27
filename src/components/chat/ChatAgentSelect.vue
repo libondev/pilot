@@ -129,7 +129,7 @@ const change = (value: unknown) => {
       :match-width="false"
       :max-width="320"
       class="w-max text-[0.8125rem]"
-      :filter-placeholder="t('chat.mention.search')"
+      :search-placeholder="t('chat.mention.search')"
       :model-value="agentId ?? ''"
       :options="options"
       :disabled="!isDraft"

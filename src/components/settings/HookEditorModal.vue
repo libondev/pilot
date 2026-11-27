@@ -48,8 +48,8 @@ const save = () => {
     v-model="open"
     closeable
     width="48rem"
-    :title="t(`settings.hooks.form.${isNew ? 'addTitle' : 'editTitle'}`)"
-    :close-on-click-overlay="false"
+    :heading="t(`settings.hooks.form.${isNew ? 'addTitle' : 'editTitle'}`)"
+    :close-on-outside-click="false"
   >
     <div class="max-h-[70vh] overflow-y-auto p-1">
       <p class="mb-2 text-xs text-foreground-secondary">

@@ -63,16 +63,16 @@ const answerLimit = async (decision: ChatLimitDecision) => {
     role="region"
     :aria-label="$t('chat.todos.title')"
   >
-    <PTodoList readonly :options="todos" :title="$t('chat.todos.title')" />
+    <PTodoList readonly :options="todos" :heading="$t('chat.todos.title')" />
   </section>
 
   <PModal
     :model-value="Boolean(pause)"
-    :title="$t('chat.pause.title')"
+    :heading="$t('chat.pause.title')"
     :subtitle="$t('chat.pause.extensions', { left: pause?.extensionsLeft })"
     :closeable="false"
     :close-on-press-escape="false"
-    :close-on-click-overlay="false"
+    :close-on-outside-click="false"
     width="420px"
   >
     <div v-if="pause" class="text-sm">

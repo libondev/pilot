@@ -818,7 +818,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         </span>
 
         <PButton
-          icon
+          icon-only
           size="xxs"
           variant="ghost"
           :title="t('chat.queueSendNow')"
@@ -828,7 +828,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         </PButton>
 
         <PButton
-          icon
+          icon-only
           size="xxs"
           variant="ghost"
           :title="t('chat.queueEdit')"
@@ -838,7 +838,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         </PButton>
 
         <PButton
-          icon
+          icon-only
           size="xxs"
           variant="ghost"
           :title="t('chat.queueRemove')"
@@ -856,7 +856,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       <span class="flex-1 truncate">{{ t('chat.editingNotice') }}</span>
 
       <PButton
-        icon
+        icon-only
         size="xxs"
         variant="ghost"
         :title="t('chat.editCancel')"
@@ -883,7 +883,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         </button>
 
         <PButton
-          icon
+          icon-only
           size="xxs"
           class="absolute -top-1.5 -end-1.5 size-5 rounded-full bg-background-100 border"
           :title="t('chat.removeImage')"
@@ -893,7 +893,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         </PButton>
       </div>
 
-      <PImagePreview ref="previewRef" variant="viewer" :data="previewItems" />
+      <PImagePreview ref="previewRef" mode="viewer" :data="previewItems" />
     </div>
 
     <p v-if="hookNotice" class="px-1 text-xs text-red-900">
@@ -969,7 +969,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
     <div class="flex items-center gap-1">
       <PMenu position="top-start" :options="insertEntries" @change="openInsert">
-        <PButton icon variant="ghost" class="rounded-bl-lg" :title="t('chat.insert.label')">
+        <PButton icon-only variant="ghost" class="rounded-bl-lg" :title="t('chat.insert.label')">
           <ITablerPlus />
         </PButton>
 

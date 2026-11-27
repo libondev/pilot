@@ -130,7 +130,7 @@ const openFile = () => {
         />
 
         <div v-else class="flex-1 flex items-center justify-center p-4 text-center">
-          <PText secondary class="text-xs">{{ t('rightPanel.turnDiff.noDiff') }}</PText>
+          <PText variant="secondary" class="text-xs">{{ t('rightPanel.turnDiff.noDiff') }}</PText>
         </div>
       </template>
     </div>

@@ -203,7 +203,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
             @update:model-value="changeHandlerType(index, $event)"
           />
           <PButton
-            icon
+            icon-only
             variant="ghost"
             class="text-red-900"
             :aria-label="t(label('removeHandler'))"

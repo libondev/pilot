@@ -431,8 +431,8 @@ const setInstructionScope = (value: unknown) => {
     closeable
     width="42rem"
     content-class="scrollbar-gutter-stable"
-    :title="title"
-    :close-on-click-overlay="false"
+    :heading="title"
+    :close-on-outside-click="false"
     :close-on-press-escape="!saving"
   >
     <div v-if="draft" class="space-y-4 -me-1.5">

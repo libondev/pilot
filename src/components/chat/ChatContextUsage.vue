@@ -160,7 +160,7 @@ onBeforeUnmount(() => {
     content-class="p-2 bg-background-100 shadow-border-menu rounded-xl text-xs w-56"
     @show="loadCatalogCosts"
   >
-    <PButton variant="ghost" icon>
+    <PButton variant="ghost" icon-only>
       <PGauge :model-value="percent" size="xs" :colors="contextGaugeColors" />
     </PButton>
 
@@ -199,7 +199,7 @@ onBeforeUnmount(() => {
 
           <PButton
             v-if="canReview"
-            icon
+            icon-only
             size="xs"
             :full-width="!canOfferCompact"
             :title="t('chat.context.details')"

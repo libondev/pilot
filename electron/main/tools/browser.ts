@@ -381,6 +381,7 @@ export const browserModule = defineTool({
     'Drive the browser built into Pilot: the Chromium windows the app already contains, with the pages a person signs into inside this app.',
     'navigate opens a page and returns the tab id; snapshot lists what can be clicked or filled with a ref per control, and click, fill, type, press, scroll, upload, wait_for, back and forward act on that tab.',
     'Pass `tab` to keep working in one of several tabs; action "tabs" lists this conversation\'s tabs, opens a new one, selects one or closes one. A page that opens a window gets a window of its own.',
+    'A tab used in the last ten minutes keeps its page; one left alone closes it and reloads at the same URL when a tool works in it again. A conversation keeps at most four pages, and the fifth closes the one used longest ago.',
     'Take a snapshot before acting and again after anything changes the page: a ref belongs to the page as it was, and a navigation discards it.',
     'A file input is filled with action "upload" and a workspace path — never with a click, which would open the system dialog.',
     'action "console" and action "network" record what the page logs or what it requests: nothing is recorded until start, and read returns only what arrived since the sequence number you pass.',

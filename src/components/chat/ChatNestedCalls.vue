@@ -57,7 +57,7 @@ const durationOf = (call: ChatNestedCall) => {
 <template>
   <PToolCall
     variant="simple"
-    :title="part.name"
+    :heading="part.name"
     :status="toolStatus(part, streaming)"
     :input="part.input"
     :output="part.output"

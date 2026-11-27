@@ -93,7 +93,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
     v-if="part.type === 'thinking'"
     variant="simple"
     shimmer-variant="tonic"
-    :title="thinkingTitle"
+    :heading="thinkingTitle"
     :expand="false"
     :streaming="live"
   >
@@ -103,7 +103,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
   <PApprovalCard
     v-else-if="pendingApproval"
     :aria-label="approvalTitle"
-    :title="approvalTitle"
+    :heading="approvalTitle"
     :description="t(`chat.approval.reasons.${approval!.reason}`)"
     :command="approval!.command"
     :variant="approval!.reason === 'dangerous' ? 'error' : 'warning'"
@@ -124,7 +124,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
     <PToolCall
       v-else
       variant="simple"
-      :title="part.name"
+      :heading="part.name"
       :status="toolStatus(part, streaming)"
       :input="part.input"
       :output="part.output"

@@ -139,7 +139,7 @@ const headingOf = useGroupTitle()
   >
     <template #actions>
       <PButton
-        icon
+        icon-only
         :title="t('settings.refresh')"
         :aria-label="t('settings.refresh')"
         @click="refresh"
@@ -211,7 +211,7 @@ const headingOf = useGroupTitle()
               />
 
               <PButton
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 :title="t('settings.instructions.reveal')"
@@ -222,7 +222,7 @@ const headingOf = useGroupTitle()
               </PButton>
 
               <PButton
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 :title="t('settings.preview')"
@@ -233,7 +233,7 @@ const headingOf = useGroupTitle()
               </PButton>
 
               <PButton
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 class="text-red-900"
@@ -282,7 +282,7 @@ const headingOf = useGroupTitle()
 
             <template #default>
               <PButton
-                icon
+                icon-only
                 size="xs"
                 variant="ghost"
                 :title="t('settings.preview')"

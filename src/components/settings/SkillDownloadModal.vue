@@ -150,9 +150,9 @@ const install = async () => {
     closeable
     width="36rem"
     content-class="scrollbar-gutter-stable"
-    :title="t('settings.skills.download.title')"
+    :heading="t('settings.skills.download.title')"
     :subtitle="t('settings.skills.download.subtitle')"
-    :close-on-click-overlay="false"
+    :close-on-outside-click="false"
     :close-on-press-escape="!installing && !scanning"
   >
     <div class="space-y-4">

@@ -86,7 +86,7 @@ const apply = async () => {
     width="560px"
     :loading="loading"
     :model-value="true"
-    :title="t('chat.discard.title')"
+    :heading="t('chat.discard.title')"
     :subtitle="t('chat.discard.description')"
     @update:model-value="emit('done')"
   >

@@ -186,11 +186,11 @@ const save = async () => {
     v-model="open"
     closeable
     width="40rem"
-    auto-focus-element=".cm-content"
+    initial-focus=".cm-content"
     content-class="scrollbar-gutter-stable"
-    :title="server ? t('settings.mcp.editTitle') : t('settings.mcp.paste.title')"
+    :heading="server ? t('settings.mcp.editTitle') : t('settings.mcp.paste.title')"
     :subtitle="server ? t('settings.mcp.editSubtitle') : t('settings.mcp.paste.subtitle')"
-    :close-on-click-overlay="false"
+    :close-on-outside-click="false"
     :close-on-press-escape="!saving"
   >
     <div class="relative pxd-input--border h-64 overflow-hidden rounded-md bg-background-100">

@@ -489,7 +489,7 @@ onMounted(() => {
 
       <PButton
         v-if="canInspectSession"
-        icon
+        icon-only
         size="xs"
         variant="ghost"
         class="text-gray-900"
@@ -502,7 +502,7 @@ onMounted(() => {
 
       <PMenu position="bottom-end" :options="headerActions" @change="runHeaderAction">
         <PButton
-          icon
+          icon-only
           size="xs"
           variant="ghost"
           class="text-gray-900"
@@ -617,7 +617,7 @@ onMounted(() => {
               >
                 <template v-if="hasVariants(item)">
                   <PButton
-                    icon
+                    icon-only
                     size="xxs"
                     variant="ghost"
                     :disabled="switchingVariant || chatStreaming"
@@ -632,7 +632,7 @@ onMounted(() => {
                   </span>
 
                   <PButton
-                    icon
+                    icon-only
                     size="xxs"
                     variant="ghost"
                     :disabled="switchingVariant || chatStreaming"
@@ -655,7 +655,7 @@ onMounted(() => {
 
                 <PButton
                   v-if="canRegenerate(item)"
-                  icon
+                  icon-only
                   size="xxs"
                   variant="ghost"
                   :disabled="regenerating"
@@ -667,7 +667,7 @@ onMounted(() => {
 
                 <PButton
                   v-if="canContinue(item)"
-                  icon
+                  icon-only
                   size="xxs"
                   variant="ghost"
                   :disabled="continuing"
@@ -679,7 +679,7 @@ onMounted(() => {
 
                 <PButton
                   v-if="canForkReply(item)"
-                  icon
+                  icon-only
                   size="xxs"
                   variant="ghost"
                   :disabled="forkingSeq !== undefined"
@@ -708,7 +708,7 @@ onMounted(() => {
             <template v-else-if="item.role === 'user'" #footer>
               <PButton
                 v-if="canRewind"
-                icon
+                icon-only
                 size="xxs"
                 variant="ghost"
                 class="text-gray-900"
@@ -720,7 +720,7 @@ onMounted(() => {
 
               <PButton
                 v-if="canEditPrompt(item)"
-                icon
+                icon-only
                 size="xxs"
                 variant="ghost"
                 class="text-gray-900"
@@ -774,7 +774,7 @@ onMounted(() => {
 
     <PLoadingMask v-if="chatLoading" :text="t('chat.loading')" />
 
-    <PImagePreview ref="imageViewer" variant="viewer" :data="imageViewerItems" />
+    <PImagePreview ref="imageViewer" mode="viewer" :data="imageViewerItems" />
   </section>
 </template>
 

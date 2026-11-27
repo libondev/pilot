@@ -35,7 +35,7 @@ const setDontAsk = (value: unknown) => {
   <PModal
     width="460px"
     :model-value="open"
-    :title="$t('chat.modelSwitch.title')"
+    :heading="$t('chat.modelSwitch.title')"
     :subtitle="$t('chat.modelSwitch.description', { count: messageCount, model: modelLabel })"
     @update:model-value="emit('close')"
   >

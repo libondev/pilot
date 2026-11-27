@@ -297,7 +297,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
       <span class="text-[13px] flex-1 text-foreground-secondary">{{ $t('chat.workspace') }}</span>
 
       <PButton
-        icon
+        icon-only
         size="xs"
         variant="ghost"
         class="text-gray-900"
@@ -309,7 +309,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
       </PButton>
 
       <PButton
-        icon
+        icon-only
         size="xs"
         variant="ghost"
         class="text-gray-900"
@@ -321,7 +321,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
       </PButton>
 
       <PToggleButton
-        icon
+        icon-only
         size="xs"
         variant="ghost"
         data-press-ok
@@ -339,7 +339,7 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
       <PConfirmPopover
         trigger-selector="[data-remove-workspace], [data-remove-session]"
         class="w-full"
-        :title="removing?.kind === 'session' ? t('chat.deleteChat') : t('chat.removeWorkspace')"
+        :heading="removing?.kind === 'session' ? t('chat.deleteChat') : t('chat.removeWorkspace')"
         :description="
           removing?.kind === 'session'
             ? t('chat.deleteChatDescription')

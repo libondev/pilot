@@ -301,7 +301,7 @@ const setCost = (
     <div v-for="(model, index) in models" :key="index" class="space-y-1.5">
       <div class="flex items-center gap-2">
         <PButton
-          icon
+          icon-only
           variant="ghost"
           :aria-label="$t('settings.providers.form.toggleLimits')"
           :aria-expanded="expanded.has(model)"
@@ -330,7 +330,7 @@ const setCost = (
         </div>
 
         <PButton
-          icon
+          icon-only
           variant="ghost"
           class="text-red-900"
           :disabled="models.length === 1"

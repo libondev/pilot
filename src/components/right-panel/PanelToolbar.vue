@@ -32,7 +32,7 @@ const wrapped = computed({
 
     <PButton
       v-if="props.openable !== undefined"
-      icon
+      icon-only
       size="xxs"
       variant="ghost"
       :disabled="!props.openable"
@@ -46,7 +46,7 @@ const wrapped = computed({
     <PToggleButton
       v-if="props.wrap !== false"
       v-model="wrapped"
-      icon
+      icon-only
       size="xxs"
       variant="ghost"
       :aria-pressed="wrapped"
@@ -58,7 +58,7 @@ const wrapped = computed({
     </PToggleButton>
 
     <PButton
-      icon
+      icon-only
       size="xxs"
       variant="ghost"
       data-press-ok

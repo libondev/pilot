@@ -538,7 +538,7 @@ const revoke = (rule: ApprovalRule) => {
       >
         <template #default>
           <PButton
-            icon
+            icon-only
             size="sm"
             variant="ghost"
             :title="t('settings.tools.bulk.always')"
@@ -548,7 +548,7 @@ const revoke = (rule: ApprovalRule) => {
             <ITablerBolt class="size-4" />
           </PButton>
           <PButton
-            icon
+            icon-only
             size="sm"
             variant="ghost"
             :title="t('settings.tools.bulk.lazy')"
@@ -558,7 +558,7 @@ const revoke = (rule: ApprovalRule) => {
             <ITablerPackage class="size-4" />
           </PButton>
           <PButton
-            icon
+            icon-only
             size="sm"
             variant="ghost"
             :title="t('settings.tools.bulk.reset')"
@@ -611,7 +611,7 @@ const revoke = (rule: ApprovalRule) => {
                 v-for="option in modeOptions"
                 :key="option.value"
                 :value="option.value"
-                icon
+                icon-only
                 :title="option.label"
                 :aria-label="option.label"
               >
@@ -654,7 +654,7 @@ const revoke = (rule: ApprovalRule) => {
                   v-for="option in modeOptions"
                   :key="option.value"
                   :value="option.value"
-                  icon
+                  icon-only
                   :title="option.label"
                   :aria-label="option.label"
                 >

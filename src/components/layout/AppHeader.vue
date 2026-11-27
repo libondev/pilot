@@ -98,7 +98,7 @@ onBeforeUnmount(() => observer?.disconnect())
     @dragstart.prevent
   >
     <PButton
-      icon
+      icon-only
       variant="ghost"
       data-press-ok
       :aria-label="sidebarVisible ? $t('header.hideSidebar') : $t('header.showSidebar')"
@@ -127,7 +127,7 @@ onBeforeUnmount(() => observer?.disconnect())
     <span class="text-sm font-medium truncate ps-0.5 flex-1 text-foreground">{{ title }}</span>
 
     <PButton
-      icon
+      icon-only
       variant="ghost"
       data-press-ok
       :aria-label="rightVisible ? $t('header.hideRightPanel') : $t('header.showRightPanel')"

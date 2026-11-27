@@ -43,6 +43,11 @@ const navigationTimeoutMs = 30_000
 const settleTimeoutMs = 4_000
 // A window a page opened sits over its opener, so it is popup-sized.
 const popupViewport = { width: 1024, height: 760 }
+// A page left alone this long gives its renderer back; the next use reloads it where it was.
+const tabIdleMs = 10 * 60 * 1000
+// Each page is a renderer of its own, so a conversation keeps four and loses the one used longest ago.
+const maxTabsPerSession = 4
+const sweepIntervalMs = 60 * 1000
 
 type Inspect = {
   ok: boolean
@@ -72,6 +77,11 @@ type Tab = {
   popups: string[]
   // The last navigation refused, said back to the model.
   refused: string
+  // Kept while the page is asleep, when there is no contents to ask.
+  url: string
+  title: string
+  // When a tool last worked in this tab; the sweep and the cap are about this.
+  touchedAt: number
   pendingUrl?: string
   // Opt-in: Runtime.enable is observable from the page.
   console: Capture<ConsoleEntry>
@@ -118,7 +128,10 @@ const entryTextLimit = 2_000
 
 const tabs = new Map<string, Tab>()
 const activeBySession = new Map<string, string>()
+// A page that is loading after waking: the first command waits for it, or it would run in about:blank.
+const waking = new WeakMap<WebContents, Promise<unknown>>()
 let counter = 0
+let sweeper: ReturnType<typeof setInterval> | null = null
 
 // Its own storage: a page here never sees Pilot's own, and sign-ins outlive a restart.
 const partition = 'persist:pilot-browser'
@@ -171,6 +184,22 @@ const contentsOf = (tab: Tab) => {
   return contents
 }
 
+/** Absent for a page asleep: its tab is still open, its renderer is not. */
+const liveContents = (tab: Tab) => {
+  const contents = tab.view ? tab.view.webContents : tab.window?.webContents
+
+  return contents && !contents.isDestroyed() ? contents : null
+}
+
+const remember = (tab: Tab) => {
+  const contents = liveContents(tab)
+
+  if (contents) {
+    tab.url = contents.getURL()
+    tab.title = contents.getTitle()
+  }
+}
+
 const tabOf = (id: string, sessionId?: string) => {
   const tab = tabs.get(id)
 
@@ -185,7 +214,29 @@ const tabOf = (id: string, sessionId?: string) => {
   return tab
 }
 
-const targetOf = (sessionId: string, id?: string) => {
+const wakeTab = (tab: Tab) => {
+  if (liveContents(tab)) {
+    return
+  }
+
+  const view = new WebContentsView({ webPreferences: browserPreferences })
+
+  tab.view = view
+  wire(tab)
+  waking.set(
+    view.webContents,
+    view.webContents.loadURL(tab.url || 'about:blank').catch(() => undefined),
+  )
+}
+
+const awakened = (tab: Tab) => {
+  tab.touchedAt = Date.now()
+  wakeTab(tab)
+
+  return tab
+}
+
+const pinpoint = (sessionId: string, id?: string) => {
   if (id) {
     return tabOf(id, sessionId)
   }
@@ -201,11 +252,16 @@ const targetOf = (sessionId: string, id?: string) => {
   )
 }
 
+const targetOf = (sessionId: string, id?: string) => awakened(pinpoint(sessionId, id))
+
+// Asleep is still open: only a destroyed page or window is gone.
+const usable = (tab: Tab) => !tab.window?.isDestroyed() && !tab.view?.webContents.isDestroyed()
+
 const ensureTab = (sessionId: string, id: string) => {
   const existing = tabs.get(id)
 
-  return existing && !existing.window?.isDestroyed() && !existing.view?.webContents.isDestroyed()
-    ? tabOf(id, sessionId)
+  return existing && usable(existing)
+    ? awakened(tabOf(id, sessionId))
     : createTab({ sessionId, id })
 }
 
@@ -213,9 +269,7 @@ const ensureActiveTab = (sessionId: string) => {
   const active = activeBySession.get(sessionId)
   const tab = active ? tabs.get(active) : undefined
 
-  return tab && !tab.window?.isDestroyed() && !tab.view?.webContents.isDestroyed()
-    ? tab
-    : createTab({ sessionId })
+  return tab && usable(tab) ? awakened(tab) : createTab({ sessionId })
 }
 
 const attached = (contents: WebContents) => {
@@ -234,12 +288,16 @@ const attached = (contents: WebContents) => {
 
 const send = async <T>(contents: WebContents, method: string, params?: Record<string, unknown>) => {
   attached(contents)
+  await waking.get(contents)
 
   return (await contents.debugger.sendCommand(method, params)) as T
 }
 
-const runInPage = async <T>(contents: WebContents, code: string) =>
-  (await contents.executeJavaScriptInIsolatedWorld(browserWorldId, [{ code }])) as T
+const runInPage = async <T>(contents: WebContents, code: string) => {
+  await waking.get(contents)
+
+  return (await contents.executeJavaScriptInIsolatedWorld(browserWorldId, [{ code }])) as T
+}
 
 const settle = (contents: WebContents, ms: number) =>
   new Promise<void>((resolve) => {
@@ -542,6 +600,33 @@ const forgetTab = (tab: Tab) => {
   }
 }
 
+/**
+ * What a page needs once, whether it is adopted or woken again: the capture, the guards and the
+ * DevTools session. A new page starts with none of them.
+ */
+const wire = (tab: Tab) => {
+  // Every captured event lands here; a page that breaks one must not break the tab
+  contentsOf(tab).debugger.on('message', (_event, method, params) => {
+    try {
+      collect(tab, method, params as Record<string, unknown>)
+    } catch (error) {
+      logError('browser', `failed to record ${method}`, error)
+    }
+  })
+
+  guardContents(tab)
+  attached(contentsOf(tab))
+
+  // A page that woke again starts with the domains the one before it had enabled still off.
+  if (tab.console.enabled) {
+    void send(contentsOf(tab), 'Runtime.enable').catch(() => undefined)
+  }
+
+  if (tab.network.enabled) {
+    void send(contentsOf(tab), 'Network.enable').catch(() => undefined)
+  }
+}
+
 const adopt = (
   sessionId: string,
   options: { id?: string; active: boolean; view?: WebContentsViewType; window?: BrowserWindowType },
@@ -554,6 +639,9 @@ const adopt = (
     ...(options.window ? { window: options.window } : {}),
     popups: [],
     refused: '',
+    url: '',
+    title: '',
+    touchedAt: Date.now(),
     console: { entries: [], seq: 0, enabled: false, dropped: 0 },
     network: { entries: [], seq: 0, enabled: false, dropped: 0, pending: new Map() },
     downloads: [],
@@ -561,22 +649,13 @@ const adopt = (
 
   tabs.set(id, tab)
 
-  // Every captured event lands here; a page that breaks one must not break the tab
-  contentsOf(tab).debugger.on('message', (_event, method, params) => {
-    try {
-      collect(tab, method, params as Record<string, unknown>)
-    } catch (error) {
-      logError('browser', `failed to record ${method}`, error)
-    }
-  })
+  wire(tab)
 
   if (options.active) {
     activeBySession.set(sessionId, id)
   }
 
   options.window?.setMenuBarVisibility(false)
-  guardContents(tab)
-  attached(contentsOf(tab))
 
   const window = options.window
 
@@ -636,6 +715,8 @@ const guardContents = (tab: Tab) => {
 
   contents.on('will-attach-webview', (event) => event.preventDefault())
   contents.on('page-title-updated', (_event, title) => {
+    remember(tab)
+
     if (tab.window && !tab.window.isDestroyed()) {
       tab.window.setTitle(`${title || 'Pilot browser'} — ${tab.id}`)
     }
@@ -645,14 +726,17 @@ const guardContents = (tab: Tab) => {
 
   contents.on('did-start-loading', pushState)
   contents.on('did-stop-loading', () => {
+    remember(tab)
     tab.pendingUrl = undefined
     pushState()
   })
   contents.on('did-navigate', () => {
+    remember(tab)
     tab.pendingUrl = undefined
     pushState()
   })
   contents.on('did-navigate-in-page', () => {
+    remember(tab)
     tab.pendingUrl = undefined
     pushState()
   })
@@ -680,16 +764,18 @@ const createTab = (options: { sessionId: string; id?: string; show?: boolean }) 
     showTab(options.sessionId, tab.id)
   }
 
+  enforceLimit(options.sessionId)
+
   return tab
 }
 
 const tabState = (tab: Tab) => {
-  const contents = contentsOf(tab)
+  const contents = liveContents(tab)
 
   return {
     tab: tab.id,
-    url: contents.getURL(),
-    title: contents.getTitle(),
+    url: contents?.getURL() || tab.url,
+    title: contents?.getTitle() || tab.title,
     visible: tab.view ? mounted === tab.id : Boolean(tab.window?.isVisible()),
   }
 }
@@ -1086,8 +1172,52 @@ const destroyTab = (tab: Tab) => {
   tab.window?.destroy()
 }
 
+/**
+ * A page nobody is looking at gives its renderer back: the tab keeps its identity, its URL and its
+ * title, and the next tool that works in it loads the page again.
+ */
+const sleepTab = (tab: Tab) => {
+  if (!tab.view || mounted === tab.id) {
+    return false
+  }
+
+  remember(tab)
+  tab.view.webContents.close()
+  delete tab.view
+
+  return true
+}
+
+const sweepTabs = () => {
+  const now = Date.now()
+  let slept = false
+
+  for (const tab of tabs.values()) {
+    if (now - tab.touchedAt >= tabIdleMs) {
+      slept = sleepTab(tab) || slept
+    }
+  }
+
+  if (slept) {
+    pushState()
+  }
+}
+
+// The one used longest ago goes: a conversation that opens a fifth page loses the fourth.
+const enforceLimit = (sessionId: string) => {
+  const mine = [...tabs.values()].filter((tab) => tab.sessionId === sessionId && tab.view)
+
+  for (const tab of mine
+    .filter((entry) => mounted !== entry.id && selected !== entry.id)
+    .sort((a, b) => a.touchedAt - b.touchedAt)
+    .slice(0, Math.max(0, mine.length - maxTabsPerSession))) {
+    destroyTab(tab)
+    forgetTab(tab)
+  }
+}
+
 export const closeTab = (sessionId: string, id?: string) => {
-  const tab = targetOf(sessionId, id)
+  const tab = pinpoint(sessionId, id)
 
   destroyTab(tab)
   forgetTab(tab)
@@ -1127,7 +1257,7 @@ export const newTab = (input: { sessionId: string; id?: string; url?: string; sh
 }
 
 export const selectTab = (sessionId: string, id: string) => {
-  const tab = tabOf(id, sessionId)
+  const tab = awakened(tabOf(id, sessionId))
 
   activeBySession.set(sessionId, id)
 
@@ -1144,6 +1274,9 @@ export const selectTab = (sessionId: string, id: string) => {
 export const registerBrowser = (options: { host: () => BrowserWindowType | null }) => {
   appWindowOf = options.host
   appWindow = options.host()
+
+  sweeper ??= setInterval(sweepTabs, sweepIntervalMs)
+  sweeper.unref()
 
   const shown = () => (selected ? tabs.get(selected) : undefined)
 
@@ -1325,6 +1458,13 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
         ? { x: value.x, y: value.y, width: value.width, height: value.height }
         : null
 
+    // The panel is showing again: a page that went to sleep while it was closed comes back here.
+    const tab = selected ? tabs.get(selected) : undefined
+
+    if (bounds && tab) {
+      wakeTab(tab)
+    }
+
     sync()
     pushState()
   })
@@ -1332,6 +1472,11 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
 
 export const disposeBrowser = () => {
   const open = [...tabs.values()]
+
+  if (sweeper) {
+    clearInterval(sweeper)
+    sweeper = null
+  }
 
   tabs.clear()
   activeBySession.clear()
@@ -1341,13 +1486,13 @@ export const disposeBrowser = () => {
 
   for (const tab of open) {
     try {
-      const contents = contentsOf(tab)
+      const contents = liveContents(tab)
 
-      if (contents.debugger.isAttached()) {
+      if (contents?.debugger.isAttached()) {
         contents.debugger.detach()
       }
 
-      contents.close()
+      contents?.close()
     } catch (error) {
       logError('browser', 'failed to close a page', error)
     }
