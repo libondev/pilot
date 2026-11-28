@@ -116,7 +116,7 @@ watch(
   position: absolute;
   top: 50%;
   left: -0.5rem;
-  width: 200%;
+  width: 100vw;
   height: 200%;
   z-index: -1;
   transform: translateY(-50%);

@@ -65,7 +65,10 @@ const labelOf = (row: AgentRow) =>
   (nameCounts.value.get(nameOf(row)) ?? 0) > 1 ? `${nameOf(row)} · ${sourceOf(row)}` : nameOf(row)
 
 const descriptionOf = (row: AgentRow) =>
-  [row.source === 'workspace' ? sourceOf(row) : '', agentDescriptionOf(row) || summaryOf(row.prompt)]
+  [
+    row.source === 'workspace' ? sourceOf(row) : '',
+    agentDescriptionOf(row) || summaryOf(row.prompt),
+  ]
     .filter(Boolean)
     .join(' · ')
 
@@ -103,7 +106,9 @@ const options = computed(() => {
   if (agentId.value && !selectable.value.some((row) => row.id === agentId.value)) {
     options.push({
       value: agentId.value,
-      label: known.value ? nameOf(known.value) : t(loading.value ? 'chat.agent.loading' : 'chat.agent.deleted'),
+      label: known.value
+        ? nameOf(known.value)
+        : t(loading.value ? 'chat.agent.loading' : 'chat.agent.deleted'),
     })
   }
 
@@ -128,7 +133,8 @@ const change = (value: unknown) => {
       :suffix-icon="false"
       :match-width="false"
       :max-width="320"
-      class="w-max text-[0.8125rem]"
+      class="chat-agent-class w-max"
+      trigger-class="text-[0.8125rem]"
       :search-placeholder="t('chat.mention.search')"
       :model-value="agentId ?? ''"
       :options="options"

@@ -32,3 +32,8 @@ pre,
 .font-mono {
   font-family: var(--font-mono);
 }
+
+.pxd-resizable--handle[data-collapsed='true'] {
+  pointer-events: none;
+  opacity: 0;
+}

@@ -247,7 +247,7 @@ onBeforeUnmount(() => {
 
       <PToggleButton
         icon-only
-        size="sm"
+        size="xs"
         :model-value="current?.shared"
         variant="ghost"
         :disabled="!current || (!current.shared && !state.canShare)"

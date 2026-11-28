@@ -561,7 +561,6 @@ onMounted(() => {
             />
           </PBubble>
 
-          <!-- Not memoized by id: a variant switch rewrites this row's parts under the same id -->
           <PBubble
             v-else
             :role="item.role"

@@ -32,7 +32,7 @@ const definitions: BuiltinDefinition[] = [
     name: 'bash',
     create: createBashTool,
     guideline:
-      'Prefer the file tools for changes: a file written by shell redirection, sed, tee or a script is only caught when git sees it, and it cannot be rolled back with the turn.',
+      'Prefer the file tools for changes: a file written by shell redirection, sed, tee or a script is only caught when git sees it, and it cannot be rolled back with the turn. A network command keeps its errors visible (`curl -S`) and retries a reset link (`--retry 3 --retry-all-errors`).',
   },
   { name: 'edit', create: createEditTool },
   { name: 'write', create: createWriteTool },
@@ -100,6 +100,32 @@ const withResolvedPath = (
   }
 }
 
+/**
+ * A command that fails without printing anything hid its own error behind `-s`, `--quiet` or
+ * `>/dev/null`, and the model reads the bare exit code as the whole story. Naming that costs one line.
+ */
+const withSilentFailureHint = (tool: AgentTool<any>): AgentTool<any> => {
+  const execute = tool.execute
+
+  return {
+    ...tool,
+    // Rest args, so the context pi passes as a fifth argument reaches the tool
+    execute: async (...args) => {
+      const result = await execute(...args)
+      const last = result.content.at(-1)
+
+      if (!result.isError || last?.type !== 'text' || !last.text.startsWith('(no output)')) {
+        return result
+      }
+
+      return withNote(
+        result,
+        'The command printed nothing, which -s, --quiet or >/dev/null causes: rerun it without them to read the error.',
+      )
+    },
+  }
+}
+
 // Declared up front by default: pi's file tools are few and almost always useful
 export const builtinModules: ToolModule[] = definitions.map((definition) => ({
   name: definition.name,
@@ -112,11 +138,13 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
     const env = host.env
     const tool =
       definition.name === 'bash'
-        ? createBashTool(
-            host.cwd,
-            // Windows hands the shell a script through the command line, which rewrites its
-            // backslashes; this reads it from a file instead, and fixes the output code page
-            bashToolOptions(typeof env === 'function' ? env : () => env ?? {}),
+        ? withSilentFailureHint(
+            createBashTool(
+              host.cwd,
+              // Windows hands the shell a script through the command line, which rewrites its
+              // backslashes; this reads it from a file instead, and fixes the output code page
+              bashToolOptions(typeof env === 'function' ? env : () => env ?? {}),
+            ),
           )
         : definition.create(host.cwd)
 

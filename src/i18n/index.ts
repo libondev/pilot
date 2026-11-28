@@ -51,6 +51,7 @@ export const i18n = createI18n({
         hour: 'numeric',
         minute: '2-digit',
       },
+      sourceDate: { year: 'numeric', month: 'short', day: 'numeric' },
     },
     'zh-CN': {
       messageTime: {
@@ -68,6 +69,7 @@ export const i18n = createI18n({
         minute: '2-digit',
         hour12: false,
       },
+      sourceDate: { year: 'numeric', month: 'numeric', day: 'numeric' },
     },
   },
 })

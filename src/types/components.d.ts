@@ -128,6 +128,8 @@ declare module 'vue' {
     PCopyButton: typeof import('pxd/components/copy-button')['default']
     PEffortSlider: typeof import('pxd/components/effort-slider')['default']
     PEmptyState: typeof import('pxd/components/empty-state')['default']
+    PForm: typeof import('pxd/components/form')['default']
+    PFormItem: typeof import('pxd/components/form-item')['default']
     PGauge: typeof import('pxd/components/gauge')['default']
     PImagePreview: typeof import('pxd/components/image-preview')['default']
     PInput: typeof import('pxd/components/input')['default']

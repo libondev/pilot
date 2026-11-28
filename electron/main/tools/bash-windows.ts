@@ -3,6 +3,7 @@ import { getShellConfig } from '@earendil-works/pi-coding-agent'
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { withSystemProxy } from './proxy-env.js'
 
 /**
  * What Windows adds to a bash call, and why it cannot be left to the shell.
@@ -88,11 +89,11 @@ export const bashToolOptions = (env: () => Record<string, string>): BashToolOpti
       return {
         ...ctx,
         command: scripted?.command ?? ctx.command,
-        env: {
+        env: withSystemProxy({
           ...ctx.env,
           ...env(),
           ...(scripted ? { [scriptVariable]: scripted.script } : {}),
-        },
+        }),
       }
     },
   }

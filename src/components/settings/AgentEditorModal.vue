@@ -3,7 +3,7 @@ import type { Agent, AgentRow } from '../../../shared/agents/profile.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { agentToolModeValues, emptyAgentProfile } from '../../../shared/agents/profile.js'
 import { parseModelValue, modelValueOf, sameModel } from '../../../shared/chat/chat.js'
 import {
@@ -34,7 +34,8 @@ const open = defineModel<boolean>('open', { required: true })
 
 const { t, te } = useI18n()
 
-const draft = ref<Agent | null>(null)
+// Every edit replaces the draft; shallow keeps what PForm clones free of nested proxies
+const draft = shallowRef<Agent | null>(null)
 const saving = ref(false)
 const error = ref('')
 
@@ -86,7 +87,7 @@ const blank = (): Agent => ({
 const prepare = async () => {
   const agent = props.agent
   const preset = props.preset
-  const source = agent ?? preset
+  const source = plain(agent ?? preset)
 
   draft.value = source
     ? {
@@ -435,23 +436,27 @@ const setInstructionScope = (value: unknown) => {
     :close-on-outside-click="false"
     :close-on-press-escape="!saving"
   >
-    <div v-if="draft" class="space-y-4 -me-1.5">
+    <PForm v-if="draft" :model="draft" :disabled="!writable" class="space-y-4 -me-1.5">
       <div v-if="isNew" class="grid grid-cols-2 gap-3">
-        <label class="block">
-          <span class="mbe-1.5 block text-xs font-medium text-foreground">
-            {{ t('settings.agents.target.label') }}
-          </span>
+        <PFormItem>
+          <template #label>
+            <span class="text-xs font-medium text-foreground">
+              {{ t('settings.agents.target.label') }}
+            </span>
+          </template>
 
           <PSelect v-model="scope" class="w-full" :options="scopeOptions" />
-        </label>
+        </PFormItem>
 
-        <label v-if="scope === 'workspace'" class="block">
-          <span class="mbe-1.5 block text-xs font-medium text-foreground">
-            {{ t('settings.agents.target.workspaceLabel') }}
-          </span>
+        <PFormItem v-if="scope === 'workspace'">
+          <template #label>
+            <span class="text-xs font-medium text-foreground">
+              {{ t('settings.agents.target.workspaceLabel') }}
+            </span>
+          </template>
 
           <PSelect v-model="workspaceId" class="w-full" :options="workspaceOptions" />
-        </label>
+        </PFormItem>
       </div>
 
       <p
@@ -464,223 +469,230 @@ const setInstructionScope = (value: unknown) => {
       <PNote v-if="workspaceMissing" :text="t('settings.agents.target.workspaceMissing')" />
 
       <div class="grid gap-4 sm:grid-cols-2">
-        <label class="block">
-          <span class="mbe-1.5 flex items-center gap-1 text-xs font-medium text-foreground">
-            {{ t('settings.agents.name.label') }}
-            <InfoHint
-              :label="t('settings.agents.name.label')"
-              :text="t('settings.agents.name.hint')"
-            />
-          </span>
+        <PFormItem>
+          <template #label>
+            <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+              {{ t('settings.agents.name.label') }}
+              <InfoHint
+                :label="t('settings.agents.name.label')"
+                :text="t('settings.agents.name.hint')"
+              />
+            </span>
+          </template>
 
           <PInput
             :model-value="draft.name"
             :max-length="120"
-            :disabled="!writable"
             :placeholder="t('settings.agents.name.placeholder')"
             @update:model-value="setText('name', $event)"
           />
-        </label>
+        </PFormItem>
 
-        <label class="block">
-          <span class="mbe-1.5 flex items-center gap-1 text-xs font-medium text-foreground">
-            {{ t('settings.agents.model.label') }}
-            <InfoHint
-              :label="t('settings.agents.model.label')"
-              :text="t('settings.agents.model.hint')"
-            />
-          </span>
+        <PFormItem>
+          <template #label>
+            <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+              {{ t('settings.agents.model.label') }}
+              <InfoHint
+                :label="t('settings.agents.model.label')"
+                :text="t('settings.agents.model.hint')"
+              />
+            </span>
+          </template>
 
           <PSelect
             class="w-full"
             :model-value="draftModelValue"
             :options="modelOptions"
-            :disabled="!writable"
             @update:model-value="setModel"
           />
-        </label>
+        </PFormItem>
       </div>
 
-      <label class="block">
-        <span class="mbe-1.5 flex items-center gap-1 text-xs font-medium text-foreground">
-          {{ t('settings.agents.description.label') }}
-          <InfoHint
-            :label="t('settings.agents.description.label')"
-            :text="t('settings.agents.description.hint')"
-          />
-        </span>
+      <PFormItem>
+        <template #label>
+          <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+            {{ t('settings.agents.description.label') }}
+            <InfoHint
+              :label="t('settings.agents.description.label')"
+              :text="t('settings.agents.description.hint')"
+            />
+          </span>
+        </template>
 
         <PInput
           :model-value="draft.description"
           :max-length="500"
-          :disabled="!writable"
           :placeholder="t('settings.agents.description.placeholder')"
           @update:model-value="setText('description', $event)"
         />
-      </label>
+      </PFormItem>
 
-      <label class="block">
-        <span class="mbe-1.5 flex items-center gap-1 text-xs font-medium text-foreground">
-          {{ t('settings.agents.prompt.label') }}
-          <InfoHint
-            :label="t('settings.agents.prompt.label')"
-            :text="t('settings.agents.prompt.hint')"
-          />
-        </span>
+      <PFormItem>
+        <template #label>
+          <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+            {{ t('settings.agents.prompt.label') }}
+            <InfoHint
+              :label="t('settings.agents.prompt.label')"
+              :text="t('settings.agents.prompt.hint')"
+            />
+          </span>
+        </template>
 
         <PTextarea
           :model-value="draft.prompt"
           :rows="8"
           :max-length="20000"
-          :disabled="!writable"
           trim-overflow
           show-word-limit
           :placeholder="t('settings.agents.prompt.placeholder')"
           @update:model-value="setText('prompt', $event)"
         />
-      </label>
+      </PFormItem>
 
       <div class="grid gap-4 sm:grid-cols-2">
-        <div class="flex flex-col gap-1.5">
-          <span class="flex items-center gap-1 text-xs font-medium text-foreground">
-            {{ t('settings.agents.instructions.label') }}
-            <InfoHint
-              :label="t('settings.agents.instructions.label')"
-              :text="t('settings.agents.instructions.hint')"
-            />
-          </span>
+        <PFormItem>
+          <template #label>
+            <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+              {{ t('settings.agents.instructions.label') }}
+              <InfoHint
+                :label="t('settings.agents.instructions.label')"
+                :text="t('settings.agents.instructions.hint')"
+              />
+            </span>
+          </template>
 
           <PSelect
             :model-value="draft.profile.instructionScope"
             :options="instructionScopeOptions"
-            :disabled="!writable"
             @update:model-value="setInstructionScope"
           />
-        </div>
+        </PFormItem>
 
-        <div class="flex flex-col gap-1.5">
-          <span class="flex items-center gap-1 text-xs font-medium text-foreground">
-            {{ t('settings.agents.skills.label') }}
-            <InfoHint
-              :label="t('settings.agents.skills.label')"
-              :text="t('settings.agents.skills.hint')"
-            />
-          </span>
+        <PFormItem>
+          <template #label>
+            <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+              {{ t('settings.agents.skills.label') }}
+              <InfoHint
+                :label="t('settings.agents.skills.label')"
+                :text="t('settings.agents.skills.hint')"
+              />
+            </span>
+          </template>
 
           <PSelect
             :model-value="draft.profile.skillScope"
             :options="skillScopeOptions"
-            :disabled="!writable"
             @update:model-value="setSkillScope"
           />
-        </div>
+        </PFormItem>
       </div>
 
-      <PSelect
-        v-if="draft.profile.skillScope === 'isolated'"
-        multiple
-        filterable
-        class="w-full"
-        :disabled="!writable"
-        :placeholder="t('settings.agents.skills.pick')"
-        :options="skillOptions"
-        :model-value="draft.profile.skillNames"
-        @update:model-value="setSkills"
-      />
+      <PFormItem v-if="draft.profile.skillScope === 'isolated'">
+        <PSelect
+          multiple
+          filterable
+          class="w-full"
+          :placeholder="t('settings.agents.skills.pick')"
+          :options="skillOptions"
+          :model-value="draft.profile.skillNames"
+          @update:model-value="setSkills"
+        />
+      </PFormItem>
 
-      <div class="flex flex-col gap-2">
-        <div class="flex items-end gap-1">
-          <span class="text-xs font-medium text-foreground">
-            {{ t('settings.agents.tools.label') }}
-          </span>
+      <PFormItem :aria-label="t('settings.agents.tools.label')">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-end gap-1">
+            <span class="text-xs font-medium text-foreground">
+              {{ t('settings.agents.tools.label') }}
+            </span>
 
-          <InfoHint
-            :label="t('settings.agents.tools.label')"
-            :text="t('settings.agents.tools.hint')"
-          />
+            <InfoHint
+              :label="t('settings.agents.tools.label')"
+              :text="t('settings.agents.tools.hint')"
+            />
 
-          <PButton
-            variant="ghost"
-            :disabled="!writable"
-            class="ms-auto"
-            @click="setAllTools('inherit')"
-          >
-            {{ t('settings.agents.tools.selectAll') }}
-          </PButton>
+            <PButton
+              variant="ghost"
+              :disabled="!writable"
+              class="ms-auto"
+              @click="setAllTools('inherit')"
+            >
+              {{ t('settings.agents.tools.selectAll') }}
+            </PButton>
 
-          <PButton variant="ghost" :disabled="!writable" @click="setAllTools('off')">
-            {{ t('settings.agents.tools.clear') }}
-          </PButton>
-        </div>
+            <PButton variant="ghost" :disabled="!writable" @click="setAllTools('off')">
+              {{ t('settings.agents.tools.clear') }}
+            </PButton>
+          </div>
 
-        <div class="divide-y rounded-lg border bg-background-100">
-          <div v-for="group in groupedTools" :key="group.group" class="p-1.5">
-            <h4 class="py-1 px-1 text-xs font-medium text-foreground-secondary">
-              {{ t(`settings.tools.groups.${group.group}`) }}
-            </h4>
+          <div class="divide-y rounded-lg border bg-background-100">
+            <div v-for="group in groupedTools" :key="group.group" class="p-1.5">
+              <h4 class="py-1 px-1 text-xs font-medium text-foreground-secondary">
+                {{ t(`settings.tools.groups.${group.group}`) }}
+              </h4>
+
+              <SettingRow
+                v-for="tool in group.tools"
+                :key="tool.name"
+                :label="labelOf(tool)"
+                :description="descriptionOf(tool)"
+                :hint="hintOf(tool)"
+                class="py-1.5! px-1!"
+              >
+                <PSelect
+                  size="sm"
+                  class="w-40"
+                  :model-value="shownModeOf(tool)"
+                  :options="modeOptionsFor(tool)"
+                  :disabled="isReadOnly(tool)"
+                  @update:model-value="setTool(tool.name, $event)"
+                />
+              </SettingRow>
+            </div>
 
             <SettingRow
-              v-for="tool in group.tools"
-              :key="tool.name"
-              :label="labelOf(tool)"
-              :description="descriptionOf(tool)"
-              :hint="hintOf(tool)"
-              class="py-1.5! px-1!"
+              :label="t('settings.agents.tools.allMcp')"
+              :description="t('settings.agents.tools.allMcpHint')"
             >
               <PSelect
                 size="sm"
                 class="w-40"
-                :model-value="shownModeOf(tool)"
-                :options="modeOptionsFor(tool)"
-                :disabled="!writable || isReadOnly(tool)"
-                @update:model-value="setTool(tool.name, $event)"
+                :model-value="toolModeOf('mcp__*')"
+                :options="modeOptions"
+                @update:model-value="setTool('mcp__*', $event)"
               />
+
+              <PButton
+                v-if="exactMcpOverrides.length"
+                size="sm"
+                variant="ghost"
+                :disabled="!writable"
+                @click="clearMcpOverrides"
+              >
+                {{ t('settings.agents.tools.clearMcpOverrides') }}
+              </PButton>
             </SettingRow>
           </div>
 
-          <SettingRow
-            :label="t('settings.agents.tools.allMcp')"
-            :description="t('settings.agents.tools.allMcpHint')"
-          >
-            <PSelect
-              size="sm"
-              class="w-40"
-              :model-value="toolModeOf('mcp__*')"
-              :options="modeOptions"
-              :disabled="!writable"
-              @update:model-value="setTool('mcp__*', $event)"
-            />
+          <p class="text-xs text-foreground-secondary -mbs-1 ps-1">
+            {{ t('settings.agents.tools.subagents') }}; {{ t('settings.agents.tools.search') }}
+          </p>
 
-            <PButton
-              v-if="exactMcpOverrides.length"
-              size="sm"
-              variant="ghost"
-              :disabled="!writable"
-              @click="clearMcpOverrides"
-            >
-              {{ t('settings.agents.tools.clearMcpOverrides') }}
-            </PButton>
-          </SettingRow>
+          <PNote
+            v-if="toolModeOf('mcp__*') === 'always'"
+            variant="warning"
+            :text="t('settings.agents.tools.allMcpAlways')"
+          />
+
+          <PNote
+            v-if="unknownTools.length && tools.length"
+            :text="t('settings.agents.tools.unknown', { names: unknownTools.join(', ') })"
+          />
         </div>
-
-        <p class="text-xs text-foreground-secondary -mbs-1 ps-1">
-          {{ t('settings.agents.tools.subagents') }}; {{ t('settings.agents.tools.search') }}
-        </p>
-
-        <PNote
-          v-if="toolModeOf('mcp__*') === 'always'"
-          variant="warning"
-          :text="t('settings.agents.tools.allMcpAlways')"
-        />
-
-        <PNote
-          v-if="unknownTools.length && tools.length"
-          :text="t('settings.agents.tools.unknown', { names: unknownTools.join(', ') })"
-        />
-      </div>
+      </PFormItem>
 
       <PNote v-if="error" variant="error" :text="error" />
-    </div>
+    </PForm>
 
     <template #footer>
       <PButton

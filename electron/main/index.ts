@@ -51,6 +51,7 @@ import { registerSkills } from './skills.js'
 import { prepareToolPath } from './tool-path.js'
 import { sweepBashScripts } from './tools/bash-windows.js'
 import { registerTools } from './tools/index.js'
+import { warmProxyEnv } from './tools/proxy-env.js'
 import { registerAgentUi } from './ui-bridge.js'
 import { registerWorkspaceFiles } from './workspace-files.js'
 
@@ -391,6 +392,7 @@ void app.whenReady().then(async () => {
   registerModelProviders()
   registerMcp()
   registerTools()
+  warmProxyEnv()
   registerBrowser({ host: () => win })
   registerAgentUi()
   registerInstructions()
