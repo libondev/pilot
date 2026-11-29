@@ -96,7 +96,49 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0)
 }
 
-Menu.setApplicationMenu(null)
+// macOS delivers Cmd+C/X/V through the application menu, so without one the page never sees them and
+// a packaged build has no Electron default menu to fall back on. Windows and Linux handle those keys
+// in the renderer, where a menu bar would only crowd the hidden title bar.
+const installApplicationMenu = () => {
+  if (process.platform !== 'darwin') {
+    Menu.setApplicationMenu(null)
+    return
+  }
+
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: app.getName(),
+        submenu: [
+          { role: 'about' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit' },
+        ],
+      },
+      // Clipboard roles only: a menu accelerator never reaches the page, and the code editor and the
+      // composer own undo, redo and select-all through their own keymaps.
+      {
+        label: 'Edit',
+        submenu: [
+          { role: 'cut' },
+          { role: 'copy' },
+          { role: 'paste' },
+          { role: 'pasteAndMatchStyle' },
+        ],
+      },
+      {
+        label: 'Window',
+        submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'front' }],
+      },
+    ]),
+  )
+}
+
+installApplicationMenu()
 
 let win: BrowserWindow | null = null
 
