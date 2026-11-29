@@ -46,6 +46,7 @@ import type {
   BrowserBounds,
   BrowserPanelState,
   ChromeColors,
+  ContextMenuText,
   CredentialStatus,
   ElectronApi,
   TrayText,
@@ -88,6 +89,8 @@ const api: ElectronApi = {
   setChromeColors: (colors: ChromeColors) =>
     ipcRenderer.send(ipcChannels.window.setChromeColors, colors),
   setTrayText: (text: TrayText) => ipcRenderer.send(ipcChannels.window.setTrayText, text),
+  setContextMenuText: (text: ContextMenuText) =>
+    ipcRenderer.send(ipcChannels.window.setContextMenuText, text),
   // The path has to be read here: the renderer is sandboxed and a `File` carries none it can see
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   browser: {

@@ -6,6 +6,7 @@ export const ipcChannels = {
   window: {
     setChromeColors: 'window:set-chrome-colors',
     setTrayText: 'window:set-tray-text',
+    setContextMenuText: 'window:set-context-menu-text',
   },
   // The right panel's browser: its toolbar is ours, the page is a native view beside it
   browser: {

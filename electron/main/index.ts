@@ -9,6 +9,7 @@ import {
   Tray,
   ipcMain,
   type BrowserWindowConstructorOptions,
+  type MenuItemConstructorOptions,
   type WebContents,
 } from 'electron'
 import path from 'node:path'
@@ -17,7 +18,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { closeChatDatabase } from '../../shared/chat/chat-db.js'
 import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import { titleBarHeight, type ChromeColors, type TrayText } from '../../shared/ipc/ipc-api.js'
+import {
+  titleBarHeight,
+  type ChromeColors,
+  type ContextMenuText,
+  type TrayText,
+} from '../../shared/ipc/ipc-api.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { pilotHome } from '../../shared/storage/json-file.js'
 import { registerAgents } from './agents.js'
@@ -140,6 +146,9 @@ const installApplicationMenu = () => {
 
 installApplicationMenu()
 
+// Read on every right-click: the menu is built then, so a language change needs no rebuild
+let contextMenuText: ContextMenuText = { cut: 'Cut', copy: 'Copy', paste: 'Paste' }
+
 let win: BrowserWindow | null = null
 
 const preload = path.join(__dirname, '../preload/index.mjs')
@@ -187,6 +196,40 @@ app.on('web-contents-created', (_event, contents) => {
   const noVisualZoom = contents.setVisualZoomLevelLimits(1, 1)
 
   noVisualZoom.catch(() => {})
+
+  // Clipboard only: undo, redo and select-all would run as native commands and bypass the editors'
+  // own history and selection. A menu with nothing to offer stays closed.
+  contents.on('context-menu', (_menuEvent, params) => {
+    const items: MenuItemConstructorOptions[] = []
+
+    if (params.isEditable) {
+      items.push({
+        label: contextMenuText.cut,
+        enabled: params.editFlags.canCut,
+        click: () => contents.cut(),
+      })
+    }
+
+    if (params.isEditable ? params.editFlags.canCopy : params.selectionText.trim() !== '') {
+      items.push({ label: contextMenuText.copy, click: () => contents.copy() })
+    }
+
+    if (params.isEditable) {
+      items.push({
+        label: contextMenuText.paste,
+        enabled: params.editFlags.canPaste,
+        click: () => contents.paste(),
+      })
+    }
+
+    if (!items.some((item) => item.enabled !== false)) {
+      return
+    }
+
+    Menu.buildFromTemplate(items).popup({
+      window: BrowserWindow.fromWebContents(contents) ?? undefined,
+    })
+  })
 })
 
 // The page paints the caption strip itself, so the overlay stays transparent and follows the theme
@@ -416,6 +459,22 @@ ipcMain.on(ipcChannels.window.setTrayText, (_event, text: unknown) => {
 
   trayText = text
   tray?.setContextMenu(trayMenu())
+})
+
+const isContextMenuText = (value: unknown): value is ContextMenuText =>
+  isRecord(value) &&
+  typeof value.cut === 'string' &&
+  typeof value.copy === 'string' &&
+  typeof value.paste === 'string'
+
+// The page's context menu is drawn by the OS too, and built per right-click, so storing the text is
+// all a language change needs
+ipcMain.on(ipcChannels.window.setContextMenuText, (_event, text: unknown) => {
+  if (!isContextMenuText(text)) {
+    return
+  }
+
+  contextMenuText = text
 })
 
 void app.whenReady().then(async () => {

@@ -1282,6 +1282,11 @@
       "label": "Write files"
     }
   },
+  "contextMenu": {
+    "copy": "Copy",
+    "cut": "Cut",
+    "paste": "Paste"
+  },
   "tray": {
     "quit": "Quit Pilot",
     "show": "Show Pilot"

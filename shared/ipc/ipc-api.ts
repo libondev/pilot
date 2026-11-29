@@ -87,6 +87,9 @@ export type TurnFileBefore = {
 /** The tray menu is painted by the OS, so the renderer sends its text in the active language. */
 export type TrayText = { show: string; quit: string }
 
+/** The page's context menu is painted by the OS as well, so it takes the same route. */
+export type ContextMenuText = { cut: string; copy: string; paste: string }
+
 /** Caption strip height: the native overlay and the page that paints it must agree on it. */
 export const titleBarHeight = 40
 
@@ -99,6 +102,7 @@ export type CredentialStatus = {
 export type ElectronApi = {
   setChromeColors: (colors: ChromeColors) => void
   setTrayText: (text: TrayText) => void
+  setContextMenuText: (text: ContextMenuText) => void
   /** The real path of a dropped file: the only thing a drop hands the page is a `File`. */
   getPathForFile: (file: File) => string
   /** The browser panel; `null` from a window that is not showing it. */

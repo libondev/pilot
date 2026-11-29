@@ -82,8 +82,14 @@ const applyEffectiveLocale = () => {
   appliedLocale = locale
   applyLocale(locale)
 
-  // The tray menu is drawn outside the renderer, so its text needs the same language pushed over
+  // The tray and context menus are drawn outside the renderer, so their text needs the same language
+  // pushed over
   api?.setTrayText({ show: i18n.global.t('tray.show'), quit: i18n.global.t('tray.quit') })
+  api?.setContextMenuText({
+    cut: i18n.global.t('contextMenu.cut'),
+    copy: i18n.global.t('contextMenu.copy'),
+    paste: i18n.global.t('contextMenu.paste'),
+  })
 }
 
 applyEffectiveLocale()

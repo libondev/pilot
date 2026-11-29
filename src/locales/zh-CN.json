@@ -1282,6 +1282,11 @@
       "label": "写入文件"
     }
   },
+  "contextMenu": {
+    "copy": "复制",
+    "cut": "剪切",
+    "paste": "粘贴"
+  },
   "tray": {
     "quit": "退出 Pilot",
     "show": "显示 Pilot"
