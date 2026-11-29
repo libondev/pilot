@@ -1,27 +1,58 @@
-import GdsiResolver from '@gdsicon/vue/resolver'
+import VueI18n from '@intlify/unplugin-vue-i18n/vite'
 import Tailwindcss from '@tailwindcss/vite'
 import Vue from '@vitejs/plugin-vue'
+import { readFileSync } from 'node:fs'
 import PxdResolver from 'pxd/resolver'
-import { FileSystemHMRIconLoader } from 'unplugin-icons/loaders'
+import AutoImport from 'unplugin-auto-import/vite'
 import IconsResolver from 'unplugin-icons/resolver'
 import Icons from 'unplugin-icons/vite'
 import Components from 'unplugin-vue-components/vite'
 import { electronSimple } from 'vite-plugin-electron/multi-env'
 import { notBundle } from 'vite-plugin-electron/plugin'
+import Layouts from 'vite-plugin-vue-layouts-next'
 import { defineConfig, lazyPlugins } from 'vite-plus'
 import VueRouter from 'vue-router/vite'
+import { modelCatalog } from './build/model-catalog.js'
 
-// https://vitejs.dev/config/
+const { appId } = JSON.parse(
+  readFileSync(new URL('./electron-builder.json', import.meta.url), 'utf8'),
+) as { appId?: string }
+
+if (!appId) {
+  throw new Error('electron-builder.json has no appId')
+}
+
 export default defineConfig(({ command }) => {
   const isServe = command === 'serve'
   const isBuild = command === 'build'
   const sourcemap = isServe
 
-  const ignorePatterns = ['dist', 'dist-electron', 'release', 'node_modules', '.vscode', '*.md']
+  const ignorePatterns = [
+    'dist',
+    'dist-electron',
+    'cli-dist',
+    'release',
+    'node_modules',
+    '.vscode',
+    '*.md',
+  ]
 
   return {
     staged: {
       '*.{js,ts,tsx,vue,html,css}': 'vp check --fix',
+    },
+    pack: {
+      entry: ['cli/index.ts'],
+      format: ['esm'],
+      platform: 'node',
+      outDir: 'cli-dist',
+      // cli-dist has no package.json marking it as ESM, so the extension carries it
+      outExtensions: () => ({ js: '.mjs' }),
+      // No node_modules ships beside the CLI outside the asar, so nothing may stay external
+      deps: { alwaysBundle: [/.*/] },
+      // jsonc-parser otherwise resolves to a UMD build whose internal requires the bundler cannot follow
+      alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' },
+      minify: isBuild,
     },
     fmt: {
       semi: false,
@@ -47,6 +78,9 @@ export default defineConfig(({ command }) => {
       sortPackageJson: true,
       ignorePatterns,
     },
+    test: {
+      environment: 'node',
+    },
     lint: {
       jsPlugins: [{ name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' }],
       rules: {
@@ -63,27 +97,39 @@ export default defineConfig(({ command }) => {
         dts: 'src/types/typed-router.d.ts',
       }),
       Vue(),
+      VueI18n({
+        include: ['src/locales/**'],
+      }),
+      Layouts({
+        dts: 'src/types/layouts.d.ts',
+      }),
       Tailwindcss(),
+      modelCatalog(),
+      AutoImport({
+        imports: ['vue', 'vue-i18n', 'vue-router'],
+        dts: 'src/types/auto-imports.d.ts',
+        include: [/[\\/]src[\\/]/],
+      }),
       Components({
         resolvers: [
-          IconsResolver({ customCollections: ['window-controls'] }),
+          IconsResolver({
+            prefix: 'I',
+            enabledCollections: ['tabler'],
+          }),
           PxdResolver(),
-          GdsiResolver({ prefix: 'IGds' }),
         ],
         dts: 'src/types/components.d.ts',
       }),
       Icons({
+        scale: 1,
         compiler: 'vue3',
-        customCollections: {
-          ...FileSystemHMRIconLoader('src/icons/window-controls', 'window-controls'),
-          // ...FileSystemHMRIconLoader('src/icons', 'app')
-        },
       }),
       electronSimple({
         main: {
           input: 'electron/main/index.ts',
           plugins: [notBundle()],
           options: {
+            define: { __APP_ID__: JSON.stringify(appId) },
             build: {
               sourcemap,
               minify: isBuild,
@@ -98,17 +144,15 @@ export default defineConfig(({ command }) => {
           plugins: [notBundle()],
           options: {
             build: {
-              sourcemap: sourcemap ? 'inline' : undefined, // #332
+              // A sandboxed preload has no filesystem access to read a sibling .map, so the
+              // sourcemap has to be inlined for DevTools to show the original source
+              sourcemap: sourcemap ? 'inline' : undefined,
               minify: isBuild,
               outDir: 'dist-electron/preload',
               emptyOutDir: true,
             },
           },
         },
-        // Polyfill the Electron and Node.js API for Renderer process.
-        // If you want to use Node.js in Renderer process, the `nodeIntegration` needs to be enabled in the Main process.
-        // See 👉 https://github.com/electron-vite/vite-plugin-electron-renderer
-        // renderer: {},
       }),
     ]),
     build: {

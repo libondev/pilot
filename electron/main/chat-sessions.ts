@@ -1,0 +1,1441 @@
+import type {
+  ChatAnswer,
+  ChatAnswers,
+  ChatApprovalDecision,
+  ChatContainer,
+  ChatDraftImage,
+  ChatEffortLevel,
+  ChatImage,
+  ChatLimitDecision,
+  ChatModelRef,
+  ChatRollbackOutcome,
+  ChatRollbackPreview,
+  ChatRollbackRestore,
+  ChatSession,
+  ChatSessionState,
+  ChatThinkingLabels,
+  ChatThinkingLevel,
+  ChatModelCatalog,
+} from '../../shared/chat/chat.js'
+import type {
+  ModelDefinition,
+  ModelProvider,
+} from '../../shared/providers/model-provider-schema.js'
+import { cleanupSessionResources } from '@earendil-works/pi-ai/session-resources'
+import { ipcMain } from 'electron'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { basename } from 'node:path'
+import { isAgentId } from '../../shared/agents/profile.js'
+import { reclaimSpace } from '../../shared/chat/chat-db.js'
+import {
+  addChatContainer,
+  archiveChatSession,
+  beginRun,
+  deleteChatSession,
+  duplicateSession,
+  listChatContainers,
+  markSessionRead,
+  pruneChatDrafts,
+  readChatDraft,
+  readChatSession,
+  readMessageImage,
+  recoverInterruptedRuns,
+  removeChatContainer,
+  renameChatContainer,
+  renameChatSession,
+  saveChatDraft,
+  clearSessionFrozenContext,
+  startSession,
+  updateSessionEffort,
+  updateSessionModel,
+  beginEditRun,
+  beginContinueRun,
+  beginRegenerateRun,
+  exportChatSession,
+  importChatSession,
+  rollbackToPrompt,
+  switchReplyVariant,
+  type ChatArchive,
+} from '../../shared/chat/chat-store.js'
+import {
+  chatSessionIdPattern,
+  isChatEffortLevel,
+  isChatImageMimeType,
+  isWorkspaceFile,
+  maxChatImageBytes,
+  maxChatImages,
+  maxChatImagesTotalBytes,
+} from '../../shared/chat/chat.js'
+import { readDraftImages, writeDraftImages } from '../../shared/chat/draft-images.js'
+import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
+import { namedRootsOrHome, type NamedRoot } from '../../shared/chat/workspace-roots.js'
+import { AppError } from '../../shared/core/app-error.js'
+import { isRecord, messageOf } from '../../shared/core/guards.js'
+import { redactSecrets } from '../../shared/core/redact.js'
+import { CredentialError } from '../../shared/credentials/credential-store.js'
+import { ipcChannels } from '../../shared/ipc/channels.js'
+import { modelLimitsOf } from '../../shared/providers/model-provider-schema.js'
+import { readModelProviders } from '../../shared/providers/model-providers.js'
+import { findProviderModel } from '../../shared/providers/model-runtime.js'
+import { agentFor } from './agents.js'
+import { closeTabsOfSession } from './browser/index.js'
+import { answerApproval } from './chat-approval.js'
+import { answerLimit } from './chat-limits.js'
+import { answerQuestion } from './chat-questions.js'
+import {
+  abortRun,
+  beginTurn,
+  broadcastContainers,
+  broadcastSessions,
+  claimRun,
+  compactChatSession,
+  dropRun,
+  emitMessagesReset,
+  emitSession,
+  emitState,
+  isBusy,
+  listSummaries,
+  releaseRun,
+  setActiveSession,
+  stateOf,
+  type ChatRun,
+} from './chat-run.js'
+import { applyRollback, collectSnapshots, planRollback, turnBefore } from './checkpoints.js'
+import { credentialStore, withCredentialError } from './credentials.js'
+import { defaultWorkspacePath } from './default-workspace.js'
+import { pickPaths, pickSavePath } from './dialogs.js'
+import { copyChatImage, saveChatImage } from './downloads.js'
+import { dispatch } from './hooks/dispatch.js'
+import { emitHookEvent } from './hooks/emit.js'
+import { clearSessionHooks, resetSessionStart } from './hooks/session-hooks.js'
+import { forgetInstructionAnnouncements } from './instructions.js'
+import { logError, logInfo, logWarn } from './log.js'
+import { forgetLoadedTools } from './tools/index.js'
+
+/**
+ * The IPC surface of the chat: one handler per channel, validating its input and calling the store or
+ * the run engine. No streaming, tool execution or prompt assembly happens here.
+ */
+
+const readSession = (id: string): ChatSession | undefined => {
+  try {
+    return readChatSession(id)
+  } catch (error) {
+    throw failedFrom(error)
+  }
+}
+
+/** The folders a conversation runs in: its container's roots, or the default workspace. */
+const workspaceRootsOf = (containerId: string | undefined): NamedRoot[] =>
+  namedRootsOrHome(
+    listChatContainers().find((entry) => entry.id === containerId)?.roots ?? [],
+    defaultWorkspacePath(),
+  )
+
+const load = (id: string): ChatSession => {
+  const session = readSession(id)
+
+  if (!session) {
+    throw new AppError('chat.notFound')
+  }
+
+  return session
+}
+
+const keyError = (error: unknown, provider: ModelProvider) => {
+  if (error instanceof CredentialError) {
+    if (error.code === 'missing') {
+      return new AppError('chat.keyMissing', { provider: provider.name })
+    }
+
+    if (error.code === 'unavailable') {
+      return new AppError('credentials.unavailable')
+    }
+  }
+
+  return new AppError('chat.keyUnreadable', { provider: provider.name })
+}
+
+const assertModel = async (ref: ChatModelRef) => {
+  const providers = readModelProviders()
+  const found = findProviderModel(providers, ref)
+
+  if (!found) {
+    throw new AppError('chat.modelMissing', undefined, {
+      detail: `no such model: ${ref.providerId}/${ref.modelId}`,
+    })
+  }
+
+  // A disabled provider must not answer, so a conversation already pointing at one is told on send
+  if (found.provider.disabled === true) {
+    throw new AppError('chat.providerDisabled', { provider: found.provider.name })
+  }
+
+  if (found.provider.auth === 'api-key') {
+    const { credentialId } = found.provider
+
+    // No `credential` means no key was ever saved for this provider; there is no other name to try.
+    if (!credentialId) {
+      throw new AppError('chat.keyMissing', { provider: found.provider.name })
+    }
+
+    try {
+      await credentialStore.get(credentialId)
+    } catch (error) {
+      throw keyError(error, found.provider)
+    }
+  }
+
+  return { providers, ...found }
+}
+
+const asModelRef = (value: unknown): ChatModelRef => {
+  if (
+    !isRecord(value) ||
+    typeof value.providerId !== 'string' ||
+    typeof value.modelId !== 'string'
+  ) {
+    throw invalidRequest('model reference')
+  }
+
+  return { providerId: value.providerId, modelId: value.modelId }
+}
+
+const asEffort = (value: unknown): ChatEffortLevel => {
+  if (!isChatEffortLevel(value)) {
+    throw invalidRequest('thinking level')
+  }
+
+  return value
+}
+
+/** A request the app could not act on: the detail is for the log, the user gets a catalog sentence. */
+const invalidRequest = (detail: string) => new AppError('chat.invalid', undefined, { detail })
+
+/**
+ * A store or filesystem failure is not a bad request. The reason goes to the log (platform-specific
+ * English), the user gets an action they can take, and a coded error passes through with its detail.
+ */
+const failedFrom = (error: unknown) => {
+  if (error instanceof AppError) {
+    if (error.detail) {
+      logWarn('chat', `${error.code}: ${error.detail}`)
+    }
+
+    return error
+  }
+
+  logError('chat', 'request failed', error)
+
+  return new AppError('chat.storeFailed', undefined, {
+    detail: redactSecrets(messageOf(error)),
+    cause: error,
+  })
+}
+
+const asId = (value: unknown, field = 'session id') => {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw invalidRequest(field)
+  }
+
+  return value
+}
+
+const asText = (value: unknown, field: string) => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw invalidRequest(field)
+  }
+
+  return value.trim()
+}
+
+/** An agent id from the window, valid only while that file is visible from the conversation's folders. */
+const asAgentId = (value: unknown, roots: readonly NamedRoot[]): string | null =>
+  isAgentId(value) &&
+  agentFor(
+    roots.map((root) => root.path),
+    value,
+  )
+    ? value
+    : null
+
+const asPrompt = (value: unknown, withImages: boolean) => {
+  if (typeof value !== 'string' || (!value.trim() && !withImages)) {
+    throw invalidRequest('empty prompt')
+  }
+
+  return value.trim()
+}
+
+/**
+ * Dropped when it matches what is sent: a `/` command expands to its template for the model, while the
+ * reader keeps seeing `/name args`.
+ */
+const asDisplay = (value: unknown, prompt: string) => {
+  if (value === undefined || value === null) {
+    return undefined
+  }
+
+  if (typeof value !== 'string') {
+    throw invalidRequest('display')
+  }
+
+  const display = value.trim()
+
+  return display && display !== prompt ? display : undefined
+}
+
+const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/
+
+/** From the renderer's clipboard, so validated here: an endpoint rejects a bad or oversized one late. */
+const asImages = (value: unknown): ChatImage[] => {
+  if (value === undefined) {
+    return []
+  }
+
+  if (!Array.isArray(value) || value.length > maxChatImages) {
+    throw invalidRequest('images')
+  }
+
+  const images = value.map((entry) => {
+    if (
+      !isRecord(entry) ||
+      typeof entry.data !== 'string' ||
+      !isChatImageMimeType(entry.mimeType) ||
+      !base64Pattern.test(entry.data) ||
+      Math.ceil((entry.data.length * 3) / 4) > maxChatImageBytes
+    ) {
+      throw invalidRequest('images')
+    }
+
+    return {
+      data: entry.data,
+      mimeType: entry.mimeType,
+      ...(typeof entry.name === 'string' && entry.name ? { name: entry.name.slice(0, 200) } : {}),
+    }
+  })
+
+  // Per-file limits do not add up to a request an endpoint will take; this one fails here instead
+  const total = images.reduce((sum, image) => sum + Math.ceil((image.data.length * 3) / 4), 0)
+
+  if (total > maxChatImagesTotalBytes) {
+    throw new AppError('chat.imagesTooLarge')
+  }
+
+  return images
+}
+
+/**
+ * The same checks as a prompt's, plus the id. That id becomes a file name, so anything that is not a
+ * uuid is refused rather than escaped.
+ */
+const asDraftImages = (value: unknown): ChatDraftImage[] => {
+  if (!Array.isArray(value) || value.length > maxChatImages) {
+    throw invalidRequest('draft images')
+  }
+
+  return value.map((entry) => {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || !chatSessionIdPattern.test(entry.id)) {
+      throw invalidRequest('draft image id')
+    }
+
+    const [image] = asImages([entry])
+
+    return { id: entry.id, ...image }
+  })
+}
+
+/** Answers come from the questionnaire's own component state, so only their shape is checked. */
+const asAnswer = (value: unknown): ChatAnswer => {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.selected) ||
+    !value.selected.every((entry) => typeof entry === 'string') ||
+    !(value.freeText === null || typeof value.freeText === 'string') ||
+    typeof value.skipped !== 'boolean'
+  ) {
+    throw invalidRequest('answers')
+  }
+
+  return { selected: value.selected, freeText: value.freeText, skipped: value.skipped }
+}
+
+const asAnswers = (value: unknown): ChatAnswers => {
+  if (!isRecord(value)) {
+    throw invalidRequest('answers')
+  }
+
+  return Object.fromEntries(
+    Object.entries(value).map(([header, answer]) => [header, asAnswer(answer)]),
+  )
+}
+
+const asLimitDecision = (value: unknown): ChatLimitDecision => {
+  if (value !== 'continue' && value !== 'stop') {
+    throw invalidRequest('limit decision')
+  }
+
+  return value
+}
+
+const asApprovalDecision = (value: unknown): ChatApprovalDecision => {
+  if (value !== 'approved' && value !== 'rejected') {
+    throw invalidRequest('approval decision')
+  }
+
+  return value
+}
+
+const containerFromPath = (kind: 'folder' | 'workspace', target: string): ChatContainer => {
+  const container =
+    kind === 'folder'
+      ? addChatContainer({
+          kind: 'folder',
+          name: basename(target) || target,
+          roots: [{ path: target, name: null }],
+          file: null,
+        })
+      : addChatContainer({
+          kind: 'workspace',
+          name: basename(target, '.code-workspace'),
+          // Unreadable, but its conversations are in the database: shown as unavailable, not dropped
+          roots: readWorkspaceRoots(target) ?? [],
+          file: target,
+        })
+
+  broadcastContainers()
+
+  const added = container.roots[0]?.path
+
+  if (added) {
+    emitHookEvent(
+      'DirectoryAdded',
+      { hook_event_name: 'DirectoryAdded', source: 'workspace_add', path: added },
+      { cwd: added, roots: container.roots.map((root) => root.path) },
+    )
+  }
+
+  return container
+}
+
+/**
+ * Decided by what is on disk: a folder is a workspace, a `.code-workspace` file is an import, anything
+ * else is not ours.
+ */
+const containerKindOf = (target: string): 'folder' | 'workspace' | null => {
+  try {
+    if (statSync(target).isDirectory()) {
+      return 'folder'
+    }
+  } catch {
+    return null
+  }
+
+  return isWorkspaceFile(target) ? 'workspace' : null
+}
+
+const addContainerByPath = (value: unknown): ChatContainer | null => {
+  if (typeof value !== 'string' || !value) {
+    throw invalidRequest('container path')
+  }
+
+  // Canonical before storing: the same folder via a symlink or short name must resolve to the one container
+  const target = canonicalPath(value)
+  const kind = containerKindOf(target)
+
+  return kind ? containerFromPath(kind, target) : null
+}
+
+const pickContainer = async (kind: unknown): Promise<ChatContainer | null> => {
+  if (kind !== 'folder' && kind !== 'workspace') {
+    throw invalidRequest('container kind')
+  }
+
+  const [picked] = await pickPaths(
+    kind === 'folder'
+      ? { properties: ['openDirectory'] }
+      : {
+          properties: ['openFile'],
+          filters: [{ name: 'Workspace', extensions: ['code-workspace'] }],
+        },
+  )
+
+  return picked ? containerFromPath(kind, picked) : null
+}
+
+/** Only the names travel to the renderer: the wire value is the main process's business. */
+const thinkingLabelsOf = (model: ModelDefinition): ChatThinkingLabels => {
+  const labels: ChatThinkingLabels = {}
+
+  for (const [level, alias] of Object.entries(model.thinkingLevelAliases ?? {})) {
+    if (alias.label) {
+      labels[level as ChatThinkingLevel] = alias.label
+    }
+  }
+
+  return labels
+}
+
+const catalog = (): ChatModelCatalog => {
+  try {
+    const providers = readModelProviders()
+    const entries = withCredentialError(() => credentialStore.list())
+    const credentialIds = new Set(entries.map((entry) => entry.id))
+
+    return {
+      // Disabled providers contribute no models: the select groups by provider, so no empty header shows
+      models: providers
+        .filter((provider) => provider.disabled !== true)
+        .flatMap((provider) =>
+          provider.models.map((model) => ({
+            providerId: provider.id,
+            providerName: provider.name,
+            modelId: model.id,
+            modelName: model.name ?? model.id,
+            thinkingLevels: model.thinkingLevels ?? [],
+            thinkingLevelLabels: thinkingLabelsOf(model),
+            ...modelLimitsOf(model),
+            ...(model.cost ? { cost: model.cost } : {}),
+            available:
+              provider.auth === 'none' ||
+              (provider.credentialId !== undefined && credentialIds.has(provider.credentialId)),
+          })),
+        ),
+      error: null,
+    }
+  } catch (error) {
+    return { models: [], error: messageOf(error) }
+  }
+}
+
+/** Claims the turn before any await; a failed start gives the claim back. */
+const withRunClaim = async <T>(id: string, start: (run: ChatRun) => Promise<T>): Promise<T> => {
+  const run = claimRun(id)
+
+  try {
+    return await start(run)
+  } catch (error) {
+    releaseRun(id, run)
+    throw error
+  }
+}
+
+const submitHooks = async (id: string, prompt: string): Promise<string> => {
+  const session = readSession(id)
+  const roots = workspaceRootsOf(session?.containerId)
+  const cwd = roots[0].path
+  const outcome = await dispatch(
+    'UserPromptSubmit',
+    { hook_event_name: 'UserPromptSubmit', prompt, cwd },
+    {
+      signal: new AbortController().signal,
+      sessionId: id,
+      runId: '',
+      cwd,
+      roots: roots.map((root) => root.path),
+      ...(session?.effort ? { effort: session.effort } : {}),
+      onNotice: (notice) => logInfo('hooks', notice.message),
+    },
+  )
+
+  if (outcome.blockReason) {
+    throw new AppError('hooks.promptBlocked', { reason: outcome.blockReason })
+  }
+
+  if (outcome.stop) {
+    throw new AppError('hooks.promptStopped', { reason: outcome.stopReason ?? '' })
+  }
+
+  return outcome.additionalContext.join('\n\n')
+}
+
+const send = async (
+  id: string,
+  text: unknown,
+  images: unknown,
+  display?: unknown,
+): Promise<ChatSessionState> => {
+  const attached = asImages(images)
+  const body = asPrompt(text, attached.length > 0)
+  const shown = asDisplay(display, body)
+
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const session = load(id)
+  const hookContext = await submitHooks(id, body)
+
+  return withRunClaim(id, async (run) => {
+    if (hookContext) {
+      run.hookContext.push(hookContext)
+    }
+
+    const { providers, provider } = await assertModel(session.model)
+    const runId = randomUUID()
+
+    try {
+      // The prompt and the lease are one transaction: a crash leaves a recoverable run, not a question
+      beginRun({
+        sessionId: id,
+        runId,
+        replyId: randomUUID(),
+        prompt: body,
+        ...(shown ? { display: shown } : {}),
+        images: attached,
+      })
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    return beginTurn(load(id), runId, run, providers, provider, 'append')
+  })
+}
+
+/**
+ * First message of a draft: the session row is created in the same transaction, so an
+ * opened-but-unused conversation never exists as a session.
+ */
+const start = async (
+  id: string,
+  containerId: string,
+  agentId: unknown,
+  model: unknown,
+  effort: unknown,
+  text: unknown,
+  images: unknown,
+  display?: unknown,
+): Promise<ChatSessionState> => {
+  const attached = asImages(images)
+  const body = asPrompt(text, attached.length > 0)
+  const shown = asDisplay(display, body)
+  const roots = workspaceRootsOf(containerId)
+  // A file deleted between the pick and the send falls back to the built-in behaviour
+  const agent = asAgentId(agentId, roots)
+
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  // Already a session (a second submit, or an id restored after a restart) is an ordinary send:
+  // re-creating it would discard the model the conversation is actually using.
+  if (readSession(id)) {
+    return send(id, body, attached, shown)
+  }
+
+  const hookContext = await submitHooks(id, body)
+
+  return withRunClaim(id, async (run) => {
+    if (hookContext) {
+      run.hookContext.push(hookContext)
+    }
+
+    const ref = asModelRef(model)
+    const level = asEffort(effort)
+    const { providers, provider } = await assertModel(ref)
+    const runId = randomUUID()
+
+    try {
+      startSession({
+        id,
+        containerId,
+        agentId: agent,
+        model: ref,
+        effort: level,
+        runId,
+        replyId: randomUUID(),
+        prompt: body,
+        ...(shown ? { display: shown } : {}),
+        images: attached,
+      })
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    return beginTurn(load(id), runId, run, providers, provider, 'append')
+  })
+}
+
+const regenerate = async (id: string): Promise<ChatSessionState> => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const session = load(id)
+
+  return withRunClaim(id, async (run) => {
+    const { providers, provider } = await assertModel(session.model)
+    const runId = randomUUID()
+
+    try {
+      beginRegenerateRun({ sessionId: id, runId })
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    return beginTurn(load(id), runId, run, providers, provider, 'reset')
+  })
+}
+
+const continueReply = async (id: string): Promise<ChatSessionState> => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const session = load(id)
+
+  return withRunClaim(id, async (run) => {
+    const { providers, provider } = await assertModel(session.model)
+    const runId = randomUUID()
+    let begun: Awaited<ReturnType<typeof beginContinueRun>>
+
+    try {
+      begun = beginContinueRun({ sessionId: id, runId })
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    // The row is already on screen, so the run appends to its parts; follow-ups of the answer that just
+    // ended are dropped before the new text lands.
+    run.parts = begun.parts.filter((part) => part.type !== 'suggestions')
+    run.continuing = true
+
+    if (begun.usage) {
+      run.resumeUsage = begun.usage
+    }
+
+    if (begun.decodeMs) {
+      run.resumeDecodeMs = begun.decodeMs
+    }
+
+    return beginTurn(load(id), runId, run, providers, provider, 'append')
+  })
+}
+
+const switchVariant = (id: string, messageId: string, direction: unknown): ChatSessionState => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  try {
+    switchReplyVariant({
+      sessionId: id,
+      messageId,
+      direction: direction === -1 ? -1 : 1,
+    })
+  } catch (error) {
+    throw failedFrom(error)
+  }
+
+  // Every window showing this conversation saw the answer change, and its row carries a new timestamp
+  const next = load(id)
+
+  emitMessagesReset(next)
+  emitState(next)
+  broadcastSessions()
+
+  return stateOf(next)
+}
+
+/** The conversation keeps its history; only what its next request is built from is dropped. */
+const refreshContext = (id: string) => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const session = load(id)
+
+  try {
+    clearSessionFrozenContext(id)
+  } catch (error) {
+    throw failedFrom(error)
+  }
+
+  // The frozen tool list is gone, so what lazy loading remembered no longer matches it
+  forgetLoadedTools(id)
+  clearSessionHooks(id)
+  resetSessionStart(id)
+  closeTabsOfSession(id)
+
+  const roots = workspaceRootsOf(session.containerId)
+
+  forgetInstructionAnnouncements(id)
+  emitHookEvent(
+    'SessionEnd',
+    { hook_event_name: 'SessionEnd', reason: 'clear' },
+    { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
+  )
+}
+
+const editResend = async (
+  id: string,
+  messageId: string,
+  text: unknown,
+  images: unknown,
+  display?: unknown,
+): Promise<ChatSessionState> => {
+  const attached = asImages(images)
+
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const session = load(id)
+
+  return withRunClaim(id, async (run) => {
+    const { providers, provider } = await assertModel(session.model)
+    const runId = randomUUID()
+    const body = asPrompt(text, attached.length > 0)
+    const shown = asDisplay(display, body)
+
+    try {
+      beginEditRun({
+        sessionId: id,
+        messageId,
+        runId,
+        replyId: randomUUID(),
+        // The box holds the prompt's own images too, so the edit replaces the row's parts with these
+        text: body,
+        ...(shown ? { display: shown } : {}),
+        images: attached,
+      })
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    return beginTurn(load(id), runId, run, providers, provider, 'reset')
+  })
+}
+
+/**
+ * The two halves are independent: files back while reading on, or messages cut with the disk untouched.
+ * Files are restored first, so a failed restore cannot lose messages while the broken work stays.
+ */
+const rollback = (id: string, messageId: string, restore: unknown): ChatRollbackOutcome => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const mode: ChatRollbackRestore =
+    restore === 'code' || restore === 'both' ? restore : 'conversation'
+  const plan = planRollback(id, messageId)
+
+  if (!plan) {
+    throw new AppError('chat.rollbackMissingPrompt')
+  }
+
+  const applied =
+    mode === 'conversation' ? { restored: 0, deleted: 0, failed: [] } : applyRollback(plan)
+
+  if (mode !== 'code') {
+    try {
+      rollbackToPrompt({ sessionId: id, messageId })
+    } catch (error) {
+      throw failedFrom(error)
+    }
+  }
+
+  // The cut took the checkpoints with it; their blobs are what the disk can have back right away
+  collectSnapshots()
+  reclaimSpace()
+
+  const next = load(id)
+  emitMessagesReset(next)
+  emitState(next)
+  broadcastSessions()
+
+  return { state: stateOf(next), ...applied }
+}
+
+const rollbackPreview = (id: string, messageId: string): ChatRollbackPreview | null => {
+  const plan = planRollback(id, messageId)
+
+  return plan
+    ? {
+        messageId: plan.messageId,
+        messages: plan.messages,
+        files: plan.files.map((file) => ({
+          path: file.path,
+          action: file.action,
+          conflict: file.conflict,
+        })),
+      }
+    : null
+}
+
+const modelRefText = (ref: ChatModelRef) => `${ref.providerId}/${ref.modelId}`
+
+const setModel = async (id: string, ref: ChatModelRef): Promise<ChatSessionState> => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  await assertModel(ref)
+
+  // The key read above yields: a send that arrived meanwhile has already claimed the conversation
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const session = load(id)
+  const fromModel = modelRefText(session.model)
+  const toModel = modelRefText(ref)
+  const roots = workspaceRootsOf(session.containerId)
+  const pre = await dispatch(
+    'PreModelSwitch',
+    { hook_event_name: 'PreModelSwitch', from_model: fromModel, to_model: toModel },
+    {
+      signal: new AbortController().signal,
+      sessionId: id,
+      runId: '',
+      cwd: roots[0].path,
+      roots: roots.map((root) => root.path),
+      ...(session.effort ? { effort: session.effort } : {}),
+    },
+  )
+
+  if (pre.blockReason) {
+    throw new AppError('hooks.modelSwitchBlocked', { reason: pre.blockReason })
+  }
+
+  session.model = ref
+  updateSessionModel(id, ref)
+  emitSession(session)
+  broadcastSessions()
+  emitHookEvent(
+    'PostModelSwitch',
+    { hook_event_name: 'PostModelSwitch', from_model: fromModel, to_model: toModel },
+    { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
+  )
+
+  return stateOf(session)
+}
+
+const setEffort = (id: string, value: unknown): ChatSessionState => {
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const effort = asEffort(value)
+  const session = load(id)
+  session.effort = effort
+  updateSessionEffort(id, effort)
+  emitSession(session)
+
+  return stateOf(session)
+}
+
+const archiveFileName = (title: string) => {
+  const name = title
+    .trim()
+    // Control characters are never valid in a file name and some file systems reject them outright
+    .replace(/\p{Cc}/gu, '')
+    .replace(/[<>:"/\\|?*]/g, '_')
+    .slice(0, 80)
+
+  return `${name || 'chat'}.json`
+}
+
+const isChatArchive = (value: unknown): value is ChatArchive => {
+  if (!value || typeof value !== 'object') {
+    return false
+  }
+
+  const archive = value as Partial<ChatArchive>
+  const session = archive.session
+
+  if (
+    archive.format !== 'pilot.chat' ||
+    archive.version !== 1 ||
+    !session ||
+    typeof session.title !== 'string' ||
+    typeof session.providerId !== 'string' ||
+    typeof session.modelId !== 'string' ||
+    typeof session.effort !== 'string' ||
+    (session.agentId !== undefined && typeof session.agentId !== 'string') ||
+    (session.agentTools !== undefined && typeof session.agentTools !== 'string') ||
+    !Array.isArray(archive.messages) ||
+    archive.messages.length > 100_000 ||
+    !Array.isArray(archive.variants) ||
+    archive.variants.length > 10_000
+  ) {
+    return false
+  }
+
+  return (
+    archive.messages.every(
+      (message) =>
+        typeof message === 'object' &&
+        message !== null &&
+        typeof message.seq === 'number' &&
+        (message.role === 'user' || message.role === 'assistant') &&
+        typeof message.createdAt === 'string' &&
+        Array.isArray(message.parts),
+    ) &&
+    archive.variants.every(
+      (variant) =>
+        typeof variant === 'object' &&
+        variant !== null &&
+        typeof variant.promptSeq === 'number' &&
+        typeof variant.variantIndex === 'number' &&
+        typeof variant.variantCount === 'number' &&
+        typeof variant.archivedAt === 'string' &&
+        typeof variant.snapshot === 'object' &&
+        variant.snapshot !== null,
+    )
+  )
+}
+
+/** Writes the conversation the user picked; null when the save dialog was closed. */
+const exportChat = async (id: string): Promise<string | null> => {
+  load(id)
+
+  if (isBusy(id)) {
+    throw new AppError('chat.busy')
+  }
+
+  const archive = exportChatSession(id)
+  const target = await pickSavePath(archiveFileName(archive.session.title), [
+    { name: 'Pilot chat', extensions: ['json'] },
+  ])
+
+  if (!target) {
+    return null
+  }
+
+  try {
+    writeFileSync(target, JSON.stringify(archive, null, 2), 'utf8')
+  } catch (error) {
+    throw failedFrom(error)
+  }
+
+  return target
+}
+
+/** Reads a conversation from a file into a new session; null when the open dialog was closed. */
+const importChat = async (fallbackTitle: unknown): Promise<string | null> => {
+  const [file] = await pickPaths({
+    properties: ['openFile'],
+    filters: [{ name: 'Pilot chat', extensions: ['json'] }],
+  })
+
+  if (!file) {
+    return null
+  }
+
+  // A conversation is text and a bounded set of pictures, so an enormous file is a mistake
+  if (statSync(file).size > 64 * 1024 * 1024) {
+    throw new AppError('chat.importTooLarge')
+  }
+
+  let parsed: unknown
+
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    throw new AppError('chat.importInvalid')
+  }
+
+  if (!isChatArchive(parsed)) {
+    throw new AppError('chat.importInvalid')
+  }
+
+  const title =
+    typeof fallbackTitle === 'string' && fallbackTitle.trim() ? fallbackTitle : 'Imported chat'
+
+  let newId: string
+
+  try {
+    newId = importChatSession(parsed, title)
+  } catch (error) {
+    throw failedFrom(error)
+  }
+
+  // A conversation that exists but is missing from the list until the next restart reads as a failed import
+  broadcastSessions()
+
+  return newId
+}
+
+export const registerChatSessions = () => {
+  // Before any window exists: a lease left open by a dead process becomes an interrupted reply, so the
+  // first list the renderer reads is already the recovered one.
+  try {
+    const recovered = recoverInterruptedRuns()
+
+    if (recovered.length) {
+      logWarn('chat', `recovered ${recovered.length} interrupted run(s)`)
+    }
+  } catch (error) {
+    // Starting the app beats refusing to open; the affected conversation simply shows no reply
+    logError('chat', 'failed to recover interrupted runs', error)
+  }
+
+  try {
+    pruneChatDrafts()
+  } catch (error) {
+    logError('chat', 'failed to prune abandoned drafts', error)
+  }
+
+  ipcMain.handle(ipcChannels.chat.catalog, catalog)
+  ipcMain.handle(ipcChannels.chat.list, () => listSummaries())
+  ipcMain.handle(ipcChannels.chat.containers, () => listChatContainers())
+
+  ipcMain.handle(ipcChannels.chat.addContainer, (_event, kind: unknown) => pickContainer(kind))
+  ipcMain.handle(ipcChannels.chat.addContainerPath, (_event, path: unknown) =>
+    addContainerByPath(path),
+  )
+
+  ipcMain.handle(ipcChannels.chat.removeContainer, (_event, value: unknown) => {
+    try {
+      removeChatContainer(asId(value, 'container id'))
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    broadcastContainers()
+    broadcastSessions()
+  })
+
+  ipcMain.handle(ipcChannels.chat.renameContainer, (_event, value: unknown, name: unknown) => {
+    let container: ChatContainer
+
+    try {
+      container = renameChatContainer(asId(value, 'container id'), asText(name, 'container name'))
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    broadcastContainers()
+
+    return container
+  })
+
+  ipcMain.handle(ipcChannels.chat.get, (_event, value: unknown) => {
+    const session = readSession(asId(value))
+
+    return session ? stateOf(session) : null
+  })
+
+  // Ids are matched against the row rather than validated: an unknown one simply answers nothing
+  ipcMain.handle(ipcChannels.chat.image, (_event, messageId: unknown, partId: unknown) =>
+    typeof messageId === 'string' && typeof partId === 'string'
+      ? (readMessageImage(messageId, partId) ?? null)
+      : null,
+  )
+
+  ipcMain.handle(ipcChannels.chat.saveImage, async (_event, messageId: unknown, partId: unknown) =>
+    typeof messageId === 'string' && typeof partId === 'string'
+      ? saveChatImage(messageId, partId)
+      : false,
+  )
+
+  ipcMain.handle(ipcChannels.chat.copyImage, (_event, messageId: unknown, partId: unknown) =>
+    typeof messageId === 'string' && typeof partId === 'string'
+      ? copyChatImage(messageId, partId)
+      : false,
+  )
+
+  // The "before" side of a turn's diff: a checkpoint file, or HEAD for one git saw change while clean
+  ipcMain.handle(
+    ipcChannels.chat.turnBefore,
+    (_event, sessionId: unknown, seq: unknown, path: unknown, base: unknown) =>
+      typeof sessionId === 'string' && typeof seq === 'number' && typeof path === 'string'
+        ? turnBefore(sessionId, seq, path, base === 'head' ? 'head' : undefined)
+        : null,
+  )
+
+  ipcMain.handle(ipcChannels.chat.markRead, (_event, value: unknown) => {
+    try {
+      markSessionRead(asId(value))
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    broadcastSessions()
+  })
+
+  // Reported on navigation only, and a lost report is corrected by the next one, so it needs no reply
+  ipcMain.on(ipcChannels.chat.setActive, (event, value: unknown) => {
+    setActiveSession(event.sender.id, typeof value === 'string' ? value : null)
+  })
+
+  ipcMain.handle(ipcChannels.chat.draft, (_event, value: unknown) => {
+    try {
+      return readChatDraft(asId(value))
+    } catch (error) {
+      throw failedFrom(error)
+    }
+  })
+
+  ipcMain.handle(
+    ipcChannels.chat.saveDraft,
+    (
+      _event,
+      value: unknown,
+      html: unknown,
+      containerId: unknown,
+      agentId: unknown,
+      model: unknown,
+    ) => {
+      if (typeof html !== 'string') {
+        throw invalidRequest('draft html')
+      }
+
+      try {
+        saveChatDraft(
+          asId(value),
+          html,
+          asId(containerId, 'container id'),
+          isAgentId(agentId) ? agentId : null,
+          model ? asModelRef(model) : null,
+        )
+      } catch (error) {
+        throw failedFrom(error)
+      }
+    },
+  )
+
+  ipcMain.handle(ipcChannels.chat.draftImages, (_event, value: unknown) => {
+    try {
+      return readDraftImages(asId(value))
+    } catch (error) {
+      throw failedFrom(error)
+    }
+  })
+
+  ipcMain.handle(ipcChannels.chat.saveDraftImages, (_event, value: unknown, images: unknown) => {
+    try {
+      writeDraftImages(asId(value), asDraftImages(images))
+    } catch (error) {
+      throw failedFrom(error)
+    }
+  })
+
+  ipcMain.handle(
+    ipcChannels.chat.start,
+    (
+      _event,
+      value: unknown,
+      containerId: unknown,
+      agentId: unknown,
+      model: unknown,
+      effort: unknown,
+      text: unknown,
+      images: unknown,
+      display: unknown,
+    ) =>
+      start(
+        asId(value),
+        asId(containerId, 'container id'),
+        agentId,
+        model,
+        effort,
+        text,
+        images,
+        display,
+      ),
+  )
+
+  ipcMain.handle(
+    ipcChannels.chat.send,
+    (_event, value: unknown, text: unknown, images: unknown, display: unknown) =>
+      send(asId(value), text, images, display),
+  )
+
+  ipcMain.handle(ipcChannels.chat.regenerate, (_event, value: unknown) => regenerate(asId(value)))
+
+  ipcMain.handle(ipcChannels.chat.continueReply, (_event, value: unknown) =>
+    continueReply(asId(value)),
+  )
+
+  ipcMain.handle(
+    ipcChannels.chat.switchVariant,
+    (_event, value: unknown, messageId: unknown, direction: unknown) =>
+      switchVariant(asId(value), asId(messageId, 'message id'), direction),
+  )
+
+  ipcMain.handle(ipcChannels.chat.exportChat, (_event, value: unknown) => exportChat(asId(value)))
+
+  ipcMain.handle(ipcChannels.chat.importChat, (_event, fallbackTitle: unknown) =>
+    importChat(fallbackTitle),
+  )
+
+  ipcMain.handle(
+    ipcChannels.chat.editResend,
+    (
+      _event,
+      value: unknown,
+      messageId: unknown,
+      text: unknown,
+      images: unknown,
+      display: unknown,
+    ) => editResend(asId(value), asId(messageId, 'message id'), text, images, display),
+  )
+
+  ipcMain.handle(ipcChannels.chat.rollbackPreview, (_event, value: unknown, messageId: unknown) =>
+    rollbackPreview(asId(value), asId(messageId, 'message id')),
+  )
+
+  ipcMain.handle(
+    ipcChannels.chat.rollback,
+    (_event, value: unknown, messageId: unknown, restore: unknown) =>
+      rollback(asId(value), asId(messageId, 'message id'), restore),
+  )
+
+  ipcMain.handle(ipcChannels.chat.setEffort, (_event, value: unknown, effort: unknown) =>
+    setEffort(asId(value), effort),
+  )
+
+  ipcMain.handle(ipcChannels.chat.refreshContext, (_event, value: unknown) =>
+    refreshContext(asId(value)),
+  )
+
+  ipcMain.handle(ipcChannels.chat.abort, (_event, value: unknown, mode: unknown) =>
+    abortRun(asId(value), mode === 'afterThinking' ? 'afterThinking' : 'now'),
+  )
+
+  // The conversation has to be idle, so the summary reads a history nothing is appending to
+  ipcMain.handle(ipcChannels.chat.compact, async (_event, value: unknown) => {
+    const id = asId(value)
+    const session = load(id)
+    const { providers, provider } = await assertModel(session.model)
+    const result = await compactChatSession(session, providers, provider)
+
+    // The user stopped it, which says nothing about the summary that was being written
+    if (result.status === 'failed' && result.reason === 'aborted') {
+      return 'cancelled'
+    }
+
+    // The reason is already in the main-process log; the window only needs to know it failed. A
+    // summary that could not be stored is reported the same way: replaying it once would lose it
+    if (result.status === 'failed' || (result.status === 'compacted' && !result.persisted)) {
+      throw new AppError('chat.compactionFailed')
+    }
+
+    if (result.status === 'compacted') {
+      return 'compacted'
+    }
+
+    return result.status === 'noop' && result.reason === 'no-cut'
+      ? 'nothing-to-cut'
+      : 'not-worth-cutting'
+  })
+
+  // The run pushes the state the form came from, so answering only has to hand the answers over
+  ipcMain.handle(ipcChannels.chat.answerQuestion, (_event, requestId: unknown, answers: unknown) =>
+    answerQuestion(asId(requestId), asAnswers(answers)),
+  )
+
+  ipcMain.handle(ipcChannels.chat.answerLimit, (_event, requestId: unknown, decision: unknown) =>
+    answerLimit(asId(requestId), asLimitDecision(decision)),
+  )
+
+  ipcMain.handle(
+    ipcChannels.chat.answerApproval,
+    (_event, requestId: unknown, decision: unknown, remember: unknown) =>
+      answerApproval(asId(requestId), asApprovalDecision(decision), remember === true),
+  )
+
+  ipcMain.handle(ipcChannels.chat.setModel, (_event, value: unknown, ref: unknown) =>
+    setModel(asId(value), asModelRef(ref)),
+  )
+
+  ipcMain.handle(ipcChannels.chat.renameSession, (_event, value: unknown, title: unknown) => {
+    let session: ChatSession
+
+    try {
+      session = renameChatSession(asId(value), asText(title, 'session title'))
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    broadcastSessions()
+    // The window that has the renamed conversation on screen reads the title from its state, not
+    // from the list
+    emitSession(session)
+  })
+
+  ipcMain.handle(ipcChannels.chat.duplicate, (_event, value: unknown, untilSeq: unknown) => {
+    const newId = randomUUID()
+
+    duplicateSession({
+      sourceId: asId(value),
+      newId,
+      ...(typeof untilSeq === 'number' && Number.isFinite(untilSeq)
+        ? { untilSeq: Math.round(untilSeq) }
+        : {}),
+    })
+    broadcastSessions()
+
+    return { id: newId }
+  })
+
+  ipcMain.handle(ipcChannels.chat.archive, (_event, value: unknown) => {
+    const id = asId(value)
+    const session = readSession(id)
+    const roots = workspaceRootsOf(session?.containerId)
+
+    try {
+      if (session) {
+        archiveChatSession(id, true)
+      } else {
+        // A conversation that was never sent has no messages to keep, so there is nothing to archive
+        deleteChatSession(id)
+      }
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    forgetInstructionAnnouncements(id)
+    emitHookEvent(
+      'SessionEnd',
+      { hook_event_name: 'SessionEnd', reason: 'other' },
+      { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
+    )
+    broadcastSessions()
+  })
+
+  ipcMain.handle(ipcChannels.chat.unarchive, (_event, value: unknown) => {
+    try {
+      archiveChatSession(asId(value), false)
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    broadcastSessions()
+  })
+
+  ipcMain.handle(ipcChannels.chat.deleteChat, (_event, value: unknown) => {
+    const id = asId(value)
+    const roots = workspaceRootsOf(readSession(id)?.containerId)
+
+    // Stop the stream first: a run that keeps writing into a session that no longer exists would
+    // broadcast a state the sidebar can no longer place.
+    dropRun(id)
+
+    try {
+      deleteChatSession(id)
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    // Its messages and pictures are gone from the table; the pages go back to the file system
+    reclaimSpace()
+    clearSessionHooks(id)
+    forgetInstructionAnnouncements(id)
+
+    try {
+      cleanupSessionResources(id)
+    } catch (error) {
+      logError('chat', 'failed to release provider resources', error)
+    }
+    emitHookEvent(
+      'SessionEnd',
+      { hook_event_name: 'SessionEnd', reason: 'other' },
+      { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
+    )
+    broadcastSessions()
+  })
+}

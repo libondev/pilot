@@ -1,2 +1,39 @@
 @import 'tailwindcss';
 @import 'pxd/tw.css';
+
+@font-face {
+  font-family: 'Mono CJK';
+  src:
+    local('Sarasa Mono SC'), local('Noto Sans Mono CJK SC'), local('Noto Sans CJK SC'),
+    local('Source Han Sans SC'), local('Microsoft YaHei UI'), local('Microsoft YaHei'),
+    local('PingFang SC'), local('Hiragino Sans GB'), local('WenQuanYi Micro Hei');
+  unicode-range: U+2E80-9FFF, U+20000-2FA1F, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+:root {
+  --font-sans:
+    var(--font-user-sans, system-ui), -apple-system, 'Segoe UI Variable Text', 'Segoe UI', Roboto,
+    'Helvetica Neue', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei',
+    'Noto Sans CJK SC', 'Noto Sans SC', 'Source Han Sans SC', 'WenQuanYi Micro Hei',
+    'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', Arial, sans-serif;
+  --font-mono:
+    var(--font-user-mono, 'Berkeley Mono Variable'), 'Berkeley Mono', 'MonoLisa', 'Geist Mono',
+    'JetBrains Mono', 'Input Mono', 'Fira Code', Menlo, Consolas, 'Courier New', 'Mono CJK',
+    ui-monospace, monospace;
+
+  scrollbar-color: var(--color-gray-500) transparent;
+  font-family: var(--font-sans);
+}
+
+code,
+kbd,
+samp,
+pre,
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+.pxd-resizable--handle[data-collapsed='true'] {
+  pointer-events: none;
+  opacity: 0;
+}

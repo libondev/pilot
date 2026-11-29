@@ -1,132 +1,334 @@
-import { ipcRenderer, contextBridge, type IpcRendererEvent } from 'electron'
+import type { Agent, AgentRow } from '../../shared/agents/profile.js'
+import type {
+  ChatAbortMode,
+  ChatAnswers,
+  ChatApprovalDecision,
+  ChatCompactionOutcome,
+  ChatContainer,
+  ChatDraft,
+  ChatDraftImage,
+  ChatEffortLevel,
+  ChatEvent,
+  ChatImage,
+  ChatLimitDecision,
+  ChatModelRef,
+  ChatRollbackOutcome,
+  ChatRollbackPreview,
+  ChatRollbackRestore,
+  ChatSessionState,
+  ChatSessionSummary,
+  ChatModelCatalog,
+  WorkspaceRoot,
+} from '../../shared/chat/chat.js'
+import type { MentionFile } from '../../shared/chat/file-mention.js'
+import type {
+  CommandRow,
+  CommandSourceInfo,
+  CommandTemplate,
+} from '../../shared/commands/commands.js'
+import type { FilePreviewResult } from '../../shared/files/file-preview.js'
+import type {
+  GitDiscardResult,
+  GitFileRequest,
+  GitFileText,
+  GitUnstaged,
+  GitWorkspaceChanges,
+} from '../../shared/git/changes.js'
+import type {
+  HookConfig,
+  HookInput,
+  HookNotice,
+  HookRunRecord,
+  HookState,
+} from '../../shared/hooks/types.js'
+import type { AgentUiCall, AgentUiReply } from '../../shared/ipc/agent-ui.js'
+import type {
+  BrowserBounds,
+  BrowserPanelState,
+  ChromeColors,
+  CredentialStatus,
+  ElectronApi,
+  TrayText,
+  TurnFileBefore,
+} from '../../shared/ipc/ipc-api.js'
+import type { McpServerDraft, McpState } from '../../shared/mcp/mcp-schema.js'
+import type {
+  ModelProvidersState,
+  ModelProviderTestResult,
+  ProviderDraft,
+} from '../../shared/providers/model-provider-schema.js'
+import type { InstructionChain, InstructionFileInfo } from '../../shared/settings/instructions.js'
+import type { FileState, Settings, SettingsPatch } from '../../shared/settings/settings-schema.js'
+import type {
+  RemoteSkillCatalog,
+  SkillInstallRequest,
+  SkillRow,
+  SkillSourceInfo,
+} from '../../shared/settings/skills.js'
+import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
+import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
+import type { WebFetchProviderId } from '../../shared/tools/web-fetch.js'
+import type { WebSearchProviderId } from '../../shared/tools/web-search.js'
+import { ipcRenderer, contextBridge, webUtils, type IpcRendererEvent } from 'electron'
+import { ipcChannels } from '../../shared/ipc/channels.js'
 
-// --------- Expose a narrow API to the Renderer process ---------
-// Add one method per channel you actually need. Exposing `ipcRenderer` itself would hand the
-// renderer every ipcMain channel, so the surface here is the allowlist.
+// Allowlist for the renderer: exposing `ipcRenderer` itself would hand it every ipcMain channel
 const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
   const listener = (_event: IpcRendererEvent, payload: T) => callback(payload)
   ipcRenderer.on(channel, listener)
   return () => ipcRenderer.off(channel, listener)
 }
 
-contextBridge.exposeInMainWorld('electronAPI', {
-  minimize: () => ipcRenderer.send('window:minimize'),
-  toggleMaximize: () => ipcRenderer.send('window:toggle-maximize'),
-  close: () => ipcRenderer.send('window:close'),
-  isMaximized: () => ipcRenderer.invoke('window:is-maximized') as Promise<boolean>,
-  onMaximizedChange: (callback: (maximized: boolean) => void) =>
-    subscribe('window:maximized', callback),
-  onMainProcessMessage: (callback: (message: string) => void) =>
-    subscribe('main-process-message', callback),
-})
+// `api` is annotated with the contract type; the names come from shared/ipc/channels.ts, so both
+// ends agree. The main process's handler return type is not checked by this annotation.
+const invoke = <T>(channel: string, ...args: unknown[]) =>
+  ipcRenderer.invoke(channel, ...args) as Promise<T>
 
-// --------- Preload scripts loading ---------
-function domReady(condition: DocumentReadyState[] = ['complete', 'interactive']) {
-  if (condition.includes(document.readyState)) {
-    return Promise.resolve()
-  }
-  return new Promise<void>((resolve) => {
-    const onReadyStateChange = () => {
-      if (condition.includes(document.readyState)) {
-        document.removeEventListener('readystatechange', onReadyStateChange)
-        resolve()
-      }
-    }
-    document.addEventListener('readystatechange', onReadyStateChange)
-  })
-}
-
-const safeDOM = {
-  append(parent: HTMLElement, child: HTMLElement) {
-    if (!parent.contains(child)) {
-      return parent.appendChild(child)
-    }
+const api: ElectronApi = {
+  setChromeColors: (colors: ChromeColors) =>
+    ipcRenderer.send(ipcChannels.window.setChromeColors, colors),
+  setTrayText: (text: TrayText) => ipcRenderer.send(ipcChannels.window.setTrayText, text),
+  // The path has to be read here: the renderer is sandboxed and a `File` carries none it can see
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  browser: {
+    current: () => invoke<BrowserPanelState>(ipcChannels.browser.current),
+    go: (url: string, options?: { own?: boolean }) =>
+      invoke<BrowserPanelState>(ipcChannels.browser.go, url, options),
+    back: () => invoke<BrowserPanelState>(ipcChannels.browser.back),
+    forward: () => invoke<BrowserPanelState>(ipcChannels.browser.forward),
+    reload: () => invoke<BrowserPanelState>(ipcChannels.browser.reload),
+    stop: () => invoke<void>(ipcChannels.browser.stop),
+    select: (tab: string) => invoke<BrowserPanelState>(ipcChannels.browser.select, tab),
+    close: (tab: string) => invoke<BrowserPanelState>(ipcChannels.browser.close, tab),
+    share: (tab: string) => invoke<BrowserPanelState>(ipcChannels.browser.share, tab),
+    setBounds: (bounds: BrowserBounds | null) =>
+      ipcRenderer.send(ipcChannels.browser.bounds, bounds),
+    onState: (callback: (state: BrowserPanelState) => void) =>
+      subscribe(ipcChannels.browser.state, callback),
+    onReveal: (callback: (tab: string) => void) => subscribe(ipcChannels.browser.reveal, callback),
+    onConceal: (callback: () => void) => subscribe(ipcChannels.browser.conceal, callback),
   },
-  remove(parent: HTMLElement, child: HTMLElement) {
-    if (parent.contains(child)) {
-      return parent.removeChild(child)
-    }
+  cli: {
+    status: () => invoke<boolean>(ipcChannels.cli.status),
+    install: () => invoke<void>(ipcChannels.cli.install),
+    uninstall: () => invoke<void>(ipcChannels.cli.uninstall),
+  },
+  settings: {
+    get: () => invoke<FileState<Settings>>(ipcChannels.settings.get),
+    // Only ever a patch; sending the whole document would overwrite the CLI's concurrent change
+    update: (patch: SettingsPatch) => invoke<void>(ipcChannels.settings.update, patch),
+    pickFolder: () => invoke<string>(ipcChannels.settings.pickFolder),
+    downloadsDir: () => invoke<string>(ipcChannels.settings.downloadsDir),
+    onChange: (callback: (state: FileState<Settings>) => void) =>
+      subscribe(ipcChannels.settings.changed, callback),
+  },
+  log: {
+    error: (message: string, detail?: string) =>
+      ipcRenderer.send(ipcChannels.log.error, message, detail),
+    openFolder: () => invoke<void>(ipcChannels.log.openFolder),
+  },
+  tools: {
+    list: () => invoke<ToolInfo[]>(ipcChannels.tools.list),
+    saveSearchKey: (provider: WebSearchProviderId, apiKey: string) =>
+      invoke<void>(ipcChannels.tools.searchKey, provider, apiKey),
+    saveFetchKey: (provider: WebFetchProviderId, apiKey: string) =>
+      invoke<void>(ipcChannels.tools.fetchKey, provider, apiKey),
+  },
+  ui: {
+    onCall: (callback: (call: AgentUiCall) => void) => subscribe(ipcChannels.ui.call, callback),
+    reply: (reply: AgentUiReply) => ipcRenderer.send(ipcChannels.ui.reply, reply),
+  },
+  mcp: {
+    get: () => invoke<McpState>(ipcChannels.mcp.get),
+    save: (draft: McpServerDraft) => invoke<McpState>(ipcChannels.mcp.save, draft),
+    delete: (id: string) => invoke<McpState>(ipcChannels.mcp.delete, id),
+    restart: (id: string) => invoke<McpState>(ipcChannels.mcp.restart, id),
+    authorize: (id: string) => invoke<McpState>(ipcChannels.mcp.authorize, id),
+    onChange: (callback: (state: McpState) => void) => subscribe(ipcChannels.mcp.changed, callback),
+  },
+  hooks: {
+    get: () => invoke<FileState<HookState>>(ipcChannels.hooks.get),
+    save: (config: HookConfig) => invoke<FileState<HookState>>(ipcChannels.hooks.save, config),
+    onChange: (callback: (state: FileState<HookState>) => void) =>
+      subscribe(ipcChannels.hooks.changed, callback),
+    onRecord: (callback: (records: HookRunRecord[]) => void) =>
+      subscribe(ipcChannels.hooks.records, callback),
+    onNotice: (callback: (notice: HookNotice) => void) =>
+      subscribe(ipcChannels.hooks.notice, callback),
+    clearRecords: () => invoke<FileState<HookState>>(ipcChannels.hooks.clearRecords),
+    trust: (root: string) => invoke<FileState<HookState>>(ipcChannels.hooks.trust, root),
+    untrust: (root: string) => invoke<FileState<HookState>>(ipcChannels.hooks.untrust, root),
+    test: (id: string, handlerIndex: number, sample: HookInput) =>
+      invoke<HookRunRecord>(ipcChannels.hooks.test, id, handlerIndex, sample),
+    expandPrompt: (text: string) =>
+      invoke<{ text: string; blockReason?: string }>(ipcChannels.hooks.expandPrompt, text),
+  },
+  instructions: {
+    pick: () => invoke<string[]>(ipcChannels.instructions.pick),
+    inspect: (paths: string[]) =>
+      invoke<InstructionFileInfo[]>(ipcChannels.instructions.inspect, paths),
+    discovered: (workspaces: SettingsWorkspace[]) =>
+      invoke<InstructionChain[]>(ipcChannels.instructions.discovered, workspaces),
+    reveal: (path: string) => invoke<void>(ipcChannels.instructions.reveal, path),
+  },
+  skills: {
+    pick: () => invoke<string[]>(ipcChannels.skills.pick),
+    inspect: (paths: string[]) => invoke<SkillSourceInfo[]>(ipcChannels.skills.inspect, paths),
+    list: (workspaces: SettingsWorkspace[]) =>
+      invoke<SkillRow[]>(ipcChannels.skills.list, workspaces),
+    discoverable: (path: string, discoverable: boolean) =>
+      invoke<void>(ipcChannels.skills.discoverable, path, discoverable),
+    discoverableAll: (paths: string[], discoverable: boolean) =>
+      invoke<void>(ipcChannels.skills.discoverableAll, paths, discoverable),
+    reveal: (path: string) => invoke<void>(ipcChannels.skills.reveal, path),
+    preview: (source: string) => invoke<RemoteSkillCatalog>(ipcChannels.skills.preview, source),
+    install: (request: SkillInstallRequest) => invoke<void>(ipcChannels.skills.install, request),
+  },
+  agents: {
+    list: (workspaces: SettingsWorkspace[]) =>
+      invoke<AgentRow[]>(ipcChannels.agents.list, workspaces),
+    save: (path: string, agent: Agent) => invoke<AgentRow>(ipcChannels.agents.save, path, agent),
+    create: (agent: Agent, workspace: SettingsWorkspace | null) =>
+      invoke<AgentRow>(ipcChannels.agents.create, agent, workspace),
+    delete: (path: string) => invoke<void>(ipcChannels.agents.delete, path),
+    open: (path: string) => invoke<void>(ipcChannels.agents.open, path),
+    onChange: (callback: () => void) => subscribe(ipcChannels.agents.changed, callback),
+  },
+  commands: {
+    list: (roots: string[]) => invoke<CommandTemplate[]>(ipcChannels.commands.list, roots),
+    all: (workspaces: SettingsWorkspace[]) =>
+      invoke<CommandRow[]>(ipcChannels.commands.all, workspaces),
+    pick: () => invoke<string[]>(ipcChannels.commands.pick),
+    inspect: (paths: string[]) => invoke<CommandSourceInfo[]>(ipcChannels.commands.inspect, paths),
+    reveal: (path: string) => invoke<void>(ipcChannels.commands.reveal, path),
+  },
+  files: {
+    search: (roots: WorkspaceRoot[], query: string) =>
+      invoke<MentionFile[]>(ipcChannels.files.search, roots, query),
+    mention: (paths: string[]) => invoke<string[]>(ipcChannels.files.mention, paths),
+    read: (path: string) => invoke<FilePreviewResult>(ipcChannels.files.read, path),
+    pick: () => invoke<string>(ipcChannels.files.pick),
+    pickMany: () => invoke<string[]>(ipcChannels.files.pickMany),
+  },
+  git: {
+    changes: (containerId: string) =>
+      invoke<GitWorkspaceChanges>(ipcChannels.git.changes, containerId),
+    file: (project: string, change: GitFileRequest) =>
+      invoke<GitFileText>(ipcChannels.git.file, project, change),
+    unstaged: (containerId: string) => invoke<GitUnstaged>(ipcChannels.git.unstaged, containerId),
+    discardUnstaged: (containerId: string) =>
+      invoke<GitDiscardResult>(ipcChannels.git.discardUnstaged, containerId),
+  },
+  credentials: {
+    status: () => invoke<CredentialStatus>(ipcChannels.credentials.status),
+  },
+  models: {
+    get: () => invoke<ModelProvidersState>(ipcChannels.models.get),
+    save: (draft: ProviderDraft) => invoke<ModelProvidersState>(ipcChannels.models.save, draft),
+    setDisabled: (id: string, disabled: boolean) =>
+      invoke<ModelProvidersState>(ipcChannels.models.setDisabled, id, disabled),
+    delete: (id: string) => invoke<ModelProvidersState>(ipcChannels.models.delete, id),
+    test: (id: string) => invoke<ModelProviderTestResult>(ipcChannels.models.test, id),
+    onChange: (callback: (state: ModelProvidersState) => void) =>
+      subscribe(ipcChannels.models.changed, callback),
+  },
+  chat: {
+    list: () => invoke<ChatSessionSummary[]>(ipcChannels.chat.list),
+    containers: () => invoke<ChatContainer[]>(ipcChannels.chat.containers),
+    addContainer: (kind: 'folder' | 'workspace') =>
+      invoke<ChatContainer | null>(ipcChannels.chat.addContainer, kind),
+    addContainerPath: (path: string) =>
+      invoke<ChatContainer | null>(ipcChannels.chat.addContainerPath, path),
+    removeContainer: (id: string) => invoke<void>(ipcChannels.chat.removeContainer, id),
+    renameContainer: (id: string, name: string) =>
+      invoke<ChatContainer>(ipcChannels.chat.renameContainer, id, name),
+    catalog: () => invoke<ChatModelCatalog>(ipcChannels.chat.catalog),
+    get: (id: string) => invoke<ChatSessionState | null>(ipcChannels.chat.get, id),
+    image: (messageId: string, partId: string) =>
+      invoke<ChatImage | null>(ipcChannels.chat.image, messageId, partId),
+    saveImage: (messageId: string, partId: string) =>
+      invoke<boolean>(ipcChannels.chat.saveImage, messageId, partId),
+    copyImage: (messageId: string, partId: string) =>
+      invoke<boolean>(ipcChannels.chat.copyImage, messageId, partId),
+    markRead: (id: string) => invoke<void>(ipcChannels.chat.markRead, id),
+    setActive: (id: string | null) => ipcRenderer.send(ipcChannels.chat.setActive, id),
+    draft: (id: string) => invoke<ChatDraft | undefined>(ipcChannels.chat.draft, id),
+    saveDraft: (
+      id: string,
+      html: string,
+      containerId: string,
+      agentId?: string | null,
+      model?: ChatModelRef | null,
+    ) => invoke<void>(ipcChannels.chat.saveDraft, id, html, containerId, agentId, model),
+    draftImages: (id: string) => invoke<ChatDraftImage[]>(ipcChannels.chat.draftImages, id),
+    saveDraftImages: (id: string, images: readonly ChatDraftImage[]) =>
+      invoke<void>(ipcChannels.chat.saveDraftImages, id, images),
+    start: (
+      id: string,
+      containerId: string,
+      agentId: string | null,
+      model: ChatModelRef,
+      effort: ChatEffortLevel,
+      text: string,
+      images: readonly ChatImage[],
+      display?: string,
+    ) =>
+      invoke<ChatSessionState>(
+        ipcChannels.chat.start,
+        id,
+        containerId,
+        agentId,
+        model,
+        effort,
+        text,
+        images,
+        display,
+      ),
+    send: (id: string, text: string, images: readonly ChatImage[], display?: string) =>
+      invoke<ChatSessionState>(ipcChannels.chat.send, id, text, images, display),
+    regenerate: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.regenerate, id),
+    continueReply: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.continueReply, id),
+    switchVariant: (id: string, messageId: string, direction: -1 | 1) =>
+      invoke<ChatSessionState>(ipcChannels.chat.switchVariant, id, messageId, direction),
+    exportChat: (id: string) => invoke<string | null>(ipcChannels.chat.exportChat, id),
+    importChat: (fallbackTitle: string) =>
+      invoke<string | null>(ipcChannels.chat.importChat, fallbackTitle),
+    editResend: (
+      id: string,
+      messageId: string,
+      text: string,
+      images: readonly ChatImage[],
+      display?: string,
+    ) =>
+      invoke<ChatSessionState>(ipcChannels.chat.editResend, id, messageId, text, images, display),
+    rollback: (id: string, messageId: string, restore: ChatRollbackRestore) =>
+      invoke<ChatRollbackOutcome>(ipcChannels.chat.rollback, id, messageId, restore),
+    rollbackPreview: (id: string, messageId: string) =>
+      invoke<ChatRollbackPreview | null>(ipcChannels.chat.rollbackPreview, id, messageId),
+    turnBefore: (id: string, seq: number, path: string, base?: 'head') =>
+      invoke<TurnFileBefore | null>(ipcChannels.chat.turnBefore, id, seq, path, base),
+    abort: (id: string, mode?: ChatAbortMode) => invoke<boolean>(ipcChannels.chat.abort, id, mode),
+    compact: (id: string) => invoke<ChatCompactionOutcome>(ipcChannels.chat.compact, id),
+    answerQuestion: (requestId: string, answers: ChatAnswers) =>
+      invoke<boolean>(ipcChannels.chat.answerQuestion, requestId, answers),
+    answerLimit: (requestId: string, decision: ChatLimitDecision) =>
+      invoke<boolean>(ipcChannels.chat.answerLimit, requestId, decision),
+    answerApproval: (requestId: string, decision: ChatApprovalDecision, remember: boolean) =>
+      invoke<boolean>(ipcChannels.chat.answerApproval, requestId, decision, remember),
+    setModel: (id: string, model: ChatModelRef) =>
+      invoke<ChatSessionState>(ipcChannels.chat.setModel, id, model),
+    setEffort: (id: string, effort: ChatEffortLevel) =>
+      invoke<ChatSessionState>(ipcChannels.chat.setEffort, id, effort),
+    refreshContext: (id: string) => invoke<void>(ipcChannels.chat.refreshContext, id),
+    renameSession: (id: string, title: string) =>
+      invoke<void>(ipcChannels.chat.renameSession, id, title),
+    archive: (id: string) => invoke<void>(ipcChannels.chat.archive, id),
+    duplicate: (id: string, untilSeq?: number) =>
+      invoke<{ id: string }>(ipcChannels.chat.duplicate, id, untilSeq),
+    unarchive: (id: string) => invoke<void>(ipcChannels.chat.unarchive, id),
+    deleteChat: (id: string) => invoke<void>(ipcChannels.chat.deleteChat, id),
+    onEvent: (callback: (event: ChatEvent) => void) => subscribe(ipcChannels.chat.event, callback),
   },
 }
 
-function installLoadingOverlay() {
-  const duration = 200
-  const className = `__app-loading__dots2`
-  const styleContent = `
-@keyframes dots2 {
-  0% { content: '⣾'; }
-  12.5% { content: '⣽'; }
-  25% { content: '⣻'; }
-  37.5% { content: '⢿'; }
-  50% { content: '⡿'; }
-  62.5% { content: '⣟'; }
-  75% { content: '⣯'; }
-  87.5% { content: '⣷'; }
-  100% { content: '⣾'; }
-}
-.${className}::before {
-  content: '⣾';
-  animation: dots2 640ms step-end infinite;
-}
-.__loading-dots {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100dvw;
-  height: 100dvh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  backdrop-filter: blur(4px);
-  transition: opacity ${duration}ms ease;
-}
-    `
-  const styles = document.createElement('style')
-  const overlay = document.createElement('div')
-
-  styles.id = 'loading_dots'
-  styles.innerHTML = styleContent
-  overlay.className = '__loading-dots'
-  overlay.innerHTML = `<div aria-hidden="true" class="${className}"></div>`
-
-  let removing = false
-  let detachTimer: ReturnType<typeof setTimeout> | undefined
-  let fallbackTimer: ReturnType<typeof setTimeout> | undefined
-
-  const detach = () => {
-    clearTimeout(detachTimer)
-    safeDOM.remove(document.head, styles)
-    safeDOM.remove(document.body, overlay)
-  }
-
-  const removeLoading = () => {
-    if (removing) {
-      return
-    }
-
-    removing = true
-    clearTimeout(fallbackTimer)
-    window.removeEventListener('message', onLoadingMessage)
-    overlay.style.opacity = '0'
-    overlay.addEventListener('transitionend', detach, { once: true })
-    detachTimer = setTimeout(detach, duration + 50)
-  }
-
-  const onLoadingMessage = (event: MessageEvent<{ payload?: string } | null>) => {
-    if (event.data?.payload === 'removeLoading') {
-      removeLoading()
-    }
-  }
-
-  void domReady().then(() => {
-    if (!removing) {
-      safeDOM.append(document.head, styles)
-      safeDOM.append(document.body, overlay)
-    }
-  })
-
-  window.addEventListener('message', onLoadingMessage)
-  fallbackTimer = setTimeout(removeLoading, 4999)
-}
-
-installLoadingOverlay()
+contextBridge.exposeInMainWorld('electronAPI', api)

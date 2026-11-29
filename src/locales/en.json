@@ -1,0 +1,1289 @@
+{
+  "app": {
+    "name": "Pilot"
+  },
+  "common": {
+    "loadFailed": "Failed to load this content.",
+    "retry": "Retry"
+  },
+  "chat": {
+    "newChat": "New chat",
+    "newChatShortcut": "New chat ({mod}+N)",
+    "untitled": "Untitled chat",
+    "noSessions": "No chats yet",
+    "pickModel": "Pick a model to start the chat.",
+    "send": "Send",
+    "sendConfirm": "Sends what is typed, or stops the reply that is streaming.",
+    "thinking": "Thinking…",
+    "thought": "Thought",
+    "waiting": "Waiting for the model…",
+    "effort": {
+      "label": "Thinking effort"
+    },
+    "model": "Model",
+    "modelSwitch": {
+      "title": "Switching models rebuilds the cache",
+      "description": "Caches are kept per model, so switching to {model} rebuilds it and the next turn may bill the full input again. Switching back can still hit the old cache while it is warm.",
+      "dontAsk": "Don't ask again",
+      "confirm": "Switch anyway",
+      "cancel": "Cancel"
+    },
+    "loading": "Loading…",
+    "archive": "Archive chat",
+    "unarchive": "Restore chat",
+    "archivedNotice": "This chat is archived. Restore it to reply again.",
+    "showArchived": "Show archived chats",
+    "deleteChat": "Delete chat",
+    "deleteChatDescription": "Permanently deletes the chat and all its messages. This cannot be undone.",
+    "tocLabel": "Jump to a question",
+    "cancel": "Cancel",
+    "workspace": "Workspaces",
+    "defaultWorkspace": "Default workspace",
+    "defaultWorkspaceHint": "A chat with no folder of its own",
+    "pickWorkspace": "Choose a workspace",
+    "createWorkspace": "Create workspace",
+    "importWorkspaceFile": "Import workspace file",
+    "dropWorkspace": "Drop a folder or .code-workspace file to add a workspace",
+    "dropFiles": "Drop images to attach, files or folders to mention",
+    "newSession": "New chat",
+    "renameChat": "Rename chat",
+    "renameWorkspace": "Rename workspace",
+    "removeWorkspace": "Remove workspace",
+    "removeWorkspaceHint": "Removes it from the sidebar; its chats move to the default workspace.",
+    "workspaceMissing": "This folder is no longer available. Its chats are still readable.",
+    "status": {
+      "running": "Running",
+      "done": "Done, not opened yet",
+      "error": "Failed, not opened yet",
+      "interrupted": "Interrupted, not opened yet",
+      "waiting": {
+        "approval": "Waiting for your approval",
+        "question": "Waiting for your answer",
+        "limit": "Waiting to continue the run"
+      }
+    },
+    "noModels": "No models are configured with an available key.",
+    "configure": "Open settings",
+    "interrupted": "This reply was cut off when the app closed unexpectedly; the text above is the last saved snapshot.",
+    "stopped": "You stopped this reply.",
+    "tokens": "{count} token | {count}",
+    "contextUsage": "{used} / {limit} · {percent}% used",
+    "contextUsageEstimated": "≈ {used} / {limit} · {percent}% used",
+    "contextUsageUnknown": "0 / {limit}",
+    "cacheHitRate": "Cache hit: {percent}%",
+    "estimatedCost": "Estimated cost {cost}",
+    "context": {
+      "systemPrompt": "System prompt",
+      "skills": "Skills",
+      "tools": "Tool schemas",
+      "messages": "Messages",
+      "output": "Output",
+      "estimated": "Estimated from the last compaction; the next reply replaces it.",
+      "details": "Context details",
+      "compacting": "Compacting…",
+      "compacted": "History compacted. The messages stay in the chat.",
+      "compactNoCut": "Nothing to compact yet: a cut needs two complete exchanges to fold away.",
+      "compactNotWorth": "Nothing to compact: a summary would cost more than it saves right now.",
+      "compactCancelled": "Compaction stopped. Nothing was changed.",
+      "compactFailed": "The history could not be compacted. Nothing was changed."
+    },
+    "duration": "{seconds}s",
+    "durationMinutes": "{minutes}m {seconds}s",
+    "durationHours": "{hours}h {minutes}m {seconds}s",
+    "steps": {
+      "count": "{count} steps",
+      "tools": "{count} tool calls",
+      "countWithCalls": "{count} steps · {calls} nested calls",
+      "toolsWithCalls": "{count} tool calls · {calls} nested",
+      "thoughts": "{count} thoughts",
+      "failed": "{count} failed",
+      "images": "{count} images"
+    },
+    "media": {
+      "title": "Images returned by tools",
+      "alt": "Image {index} returned by a tool",
+      "more": "Show {count} more image | Show {count} more images"
+    },
+    "outputSpeed": "{rate} tok/s",
+    "editMessage": "Edit message",
+    "fork": "Fork from here",
+    "rollback": "Roll back to here",
+    "rollbackConfirm": {
+      "title": "Roll back to this message",
+      "description": "Messages are cut here; files changed by later turns can be restored too.",
+      "summary": "{messages} messages · {files} files",
+      "both": "Messages and files",
+      "conversation": "Messages only",
+      "code": "Files only",
+      "cancel": "Cancel",
+      "failed": "{count} files could not be restored."
+    },
+    "refreshContext": {
+      "title": "Refresh prompt & tools",
+      "description": "Rebuilds the prompt and tools from the current settings. The cached context is discarded, so the next message is billed in full again.",
+      "cancel": "Cancel",
+      "confirm": "Refresh"
+    },
+    "copy": "Copy reply",
+    "sources": {
+      "title": "Sources"
+    },
+    "nested": {
+      "calls": "{count} nested call | {count} nested calls",
+      "status": {
+        "running": "Running",
+        "ok": "Done",
+        "error": "Failed",
+        "denied": "Denied",
+        "cancelled": "Cancelled"
+      }
+    },
+    "changes": {
+      "title": "{count} file changed | {count} files changed",
+      "open": "View changes to {path}",
+      "openFile": "Open {path}",
+      "scope": "Files changed by the agent's edit and write tools, plus whatever git sees change in the turn, are listed. A shell command outside a git repository is still invisible here.",
+      "status": {
+        "created": "Added",
+        "modified": "Modified",
+        "deleted": "Deleted"
+      }
+    },
+    "mode": {
+      "queue": "Queue message",
+      "queueDescription": "Send when the current reply finishes",
+      "interject": "Interject",
+      "interjectDescription": "Let the current thought finish, then stop and send"
+    },
+    "stoppingThought": "Waiting for the thought to finish; click to stop now",
+    "hint": {
+      "placeholder": "Ask or describe a task, {'@'} to mention a file, / to run a command"
+    },
+    "scope": {
+      "global": "Global",
+      "workspace": "Workspace",
+      "imported": "Imported",
+      "builtin": "Built-in"
+    },
+    "mention": {
+      "actions": "App actions",
+      "builtin": "Built-in",
+      "commands": "Commands",
+      "search": "Filter…",
+      "skills": "Skills",
+      "noMatch": "Nothing matches."
+    },
+    "insert": {
+      "label": "Add",
+      "files": "Files…",
+      "commands": "Commands",
+      "context": "Context"
+    },
+    "action": {
+      "compact": "Compact the conversation's context into a summary now",
+      "discard": "Revert every unstaged change in this workspace",
+      "blockedBusy": "Wait for the current reply to finish before running /{name}.",
+      "blockedEditing": "Cancel the message edit before running /{name}.",
+      "compactEmpty": "There is no conversation to compact yet.",
+      "compactUnavailable": "The context cannot be compacted right now.",
+      "failed": "The action could not run."
+    },
+    "builtin": {
+      "commit": "Commit the changes, with a message in the style of the repository's history",
+      "continue": "Carry the current task through what is left: take stock, then finish it without asking again",
+      "debug": "Work from evidence: reproduce, hypothesize, verify, then state the root cause",
+      "feat": "Look for an existing implementation first: reuse the repository or the community before writing new code",
+      "grill": "Interview the user until the design decisions are settled",
+      "handoff": "Write a handoff document for a fresh agent",
+      "plan": "Research the workspace and design a plan without changing anything",
+      "ping": "Check that the selected model can be called, with a minimal probe",
+      "refactor": "Audit a feature for contract drift, over-design, legacy debt and duplication",
+      "pull": "Pull the latest changes from the remote",
+      "push": "Push the current branch to its remote",
+      "retry": "Resume the task an interruption or failure cut short, with the same scope"
+    },
+    "builtinAgents": {
+      "codemode": {
+        "name": "Code mode",
+        "description": "Multi-step tool work as one JavaScript program, with the tools called from code."
+      },
+      "minimal": {
+        "name": "Minimal",
+        "description": "A one-line instruction with the shell and file tools; no inherited persona or skills."
+      }
+    },
+    "discard": {
+      "title": "Discard unstaged changes",
+      "description": "Every unstaged change in this workspace is reverted to what is in the index. This cannot be undone.",
+      "summary": "{count} file will be reverted | {count} files will be reverted",
+      "none": "There are no unstaged changes in this workspace.",
+      "kept": "Staged changes and untracked files are kept.",
+      "cancel": "Cancel",
+      "confirm": "Discard {count} file | Discard {count} files",
+      "done": "Reverted {count} file | Reverted {count} files",
+      "failed": "{count} folder could not be restored | {count} folders could not be restored"
+    },
+    "queueRemove": "Remove from queue",
+    "queueSendNow": "Send now",
+    "queueEdit": "Edit",
+    "openImage": "Open image",
+    "removeImage": "Remove image",
+    "imageCount": "Image ×{count}",
+    "imageUnreadable": "{count} image could not be read | {count} images could not be read",
+    "imageDuplicate": "{count} image was already attached | {count} images were already attached",
+    "imageLimit": "A message holds up to {max} images; the extra ones were skipped",
+    "imageTotal": "A message holds up to {max} MB of images; the extra ones were skipped",
+    "imageAlt": "Attached image {index}",
+    "outputImageAlt": "Image {index} returned by the model",
+    "imageUnavailable": "Image unavailable",
+    "retryImage": "Retry",
+    "saveImage": "Save image",
+    "copyImage": "Copy image",
+    "loadRemoteImage": "Load remote image",
+    "notice": {
+      "imageOmitted": "{count} picture this reply returned could not be kept | {count} pictures this reply returned could not be kept"
+    },
+    "hookNotice": {
+      "background": "A background hook needs attention: {reason}",
+      "taskCompletedBlocked": "Task completion blocked: {reason}",
+      "taskCreatedBlocked": "Task creation blocked: {reason}"
+    },
+    "imageModelHint": "This model is listed as text-only, so images may make the request fail.",
+    "viewChanges": "Workspace changes",
+    "editCancel": "Cancel",
+    "editingNotice": "Editing an earlier message. Sending replaces it and everything after.",
+    "regenerate": "Regenerate",
+    "continue": "Continue writing",
+    "previousVersion": "Previous version",
+    "nextVersion": "Next version",
+    "exportChat": "Export chat",
+    "importChat": "Import chat",
+    "copySessionId": "Copy session ID",
+    "importedTitle": "Imported chat",
+    "groupDetail": "Group chat for several agents",
+    "agent": {
+      "default": "Default Agent",
+      "defaultHint": "The tools, skills and instruction files enabled in settings.",
+      "hint": "Choose the agent this new chat starts as.",
+      "locked": "The agent is fixed once the first message is sent. Start a new chat to switch.",
+      "deleted": "Deleted agent",
+      "loading": "Loading agents…",
+      "modelUnavailable": "Model unavailable",
+      "modelUnavailableHint": "This agent names {model}, which is not configured on this computer. The current model is used instead."
+    },
+    "pause": {
+      "title": "Continue this reply?",
+      "rounds": "This reply has gone back to the model {used} times — the limit in settings.",
+      "calls": "This reply has run {used} tool calls — the limit in settings.",
+      "extensions": "Continuations left: {left}.",
+      "continue": "Keep going",
+      "stop": "Stop"
+    },
+    "approval": {
+      "title": "Run this?",
+      "nestedTitle": "Allow {tool} for {via}?",
+      "always": "Always allow",
+      "confirm": "Approving runs this tool call on your machine.",
+      "reasons": {
+        "pilot-config": "This changes Pilot's own configuration, which affects every chat.",
+        "dangerous": "This matches a dangerous pattern and always needs confirmation.",
+        "outside": "The target is outside the workspace folders.",
+        "worker": "A worker sub-agent changes files only with your approval.",
+        "default": "This writes files or runs commands.",
+        "guarded": "Every tool call asks first in this approval mode."
+      }
+    },
+    "approvalMode": {
+      "label": "Tool approval",
+      "confirm": "“Allow everything” lets tool calls run without asking.",
+      "modes": {
+        "partial": {
+          "label": "Ask for writing",
+          "description": "Commands and file changes ask before they run."
+        },
+        "allow": {
+          "label": "Allow everything",
+          "description": "Tool calls run without asking."
+        },
+        "ask": {
+          "label": "Ask for everything",
+          "description": "Every tool call asks before it runs."
+        }
+      }
+    },
+    "questionnaire": {
+      "title": "Pilot has a question"
+    },
+    "todos": {
+      "title": "Plan"
+    },
+    "hookBlocked": "A hook blocked this message: {reason}",
+    "moreActions": "More actions"
+  },
+  "editor": {
+    "search": {
+      "all": "Select all",
+      "byWord": "By word",
+      "close": "Close search",
+      "find": "Find",
+      "matchCase": "Match case",
+      "next": "Next",
+      "previous": "Previous",
+      "regexp": "Regexp",
+      "replace": "Replace",
+      "replaceAll": "Replace all"
+    }
+  },
+  "errors": {
+    "agents": {
+      "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the agent."
+    },
+    "chat": {
+      "busy": "This chat is still running. Stop it before trying again.",
+      "compactionFailed": "The history could not be compacted. Nothing was changed.",
+      "containerInvalid": "That workspace id is not valid.",
+      "containerMissing": "That workspace no longer exists.",
+      "editMissingPrompt": "That message is not a prompt, so it cannot be edited.",
+      "failureAuth": "The provider rejected this key. Save a new key for {provider} in Settings.",
+      "failureEndpoint": "Nothing answers at the provider's address. Check the base URL in Settings.",
+      "failureModel": "The provider no longer offers this model. Pick another model.",
+      "failureNetwork": "The provider could not be reached. Check the connection, then try again.",
+      "failureProvider": "The provider failed on its own side. Sending the same prompt again usually works.",
+      "failureQuota": "The provider says this key is out of credit. Add credit there, or switch to another model.",
+      "failureRate": "The provider is rate limiting this key. Wait a moment, then send again.",
+      "failureRegion": "The provider does not serve this region, so the request was refused.",
+      "imagesTooLarge": "These images are too large to send in one message. Remove one and try again.",
+      "invalid": "The request was invalid.",
+      "keyMissing": "No API key is saved for {provider}.",
+      "keyUnreadable": "The key for {provider} cannot be decrypted on this computer. Enter it again.",
+      "modelMissing": "The selected model no longer exists. Pick another model.",
+      "notFound": "This chat does not exist.",
+      "providerDisabled": "The provider {provider} is turned off. Turn it on in settings to use its models.",
+      "regenerateMissingReply": "The last message is not a reply, so there is nothing to regenerate.",
+      "continueMissingReply": "The last message is not a finished reply, so there is nothing to continue.",
+      "importInvalid": "That file is not a Pilot conversation.",
+      "importTooLarge": "That file is too large to import.",
+      "rollbackMissingPrompt": "That message is not a prompt, so it cannot be rolled back to.",
+      "replyNotSaved": "The reply could not be saved, so it was lost. Check that the disk has free space, then send the prompt again.",
+      "runFailed": "Request failed: {message}",
+      "sessionIdInvalid": "That chat id is not valid.",
+      "storeFailed": "Pilot could not save that change. Try again; if it keeps happening, open the log from Settings.",
+      "toolLimit": "This reply hit its tool budget with no continuations left, so it stopped."
+    },
+    "cli": {
+      "entry": {
+        "missing": "Command line tool entry not found: {entry}. Reinstall the app.",
+        "missingDev": "Command line tool entry not found: {entry}. Run `vp pack` to generate cli-dist, then try again."
+      },
+      "path": {
+        "osascript": "osascript failed while updating PATH (exit code {code}).",
+        "powershell": "PowerShell failed while updating the user PATH (exit code {code})."
+      }
+    },
+    "credentials": {
+      "invalid": "A saved credential is invalid.",
+      "missing": "No saved credential was found.",
+      "undecryptable": "A saved credential cannot be decrypted on this computer. Enter the key again.",
+      "unavailable": "Pilot cannot store the API key because the system keyring is unavailable. Unlock or install a keyring and try again.",
+      "unsupported": "A saved credential uses an unsupported scheme."
+    },
+    "file": {
+      "contended": "{file} kept changing while it was being edited, so the change was not applied. Try again.",
+      "invalidJson": "{file} is not valid JSON at line {line}, column {column} ({reason}). Fix it and try again.",
+      "permissionsFailed": "{file} could not be restricted to owner-only permissions ({code}).",
+      "replaceFailed": "{file} could not be replaced ({code}). Another program may have it open.",
+      "unreadable": "{file} could not be read ({code})."
+    },
+    "mcp": {
+      "connection": {
+        "timeout": "The server did not answer within {ms} ms ({label})."
+      },
+      "draft": {
+        "notObject": "The server settings were invalid."
+      },
+      "file": {
+        "entryInvalid": "The server \"{id}\" is invalid ({reason}).",
+        "notObject": "mcp-servers.json must contain a JSON object.",
+        "serversInvalid": "mcp-servers.json must have an \"mcpServers\" object."
+      },
+      "oauth": {
+        "denied": "Authorization was not completed ({error}).",
+        "onlyHttp": "Only a remote HTTP server can be authorized.",
+        "timeout": "The browser did not come back. Try again."
+      },
+      "server": {
+        "argsInvalid": "Arguments must be a list of strings.",
+        "commandRequired": "A stdio server needs a command.",
+        "disabledInvalid": "The disabled flag must be true or false.",
+        "envInvalid": "The environment value of {key} must be text.",
+        "headersInvalid": "The header value of {key} must be text.",
+        "idInvalid": "The server name must be 1-64 characters without control characters.",
+        "idRequired": "The server needs a name.",
+        "notObject": "A server must be a JSON object.",
+        "transportUnsupported": "This MCP transport is not supported. Use stdio or an HTTP endpoint.",
+        "typeUnknown": "Unknown transport: {type}.",
+        "urlRequired": "A remote server needs a URL.",
+        "urlScheme": "{url} must start with http:// or https://."
+      }
+    },
+    "models": {
+      "draft": {
+        "idInvalid": "The provider id is not valid.",
+        "keyConflict": "A key cannot be replaced and removed at the same time.",
+        "keyForbidden": "A keyless provider cannot store an API key.",
+        "modelsRequired": "A provider needs at least one model.",
+        "notObject": "The provider form did not send an object."
+      },
+      "file": {
+        "notObject": "providers.json must contain a JSON object.",
+        "providerIdInvalid": "providers.json contains an invalid provider id: \"{id}\".",
+        "providersMissing": "providers.json must have a \"providers\" object.",
+        "unsupportedVersion": "providers.json was written by an unsupported version of Pilot."
+      },
+      "list": {
+        "notArray": "\"models\" must be an array."
+      },
+      "model": {
+        "contextWindowInvalid": "Context window must be a positive number.",
+        "costInvalid": "Prices must be non-negative numbers in USD per million tokens.",
+        "idDuplicate": "The model id \"{id}\" appears twice.",
+        "idRequired": "Every model needs a non-empty id.",
+        "maxEffortInvalid": "Max effort must be true or false.",
+        "maxTokensInvalid": "Maximum output must be a positive number.",
+        "modalitiesInvalid": "Modalities must give non-empty string lists for \"input\" and \"output\"; {field} is not one.",
+        "reasoningInvalid": "Reasoning must be true or false.",
+        "thinkingLevelAliasesInvalid": "The \"{level}\" thinking level has no valid custom name or sent value.",
+        "thinkingLevelsInvalid": "Thinking levels must be a list of \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\"; {level} is not one of them."
+      },
+      "provider": {
+        "authUnknown": "Unknown provider authentication: {auth}.",
+        "baseUrlRequired": "Every provider needs a base URL.",
+        "baseUrlScheme": "The base URL \"{url}\" must start with http:// or https://.",
+        "credentialInvalid": "A provider credential must be a valid credential id.",
+        "disabledInvalid": "The \"disabled\" field must be true or false.",
+        "headerNameInvalid": "The header name \"{name}\" contains characters HTTP does not allow.",
+        "headerValueInvalid": "The value of header \"{name}\" must be a string.",
+        "headersInvalid": "Custom headers must be a JSON object of header names to values.",
+        "nameRequired": "Every provider needs a name.",
+        "notFound": "No provider with id \"{id}\" is configured.",
+        "notObject": "Each provider must be a JSON object.",
+        "protocolUnknown": "Unknown provider protocol: {protocol}.",
+        "thinkingFormatRemoved": "The \"thinkingFormat\" field was replaced by \"thinkingParams\".",
+        "thinkingParamsInvalid": "Thinking parameters must map \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\" to a JSON object."
+      }
+    },
+    "skills": {
+      "exists": "These skills are already installed: {names}. Install again to replace them.",
+      "fetchFailed": "That skill source could not be read. Check the address, the network or the proxy settings, then try again.",
+      "globalDirUnsupported": "This version of skills cannot install into ~/.agents/skills.",
+      "installFailed": "A skill could not be written. Check the folder's permissions and try again.",
+      "installFailedNames": "These skills could not be written: {names}. Check the folder's permissions and try again.",
+      "installPartial": "{done} installed; {names} failed or were only partly written.",
+      "noSkills": "No skill was found in {source}. A skill is a folder holding a SKILL.md.",
+      "requestInvalid": "That install request was incomplete.",
+      "selectionFailed": "Those skills could not be installed from this source. Check the selection and try again.",
+      "sourceInaccessible": "That source cannot be accessed. The name or path may be wrong, or the repository may be private. Check the address first; for a private repository, set up git credentials or an SSH key and try again.",
+      "sourceNotFound": "No skill was found at that address. Check the repository name, the link or the local path.",
+      "ssoBlocked": "HTTPS access to that source is blocked by the organization's SAML SSO. Re-authorize your GitHub credentials, or use its SSH address.",
+      "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the skill."
+    },
+    "unknown": "Something went wrong. Try again; if it keeps happening, open the log from Settings.",
+    "hooks": {
+      "compactBlocked": "A hook blocked compaction: {reason}",
+      "config": {
+        "hooksInvalid": "The hooks section of hooks.json must be an object.",
+        "notObject": "hooks.json must contain a JSON object.",
+        "version": "hooks.json version {version} is not supported; use version 1."
+      },
+      "draft": {
+        "notObject": "The hook settings were invalid.",
+        "sourceReadOnly": "Only the user hooks file can be edited; {source} is read-only."
+      },
+      "http": {
+        "urlNotAllowed": "The hook's URL is not in hooks.allowedHttpHookUrls."
+      },
+      "mcp": {
+        "toolError": "The MCP tool used by a hook reported an error.",
+        "toolNotFound": "The hook's MCP tool {tool} was not found on server {server}."
+      },
+      "model": {
+        "noDecision": "The hook model did not return a decision.",
+        "noUserInput": "A hook agent cannot ask the user.",
+        "unavailable": "No model is configured for hook evaluation."
+      },
+      "modelSwitchBlocked": "A hook blocked this model switch: {reason}",
+      "output": {
+        "hookEventInvalid": "A hook returned hookSpecificOutput with an invalid hookEventName.",
+        "invalidJson": "A hook printed output that is not valid JSON."
+      },
+      "promptBlocked": "A hook blocked this prompt: {reason}",
+      "promptStopped": "A hook stopped this prompt: {reason}",
+      "test": {
+        "invalidId": "The hook id must be text.",
+        "invalidSample": "The sample input must be a JSON object.",
+        "notFound": "That hook is not configured."
+      }
+    }
+  },
+  "header": {
+    "hideRightPanel": "Hide right panel",
+    "hideRightPanelShortcut": "Hide right panel ({mod}+Alt+B)",
+    "hideSidebar": "Hide sidebar",
+    "hideSidebarShortcut": "Hide sidebar ({mod}+B)",
+    "showRightPanel": "Show right panel",
+    "showRightPanelShortcut": "Show right panel ({mod}+Alt+B)",
+    "showSidebar": "Show sidebar",
+    "showSidebarShortcut": "Show sidebar ({mod}+B)"
+  },
+  "rightPanel": {
+    "empty": "Files you open appear here.",
+    "openFile": "Open a file",
+    "openBrowser": "Open the browser",
+    "hide": "Hide right panel",
+    "closeTab": "Close tab",
+    "wrap": "Wrap long lines",
+    "refresh": "Refresh",
+    "openCurrent": "Open the current file",
+    "binary": "This looks like a binary file, so there is nothing to preview.",
+    "truncated": "Large file: showing the first {size}.",
+    "view": {
+      "file": "File",
+      "changes": "Changes",
+      "browser": "Browser",
+      "turn-diff": "Change",
+      "context": "Context"
+    },
+    "changes": {
+      "search": "Filter files",
+      "truncated": "Showing the first {count} changed files.",
+      "empty": "No changes in this workspace.",
+      "pick": "Select a changed file to see its diff.",
+      "noDiff": "This file has no textual changes.",
+      "binary": "Binary file: there is no diff to show.",
+      "conflict": "This file has unresolved conflicts; the worktree side below still holds the markers.",
+      "state": {
+        "missing": "Folder is missing",
+        "notRepository": "Not a git repository",
+        "noGit": "Git is not installed"
+      },
+      "failure": {
+        "missing": "This file is gone.",
+        "unreadable": "The diff could not be read.",
+        "tooLarge": "This diff is too large to show."
+      }
+    },
+    "failure": {
+      "missing": "This file no longer exists.",
+      "directory": "This path is a folder, not a file.",
+      "unreadable": "This file could not be read."
+    },
+    "turnDiff": {
+      "gone": "This turn's snapshot is no longer kept, so its starting point cannot be shown.",
+      "changedLater": "This file changed again after this turn; the diff compares the turn's starting point to the file as it is now.",
+      "truncated": "Large file: only its beginning is compared.",
+      "binary": "Binary file: there is no diff to show.",
+      "noDiff": "No difference: the file ends up as it started."
+    },
+    "context": {
+      "session": "Chat",
+      "messages": "Messages",
+      "provider": "Provider",
+      "model": "Model",
+      "limit": "Context limit",
+      "used": "Tokens in context",
+      "percent": "Used",
+      "input": "Input tokens",
+      "output": "Output tokens",
+      "cache": "Cache tokens (read / write)",
+      "cacheHit": "Cache hit",
+      "cost": "Estimated cost",
+      "userMessages": "User messages",
+      "assistantMessages": "Assistant messages",
+      "createdAt": "Created",
+      "updatedAt": "Last activity",
+      "compaction": "Compaction",
+      "compactedAt": "Compacted",
+      "folded": "Folded messages",
+      "estimatedTokens": "Estimated tokens after compaction",
+      "inContext": "Messages in context",
+      "gone": "This chat no longer exists."
+    }
+  },
+  "settings": {
+    "back": "Back",
+    "pickerConfirm": "Opens the system file picker, which you have to choose in.",
+    "keySaveConfirm": "Saves the key, encrypted, on this machine.",
+    "modelInherit": "Conversation model",
+    "defaultWorkspace": {
+      "label": "Default folder for new files",
+      "hint": "Where files a chat generates go when it has no folder.",
+      "change": "Change folder",
+      "reset": "Reset"
+    },
+    "modelSwitchWarning": {
+      "label": "Warn when switching models",
+      "hint": "A chat that already has messages asks first, because switching rebuilds its cache."
+    },
+    "followUpSuggestions": {
+      "label": "Follow-up suggestions",
+      "hint": "Each reply costs one short extra model request.",
+      "model": {
+        "label": "Suggestion model",
+        "hint": "Defaults to the chat's model."
+      }
+    },
+    "cli": {
+      "confirm": "Installs or removes Pilot's command-line tool on this machine.",
+      "installed": "Installation succeeded",
+      "label": "Enable CLI"
+    },
+    "customPrompt": {
+      "hint": "A workspace's AGENTS.md overrides it; agents set to This agent only skip it. New chats only; an open chat keeps its copy until you refresh.",
+      "label": "Custom prompt",
+      "placeholder": "For example: answer in Chinese, keep it short, skip the bullet lists for a one-line answer."
+    },
+    "agents": {
+      "add": "New agent",
+      "addTitle": "New agent",
+      "cancel": "Cancel",
+      "close": "Close",
+      "fork": "Fork agent",
+      "create": "Create",
+      "defaultName": "New agent",
+      "description": {
+        "hint": "One line the picker shows.",
+        "label": "Description",
+        "placeholder": "Reads code and reports findings, never edits"
+      },
+      "edit": "Edit agent",
+      "editTitle": "Edit agent",
+      "viewTitle": "View agent",
+      "invalid": "Invalid file",
+      "model": {
+        "hint": "A model this computer cannot reach is left alone.",
+        "label": "Model",
+        "none": "Not set",
+        "unavailable": "Unavailable: {model}"
+      },
+      "name": {
+        "hint": "Shown in the agent picker and in the block the model reads.",
+        "label": "Name",
+        "placeholder": "Researcher"
+      },
+      "noMatch": "No agent matches the search.",
+      "openFile": "Open file",
+      "prompt": {
+        "hint": "Read with every chat that starts as this agent. New chats only; an open chat keeps its copy until you refresh.",
+        "label": "Instructions",
+        "placeholder": "For example: you only read code and report findings; never edit a file."
+      },
+      "remove": "Delete agent",
+      "removeHint": "Deletes this agent's file. Conversations already started keep the instructions and tools they froze.",
+      "save": "Save file",
+      "search": "Filter agents by name, description or instructions",
+      "shadowed": "Shadowed",
+      "shadowedBy": "Another agent already uses this id, so this file is not used.",
+      "target": {
+        "global": "Global",
+        "label": "Create in",
+        "roots": "This workspace has {count} folders; the agent goes into the first one.",
+        "workspace": "Specified workspace",
+        "workspaceLabel": "Workspace",
+        "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the agent."
+      },
+      "skills": {
+        "hint": "A skill this computer does not have simply contributes nothing.",
+        "label": "Skills",
+        "pick": "Pick the skills this agent may read",
+        "scope": {
+          "all": "All",
+          "mine": "Only selected"
+        }
+      },
+      "source": {
+        "builtin": "Built-in",
+        "global": "Global",
+        "workspace": "Workspace: {name}"
+      },
+      "instructions": {
+        "hint": "“This agent only” makes the body the only instruction source: no built-in identity or behaviour rules, no instruction files and no custom prompt. Context, safety rules, tools and skills still apply.",
+        "label": "Instruction sources",
+        "scope": {
+          "all": "All",
+          "body": "This agent only"
+        }
+      },
+      "tools": {
+        "allMcp": "All MCP tools",
+        "allMcpAlways": "Always declares every MCP tool in the first request; delayed is usually better.",
+        "allMcpHint": "Every MCP tool, including servers added later.",
+        "clear": "Clear",
+        "clearMcpOverrides": "Clear overrides",
+        "hint": "Only the tools listed here can be called; locked tools stay available. A tool that is off on the Tools page can be turned on for this agent.",
+        "label": "Tools",
+        "offOverridable": "Off on the Tools page; this agent can turn it on.",
+        "search": "Delayed tools also add `tool_search`, which can load only the tools listed here.",
+        "selectAll": "Select all",
+        "subagents": "The explore and worker sub-agents keep their own fixed tool sets; this list does not change them.",
+        "unknown": "Listed in the file but not registered on this computer, so unusable right now: {names}"
+      },
+      "toolModes": {
+        "always": "Always",
+        "inherit": "Default",
+        "lazy": "Delayed",
+        "off": "Not allowed",
+        "pattern": "Use MCP pattern"
+      }
+    },
+    "fonts": {
+      "code": {
+        "hint": "Family names from this computer, comma-separated. Empty keeps the default stack.",
+        "label": "Code font"
+      },
+      "default": "Default",
+      "ui": {
+        "hint": "Family names from this computer, comma-separated. Empty keeps the system stack.",
+        "label": "Interface font"
+      }
+    },
+    "groupTitle": "{title} ({count})",
+    "instructions": {
+      "add": "Add file",
+      "empty": "No instruction files yet. Add a markdown file to give the assistant standing rules.",
+      "missing": "Missing",
+      "disabled": "Disabled",
+      "injection": "Priority {n}",
+      "remove": "Remove file",
+      "reveal": "Show in folder",
+      "shared": "All workspaces",
+      "tokens": "≈ {count} token | ≈ {count} tokens",
+      "priority": "A higher number overrides a lower one.",
+      "tier": {
+        "ancestor": "Ancestor directory",
+        "root": "Workspace root"
+      }
+    },
+    "commands": {
+      "add": "Add commands",
+      "actions": "App actions",
+      "builtin": "Built-in commands",
+      "imported": "Imported sources",
+      "noMatch": "No commands match the search.",
+      "none": "No valid commands found — a source needs .md files with a description.",
+      "remove": "Remove source",
+      "reveal": "Show in folder",
+      "search": "Filter commands and actions by name or description",
+      "shadowed": "shadowed by the app action of the same name",
+      "shared": "All workspaces",
+      "sourceNames": "1 command | {count} commands"
+    },
+    "log": {
+      "label": "Log file",
+      "hint": "Failures and compactions are written here; attach it when reporting a problem.",
+      "open": "Open log folder"
+    },
+    "skills": {
+      "add": "Add skills",
+      "discoverAll": {
+        "hint": "Writes this into every skill file: on lets the model load them on its own, off leaves them to /name.",
+        "label": "All skills discoverable"
+      },
+      "discoverable": "The model can load it on its own — off leaves it to /name",
+      "download": {
+        "action": "Download skills",
+        "title": "Download skills",
+        "subtitle": "Install skills from a git repository, URL, or local path. Nothing is written until you pick what to keep.",
+        "source": "Source",
+        "sourcePlaceholder": "owner/repo, a git URL, or a local path",
+        "check": "Check",
+        "scope": "Install to",
+        "scopeGlobal": "Global",
+        "scopeWorkspace": "One workspace",
+        "workspace": "Workspace",
+        "roots": "Writes a copy into all {count} folders of this workspace.",
+        "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write. Add one in the sidebar first.",
+        "found": "1 skill in {source}{'@'}{ref} | {count} skills in {source}{'@'}{ref}",
+        "skipped": "1 SKILL.md was skipped as invalid | {count} SKILL.md files were skipped as invalid",
+        "install": "Install",
+        "cancel": "Cancel"
+      },
+      "empty": "No skills yet. Add a skill folder or a single skill file, or put skills into ~/.agents/skills or a workspace's .agents/skills.",
+      "global": "Global",
+      "manualOnly": "Manual only — call it as /name",
+      "none": "No valid skills found — a source needs a SKILL.md or .md files with name and description frontmatter.",
+      "remove": "Remove source",
+      "removeConfirm": "Stops using this source; the folder on disk stays.",
+      "reveal": "Show in folder",
+      "search": "Filter skills by name, description or path",
+      "noMatch": "No skills match the search.",
+      "sourceNames": "1 skill | {count} skills"
+    },
+    "language": {
+      "label": "Language",
+      "system": "System"
+    },
+    "mcp": {
+      "add": "Add server",
+      "authorize": "Authorize",
+      "cancel": "Cancel",
+      "delete": "Remove server",
+      "deleteConfirm": "Remove",
+      "deleteDescription": "Removes {name} and its configuration. Its tools disappear from the assistant.",
+      "deleteTitle": "Remove server",
+      "hint": "Servers that add tools to the assistant.",
+      "edit": "Edit server",
+      "editSubtitle": "Edit as JSON. The key is the server name and the prefix of its tools, so renaming it renames the server.",
+      "editTitle": "Edit MCP server",
+      "emptyTitle": "No MCP servers",
+      "enable": "Enable server",
+      "paste": {
+        "add": "Add",
+        "empty": "The configuration is empty.",
+        "exists": "A server named {ids} already exists. Pick another key or remove it first.",
+        "format": "Format",
+        "invalidJson": "This is not valid JSON: {message}",
+        "notObject": "The text must be a JSON object with one top-level key per server.",
+        "single": "Editing changes one server at a time. To add another, use Add server.",
+        "subtitle": "One top-level key per server, pasted as is from another client's mcpServers snippet. Existing servers are kept; a name clash is rejected.",
+        "title": "Add MCP servers"
+      },
+      "loading": "Loading servers…",
+      "restart": "Reconnect",
+      "save": "Save",
+      "status": {
+        "connecting": "Connecting…",
+        "error": "Failed",
+        "idle": "Not connected",
+        "needsAuth": "Needs authorization",
+        "off": "Disabled",
+        "ready": "Connected · {count} tool | Connected · {count} tools"
+      },
+      "title": "MCP"
+    },
+    "motion": {
+      "label": "Reduce motion",
+      "locked": "Your system asks for reduced motion, so animations are off and this switch is locked. Change the system setting to turn them back on."
+    },
+    "providers": {
+      "title": "Model",
+      "hint": "API keys are encrypted and stored only on this computer.",
+      "add": "Add provider",
+      "edit": "Edit provider",
+      "delete": "Delete provider",
+      "emptyTitle": "No providers configured",
+      "loading": "Loading providers…",
+      "noModels": "No models added yet.",
+      "enable": "Enable provider",
+      "disabled": "Disabled",
+      "keyMissing": "No API key saved",
+      "keyLost": "The saved key is missing from this computer.",
+      "keyUnavailable": "This computer cannot store API keys securely, so key entry is disabled. Provider and model settings still work.",
+      "keyUnavailableInsecure": "The system keyring is not encrypting secrets, so key entry is disabled. Unlock or install a keyring and restart Pilot.",
+      "deleteTitle": "Delete provider?",
+      "deleteDescription": "This removes {name}, its models and the API key saved for it. This cannot be undone.",
+      "deleteConfirm": "Delete provider",
+      "cancel": "Cancel",
+      "save": "Save",
+      "addTitle": "Add provider",
+      "editTitle": "Edit provider",
+      "test": {
+        "action": "Test connection",
+        "failed": "Failed: {message}",
+        "failedBecause": {
+          "auth": "Authentication failed: {message}",
+          "endpoint": "The endpoint path is not available: {message}",
+          "model": "The model is not available: {message}",
+          "quota": "Quota or billing limit reached: {message}",
+          "rate": "The provider is rate limiting requests; try again later: {message}",
+          "region": "A policy for this region refused the request, so the settings may still be correct: {message}",
+          "network": "The endpoint cannot be reached from this computer: {message}",
+          "timeout": "The endpoint did not answer in time.",
+          "provider": "The upstream returned an error: {message}"
+        },
+        "ok": "Connected — {model} answered in {ms} ms",
+        "testing": "Testing…"
+      },
+      "form": {
+        "preset": "Start from a preset",
+        "presetCustom": "Custom",
+        "auth": "Authentication",
+        "authApiKey": "API key",
+        "authNone": "No key (local)",
+        "name": "Name",
+        "namePlaceholder": "DeepSeek",
+        "baseUrl": "API base URL",
+        "baseUrlPlaceholder": "https://api.deepseek.com/v1",
+        "headers": "Custom request headers",
+        "headersStored": "Stored as plain text in providers.json; a header here overrides every header the app sends, of the same name.",
+        "headersJsonInvalid": "The headers are not valid JSON: {message}",
+        "headersShapeInvalid": "Headers must be a JSON object of names to string values.",
+        "protocol": "API format",
+        "thinkingFormat": "Thinking parameter format",
+        "thinkingFormatHint": "Maps each thinking level to the parameters the endpoint expects. Auto-detect covers known endpoints; custom JSON exposes one field per level.",
+        "thinkingParamsInvalid": "The {level} thinking parameter is not a valid JSON object.",
+        "thinkingAlias": "Custom names and sent values",
+        "thinkingLabel": "Label",
+        "thinkingWire": "Sent value",
+        "thinkingWirePlaceholder": "Default",
+        "apiKey": "API key",
+        "apiKeyPlaceholder": "Paste the API key",
+        "removeKey": "Remove saved key",
+        "keepKey": "Keep the saved key",
+        "removeKeyPending": "The saved key will be deleted when you save.",
+        "models": "Models",
+        "addModel": "Add model",
+        "modelId": "Model ID",
+        "modelName": "Display name (optional)",
+        "contextWindow": "Context window",
+        "maxTokens": "Max output",
+        "costInput": "Input (USD per 1M tokens)",
+        "costOutput": "Output (USD per 1M tokens)",
+        "costCacheRead": "Cache read",
+        "costCacheWrite": "Cache write",
+        "thinking": "Supports thinking",
+        "thinkingLevels": "Thinking levels",
+        "toggleLimits": "Limits and pricing",
+        "removeModel": "Remove model"
+      },
+      "protocols": {
+        "openai": "OpenAI compatible",
+        "openaiResponses": "OpenAI Responses",
+        "anthropic": "Anthropic",
+        "google": "Google Gemini"
+      },
+      "thinkingFormats": {
+        "auto": "Auto-detect",
+        "custom": "Custom JSON",
+        "thinkingType": "thinking.type (DeepSeek / MiMo / GLM)",
+        "enableThinking": "enable_thinking (Qwen / DashScope)",
+        "qwenChatTemplate": "chat_template_kwargs (vLLM / SGLang Qwen)",
+        "reasoningEffort": "reasoning_effort"
+      }
+    },
+    "preview": "Preview the file",
+    "refresh": "Re-read from disk",
+    "search": "Search settings…",
+    "searchEmpty": "No settings match your search",
+    "sections": {
+      "appearance": {
+        "title": "Appearance"
+      },
+      "agents": {
+        "hint": "Editing an agent reaches new chats only; an open chat keeps what it froze until you refresh it.",
+        "title": "Agents"
+      },
+      "general": {
+        "title": "General"
+      },
+      "instructions": {
+        "hint": "A later file overrides an earlier one; a workspace's rules win over the shared ~/.agents/AGENTS.md.",
+        "title": "Instructions"
+      },
+      "mcp": {
+        "title": "MCP"
+      },
+      "commands": {
+        "hint": "Imported and global commands reach every workspace; a workspace's own copy wins there.",
+        "title": "Commands"
+      },
+      "skills": {
+        "hint": "Switching a skill off drops it from the prompt but keeps it callable as /name. A workspace's own skills are offered only there.",
+        "title": "Skills"
+      },
+      "tools": {
+        "hint": "Turning a tool off stops it in open chats too; other changes reach new chats only. An agent can override these defaults for the tools it lists.",
+        "title": "Tools"
+      },
+      "hooks": {
+        "title": "Hooks"
+      }
+    },
+    "startup": {
+      "homePage": "Home page",
+      "label": "On startup",
+      "lastPage": "Last page"
+    },
+    "tray": {
+      "hint": "Closing the window keeps Pilot running in the tray. Quit from the tray menu to exit.",
+      "label": "Keep running in the tray"
+    },
+    "tools": {
+      "groups": {
+        "app": "Pilot",
+        "chat": "Chat",
+        "mcp": "MCP",
+        "web": "Web",
+        "workspace": "Files and commands"
+      },
+      "webSearch": {
+        "title": "Web search",
+        "provider": {
+          "label": "Search provider",
+          "hint": "Queries go to that service. Exa works without a key but is rate-limited; the others need one. No silent fallback."
+        },
+        "key": {
+          "label": "Search API key",
+          "hint": "Stored in the OS keyring, never in settings.json. Search and fetch share one key per vendor.",
+          "exaHint": "Optional. Without a key, Exa's free endpoint is used and may be rate-limited; with a key, the REST API is used.",
+          "placeholder": "Paste the API key",
+          "save": "Save key",
+          "remove": "Remove",
+          "saved": "Saved key {hint}"
+        },
+        "providers": {
+          "exa": "Exa",
+          "deepseek": "DeepSeek",
+          "zhipu": "Zhipu AI",
+          "volcano": "Volcano Engine",
+          "baidu": "Baidu Qianfan",
+          "bocha": "Bocha"
+        }
+      },
+      "subagentModel": {
+        "label": "Sub-agent model",
+        "hint": "The model the explore and worker sub-agents run on; a missing model falls back to the chat's."
+      },
+      "advisorModel": {
+        "label": "Advisor model",
+        "hint": "The model the advisor consults; empty uses the chat's. Every call resends the turns it reads."
+      },
+      "advisorTurns": {
+        "label": "Advisor context turns",
+        "hint": "Turns the advisor reads (one turn = a user message and its reply). 0 sends the whole conversation; the current turn is always included."
+      },
+      "bulk": {
+        "always": "All always",
+        "description": "Applies to every tool below, MCP included. Reset returns each to its shipped default.",
+        "label": "Batch settings tools",
+        "lazy": "All delayed",
+        "reset": "Reset"
+      },
+      "mode": {
+        "always": "Always",
+        "lazy": "Delayed",
+        "off": "Disabled"
+      },
+      "upFrontNote": "{count} tools are always loaded. Past about {limit} schemas a model starts to pick worse, so moving the ones you rarely use to delayed usually helps.",
+      "locked": "Required by Pilot itself, so it is always available and cannot be turned off.",
+      "maxCalls": {
+        "hint": "Tool calls one reply may run; reaching it pauses and asks whether to continue.",
+        "label": "Tool calls per reply"
+      },
+      "maxExtensions": {
+        "hint": "How many times a reply may continue past that budget; 0 stops without asking.",
+        "label": "Continuations per reply"
+      },
+      "maxRounds": {
+        "hint": "Model round-trips per reply after a tool call; parallel calls count as one.",
+        "label": "Tool rounds per reply"
+      },
+      "approvals": {
+        "title": "Always allowed",
+        "empty": "Nothing allowed yet. \"Always allow\" on an approval adds an entry here.",
+        "entry": "{tool}",
+        "entireTool": "The whole tool",
+        "revoke": "Revoke"
+      },
+      "web": {
+        "title": "Web services"
+      },
+      "webFetch": {
+        "key": {
+          "hint": "Stored in the OS keyring, never in settings.json.",
+          "jinaHint": "Optional. Without a key, Jina Reader's free endpoint is used at about 20 requests a minute and may be rate-limited.",
+          "label": "Fetch API key",
+          "placeholder": "Paste the API key",
+          "remove": "Remove",
+          "save": "Save key",
+          "shared": "Shares one API key with web search: this vendor accepts the same key for both, and the one above is it."
+        },
+        "provider": {
+          "hint": "Built-in fetches from this machine, so login and JavaScript pages fail; an online service returns the page as Markdown. No silent fallback.",
+          "label": "Fetch provider"
+        },
+        "providers": {
+          "deepseek": "DeepSeek",
+          "exa": "Exa",
+          "firecrawl": "Firecrawl",
+          "jina": "Jina Reader",
+          "local": "Built-in (this machine)",
+          "tavily": "Tavily"
+        }
+      }
+    },
+    "zoom": {
+      "label": "Interface zoom"
+    },
+    "hooks": {
+      "delete": "Delete",
+      "disableAll": {
+        "hint": "Temporarily turn every configured hook off without deleting anything.",
+        "label": "Hooks enabled"
+      },
+      "empty": "No hooks configured. Write hooks.json or paste a hook configuration below.",
+      "guide": {
+        "fields": {
+          "command": {
+            "args": "Argument list. Prefer this over putting arguments in command.",
+            "command": "Command or executable to run.",
+            "shell": "Shell to use when the command is a string."
+          },
+          "common": {
+            "async": "Run in the background without delaying the flow.",
+            "asyncRewake": "Background hook whose blocked result wakes the next turn.",
+            "if": "Optional rule such as bash(rm *) or write(*.ts).",
+            "onFailure": "What to do when the hook reports a failure.",
+            "once": "Run this handler once per session after success.",
+            "statusMessage": "Short status shown while the hook runs.",
+            "timeout": "Timeout in seconds.",
+            "type": "Handler type."
+          },
+          "group": {
+            "hooks": "Handlers for this matcher group.",
+            "matcher": "Optional tool-name pattern, for example bash|write or *."
+          },
+          "http": {
+            "allowedEnvVars": "Environment variables whose values may be interpolated into headers.",
+            "headers": "Extra request headers.",
+            "url": "HTTP endpoint that receives the hook input as JSON."
+          },
+          "mcp_tool": {
+            "input": "Arguments passed to the MCP tool.",
+            "server": "Configured MCP server id.",
+            "tool": "Tool name on that server."
+          },
+          "model": {
+            "model": "Optional provider/model override.",
+            "prompt": "Instructions for the prompt or agent handler."
+          },
+          "root": {
+            "hooks": "Event name to matcher group array.",
+            "version": "Config version. Use 1."
+          }
+        }
+      },
+      "hint": "Run at lifecycle points. The JSON follows Pilot's hook schema; project-level hooks need explicit workspace trust.",
+      "notice": "Hook {kind}: {message}",
+      "recordsEmpty": "No hook has run yet.",
+      "recordsTitle": "Recent runs",
+      "refresh": "Refresh",
+      "test": "Test",
+      "title": "Hooks",
+      "trust": "Trust workspace",
+      "trustHint": "Hooks in a workspace stay off until you trust that workspace.",
+      "noWorkspaces": "No known workspaces yet.",
+      "untrusted": "Not trusted",
+      "form": {
+        "addGroup": "Add hook",
+        "removeGroup": "Remove",
+        "addHandler": "Add handler",
+        "removeHandler": "Remove handler",
+        "event": "Event",
+        "handlerType": "Handler type",
+        "empty": "No hooks configured.",
+        "defaultShell": "Default shell",
+        "edit": "Edit",
+        "addTitle": "Add hook",
+        "editTitle": "Edit hook",
+        "cancel": "Cancel",
+        "save": "Save",
+        "invalid": "Fill in the required fields before saving.",
+        "requiredHint": "Fields marked * are required.",
+        "confirm": "A hook runs a shell command or a prompt on every matching event.",
+        "removeConfirm": "Removes this hook and everything it runs."
+      },
+      "otherSources": "Hooks from other sources (read-only)"
+    }
+  },
+  "sidebar": {
+    "settings": "Settings"
+  },
+  "browser": {
+    "address": "Address",
+    "back": "Back",
+    "forward": "Forward",
+    "reload": "Reload",
+    "stop": "Stop loading",
+    "share": "Share this page with the conversation",
+    "unshare": "Shared with the conversation — click to take it back",
+    "shareNeedsChat": "Open a conversation first, then share this page with it"
+  },
+  "tools": {
+    "pilot_config": {
+      "description": "Read and change Pilot's own settings, slash commands and MCP servers.",
+      "label": "Configure Pilot"
+    },
+    "web_browser": {
+      "description": "Open and drive the browser built into Pilot.",
+      "label": "Use the built-in browser"
+    },
+    "pilot_ui": {
+      "description": "See what Pilot's own window shows, and change a setting through its control.",
+      "label": "Read and drive the interface"
+    },
+    "ask_user": {
+      "description": "Pause and show a form when a decision is needed.",
+      "label": "Ask questions"
+    },
+    "bash": {
+      "description": "Execute shell commands inside the workspace.",
+      "label": "Run commands"
+    },
+    "codemode": {
+      "description": "Run JavaScript that calls other tools, and return only what the script prints.",
+      "label": "Run code"
+    },
+    "edit": {
+      "description": "Replace text in a file the assistant has read.",
+      "label": "Edit files"
+    },
+    "find": {
+      "description": "Locate files by name inside the workspace.",
+      "label": "Find files"
+    },
+    "grep": {
+      "description": "Search file contents for a pattern.",
+      "label": "Search content"
+    },
+    "ls": {
+      "description": "Show the entries of a directory.",
+      "label": "List directory"
+    },
+    "explore": {
+      "description": "Search and read the codebase in a separate context, and return only the conclusion.",
+      "label": "Explore (sub-agent)"
+    },
+    "advisor": {
+      "description": "Consult a stronger model at a decision point; it reads the whole conversation and answers with guidance.",
+      "label": "Advisor (second opinion)"
+    },
+    "read": {
+      "description": "Open a file, optionally a range of lines.",
+      "label": "Read files"
+    },
+    "todo_list": {
+      "description": "Show the plan for the task and keep its steps up to date.",
+      "label": "Track a plan"
+    },
+    "web_fetch": {
+      "description": "Read a web page by URL and return its text.",
+      "label": "Fetch web pages"
+    },
+    "web_search": {
+      "description": "Search the web and return titles, links and snippets.",
+      "label": "Search the web"
+    },
+    "worker": {
+      "description": "Hand a self-contained edit task to a sub-agent; it can read, search, edit and write files, and returns a summary plus the files it changed.",
+      "label": "Worker (sub-agent)"
+    },
+    "write": {
+      "description": "Create a file or replace all of its content.",
+      "label": "Write files"
+    }
+  },
+  "tray": {
+    "quit": "Quit Pilot",
+    "show": "Show Pilot"
+  }
+}

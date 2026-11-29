@@ -1,15 +1,34 @@
 {
   "$schema": "./node_modules/app-builder-lib/scheme.json",
-  "appId": "com.example.pilot",
+  "appId": "com.libondev.pilot",
   "asar": true,
   "productName": "pilot",
   "directories": {
     "output": "release/${version}"
   },
-  "files": ["dist", "dist-electron"],
+  "files": ["dist", "dist-electron", "resources/builtin"],
+  "asarUnpack": [
+    "**/node_modules/@vscode/ripgrep-*/bin/**",
+    "**/.pnpm/@vscode+ripgrep-*/node_modules/@vscode/ripgrep-*/bin/**"
+  ],
+  "publish": {
+    "provider": "github",
+    "releaseType": "release"
+  },
+  "extraResources": [
+    {
+      "from": "cli-dist",
+      "to": "cli"
+    },
+    {
+      "from": "build/icons",
+      "to": "icons"
+    }
+  ],
   "mac": {
     "target": ["dmg"],
-    "artifactName": "${productName}-Mac-${version}-Installer.${ext}"
+    "icon": "build/icon.icns",
+    "artifactName": "${productName}-Mac-${version}-${arch}-Installer.${ext}"
   },
   "win": {
     "target": [
@@ -18,16 +37,19 @@
         "arch": ["x64"]
       }
     ],
+    "icon": "build/icon.ico",
     "artifactName": "${productName}-Windows-${version}-Setup.${ext}"
   },
   "nsis": {
     "oneClick": false,
     "perMachine": false,
     "allowToChangeInstallationDirectory": true,
-    "deleteAppDataOnUninstall": false
+    "deleteAppDataOnUninstall": false,
+    "include": "build/installer.nsh"
   },
   "linux": {
     "target": ["AppImage"],
+    "icon": "build/icons",
     "artifactName": "${productName}-Linux-${version}.${ext}"
   }
 }

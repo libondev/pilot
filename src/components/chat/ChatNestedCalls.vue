@@ -1,0 +1,104 @@
+<script setup lang="ts">
+import type { ChatNestedCall, ChatToolPart } from '../../../shared/chat/chat.js'
+import PCodeBlock from 'pxd/components/code-block'
+import PToolCall from 'pxd/components/tool-call'
+import { computed } from 'vue'
+import { prettyJson } from '../../utils/code-output.js'
+import { toolStatus } from './part-rules.js'
+
+/** A tool whose work is its nested calls: codemode's script, or the task handed to the worker. */
+
+const props = defineProps<{
+  part: ChatToolPart
+  streaming?: boolean
+}>()
+
+const { t } = useI18n()
+
+const inputOf = computed(() => {
+  try {
+    const parsed: unknown = JSON.parse(props.part.input)
+
+    if (typeof parsed === 'object' && parsed !== null) {
+      if ('code' in parsed) {
+        const { code } = parsed as { code?: unknown }
+
+        if (typeof code === 'string') {
+          return { text: code, language: 'js' }
+        }
+      }
+
+      if ('prompt' in parsed) {
+        const { prompt } = parsed as { prompt?: unknown }
+
+        if (typeof prompt === 'string') {
+          return { text: prompt, language: 'markdown' }
+        }
+      }
+    }
+  } catch {}
+
+  return { text: props.part.input, language: '' }
+})
+
+const outputOf = computed(() => prettyJson(props.part.output ?? ''))
+
+const statusOf = (call: ChatNestedCall) => t(`chat.nested.status.${call.status}`)
+
+const durationOf = (call: ChatNestedCall) => {
+  if (call.durationMs === undefined) {
+    return ''
+  }
+
+  return call.durationMs < 1000 ? `${call.durationMs}ms` : `${(call.durationMs / 1000).toFixed(1)}s`
+}
+</script>
+
+<template>
+  <PToolCall
+    variant="simple"
+    :heading="part.name"
+    :status="toolStatus(part, streaming)"
+    :input="part.input"
+    :output="part.output"
+    :expand="false"
+  >
+    <template #input>
+      <PCodeBlock :content="inputOf.text" :language="inputOf.language" copy-btn="hover" />
+    </template>
+
+    <template #output>
+      <div class="flex flex-col gap-1.5">
+        <div
+          v-if="part.calls?.length"
+          role="list"
+          :aria-label="t('chat.nested.calls', { count: part.calls.length })"
+          class="flex max-h-48 flex-col gap-1 overflow-y-auto pe-1"
+        >
+          <div
+            v-for="call in part.calls"
+            :key="call.id"
+            role="listitem"
+            class="flex min-w-0 items-baseline gap-2 text-xs"
+          >
+            <span class="shrink-0 font-mono text-foreground">{{ call.name }}</span>
+            <span class="shrink-0 text-foreground-secondary">{{ statusOf(call) }}</span>
+            <span v-if="durationOf(call)" class="shrink-0 text-foreground-secondary">
+              {{ durationOf(call) }}
+            </span>
+            <span class="min-w-0 truncate font-mono text-foreground-secondary">{{
+              call.args
+            }}</span>
+          </div>
+        </div>
+
+        <PCodeBlock
+          v-if="outputOf.text"
+          :content="outputOf.text"
+          :language="outputOf.language"
+          copy-btn="hidden"
+        />
+      </div>
+    </template>
+  </PToolCall>
+</template>

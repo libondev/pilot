@@ -1,0 +1,151 @@
+import type { AuthProvider } from '@earendil-works/pi-mcp'
+import type {
+  McpOAuthState,
+  McpOAuthStateStore,
+  OAuthClientMetadata,
+} from '@earendil-works/pi-mcp/oauth'
+import {
+  adaptOAuthProvider,
+  authorizeMcp,
+  McpOAuthProvider,
+  OAuthCallbackServer,
+} from '@earendil-works/pi-mcp/oauth'
+import { shell } from 'electron'
+import { CredentialError } from '../../../shared/credentials/credential-store.js'
+import { mcpOAuthCredentialId } from '../../../shared/mcp/mcp-schema.js'
+import { credentialStore } from '../credentials.js'
+
+/**
+ * OAuth for remote servers: discovery, registration, PKCE, the exchange and the refresh are
+ * `@earendil-works/pi-mcp/oauth`; this file keeps the state in our encrypted credentials, hands the
+ * browser off and splits silent from interactive. The state never reaches the renderer.
+ */
+
+/** Thrown by the silent provider: the flow needs a browser, and no browser is opened unattended. */
+export class NeedsAuthorizationError extends Error {
+  constructor() {
+    super('This MCP server needs authorization.')
+    this.name = 'NeedsAuthorizationError'
+  }
+}
+
+const readState = async (serverId: string): Promise<McpOAuthState | undefined> => {
+  let raw: string
+
+  try {
+    raw = await credentialStore.get(mcpOAuthCredentialId(serverId))
+  } catch (error) {
+    // No entry yet is the normal first-run state, not a failure
+    if (error instanceof CredentialError && error.code === 'missing') {
+      return undefined
+    }
+
+    throw error
+  }
+
+  try {
+    return JSON.parse(raw) as McpOAuthState
+  } catch {
+    // An entry that no longer parses is treated as absent: the user authorizes again
+    return undefined
+  }
+}
+
+const storeOf = (serverId: string): McpOAuthStateStore => ({
+  load: () => readState(serverId),
+  save: async (state) => {
+    await credentialStore.set(mcpOAuthCredentialId(serverId), JSON.stringify(state))
+  },
+})
+
+const clientMetadataOf = (redirectUrl: string): OAuthClientMetadata => ({
+  client_name: 'Pilot',
+  redirect_uris: [redirectUrl],
+  grant_types: ['authorization_code', 'refresh_token'],
+  response_types: ['code'],
+  token_endpoint_auth_method: 'none',
+})
+
+const providerOf = (
+  serverId: string,
+  serverUrl: string,
+  redirectUrl: string,
+  onRedirect: (url: URL) => void,
+) =>
+  new McpOAuthProvider({
+    serverUrl,
+    redirectUrl,
+    clientMetadata: clientMetadataOf(redirectUrl),
+    store: storeOf(serverId),
+    onRedirect,
+  })
+
+/**
+ * The provider used while connecting: it may refresh an existing token, but never opens a browser. A
+ * 401 with nothing to refresh ends as `NeedsAuthorizationError`, the needs-auth state.
+ */
+export const silentProvider = (serverId: string, serverUrl: string): AuthProvider =>
+  adaptOAuthProvider(
+    providerOf(serverId, serverUrl, 'http://127.0.0.1/oauth/callback', () => {
+      throw new NeedsAuthorizationError()
+    }),
+  )
+
+/** How long the authorize button waits for the browser to come back. */
+const callbackTimeoutMs = 5 * 60_000
+
+const completionPage = (page: { ok: boolean; message?: string }) =>
+  `<!doctype html><meta charset="utf-8"><title>Pilot</title><body style="font-family:system-ui;padding:2rem">${
+    page.ok
+      ? 'Authorization complete. You can close this window and return to Pilot.'
+      : `Authorization failed. Return to Pilot to see why.${page.message ? ` (${page.message})` : ''}`
+  }</body>`
+
+/**
+ * The authorize button: register if needed, show the browser, take the code from pi's loopback
+ * callback server, exchange it, store the tokens. A stored refresh token that still works signs in
+ * without the browser.
+ */
+export const authorizeServer = async (serverId: string, serverUrl: string) => {
+  const stored = await readState(serverId)
+  const registered = (
+    stored?.clientInformation as { redirect_uris?: readonly string[] } | undefined
+  )?.redirect_uris?.map((uri) => new URL(uri).port)
+  const listenOptions = { timeoutMs: callbackTimeoutMs, renderPage: completionPage }
+
+  let callback: Awaited<ReturnType<typeof OAuthCallbackServer.listen>>
+
+  try {
+    callback = await OAuthCallbackServer.listen({
+      ...listenOptions,
+      ...(registered?.[0] ? { port: Number(registered[0]) } : {}),
+    })
+  } catch {
+    // The registered port is taken; a fresh registration with a fresh port is the only way through
+    callback = await OAuthCallbackServer.listen(listenOptions)
+  }
+
+  try {
+    const provider = providerOf(serverId, serverUrl, callback.redirectUrl, (url) => {
+      void shell.openExternal(url.href)
+    })
+
+    if (!registered?.includes(new URL(callback.redirectUrl).port ?? '')) {
+      // The callback could not reuse the registered port: drop the stored registration, so the
+      // flow registers a client for the URI this callback actually answers
+      await provider.invalidateCredentials('client')
+    }
+
+    if ((await authorizeMcp(provider, { serverUrl })) === 'REDIRECT') {
+      const result = await callback.waitForCallback(await provider.state())
+
+      await authorizeMcp(provider, {
+        serverUrl,
+        authorizationCode: result.code,
+        ...(result.iss ? { iss: result.iss } : {}),
+      })
+    }
+  } finally {
+    await callback.close()
+  }
+}

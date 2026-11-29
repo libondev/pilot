@@ -1,0 +1,350 @@
+import type { AgentProfile } from '../../../shared/agents/profile.js'
+import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
+import type { AgentToolSnapshot, ToolInfo, ToolMode } from '../../../shared/tools/tool-catalog.js'
+import type { DeferredTool, ToolHost, ToolModule, Toolset } from './types.js'
+import type { AgentTool } from '@earendil-works/pi-agent-core'
+import { ipcMain } from 'electron'
+import { narrowToolMode } from '../../../shared/agents/profile.js'
+import { ipcChannels } from '../../../shared/ipc/channels.js'
+import { settingsKeys } from '../../../shared/settings/settings-keys.js'
+import {
+  defaultToolMode,
+  isMcpToolPattern,
+  parseToolModes,
+  toolAllowed,
+  toolModeFor,
+} from '../../../shared/tools/tool-catalog.js'
+import { readToolLimit } from '../../../shared/tools/tool-limits.js'
+import { currentSettings } from '../settings-store.js'
+import { createPathResolver } from './paths.js'
+import { toolModules } from './registry.js'
+import { createToolSearchModule, toolSearchName, type SearchableTool } from './tool-search.js'
+import { registerWebKeySettings } from './web-key-settings.js'
+
+/**
+ * The only surface the run engine and the IPC layer see: a tool set for one host, and the catalog the
+ * settings page lists.
+ */
+
+type ToolToggles = Record<string, ToolMode>
+
+type ToolSettings = {
+  toggles: ToolToggles
+  /** How far one run may go before it pauses and asks the user whether to keep calling tools. */
+  maxRounds: number
+  maxCalls: number
+  /** How many times the user may extend it; 0 stops at the limit without asking. */
+  maxExtensions: number
+}
+
+/** An unreadable or hand-edited settings file falls back to the defaults, never to an error. */
+const readToolSettings = (): ToolSettings => {
+  const raw = currentSettings()
+
+  return {
+    toggles: parseToolModes(raw[settingsKeys.tools.toggles]),
+    maxRounds: readToolLimit(raw[settingsKeys.tools.maxRounds], 'maxRounds'),
+    maxCalls: readToolLimit(raw[settingsKeys.tools.maxCalls], 'maxCalls'),
+    maxExtensions: readToolLimit(raw[settingsKeys.tools.maxExtensions], 'maxExtensions'),
+  }
+}
+
+/** Read per run rather than frozen with the prompt: a change applies to the next message. */
+export const toolLimits = () => {
+  const { maxRounds, maxCalls, maxExtensions } = readToolSettings()
+
+  return { maxRounds, maxCalls, maxExtensions }
+}
+
+/**
+ * The global per-tool modes as the settings page wrote them: a new conversation resolves its own set
+ * from these plus the agent's narrowing, and freezes the result.
+ */
+const readToolToggles = (): Record<string, ToolMode> => readToolSettings().toggles
+
+/** The modes and allowlist a new conversation freezes; a tool that registers later still has to be listed. */
+export const agentToolSnapshot = (profile: AgentProfile): AgentToolSnapshot => {
+  const toggles = readToolToggles()
+  const modes: Record<string, ToolMode> = {}
+  const allow = Object.keys(profile.tools)
+
+  for (const module of toolModules()) {
+    if (module.locked === true) {
+      modes[module.name] = 'always'
+      continue
+    }
+
+    const mode = toolModeFor(profile.tools, module.name)
+
+    if (mode === undefined) {
+      modes[module.name] = 'off'
+      continue
+    }
+
+    modes[module.name] = narrowToolMode(modeOf(module, toggles), mode)
+  }
+
+  // A pattern mode applies to tools that register later; an exact inherit follows the global mode.
+  for (const name of allow) {
+    if (isMcpToolPattern(name)) {
+      if (profile.tools[name] !== 'inherit') {
+        modes[name] = profile.tools[name]
+      }
+
+      continue
+    }
+
+    modes[name] ??= narrowToolMode(toggles[name] ?? defaultToolMode, profile.tools[name])
+  }
+
+  return { modes, allow }
+}
+
+/**
+ * A locked tool ignores the override, so a hand-edited settings file cannot disable something the app
+ * needs. An absent override keeps the module's default, so adding a tool needs no migration.
+ */
+const modeOf = (module: ToolModule, toggles: ToolToggles): ToolMode =>
+  module.locked === true
+    ? 'always'
+    : (toolModeFor(toggles, module.name) ?? module.defaultMode ?? defaultToolMode)
+
+/** The index carries one line per tool, so its first sentence and a hard cap are enough. */
+const summaryLimit = 200
+
+const summaryOf = (description: string) => {
+  // An MCP server is free to send its description with line breaks
+  const text = description.replace(/\s+/g, ' ').trim()
+  const end = text.indexOf('. ')
+  const sentence = end === -1 ? text : text.slice(0, end + 1)
+
+  return sentence.length > summaryLimit ? `${sentence.slice(0, summaryLimit)}…` : sentence
+}
+
+/**
+ * Tools a conversation loaded earlier, so a load survives that conversation's turns. Memory only: a
+ * restart starts each conversation from the tools that load up front.
+ */
+const loadedBySession = new Map<string, Set<string>>()
+
+/** Drops what a deleted conversation loaded; called with the run it belonged to. */
+export const forgetLoadedTools = (sessionId: string) => {
+  loadedBySession.delete(sessionId)
+}
+
+type ResolveOptions = {
+  sessionId: string
+  /**
+   * The declarations the conversation sent on its first turn, `tool_search` included when it had one.
+   * Later turns rebuild from this list, not the current settings: a changed prefix drops the cache.
+   */
+  frozen?: readonly string[]
+  /** Called with the tools a load just made available, so the run declares them on its next request. */
+  onLoaded?: (tools: Toolset['tools']) => void
+  /** Restricts the set to these names, enabled or not: a sub-agent's run builds its tools from this. */
+  only?: readonly string[]
+  /**
+   * The whole mode map instead of the global toggles: an agent passes the map it froze, so a later edit
+   * cannot change what runs under a prefix the provider cached.
+   */
+  modes?: Record<string, ToolMode>
+  /** The names an agent allowed, so a later-registered tool cannot pass; locked tools ignore the list. */
+  allow?: readonly string[] | null
+}
+
+export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset => {
+  // An agent's frozen map replaces the global one wholesale; the settings file is read once per call
+  const toggles = options.modes ?? readToolSettings().toggles
+  // Read once: a server that finishes connecting mid-turn must not change this run's declarations
+  const modules = toolModules()
+  const allowed = (module: ToolModule) => toolAllowed(module, options.allow)
+  const active = modules.filter(
+    (module) =>
+      allowed(module) &&
+      modeOf(module, toggles) !== 'off' &&
+      (!options.only || options.only.includes(module.name)),
+  )
+  const frozen = options.frozen
+  const byName = new Map(modules.map((module) => [module.name, module]))
+  const previouslyLoaded = loadedBySession.get(options.sessionId)
+
+  // A sub-agent's whitelist is the whole declaration: it has no way to load anything later
+  const isDeclared = (module: ToolModule) =>
+    options.only !== undefined ||
+    modeOf(module, toggles) === 'always' ||
+    previouslyLoaded?.has(module.name) === true
+
+  // A frozen list is the whole answer, disabled tools included: they stay declared so the prefix is
+  // unchanged, and `disabled` refuses the call.
+  const declared =
+    frozen?.flatMap((name) => {
+      const module = byName.get(name)
+
+      return module ? [module] : []
+    }) ?? active.filter(isDeclared)
+  const declaredNames = new Set(declared.map((module) => module.name))
+  // Built once, so the index and the load that follows share the same object
+  const pending = new Map(
+    active
+      .filter((module) => !declaredNames.has(module.name))
+      .map((module) => [module.name, module.create(host)] as const),
+  )
+  // Mutable for the whole run: a second load must not forget what the first one added
+  const loadedNames = new Set(previouslyLoaded)
+
+  const load = (names: readonly string[]) => {
+    const added: Toolset['tools'] = []
+    const already: string[] = []
+    const unknown: string[] = []
+    // Pull in companions that are still loadable; a set keeps a name asked for twice from being
+    // reported as both added and already loaded
+    const requests = [
+      ...new Set(
+        names.flatMap((name) => {
+          const companions = pending.has(name) ? (byName.get(name)?.loadsWith ?? []) : []
+
+          return [name, ...companions.filter((companion) => pending.has(companion))]
+        }),
+      ),
+    ]
+
+    for (const name of requests) {
+      const tool = pending.get(name)
+
+      if (!tool) {
+        if (declaredNames.has(name) || loadedNames.has(name)) {
+          already.push(name)
+        } else {
+          unknown.push(name)
+        }
+
+        continue
+      }
+
+      pending.delete(name)
+      loadedNames.add(name)
+      added.push(tool)
+    }
+
+    if (added.length) {
+      loadedBySession.set(options.sessionId, loadedNames)
+      options.onLoaded?.(added)
+    }
+
+    return { added, already, unknown }
+  }
+
+  const catalog = (): DeferredTool[] =>
+    [...pending.entries()]
+      .map(([name, tool]) => ({
+        name,
+        description: summaryOf(tool.description),
+        serverId: byName.get(name)?.serverId,
+      }))
+      // Built-ins first, so a server's tools cannot crowd the summarised part of the index
+      .sort(
+        (left, right) =>
+          Number(Boolean(left.serverId)) - Number(Boolean(right.serverId)) ||
+          left.name.localeCompare(right.name),
+      )
+  const tools = declared.map((module) => module.create(host))
+  // A frozen conversation keeps `tool_search` where it was: that list decides its presence, not what
+  // is left to load. An MCP pattern keeps it even before a matching tool registers.
+  const hasMcpPattern =
+    options.allow?.some((name) => isMcpToolPattern(name) && toolModeFor(toggles, name) !== 'off') ??
+    false
+  const withToolSearch = frozen
+    ? frozen.includes(toolSearchName)
+    : pending.size > 0 || hasMcpPattern
+
+  if (withToolSearch) {
+    tools.push(
+      createToolSearchModule({
+        load,
+        // The ranker reads the full description and schema; the prompt index keeps its summaries
+        searchable: (): SearchableTool[] =>
+          [...pending.values()].map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.parameters,
+          })),
+        // Read live, so a query after a load does not offer what is already there
+        active: () => [...declaredNames, ...loadedNames],
+      }).create(host),
+    )
+  }
+
+  // Built before any load can take one out of `pending`: a declaration that arrives through the
+  // transcript has to stay executable for the rest of the run
+  const available = new Map<string, AgentTool<any>>(tools.map((tool) => [tool.name, tool]))
+
+  for (const tool of pending.values()) {
+    available.set(tool.name, tool)
+  }
+
+  return {
+    tools,
+    // A snapshot: the prompt is built once per run and must not describe later loads
+    deferred: catalog(),
+    // The prompt is frozen on a conversation's first turn, so every enabled tool contributes its
+    // guideline, or a deferred tool's would never appear.
+    guidelines: active.flatMap((module) => (module.guideline ? [module.guideline] : [])),
+    names: tools.map((tool) => tool.name),
+    available,
+    disabled: new Set(
+      modules
+        .filter((module) => !allowed(module) || modeOf(module, toggles) === 'off')
+        .map((module) => module.name),
+    ),
+  }
+}
+
+/** A host for the callers that only need declarations: nothing may ask or notify through it. */
+const declarationHost = (roots: readonly NamedRoot[]): ToolHost => ({
+  cwd: roots[0]?.path ?? process.cwd(),
+  resolvePath: createPathResolver(roots),
+  roots,
+  notify: () => undefined,
+  ask: () => {
+    throw new Error('A tool declaration cannot ask the user anything.')
+  },
+  setTodos: () => undefined,
+})
+
+/**
+ * The declarations alone, for the token estimate of a conversation that is not running. Building a
+ * tool is pure, so this measures exactly what that tool set's next run would send.
+ */
+export const declaredTools = (
+  roots: readonly NamedRoot[],
+  sessionId: string,
+  frozen?: readonly string[],
+  agentTools?: AgentToolSnapshot,
+): Toolset =>
+  resolveTools(declarationHost(roots), {
+    sessionId,
+    frozen,
+    modes: agentTools?.modes,
+    allow: agentTools?.allow,
+  })
+
+/** The settings page's list: every registered tool with the state the toggles give it. */
+const toolCatalog = (): ToolInfo[] => {
+  const { toggles } = readToolSettings()
+
+  return toolModules().map((module) => ({
+    name: module.name,
+    group: module.group,
+    mode: modeOf(module, toggles),
+    defaultMode: module.defaultMode ?? defaultToolMode,
+    locked: module.locked === true,
+    ...(module.serverId ? { serverId: module.serverId } : {}),
+    ...(module.displayName ? { displayName: module.displayName } : {}),
+    ...(module.description ? { description: module.description } : {}),
+  }))
+}
+
+export const registerTools = () => {
+  ipcMain.handle(ipcChannels.tools.list, () => toolCatalog())
+  registerWebKeySettings()
+}

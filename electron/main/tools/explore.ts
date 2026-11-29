@@ -1,0 +1,52 @@
+import { object, string } from 'zod'
+import { subagentProfiles } from '../../../shared/tools/subagent-profiles.js'
+import { defineTool } from './define.js'
+
+/**
+ * The one tool that hands work to a context of its own, to keep the conversation small: a search that
+ * would flood this transcript with raw output is answered here with a paragraph instead.
+ *
+ * Read-only on purpose: writing belongs to the parent behind the approval gate, and a sub-agent cannot
+ * be shown an approval card — the user is not watching this context.
+ */
+
+const exploreName = 'explore'
+
+export const exploreModule = defineTool({
+  name: exploreName,
+  label: 'Explore (sub-agent)',
+  defaultMode: subagentProfiles.explore.defaultMode,
+  description: [
+    'Search the codebase in a separate context and receive only the conclusion.',
+    'It pays off when an answer takes several searches or several files to read, or when the raw output would flood this conversation; one file or one known string is cheaper to read here.',
+    'The prompt must be self-contained: this sub-agent sees nothing of this conversation. It reads and searches only; it cannot edit files, run commands or ask questions.',
+  ].join(' '),
+  group: 'chat',
+  schema: object({
+    prompt: string().describe(
+      'A self-contained task: what to find, where to look, and what the answer should contain.',
+    ),
+  }),
+  execute: async (params, host, { signal }) => {
+    if (!host.explore) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'The explore tool is not available in this conversation: there is no model configured to run its sub-agent on.',
+          },
+        ],
+        details: {},
+      }
+    }
+
+    const result = await host.explore(params.prompt, signal)
+
+    return {
+      content: [{ type: 'text', text: result.text }],
+      details: {
+        steps: result.steps,
+      },
+    }
+  },
+})

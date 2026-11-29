@@ -1,6 +1,8 @@
 {
   "js/ts.tsdk.path": "node_modules/typescript/lib",
   "js/ts.tsc.autoDetect": "off",
+  "js/ts.preferences.importModuleSpecifier": "relative",
+  "js/ts.preferences.importModuleSpecifierEnding": "js",
   "json.schemas": [
     {
       "fileMatch": [
@@ -20,6 +22,15 @@
     "source.fixAll.oxc": "explicit",
     "source.fixAll.eslint": "never",
     // "source.removeUnusedImports": "explicit"
+  },
+  "[vue]": {
+    "editor.defaultFormatter": "oxc.oxc-vscode"
+  },
+  "[typescript]": {
+    "editor.defaultFormatter": "oxc.oxc-vscode"
+  },
+  "[javascript]": {
+    "editor.defaultFormatter": "oxc.oxc-vscode"
   },
   "tailwindCSS.classAttributes": [
     "class",

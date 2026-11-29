@@ -1,0 +1,62 @@
+// One list for the settings page: the sidebar renders it, the settings file remembers the last
+// entry and a link may name one in the query.
+export const settingsSections = [
+  'general',
+  'appearance',
+  'agents',
+  'mcp',
+  'tools',
+  'instructions',
+  'skills',
+  'commands',
+  'hooks',
+  'providers',
+] as const
+
+export type SettingsSection = (typeof settingsSections)[number]
+
+export const isSettingsSection = (value: unknown): value is SettingsSection =>
+  settingsSections.includes(value as SettingsSection)
+
+// Fixed rows a section's page renders, as their label keys; list pages (mcp, instructions, skills,
+// commands, providers) show data-driven rows only, so they carry no static entries.
+export const settingsSectionEntries: Partial<Record<SettingsSection, readonly string[]>> = {
+  general: [
+    'settings.defaultWorkspace.label',
+    'settings.cli.label',
+    'settings.startup.label',
+    'settings.tray.label',
+    'settings.modelSwitchWarning.label',
+    'settings.followUpSuggestions.label',
+    'settings.followUpSuggestions.model.label',
+  ],
+  appearance: [
+    'settings.motion.label',
+    'settings.language.label',
+    'settings.zoom.label',
+    'settings.fonts.ui.label',
+    'settings.fonts.code.label',
+  ],
+  tools: [
+    'settings.tools.bulk.label',
+    'settings.tools.maxRounds.label',
+    'settings.tools.maxCalls.label',
+    'settings.tools.maxExtensions.label',
+  ],
+  agents: ['settings.agents.prompt.label', 'settings.agents.tools.label'],
+  instructions: ['settings.customPrompt.label'],
+}
+
+export const sectionOfEntry = (entry: unknown): SettingsSection | undefined => {
+  if (typeof entry !== 'string') {
+    return undefined
+  }
+
+  for (const [section, entries] of Object.entries(settingsSectionEntries)) {
+    if (entries?.includes(entry)) {
+      return section as SettingsSection
+    }
+  }
+
+  return undefined
+}

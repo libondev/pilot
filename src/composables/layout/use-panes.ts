@@ -1,0 +1,73 @@
+import { useHotkey } from '@tanstack/vue-hotkeys'
+import { computed } from 'vue'
+import { useRightPanel } from './use-right-panel.js'
+import { useStoredPane } from './use-stored-pane.js'
+
+const SIDEBAR_MIN = 180
+const RIGHT_MIN = 320
+const MIDDLE_MIN = 420
+
+export const usePanes = () => {
+  const sidebar = useStoredPane({
+    width: 'sidebarWidth',
+    collapsed: 'sidebarCollapsed',
+    edge: 'leading',
+    min: SIDEBAR_MIN,
+  })
+
+  const right = useStoredPane({
+    width: 'rightPanelWidth',
+    collapsed: 'rightPanelCollapsed',
+    edge: 'trailing',
+    min: RIGHT_MIN,
+  })
+
+  // Both panes exist only now. Neither is clamped against the window: a width the reader picked is
+  // kept at any window size, and the middle column takes the difference.
+  const fitAll = () => {
+    sidebar.fit()
+    right.fit()
+  }
+
+  fitAll()
+
+  const toggleSidebar = () => {
+    sidebar.collapsed.value = !sidebar.collapsed.value
+    fitAll()
+  }
+
+  const toggleRight = () => {
+    right.collapsed.value = !right.collapsed.value
+    fitAll()
+  }
+
+  useHotkey('Mod+B', toggleSidebar)
+  useHotkey('Mod+Alt+B', toggleRight)
+
+  // A folded third column keeps no floor, or a narrow window squeezes the sidebar for nothing
+  const sidebarMinSize = computed(() => [
+    SIDEBAR_MIN,
+    MIDDLE_MIN + (right.collapsed.value ? 0 : RIGHT_MIN),
+  ])
+
+  const panel = useRightPanel({
+    reveal: () => {
+      right.collapsed.value = false
+      fitAll()
+    },
+    conceal: () => {
+      right.collapsed.value = true
+      fitAll()
+    },
+  })
+
+  return {
+    sidebar,
+    right,
+    panel,
+    sidebarMinSize,
+    rightMinSize: [MIDDLE_MIN, RIGHT_MIN],
+    toggleSidebar,
+    toggleRight,
+  }
+}

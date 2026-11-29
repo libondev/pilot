@@ -1,0 +1,159 @@
+// Types and validation shared by the renderer and the main process. Keep this file free of Node
+// imports: the renderer bundles it, and it has no Node runtime to resolve them against.
+import type { ChatThinkingLevel } from '../chat/chat.js'
+import type { ModelCostRates, ModelModalities } from './model-catalog.js'
+import { chatThinkingLevels } from '../chat/chat.js'
+
+export const providerProtocols = [
+  'openai-completions',
+  'openai-responses',
+  'anthropic-messages',
+  'google-generative-ai',
+] as const
+
+export type ModelProviderProtocol = (typeof providerProtocols)[number]
+
+export const defaultProviderProtocol: ModelProviderProtocol = 'openai-completions'
+
+export const providerAuthValues = ['api-key', 'none'] as const
+
+export type ModelProviderAuth = (typeof providerAuthValues)[number]
+
+export const defaultProviderAuth: ModelProviderAuth = 'api-key'
+
+/** Extra headers sent with every request to a provider; a header here wins over its protocol default. */
+export type ProviderHeaders = Record<string, string>
+
+/** One scale app-wide; the levels are declared in shared/chat/chat.ts. */
+export const thinkingParamLevels = chatThinkingLevels
+
+export type ThinkingParamLevel = ChatThinkingLevel
+
+/** Body parameters per level on `openai-completions`; pi merges them last, so they win. */
+export type ProviderThinkingParams = Partial<Record<ThinkingParamLevel, Record<string, unknown>>>
+
+/** A model's own name and wire value for one stop; the level id stays the one the app orders by. */
+export type ThinkingLevelAlias = {
+  /** Label in the effort slider; absent keeps the built-in text. */
+  label?: string
+  /** Value sent for this stop; absent keeps the protocol's default mapping. */
+  wire?: string
+}
+
+export type ThinkingLevelAliases = Partial<Record<ChatThinkingLevel, ThinkingLevelAlias>>
+
+/** What a model without a declared window is measured against. */
+export const defaultModelContextWindow = 128_000
+
+/** What a model without a declared output budget may produce per reply. */
+export const defaultModelMaxTokens = 8_192
+
+/** The pair a saved model runs with everywhere; a missing figure is a gap in the file, not a limit. */
+export const modelLimitsOf = (model: { contextWindow?: number; maxTokens?: number }) => ({
+  contextWindow: model.contextWindow ?? defaultModelContextWindow,
+  maxTokens: model.maxTokens ?? defaultModelMaxTokens,
+})
+
+/** The modalities a request can carry; a catalog entry may name more, but only these reach a request. */
+export const requestModalities = ['text', 'image'] as const
+
+export type RequestModality = (typeof requestModalities)[number]
+
+export const isRequestModality = (value: unknown): value is RequestModality =>
+  typeof value === 'string' && (requestModalities as readonly string[]).includes(value)
+
+/** What a model whose input was never recorded is assumed to accept. */
+export const defaultModelInput: readonly RequestModality[] = requestModalities
+
+export type ModelDefinition = {
+  /** Model id sent to the provider. */
+  id: string
+  name?: string
+  /** Defaults to `defaultModelContextWindow` when unset. */
+  contextWindow?: number
+  maxTokens?: number
+  /** USD per million tokens. Absent means no known price, which the runtime reads as zero. */
+  cost?: ModelCostRates
+  /**
+   * The thinking stops the model offers in scale order. `off` present means the endpoint can be
+   * switched off; absent or empty hides the slider. `max` is the tier past `high`.
+   */
+  thinkingLevels?: readonly ChatThinkingLevel[]
+  /** Per-stop overrides keyed by a declared level: the slider's name and the request's value. */
+  thinkingLevelAliases?: ThinkingLevelAliases
+  /** The catalog's modality object, stored as read; absent keeps the permissive pair. */
+  modalities?: ModelModalities
+}
+
+export type ModelProviderConfig = {
+  name: string
+  baseUrl: string
+  protocol: ModelProviderProtocol
+  /** `none` is for keyless local servers such as Ollama and LM Studio. */
+  auth: ModelProviderAuth
+  /** Written to providers.json as given; tenant or version headers live here. */
+  headers?: ProviderHeaders
+  /**
+   * Request-body parameters per thinking level; only read for `openai-completions`, falling back to
+   * endpoint detection in thinking-params.ts.
+   */
+  thinkingParams?: ProviderThinkingParams
+  /** Name of the entry in secrets.json, not the key itself; never inferred from `id`. */
+  credentialId?: string
+  /** `true` parks the provider without deleting it; absent means enabled. */
+  disabled?: boolean
+  models: ModelDefinition[]
+}
+
+export type ModelProvider = ModelProviderConfig & { id: string }
+
+export type ModelProvidersState = {
+  providers: ModelProvider[]
+  error: string | null
+}
+
+/** Whose problem a failed probe is; `region` leaves the configuration unblamed. */
+export type ModelProviderTestFailure =
+  | 'auth'
+  | 'endpoint'
+  | 'model'
+  | 'quota'
+  | 'rate'
+  | 'region'
+  | 'network'
+  | 'timeout'
+  | 'provider'
+
+/**
+ * A failure carries the provider's own sentence, the only text saying what is wrong; `reason`
+ * classifies it.
+ */
+export type ModelProviderTestResult =
+  | { ok: true; model: string; ms: number }
+  | { ok: false; message: string; reason?: ModelProviderTestFailure }
+
+export type ProviderDraft = {
+  /** Absent when creating; the main process generates a stable id. */
+  id?: string
+  name: string
+  baseUrl: string
+  protocol: ModelProviderProtocol
+  auth: ModelProviderAuth
+  thinkingParams?: ProviderThinkingParams
+  headers?: ProviderHeaders
+  /** Copied from the edited provider so an edit does not switch a disabled provider back on. */
+  disabled?: boolean
+  models: ModelDefinition[]
+  /** A new key to store; blank keeps the existing one. */
+  apiKey?: string
+  removeApiKey?: boolean
+}
+
+export const isModelProviderProtocol = (value: unknown): value is ModelProviderProtocol =>
+  typeof value === 'string' && (providerProtocols as readonly string[]).includes(value)
+
+export const isModelProviderAuth = (value: unknown): value is ModelProviderAuth =>
+  typeof value === 'string' && (providerAuthValues as readonly string[]).includes(value)
+
+/** Valid levels as a string list, for validating parsed `thinkingParams` objects. */
+export const thinkingParamLevelValues = thinkingParamLevels as readonly string[]

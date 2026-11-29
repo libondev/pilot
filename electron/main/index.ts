@@ -1,28 +1,94 @@
-import { app, BrowserWindow, Menu, shell, ipcMain, type WebContents } from 'electron'
-import os from 'node:os'
+import { cleanupSessionResources } from '@earendil-works/pi-ai/session-resources'
+import {
+  app,
+  BrowserWindow,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  shell,
+  Tray,
+  ipcMain,
+  type BrowserWindowConstructorOptions,
+  type WebContents,
+} from 'electron'
 import path from 'node:path'
+import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { closeChatDatabase } from '../../shared/chat/chat-db.js'
+import { isRecord } from '../../shared/core/guards.js'
+import { ipcChannels } from '../../shared/ipc/channels.js'
+import { titleBarHeight, type ChromeColors, type TrayText } from '../../shared/ipc/ipc-api.js'
+import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import { pilotHome } from '../../shared/storage/json-file.js'
+import { registerAgents } from './agents.js'
+import { disposeBrowser, ownsBrowserContents, registerBrowser } from './browser/index.js'
+import {
+  flushRuns,
+  resumeActiveSession,
+  setActiveSession,
+  suspendActiveSession,
+} from './chat-run.js'
+import { registerChatSessions } from './chat-sessions.js'
+import { sweepSnapshots } from './checkpoints.js'
+import { registerCliInstall } from './cli-install.js'
+import { registerCommands } from './commands.js'
+import { registerCredentials } from './credentials.js'
+import { registerDownloads } from './downloads.js'
+import { registerFilePreview } from './file-preview.js'
+import { registerGitDiff } from './git-diff.js'
+import { dispatch } from './hooks/dispatch.js'
+import { stopHookWatchers } from './hooks/file-watch.js'
+import { registerHooks, stopHooks } from './hooks/index.js'
+import { clearAllSessionHooks } from './hooks/session-hooks.js'
+import { registerInstructions } from './instructions.js'
+import { logError, logInfo, registerLogs } from './log.js'
+import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
+import { registerModelProviders } from './model-providers.js'
+import { currentSettings } from './settings-store.js'
+import { registerSettings } from './settings.js'
+import { disposeSkillSources } from './skill-remote.js'
+import { registerSkills } from './skills.js'
+import { prepareToolPath } from './tool-path.js'
+import { sweepBashScripts } from './tools/bash-windows.js'
+import { registerTools } from './tools/index.js'
+import { warmProxyEnv } from './tools/proxy-env.js'
+import { registerAgentUi } from './ui-bridge.js'
+import { registerWorkspaceFiles } from './workspace-files.js'
+
+declare const __APP_ID__: string
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-process.env.APP_ROOT = path.join(__dirname, '../..')
+const APP_ROOT = path.join(__dirname, '../..')
+process.env.APP_ROOT = APP_ROOT
 
-export const MAIN_DIST = path.join(process.env.APP_ROOT, 'dist-electron')
-export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
-export const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
+// Not userData: the installer owns that directory and wipes it on uninstall, and an update runs the
+// uninstaller on the way through. Pinned here so the CLI, which cannot call app.getPath(), agrees.
+process.env.PILOT_HOME ??= pilotHome(app.getPath('home'))
 
-process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
-  ? path.join(process.env.APP_ROOT, 'public')
-  : RENDERER_DIST
+// The log is the only place a packaged build can leave these: the monitor keeps Electron's own
+// handling of an exception, and a rejected promise is logged while the app keeps running.
+process.on('uncaughtExceptionMonitor', (error) => {
+  logError('app', 'uncaught exception in the main process', error)
+})
 
-// Disable GPU Acceleration for Windows 7
-if (process.platform === 'win32' && os.release().startsWith('6.1')) {
-  app.disableHardwareAcceleration()
-}
+process.on('unhandledRejection', (reason) => {
+  logError('app', 'unhandled rejection in the main process', reason)
+})
 
-// Set application name for Windows 10+ notifications
+const RENDERER_DIST = path.join(APP_ROOT, 'dist')
+const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
+
+// A packaged build copies build/icons to resources/icons; dev reads the project folder. The window
+// could borrow the executable's icon, but in dev that executable is Electron's.
+const ICON_DIR = app.isPackaged
+  ? path.join(process.resourcesPath, 'icons')
+  : path.join(APP_ROOT, 'build', 'icons')
+
+const iconFile = (size: number) => path.join(ICON_DIR, `${size}x${size}.png`)
+
 if (process.platform === 'win32') {
-  app.setAppUserModelId(app.getName())
+  app.setAppUserModelId(__APP_ID__)
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -33,6 +99,7 @@ if (!app.requestSingleInstanceLock()) {
 Menu.setApplicationMenu(null)
 
 let win: BrowserWindow | null = null
+
 const preload = path.join(__dirname, '../preload/index.mjs')
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
 
@@ -49,7 +116,13 @@ const isInternalUrl = (url: string) =>
 
 // One policy for every webContents, including windows created later
 app.on('web-contents-created', (_event, contents) => {
-  // The app never leaves its own origin; external links go to the system browser
+  // The built-in browser is a window that is meant to leave Pilot's origin: it is a browser. Every
+  // other window is the app, and the app never navigates away from itself.
+  if (ownsBrowserContents(contents)) {
+    return
+  }
+
+  // External links go to the system browser
   contents.on('will-navigate', (event, url) => {
     if (isInternalUrl(url)) {
       return
@@ -66,56 +139,340 @@ app.on('web-contents-created', (_event, contents) => {
     }
     return { action: 'deny' }
   })
+
+  contents.setZoomMode('disabled')
+
+  const noVisualZoom = contents.setVisualZoomLevelLimits(1, 1)
+
+  noVisualZoom.catch(() => {})
 })
 
+// The page paints the caption strip itself, so the overlay stays transparent and follows the theme
+const titleBarOverlay = (symbolColor: string) => ({
+  color: '#00000000',
+  symbolColor,
+  height: titleBarHeight,
+})
+
+// pxd's light and dark background/foreground pairs. The renderer reports the real tokens right after
+// mount, but the window exists before that, so a dark-theme user would otherwise see a light flash.
+const initialChrome = (): ChromeColors =>
+  nativeTheme.shouldUseDarkColors
+    ? { backgroundColor: '#000000', symbolColor: '#ededed' }
+    : { backgroundColor: '#f7f7f7', symbolColor: '#171717' }
+
+const RESTORE_ROUTE_KEY = settingsKeys.startup.restoreRoute
+const LAST_ROUTE_KEY = settingsKeys.startup.lastRoute
+
+const initialRoute = () => {
+  try {
+    const settings = currentSettings()
+    const route = settings[RESTORE_ROUTE_KEY] === 'last' ? settings[LAST_ROUTE_KEY] : undefined
+
+    return typeof route === 'string' &&
+      route.startsWith('/') &&
+      !route.startsWith('//') &&
+      route.length <= 2048
+      ? route
+      : '/'
+  } catch {
+    return '/'
+  }
+}
+
+const KEEP_IN_TRAY_KEY = settingsKeys.window.keepInTray
+
+// Read at close time rather than cached, so the switch applies to the next close without a round trip.
+// A key that was never written follows the schema's default of true, so only an explicit false quits.
+const keepsInTray = () => {
+  try {
+    return currentSettings()[KEEP_IN_TRAY_KEY] !== false
+  } catch {
+    return true
+  }
+}
+
+// Set on the way out; the window's close handler must not turn a quit back into a hide
+let quitting = false
+let tray: Tray | null = null
+let trayOpening: Promise<void> | null = null
+
+// Overwritten by the renderer as soon as it knows the locale, which is long before a tray can exist
+let trayText: TrayText = { show: app.getName(), quit: 'Quit' }
+
+const trayMenu = () =>
+  Menu.buildFromTemplate([
+    { label: trayText.show, click: () => showWindow() },
+    { type: 'separator' },
+    { label: trayText.quit, click: () => app.quit() },
+  ])
+
+const createTray = async () => {
+  // macOS draws a 1x 16px status item; Windows and Linux scale the 32px source for their DPI.
+  const shipped = nativeImage.createFromPath(iconFile(process.platform === 'darwin' ? 16 : 32))
+  const icon = shipped.isEmpty()
+    ? await app.getFileIcon(process.execPath, {
+        size: process.platform === 'darwin' ? 'small' : 'normal',
+      })
+    : shipped
+  const created = new Tray(icon)
+
+  tray = created
+  created.setToolTip(app.getName())
+  created.setContextMenu(trayMenu())
+  created.on('click', () => showWindow())
+}
+
+// A second close while the icon is still resolving awaits the same creation instead of making another
+const openTray = async () => {
+  if (tray) {
+    return
+  }
+
+  try {
+    await (trayOpening ??= createTray())
+  } catch (cause) {
+    trayOpening = null
+    throw cause
+  }
+}
+
+const closeTray = () => {
+  tray?.destroy()
+  tray = null
+  trayOpening = null
+}
+
+const showWindow = () => {
+  closeTray()
+
+  if (!win) {
+    void createWindow()
+    return
+  }
+
+  if (win.isMinimized()) {
+    win.restore()
+  }
+
+  win.show()
+  win.focus()
+}
+
 async function createWindow() {
-  const mainWindow = new BrowserWindow({
+  const chrome = initialChrome()
+
+  const options: BrowserWindowConstructorOptions = {
     title: 'Main window',
-    frame: false,
-    minWidth: 375,
+    titleBarStyle: 'hidden',
+    icon: iconFile(256),
+    show: false,
+    // Windows paints uncovered pixels with this, so it follows the title bar instead of white
+    backgroundColor: chrome.backgroundColor,
+    minWidth: 420,
     minHeight: 667,
-    // icon: path.join(process.env.VITE_PUBLIC, 'favicon.ico'),
     webPreferences,
-  })
+  }
+
+  // macOS keeps traffic lights under 'hidden'; Windows/Linux need the overlay for any controls
+  if (process.platform !== 'darwin') {
+    options.titleBarOverlay = titleBarOverlay(chrome.symbolColor)
+  }
+
+  const mainWindow = new BrowserWindow(options)
   win = mainWindow
 
-  mainWindow.on('maximize', () => mainWindow.webContents.send('window:maximized', true))
-  mainWindow.on('unmaximize', () => mainWindow.webContents.send('window:maximized', false))
+  mainWindow.once('ready-to-show', () => mainWindow.show())
+
+  // Captured before the window goes: a closed window must not keep a conversation marked as watched
+  const windowId = mainWindow.webContents.id
+
+  mainWindow.on('close', (event) => {
+    if (quitting || !keepsInTray()) {
+      return
+    }
+
+    event.preventDefault()
+    mainWindow.hide()
+    // Without an icon the window could never be brought back, so give it back instead of stranding it
+    void openTray().catch(() => showWindow())
+  })
+
+  // In the tray the window shows nothing, so a reply that finishes meanwhile stays unread
+  mainWindow.on('hide', () => setActiveSession(windowId, null))
+
+  // Minimized is not hidden: the window keeps its page, but nobody is reading it
+  mainWindow.on('minimize', () => suspendActiveSession(windowId))
+  mainWindow.on('restore', () => resumeActiveSession(windowId))
+
   mainWindow.on('closed', () => {
+    setActiveSession(windowId, null)
+
     if (win === mainWindow) {
       win = null
     }
   })
 
+  const route = initialRoute()
+
   if (VITE_DEV_SERVER_URL) {
-    void mainWindow.loadURL(VITE_DEV_SERVER_URL)
+    void mainWindow.loadURL(`${VITE_DEV_SERVER_URL}#${route}`)
     mainWindow.webContents.openDevTools()
   } else {
-    void mainWindow.loadFile(indexHtml)
+    void mainWindow.loadFile(indexHtml, { hash: route })
   }
-
-  // Test actively push message to the Electron-Renderer
-  mainWindow.webContents.on('did-finish-load', () => {
-    mainWindow.webContents.send('main-process-message', new Date().toLocaleString())
-  })
 }
 
-// Window controls for the renderer's own header
 const senderWindow = (sender: WebContents) => BrowserWindow.fromWebContents(sender)
 
-ipcMain.on('window:minimize', ({ sender }) => senderWindow(sender)?.minimize())
-ipcMain.on('window:toggle-maximize', ({ sender }) => {
-  const target = senderWindow(sender)
-  if (target?.isMaximized()) {
-    target.unmaximize()
-  } else {
-    target?.maximize()
-  }
-})
-ipcMain.on('window:close', ({ sender }) => senderWindow(sender)?.close())
-ipcMain.handle('window:is-maximized', ({ sender }) => senderWindow(sender)?.isMaximized() ?? false)
+const colorPattern = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i
 
-void app.whenReady().then(createWindow)
+// `ipcMain.on` has no reply channel, so a bad payload would surface as an uncaught exception in the
+// main process log instead of anywhere the renderer could report it.
+const isChromeColors = (value: unknown): value is ChromeColors => {
+  if (!isRecord(value)) {
+    return false
+  }
+
+  const { backgroundColor, symbolColor } = value
+
+  return (
+    typeof backgroundColor === 'string' &&
+    colorPattern.test(backgroundColor) &&
+    typeof symbolColor === 'string' &&
+    colorPattern.test(symbolColor)
+  )
+}
+
+// The overlay glyphs and the window background are painted outside the renderer, so both follow the
+// app theme only when told to
+ipcMain.on(ipcChannels.window.setChromeColors, ({ sender }, chrome: unknown) => {
+  if (!isChromeColors(chrome)) {
+    return
+  }
+
+  const target = senderWindow(sender)
+  if (!target) {
+    return
+  }
+
+  if (process.platform !== 'darwin') {
+    target.setTitleBarOverlay(titleBarOverlay(chrome.symbolColor))
+  }
+
+  target.setBackgroundColor(chrome.backgroundColor)
+})
+
+const isTrayText = (value: unknown): value is TrayText =>
+  isRecord(value) && typeof value.show === 'string' && typeof value.quit === 'string'
+
+// The tray menu is drawn by the OS, so its text arrives from the renderer in the active language
+ipcMain.on(ipcChannels.window.setTrayText, (_event, text: unknown) => {
+  if (!isTrayText(text)) {
+    return
+  }
+
+  trayText = text
+  tray?.setContextMenu(trayMenu())
+})
+
+void app.whenReady().then(async () => {
+  prepareToolPath()
+  sweepBashScripts()
+  registerLogs()
+  logInfo('app', 'started', {
+    version: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+  })
+  registerCliInstall()
+  registerDownloads()
+  registerSettings()
+  registerCredentials()
+  registerModelProviders()
+  registerMcp()
+  registerTools()
+  warmProxyEnv()
+  registerBrowser({ host: () => win })
+  registerAgentUi()
+  registerInstructions()
+  registerSkills()
+  registerAgents()
+  registerCommands()
+  registerWorkspaceFiles()
+  registerFilePreview()
+  registerGitDiff()
+  registerHooks()
+  registerChatSessions()
+
+  await createWindow()
+
+  // Only once everything built in is up: spawning stdio servers competes for the same event loop, and
+  // a slow or broken server must never delay the window or a tool that ships with the app
+  setTimeout(startMcpServers, 0)
+
+  // Snapshot retention: once the window is up, then every few hours, so a window left running for
+  // days cannot grow the snapshots past the cap
+  setTimeout(sweepSnapshots, 5000)
+  setInterval(sweepSnapshots, 6 * 60 * 60 * 1000).unref()
+})
+
+// Electron does not await an async listener; the wait is bounded so a hung close cannot block quit.
+let cleanedUp = false
+
+app.on('before-quit', (event) => {
+  quitting = true
+  closeTray()
+
+  if (cleanedUp) {
+    return
+  }
+
+  event.preventDefault()
+
+  void Promise.race([
+    Promise.all([
+      stopMcpServers().catch((error) => logError('mcp', 'failed to stop servers on quit', error)),
+      Promise.resolve(disposeBrowser()),
+      disposeSkillSources(),
+      dispatch(
+        'SessionEnd',
+        { hook_event_name: 'SessionEnd', reason: 'other' },
+        {
+          signal: new AbortController().signal,
+          sessionId: '',
+          runId: '',
+          cwd: process.cwd(),
+          roots: [],
+        },
+      ),
+    ]),
+    new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+  ]).finally(() => {
+    cleanedUp = true
+
+    stopHooks()
+    stopHookWatchers()
+    clearAllSessionHooks()
+
+    // A reply in flight is snapshotted once a second, and quitting is the one moment that can be
+    // forced: without this the text after the last snapshot dies with the process
+    flushRuns()
+
+    try {
+      cleanupSessionResources()
+    } catch (error) {
+      logError('chat', 'failed to release provider resources', error)
+    }
+
+    // A database that cannot close must not leave the quit prevented forever
+    try {
+      closeChatDatabase()
+    } finally {
+      app.quit()
+    }
+  })
+})
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
@@ -123,21 +480,11 @@ app.on('window-all-closed', () => {
   }
 })
 
+// A second launch and the macOS dock both mean "show me the app", which a hidden window has to undo
 app.on('second-instance', () => {
-  if (win) {
-    // Focus on the main window if the user tried to open another
-    if (win.isMinimized()) {
-      win.restore()
-    }
-    win.focus()
-  }
+  showWindow()
 })
 
 app.on('activate', () => {
-  const allWindows = BrowserWindow.getAllWindows()
-  if (allWindows.length) {
-    allWindows[0].focus()
-  } else {
-    void createWindow()
-  }
+  showWindow()
 })

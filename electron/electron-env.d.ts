@@ -1,8 +1,9 @@
 /// <reference types="vite-plugin-electron/electron-env" />
 
+// This file has no imports or exports, so it is an ambient script: the namespace below merges into
+// the global one directly, and `declare global` (which needs an external module) is not allowed.
 declare namespace NodeJS {
   interface ProcessEnv {
-    VSCODE_DEBUG?: 'true'
     /**
      * The built directory structure
      *
@@ -17,7 +18,5 @@ declare namespace NodeJS {
      * ```
      */
     APP_ROOT: string
-    /** /dist/ or /public/ */
-    VITE_PUBLIC: string
   }
 }
