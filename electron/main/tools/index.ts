@@ -251,9 +251,8 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
   // A frozen conversation keeps `tool_search` where it was: that list decides its presence, not what
   // is left to load. An MCP pattern keeps it even before a matching tool registers.
   const hasMcpPattern =
-    options.allow?.some(
-      (name) => isMcpToolPattern(name) && toolModeFor(toggles, name) !== 'off',
-    ) ?? false
+    options.allow?.some((name) => isMcpToolPattern(name) && toolModeFor(toggles, name) !== 'off') ??
+    false
   const withToolSearch = frozen
     ? frozen.includes(toolSearchName)
     : pending.size > 0 || hasMcpPattern

@@ -53,15 +53,13 @@ describe('agent tools frontmatter', () => {
   })
 
   it('writes and reads MCP patterns and exclusions', () => {
-    const text = serializeAgentDocument(
-      agent({ 'mcp__*': 'lazy', 'mcp__github__read_file': 'off' }),
-    )
+    const text = serializeAgentDocument(agent({ 'mcp__*': 'lazy', mcp__github__read_file: 'off' }))
 
     expect(text).toContain('"mcp__*": "lazy"')
     expect(text).toContain('mcp__github__read_file: "off"')
     expect(parseAgentDocument(text, 'a.md').agent.profile.tools).toEqual({
       'mcp__*': 'lazy',
-      'mcp__github__read_file': 'off',
+      mcp__github__read_file: 'off',
     })
   })
 

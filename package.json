@@ -22,7 +22,9 @@
   "scripts": {
     "dev": "vp dev",
     "test": "vp test run",
-    "build": "vue-tsc --noEmit && tsc -p tsconfig.node.json && vp pack && vp build && electron-builder",
+    "build:app": "vue-tsc --noEmit && tsc -p tsconfig.node.json && vp pack && vp build",
+    "build": "pnpm build:app && electron-builder",
+    "release": "pnpm build:app && electron-builder --publish always",
     "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.node.json",
     "preview": "vp preview",
     "prepare": "vp config",

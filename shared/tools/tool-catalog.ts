@@ -47,8 +47,7 @@ export type AgentToolSnapshot = {
 }
 
 /** `mcp__*` and `mcp__<server>__*` are the only patterns; other names are exact tool names. */
-export const isMcpToolPattern = (value: string) =>
-  /^mcp__([A-Za-z0-9_-]+__)?\*$/.test(value)
+export const isMcpToolPattern = (value: string) => /^mcp__([A-Za-z0-9_-]+__)?\*$/.test(value)
 
 export const toolPatternMatches = (pattern: string, name: string) =>
   pattern.endsWith('*') ? name.startsWith(pattern.slice(0, -1)) : pattern === name

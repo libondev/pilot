@@ -11,6 +11,10 @@
     "**/node_modules/@vscode/ripgrep-*/bin/**",
     "**/.pnpm/@vscode+ripgrep-*/node_modules/@vscode/ripgrep-*/bin/**"
   ],
+  "publish": {
+    "provider": "github",
+    "releaseType": "release"
+  },
   "extraResources": [
     {
       "from": "cli-dist",
@@ -24,7 +28,7 @@
   "mac": {
     "target": ["dmg"],
     "icon": "build/icon.icns",
-    "artifactName": "${productName}-Mac-${version}-Installer.${ext}"
+    "artifactName": "${productName}-Mac-${version}-${arch}-Installer.${ext}"
   },
   "win": {
     "target": [

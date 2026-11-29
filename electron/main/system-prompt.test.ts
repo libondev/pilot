@@ -11,11 +11,7 @@ const baseToolset: Toolset = {
   disabled: new Set(),
 }
 
-const prompt = (
-  instructionScope: 'inherit' | 'isolated',
-  skills = '',
-  toolset = baseToolset,
-) =>
+const prompt = (instructionScope: 'inherit' | 'isolated', skills = '', toolset = baseToolset) =>
   buildSystemPrompt({
     blocks: { identity: 'IDENTITY RULE', reminder: 'BEHAVIOUR RULE' },
     roots: [],

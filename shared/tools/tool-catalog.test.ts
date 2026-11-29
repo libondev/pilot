@@ -73,7 +73,7 @@ describe('MCP tool patterns', () => {
     const modes = {
       'mcp__*': 'lazy',
       'mcp__github__*': 'always',
-      'mcp__github__read_file': 'off',
+      mcp__github__read_file: 'off',
     } as const
 
     expect(toolModeFor(modes, 'mcp__github__read_file')).toBe('off')
@@ -85,11 +85,11 @@ describe('MCP tool patterns', () => {
   it('keeps pattern modes in a frozen snapshot', () => {
     expect(
       parseAgentToolSnapshot({
-        modes: { 'mcp__*': 'lazy', 'mcp__github__read_file': 'off' },
+        modes: { 'mcp__*': 'lazy', mcp__github__read_file: 'off' },
         allow: ['mcp__*', 'mcp__github__read_file'],
       }),
     ).toEqual({
-      modes: { 'mcp__*': 'lazy', 'mcp__github__read_file': 'off' },
+      modes: { 'mcp__*': 'lazy', mcp__github__read_file: 'off' },
       allow: ['mcp__*', 'mcp__github__read_file'],
     })
   })

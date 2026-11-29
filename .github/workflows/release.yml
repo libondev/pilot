@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Each platform uploads its own installers to the same release, so one failure must not
+      # cancel the others: a release missing its Windows build is worse than a partial retry.
+      fail-fast: false
+      matrix:
+        include:
+          # One runner per macOS arch: the ripgrep binary is installed for the host arch only.
+          - os: macos-latest
+            name: macOS arm64
+          - os: macos-15-intel
+            name: macOS x64
+          - os: ubuntu-latest
+            name: Linux
+          - os: windows-latest
+            name: Windows
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          node-version: '24'
+          cache: true
+        env:
+          VP_GIT_HOOKS: '0'
+
+      - name: Check the ref is the version tag
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_TYPE" != "tag" ] || [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "This ref is $GITHUB_REF_TYPE $GITHUB_REF_NAME; run on the v$version tag instead."
+            exit 1
+          fi
+
+      # A release must resolve from the registry: a `link:`/`file:` dependency points at a
+      # checkout the runner does not have.
+      - name: Check dependencies are publishable
+        shell: bash
+        run: |
+          node -e "
+            const deps = Object.entries(require('./package.json').dependencies ?? {})
+            const local = deps.filter(([, spec]) => /^(link|file):/.test(spec))
+            if (local.length) {
+              console.error('Local dependencies:', local.map(([name, spec]) => name + ' ' + spec).join(', '))
+              process.exit(1)
+            }
+          "
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and publish
+        run: pnpm release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Runners hold no signing identity; skip the search rather than warn on every build.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # Re-running a job after the release went out must replace its asset instead of skipping it.
+          EP_GH_IGNORE_TIME: 'true'

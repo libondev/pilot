@@ -88,9 +88,7 @@ const run = (command) => {
 }
 
 const main = async () => {
-  run(
-    `pnpx taze ${mode}${dryRun ? '' : ' -w'} --exclude vite-plus,@voidzero-dev/vite-plus-core`,
-  )
+  run(`pnpx taze ${mode}${dryRun ? '' : ' -w'} --exclude vite-plus,@voidzero-dev/vite-plus-core`)
 
   let yaml = readFileSync(workspaceFile, 'utf8')
   const currentPlus = catalogValue(yaml, 'vite-plus')
@@ -111,9 +109,7 @@ const main = async () => {
   }
 
   const packument = await response.json()
-  const versions = Object.keys(packument.versions ?? {}).filter(
-    (version) => !version.includes('-'),
-  )
+  const versions = Object.keys(packument.versions ?? {}).filter((version) => !version.includes('-'))
   const candidates = versions.filter((version) => {
     const [nextMajor, nextMinor] = version.split('.').map(Number)
 
@@ -132,7 +128,9 @@ const main = async () => {
   const core = /^npm:@voidzero-dev\/vite-plus-core@(.+)$/.exec(coreSpec ?? '')?.[1]
 
   if (!core) {
-    throw new Error(`vite-plus@${target} does not declare a @voidzero-dev/vite-plus-core dependency`)
+    throw new Error(
+      `vite-plus@${target} does not declare a @voidzero-dev/vite-plus-core dependency`,
+    )
   }
 
   console.log(`vite-plus  ${currentPlus} -> ${target}`)

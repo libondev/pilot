@@ -49,8 +49,7 @@ const writableRows = computed(() => rows.value.filter((row) => !row.readonly))
 // On only when every writable skill is discoverable; a mixed list reads as off
 const allDiscoverable = computed(
   () =>
-    writableRows.value.length > 0 &&
-    writableRows.value.every((row) => !row.disableModelInvocation),
+    writableRows.value.length > 0 && writableRows.value.every((row) => !row.disableModelInvocation),
 )
 
 type SkillGroup = { key: string; title: string; rows: SkillRow[] }

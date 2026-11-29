@@ -78,6 +78,9 @@ export default defineConfig(({ command }) => {
       sortPackageJson: true,
       ignorePatterns,
     },
+    test: {
+      environment: 'node',
+    },
     lint: {
       jsPlugins: [{ name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' }],
       rules: {
@@ -105,6 +108,7 @@ export default defineConfig(({ command }) => {
       AutoImport({
         imports: ['vue', 'vue-i18n', 'vue-router'],
         dts: 'src/types/auto-imports.d.ts',
+        include: [/[\\/]src[\\/]/],
       }),
       Components({
         resolvers: [
