@@ -140,9 +140,7 @@ export const atEndpointPreset = (model: Model<Api>): Model<Api> => {
 const imageApiOf = (provider: ModelProvider, model: ModelDefinition): ImageApi =>
   model.imageApi ?? provider.imageApi ?? 'openai-images'
 
-type SizedImageModel = ImageModel<ImageApi> & { imageSizes?: readonly string[] }
-
-const toImageModel = (provider: ModelProvider, model: ModelDefinition): SizedImageModel => {
+const toImageModel = (provider: ModelProvider, model: ModelDefinition): ImageModel<ImageApi> => {
   const output = (model.modalities?.output ?? []).filter(
     (modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image',
   )
@@ -157,7 +155,6 @@ const toImageModel = (provider: ModelProvider, model: ModelDefinition): SizedIma
     input: (model.modalities?.input ?? []).filter(isRequestModality),
     output: output.length > 0 ? output : ['image'],
     cost: model.cost ? { ...model.cost } : noCost,
-    ...(model.imageSizes?.length ? { imageSizes: model.imageSizes } : {}),
   }
 }
 

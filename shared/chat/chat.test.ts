@@ -45,30 +45,21 @@ describe('parseChatParts', () => {
   })
 })
 
-/** Image output is part of `output`, so a rate of its own only moves tokens between the two prices. */
+/** Picture tokens are output tokens, so one output rate prices both. */
 describe('usageCostOf', () => {
-  const usage = { input: 0, output: 100, cacheRead: 0, cacheWrite: 0 }
   const rates = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }
 
-  it('prices every output token as text without an image rate', () => {
-    expect(usageCostOf({ ...usage, imageOutput: 40 }, rates)).toBeCloseTo((100 * 2) / 1_000_000)
-  })
+  it('prices every output token at the output rate, picture split or not', () => {
+    const usage = { input: 0, output: 100, cacheRead: 0, cacheWrite: 0, imageOutput: 40 }
 
-  it('takes the image tokens out of the text price when a rate exists', () => {
-    expect(usageCostOf({ ...usage, imageOutput: 40 }, { ...rates, imageOutput: 10 })).toBeCloseTo(
-      (60 * 2 + 40 * 10) / 1_000_000,
-    )
-  })
-
-  it('charges all output at the image rate when the provider reports no split', () => {
-    expect(usageCostOf(usage, { ...rates, imageOutput: 10 })).toBeCloseTo((100 * 10) / 1_000_000)
+    expect(usageCostOf(usage, rates)).toBeCloseTo((100 * 2) / 1_000_000)
   })
 })
 
 /** A tool's model call is billed, but at its own model's rates: the reply's own split stays intact. */
 describe('replyCostOf', () => {
   const chatRates = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }
-  const imageRates = { input: 5, output: 50, cacheRead: 0, cacheWrite: 0, imageOutput: 50 }
+  const imageRates = { input: 5, output: 50, cacheRead: 0, cacheWrite: 0 }
   const ratesOf = (model: { providerId: string }) =>
     model.providerId === 'images' ? imageRates : chatRates
 

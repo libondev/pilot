@@ -465,30 +465,20 @@ export const promptTokensOf = (usage: Pick<ChatUsage, 'input' | 'cacheRead' | 'c
 
 /**
  * In USD per million tokens. Input, output and the two cache figures are disjoint, as pi's adapters
- * report them, so they are added rather than adjusted for one another. Image output is part of
- * `output` and is taken out of it when the model carries a rate of its own; without one, every output
- * token is priced as text, which is what pi does too.
+ * report them, so they are added rather than adjusted for one another. Picture tokens are output
+ * tokens, so they carry the same price.
  */
 export const usageCostOf = (
-  usage:
-    | (Pick<ChatUsage, 'input' | 'output' | 'cacheRead' | 'cacheWrite'> & {
-        imageOutput?: number
-      })
-    | undefined,
+  usage: Pick<ChatUsage, 'input' | 'output' | 'cacheRead' | 'cacheWrite'> | undefined,
   cost: ModelCostRates,
 ) => {
   if (!usage) {
     return 0
   }
 
-  const imageRate = cost.imageOutput
-  const imageTokens =
-    imageRate === undefined ? 0 : Math.min(usage.output, usage.imageOutput ?? usage.output)
-
   return (
     (usage.input * cost.input +
-      (usage.output - imageTokens) * cost.output +
-      imageTokens * (imageRate ?? 0) +
+      usage.output * cost.output +
       usage.cacheRead * cost.cacheRead +
       usage.cacheWrite * cost.cacheWrite) /
     1_000_000
@@ -502,7 +492,6 @@ export const usageCostOf = (
 export const replyCostOf = (
   usage:
     | (Pick<ChatUsageTotals, 'input' | 'output' | 'cacheRead' | 'cacheWrite'> & {
-        imageOutput?: number
         requests?: readonly ChatUsageRequest[]
       })
     | undefined,
@@ -528,14 +517,6 @@ export const replyCostOf = (
     output: Math.max(0, usage.output - sumOf('output')),
     cacheRead: Math.max(0, usage.cacheRead - sumOf('cacheRead')),
     cacheWrite: Math.max(0, usage.cacheWrite - sumOf('cacheWrite')),
-    ...(usage.imageOutput !== undefined
-      ? {
-          imageOutput: Math.max(
-            0,
-            usage.imageOutput - tools.reduce((sum, request) => sum + (request.imageOutput ?? 0), 0),
-          ),
-        }
-      : {}),
   }
 
   return (

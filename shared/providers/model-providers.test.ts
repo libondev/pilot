@@ -24,24 +24,4 @@ describe('parseProviderDraft', () => {
   it('refuses an image API it has no implementation for', () => {
     expect(() => parseProviderDraft(draft({ imageApi: 'google-images' }))).toThrow()
   })
-
-  it('lower-cases and dedupes the pixel sizes an image model declares', () => {
-    const parsed = parseProviderDraft(
-      draft({
-        models: [
-          { id: 'image-model', type: 'image', imageSizes: ['1536x1024', '1024x1024', '1536X1024'] },
-        ],
-      }),
-    )
-
-    expect(parsed.models[0]?.imageSizes).toEqual(['1536x1024', '1024x1024'])
-  })
-
-  it('refuses an image size that is not width by height', () => {
-    expect(() =>
-      parseProviderDraft(
-        draft({ models: [{ id: 'image-model', type: 'image', imageSizes: ['wide'] }] }),
-      ),
-    ).toThrow()
-  })
 })

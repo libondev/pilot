@@ -24,9 +24,6 @@ export const defaultProviderAuth: ModelProviderAuth = 'api-key'
 /** Extra headers sent with every request to a provider; a header here wins over its protocol default. */
 export type ProviderHeaders = Record<string, string>
 
-/** `1536x1024` is the only spelling an image size takes. */
-export const isModelImageSize = (value: string) => /^\d+x\d+$/i.test(value)
-
 /** One scale app-wide; the levels are declared in shared/chat/chat.ts. */
 export const thinkingParamLevels = chatThinkingLevels
 
@@ -98,12 +95,6 @@ export type ModelDefinition = {
   type?: 'image'
   /** Which image API answers; absent uses the provider's, and then `openai-images`. */
   imageApi?: ModelImageApi
-  /**
-   * The pixel sizes this image endpoint accepts, for example `1536x1024`. When set, the adapter picks
-   * the one closest to the requested frame; absent derives a size from the ratio and retries without
-   * it if the endpoint refuses.
-   */
-  imageSizes?: readonly string[]
   /**
    * The thinking stops the model offers in scale order. `off` present means the endpoint can be
    * switched off; absent or empty hides the slider. `max` is the tier past `high`.

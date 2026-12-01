@@ -29,7 +29,6 @@ const cloneModel = (model: DeepReadonly<ModelDefinition>): ModelDefinition => ({
       }
     : {}),
   ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}),
-  ...(model.imageSizes ? { imageSizes: [...model.imageSizes] } : {}),
   ...(model.thinkingLevelAliases
     ? {
         thinkingLevelAliases: Object.fromEntries(

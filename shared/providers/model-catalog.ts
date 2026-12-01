@@ -11,16 +11,12 @@ export type ModelModalities = {
   readonly output: readonly string[]
 }
 
-/**
- * USD per million tokens. `imageOutput` is absent when image tokens cost the text output rate, which
- * is also how a model that never generates one is priced.
- */
+/** USD per million tokens. A model that never generates pictures needs no other rate. */
 export type ModelCostRates = {
   readonly input: number
   readonly output: number
   readonly cacheRead: number
   readonly cacheWrite: number
-  readonly imageOutput?: number
 }
 
 /** The price of a model the catalog has never heard of: free until the user says otherwise. */
@@ -39,7 +35,6 @@ export const modelCostRatesOf = (
         readonly output?: number
         readonly cache_read?: number
         readonly cache_write?: number
-        readonly image_output?: number
       }
     | undefined,
 ): ModelCostRates | undefined =>
@@ -49,7 +44,6 @@ export const modelCostRatesOf = (
         output: cost.output ?? 0,
         cacheRead: cost.cache_read ?? 0,
         cacheWrite: cost.cache_write ?? 0,
-        ...(cost.image_output !== undefined ? { imageOutput: cost.image_output } : {}),
       }
     : undefined
 

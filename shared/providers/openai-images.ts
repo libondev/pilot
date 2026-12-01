@@ -48,55 +48,20 @@ const tierPixelsOf = (size: string | undefined): number => {
   return (1024 * factor) ** 2
 }
 
-type SizedImageModel = ImageModel<ImageApi> & { imageSizes?: readonly string[] }
-
-/** The closest declared size, by ratio first and by area to the requested tier second. */
-const closestSizeOf = (
-  sizes: readonly string[],
-  ratio: number,
-  pixels: number,
-): string | undefined => {
-  const candidates = sizes.flatMap((value) => {
-    const match = /^(\d+)x(\d+)$/.exec(value.trim().toLowerCase())
-    const width = Number(match?.[1])
-    const height = Number(match?.[2])
-
-    return match && width > 0 && height > 0 ? [{ value: match[0], width, height }] : []
-  })
-
-  return candidates
-    .map((candidate) => ({
-      value: candidate.value,
-      ratioDistance: Math.abs(Math.log(candidate.width / candidate.height / ratio)),
-      areaDistance: Math.abs(Math.log((candidate.width * candidate.height) / pixels)),
-    }))
-    .sort((a, b) => a.ratioDistance - b.ratioDistance || a.areaDistance - b.areaDistance)[0]?.value
-}
-
 /**
- * The requested frame as pixels: `size` picks the tier and `aspectRatio` the edges. A model that
- * declares its sizes gets the closest one; otherwise edges snap to 16, which gpt-image-2 and later
- * require, and a ratio past 3:1 is pulled back to the widest they draw. An unreadable ratio is left
- * out unless a tier was named, which then draws a square at that tier.
+ * The requested frame as pixels: `size` picks the tier and `aspectRatio` the edges. Edges snap to 16,
+ * which gpt-image-2 and later require, and a ratio past 3:1 is pulled back to the widest they draw.
+ * An unreadable ratio is left out unless a tier was named, which then draws a square at that tier.
  */
 const pixelSizeOf = (
   aspectRatio: string | undefined,
   size: string | undefined,
-  imageSizes: readonly string[] | undefined,
 ): string | undefined => {
   const match = /^(\d+(?:\.\d+)?)\s*[:x/]\s*(\d+(?:\.\d+)?)$/i.exec(aspectRatio?.trim() ?? '')
   const ratio = match ? Number(match[1]) / Number(match[2]) : 1
   const readable = Boolean(match) && Number.isFinite(ratio) && ratio > 0
   const pixels = tierPixelsOf(size)
   const edge = (span: number) => Math.max(16, Math.round(Math.sqrt(span) / 16) * 16)
-
-  if (imageSizes?.length && (readable || size)) {
-    const snapped = closestSizeOf(imageSizes, readable ? ratio : 1, pixels)
-
-    if (snapped) {
-      return snapped
-    }
-  }
 
   // A tier without a frame is a square at that tier; no tier and no readable frame leaves `size` out
   if (!readable) {
@@ -157,11 +122,7 @@ export const openaiImagesApi = (): ProviderImages => ({
       return { ...result, stopReason: 'error', errorMessage: 'There is no prompt to draw.' }
     }
 
-    const size = pixelSizeOf(
-      options?.aspectRatio,
-      options?.size,
-      (model as SizedImageModel).imageSizes,
-    )
+    const size = pixelSizeOf(options?.aspectRatio, options?.size)
     const url = `${model.baseUrl.replace(/\/+$/, '')}/images/generations`
     const headers = {
       ...model.headers,

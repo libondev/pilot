@@ -50,19 +50,6 @@ describe('createModelRuntime', () => {
     ])
   })
 
-  it('carries the declared image sizes to the adapter', () => {
-    const models = createModelRuntime(
-      [provider([{ id: 'image-model', type: 'image', imageSizes: ['1536x1024', '1024x1024'] }])],
-      () => 'key',
-    )
-    const [imageModel] = models.getModelsOfType('image', 'openrouter')
-
-    expect(imageModel && 'imageSizes' in imageModel ? imageModel.imageSizes : undefined).toEqual([
-      '1536x1024',
-      '1024x1024',
-    ])
-  })
-
   it('resolves the image API from the model, then the provider, then the default', () => {
     const models = createModelRuntime(
       [

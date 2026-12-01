@@ -12,7 +12,7 @@ const model = (baseUrl = 'https://opencode.ai/inference/openai/v1') =>
     baseUrl,
     input: ['text'],
     output: ['image'],
-    cost: { input: 1, output: 10, cacheRead: 0, cacheWrite: 0, imageOutput: 10 },
+    cost: { input: 1, output: 10, cacheRead: 0, cacheWrite: 0 },
   }) as unknown as ImageModel<ImageApi>
 
 const json = (body: unknown, status = 200) =>
@@ -172,30 +172,6 @@ describe('openaiImagesApi', () => {
     )
 
     expect(body).toMatchObject({ size: '2048x2048' })
-  })
-
-  it('picks the declared size closest to the frame', async () => {
-    const bodies: (string | undefined)[] = []
-    const fetch = async (_url: string, init?: RequestInit) => {
-      const body = JSON.parse((init?.body as string) ?? '{}') as { size?: string }
-      bodies.push(body.size)
-
-      return json({ data: [{ b64_json: 'UklGRiIAAABXRUJQVlA4' }] })
-    }
-    const sized = {
-      ...model(),
-      imageSizes: ['1024x1024', '1536x1024', '1024x1536'],
-    } as ReturnType<typeof model>
-
-    for (const aspectRatio of ['1:1', '16:9', '9:16']) {
-      await openaiImagesApi().generateImages(
-        sized,
-        { input: [{ type: 'text', text: 'a cat' }] },
-        { apiKey: 'secret', aspectRatio, fetch: fetch as typeof globalThis.fetch },
-      )
-    }
-
-    expect(bodies).toEqual(['1024x1024', '1536x1024', '1024x1536'])
   })
 
   it('leaves the size out when the ratio cannot be read', async () => {

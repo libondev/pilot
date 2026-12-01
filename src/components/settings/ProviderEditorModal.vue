@@ -97,6 +97,9 @@ const imageApiOptions = computed(() =>
   modelImageApis.map((value) => ({ value, label: imageApiLabel(value) })),
 )
 
+/** Only an image model reads the image API, so the field stays out of a provider that has none. */
+const hasImageModel = computed(() => draft.value.models.some((model) => model.type === 'image'))
+
 // Locale-independent: vue-i18n reads raw braces as placeholder syntax, so this JSON cannot live in a catalog
 const thinkingParamsPlaceholder = '{"thinking":{"type":"disabled"}}'
 
@@ -574,7 +577,7 @@ const save = async () => {
         </div>
       </PFormItem>
 
-      <PFormItem>
+      <PFormItem v-if="hasImageModel">
         <template #label>
           <span class="flex items-center gap-1 text-xs font-medium text-foreground">
             {{ t('settings.providers.form.imageApi') }}

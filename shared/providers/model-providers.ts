@@ -16,7 +16,6 @@ import { isCredentialId } from '../credentials/credentials.js'
 import { patchJsonFile, readJson, dataPath } from '../storage/json-file.js'
 import {
   isModelImageApi,
-  isModelImageSize,
   isModelProviderAuth,
   isModelProviderProtocol,
   thinkingParamLevelValues,
@@ -130,19 +129,11 @@ const parseCostRates = (value: unknown): ModelCostRates | undefined => {
     return rate
   }
 
-  const image = value.imageOutput
-
-  // Absent keeps image output at the text rate; zero is a rate the user chose
-  if (image !== undefined && (typeof image !== 'number' || !Number.isFinite(image) || image < 0)) {
-    throw new AppError('models.model.costInvalid')
-  }
-
   return {
     input: rateOf('input'),
     output: rateOf('output'),
     cacheRead: rateOf('cacheRead'),
     cacheWrite: rateOf('cacheWrite'),
-    ...(image !== undefined ? { imageOutput: image } : {}),
   }
 }
 
@@ -160,29 +151,6 @@ const parseModalities = (value: unknown): ModelModalities | undefined => {
     input: parseModalityList(value.input, 'input'),
     output: parseModalityList(value.output, 'output'),
   }
-}
-
-/** Lower-cased and deduped, so the adapter compares one spelling. An empty list is the same as absent. */
-const parseImageSizes = (value: unknown): string[] | undefined => {
-  if (value === undefined) {
-    return undefined
-  }
-
-  if (!Array.isArray(value)) {
-    throw new AppError('models.model.imageSizesInvalid')
-  }
-
-  const sizes = value.map((entry) => {
-    const size = typeof entry === 'string' ? entry.trim().toLowerCase() : ''
-
-    if (!isModelImageSize(size)) {
-      throw new AppError('models.model.imageSizesInvalid')
-    }
-
-    return size
-  })
-
-  return sizes.length > 0 ? [...new Set(sizes)] : undefined
 }
 
 const parseModel = (value: unknown): ModelDefinition => {
@@ -235,14 +203,12 @@ const parseModel = (value: unknown): ModelDefinition => {
   const thinkingLevelAliases = parseThinkingLevelAliases(value.thinkingLevelAliases, levels)
   const cost = parseCostRates(value.cost)
   const modalities = parseModalities(value.modalities)
-  const imageSizes = parseImageSizes(value.imageSizes)
 
   return {
     id: value.id.trim(),
     ...(name ? { name } : {}),
     ...(value.type === 'image' ? { type: 'image' as const } : {}),
     ...(isModelImageApi(value.imageApi) ? { imageApi: value.imageApi } : {}),
-    ...(imageSizes ? { imageSizes } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(cost ? { cost } : {}),
