@@ -22,9 +22,9 @@ catalog:
   '@earendil-works/pi-ai': ^1.7.0
   '@earendil-works/pi-codemode': ^1.7.0
   '@earendil-works/pi-coding-agent': ^1.7.0
-  '@iconify-json/lucide': ^1.2.162
+  '@iconify-json/lucide': ^1.2.163
   '@iconify-json/tabler': ^1.2.48
-  '@intlify/unplugin-vue-i18n': ^11.2.8
+  '@intlify/unplugin-vue-i18n': ^11.2.9
   '@lezer/highlight': ^1.2.5
   '@lezer/markdown': ^1.8.3
   '@modelcontextprotocol/sdk': ^1.32.2
@@ -35,7 +35,7 @@ catalog:
   '@vscode/ripgrep': ^1.18.0
   '@types/node': ^26.6.11
   '@types/turndown': ^5.0.6
-  '@vitejs/plugin-vue': ^6.0.11
+  '@vitejs/plugin-vue': ^6.1.0
   commander: ^15.1.0
   electron: ^45.5.0
   electron-builder: ^26.18.0
@@ -43,7 +43,7 @@ catalog:
   jsonc-parser: ^3.3.1
   linkedom: ^0.18.15
   lru-cache: ^11.5.4
-  pxd: ^0.3.1
+  pxd: ^0.3.2
   skills: 1.8.1
   tailwindcss: ^4.3.5
   turndown: ^7.2.5
