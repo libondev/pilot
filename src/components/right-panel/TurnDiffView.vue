@@ -91,32 +91,32 @@ const openFile = () => {
       @refresh="load"
     />
 
-    <div class="min-h-0 flex-1 flex flex-col gap-2">
+    <div class="min-h-0 flex-1 flex flex-col">
       <div v-if="loading" class="flex flex-1 items-center justify-center">
         <PSpinner />
       </div>
 
-      <PNote v-else-if="failure" variant="error" class="m-2" :text="failure" />
+      <PNote v-else-if="failure" variant="error" class="mx-2 mbs-2" :text="failure" />
 
       <template v-else>
         <PNote
           v-if="changedLater"
           variant="warning"
-          class="m-2"
+          class="mx-2 mbs-2"
           :text="t('rightPanel.turnDiff.changedLater')"
         />
 
         <PNote
           v-if="truncated"
           variant="warning"
-          class="m-2"
+          class="mx-2 mbs-2"
           :text="t('rightPanel.turnDiff.truncated')"
         />
 
         <PNote
           v-else-if="binary"
           variant="warning"
-          class="m-2"
+          class="mx-2 mbs-2"
           :text="t('rightPanel.turnDiff.binary')"
         />
 

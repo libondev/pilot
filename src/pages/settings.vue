@@ -62,6 +62,7 @@ const sectionViews: Record<SettingsSection, Component> = {
   commands: asyncView(() => import('../components/settings/CommandsSection.vue')),
   hooks: asyncView(() => import('../components/settings/HooksSection.vue')),
   providers: asyncView(() => import('../components/settings/ModelProvidersSection.vue')),
+  about: asyncView(() => import('../components/settings/AboutSection.vue')),
 }
 
 interface SettingsNavNode {
@@ -90,6 +91,7 @@ const navNodes = computed<SettingsNavNode[]>(() => [
   sectionNode('commands', t('settings.sections.commands.title')),
   sectionNode('hooks', t('settings.sections.hooks.title')),
   sectionNode('providers', t('settings.providers.title')),
+  sectionNode('about', t('settings.sections.about.title')),
 ])
 
 // A click on the section that is already open emits null, which would leave the page without one;

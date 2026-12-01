@@ -17,7 +17,7 @@ import type {
   Usage,
   UserMessage,
 } from '@earendil-works/pi-ai'
-import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
+import { contentText, isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
 import {
   estimateContextTokens,
   estimateMessageTokens,
@@ -27,7 +27,7 @@ import { updateSessionCompaction } from '../../shared/chat/chat-store.js'
 import { outputImagePartsOf } from '../../shared/chat/chat.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { defaultModelInput } from '../../shared/providers/model-provider-schema.js'
-import { providerHeaderOverride } from '../../shared/providers/model-runtime.js'
+import { atEndpointPreset, providerHeaderOverride } from '../../shared/providers/model-runtime.js'
 import {
   messagesOfTranscript,
   promptMessageOf,
@@ -35,7 +35,6 @@ import {
   transcriptsOf,
 } from './chat-transcript.js'
 import { logError, logInfo } from './log.js'
-import { textOf } from './message-text.js'
 import { providerFetch } from './provider-fetch.js'
 
 /**
@@ -436,7 +435,7 @@ const requestSummary = async (
   let final: AssistantMessage | undefined
 
   try {
-    const stream = input.models.streamSimple(input.model, context, {
+    const stream = input.models.streamSimple(atEndpointPreset(input.model), context, {
       signal: input.signal,
       sessionId: input.session.id,
       fetch: providerFetch,
@@ -507,7 +506,7 @@ const runSummary = async (input: CompactionInput, plan: CutPlan): Promise<Summar
     const result = await requestSummary(input, messages, strict)
 
     if (!('failed' in result)) {
-      const text = unwrapSummary(textOf(result))
+      const text = unwrapSummary(contentText(result.content))
 
       // The point has to be the range the model actually summarised, which a shortened retry moved
       return text ? { text, usage: result.usage, attempts, cutSeq } : { failed: 'empty' }

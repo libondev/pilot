@@ -24,6 +24,7 @@ import {
   type ContextMenuText,
   type TrayText,
 } from '../../shared/ipc/ipc-api.js'
+import { isMac, isWindows } from '../../shared/platform.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { pilotHome } from '../../shared/storage/json-file.js'
 import { registerAgents } from './agents.js'
@@ -54,11 +55,13 @@ import { currentSettings } from './settings-store.js'
 import { registerSettings } from './settings.js'
 import { disposeSkillSources } from './skill-remote.js'
 import { registerSkills } from './skills.js'
+import { registerSourceTrash } from './source-trash.js'
 import { prepareToolPath } from './tool-path.js'
 import { sweepBashScripts } from './tools/bash-windows.js'
 import { registerTools } from './tools/index.js'
 import { warmProxyEnv } from './tools/proxy-env.js'
 import { registerAgentUi } from './ui-bridge.js'
+import { registerUpdates } from './updates.js'
 import { registerWorkspaceFiles } from './workspace-files.js'
 
 declare const __APP_ID__: string
@@ -93,7 +96,7 @@ const ICON_DIR = app.isPackaged
 
 const iconFile = (size: number) => path.join(ICON_DIR, `${size}x${size}.png`)
 
-if (process.platform === 'win32') {
+if (isWindows) {
   app.setAppUserModelId(__APP_ID__)
 }
 
@@ -106,7 +109,7 @@ if (!app.requestSingleInstanceLock()) {
 // a packaged build has no Electron default menu to fall back on. Windows and Linux handle those keys
 // in the renderer, where a menu bar would only crowd the hidden title bar.
 const installApplicationMenu = () => {
-  if (process.platform !== 'darwin') {
+  if (!isMac) {
     Menu.setApplicationMenu(null)
     return
   }
@@ -294,10 +297,10 @@ const trayMenu = () =>
 
 const createTray = async () => {
   // macOS draws a 1x 16px status item; Windows and Linux scale the 32px source for their DPI.
-  const shipped = nativeImage.createFromPath(iconFile(process.platform === 'darwin' ? 16 : 32))
+  const shipped = nativeImage.createFromPath(iconFile(isMac ? 16 : 32))
   const icon = shipped.isEmpty()
     ? await app.getFileIcon(process.execPath, {
-        size: process.platform === 'darwin' ? 'small' : 'normal',
+        size: isMac ? 'small' : 'normal',
       })
     : shipped
   const created = new Tray(icon)
@@ -360,7 +363,7 @@ async function createWindow() {
   }
 
   // macOS keeps traffic lights under 'hidden'; Windows/Linux need the overlay for any controls
-  if (process.platform !== 'darwin') {
+  if (!isMac) {
     options.titleBarOverlay = titleBarOverlay(chrome.symbolColor)
   }
 
@@ -441,7 +444,7 @@ ipcMain.on(ipcChannels.window.setChromeColors, ({ sender }, chrome: unknown) => 
     return
   }
 
-  if (process.platform !== 'darwin') {
+  if (!isMac) {
     target.setTitleBarOverlay(titleBarOverlay(chrome.symbolColor))
   }
 
@@ -481,6 +484,7 @@ void app.whenReady().then(async () => {
   prepareToolPath()
   sweepBashScripts()
   registerLogs()
+  registerUpdates()
   logInfo('app', 'started', {
     version: app.getVersion(),
     platform: process.platform,
@@ -500,6 +504,7 @@ void app.whenReady().then(async () => {
   registerSkills()
   registerAgents()
   registerCommands()
+  registerSourceTrash()
   registerWorkspaceFiles()
   registerFilePreview()
   registerGitDiff()
@@ -576,7 +581,7 @@ app.on('before-quit', (event) => {
 })
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (!isMac) {
     app.quit()
   }
 })

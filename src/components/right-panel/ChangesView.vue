@@ -271,16 +271,13 @@ onMounted(() => void load())
             </template>
 
             <template #node-suffix="{ node }">
-              <span
-                v-if="nodeOf(node).file"
-                class="text-[11px] tabular-nums text-foreground-secondary"
-              >
-                <span class="text-green-700">+{{ nodeOf(node).file?.added }}</span>
-                <span class="ms-1 text-red-700">−{{ nodeOf(node).file?.removed }}</span>
+              <span v-if="nodeOf(node).file" class="text-xs text-foreground-secondary">
+                <span class="text-green-900">+{{ nodeOf(node).file?.added }}</span>
+                <span class="ms-1 text-red-900">−{{ nodeOf(node).file?.removed }}</span>
               </span>
               <span
                 v-else-if="stateText(nodeOf(node).project)"
-                class="text-[11px] text-foreground-secondary"
+                class="text-xs text-foreground-secondary"
               >
                 {{ stateText(nodeOf(node).project) }}
               </span>

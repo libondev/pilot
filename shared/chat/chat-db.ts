@@ -32,6 +32,8 @@ const containersBody = `
 const sessionsBody = `
   id          text    primary key,
   title       text    not null,
+  -- 1 while the title is still the one this app generated; a rename clears it.
+  title_auto  integer not null default 0,
   created_at  text    not null,
   updated_at  text    not null,
   archived_at text,
@@ -69,10 +71,10 @@ const sessionsBody = `
 // `insert ... select *` breaks once a column lands mid-table in the schema but at the end of an older
 // database.
 export const sessionsColumns =
-  'id, title, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, agent_id, todos, system_prompt, prompt_stamp, tool_names, agent_tools, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens, prune_before_seq'
+  'id, title, title_auto, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, agent_id, todos, system_prompt, prompt_stamp, tool_names, agent_tools, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens, prune_before_seq'
 
 export const messagesColumns =
-  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, decode_ms, ttft_ms, finished, variant_index, variant_count, transcript, display'
+  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, response_ms, ttft_ms, finished, variant_index, variant_count, transcript, display'
 
 const schema = `
 create table if not exists containers (${containersBody}) strict;
@@ -107,8 +109,8 @@ create table if not exists messages (
   -- 0 while a run is still writing: a request rebuilt at any moment is the whole conversation
   finished           integer not null default 1,
   duration_ms        integer,
-  -- Time spent writing text and thinking blocks, not the tool calls or gaps between them
-  decode_ms          integer,
+  -- The endpoint's time for this reply's requests, tool runs excluded; divides their output tokens
+  response_ms        integer,
   ttft_ms            integer,
   variant_index      integer not null default 0,
   variant_count      integer not null default 1,
@@ -218,6 +220,8 @@ const databaseFile = () => path.join(dataDir(), 'sessions.db')
 // older databases. `container_id` is nullable only because `alter table` cannot add a not-null column to
 // a table with rows; the migration backfills it.
 const addedColumns = [
+  // 0 on rows written before titles could be generated, so no old conversation is renamed by a model.
+  { table: 'sessions', column: 'title_auto', definition: 'integer not null default 0' },
   { table: 'sessions', column: 'archived_at', definition: 'text' },
   { table: 'sessions', column: 'container_id', definition: 'text' },
   {
@@ -239,7 +243,7 @@ const addedColumns = [
     definition: `text not null default 'off' check (effort in (${effortCheckValues}))`,
   },
   { table: 'messages', column: 'duration_ms', definition: 'integer' },
-  { table: 'messages', column: 'decode_ms', definition: 'integer' },
+  { table: 'messages', column: 'response_ms', definition: 'integer' },
   { table: 'messages', column: 'ttft_ms', definition: 'integer' },
   { table: 'messages', column: 'cache_read_tokens', definition: 'integer' },
   { table: 'messages', column: 'cache_write_tokens', definition: 'integer' },
@@ -468,6 +472,13 @@ const migrate = (db: DatabaseSync) => {
 
     for (const { table, column, definition } of missingColumns(db)) {
       db.exec(`alter table ${table} add column ${column} ${definition}`)
+    }
+
+    // The rate no longer divides by the spans this column held, and an old value would be a lie.
+    const messageColumns = db.prepare('pragma table_info(messages)').all() as { name: string }[]
+
+    if (messageColumns.some((info) => info.name === 'decode_ms')) {
+      db.exec('alter table messages drop column decode_ms')
     }
 
     // A reply lives in its own row from the first token, so these journals have nowhere to be ahead of.

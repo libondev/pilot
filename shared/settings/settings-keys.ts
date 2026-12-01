@@ -7,7 +7,6 @@ export const settingsKeys = {
     sidebarWidth: 'appearance.sidebarWidth',
     sidebarCollapsed: 'appearance.sidebarCollapsed',
     rightPanelWidth: 'appearance.rightPanelWidth',
-    rightPanelCollapsed: 'appearance.rightPanelCollapsed',
     wrapPreview: 'appearance.wrapPreview',
     zoom: 'appearance.zoom',
   },
@@ -40,6 +39,10 @@ export const settingsKeys = {
     // Chips under a finished reply; each reply costs one short extra request when on
     followUpSuggestions: 'chat.followUpSuggestions',
     suggestionModel: 'chat.suggestionModel',
+    // The first message gets a model-written title; a title the user renamed is kept
+    autoTitles: 'chat.autoTitles',
+    // The model that writes titles; empty follows the conversation's own model
+    titleModel: 'chat.titleModel',
     // The empty conversation each workspace is on its way to, so its URL survives a reload
     drafts: 'chat.drafts',
   },
@@ -57,6 +60,8 @@ export const settingsKeys = {
     subagentModel: 'tools.subagentModel',
     // The model the advisor tool consults, same encoding; empty consults the chat's own model
     advisorModel: 'tools.advisorModel',
+    // The model generate_image draws with; empty leaves the tool reporting that no model is set
+    imageModel: 'tools.imageModel',
     advisorTurns: 'tools.advisorTurns',
     webSearchProvider: 'tools.webSearchProvider',
     webFetchProvider: 'tools.webFetchProvider',

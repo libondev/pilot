@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { delimiter, dirname } from 'node:path'
+import { isWindows } from '../../shared/platform.js'
 import { logError } from './log.js'
 
 /**
@@ -14,7 +15,7 @@ export const prepareToolPath = () => {
     // own dependencies, so the app's context finds it either way
     const require = createRequire(import.meta.url)
     const platformPackage = `@vscode/ripgrep-${process.platform}-${process.arch}`
-    const binary = process.platform === 'win32' ? 'rg.exe' : 'rg'
+    const binary = isWindows ? 'rg.exe' : 'rg'
     const resolved = dirname(require.resolve(`${platformPackage}/bin/${binary}`))
 
     // In a packaged app the resolution lands inside app.asar, which the OS cannot execute from;

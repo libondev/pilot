@@ -1,4 +1,5 @@
 import type { Agent, AgentRow } from '../../shared/agents/profile.js'
+import type { UpdateCheck } from '../../shared/app/updates.js'
 import type {
   ChatAbortMode,
   ChatAnswers,
@@ -86,6 +87,10 @@ const invoke = <T>(channel: string, ...args: unknown[]) =>
   ipcRenderer.invoke(channel, ...args) as Promise<T>
 
 const api: ElectronApi = {
+  app: {
+    version: () => invoke<string>(ipcChannels.app.version),
+    checkUpdate: () => invoke<UpdateCheck>(ipcChannels.app.checkUpdate),
+  },
   setChromeColors: (colors: ChromeColors) =>
     ipcRenderer.send(ipcChannels.window.setChromeColors, colors),
   setTrayText: (text: TrayText) => ipcRenderer.send(ipcChannels.window.setTrayText, text),
@@ -174,6 +179,9 @@ const api: ElectronApi = {
       invoke<InstructionChain[]>(ipcChannels.instructions.discovered, workspaces),
     reveal: (path: string) => invoke<void>(ipcChannels.instructions.reveal, path),
   },
+  sources: {
+    trash: (path: string) => invoke<void>(ipcChannels.sources.trash, path),
+  },
   skills: {
     pick: () => invoke<string[]>(ipcChannels.skills.pick),
     inspect: (paths: string[]) => invoke<SkillSourceInfo[]>(ipcChannels.skills.inspect, paths),
@@ -249,10 +257,16 @@ const api: ElectronApi = {
     get: (id: string) => invoke<ChatSessionState | null>(ipcChannels.chat.get, id),
     image: (messageId: string, partId: string) =>
       invoke<ChatImage | null>(ipcChannels.chat.image, messageId, partId),
+    imageThumb: (messageId: string, partId: string) =>
+      invoke<ChatImage | null>(ipcChannels.chat.imageThumb, messageId, partId),
     saveImage: (messageId: string, partId: string) =>
       invoke<boolean>(ipcChannels.chat.saveImage, messageId, partId),
     copyImage: (messageId: string, partId: string) =>
       invoke<boolean>(ipcChannels.chat.copyImage, messageId, partId),
+    regenerateImage: (messageId: string, partId: string) =>
+      invoke<void>(ipcChannels.chat.regenerateImage, messageId, partId),
+    cancelImageRegeneration: (messageId: string, partId: string) =>
+      invoke<void>(ipcChannels.chat.cancelImageRegeneration, messageId, partId),
     markRead: (id: string) => invoke<void>(ipcChannels.chat.markRead, id),
     setActive: (id: string | null) => ipcRenderer.send(ipcChannels.chat.setActive, id),
     draft: (id: string) => invoke<ChatDraft | undefined>(ipcChannels.chat.draft, id),
@@ -325,6 +339,7 @@ const api: ElectronApi = {
     refreshContext: (id: string) => invoke<void>(ipcChannels.chat.refreshContext, id),
     renameSession: (id: string, title: string) =>
       invoke<void>(ipcChannels.chat.renameSession, id, title),
+    regenerateTitle: (id: string) => invoke<void>(ipcChannels.chat.regenerateTitle, id),
     archive: (id: string) => invoke<void>(ipcChannels.chat.archive, id),
     duplicate: (id: string, untilSeq?: number) =>
       invoke<{ id: string }>(ipcChannels.chat.duplicate, id, untilSeq),

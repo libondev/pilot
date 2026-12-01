@@ -136,8 +136,7 @@ export const settings = {
   settingsSection: define(settingsKeys.settings.section, z.enum(settingsSections), 'appearance'),
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
   sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
-  rightPanelWidth: define(settingsKeys.appearance.rightPanelWidth, pixelCodec, 580),
-  rightPanelCollapsed: define(settingsKeys.appearance.rightPanelCollapsed, z.boolean(), true),
+  rightPanelWidth: define(settingsKeys.appearance.rightPanelWidth, pixelCodec, 680),
   wrapPreview: define(settingsKeys.appearance.wrapPreview, z.boolean(), true),
   zoom: define(settingsKeys.appearance.zoom, z.literal(zoomPercents), 100),
   // Where a conversation without a folder of its own writes generated files; empty is downloads
@@ -153,6 +152,8 @@ export const settings = {
   modelSwitchWarning: define(settingsKeys.chat.modelSwitchWarning, z.boolean(), true),
   followUpSuggestions: define(settingsKeys.chat.followUpSuggestions, z.boolean(), false),
   suggestionModel: define(settingsKeys.chat.suggestionModel, z.string().max(200), ''),
+  autoTitles: define(settingsKeys.chat.autoTitles, z.boolean(), true),
+  titleModel: define(settingsKeys.chat.titleModel, z.string().max(200), ''),
   draftIds: define(settingsKeys.chat.drafts, z.record(z.string(), z.string()), {}),
   // Only the tools the user changed, so a tool added later keeps its own default
   toolToggles: define(settingsKeys.tools.toggles, toolModesCodec, {}),
@@ -183,6 +184,8 @@ export const settings = {
   toolsSubagentModel: define(settingsKeys.tools.subagentModel, z.string().max(200), ''),
   // The model the advisor consults; empty falls back to the chat's own model
   toolsAdvisorModel: define(settingsKeys.tools.advisorModel, z.string().max(200), ''),
+  // The model generate_image draws with; empty leaves the tool reporting that no model is set
+  toolsImageModel: define(settingsKeys.tools.imageModel, z.string().max(200), ''),
   // How many of the newest turns the advisor reads; one turn is one user message with its reply
   toolsAdvisorTurns: define(
     settingsKeys.tools.advisorTurns,

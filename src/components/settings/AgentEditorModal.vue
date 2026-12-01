@@ -437,7 +437,7 @@ const setInstructionScope = (value: unknown) => {
     :close-on-press-escape="!saving"
   >
     <PForm v-if="draft" :model="draft" :disabled="!writable" class="space-y-4 -me-1.5">
-      <div v-if="isNew" class="grid grid-cols-2 gap-3">
+      <div v-if="isNew" class="grid gap-2 sm:grid-cols-2">
         <PFormItem>
           <template #label>
             <span class="text-xs font-medium text-foreground">
@@ -468,7 +468,7 @@ const setInstructionScope = (value: unknown) => {
 
       <PNote v-if="workspaceMissing" :text="t('settings.agents.target.workspaceMissing')" />
 
-      <div class="grid gap-4 sm:grid-cols-2">
+      <div class="grid gap-2 sm:grid-cols-2">
         <PFormItem>
           <template #label>
             <span class="flex items-center gap-1 text-xs font-medium text-foreground">
@@ -549,7 +549,7 @@ const setInstructionScope = (value: unknown) => {
         />
       </PFormItem>
 
-      <div class="grid gap-4 sm:grid-cols-2">
+      <div class="grid gap-2 sm:grid-cols-2">
         <PFormItem>
           <template #label>
             <span class="flex items-center gap-1 text-xs font-medium text-foreground">

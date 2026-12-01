@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type {
   ChatMessage,
-  ChatPart,
   ChatRollbackOutcome,
   ChatRollbackRestore,
 } from '../../../shared/chat/chat.js'
@@ -17,9 +16,14 @@ import ITablerDownload from '~icons/tabler/download'
 import ITablerPlayerPlay from '~icons/tabler/player-play'
 import ITablerReload from '~icons/tabler/reload'
 import ITablerUpload from '~icons/tabler/upload'
+import ITablerWand from '~icons/tabler/wand'
 import { imagesOf, outputRateOf, promptTextOf } from '../../../shared/chat/chat.js'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
-import { renameChatSession, setChatArchived } from '../../composables/chat/conversations.js'
+import {
+  renameChatSession,
+  regenerateChatTitle,
+  setChatArchived,
+} from '../../composables/chat/conversations.js'
 import { bindImageViewer, imageViewerItems } from '../../composables/chat/image-viewer.js'
 import { chatSessions, containerOf, requestError, sessions } from '../../composables/chat/state.js'
 import { useChatDrop } from '../../composables/chat/use-chat-drop.js'
@@ -345,6 +349,25 @@ const { menuError, exporting, importing, copySessionId, exportChat, importChat }
   sessionId: () => activeChat.value?.session.id,
 })
 
+const retitling = ref(false)
+
+const regenerateTitle = async () => {
+  const id = activeChat.value?.session.id
+
+  if (!id || retitling.value) {
+    return
+  }
+
+  requestError.value = ''
+  retitling.value = true
+
+  try {
+    await regenerateChatTitle(id)
+  } finally {
+    retitling.value = false
+  }
+}
+
 /** One header menu for the occasional actions, so a new one costs an entry, not an icon. */
 const headerActions = computed<ListOptionEntry[]>(() => {
   const entries: ListOptionEntry[] = []
@@ -355,6 +378,13 @@ const headerActions = computed<ListOptionEntry[]>(() => {
       value: 'refresh',
       icon: markRaw(ITablerReload),
       disabled: chatStreaming.value,
+    })
+
+    entries.push({
+      label: retitling.value ? t('chat.regeneratingTitle') : t('chat.regenerateTitle'),
+      value: 'regenerate-title',
+      icon: markRaw(ITablerWand),
+      disabled: retitling.value,
     })
   }
 
@@ -384,7 +414,9 @@ const headerActions = computed<ListOptionEntry[]>(() => {
 })
 
 const runHeaderAction = (value: unknown) => {
-  if (value === 'refresh') {
+  if (value === 'regenerate-title') {
+    void regenerateTitle()
+  } else if (value === 'refresh') {
     refreshConfirm.value = true
   } else if (value === 'copy-id') {
     void copySessionId()
@@ -473,7 +505,7 @@ onMounted(() => {
     @dragleave="onDragLeave"
     @drop="onDrop"
   >
-    <header class="relative flex shrink-0 items-center gap-1 border-b py-2 px-4">
+    <header class="relative flex shrink-0 items-center gap-1 border-b py-2 ps-4 pe-2">
       <h1 class="min-w-0 flex-1 flex items-center min-h-8">
         <input
           :value="title"
@@ -525,7 +557,7 @@ onMounted(() => {
         {{ t('chat.noModels') }}
 
         <template #action>
-          <PLinkButton href="/settings">{{ t('chat.configure') }}</PLinkButton>
+          <PLinkButton size="xs" href="/settings">{{ t('chat.configure') }}</PLinkButton>
         </template>
       </PNote>
 
@@ -537,7 +569,6 @@ onMounted(() => {
         ref="bubbleGroupRef"
         class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
         data-key="id"
-        :item-size="80"
         :data="chatItems"
       >
         <template #item="{ item }">
@@ -785,6 +816,11 @@ onMounted(() => {
   margin-inline: auto;
 }
 
+.pxd-stick-to-bottom--wrapper {
+  padding-inline: 0.5rem;
+  padding-block: 1rem 1.5rem;
+}
+
 [data-role='assistant'] .pxd-bubble--content,
 [data-role='assistant'] .pxd-bubble--wrapper {
   width: 100%;
@@ -805,6 +841,11 @@ onMounted(() => {
 
 .pxd-bubble-group--item:has(details[open]) {
   z-index: 1;
+}
+
+.pxd-bubble-group--item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }
 
 .pxd-mention--chip {

@@ -1,7 +1,7 @@
 import type { SecretProtector } from '../../shared/credentials/credential-crypto.js'
 import type { ProtectorAvailability } from '../../shared/credentials/credentials.js'
 import { safeStorage } from 'electron'
-import process from 'node:process'
+import { isLinux } from '../../shared/platform.js'
 
 /**
  * The Linux backends that wrap the key in the desktop keyring. Listed as what is accepted rather than
@@ -22,10 +22,7 @@ export const protectorAvailability = async (): Promise<ProtectorAvailability> =>
     return { available: false, reason: 'missing' }
   }
 
-  if (
-    process.platform === 'linux' &&
-    !secureBackends.has(safeStorage.getSelectedStorageBackend())
-  ) {
+  if (isLinux && !secureBackends.has(safeStorage.getSelectedStorageBackend())) {
     return { available: false, reason: 'insecure' }
   }
 

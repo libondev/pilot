@@ -7,6 +7,8 @@ import type {
 } from './model-provider-schema.js'
 import type {
   Api,
+  ImageApi,
+  ImageModel,
   Model,
   ModelCost,
   Models,
@@ -20,9 +22,11 @@ import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messag
 import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generative-ai.lazy'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
+import { openrouterImagesApi } from '@earendil-works/pi-ai/api/openrouter-images.lazy'
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models'
 import { zeroModelCost } from './model-catalog.js'
 import { defaultModelInput, isRequestModality, modelLimitsOf } from './model-provider-schema.js'
+import { openaiImagesApi } from './openai-images.js'
 import { detectThinkingParams } from './thinking-params.js'
 
 // Decryption is async (safeStorage offers only async calls), so a resolver may be too
@@ -119,15 +123,42 @@ const toPiModel = (
   }
 }
 
-/** The model without per-level parameters: pi reads a request without `reasoning` as `off`. */
-export const withoutThinkingLevelParams = (model: Model<Api>): Model<Api> => {
-  if (!model.samplingParamsByThinkingLevel) {
-    return model
-  }
-
+/**
+ * The model as the endpoint's own preset sees it: no per-level parameters and, on Anthropic, no
+ * explicit off. Without `off: null` pi writes `thinking.type.disabled`, which models that require
+ * adaptive thinking reject; other protocols keep their off field, which they accept.
+ */
+export const atEndpointPreset = (model: Model<Api>): Model<Api> => {
   const { samplingParamsByThinkingLevel: _params, ...rest } = model
 
-  return rest
+  return model.api === 'anthropic-messages'
+    ? { ...rest, thinkingLevelMap: { ...model.thinkingLevelMap, off: null } }
+    : rest
+}
+
+/** An image model's wire protocol: its own choice, then the provider's, then the OpenAI-style one. */
+const imageApiOf = (provider: ModelProvider, model: ModelDefinition): ImageApi =>
+  model.imageApi ?? provider.imageApi ?? 'openai-images'
+
+type SizedImageModel = ImageModel<ImageApi> & { imageSizes?: readonly string[] }
+
+const toImageModel = (provider: ModelProvider, model: ModelDefinition): SizedImageModel => {
+  const output = (model.modalities?.output ?? []).filter(
+    (modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image',
+  )
+
+  return {
+    id: model.id,
+    name: model.name ?? model.id,
+    type: 'image',
+    api: imageApiOf(provider, model),
+    provider: provider.id,
+    baseUrl: provider.baseUrl,
+    input: (model.modalities?.input ?? []).filter(isRequestModality),
+    output: output.length > 0 ? output : ['image'],
+    cost: model.cost ? { ...model.cost } : noCost,
+    ...(model.imageSizes?.length ? { imageSizes: model.imageSizes } : {}),
+  }
 }
 
 /** Explicit settings win; otherwise a known endpoint is detected, otherwise pi guesses alone. */
@@ -194,6 +225,8 @@ export const createModelRuntime = (
       continue
     }
 
+    const chatModels = provider.models.filter((model) => model.type !== 'image')
+    const imageModels = provider.models.filter((model) => model.type === 'image')
     const thinkingParams = thinkingParamsOf(provider)
 
     models.setProvider(
@@ -203,8 +236,20 @@ export const createModelRuntime = (
         baseUrl: provider.baseUrl,
         ...(provider.headers ? { headers: provider.headers } : {}),
         auth: providerAuth(provider, resolveKey),
-        models: provider.models.map((model) => toPiModel(provider, model, thinkingParams)),
-        api: providerStreams(provider.protocol),
+        // Both halves share the endpoint and key: a provider may serve chat and image models at once
+        ...(chatModels.length > 0 ? { api: providerStreams(provider.protocol) } : {}),
+        ...(imageModels.length > 0
+          ? {
+              images: {
+                'openrouter-images': openrouterImagesApi(),
+                'openai-images': openaiImagesApi(),
+              },
+            }
+          : {}),
+        models: [
+          ...chatModels.map((model) => toPiModel(provider, model, thinkingParams)),
+          ...imageModels.map((model) => toImageModel(provider, model)),
+        ],
       }),
     )
   }

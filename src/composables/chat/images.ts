@@ -145,3 +145,116 @@ export const previewItemsOf = (
     src: imageLoader(messageId, part),
     alt: part.name ?? i18n.global.t('chat.imageAlt', { index: index + 1 }),
   }))
+
+/** A media strip draws a thumbnail at most this large; the viewer still reads the full picture. */
+const thumbEdge = 256
+/** Thumbnails are small, so the cache holds many more of them than the full pictures. */
+const maxThumbBytes = 8 * 1024 * 1024
+const thumbs = new Map<string, string>()
+const thumbLoaders = new Map<string, () => Promise<string>>()
+let thumbBytes = 0
+
+/** Re-inserted on access, so the first key is the least recently used. */
+const keepThumb = (key: string, thumb: string) => {
+  const previous = thumbs.get(key)
+
+  if (previous) {
+    thumbBytes -= previous.length
+  }
+
+  thumbs.delete(key)
+  thumbs.set(key, thumb)
+  thumbBytes += thumb.length
+
+  for (const [oldest, value] of thumbs) {
+    if (thumbBytes <= maxThumbBytes || oldest === key) {
+      break
+    }
+
+    thumbs.delete(oldest)
+    thumbBytes -= value.length
+  }
+}
+
+/** The decoded picture is what fills memory; a small canvas copy makes a long strip cheap. */
+const shrink = async (src: string): Promise<string> => {
+  const image = new Image()
+  image.src = src
+  await image.decode()
+
+  const longest = Math.max(image.naturalWidth, image.naturalHeight)
+
+  if (longest <= thumbEdge) {
+    return src
+  }
+
+  const scale = thumbEdge / longest
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+  const context = canvas.getContext('2d')
+
+  if (!context) {
+    return src
+  }
+
+  context.drawImage(image, 0, 0, canvas.width, canvas.height)
+
+  return canvas.toDataURL('image/webp', 0.82)
+}
+
+/** The small copy a thumb draws. A failed decode falls back to the full picture. */
+export const thumbLoader = (messageId: string, part: ChatPicture): (() => Promise<string>) => {
+  const key = keyOf(messageId, part.id)
+  const known = thumbs.get(key)
+
+  if (known) {
+    keepThumb(key, known)
+
+    return () => Promise.resolve(known)
+  }
+
+  const existing = thumbLoaders.get(key)
+
+  if (existing) {
+    return existing
+  }
+
+  const loader = async () => {
+    // Main decodes and resizes without sending the full picture first; a format it cannot read
+    // falls back to the renderer's own canvas path below.
+    const request = api?.chat.imageThumb?.(messageId, part.id)
+    const fromMain = request ? await request.catch(() => null) : null
+
+    if (fromMain) {
+      const src = attachmentSrc(fromMain)
+      keepThumb(key, src)
+
+      return src
+    }
+
+    const source = await imageLoader(messageId, part)()
+
+    try {
+      const thumb = await shrink(source)
+      keepThumb(key, thumb)
+
+      return thumb
+    } catch {
+      // A decode or canvas failure still shows the picture the strip asked for
+      return source
+    }
+  }
+
+  thumbLoaders.set(key, loader)
+
+  if (thumbLoaders.size > maxLoaders) {
+    const oldest = thumbLoaders.keys().next().value
+
+    if (oldest !== undefined) {
+      thumbLoaders.delete(oldest)
+    }
+  }
+
+  return loader
+}

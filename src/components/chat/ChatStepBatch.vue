@@ -82,7 +82,7 @@ watch(
     :open="open"
     sticky
     summary-class="chat-step-batch w-max text-sm"
-    content-class="flex flex-col gap-1 items-start pbs-1.5"
+    content-class="flex flex-col gap-1 items-start pbs-1"
     @update:open="setOpen"
   >
     <template #icon>
@@ -90,7 +90,7 @@ watch(
       <ITablerTool v-else class="size-em shrink-0" />
     </template>
 
-    <span class="min-w-0 truncate leading-none tabular-nums">{{ title }}</span>
+    <span class="min-w-0 truncate tabular-nums">{{ title }}</span>
 
     <template #meta>
       <span v-if="failed" class="text-red-900 shrink-0 leading-none">
@@ -117,7 +117,7 @@ watch(
   top: 50%;
   left: -0.5rem;
   width: 100vw;
-  height: 200%;
+  height: 100%;
   z-index: -1;
   transform: translateY(-50%);
   background-color: var(--color-background-100);

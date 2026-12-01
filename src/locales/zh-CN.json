@@ -47,6 +47,8 @@
     "dropFiles": "拖入图片添加附件，拖入文件或文件夹以提及",
     "newSession": "新建对话",
     "renameChat": "重命名对话",
+    "regenerateTitle": "重新生成标题",
+    "regeneratingTitle": "正在生成标题…",
     "renameWorkspace": "重命名工作区",
     "removeWorkspace": "移除工作区",
     "removeWorkspaceHint": "从侧边栏移除该工作区，其中的对话会移到「默认工作区」",
@@ -126,7 +128,9 @@
     },
     "copy": "复制回复",
     "sources": {
-      "title": "来源"
+      "title": "来源",
+      "more": "还有 {count} 条",
+      "less": "收起"
     },
     "nested": {
       "calls": "{count} 次嵌套调用",
@@ -167,7 +171,7 @@
     },
     "mention": {
       "actions": "应用操作",
-      "builtin": "内置",
+      "builtin": "内置命令",
       "commands": "命令",
       "search": "筛选…",
       "skills": "技能",
@@ -253,6 +257,7 @@
     "editCancel": "取消",
     "editingNotice": "正在编辑历史消息，发送后会替换该消息及其之后的内容",
     "regenerate": "重新生成",
+    "cancelRegenerate": "取消重绘",
     "continue": "继续写作",
     "previousVersion": "上一版本",
     "nextVersion": "下一版本",
@@ -352,6 +357,8 @@
       "failureQuota": "服务商表示这个密钥的余额已用尽。请到服务商处充值，或换一个模型",
       "failureRate": "服务商正在限流这个密钥。稍等片刻再发送",
       "failureRegion": "服务商不在此地区提供服务，请求被拒绝",
+      "imageFailed": "图片模型没能画出这张图，请重试",
+      "imageMissing": "这张图片已不在对话里了",
       "imagesTooLarge": "这些图片一起发送太大了，删掉一张再试",
       "invalid": "请求无效",
       "keyMissing": "还没有为 {provider} 保存 API 密钥",
@@ -368,6 +375,7 @@
       "runFailed": "请求失败：{message}",
       "sessionIdInvalid": "对话 ID 无效",
       "storeFailed": "Pilot 无法保存这次改动。请重试；如果反复出现，请从设置里打开日志",
+      "titleFailed": "标题生成失败，请重试",
       "toolLimit": "本次回复用尽工具预算且没有继续次数，已停止"
     },
     "cli": {
@@ -448,6 +456,7 @@
         "costInvalid": "价格必须是以美元/百万 token 计的非负数",
         "idDuplicate": "模型 ID \"{id}\" 重复",
         "idRequired": "每个模型都需要一个非空 ID",
+        "imageSizesInvalid": "图片尺寸必须是 1536x1024 这样的像素值",
         "maxEffortInvalid": "Max 档标记必须是 true 或 false",
         "maxTokensInvalid": "最大输出必须是正数",
         "modalitiesInvalid": "模态的 \"input\" 和 \"output\" 必须是非空字符串列表；{field} 不符合",
@@ -464,6 +473,7 @@
         "headerNameInvalid": "请求头名称 \"{name}\" 含有 HTTP 不允许的字符",
         "headerValueInvalid": "请求头 \"{name}\" 的值必须是字符串",
         "headersInvalid": "自定义请求头必须是「名称到值」的 JSON 对象",
+        "imageApiUnknown": "未知的图片接口：{api}",
         "nameRequired": "每个服务商都需要一个名称",
         "notFound": "没有配置 ID 为 \"{id}\" 的服务商",
         "notObject": "每个服务商必须是一个 JSON 对象",
@@ -610,10 +620,23 @@
     }
   },
   "settings": {
+    "about": {
+      "version": {
+        "label": "版本",
+        "check": "检查更新",
+        "current": "已是最新版本",
+        "newer": "新版本 {version} 可用",
+        "download": "前往下载",
+        "failed": "无法连接 GitHub，请稍后再试"
+      },
+      "repository": {
+        "label": "GitHub"
+      }
+    },
     "back": "返回",
     "pickerConfirm": "会打开系统的文件选择框，需要你来选",
     "keySaveConfirm": "会把密钥加密保存到这台机器",
-    "modelInherit": "继承当前模型",
+    "modelInherit": "当前模型",
     "defaultWorkspace": {
       "label": "新文件的默认目录",
       "hint": "对话没有自己的工作区时，生成的文件保存在这里",
@@ -624,12 +647,18 @@
       "label": "切换模型时提示缓存影响",
       "hint": "对话已有消息时会先询问，因为切换会重建缓存"
     },
+    "autoTitles": {
+      "label": "自动生成标题",
+      "hint": "每个新会话多一次短模型请求；你手动改过的标题不会被覆盖。"
+    },
+    "titleModel": {
+      "label": "标题模型"
+    },
     "followUpSuggestions": {
       "label": "后续建议",
       "hint": "每条回复会多一次很短的模型请求",
       "model": {
-        "label": "建议生成模型",
-        "hint": "默认跟随当前对话的模型"
+        "label": "建议生成模型"
       }
     },
     "cli": {
@@ -647,7 +676,7 @@
       "addTitle": "新建智能体",
       "cancel": "取消",
       "close": "关闭",
-      "fork": "复制智能体",
+      "fork": "复制新建智能体",
       "create": "创建",
       "defaultName": "新智能体",
       "description": {
@@ -753,7 +782,7 @@
       "missing": "文件缺失",
       "disabled": "已停用",
       "injection": "优先级 {n}",
-      "remove": "移除文件",
+      "remove": "移到回收站",
       "reveal": "在文件夹中显示",
       "shared": "所有工作区",
       "tokens": "≈ {count} tokens",
@@ -770,7 +799,7 @@
       "imported": "导入来源",
       "noMatch": "没有匹配的命令",
       "none": "没有找到有效命令——来源需要带 description 的 .md 文件",
-      "remove": "移除来源",
+      "remove": "移到回收站",
       "reveal": "在文件夹中显示",
       "search": "按名称或描述筛选命令与操作",
       "shadowed": "被同名应用操作覆盖",
@@ -812,7 +841,9 @@
       "manualOnly": "只能手动调用（/name）",
       "none": "未找到有效技能——来源需要包含 SKILL.md，或带 name 与 description frontmatter 的 .md 文件",
       "remove": "移除来源",
-      "removeConfirm": "不再使用这个来源，磁盘上的目录会保留",
+      "removeConfirm": "移除",
+      "removeDescription": "不再使用“{name}”，磁盘上的文件夹会保留",
+      "removeTitle": "移除来源？",
       "reveal": "在文件夹中显示",
       "search": "按名称、描述或路径筛选技能",
       "noMatch": "没有匹配的技能",
@@ -906,6 +937,8 @@
       "form": {
         "preset": "从预设开始",
         "presetCustom": "自定义",
+        "imageApi": "图片生成接口",
+        "imageApiHint": "只影响 generate_image；聊天模型返回的图片由聊天流单独解析",
         "auth": "认证方式",
         "authApiKey": "API 密钥",
         "authNone": "无需密钥（本地）",
@@ -934,16 +967,25 @@
         "addModel": "添加模型",
         "modelId": "模型 ID",
         "modelName": "显示名称（可选）",
-        "contextWindow": "上下文窗口",
-        "maxTokens": "最大输出",
+        "contextWindow": "上下文窗口(token)",
+        "maxTokens": "最大输出(token)",
         "costInput": "输入(美元/百万 token)",
         "costOutput": "输出(美元/百万 token)",
         "costCacheRead": "缓存读取",
         "costCacheWrite": "缓存写入",
+        "costImageOutput": "图片输出(美元/百万 token)",
+        "imageModel": "图片模型",
+        "imageSizes": "图片尺寸",
+        "imageSizesPlaceholder": "1024x1024, 1536x1024, 1024x1536",
+        "imageSizesHint": "声明后按最接近的比例选择；留空则按比例推算",
         "thinking": "支持思考",
         "thinkingLevels": "思考档位",
         "toggleLimits": "限制与费用",
         "removeModel": "移除模型"
+      },
+      "imageApis": {
+        "openai": "/images/generations",
+        "chat": "/chat/completions"
       },
       "protocols": {
         "openai": "OpenAI 兼容",
@@ -964,7 +1006,16 @@
     "refresh": "重新读取磁盘上的文件",
     "search": "搜索设置…",
     "searchEmpty": "没有匹配的设置项",
+    "sources": {
+      "cancel": "取消",
+      "removeConfirm": "移到回收站",
+      "removeDescription": "“{name}”将从列表中移除，并移到系统回收站",
+      "removeTitle": "移到回收站？"
+    },
     "sections": {
+      "about": {
+        "title": "关于"
+      },
       "appearance": {
         "title": "外观"
       },
@@ -1046,6 +1097,11 @@
       "advisorModel": {
         "label": "顾问模型",
         "hint": "顾问工具咨询的模型；留空则用当前对话的模型。每次调用都会重新发送它读取的那几轮"
+      },
+      "imageModel": {
+        "label": "图片模型",
+        "hint": "generate_image 使用的模型。在「模型供应商」里把模型标记为图片模型后会出现在这里；不选则无法生成图片",
+        "placeholder": "选择图片模型"
       },
       "advisorTurns": {
         "label": "顾问读取轮数",
@@ -1256,6 +1312,10 @@
     "advisor": {
       "description": "在关键决策点咨询更强的模型；它读取整个对话，只返回建议",
       "label": "顾问（第二意见）"
+    },
+    "generate_image": {
+      "description": "用已配置的图片模型生成图片，并显示在回复里",
+      "label": "生成图片"
     },
     "read": {
       "description": "打开文件，可指定行范围",

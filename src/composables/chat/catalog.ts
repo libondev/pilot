@@ -6,7 +6,7 @@ import { withApi } from '../../ipc/action.js'
 
 /** The model catalog and what is derived from it: the select's options and the effort stops of a model. */
 
-const catalog = ref<ChatModelCatalog>({ models: [], error: null })
+const catalog = ref<ChatModelCatalog>({ models: [], imageModels: [], error: null })
 const catalogLoading = ref(false)
 
 export const chatCatalog = readonly(catalog)
@@ -14,6 +14,12 @@ export const chatCatalogLoading = readonly(catalogLoading)
 
 export const availableModels = computed(() =>
   catalog.value.models.filter((model) => model.available),
+)
+
+/** The models `generate_image` can draw with; kept apart because no chat can switch to one. */
+// `?? []`: a renderer hot-reloaded over an older main process has no list to read yet
+export const availableImageModels = computed(() =>
+  (catalog.value.imageModels ?? []).filter((model) => model.available),
 )
 
 const modelChoiceOf = (model: ChatModelRef | null | undefined) =>
@@ -38,7 +44,7 @@ export const refreshChatCatalog = async () => {
     (api) => api.chat.catalog(),
     undefined,
     (cause) => {
-      catalog.value = { models: [], error: errorText(cause) }
+      catalog.value = { models: [], imageModels: [], error: errorText(cause) }
     },
   )
 

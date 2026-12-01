@@ -1,16 +1,16 @@
 <script setup lang="ts">
-import type { ChatApprovalDecision, ChatPart, ChatToolPart } from '../../../shared/chat/chat.js'
+import type { ChatApprovalDecision, ChatPart } from '../../../shared/chat/chat.js'
 import PCodeBlock from 'pxd/components/code-block'
 import { computed, ref } from 'vue'
-import { sourcesOf } from '../../../shared/chat/tool-sources.js'
 import { codemodeName } from '../../../shared/tools/codemode.js'
+import { pictureToolOf } from '../../../shared/tools/generate-image.js'
 import { workerName } from '../../../shared/tools/worker.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { prettyJson } from '../../utils/code-output.js'
+import ChatGeneratedImage from './ChatGeneratedImage.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 import ChatNestedCalls from './ChatNestedCalls.vue'
-import ChatOutputImage from './ChatOutputImage.vue'
-import ChatSources from './ChatSources.vue'
+import ChatPicture from './ChatPicture.vue'
 import { heldForApproval, toolStatus } from './part-rules.js'
 
 const props = defineProps<{
@@ -23,15 +23,11 @@ const props = defineProps<{
   ordinal?: number
 }>()
 
-type ToolPart = ChatToolPart
 type NoticePart = Extract<ChatPart, { type: 'notice' }>
 
 const { t } = useI18n()
 
 const chat = useChatSessionContext()
-
-/** A stored part carries its cards; otherwise they are read from the output it kept. */
-const sourcesFor = (part: ToolPart) => part.sources ?? sourcesOf(part.name, part.output)
 
 const thinkingTitle = computed(() => (props.live ? t('chat.thinking') : t('chat.thought')))
 
@@ -115,8 +111,15 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
   />
 
   <template v-else-if="part.type === 'tool'">
+    <ChatGeneratedImage
+      v-if="pictureToolOf(part.name)?.answer"
+      :part="part"
+      :message-id="messageId"
+      :streaming="streaming"
+    />
+
     <ChatNestedCalls
-      v-if="part.name === codemodeName || part.name === workerName"
+      v-else-if="part.name === codemodeName || part.name === workerName"
       :part="part"
       :streaming="streaming"
     />
@@ -134,12 +137,16 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
         <PCodeBlock :content="outputCode.text" :language="outputCode.language" copy-btn="hidden" />
       </template>
     </PToolCall>
-
-    <ChatSources v-if="sourcesFor(part)?.length" :sources="sourcesFor(part) ?? []" />
   </template>
 
   <div v-else-if="part.type === 'output-image'" class="max-w-md">
-    <ChatOutputImage :message-id="messageId" :image="part" :index="ordinal ?? 1" />
+    <ChatPicture
+      :message-id="messageId"
+      :image="part"
+      layout="answer"
+      actions
+      :alt="t('chat.outputImageAlt', { index: ordinal ?? 1 })"
+    />
   </div>
 
   <p v-else-if="part.type === 'notice'" class="text-sm text-foreground-secondary">

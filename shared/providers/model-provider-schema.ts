@@ -24,6 +24,9 @@ export const defaultProviderAuth: ModelProviderAuth = 'api-key'
 /** Extra headers sent with every request to a provider; a header here wins over its protocol default. */
 export type ProviderHeaders = Record<string, string>
 
+/** `1536x1024` is the only spelling an image size takes. */
+export const isModelImageSize = (value: string) => /^\d+x\d+$/i.test(value)
+
 /** One scale app-wide; the levels are declared in shared/chat/chat.ts. */
 export const thinkingParamLevels = chatThinkingLevels
 
@@ -65,6 +68,20 @@ export const isRequestModality = (value: unknown): value is RequestModality =>
 /** What a model whose input was never recorded is assumed to accept. */
 export const defaultModelInput: readonly RequestModality[] = requestModalities
 
+/**
+ * The image wire protocols implemented: a chat completion that carries an image modality, and the
+ * OpenAI-style `POST <baseUrl>/images/generations`.
+ */
+export const modelImageApis = ['openrouter-images', 'openai-images'] as const
+
+export type ModelImageApi = (typeof modelImageApis)[number]
+
+/** What a provider or model gets when it names none: the OpenAI-style endpoint most gateways copy. */
+export const defaultImageApi: ModelImageApi = 'openai-images'
+
+export const isModelImageApi = (value: unknown): value is ModelImageApi =>
+  typeof value === 'string' && (modelImageApis as readonly string[]).includes(value)
+
 export type ModelDefinition = {
   /** Model id sent to the provider. */
   id: string
@@ -74,6 +91,19 @@ export type ModelDefinition = {
   maxTokens?: number
   /** USD per million tokens. Absent means no known price, which the runtime reads as zero. */
   cost?: ModelCostRates
+  /**
+   * `image` marks a model that is asked for a picture instead of a reply. It never joins a chat's
+   * model list; `generate_image` reaches it through an image API.
+   */
+  type?: 'image'
+  /** Which image API answers; absent uses the provider's, and then `openai-images`. */
+  imageApi?: ModelImageApi
+  /**
+   * The pixel sizes this image endpoint accepts, for example `1536x1024`. When set, the adapter picks
+   * the one closest to the requested frame; absent derives a size from the ratio and retries without
+   * it if the endpoint refuses.
+   */
+  imageSizes?: readonly string[]
   /**
    * The thinking stops the model offers in scale order. `off` present means the endpoint can be
    * switched off; absent or empty hides the slider. `max` is the tier past `high`.
@@ -98,6 +128,8 @@ export type ModelProviderConfig = {
    * endpoint detection in thinking-params.ts.
    */
   thinkingParams?: ProviderThinkingParams
+  /** The image API its image models speak unless a model overrides it; absent means `openai-images`. */
+  imageApi?: ModelImageApi
   /** Name of the entry in secrets.json, not the key itself; never inferred from `id`. */
   credentialId?: string
   /** `true` parks the provider without deleting it; absent means enabled. */
@@ -140,6 +172,8 @@ export type ProviderDraft = {
   protocol: ModelProviderProtocol
   auth: ModelProviderAuth
   thinkingParams?: ProviderThinkingParams
+  /** The image API this provider's image models speak; the editor always writes one. */
+  imageApi?: ModelImageApi
   headers?: ProviderHeaders
   /** Copied from the edited provider so an edit does not switch a disabled provider back on. */
   disabled?: boolean

@@ -99,15 +99,17 @@ const hintOf = (file: ChatFileChange) =>
     @update:open="expanded = $event"
   >
     <template #icon>
-      <ITablerFileDiff class="size-3.5 shrink-0" />
+      <ITablerFileDiff class="size-3.5 shrink-0 -mbs-0.5 ms-0.5" />
     </template>
 
-    <span class="font-medium">{{ t('chat.changes.title', { count: files.length }) }}</span>
+    <span class="font-medium -ms-1 me-1">{{
+      t('chat.changes.title', { count: files.length })
+    }}</span>
 
     <template #meta>
       <span v-if="measured" class="shrink-0 text-xs tabular-nums">
-        <span class="text-green-700">+{{ total.added }}</span>
-        <span class="ms-1 text-red-700">−{{ total.removed }}</span>
+        <span class="text-green-900">+{{ total.added }}</span>
+        <span class="ms-1 text-red-900">−{{ total.removed }}</span>
       </span>
     </template>
 
@@ -130,8 +132,8 @@ const hintOf = (file: ChatFileChange) =>
           </span>
 
           <template v-if="file.added !== undefined">
-            <span class="text-green-700 text-xs tabular-nums">+{{ file.added }}</span>
-            <span class="ms-1 text-red-700 text-xs tabular-nums">−{{ file.removed ?? 0 }}</span>
+            <span class="text-green-900 text-xs">+{{ file.added }}</span>
+            <span class="ms-1 text-red-900 text-xs">−{{ file.removed ?? 0 }}</span>
           </template>
         </button>
 

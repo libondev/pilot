@@ -8,6 +8,8 @@ import { AppError } from '../../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import { expandPlaceholders, hookVarsOf, type HookVars } from '../../../shared/hooks/paths.js'
 import { capOutput, parseStdout } from '../../../shared/hooks/protocol.js'
+import { isWindows } from '../../../shared/platform.js'
+import { atEndpointPreset } from '../../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { callHookTool, whenMcpServerReady } from '../mcp/manager.js'
 import { currentSettings } from '../settings-store.js'
@@ -30,7 +32,7 @@ const forceKill = (child: ChildProcess) => {
     return
   }
 
-  if (process.platform === 'win32') {
+  if (isWindows) {
     execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], () => {})
     return
   }
@@ -48,7 +50,7 @@ const killChild = (child: ChildProcess) => {
     return
   }
 
-  if (process.platform === 'win32') {
+  if (isWindows) {
     execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], () => {})
     return
   }
@@ -178,12 +180,11 @@ const resultOf = (
   ...values,
 })
 
-const windowsScriptShell = (command: string) =>
-  process.platform === 'win32' && /\.(cmd|bat)$/i.test(command)
+const windowsScriptShell = (command: string) => isWindows && /\.(cmd|bat)$/i.test(command)
 
 /** WSL's legacy launcher needs stdin, which a `shell:` spawn does not provide. */
 const bashShell = () => {
-  if (process.platform !== 'win32') {
+  if (!isWindows) {
     return 'bash'
   }
 
@@ -194,7 +195,7 @@ const bashShell = () => {
 
 const resolveShell = (declared: 'bash' | 'powershell' | 'cmd' | undefined) => {
   if (declared === 'powershell') {
-    return process.platform === 'win32' ? 'powershell.exe' : 'pwsh'
+    return isWindows ? 'powershell.exe' : 'pwsh'
   }
 
   if (declared === 'bash') {
@@ -202,10 +203,10 @@ const resolveShell = (declared: 'bash' | 'powershell' | 'cmd' | undefined) => {
   }
 
   if (declared === 'cmd') {
-    return process.platform === 'win32' ? 'cmd.exe' : undefined
+    return isWindows ? 'cmd.exe' : undefined
   }
 
-  if (process.platform !== 'win32') {
+  if (!isWindows) {
     return undefined
   }
 
@@ -252,7 +253,7 @@ const runCommand = async (
     },
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
-    detached: process.platform !== 'win32',
+    detached: !isWindows,
     // A .cmd/.bat file is only runnable by cmd.exe, whatever shell the handler prefers
     shell: scriptShell ? true : hasArgs ? false : (shell ?? true),
   }
@@ -599,7 +600,7 @@ const collectModelText = async (
   }
 
   const stream = models.streamSimple(
-    model,
+    atEndpointPreset(model),
     {
       systemPrompt: 'Return only the decision JSON object, with no prose around it.',
       messages: [{ role: 'user', content: prompt, timestamp: Date.now() }],

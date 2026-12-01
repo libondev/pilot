@@ -10,10 +10,11 @@ import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { dataDir } from '../../shared/storage/json-file.js'
 import { builtinSystemPromptDir } from './builtin-assets.js'
 import { currentSettings } from './settings-store.js'
+import { windowsShellConfig } from './tools/bash-windows.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-export const systemPromptVersion = 8
+export const systemPromptVersion = 9
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -74,15 +75,30 @@ export const readCustomPrompt = () => {
 
 const tag = (name: string, text: string) => `<${name}>\n${text}\n</${name}>`
 
-const environmentHint = () =>
-  tag(
+/**
+ * Git Bash is the one shell whose paths a native program cannot read: it strips `\` and keeps
+ * `/e/...` to itself. Anywhere else `/` is already the only form, so the rule would be noise.
+ */
+export const shellPathHint = (gitBash: boolean) =>
+  gitBash
+    ? "Inside bash use forward slashes (E:/dir/file): /e/... and /tmp are Git Bash's own, and node, python or another native program reads them as different Windows paths."
+    : ''
+
+const environmentHint = () => {
+  const shell = windowsShellConfig()
+
+  return tag(
     'environment',
     [
       `You run on ${platform()} (${arch()}); paths use "${sep}".`,
+      shellPathHint(shell !== null && shell.commandTransport !== 'stdin'),
       ...(process.env.SHELL ? [`The default shell is "${process.env.SHELL}".`] : []),
       'Answer in the language the user writes in.',
-    ].join(' '),
+    ]
+      .filter(Boolean)
+      .join(' '),
   )
+}
 
 const priorityHint = () =>
   tag(
@@ -118,6 +134,7 @@ const workspaceHint = (roots: readonly NamedRoot[]) => {
           ),
           'Start a path with a folder name (frontend/src/app.ts) to reach that folder; absolute paths work too.',
           'A tool that takes no path uses the primary folder, so pass a folder name to search another one.',
+          "bash starts in the primary folder and does not resolve these names; cd to a folder's path to work there.",
           'Unless the user names one folder, a question about the project covers all of them.',
         ].join('\n')
 

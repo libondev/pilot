@@ -11,12 +11,12 @@ import type {
   TextContent,
   UserMessage,
 } from '@earendil-works/pi-ai'
+import { contentText } from '@earendil-works/pi-ai'
 import { estimateContextTokens } from '@earendil-works/pi-ai/utils/estimate'
-import { providerHeaderOverride } from '../../shared/providers/model-runtime.js'
+import { atEndpointPreset, providerHeaderOverride } from '../../shared/providers/model-runtime.js'
 import { compactionSummaryPrefix } from './chat-compaction.js'
 import { pruneToolResults } from './chat-prune.js'
 import { instructionFiles } from './instructions.js'
-import { textOf } from './message-text.js'
 import { providerFetch } from './provider-fetch.js'
 import { instructionsHint } from './system-prompt.js'
 
@@ -160,7 +160,7 @@ export const runAdvisor = async (input: {
     messages: [...fitted.messages, question],
   }
 
-  const stream = input.models.streamSimple(input.model, context, {
+  const stream = input.models.streamSimple(atEndpointPreset(input.model), context, {
     signal: input.signal,
     sessionId: input.sessionId,
     fetch: providerFetch,
@@ -188,7 +188,7 @@ export const runAdvisor = async (input: {
     throw new Error(final.errorMessage ?? 'The advisor request failed.')
   }
 
-  const answer = text.trim() || textOf(final, '\n').trim()
+  const answer = text.trim() || contentText(final.content).trim()
 
   if (!answer) {
     return { text: 'The advisor returned no guidance.', trimmed: fitted.trimmed }

@@ -16,6 +16,7 @@ import type {
   ChatThinkingLabels,
   ChatThinkingLevel,
   ChatModelCatalog,
+  ModelChoice,
 } from '../../shared/chat/chat.js'
 import type {
   ModelDefinition,
@@ -38,8 +39,12 @@ import {
   markSessionRead,
   pruneChatDrafts,
   readChatDraft,
+  readChatMessage,
   readChatSession,
   readMessageImage,
+  addMessageUsage,
+  readToolImages,
+  replaceToolImages,
   recoverInterruptedRuns,
   removeChatContainer,
   renameChatContainer,
@@ -78,6 +83,8 @@ import { ipcChannels } from '../../shared/ipc/channels.js'
 import { modelLimitsOf } from '../../shared/providers/model-provider-schema.js'
 import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
+import { generateImageParamsOf } from '../../shared/tools/generate-image-params.js'
+import { pictureToolOf } from '../../shared/tools/generate-image.js'
 import { agentFor } from './agents.js'
 import { closeTabsOfSession } from './browser/index.js'
 import { answerApproval } from './chat-approval.js'
@@ -91,11 +98,13 @@ import {
   claimRun,
   compactChatSession,
   dropRun,
+  emitMessages,
   emitMessagesReset,
   emitSession,
   emitState,
   isBusy,
   listSummaries,
+  regenerateChatTitle,
   releaseRun,
   setActiveSession,
   stateOf,
@@ -109,6 +118,8 @@ import { copyChatImage, saveChatImage } from './downloads.js'
 import { dispatch } from './hooks/dispatch.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { clearSessionHooks, resetSessionStart } from './hooks/session-hooks.js'
+import { drawPicture } from './image-draw.js'
+import { readMessageThumb } from './image-thumbs.js'
 import { forgetInstructionAnnouncements } from './instructions.js'
 import { logError, logInfo, logWarn } from './log.js'
 import { forgetLoadedTools } from './tools/index.js'
@@ -482,31 +493,123 @@ const catalog = (): ChatModelCatalog => {
     const providers = readModelProviders()
     const entries = withCredentialError(() => credentialStore.list())
     const credentialIds = new Set(entries.map((entry) => entry.id))
+    const choiceOf = (provider: ModelProvider, model: ModelDefinition): ModelChoice => ({
+      providerId: provider.id,
+      providerName: provider.name,
+      modelId: model.id,
+      modelName: model.name ?? model.id,
+      thinkingLevels: model.thinkingLevels ?? [],
+      thinkingLevelLabels: thinkingLabelsOf(model),
+      ...modelLimitsOf(model),
+      ...(model.cost ? { cost: model.cost } : {}),
+      available:
+        provider.auth === 'none' ||
+        (provider.credentialId !== undefined && credentialIds.has(provider.credentialId)),
+    })
+    // Disabled providers contribute no models: the select groups by provider, so no empty header shows
+    const enabled = providers.filter((provider) => provider.disabled !== true)
 
     return {
-      // Disabled providers contribute no models: the select groups by provider, so no empty header shows
-      models: providers
-        .filter((provider) => provider.disabled !== true)
-        .flatMap((provider) =>
-          provider.models.map((model) => ({
-            providerId: provider.id,
-            providerName: provider.name,
-            modelId: model.id,
-            modelName: model.name ?? model.id,
-            thinkingLevels: model.thinkingLevels ?? [],
-            thinkingLevelLabels: thinkingLabelsOf(model),
-            ...modelLimitsOf(model),
-            ...(model.cost ? { cost: model.cost } : {}),
-            available:
-              provider.auth === 'none' ||
-              (provider.credentialId !== undefined && credentialIds.has(provider.credentialId)),
-          })),
-        ),
+      // An image model answers a picture request, not a chat: the two lists never mix
+      models: enabled.flatMap((provider) =>
+        provider.models
+          .filter((model) => model.type !== 'image')
+          .map((model) => choiceOf(provider, model)),
+      ),
+      imageModels: enabled.flatMap((provider) =>
+        provider.models
+          .filter((model) => model.type === 'image')
+          .map((model) => choiceOf(provider, model)),
+      ),
       error: null,
     }
   } catch (error) {
-    return { models: [], error: messageOf(error) }
+    return { models: [], imageModels: [], error: messageOf(error) }
   }
+}
+
+const imageFailure = (error: unknown) => {
+  if (error instanceof AppError) {
+    return failedFrom(error)
+  }
+
+  logWarn('chat', `image regeneration failed: ${redactSecrets(messageOf(error))}`)
+
+  return new AppError('chat.imageFailed', undefined, { detail: redactSecrets(messageOf(error)) })
+}
+
+/** One redraw per picture, so the card's cancel reaches the request it started. */
+const imageRedraws = new Map<string, AbortController>()
+
+const redrawKey = (messageId: string, partId: string) => `${messageId}:${partId}`
+
+/** Re-runs one `generate_image` call, replacing every picture it returned. */
+const regenerateImage = async (messageId: string, partId: string): Promise<void> => {
+  const found = readToolImages(messageId, partId)
+
+  if (!found || !pictureToolOf(found.name)?.redraw) {
+    throw new AppError('chat.imageMissing')
+  }
+
+  // A run still writing owns the reply and its usage: redrawing now would race the finish
+  if (isBusy(found.sessionId)) {
+    throw new AppError('chat.busy')
+  }
+
+  const params = generateImageParamsOf(found.input)
+
+  if (!params) {
+    throw new AppError('chat.imageMissing')
+  }
+
+  const key = redrawKey(messageId, partId)
+  // A second press replaces the first: the older picture is one nobody is waiting for
+  imageRedraws.get(key)?.abort()
+
+  const controller = new AbortController()
+  imageRedraws.set(key, controller)
+
+  try {
+    const result = await drawPicture(params.prompt, {
+      ...(params.aspectRatio ? { aspectRatio: params.aspectRatio } : {}),
+      ...(params.size ? { size: params.size } : {}),
+      signal: controller.signal,
+    })
+
+    // A redraw spends tokens too, and they belong to the reply the picture sits in
+    if (result.request) {
+      addMessageUsage(messageId, result.request)
+    }
+
+    // A cancel after the provider answered keeps the cost, but not the picture nobody asked for
+    if (controller.signal.aborted) {
+      return
+    }
+
+    if (result.images.length === 0 || !replaceToolImages(messageId, partId, result.images, found)) {
+      throw new Error('the image model returned no picture')
+    }
+
+    // The reply keeps its place; only the call's pictures changed, and the renderer redraws from this
+    const message = readChatMessage(found.sessionId, messageId)
+
+    if (message) {
+      emitMessages(found.sessionId, [{ op: 'replace', message }])
+    }
+  } catch (error) {
+    // A cancel is the caller's answer, not a failed draw
+    if (!controller.signal.aborted) {
+      throw imageFailure(error)
+    }
+  } finally {
+    if (imageRedraws.get(key) === controller) {
+      imageRedraws.delete(key)
+    }
+  }
+}
+
+const cancelImageRegeneration = (messageId: string, partId: string) => {
+  imageRedraws.get(redrawKey(messageId, partId))?.abort()
 }
 
 /** Claims the turn before any await; a failed start gives the claim back. */
@@ -705,8 +808,8 @@ const continueReply = async (id: string): Promise<ChatSessionState> => {
       run.resumeUsage = begun.usage
     }
 
-    if (begun.decodeMs) {
-      run.resumeDecodeMs = begun.decodeMs
+    if (begun.responseMs) {
+      run.resumeResponseMs = begun.responseMs
     }
 
     return beginTurn(load(id), runId, run, providers, provider, 'append')
@@ -1125,6 +1228,12 @@ export const registerChatSessions = () => {
       : null,
   )
 
+  ipcMain.handle(ipcChannels.chat.imageThumb, (_event, messageId: unknown, partId: unknown) =>
+    typeof messageId === 'string' && typeof partId === 'string'
+      ? readMessageThumb(messageId, partId)
+      : null,
+  )
+
   ipcMain.handle(ipcChannels.chat.saveImage, async (_event, messageId: unknown, partId: unknown) =>
     typeof messageId === 'string' && typeof partId === 'string'
       ? saveChatImage(messageId, partId)
@@ -1135,6 +1244,17 @@ export const registerChatSessions = () => {
     typeof messageId === 'string' && typeof partId === 'string'
       ? copyChatImage(messageId, partId)
       : false,
+  )
+
+  ipcMain.handle(ipcChannels.chat.regenerateImage, (_event, messageId: unknown, partId: unknown) =>
+    regenerateImage(asId(messageId, 'message id'), asId(partId, 'image id')),
+  )
+
+  ipcMain.handle(
+    ipcChannels.chat.cancelImageRegeneration,
+    (_event, messageId: unknown, partId: unknown) => {
+      cancelImageRegeneration(asId(messageId, 'message id'), asId(partId, 'image id'))
+    },
   )
 
   // The "before" side of a turn's diff: a checkpoint file, or HEAD for one git saw change while clean
@@ -1355,6 +1475,18 @@ export const registerChatSessions = () => {
     // The window that has the renamed conversation on screen reads the title from its state, not
     // from the list
     emitSession(session)
+  })
+
+  ipcMain.handle(ipcChannels.chat.regenerateTitle, async (_event, value: unknown) => {
+    const id = asId(value)
+    const session = load(id)
+    const { providers, provider } = await assertModel(session.model)
+
+    try {
+      await regenerateChatTitle(session, providers, provider)
+    } catch (error) {
+      throw failedFrom(error)
+    }
   })
 
   ipcMain.handle(ipcChannels.chat.duplicate, (_event, value: unknown, untilSeq: unknown) => {

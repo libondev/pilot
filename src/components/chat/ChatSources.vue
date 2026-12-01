@@ -1,9 +1,26 @@
 <script setup lang="ts">
 import type { ChatSource } from '../../../shared/chat/chat.js'
+import { computed, ref } from 'vue'
 
-defineProps<{ sources: readonly ChatSource[] }>()
+const props = defineProps<{
+  sources: readonly ChatSource[]
+  /** Grid cells per row; the last cell becomes the "more" card when sources overflow. */
+  limit?: number
+}>()
 
-const { t, d } = useI18n()
+const { t } = useI18n()
+
+const expanded = ref(false)
+
+const limit = computed(() => Math.max(2, props.limit ?? 4))
+
+const capped = computed(() => props.sources.length > limit.value)
+
+const shown = computed(() =>
+  expanded.value || !capped.value ? props.sources : props.sources.slice(0, limit.value - 1),
+)
+
+const hidden = computed(() => props.sources.length - shown.value.length)
 
 const hostOf = (url: string) => {
   try {
@@ -13,45 +30,94 @@ const hostOf = (url: string) => {
   }
 }
 
-/** A search engine may publish a date the reader can parse, and sometimes only words. */
-const dateOf = (value: string) => {
-  const at = new Date(value)
+const cardClass =
+  'flex cursor-pointer min-w-0 flex-col gap-1 overflow-hidden rounded-lg border bg-background-100 p-2 text-start whitespace-normal break-normal self-focus-ring hover:bg-background-200'
 
-  return Number.isNaN(at.getTime()) ? value : d(at, 'sourceDate')
-}
+const hiddenHosts = computed(() => {
+  const seen = new Set<string>()
+  const hosts: string[] = []
 
-const metaOf = (source: ChatSource) =>
-  [hostOf(source.url), source.publishedAt && dateOf(source.publishedAt)].filter(Boolean).join(' · ')
+  for (const source of props.sources.slice(shown.value.length)) {
+    const host = hostOf(source.url)
+
+    if (host && !seen.has(host)) {
+      seen.add(host)
+      hosts.push(host)
+    }
+  }
+
+  return hosts
+})
+
+const previewInitials = computed(() =>
+  hiddenHosts.value.slice(0, 3).map((host) => ({ host, initial: host.slice(0, 1).toUpperCase() })),
+)
+
+const previewLabel = computed(() => {
+  const hosts = hiddenHosts.value
+
+  return hosts.length > 2 ? `${hosts.slice(0, 2).join(', ')}…` : hosts.join(', ')
+})
 </script>
 
 <template>
-  <div class="flex flex-col gap-1 w-full min-w-0 max-w-2xl mbs-1">
-    <div class="text-xs font-medium text-foreground-secondary">{{ t('chat.sources.title') }}</div>
-    <a
-      v-for="(source, index) in sources"
-      :key="source.url"
-      :href="source.url"
-      target="_blank"
-      rel="noreferrer"
-      class="flex w-full min-w-0 items-start gap-2 overflow-hidden rounded-lg border bg-background-100 p-2 whitespace-normal break-normal self-focus-ring hover:bg-background-200"
-    >
-      <span
-        class="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-gray-alpha-100 text-[10px] leading-none text-foreground-secondary"
+  <div class="flex @container flex-col gap-1.5 w-full min-w-0 mbs-1">
+    <div class="flex items-center gap-1.5 text-xs font-medium text-foreground-secondary">
+      <span>{{ t('chat.sources.title') }}</span>
+      <span class="font-normal tabular-nums">{{ sources.length }}</span>
+    </div>
+
+    <div class="grid grid-cols-1 gap-1.5 @sm:grid-cols-2 @xl:grid-cols-4">
+      <a
+        v-for="(source, index) in shown"
+        :key="source.url"
+        :href="source.url"
+        target="_blank"
+        rel="noreferrer"
+        :class="cardClass"
       >
-        {{ index + 1 }}
-      </span>
-      <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span class="truncate text-sm font-medium text-foreground">{{ source.title }}</span>
-        <span v-if="metaOf(source)" class="truncate text-xs text-foreground-secondary">
-          {{ metaOf(source) }}
+        <span class="flex min-w-0 items-center gap-2 text-xs text-foreground-secondary">
+          <span class="truncate">{{ hostOf(source.url) }}</span>
+          <span
+            class="ms-auto inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-gray-alpha-100 text-[10px] leading-none tabular-nums"
+          >
+            {{ index + 1 }}
+          </span>
         </span>
-        <span
-          v-if="source.snippet"
-          class="line-clamp-2 break-words text-xs text-foreground-secondary"
-        >
-          {{ source.snippet }}
+
+        <span class="line-clamp-2 break-words text-sm font-medium text-foreground">
+          {{ source.title }}
         </span>
-      </span>
-    </a>
+      </a>
+
+      <button v-if="hidden > 0" type="button" :class="cardClass" @click="expanded = true">
+        <span class="flex min-w-0 items-center gap-2 text-xs text-foreground-secondary">
+          <span v-if="previewInitials.length" class="flex items-center -space-x-1">
+            <span
+              v-for="entry in previewInitials"
+              :key="entry.host"
+              class="inline-flex size-4 items-center justify-center rounded-full border border-background-100 bg-gray-alpha-100 text-[9px] leading-none"
+            >
+              {{ entry.initial }}
+            </span>
+          </span>
+        </span>
+
+        <span class="text-sm font-medium text-foreground">
+          {{ t('chat.sources.more', { count: hidden }) }}
+        </span>
+
+        <span v-if="previewLabel" class="truncate text-xs text-foreground-secondary">
+          {{ previewLabel }}
+        </span>
+      </button>
+
+      <button v-if="expanded" type="button" :class="cardClass" @click="expanded = false">
+        <span class="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
+          <ITablerChevronUp class="size-4 shrink-0" />
+          <span class="truncate">{{ t('chat.sources.less') }}</span>
+        </span>
+      </button>
+    </div>
   </div>
 </template>

@@ -1,6 +1,7 @@
 import type { ChatUsage, ChatUsageContext } from '../../shared/chat/chat.js'
-import type { AssistantMessage } from '@earendil-works/pi-ai'
+import type { AssistantMessage, Tool } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
+import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { promptTokensOf } from '../../shared/chat/chat.js'
 
 export const usageOf = (message: AssistantMessage): ChatUsage => ({
@@ -11,19 +12,9 @@ export const usageOf = (message: AssistantMessage): ChatUsage => ({
   totalTokens: message.usage.totalTokens,
 })
 
-/** Only the fields a provider serialises reach the wire; the tool objects also carry executable code. */
-export const estimateToolsTokens = (
-  tools: { name: string; description: string; parameters: unknown }[],
-) =>
-  estimateTextTokens(
-    JSON.stringify(
-      tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters,
-      })),
-    ),
-  )
+/** Only the declarations reach the wire; the tool objects also carry executable code. */
+export const estimateToolsTokens = (tools: readonly Tool[]) =>
+  estimateTextTokens(JSON.stringify(tools.map(toToolDeclaration)))
 
 /** `skills` is a slice of the prompt text, not a fourth block. */
 export type PromptSizes = {
@@ -99,6 +90,8 @@ export const withEarlierTotals = (
   earlier: ChatUsage | undefined,
 ): ChatUsage | undefined => {
   const prior = earlier?.totals ?? earlier
+  // From the totals alone: a row from before rounds were summed never split image output out
+  const priorImages = earlier?.totals?.imageOutput
 
   if (!usage?.totals || !prior) {
     return usage
@@ -113,6 +106,9 @@ export const withEarlierTotals = (
       cacheRead: usage.totals.cacheRead + prior.cacheRead,
       cacheWrite: usage.totals.cacheWrite + prior.cacheWrite,
       output: usage.totals.output + prior.output,
+      ...(usage.totals.imageOutput !== undefined || priorImages !== undefined
+        ? { imageOutput: (usage.totals.imageOutput ?? 0) + (priorImages ?? 0) }
+        : {}),
       ...(usage.totals.context && prior.context
         ? { context: sumContext(usage.totals.context, prior.context) }
         : {}),

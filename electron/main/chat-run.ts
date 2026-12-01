@@ -3,7 +3,6 @@ import type {
   ChatAbortMode,
   ChatEvent,
   ChatFileChange,
-  ChatImage,
   ChatMessage,
   ChatMessageOp,
   ChatNestedCall,
@@ -22,11 +21,20 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { FixedTokens } from './chat-compaction.js'
 import type { ToolHost, Toolset } from './tools/types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
-import type { AssistantMessage, Context, Message, ToolCall } from '@earendil-works/pi-ai'
-import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
+import type {
+  Api,
+  AssistantMessage,
+  Context,
+  Message,
+  Model,
+  Models,
+  ToolCall,
+} from '@earendil-works/pi-ai'
+import { contentText, isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
 import {
   finishRun,
@@ -34,9 +42,11 @@ import {
   listChatSessions,
   readChatSession,
   renameChatSession,
+  autoTitleChatSession,
   readSessionAgentTools,
   readSessionSystemPrompt,
   readSessionPromptStamp,
+  readSessionTitleAuto,
   replyMessageIdOf,
   readSessionPruneBefore,
   readReplyTranscript,
@@ -50,14 +60,8 @@ import {
   updateSessionTodos,
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
-import {
-  chatImageBytesOf,
-  clampEffortLevel,
-  maxChatImagesTotalBytes,
-  maxChatOutputImages,
-  partRefOf,
-  promptTokensOf,
-} from '../../shared/chat/chat.js'
+import { titleFromPrompt } from '../../shared/chat/chat-title.js'
+import { clampEffortLevel, partRefOf, promptTokensOf } from '../../shared/chat/chat.js'
 import { sourcesOf } from '../../shared/chat/tool-sources.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
@@ -66,9 +70,9 @@ import { redactSecrets } from '../../shared/core/redact.js'
 import { emptyOutcome } from '../../shared/hooks/types.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import {
+  atEndpointPreset,
   createModelRuntime,
   providerHeaderOverride,
-  withoutThinkingLevelParams,
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
@@ -94,7 +98,7 @@ import { chatFailureOf } from './chat-failure.js'
 import { createCallGate } from './chat-gate.js'
 import { askLimitContinue, limitPauseOf } from './chat-limits.js'
 import { createNestedCalls } from './chat-nested.js'
-import { outputImagesOf } from './chat-output-images.js'
+import { createOutputImageCollector } from './chat-output-images.js'
 import {
   type Folded,
   withNewPart,
@@ -112,6 +116,7 @@ import {
 import { keepToolTurns, pruneBoundaryOf, toolResultText } from './chat-prune.js'
 import { askUser, questionnaireOf } from './chat-questions.js'
 import { suggestReplies } from './chat-suggestions.js'
+import { isThinTitlePrompt, cleanTitle, suggestChatTitle } from './chat-title.js'
 import { createLimiter, runLimited, toolConcurrency, type PlannedCall } from './chat-tools.js'
 import {
   appendedTranscript,
@@ -140,10 +145,10 @@ import { registerHookWatchPaths } from './hooks/file-watch.js'
 import { registerFrontmatterHooks } from './hooks/frontmatter.js'
 import { takeHookReminders } from './hooks/reminders.js'
 import { hasSessionStarted, markSessionStarted } from './hooks/session-hooks.js'
+import { drawPicture } from './image-draw.js'
 import { instructionFiles } from './instructions.js'
 import { logError, logInfo, logWarn } from './log.js'
 import { whenMcpReady } from './mcp/manager.js'
-import { textOf } from './message-text.js'
 import { pauseKindOf } from './pause-registry.js'
 import { lastNetworkFailure, providerFetch } from './provider-fetch.js'
 import { currentSettings } from './settings-store.js'
@@ -189,8 +194,8 @@ export type ChatRun = {
   continuing?: boolean
   /** What the reply cost before this run appended to it, so its totals stay the reply's own. */
   resumeUsage?: ChatUsage
-  /** How long that earlier half spent generating, so the reply's rate keeps one denominator. */
-  resumeDecodeMs?: number
+  /** The endpoint's time for that earlier half, so the reply's rate keeps one denominator. */
+  resumeResponseMs?: number
   /** Context contributed by hooks; appended to the per-turn message, never to the cached prompt. */
   hookContext: string[]
   /** A stop asked for while a thought was open: it lands when that thought closes. */
@@ -204,6 +209,8 @@ type Claim = { kind: 'run'; run: ChatRun } | { kind: 'compaction'; controller: A
 const claims = new Map<string, Claim>()
 const runErrors = new Map<string, string>()
 const suggesting = new Map<string, AbortController>()
+const titling = new Map<string, AbortController>()
+const titleTried = new Set<string>()
 const revisions = new Map<string, number>()
 
 const lastHookCwd = new Map<string, string>()
@@ -360,6 +367,9 @@ export const dropRun = (id: string) => {
   revisions.delete(id)
   suggesting.get(id)?.abort()
   suggesting.delete(id)
+  titling.get(id)?.abort()
+  titling.delete(id)
+  titleTried.delete(id)
   runErrors.delete(id)
   forgetLoadedTools(id)
 }
@@ -467,7 +477,7 @@ const emitRun = (session: ChatSession) => {
   })
 }
 
-const emitMessages = (sessionId: string, ops: ChatMessageOp[]) => {
+export const emitMessages = (sessionId: string, ops: ChatMessageOp[]) => {
   flushRunDeltas(sessionId)
 
   broadcast({ type: 'messages', sessionId, revision: bumpRevision(sessionId), ops })
@@ -723,6 +733,179 @@ const storeToolNames = (sessionId: string, names: readonly string[]) => {
   }
 }
 
+const firstPromptOf = (session: ChatSession) =>
+  session.messages.find((message) => message.role === 'user')?.content ?? ''
+
+const firstReplyOf = (session: ChatSession) =>
+  session.messages.find((message) => message.role === 'assistant')?.content ?? ''
+
+/**
+ * The first prompt already named the chat locally; ask the model once for a better one. A rename or a
+ * hook title clears `titleAuto`, so the write only lands while the title is still ours.
+ */
+const maybeTitle = (
+  session: ChatSession,
+  providers: ModelProvider[],
+  models: Models,
+  model: Model<Api>,
+  provider: ModelProvider,
+  options: { delayMs?: number; reply?: string } = {},
+) => {
+  const prompt = firstPromptOf(session)
+  const settings = currentSettings()
+
+  if (
+    !session.titleAuto ||
+    (!prompt.trim() && !options.reply) ||
+    titling.has(session.id) ||
+    titleTried.has(session.id) ||
+    // The schema default is on; only an explicit off is stored
+    settings[settingsKeys.chat.autoTitles] === false ||
+    readSessionTitleAuto(session.id) !== true
+  ) {
+    return
+  }
+
+  const titleModel = configuredModelOf({
+    providers,
+    models,
+    fallback: model,
+    stored: settings[settingsKeys.chat.titleModel],
+  })
+  // Headers belong to the provider that actually answers, which may be the title model's own
+  const titleProvider = providers.find((entry) => entry.id === titleModel.provider) ?? provider
+  const controller = new AbortController()
+
+  titling.set(session.id, controller)
+  titleTried.add(session.id)
+
+  const delay = options.delayMs ?? 0
+
+  void (async () => {
+    if (delay > 0) {
+      try {
+        await sleep(delay, undefined, { signal: controller.signal })
+      } catch {
+        return
+      }
+
+      // A rename or an off switch during the delay leaves nothing to title
+      if (
+        controller.signal.aborted ||
+        readSessionTitleAuto(session.id) !== true ||
+        currentSettings()[settingsKeys.chat.autoTitles] === false
+      ) {
+        return
+      }
+    }
+
+    return suggestChatTitle({
+      prompt,
+      ...(options.reply ? { reply: options.reply } : {}),
+      models,
+      model: titleModel,
+      provider: titleProvider,
+      signal: controller.signal,
+    })
+  })()
+    .then((title) => {
+      if (titling.get(session.id) === controller) {
+        titling.delete(session.id)
+      }
+
+      if (controller.signal.aborted || !title) {
+        return
+      }
+
+      if (!autoTitleChatSession(session.id, title)) {
+        return
+      }
+
+      const latest = readChatSession(session.id)
+
+      if (latest) {
+        emitSession(latest)
+        broadcastSessions()
+      }
+    })
+    .catch((error) => {
+      logError('chat', 'failed to store the generated title', error)
+    })
+}
+
+/** Manual retitle: replaces the title even after a rename, and any automatic request still in flight. */
+export const regenerateChatTitle = async (
+  session: ChatSession,
+  providers: ModelProvider[],
+  provider: ModelProvider,
+): Promise<void> => {
+  const prompt = firstPromptOf(session)
+  const reply = firstReplyOf(session)
+
+  if (!prompt.trim() && !reply.trim()) {
+    throw new AppError('chat.titleFailed')
+  }
+
+  titling.get(session.id)?.abort()
+  titling.delete(session.id)
+  titleTried.add(session.id)
+
+  // The header keeps a readable name while the model works; the response replaces it
+  const provisional = cleanTitle(titleFromPrompt(prompt)) || cleanTitle(titleFromPrompt(reply))
+
+  if (provisional) {
+    const renamed = renameChatSession(session.id, provisional)
+    emitSession(renamed)
+    broadcastSessions()
+  }
+
+  const controller = new AbortController()
+
+  titling.set(session.id, controller)
+
+  try {
+    const { models, model } = openModel(session, providers, provider)
+    const titleModel = configuredModelOf({
+      providers,
+      models,
+      fallback: model,
+      stored: currentSettings()[settingsKeys.chat.titleModel],
+    })
+    const titleProvider = providers.find((entry) => entry.id === titleModel.provider) ?? provider
+    // Only a prompt too short to name its task needs the first reply in the input
+    const titleReply = isThinTitlePrompt(prompt) ? reply : ''
+    const title = await suggestChatTitle({
+      prompt,
+      ...(titleReply ? { reply: titleReply } : {}),
+      models,
+      model: titleModel,
+      provider: titleProvider,
+      signal: controller.signal,
+    })
+
+    // A newer retitle replaced this one; its own result is the one to keep
+    if (controller.signal.aborted) {
+      return
+    }
+
+    if (!title) {
+      throw new AppError('chat.titleFailed')
+    }
+
+    renameChatSession(session.id, title)
+    const latest = readChatSession(session.id)
+
+    if (latest) {
+      emitSession(latest)
+      broadcastSessions()
+    }
+  } finally {
+    if (titling.get(session.id) === controller) {
+      titling.delete(session.id)
+    }
+  }
+}
+
 const executeRun = async (
   session: ChatSession,
   runId: string,
@@ -735,8 +918,8 @@ const executeRun = async (
   // What this turn is about to change on disk, so `/rewind` can put it back
   const turn = openTurn(id)
   let final: AssistantMessage | undefined
-  // Time the reply spent generating, summed over every request and over an earlier half it continues
-  let decodeMs = run.resumeDecodeMs ?? 0
+  // The endpoint's time for every request, summed over this turn and over an earlier half it continues
+  let responseMs = run.resumeResponseMs ?? 0
   /** The turn starts when the prompt row is written. Monotonic: system time can move, a duration cannot. */
   const turnStartedAt = performance.now()
   // Everything the turn took, tools and pauses between requests included
@@ -749,6 +932,7 @@ const executeRun = async (
     cacheRead: number
     cacheWrite: number
     output: number
+    imageOutput?: number
     requests: ChatUsageRequest[]
   } = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, requests: [] }
   let requests = 0
@@ -966,56 +1150,15 @@ const executeRun = async (
   }
 
   // A generated picture exists only in the raw chunk: pi's normalized stream has no block for it
-  const outputImages: ChatImage[] = []
-  const seenOutputImages = new Set<string>()
-  let outputImageBytes = 0
-  let appendedOutputImages = 0
-  let droppedOutputImages = 0
-  let warnedRemoteImage = false
-
-  // A Set of full payloads would keep a second copy of every multi-megabyte picture
-  const imageKeyOf = (data: string) => `${data.length}:${data.slice(0, 32)}:${data.slice(-32)}`
-
-  // Once per run, not once per process: a stream repeats the same chunk shape for every picture
-  const warnRemoteImage = () => {
-    if (warnedRemoteImage) {
-      return
-    }
-
-    warnedRemoteImage = true
-    logWarn(
-      'chat',
-      'a provider returned a remote image URL; only inline base64 pictures are stored',
-    )
-  }
-
-  const collectOutputImages = (chunk: unknown) => {
-    for (const image of outputImagesOf(chunk, warnRemoteImage)) {
-      const key = imageKeyOf(image.data)
-      const bytes = chatImageBytesOf(image.data)
-
-      if (seenOutputImages.has(key)) {
-        continue
-      }
-
-      if (
-        outputImages.length >= maxChatOutputImages ||
-        outputImageBytes + bytes > maxChatImagesTotalBytes
-      ) {
-        droppedOutputImages += 1
-        seenOutputImages.add(key)
-        continue
-      }
-
-      seenOutputImages.add(key)
-      outputImageBytes += bytes
-      outputImages.push(image)
-    }
-  }
+  const outputImages = createOutputImageCollector({
+    signal: controller.signal,
+    fetch: providerFetch,
+    onUnreadable: () => logWarn('chat', 'a provider named a picture link that could not be read'),
+  })
 
   // A generated picture is a part of its own: it is not words, and the transcript cannot replay it
-  const appendOutputImages = () => {
-    for (const image of outputImages.slice(appendedOutputImages)) {
+  const appendOutputImages = () =>
+    outputImages.append((image) => {
       commit(
         withPart(parts, {
           id: randomUUID(),
@@ -1024,18 +1167,10 @@ const executeRun = async (
           mimeType: image.mimeType,
         }),
       )
-    }
-
-    appendedOutputImages = outputImages.length
-  }
+    })
 
   // An overflow replays the same prompt, so its pictures arrive again with the new stream
-  const dropPendingOutputImages = () => {
-    for (const image of outputImages.splice(appendedOutputImages)) {
-      seenOutputImages.delete(imageKeyOf(image.data))
-      outputImageBytes -= chatImageBytesOf(image.data)
-    }
-  }
+  const dropPendingOutputImages = outputImages.dropPending
 
   /** A block goes back to the provider only when the protocol accepts it and it was signed. */
   const keepThinking = (block: AssistantMessage['content'][number]) =>
@@ -1061,12 +1196,17 @@ const executeRun = async (
     const runtime = openModel(session, providers, provider)
     const { models, model } = runtime
 
-    // `default` asks for no level, and pi reads a request without one as `off`: the provider's `off`
-    // parameters would go out as an explicit "switch thinking off". Only this run's requests take the
-    // stripped copy — a summary and an advisor ask for their own level.
-    const requestModel = effort === 'default' ? withoutThinkingLevelParams(model) : model
+    // `default` asks for no level, so the endpoint keeps its preset. `atEndpointPreset` also hides
+    // off: pi would otherwise write an explicit thinking: disabled that adaptive models reject.
+    const requestModel = effort === 'default' ? atEndpointPreset(model) : model
 
     opened = runtime
+
+    // A prompt that already names a task is titled now; a greeting waits for the reply to say what
+    // the chat is actually about. The delay lets the answer's own request reach the provider first.
+    if (!isThinTitlePrompt(firstPromptOf(session))) {
+      maybeTitle(session, providers, models, model, provider, { delayMs: 1000 })
+    }
 
     const roots = workspaceOf(session)
     const cwd = roots[0].path
@@ -1117,6 +1257,7 @@ const executeRun = async (
 
       renameChatSession(id, title)
       session.title = title
+      session.titleAuto = false
       emitSession(session)
       broadcastSessions()
     }
@@ -1193,6 +1334,32 @@ const executeRun = async (
           sessionId: id,
           signal: signal ?? controller.signal,
         })
+      },
+      generateImage: async (prompt, options) => {
+        const result = await drawPicture(prompt, {
+          ...(options.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
+          ...(options.size ? { size: options.size } : {}),
+          signal: options.signal ?? controller.signal,
+          models,
+        })
+
+        // Billed to this reply, but priced at the drawing model's own rates: the request named it
+        if (result.request) {
+          const request = result.request
+
+          totals.input += request.input
+          totals.cacheRead += request.cacheRead
+          totals.cacheWrite += request.cacheWrite
+          totals.output += request.output
+
+          if (request.imageOutput !== undefined) {
+            totals.imageOutput = (totals.imageOutput ?? 0) + request.imageOutput
+          }
+
+          totals.requests.push(request)
+        }
+
+        return result
       },
       // Read when the tool runs: `byName` grows with a `tool_search`, and `disabled` is that run's list.
       callable: () =>
@@ -1550,8 +1717,8 @@ const executeRun = async (
       sessionId: session.id,
       // The fetch wrapper is the only place the network-level failure is still on hand
       fetch: providerFetch,
-      onProviderStreamEvent: collectOutputImages,
-      // `default` and `off` both name no level: the endpoint keeps whatever it presets
+      onProviderStreamEvent: outputImages.collect,
+      // `default` asks for the endpoint preset; `off` asks pi to disable thinking
       ...(effort === 'default' || effort === 'off' ? {} : { reasoning: effort }),
       ...providerHeaderOverride(provider.headers),
     }
@@ -1669,32 +1836,6 @@ const executeRun = async (
       let thinkingOpen = false
       let thinkingStartedAt = 0
       let thinkingLastDeltaAt = 0
-      /**
-       * When each block was written. Text, thinking and tool-call arguments are all billed as output;
-       * the gaps between blocks are the model changing what it does.
-       */
-      const decodeSpans = new Map<number, { startedAt: number; endedAt: number }>()
-
-      const growDecodeSpan = (index: number, at: number) => {
-        const span = decodeSpans.get(index)
-
-        if (span) {
-          span.endedAt = at
-        } else {
-          decodeSpans.set(index, { startedAt: at, endedAt: at })
-        }
-      }
-
-      // A block that arrived in one delta has no span to measure, so it contributes nothing
-      const decodeSpan = () => {
-        let total = 0
-
-        for (const span of decodeSpans.values()) {
-          total += span.endedAt - span.startedAt
-        }
-
-        return Math.round(total)
-      }
 
       // Some adapters emit `thinking_end` only at the end; the first non-thinking event closes it.
       const closeThinking = () => {
@@ -1735,16 +1876,8 @@ const executeRun = async (
           ttftMs = Math.round(performance.now() - requestedAt)
         }
 
-        // Text, thinking and tool-call arguments are all billed as output; signatures arrive as
-        // deltas too but are not generated text, so no block counts them
-        if (
-          event.type === 'text_delta' ||
-          event.type === 'thinking_delta' ||
-          event.type === 'toolcall_delta'
-        ) {
-          growDecodeSpan(event.contentIndex, performance.now())
-        } else if (!event.type.endsWith('_delta')) {
-          // Everything that is not a delta carries text of its own, so the buffer goes out first
+        // Everything that is not a delta carries text of its own, so the buffer goes out first
+        if (!event.type.endsWith('_delta')) {
           flushDelta()
         }
 
@@ -1838,6 +1971,9 @@ const executeRun = async (
           cacheRead: current.usage.cacheRead,
           cacheWrite: current.usage.cacheWrite,
           output: current.usage.output,
+          ...(current.usage.imageOutput !== undefined
+            ? { imageOutput: current.usage.imageOutput }
+            : {}),
           totalTokens: current.usage.totalTokens,
         })
       }
@@ -1846,8 +1982,13 @@ const executeRun = async (
       totals.cacheRead += current.usage.cacheRead
       totals.cacheWrite += current.usage.cacheWrite
       totals.output += current.usage.output
-      // Added here, not where the reply ends: a failed request still wrote output that `totals` counted
-      decodeMs += decodeSpan()
+
+      if (current.usage.imageOutput !== undefined) {
+        totals.imageOutput = (totals.imageOutput ?? 0) + current.usage.imageOutput
+      }
+      // Counted here, not where the reply ends: a failed request still wrote output. Tool runs happen
+      // between requests, so their time never lands in this sum.
+      responseMs += Math.round(performance.now() - requestedAt)
 
       // The turn is over as far as the model is concerned unless it asked for tools
       if (current.stopReason !== 'toolUse' || !calls.length || controller.signal.aborted) {
@@ -1896,12 +2037,12 @@ const executeRun = async (
           }
         }
 
-        appendOutputImages()
+        await appendOutputImages()
         final = current
         break
       }
 
-      appendOutputImages()
+      await appendOutputImages()
       final = current
       record(forModel(current))
 
@@ -2037,7 +2178,7 @@ const executeRun = async (
     }
   } catch (error) {
     // A failed request still keeps the pictures it returned before it failed
-    appendOutputImages()
+    await appendOutputImages()
     detail = messageOf(error)
     logError('chat', 'the run threw', error)
   }
@@ -2106,21 +2247,21 @@ const executeRun = async (
 
   // Adapters that emit no deltas still put their text in the final message. A continued reply already
   // has a text part, so its output is appended there; one ending in a tool block gets its own part.
-  const content = text || (final ? textOf(final) : '')
+  const content = text || (final ? contentText(final.content) : '')
 
   if (content && !text) {
     commit(withTextDelta(parts, content))
   }
 
   // A picture the run had to drop leaves a line behind: the reply would otherwise look complete
-  if (droppedOutputImages) {
-    logWarn('chat', `dropped ${droppedOutputImages} picture(s) over the per-reply budget`)
+  if (outputImages.dropped) {
+    logWarn('chat', `dropped ${outputImages.dropped} picture(s) over the per-reply budget`)
 
     const folded = withNewPart(parts, (partId) => ({
       id: partId,
       type: 'notice',
       code: 'imageOmitted',
-      count: droppedOutputImages,
+      count: outputImages.dropped,
     }))
 
     setParts(folded.parts)
@@ -2178,7 +2319,7 @@ const executeRun = async (
       ...(error ? { error } : {}),
       ...(usage ? { usage } : {}),
       ...(typeof durationMs === 'number' ? { durationMs } : {}),
-      ...(decodeMs > 0 ? { decodeMs } : {}),
+      ...(responseMs > 0 ? { responseMs } : {}),
       ...(typeof ttftMs === 'number' ? { ttftMs } : {}),
     })
     // The reply row carries the reason, so the state does not repeat it as a banner over the page
@@ -2240,6 +2381,10 @@ const executeRun = async (
   if (outcome === 'done' && !error && content && opened) {
     const settings = currentSettings()
     const runtime = opened
+
+    if (isThinTitlePrompt(firstPromptOf(session))) {
+      maybeTitle(session, providers, runtime.models, runtime.model, provider, { reply: content })
+    }
 
     if (settings[settingsKeys.chat.followUpSuggestions] === true) {
       const answer = content

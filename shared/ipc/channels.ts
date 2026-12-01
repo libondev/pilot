@@ -3,6 +3,10 @@
  * instead of an invoke with no handler never settling at runtime.
  */
 export const ipcChannels = {
+  app: {
+    version: 'app:version',
+    checkUpdate: 'app:checkUpdate',
+  },
   window: {
     setChromeColors: 'window:set-chrome-colors',
     setTrayText: 'window:set-tray-text',
@@ -76,6 +80,9 @@ export const ipcChannels = {
     discovered: 'instructions:discovered',
     reveal: 'instructions:reveal',
   },
+  sources: {
+    trash: 'sources:trash',
+  },
   skills: {
     pick: 'skills:pick',
     inspect: 'skills:inspect',
@@ -135,8 +142,11 @@ export const ipcChannels = {
     catalog: 'chat:catalog',
     get: 'chat:get',
     image: 'chat:image',
+    imageThumb: 'chat:imageThumb',
     saveImage: 'chat:saveImage',
     copyImage: 'chat:copyImage',
+    regenerateImage: 'chat:regenerateImage',
+    cancelImageRegeneration: 'chat:cancelImageRegeneration',
     markRead: 'chat:markRead',
     setActive: 'chat:setActive',
     draft: 'chat:draft',
@@ -163,6 +173,7 @@ export const ipcChannels = {
     setEffort: 'chat:setEffort',
     refreshContext: 'chat:refreshContext',
     renameSession: 'chat:renameSession',
+    regenerateTitle: 'chat:regenerateTitle',
     archive: 'chat:archive',
     duplicate: 'chat:duplicate',
     unarchive: 'chat:unarchive',

@@ -11,6 +11,7 @@ import {
   modelThinkingLevels,
 } from '../../../shared/chat/chat.js'
 import { zeroModelCost, type ModelCostRates } from '../../../shared/providers/model-catalog.js'
+import { isModelImageSize } from '../../../shared/providers/model-provider-schema.js'
 import {
   fallbackModelLimits,
   lookupModelCost,
@@ -31,11 +32,15 @@ const expanded = reactive(new Set<ModelDefinition>())
 
 const aliasOpen = reactive(new Set<ModelDefinition>())
 
+/** The text still being typed in the image-size field; the model only takes the parsed list on commit. */
+const imageSizeDrafts = reactive(new Map<ModelDefinition, string>())
+
 watch(
   () => models.value,
   () => {
     expanded.clear()
     aliasOpen.clear()
+    imageSizeDrafts.clear()
   },
 )
 
@@ -284,10 +289,66 @@ const setCost = (
     [field]: typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0,
   }
 }
+
+/** Only a model that returns pictures can bill image output separately. */
+const showsImageOutput = (model: ModelDefinition) =>
+  model.type === 'image' || model.modalities?.output.includes('image') === true
+
+/** Absent keeps image tokens at the text output rate, so clearing the field removes the key. */
+const setImageCost = (model: ModelDefinition, value: number | null | undefined) => {
+  catalogCost.delete(model)
+  const { imageOutput: _current, ...rest } = costOf(model)
+
+  model.cost =
+    typeof value === 'number' && Number.isFinite(value)
+      ? { ...rest, imageOutput: Math.max(0, value) }
+      : rest
+}
+
+/** An image model answers `generate_image`, so the reply-shaping controls do not apply to it. */
+const isImageModel = (model: ModelDefinition) => model.type === 'image'
+
+const setImageModel = (model: ModelDefinition, value: unknown) => {
+  if (value === true) {
+    model.type = 'image'
+  } else {
+    delete model.type
+    delete model.imageSizes
+  }
+}
+
+const imageSizesText = (model: ModelDefinition) =>
+  imageSizeDrafts.get(model) ?? (model.imageSizes ?? []).join(', ')
+
+const editImageSizes = (model: ModelDefinition, value: string) => {
+  imageSizeDrafts.set(model, value)
+}
+
+/** A token that is not `WxH` is dropped here: the provider parser would refuse the whole form. */
+const commitImageSizes = (model: ModelDefinition) => {
+  const value = imageSizeDrafts.get(model)
+
+  if (value === undefined) {
+    return
+  }
+
+  imageSizeDrafts.delete(model)
+
+  const sizes = value
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(isModelImageSize)
+
+  if (sizes.length > 0) {
+    model.imageSizes = [...new Set(sizes)]
+  } else {
+    delete model.imageSizes
+  }
+}
 </script>
 
 <template>
-  <div class="space-y-2">
+  <div>
     <div class="flex items-center justify-between gap-2">
       <span class="text-xs font-medium text-foreground">
         {{ $t('settings.providers.form.models') }}
@@ -298,7 +359,7 @@ const setCost = (
       </PButton>
     </div>
 
-    <div v-for="(model, index) in models" :key="index" class="space-y-1.5">
+    <div v-for="(model, index) in models" :key="index" class="space-y-1.5 not-last:mb-2">
       <div class="flex items-center gap-2">
         <PButton
           icon-only
@@ -343,63 +404,122 @@ const setCost = (
       </div>
 
       <div v-if="expanded.has(model)" class="grid gap-2 pt-1 sm:grid-cols-2 sm:ps-10 sm:pe-10">
-        <label class="block">
+        <PFormItem>
+          <template #label>
+            <span class="text-xs text-foreground-secondary">
+              {{ $t('settings.providers.form.contextWindow') }}
+            </span>
+          </template>
+
           <PNumberInput
             :model-value="model.contextWindow"
             :min="1"
             :controls="false"
             thousands
             align="left"
-            :placeholder="$t('settings.providers.form.contextWindow')"
             @update:model-value="setLimit(model, 'contextWindow', $event)"
           />
-        </label>
+        </PFormItem>
 
-        <label class="block">
+        <PFormItem>
+          <template #label>
+            <span class="text-xs text-foreground-secondary">
+              {{ $t('settings.providers.form.maxTokens') }}
+            </span>
+          </template>
+
           <PNumberInput
             :model-value="model.maxTokens"
             :min="1"
             :controls="false"
             thousands
             align="left"
-            :placeholder="$t('settings.providers.form.maxTokens')"
             @update:model-value="setLimit(model, 'maxTokens', $event)"
           />
-        </label>
+        </PFormItem>
 
-        <div class="grid grid-cols-2 gap-2 sm:col-span-2">
-          <label v-for="field in costFields" :key="field.key" class="block">
-            <span class="mbe-1 block text-xs text-foreground-secondary">
+        <PFormItem v-for="field in costFields" :key="field.key">
+          <template #label>
+            <span class="text-xs text-foreground-secondary">
               {{ $t(field.label) }}
             </span>
+          </template>
 
-            <PNumberInput
-              :model-value="costOf(model)[field.key]"
-              :min="0"
-              :step="0.0001"
-              :controls="false"
-              align="left"
-              @update:model-value="setCost(model, field.key, $event)"
-            />
-          </label>
-        </div>
+          <PNumberInput
+            :model-value="costOf(model)[field.key]"
+            :min="0"
+            :step="0.0001"
+            :controls="false"
+            align="left"
+            @update:model-value="setCost(model, field.key, $event)"
+          />
+        </PFormItem>
 
-        <div class="flex items-center">
+        <PFormItem v-if="showsImageOutput(model)">
+          <template #label>
+            <span class="text-xs text-foreground-secondary">
+              {{ $t('settings.providers.form.costImageOutput') }}
+            </span>
+          </template>
+
+          <PNumberInput
+            :model-value="costOf(model).imageOutput"
+            :min="0"
+            :step="0.0001"
+            :controls="false"
+            align="left"
+            @update:model-value="setImageCost(model, $event)"
+          />
+        </PFormItem>
+
+        <PFormItem
+          v-if="isImageModel(model)"
+          class="sm:col-span-2"
+          :hint="$t('settings.providers.form.imageSizesHint')"
+        >
+          <template #label>
+            <span class="text-xs text-foreground-secondary">
+              {{ $t('settings.providers.form.imageSizes') }}
+            </span>
+          </template>
+
+          <PInput
+            :model-value="imageSizesText(model)"
+            :placeholder="$t('settings.providers.form.imageSizesPlaceholder')"
+            autocomplete="off"
+            @update:model-value="editImageSizes(model, $event)"
+            @change="commitImageSizes(model)"
+          />
+        </PFormItem>
+
+        <div class="flex flex-wrap items-center min-h-7 gap-x-4 gap-y-2 sm:col-span-2">
           <PToggle
+            :model-value="isImageModel(model)"
+            :aria-label="$t('settings.providers.form.imageModel')"
+            :active-label="$t('settings.providers.form.imageModel')"
+            @change="setImageModel(model, $event)"
+          />
+
+          <PToggle
+            v-if="!isImageModel(model)"
             :model-value="thinks(model)"
             :aria-label="$t('settings.providers.form.thinking')"
             :active-label="$t('settings.providers.form.thinking')"
             @change="setThinks(model, $event)"
           />
-        </div>
 
-        <div class="flex justify-end">
-          <PButton size="xs" :disabled="!thinks(model)" @click="toggleAliases(model)">
+          <PButton
+            v-if="!isImageModel(model)"
+            size="xs"
+            class="ms-auto"
+            :disabled="!thinks(model)"
+            @click="toggleAliases(model)"
+          >
             {{ $t('settings.providers.form.thinkingAlias') }}
           </PButton>
         </div>
 
-        <div class="sm:col-span-2">
+        <div v-if="!isImageModel(model)" class="sm:col-span-2">
           <PToggleButtonGroup
             size="xs"
             multiple

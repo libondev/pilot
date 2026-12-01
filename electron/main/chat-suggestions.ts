@@ -1,9 +1,9 @@
 import type { ChatSuggestion } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { Api, Model, Models } from '@earendil-works/pi-ai'
+import { contentText } from '@earendil-works/pi-ai'
 import { isRecord } from '../../shared/core/guards.js'
-import { providerHeaderOverride } from '../../shared/providers/model-runtime.js'
-import { textOf } from './message-text.js'
+import { atEndpointPreset, providerHeaderOverride } from '../../shared/providers/model-runtime.js'
 import { providerFetch } from './provider-fetch.js'
 
 // Three buttons still read as a suggestion row rather than a menu
@@ -105,7 +105,7 @@ export const suggestReplies = async (input: {
 
   try {
     const final = await input.models.completeSimple(
-      input.model,
+      atEndpointPreset(input.model),
       {
         systemPrompt: instruction,
         messages: [{ role: 'user', content: exchange, timestamp: Date.now() }],
@@ -119,7 +119,7 @@ export const suggestReplies = async (input: {
       },
     )
 
-    return parse(textOf(final))
+    return parse(contentText(final.content))
   } catch {
     return []
   }

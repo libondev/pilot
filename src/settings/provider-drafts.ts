@@ -9,6 +9,7 @@ import type { ProviderPreset } from './provider-presets.js'
 import type { DeepReadonly } from 'vue'
 import { defaultModelThinkingLevels } from '../../shared/chat/chat.js'
 import {
+  defaultImageApi,
   defaultProviderAuth,
   defaultProviderProtocol,
   providerAuthValues,
@@ -28,6 +29,7 @@ const cloneModel = (model: DeepReadonly<ModelDefinition>): ModelDefinition => ({
       }
     : {}),
   ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}),
+  ...(model.imageSizes ? { imageSizes: [...model.imageSizes] } : {}),
   ...(model.thinkingLevelAliases
     ? {
         thinkingLevelAliases: Object.fromEntries(
@@ -49,6 +51,7 @@ export const emptyDraft = (): ProviderDraft => ({
   baseUrl: '',
   protocol: defaultProviderProtocol,
   auth: defaultProviderAuth,
+  imageApi: defaultImageApi,
   models: [emptyModel()],
   apiKey: '',
 })
@@ -60,6 +63,7 @@ export const draftFromProvider = (provider: DeepReadonly<ModelProvider>): Provid
   protocol: provider.protocol,
   auth: provider.auth,
   ...(provider.thinkingParams ? { thinkingParams: provider.thinkingParams } : {}),
+  imageApi: provider.imageApi ?? defaultImageApi,
   ...(provider.headers ? { headers: { ...provider.headers } } : {}),
   ...(provider.disabled === true ? { disabled: true } : {}),
   models: provider.models.map(cloneModel),
@@ -72,6 +76,7 @@ export const draftFromPreset = (preset: ProviderPreset): ProviderDraft => ({
   protocol: preset.protocol,
   auth: preset.auth,
   ...(preset.thinkingParams ? { thinkingParams: preset.thinkingParams } : {}),
+  imageApi: preset.imageApi ?? defaultImageApi,
   models: preset.models.map(cloneModel),
   apiKey: '',
 })

@@ -22,12 +22,14 @@ const { t } = useI18n()
 const { entries, paths, error, run, add, remove, toggle } = usePathSources(
   'skillSources',
   (client) => client.skills.pick(),
+  { trash: false },
 )
 
 const info = ref<Record<string, SkillSourceInfo>>({})
 const rows = ref<SkillRow[]>([])
 const query = ref('')
 const downloading = ref(false)
+const removing = ref('')
 
 const workspaces = useSettingsWorkspaces()
 
@@ -192,55 +194,69 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
       />
     </SettingRow>
 
-    <div v-if="entries.length" class="divide-y rounded-lg border bg-background-100">
-      <SettingRow
-        v-for="entry in entries"
-        :key="entry.path"
-        :label="fileNameOf(entry.path)"
-        :description="sourceMetaOf(entry.path)"
-      >
-        <template #default>
-          <PToggle :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
-
-          <PButton
-            icon-only
-            size="xs"
-            variant="ghost"
-            :title="t('settings.skills.reveal')"
-            :aria-label="t('settings.skills.reveal')"
-            @click="reveal(entry.path)"
-          >
-            <ITablerFolderOpen />
-          </PButton>
-
-          <PButton
-            icon-only
-            size="xs"
-            variant="ghost"
-            class="text-red-900"
-            :title="t('settings.skills.remove')"
-            :aria-label="t('settings.skills.remove')"
-            :data-agent-confirm="t('settings.skills.removeConfirm')"
-            @click="remove(entry.path)"
-          >
-            <ITablerTrash />
-          </PButton>
-        </template>
-
-        <template #note>
-          <p class="text-xs break-all text-foreground-secondary">{{ entry.path }}</p>
-        </template>
-      </SettingRow>
-    </div>
-
     <PNote v-if="!loading && !entries.length && !rows.length" :text="t('settings.skills.empty')" />
 
-    <div v-if="rows.length" class="flex flex-col gap-2">
+    <div v-if="entries.length || rows.length" class="flex flex-col gap-2">
       <PSearchInput
         v-model="query"
         :placeholder="t('settings.skills.search')"
         :aria-label="t('settings.skills.search')"
       />
+
+      <PConfirmPopover
+        v-if="entries.length"
+        trigger-selector="[data-remove-source]"
+        class="w-full"
+        :heading="t('settings.skills.removeTitle')"
+        :description="t('settings.skills.removeDescription', { name: removing })"
+        :confirm-text="t('settings.skills.removeConfirm')"
+        :cancel-text="t('settings.sources.cancel')"
+        confirm-variant="error"
+        position="bottom-end"
+        :before-confirm="() => remove(removing)"
+      >
+        <div class="divide-y w-full rounded-lg border bg-background-100">
+          <SettingRow
+            v-for="entry in entries"
+            :key="entry.path"
+            :label="fileNameOf(entry.path)"
+            :description="sourceMetaOf(entry.path)"
+          >
+            <template #default>
+              <PToggle :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
+
+              <PButton
+                icon-only
+                size="xs"
+                variant="ghost"
+                :title="t('settings.skills.reveal')"
+                :aria-label="t('settings.skills.reveal')"
+                @click="reveal(entry.path)"
+              >
+                <ITablerFolderOpen />
+              </PButton>
+
+              <PButton
+                icon-only
+                size="xs"
+                variant="ghost"
+                class="text-red-900"
+                data-remove-source
+                :title="t('settings.skills.remove')"
+                :aria-label="t('settings.skills.remove')"
+                :data-agent-confirm="t('settings.skills.removeDescription', { name: entry.path })"
+                @click="removing = entry.path"
+              >
+                <ITablerTrash />
+              </PButton>
+            </template>
+
+            <template #note>
+              <p class="text-xs break-all text-foreground-secondary">{{ entry.path }}</p>
+            </template>
+          </SettingRow>
+        </div>
+      </PConfirmPopover>
 
       <div v-for="group in groups" :key="group.key" class="flex flex-col gap-2">
         <h3 class="text-xs font-medium text-foreground-secondary">{{ group.title }}</h3>

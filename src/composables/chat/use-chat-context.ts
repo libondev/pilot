@@ -7,7 +7,7 @@ import type {
 import type { ModelCostRates } from '../../../shared/providers/model-catalog.js'
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, ref, toValue } from 'vue'
-import { modelValueOf, promptTokensOf, sameModel, usageCostOf } from '../../../shared/chat/chat.js'
+import { modelValueOf, promptTokensOf, replyCostOf, sameModel } from '../../../shared/chat/chat.js'
 import { zeroModelCost } from '../../../shared/providers/model-catalog.js'
 import { lookupModelCost } from '../../settings/model-limits.js'
 
@@ -138,14 +138,19 @@ export const useChatContext = (
 
   const costKey = (model: ChatModelRef) => modelValueOf(model)
 
+  /** A saved price wins, else the catalog, else free: the same order the reply's own model uses. */
+  const ratesOf = (model: ChatModelRef): ModelCostRates => {
+    const choice = toValue(models).find((entry) => sameModel(entry, model))
+
+    return choice?.cost ?? catalogCosts.value.get(costKey(model)) ?? zeroModelCost
+  }
+
   const cost = computed(() => {
     const source = toValue(session)
 
     if (!source) {
       return 0
     }
-
-    const catalog = toValue(models)
 
     return source.messages.reduce((total, message) => {
       const totals = message.usage?.totals ?? message.usage
@@ -155,10 +160,7 @@ export const useChatContext = (
         return total
       }
 
-      const choice = catalog.find((entry) => sameModel(entry, model))
-      const rates = choice?.cost ?? catalogCosts.value.get(costKey(model)) ?? zeroModelCost
-
-      return total + usageCostOf(totals, rates)
+      return total + replyCostOf(totals, ratesOf(model), ratesOf)
     }, 0)
   })
 
@@ -172,18 +174,25 @@ export const useChatContext = (
     const catalog = toValue(models)
     const wanted = new Map<string, ChatModelRef>()
 
-    for (const message of source.messages) {
-      const model = message.model
-
-      if (!model) {
-        continue
-      }
-
+    /** A call a tool made names its own model, and needs that model's price too. */
+    const want = (model: ChatModelRef) => {
       const key = costKey(model)
       const choice = catalog.find((entry) => sameModel(entry, model))
 
       if (!choice?.cost && !catalogCosts.value.has(key) && !lookedUp.has(key)) {
         wanted.set(key, model)
+      }
+    }
+
+    for (const message of source.messages) {
+      if (message.model) {
+        want(message.model)
+      }
+
+      for (const request of message.usage?.totals?.requests ?? []) {
+        if (request.model) {
+          want(request.model)
+        }
       }
     }
 

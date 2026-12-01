@@ -77,12 +77,14 @@ const toggle = async (provider: ProviderView, value: unknown) => {
   }
 }
 
-// The one popover covers every card, so the card under it is tracked here: `confirm` carries no target.
-const removing = ref<ProviderView | null>(null)
+// The one popover covers every card, so the card under it is tracked here: `confirm` carries no
+// target. Kept past close for the leave transition; only the fields the copy needs.
+type RemovingProvider = { id: string; name: string }
+
+const removing = ref<RemovingProvider | null>(null)
 
 const confirmRemove = async () => {
   const provider = removing.value
-  removing.value = null
 
   if (!provider) {
     return
@@ -199,19 +201,8 @@ onMounted(() => {
         {{ t('settings.providers.loading') }}
       </p>
 
-      <PEmptyState
-        v-if="!modelProviders.length && !modelProvidersError && !modelProvidersLoading"
-        :heading="t('settings.providers.emptyTitle')"
-      >
-        <template #icon>
-          <ITablerServer class="text-4xl" />
-        </template>
-
-        <PButton @click="openCreate">{{ t('settings.providers.add') }}</PButton>
-      </PEmptyState>
-
       <PConfirmPopover
-        v-else-if="modelProviders.length"
+        v-if="modelProviders.length"
         trigger-selector="[data-remove-provider]"
         class="w-full"
         :heading="t('settings.providers.deleteTitle')"
@@ -288,7 +279,7 @@ onMounted(() => {
                 :data-agent-confirm="
                   t('settings.providers.deleteDescription', { name: provider.name })
                 "
-                @click="removing = provider"
+                @click="removing = { id: provider.id, name: provider.name }"
               >
                 <ITablerTrash />
               </PButton>
@@ -316,6 +307,17 @@ onMounted(() => {
           </SettingRow>
         </div>
       </PConfirmPopover>
+
+      <PEmptyState
+        v-else-if="!modelProvidersError && !modelProvidersLoading"
+        :heading="t('settings.providers.emptyTitle')"
+      >
+        <template #icon>
+          <ITablerServer class="text-4xl" />
+        </template>
+
+        <PButton @click="openCreate">{{ t('settings.providers.add') }}</PButton>
+      </PEmptyState>
     </div>
 
     <ProviderEditorModal v-model="editorOpen" :provider="editing" />

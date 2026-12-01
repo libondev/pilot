@@ -227,6 +227,8 @@ const onDrop = async (event: DragEvent) => {
 // The one popover covers every row, so the row under it is tracked here: `confirm` carries no target.
 type RemovingTarget = { kind: 'workspace' | 'session'; id: string }
 
+// Kept past close: the popover still renders this copy through its leave transition, where a null
+// target would fall back to the workspace wording mid-animation.
 const removing = ref<RemovingTarget | null>(null)
 
 const confirmOpen = ref(false)
@@ -243,7 +245,6 @@ const confirmingValue = computed(() => {
 
 const confirmRemove = async () => {
   const target = removing.value
-  removing.value = null
 
   if (!target) {
     return
@@ -352,7 +353,6 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
         confirm-variant="error"
         position="bottom"
         @confirm="confirmRemove"
-        @cancel="removing = null"
         @update:model-value="confirmOpen = $event"
       >
         <PTree

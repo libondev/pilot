@@ -13,11 +13,12 @@ import type {
   Models,
   ToolCall,
 } from '@earendil-works/pi-ai'
+import { contentText } from '@earendil-works/pi-ai'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
 import { parseModelValue } from '../../shared/chat/chat.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
-import { providerHeaderOverride } from '../../shared/providers/model-runtime.js'
+import { atEndpointPreset, providerHeaderOverride } from '../../shared/providers/model-runtime.js'
 import { subagentProfiles } from '../../shared/tools/subagent-profiles.js'
 import { reviewToolCall } from './chat-approval.js'
 import { pruneToolResults, toolResultText } from './chat-prune.js'
@@ -25,7 +26,6 @@ import { toolOutputOf } from './chat-tools.js'
 import { dispatch } from './hooks/dispatch.js'
 import { transcriptPathForMessages } from './hooks/transcript.js'
 import { instructionFiles } from './instructions.js'
-import { textOf } from './message-text.js'
 import { providerFetch } from './provider-fetch.js'
 import { instructionsHint } from './system-prompt.js'
 import { resolveTools } from './tools/index.js'
@@ -266,7 +266,7 @@ const runSideAgent = async (
         tools: declarations,
       }
 
-      const stream = input.models.streamSimple(input.model, context, {
+      const stream = input.models.streamSimple(atEndpointPreset(input.model), context, {
         signal,
         sessionId: agentId,
         fetch: providerFetch,
@@ -297,7 +297,7 @@ const runSideAgent = async (
       }
 
       if (current.stopReason !== 'toolUse' || !calls.length || signal.aborted) {
-        answer = answer.trim() || textOf(current, '\n').trim()
+        answer = answer.trim() || contentText(current.content).trim()
         break
       }
 

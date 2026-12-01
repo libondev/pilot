@@ -11,6 +11,7 @@ export const settingsSections = [
   'commands',
   'hooks',
   'providers',
+  'about',
 ] as const
 
 export type SettingsSection = (typeof settingsSections)[number]
@@ -27,8 +28,8 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
     'settings.startup.label',
     'settings.tray.label',
     'settings.modelSwitchWarning.label',
+    'settings.autoTitles.label',
     'settings.followUpSuggestions.label',
-    'settings.followUpSuggestions.model.label',
   ],
   appearance: [
     'settings.motion.label',
@@ -45,6 +46,7 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
   ],
   agents: ['settings.agents.prompt.label', 'settings.agents.tools.label'],
   instructions: ['settings.customPrompt.label'],
+  about: ['settings.about.version.label', 'settings.about.repository.label'],
 }
 
 export const sectionOfEntry = (entry: unknown): SettingsSection | undefined => {

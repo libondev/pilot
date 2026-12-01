@@ -10,6 +10,7 @@ export type PathSourceSetting = 'commandSources' | 'instructionFiles' | 'skillSo
 export const usePathSources = (
   name: PathSourceSetting,
   pick: (client: NonNullable<typeof api>) => Promise<string[]>,
+  { trash = true }: { trash?: boolean } = {},
 ) => {
   const entries = computed<readonly PathSourceEntry[]>(() => appSettings.value[name])
   const paths = computed(() => entries.value.map((entry) => entry.path))
@@ -51,8 +52,24 @@ export const usePathSources = (
       }
     })
 
-  const remove = (path: string) =>
-    void setSetting(name, plain(entries.value.filter((entry) => entry.path !== path)))
+  /** A trash move happens first, so a failure keeps the row; an unlist only drops the reference. */
+  const remove = async (path: string): Promise<boolean> => {
+    const client = api
+
+    if (trash && !client) {
+      return false
+    }
+
+    const failed = await run(async () => {
+      if (trash && client) {
+        await client.sources.trash(path)
+      }
+
+      await setSetting(name, plain(entries.value.filter((entry) => entry.path !== path)))
+    })
+
+    return !failed
+  }
 
   const toggle = (path: string, value: unknown) => {
     if (typeof value === 'boolean') {

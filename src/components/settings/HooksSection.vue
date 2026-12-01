@@ -321,9 +321,7 @@ onMounted(() => {
         warning
       }}</PNote>
 
-      <PNote v-if="!userEntries.length">{{ t('settings.hooks.form.empty') }}</PNote>
-
-      <div v-else class="divide-y rounded-lg border bg-background-100">
+      <div v-if="userEntries.length" class="divide-y rounded-lg border bg-background-100">
         <SettingRow
           v-for="entry in userEntries"
           :key="entry.group.id"
@@ -370,6 +368,8 @@ onMounted(() => {
         </SettingRow>
       </div>
 
+      <PNote v-else>{{ t('settings.hooks.form.empty') }}</PNote>
+
       <div v-if="otherViews.length" class="rounded-lg border bg-background-100 p-3">
         <p class="mb-2 text-xs text-foreground-secondary">
           {{ t('settings.hooks.otherSources') }}
@@ -400,8 +400,7 @@ onMounted(() => {
       </div>
 
       <p class="text-xs text-foreground-secondary">{{ t('settings.hooks.trustHint') }}</p>
-      <PNote v-if="!workspaceRows.length">{{ t('settings.hooks.noWorkspaces') }}</PNote>
-      <div v-else class="divide-y rounded-lg border bg-background-100">
+      <div v-if="workspaceRows.length" class="divide-y rounded-lg border bg-background-100">
         <SettingRow
           v-for="workspace in workspaceRows"
           :key="workspace.path"
@@ -423,6 +422,8 @@ onMounted(() => {
           </template>
         </SettingRow>
       </div>
+
+      <PNote v-else>{{ t('settings.hooks.noWorkspaces') }}</PNote>
 
       <div v-if="hooks.records.length" class="rounded-lg border bg-background-100 p-3">
         <div class="mb-2 flex items-center justify-between">

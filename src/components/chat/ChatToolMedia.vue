@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { openImageViewer } from '../../composables/chat/image-viewer.js'
 import { previewItemsOf } from '../../composables/chat/images.js'
-import ChatStoredImage from './ChatStoredImage.vue'
+import ChatPicture from './ChatPicture.vue'
 import { mediaImagesOf, type ToolMedia } from './part-rules.js'
 
 const props = defineProps<{
@@ -46,13 +46,13 @@ const openHidden = () => {
   >
     <div v-for="group in drawn" :key="group.partId" class="flex flex-col gap-1">
       <div class="flex max-w-full flex-wrap gap-1.5">
-        <ChatStoredImage
+        <ChatPicture
           v-for="image in group.shown"
           :key="image.id"
           :message-id="messageId"
           :image="image"
           :alt="altOf(group, image)"
-          variant="thumb"
+          layout="thumb"
           class="size-28 max-w-full"
           :open-with="() => open(group, group.images.indexOf(image))"
         />

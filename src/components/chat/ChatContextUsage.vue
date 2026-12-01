@@ -76,7 +76,7 @@ const openDetails = () => {
     ref="usagePopover"
     trigger="click"
     position="top-end"
-    content-class="p-2 bg-background-100 shadow-border-menu rounded-xl text-xs w-56"
+    content-class="p-2 bg-background-100 shadow-border-menu rounded-xl text-xs w-56 cursor-default"
     @show="loadCatalogCosts"
   >
     <PButton variant="ghost" icon-only>
@@ -84,21 +84,21 @@ const openDetails = () => {
     </PButton>
 
     <template v-if="limit" #content>
-      <div class="text-xs">{{ contextText }}</div>
+      <div>{{ contextText }}</div>
 
-      <div v-if="cacheHitRate" class="text-xs mbs-1 text-foreground-secondary">
+      <div v-if="cacheHitRate" class="text-foreground-secondary">
         {{ t('chat.cacheHitRate', { percent: cacheHitRate }) }}
       </div>
 
-      <div v-if="cost > 0" class="text-xs mbs-1 text-foreground-secondary">
+      <div v-if="cost > 0" class="text-foreground-secondary">
         {{ t('chat.estimatedCost', { cost: n(cost, 'cost') }) }}
       </div>
 
-      <div v-if="estimated" class="text-xs my-1 text-foreground-secondary">
+      <div v-if="estimated" class="my-1 text-foreground-secondary">
         {{ t('chat.context.estimated') }}
       </div>
 
-      <PContextUsage v-if="data.length" class="min-w-40 mbs-1" :data="data" :total="limit" />
+      <PContextUsage v-if="data.length" class="min-w-40 mbs-1.5" :data="data" :total="limit" />
 
       <div v-if="canReview" class="border-t mbs-2 pbs-2 px-2 -mx-2">
         <PButton size="xs" full-width @click="openDetails">

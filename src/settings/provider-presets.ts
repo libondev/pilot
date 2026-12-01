@@ -50,6 +50,8 @@ export const providerPresets: ProviderPresetTemplate[] = [
     baseUrl: 'https://openrouter.ai/api/v1',
     protocol: 'openai-completions',
     auth: 'api-key',
+    // Its image models answer a chat completion with an `images` array, not the images endpoint
+    imageApi: 'openrouter-images',
   },
   {
     id: 'opencode',

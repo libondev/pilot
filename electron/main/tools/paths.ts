@@ -1,6 +1,7 @@
 import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
 import { existsSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
+import { isWindows } from '../../../shared/platform.js'
 
 /** Where a path the model sent ended up, and what to tell it about that. */
 export type ResolvedPath = {
@@ -12,6 +13,22 @@ export type ResolvedPath = {
    * which one.
    */
   note: string | null
+}
+
+/**
+ * A path as Git Bash writes it — `/e/dir/file`, or `/cygdrive/e/dir/file` — as Windows means it.
+ * Only a one-letter first segment is a drive, so `/tmp` and `/usr` stay where they are.
+ */
+export const gitBashDrivePath = (value: string) => {
+  const match = /^\/(?:cygdrive\/)?([a-zA-Z])(?=\/|$)/.exec(value)
+
+  if (!match) {
+    return null
+  }
+
+  const rest = value.slice(match[0].length).replaceAll('/', '\\')
+
+  return `${match[1].toUpperCase()}:${rest || '\\'}`
 }
 
 /** Whether `path` sits inside `root`, which decides what `note` can say about it. */
@@ -40,6 +57,16 @@ export const createPathResolver =
 
     if (!value || value === '.') {
       return known(primary?.path ?? process.cwd())
+    }
+
+    // Git Bash writes /e/dir where Windows means E:\dir; a folder really named `e` is the rarer
+    // reading, and the drive check settles it.
+    if (isWindows) {
+      const drive = gitBashDrivePath(value)
+
+      if (drive && existsSync(drive.slice(0, 3))) {
+        return known(drive)
+      }
     }
 
     if (isAbsolute(value) || /^~([\\/]|$)/.test(value)) {

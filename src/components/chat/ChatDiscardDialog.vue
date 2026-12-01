@@ -118,8 +118,8 @@ const apply = async () => {
               </span>
 
               <span v-if="!file.binary" class="shrink-0 tabular-nums">
-                <span class="text-green-700">+{{ file.added }}</span>
-                <span class="ms-1 text-red-700">−{{ file.removed }}</span>
+                <span class="text-green-900">+{{ file.added }}</span>
+                <span class="ms-1 text-red-900">−{{ file.removed }}</span>
               </span>
             </div>
           </div>

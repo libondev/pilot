@@ -128,6 +128,16 @@ export const renameChatSession = (id: string, title: string) =>
     reportRequestError,
   )
 
+/** Asks the model for a new short title, even when automatic titles are off. */
+export const regenerateChatTitle = (id: string) =>
+  withApi(
+    async (api) => {
+      await api.chat.regenerateTitle(id)
+    },
+    undefined,
+    reportRequestError,
+  )
+
 export const setChatArchived = (id: string, archived: boolean) =>
   withApi(
     async (api) => {

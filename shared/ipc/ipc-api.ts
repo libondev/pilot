@@ -1,4 +1,5 @@
 import type { Agent, AgentRow } from '../agents/profile.js'
+import type { UpdateCheck } from '../app/updates.js'
 import type {
   ChatAbortMode,
   ChatAnswers,
@@ -100,6 +101,12 @@ export type CredentialStatus = {
 
 /** The surface the preload exposes; `src/vite-env.d.ts` puts it on `window` as optional. */
 export type ElectronApi = {
+  app: {
+    /** The version this build reports, which is the one packaged into it. */
+    version: () => Promise<string>
+    /** Asks GitHub for the latest release; `failed` when it cannot be reached. */
+    checkUpdate: () => Promise<UpdateCheck>
+  }
   setChromeColors: (colors: ChromeColors) => void
   setTrayText: (text: TrayText) => void
   setContextMenuText: (text: ContextMenuText) => void
@@ -182,6 +189,10 @@ export type ElectronApi = {
     /** Each listed workspace's chain, weakest first; one that discovers nothing is left out. */
     discovered: (workspaces: SettingsWorkspace[]) => Promise<InstructionChain[]>
     reveal: (path: string) => Promise<void>
+  }
+  sources: {
+    /** Moves a listed instruction, skill or command source to the system trash; an unlisted path is refused. */
+    trash: (path: string) => Promise<void>
   }
   skills: {
     pick: () => Promise<string[]>
@@ -267,8 +278,14 @@ export type ElectronApi = {
     get: (id: string) => Promise<ChatSessionState | null>
     /** The state carries an image part without its bytes; this fills a bubble on first draw. */
     image: (messageId: string, partId: string) => Promise<ChatImage | null>
+    /** The small copy a media strip draws; null when the row is gone or the format cannot be decoded. */
+    imageThumb: (messageId: string, partId: string) => Promise<ChatImage | null>
     saveImage: (messageId: string, partId: string) => Promise<boolean>
     copyImage: (messageId: string, partId: string) => Promise<boolean>
+    /** Re-runs one `generate_image` call and replaces the pictures it returned. */
+    regenerateImage: (messageId: string, partId: string) => Promise<void>
+    /** Stops the redraw running for one picture. */
+    cancelImageRegeneration: (messageId: string, partId: string) => Promise<void>
     markRead: (id: string) => Promise<void>
     /** The conversation a window shows, or null. Only decides whether a finishing reply is unread. */
     setActive: (id: string | null) => void
@@ -370,6 +387,8 @@ export type ElectronApi = {
     /** Drops the frozen prompt and tool list; the next run rebuilds both from current settings. */
     refreshContext: (id: string) => Promise<void>
     renameSession: (id: string, title: string) => Promise<void>
+    /** Asks the model for a new short title, even when automatic titles are off. */
+    regenerateTitle: (id: string) => Promise<void>
     /** Hides a conversation without deleting it; its messages stay stored. */
     archive: (id: string) => Promise<void>
     unarchive: (id: string) => Promise<void>

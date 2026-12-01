@@ -3,6 +3,7 @@ import { getShellConfig } from '@earendil-works/pi-coding-agent'
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isWindows } from '../../../shared/platform.js'
 import { withSystemProxy } from './proxy-env.js'
 
 /**
@@ -24,7 +25,7 @@ let cachedShell: ReturnType<typeof getShellConfig> | null | undefined
 
 /** Null when no bash is found, so pi's own exec reports the paths it searched. */
 export const windowsShellConfig = () => {
-  if (process.platform !== 'win32') {
+  if (!isWindows) {
     return null
   }
 
@@ -104,7 +105,7 @@ export const bashToolOptions = (env: () => Record<string, string>): BashToolOpti
  * app holds the single-instance lock, so every folder matching the prefix belongs to a dead process.
  */
 export const sweepBashScripts = () => {
-  if (process.platform !== 'win32') {
+  if (!isWindows) {
     return
   }
 

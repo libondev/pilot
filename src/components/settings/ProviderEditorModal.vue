@@ -11,8 +11,11 @@ import type { DeepReadonly } from 'vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { isRecord } from '../../../shared/core/guards.js'
 import {
+  defaultImageApi,
+  isModelImageApi,
   isModelProviderAuth,
   isModelProviderProtocol,
+  modelImageApis,
   providerProtocols,
   thinkingParamLevels,
 } from '../../../shared/providers/model-provider-schema.js'
@@ -32,7 +35,7 @@ import {
   problemIn,
   type JsonProblem,
 } from '../../settings/json-text.js'
-import { useProtocolLabel } from '../../settings/protocol-labels.js'
+import { useImageApiLabel, useProtocolLabel } from '../../settings/protocol-labels.js'
 import {
   authLabelKey,
   authValues,
@@ -51,6 +54,7 @@ const open = defineModel<boolean>({ required: true })
 const { t } = useI18n()
 
 const protocolLabel = useProtocolLabel()
+const imageApiLabel = useImageApiLabel()
 const thinkingFormatOptions = useThinkingFormatOptions()
 
 const draft = ref<ProviderDraft>(emptyDraft())
@@ -89,6 +93,10 @@ const protocolOptions = computed(() =>
   providerProtocols.map((value) => ({ value, label: protocolLabel(value) })),
 )
 
+const imageApiOptions = computed(() =>
+  modelImageApis.map((value) => ({ value, label: imageApiLabel(value) })),
+)
+
 // Locale-independent: vue-i18n reads raw braces as placeholder syntax, so this JSON cannot live in a catalog
 const thinkingParamsPlaceholder = '{"thinking":{"type":"disabled"}}'
 
@@ -104,21 +112,12 @@ const thinkingParamsText = reactive<Record<ThinkingParamLevel, string>>({
 })
 
 const headersText = ref('')
-const headersOpen = ref(false)
-
-// PCollapse is 1.5rem/600 by default; this trigger sits among 12px form labels
-const headersStyle = {
-  '--collapse-padding': '0.5rem',
-  '--collapse-font-size': '0.75rem',
-  '--collapse-font-weight': '500',
-}
 
 // Locale-independent on purpose, same reason as the thinking placeholder
 const headersPlaceholder = '{"X-Api-Version": "2024-06-01"}'
 
 const syncHeadersText = () => {
   headersText.value = draft.value.headers ? JSON.stringify(draft.value.headers, null, 2) : ''
-  headersOpen.value = Boolean(draft.value.headers)
 }
 
 // Picking "custom" keeps the grid open even while the fields still equal a preset, so the selection
@@ -208,6 +207,12 @@ const changeProtocol = (value: unknown) => {
       customEditing.value = false
       syncThinkingParamsText(undefined)
     }
+  }
+}
+
+const changeImageApi = (value: unknown) => {
+  if (isModelImageApi(value)) {
+    draft.value.imageApi = value
   }
 }
 
@@ -355,9 +360,6 @@ const headersOfText = (): ProviderHeaders | undefined => {
 
 // The count follows the text, not the draft, so it stays right mid-edit
 const headerIssue = computed(() => headerIssueOf(headersText.value))
-const headerCount = computed(() =>
-  headerIssue.value ? 0 : Object.keys(headersOfText() ?? {}).length,
-)
 
 const headerDiagnostics = (text: string): Diagnostic[] => diagnosticsOf(headerIssueOf(text))
 
@@ -376,9 +378,8 @@ const save = async () => {
       return
     }
 
-    // The note sits inside the editor, so a collapsed section has to open for it to be read
+    // The note sits inside the editor, so the save waits for the JSON to parse
     if (headerIssue.value) {
-      headersOpen.value = true
       return
     }
 
@@ -391,6 +392,9 @@ const save = async () => {
       protocol: draft.value.protocol,
       auth: draft.value.auth,
       ...(Object.keys(thinkingParams).length > 0 ? { thinkingParams } : {}),
+      ...(draft.value.imageApi && draft.value.imageApi !== defaultImageApi
+        ? { imageApi: draft.value.imageApi }
+        : {}),
       ...(headers ? { headers } : {}),
       ...(draft.value.disabled === true ? { disabled: true } : {}),
       models: draft.value.models,
@@ -419,11 +423,13 @@ const save = async () => {
     :close-on-outside-click="false"
     :close-on-press-escape="!saving"
   >
-    <div class="space-y-4 -me-1.5">
-      <label v-if="!provider" class="block">
-        <span class="mbe-1.5 block text-xs font-medium text-foreground">
-          {{ t('settings.providers.form.preset') }}
-        </span>
+    <PForm :model="draft" class="space-y-4 -me-1.5">
+      <PFormItem v-if="!provider">
+        <template #label>
+          <span class="text-xs font-medium text-foreground">
+            {{ t('settings.providers.form.preset') }}
+          </span>
+        </template>
 
         <PSelect
           class="w-full"
@@ -431,36 +437,42 @@ const save = async () => {
           :options="presetOptions"
           @update:model-value="applyPreset"
         />
-      </label>
+      </PFormItem>
 
-      <label class="block">
-        <span class="mbe-1.5 block text-xs font-medium text-foreground">
-          {{ t('settings.providers.form.name') }}
-        </span>
+      <PFormItem>
+        <template #label>
+          <span class="text-xs font-medium text-foreground">
+            {{ t('settings.providers.form.name') }}
+          </span>
+        </template>
 
         <PInput
           v-model.trim="draft.name"
           :placeholder="t('settings.providers.form.namePlaceholder')"
           autofocus
         />
-      </label>
+      </PFormItem>
 
-      <label class="block">
-        <span class="mbe-1.5 block text-xs font-medium text-foreground">
-          {{ t('settings.providers.form.baseUrl') }}
-        </span>
+      <PFormItem>
+        <template #label>
+          <span class="text-xs font-medium text-foreground">
+            {{ t('settings.providers.form.baseUrl') }}
+          </span>
+        </template>
 
         <PInput
           v-model.trim="draft.baseUrl"
           :placeholder="t('settings.providers.form.baseUrlPlaceholder')"
           autocomplete="off"
         />
-      </label>
+      </PFormItem>
 
-      <label class="block">
-        <span class="mbe-1.5 block text-xs font-medium text-foreground">
-          {{ t('settings.providers.form.protocol') }}
-        </span>
+      <PFormItem>
+        <template #label>
+          <span class="text-xs font-medium text-foreground">
+            {{ t('settings.providers.form.protocol') }}
+          </span>
+        </template>
 
         <PSelect
           class="w-full"
@@ -468,12 +480,14 @@ const save = async () => {
           :options="protocolOptions"
           @update:model-value="changeProtocol"
         />
-      </label>
+      </PFormItem>
 
-      <label class="block">
-        <span class="mbe-1.5 block text-xs font-medium text-foreground">
-          {{ t('settings.providers.form.auth') }}
-        </span>
+      <PFormItem>
+        <template #label>
+          <span class="text-xs font-medium text-foreground">
+            {{ t('settings.providers.form.auth') }}
+          </span>
+        </template>
 
         <PSelect
           class="w-full"
@@ -481,18 +495,18 @@ const save = async () => {
           :options="authOptions"
           @update:model-value="changeAuth"
         />
-      </label>
+      </PFormItem>
 
-      <div v-if="draft.auth !== 'none'" class="space-y-1.5">
-        <div class="flex items-center justify-between gap-2">
+      <PFormItem
+        v-if="draft.auth !== 'none'"
+        :hint="keyLost ? t('settings.providers.keyLost') : undefined"
+        :description="keyringMessage"
+      >
+        <template #label>
           <span class="text-xs font-medium text-foreground">
             {{ t('settings.providers.form.apiKey') }}
           </span>
-
-          <span v-if="keyLost" class="truncate text-xs text-foreground-secondary">
-            {{ t('settings.providers.keyLost') }}
-          </span>
-        </div>
+        </template>
 
         <div class="flex items-center gap-2">
           <PInput
@@ -514,9 +528,7 @@ const save = async () => {
             <ITablerClearFormatting />
           </PButton>
         </div>
-
-        <p v-if="keyringMessage" class="text-xs text-foreground-secondary">{{ keyringMessage }}</p>
-      </div>
+      </PFormItem>
 
       <ProviderModelRows
         ref="modelRows"
@@ -525,9 +537,9 @@ const save = async () => {
         :base-url="draft.baseUrl"
       />
 
-      <div v-if="draft.protocol === 'openai-completions'">
-        <label class="block">
-          <span class="mbe-1.5 flex items-center gap-2 text-xs font-medium text-foreground">
+      <PFormItem v-if="draft.protocol === 'openai-completions'">
+        <template #label>
+          <span class="flex items-center gap-1 text-xs font-medium text-foreground">
             {{ t('settings.providers.form.thinkingFormat') }}
 
             <InfoHint
@@ -535,18 +547,18 @@ const save = async () => {
               :text="t('settings.providers.form.thinkingFormatHint')"
             />
           </span>
+        </template>
 
-          <PSelect
-            class="w-full"
-            :model-value="thinkingFormatSelection"
-            :options="thinkingFormatOptions"
-            @update:model-value="changeThinkingFormat"
-          />
-        </label>
+        <PSelect
+          class="w-full"
+          :model-value="thinkingFormatSelection"
+          :options="thinkingFormatOptions"
+          @update:model-value="changeThinkingFormat"
+        />
 
         <div
           v-if="thinkingFormatSelection === 'custom'"
-          class="mbs-2 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2"
+          class="mbs-1 grid grid-cols-[auto_1fr] items-center gap-2"
         >
           <template v-for="level in thinkingParamLevels" :key="level">
             <span class="text-xs capitalize text-foreground-secondary">
@@ -560,52 +572,61 @@ const save = async () => {
             />
           </template>
         </div>
-      </div>
+      </PFormItem>
 
-      <PCollapse
-        class="border-t"
-        :style="headersStyle"
-        :expand="headersOpen"
-        @toggle="headersOpen = !headersOpen"
-      >
-        <template #heading>
-          <div class="flex gap-1.5 min-h-5 items-center">
-            <span class="ps-1">{{ t('settings.providers.form.headers') }}</span>
+      <PFormItem>
+        <template #label>
+          <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+            {{ t('settings.providers.form.imageApi') }}
+
+            <InfoHint
+              :label="t('settings.providers.form.imageApi')"
+              :text="t('settings.providers.form.imageApiHint')"
+            />
+          </span>
+        </template>
+
+        <PSelect
+          class="w-full"
+          :model-value="draft.imageApi ?? defaultImageApi"
+          :options="imageApiOptions"
+          @update:model-value="changeImageApi"
+        />
+      </PFormItem>
+
+      <PFormItem>
+        <template #label>
+          <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+            {{ t('settings.providers.form.headers') }}
 
             <InfoHint
               :label="t('settings.providers.form.headers')"
               :text="t('settings.providers.form.headersStored')"
             />
-
-            <PBadge v-if="headerCount" variant="gray-subtle" class="ms-auto me-2">
-              {{ headerCount }}
-            </PBadge>
-          </div>
+          </span>
         </template>
 
-        <div class="pbe-3 pbs-1 px-1">
-          <div class="relative pxd-input--border h-60 overflow-hidden rounded-md bg-background-100">
-            <CodeEditor
-              v-model="headersText"
-              :placeholder="headersPlaceholder"
-              :readonly="saving"
-              language="json"
-              :validate="headerDiagnostics"
-              :format-paste="formattedJsonOf"
-            />
+        <div class="relative pxd-input--border h-32 overflow-hidden rounded-md bg-background-100">
+          <CodeEditor
+            v-model="headersText"
+            :placeholder="headersPlaceholder"
+            :readonly="saving"
+            language="json"
+            :validate="headerDiagnostics"
+            :format-paste="formattedJsonOf"
+          />
 
-            <PNote
-              v-if="headerIssue"
-              variant="error"
-              class="absolute inset-x-1 bottom-1 z-1"
-              :text="headerIssue.error"
-            />
-          </div>
+          <PNote
+            v-if="headerIssue"
+            variant="error"
+            class="absolute inset-x-1 bottom-1 z-1"
+            :text="headerIssue.error"
+          />
         </div>
-      </PCollapse>
+      </PFormItem>
 
       <PNote v-if="error" variant="error">{{ error }}</PNote>
-    </div>
+    </PForm>
 
     <template #footer>
       <PButton :disabled="saving" @click="open = false">

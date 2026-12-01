@@ -20,6 +20,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { AppError } from '../core/app-error.js'
+import { isWindows } from '../platform.js'
 
 /** A single edit. `undefined` as the value removes the path instead of setting it. */
 export type JsonChange = [path: JSONPath, value: unknown]
@@ -94,7 +95,7 @@ export const writeTextAtomically = (file: string, text: string, mode?: number) =
 
   // Windows has no POSIX modes; there the user profile's ACL is what protects the file. Everywhere
   // else a permission that cannot be applied fails closed, because the secret must not stay readable.
-  if (mode !== undefined && process.platform !== 'win32') {
+  if (mode !== undefined && !isWindows) {
     try {
       chmodSync(pending, mode)
     } catch (error) {

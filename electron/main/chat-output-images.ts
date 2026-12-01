@@ -1,13 +1,19 @@
 import type { ChatImage } from '../../shared/chat/chat.js'
-import { chatImageBytesOf, isChatImageMimeType, maxChatImageBytes } from '../../shared/chat/chat.js'
+import {
+  chatImageBytesOf,
+  isChatImageMimeType,
+  maxChatImageBytes,
+  maxChatImagesTotalBytes,
+  maxChatOutputImages,
+} from '../../shared/chat/chat.js'
 import { isRecord } from '../../shared/core/guards.js'
+import { imageMimeTypeOf, inlineImageOf } from '../../shared/core/image-bytes.js'
 
 /**
  * Pictures a provider streams beside its text. Pi's `AssistantMessage` has no block for them, so the
  * normalized stream drops them; `onProviderStreamEvent` is the one place the raw chunk still exists.
  */
 
-const dataUriPattern = /^data:([^;,]+);base64,([\s\S]+)$/
 const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/
 const remoteUrlPattern = /^https?:\/\//
 
@@ -37,44 +43,28 @@ const mimeOfFormat = (format: unknown): string | undefined => {
   }
 }
 
-/**
- * Base64 carries the file's magic bytes at its head, which decides the type when a provider declares
- * no format: labelling a JPEG as PNG is not fatal everywhere, but guessing is worse than reading.
- */
-const mimeOfBytes = (data: string): string => {
-  if (data.startsWith('/9j/')) {
-    return 'image/jpeg'
-  }
+/** Inline bytes in either shape a provider uses: a data URI, or bare base64 with an optional format. */
+const pictureOf = (value: unknown, format: unknown): ChatImage | undefined => {
+  const inline = inlineImageOf(value)
 
-  if (data.startsWith('UklGR')) {
-    return 'image/webp'
-  }
-
-  return data.startsWith('R0lGOD') ? 'image/gif' : 'image/png'
+  return inline
+    ? accepted(inline.mimeType ?? mimeOfFormat(format) ?? imageMimeTypeOf(inline.data), inline.data)
+    : undefined
 }
 
-const fromDataUri = (value: unknown): ChatImage | undefined => {
-  if (typeof value !== 'string') {
-    return undefined
-  }
+/** A picture the stream carried, and a link it still has to fetch. */
+type PictureBatch = { images: ChatImage[]; urls: string[] }
 
-  const match = dataUriPattern.exec(value)
-
-  return match ? accepted(match[1], match[2]) : undefined
-}
+const emptyBatch = (): PictureBatch => ({ images: [], urls: [] })
 
 /** OpenRouter-style chat completions carry generated pictures in an `images` array beside the delta. */
-const completionsImages = (
-  chunk: Record<string, unknown>,
-  onRemoteImage: () => void,
-): ChatImage[] => {
+const completionsImages = (chunk: Record<string, unknown>): PictureBatch => {
+  const batch = emptyBatch()
   const choices = chunk.choices
 
   if (!Array.isArray(choices)) {
-    return []
+    return batch
   }
-
-  const images: ChatImage[] = []
 
   for (const choice of choices) {
     if (!isRecord(choice)) {
@@ -92,83 +82,44 @@ const completionsImages = (
         }
 
         const url = isRecord(entry.image_url) ? entry.image_url.url : entry.image_url
-
-        if (typeof url === 'string' && remoteUrlPattern.test(url)) {
-          onRemoteImage()
-        }
-
         const format = entry.output_format ?? holder.output_format ?? chunk.output_format
         const data = typeof entry.b64_json === 'string' ? entry.b64_json : undefined
-        const image =
-          fromDataUri(url) ??
-          (data ? accepted(mimeOfFormat(format) ?? mimeOfBytes(data), data) : undefined)
+        const image = pictureOf(url, format) ?? pictureOf(data, format)
 
         if (image) {
-          images.push(image)
+          batch.images.push(image)
+        } else if (typeof url === 'string' && remoteUrlPattern.test(url)) {
+          batch.urls.push(url)
         }
       }
     }
   }
 
-  return images
-}
-
-/** Gemini answers image prompts with an `inlineData` part, not with text and not with a URL. */
-const googleImages = (chunk: Record<string, unknown>): ChatImage[] => {
-  const candidates = chunk.candidates
-
-  if (!Array.isArray(candidates)) {
-    return []
-  }
-
-  const images: ChatImage[] = []
-
-  for (const candidate of candidates) {
-    const content = isRecord(candidate) ? candidate.content : undefined
-
-    if (!isRecord(content) || !Array.isArray(content.parts)) {
-      continue
-    }
-
-    for (const part of content.parts) {
-      const inline = isRecord(part) ? (part.inlineData ?? part.inline_data) : undefined
-
-      if (!isRecord(inline) || typeof inline.data !== 'string') {
-        continue
-      }
-
-      const declared = inline.mimeType ?? inline.mime_type
-      const mime =
-        typeof declared === 'string' ? declared.split(';')[0].trim() : mimeOfBytes(inline.data)
-      const image = accepted(mime, inline.data)
-
-      if (image) {
-        images.push(image)
-      }
-    }
-  }
-
-  return images
+  return batch
 }
 
 /** The Responses API delivers a finished picture as a base64 `result` on an image call item. */
-const responsesImages = (chunk: Record<string, unknown>): ChatImage[] => {
-  const images: ChatImage[] = []
+const responsesImages = (chunk: Record<string, unknown>): PictureBatch => {
+  const batch = emptyBatch()
 
   const take = (item: unknown) => {
-    if (
-      !isRecord(item) ||
-      item.type !== 'image_generation_call' ||
-      typeof item.result !== 'string'
-    ) {
+    if (!isRecord(item) || item.type !== 'image_generation_call') {
       return
     }
 
-    const format = mimeOfFormat(item.output_format ?? item.outputFormat) ?? mimeOfBytes(item.result)
-    const image = accepted(format, item.result)
+    if (typeof item.result === 'string') {
+      const image = pictureOf(item.result, item.output_format ?? item.outputFormat)
 
-    if (image) {
-      images.push(image)
+      if (image) {
+        batch.images.push(image)
+        return
+      }
+    }
+
+    const url = item.url
+
+    if (typeof url === 'string' && remoteUrlPattern.test(url)) {
+      batch.urls.push(url)
     }
   }
 
@@ -180,25 +131,271 @@ const responsesImages = (chunk: Record<string, unknown>): ChatImage[] => {
     chunk.response.output.forEach(take)
   }
 
-  return images
+  return batch
 }
 
 /**
- * Whatever the protocol, as accepted pictures. `onRemoteImage` fires when a provider hands back a link
- * instead of bytes; the caller decides whether that is worth a log line, since a streaming response
- * repeats the same chunk shape.
+ * Whatever the protocol, as accepted pictures and the links still to fetch. The caller dedupes a link
+ * itself: a streaming response repeats the same chunk shape for every picture.
  */
-export const outputImagesOf = (
-  chunk: unknown,
-  onRemoteImage: () => void = () => {},
-): ChatImage[] => {
+export const outputImagesOf = (chunk: unknown): PictureBatch => {
   if (!isRecord(chunk)) {
-    return []
+    return emptyBatch()
   }
 
-  return [
-    ...completionsImages(chunk, onRemoteImage),
-    ...googleImages(chunk),
-    ...responsesImages(chunk),
-  ]
+  const completions = completionsImages(chunk)
+  const responses = responsesImages(chunk)
+
+  return {
+    images: [...completions.images, ...responses.images],
+    urls: [...completions.urls, ...responses.urls],
+  }
+}
+
+/** A link a provider named instead of bytes; only a web address is fetched. */
+export const fetchOutputImage = async (
+  url: string,
+  options: { fetch?: typeof fetch; signal?: AbortSignal } = {},
+): Promise<ChatImage | undefined> => {
+  if (!remoteUrlPattern.test(url)) {
+    return undefined
+  }
+
+  const call = options.fetch ?? fetch
+  const response = await call(url, options.signal ? { signal: options.signal } : {})
+
+  if (!response.ok) {
+    return undefined
+  }
+
+  const declaredLength = Number(response.headers.get('content-length'))
+
+  if (Number.isFinite(declaredLength) && declaredLength > maxChatImageBytes) {
+    await response.body?.cancel().catch(() => undefined)
+
+    return undefined
+  }
+
+  const buffer = await readCapped(response, maxChatImageBytes)
+
+  if (!buffer) {
+    return undefined
+  }
+
+  const bytes = buffer.toString('base64')
+  const declared = response.headers.get('content-type')?.split(';')[0]?.trim()
+
+  return accepted(declared?.startsWith('image/') ? declared : imageMimeTypeOf(bytes), bytes)
+}
+
+/** Reads a body up to `limit` bytes; a stream past it is cancelled instead of buffered whole. */
+const readCapped = async (response: Response, limit: number): Promise<Buffer | undefined> => {
+  if (!response.body) {
+    return undefined
+  }
+
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let bytes = 0
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+
+      if (done) {
+        break
+      }
+
+      bytes += value.byteLength
+
+      if (bytes > limit) {
+        await reader.cancel().catch(() => undefined)
+
+        return undefined
+      }
+
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+
+  return Buffer.concat(chunks)
+}
+
+/** What the run needs from a reply's pictures: start the reads, then commit them at the round boundary. */
+export type OutputImageCollector = {
+  /** Starts what a raw chunk named; a link downloads in the background. */
+  collect: (chunk: unknown) => void
+  /** Waits for this round's links, then hands every kept picture over in stream order. */
+  append: (keep: (image: ChatImage) => void) => Promise<void>
+  /** An overflow retry replays the response, so this round's pictures are taken back out. */
+  dropPending: () => void
+  /** Pictures earlier rounds could not keep; read after `append`. */
+  readonly dropped: number
+}
+
+type OutputSlot = {
+  image?: ChatImage
+  url?: string
+  done?: Promise<void>
+  /** A dropped slot's late download must not count. */
+  live: boolean
+}
+
+/**
+ * The pictures of one reply, in the order the stream named them. A link fills its slot when it lands,
+ * so reading never holds the token stream; `append` is the one place that waits for it.
+ */
+export const createOutputImageCollector = (
+  options: {
+    signal?: AbortSignal
+    fetch?: typeof fetch
+    /** Called once per run when a link cannot be read. */
+    onUnreadable?: () => void
+  } = {},
+): OutputImageCollector => {
+  const slots: OutputSlot[] = []
+  const seenImages = new Set<string>()
+  const seenUrls = new Set<string>()
+  let imageCount = 0
+  let imageBytes = 0
+  let appended = 0
+  let dropped = 0
+  let roundDropped = 0
+  const roundDroppedKeys = new Set<string>()
+  let warnedUnreadable = false
+
+  // A Set of full payloads would keep a second copy of every multi-megabyte picture
+  const keyOf = (data: string) => `${data.length}:${data.slice(0, 32)}:${data.slice(-32)}`
+  const aborted = () => options.signal?.aborted === true
+  const unreadable = () => {
+    if (warnedUnreadable) {
+      return
+    }
+
+    warnedUnreadable = true
+    options.onUnreadable?.()
+  }
+
+  /** Fills a slot with an accepted picture, or counts the one that does not fit. */
+  const fill = (slot: OutputSlot, image: ChatImage) => {
+    const key = keyOf(image.data)
+    const bytes = chatImageBytesOf(image.data)
+
+    if (seenImages.has(key)) {
+      return
+    }
+
+    if (imageCount >= maxChatOutputImages || imageBytes + bytes > maxChatImagesTotalBytes) {
+      roundDropped += 1
+      roundDroppedKeys.add(key)
+      seenImages.add(key)
+      return
+    }
+
+    seenImages.add(key)
+    imageCount += 1
+    imageBytes += bytes
+    slot.image = image
+  }
+
+  const collect = (chunk: unknown) => {
+    const found = outputImagesOf(chunk)
+
+    for (const image of found.images) {
+      if (seenImages.has(keyOf(image.data))) {
+        continue
+      }
+
+      const slot: OutputSlot = { live: true }
+      fill(slot, image)
+
+      if (slot.image) {
+        slots.push(slot)
+      }
+    }
+
+    for (const url of found.urls) {
+      if (seenUrls.has(url)) {
+        continue
+      }
+
+      seenUrls.add(url)
+
+      const slot: OutputSlot = { live: true, url }
+      slots.push(slot)
+
+      slot.done = fetchOutputImage(url, { fetch: options.fetch, signal: options.signal })
+        .then((image) => {
+          if (!slot.live) {
+            return
+          }
+
+          if (image) {
+            fill(slot, image)
+          } else if (!aborted()) {
+            unreadable()
+          }
+        })
+        .catch(() => {
+          if (slot.live && !aborted()) {
+            unreadable()
+          }
+        })
+        .finally(() => {
+          slot.done = undefined
+        })
+    }
+  }
+
+  const append = async (keep: (image: ChatImage) => void) => {
+    const waiting = slots.slice(appended).flatMap((slot) => (slot.done ? [slot.done] : []))
+
+    await Promise.all(waiting)
+
+    for (const slot of slots.slice(appended)) {
+      if (slot.image) {
+        keep(slot.image)
+      }
+    }
+
+    appended = slots.length
+    dropped += roundDropped
+    roundDropped = 0
+    roundDroppedKeys.clear()
+  }
+
+  const dropPending = () => {
+    for (const slot of slots.splice(appended)) {
+      slot.live = false
+
+      if (slot.url) {
+        seenUrls.delete(slot.url)
+      }
+
+      if (slot.image) {
+        seenImages.delete(keyOf(slot.image.data))
+        imageCount -= 1
+        imageBytes -= chatImageBytesOf(slot.image.data)
+      }
+    }
+
+    // The retry replays the same response, so the pictures it dropped are considered again
+    for (const key of roundDroppedKeys) {
+      seenImages.delete(key)
+    }
+
+    roundDroppedKeys.clear()
+    roundDropped = 0
+  }
+
+  return {
+    collect,
+    append,
+    dropPending,
+    get dropped() {
+      return dropped
+    },
+  }
 }

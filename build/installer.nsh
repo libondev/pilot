@@ -5,6 +5,8 @@
 ;   - Chromium's caches and the CLI shim under $APPDATA\<app>, which is the app's userData
 ;   - the PATH entry that Settings > Command line tool adds to HKCU, pointing at userData\bin
 ;   - $LOCALAPPDATA\<app>, which only earlier builds used after moving sessionData there
+; Windows and macOS compare paths case-insensitively, so the "Pilot" in ${APP_FILENAME} also reaches
+; the directories and PATH entry that builds before the rename created as "pilot".
 ; The settings under $PROFILE\.config\pilot are deliberately left behind: they are the user's own
 ; file in their own home directory, not a leftover of this installation, and losing them on a
 ; reinstall would be the worse outcome. They live there precisely so no installer step can reach them.

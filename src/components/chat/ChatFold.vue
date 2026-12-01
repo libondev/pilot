@@ -17,11 +17,8 @@ const emit = defineEmits<{ 'update:open': [open: boolean] }>()
 
 const contentRef = shallowRef<HTMLElement>()
 
-/** pxd's fold: the `minmax(0, …)` floor is what lets the track reach zero — a bare `0fr` is held
- * open by the content's minimum height. */
 const { isOpen, detailsOpen, onDetailsToggle } = useDetailsCollapse(contentRef, () => props.open)
 
-// The click settles the parent's `open`; the composable animates towards whatever it becomes
 const toggle = () => emit('update:open', !props.open)
 </script>
 
@@ -47,7 +44,7 @@ const toggle = () => emit('update:open', !props.open)
     <div
       ref="contentRef"
       class="grid-template-cols-1fr grid overflow-hidden motion-safe:transition-[grid-template-rows]"
-      :class="isOpen ? 'grid-template-rows-1fr' : 'grid-template-rows-0fr'"
+      :class="isOpen ? 'grid-rows-[minmax(0,1fr)]' : 'grid-rows-[minmax(0,0fr)]'"
     >
       <div :class="contentClass">
         <slot name="content" />
