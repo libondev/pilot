@@ -72,6 +72,7 @@ import { ipcChannels } from '../../shared/ipc/channels.js'
 import {
   atEndpointPreset,
   createModelRuntime,
+  modelRetryOptions,
   providerHeaderOverride,
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
@@ -1717,6 +1718,7 @@ const executeRun = async (
       sessionId: session.id,
       // The fetch wrapper is the only place the network-level failure is still on hand
       fetch: providerFetch,
+      ...modelRetryOptions,
       onProviderStreamEvent: outputImages.collect,
       // `default` asks for the endpoint preset; `off` asks pi to disable thinking
       ...(effort === 'default' || effort === 'off' ? {} : { reasoning: effort }),
@@ -2297,7 +2299,13 @@ const executeRun = async (
     run.resumeUsage,
   )
 
-  const outcome = wasAborted ? 'aborted' : error ? 'error' : 'done'
+  let outcome: 'aborted' | 'error' | 'done' = 'done'
+
+  if (wasAborted) {
+    outcome = 'aborted'
+  } else if (error) {
+    outcome = 'error'
+  }
 
   if (outcome === 'error') {
     emitHookEvent(

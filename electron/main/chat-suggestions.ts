@@ -3,7 +3,11 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { Api, Model, Models } from '@earendil-works/pi-ai'
 import { contentText } from '@earendil-works/pi-ai'
 import { isRecord } from '../../shared/core/guards.js'
-import { atEndpointPreset, providerHeaderOverride } from '../../shared/providers/model-runtime.js'
+import {
+  atEndpointPreset,
+  modelRetryOptions,
+  providerHeaderOverride,
+} from '../../shared/providers/model-runtime.js'
 import { providerFetch } from './provider-fetch.js'
 
 // Three buttons still read as a suggestion row rather than a menu
@@ -115,6 +119,7 @@ export const suggestReplies = async (input: {
         ...(input.signal ? { signal: input.signal } : {}),
         maxTokens: 400,
         fetch: providerFetch,
+        ...modelRetryOptions,
         ...providerHeaderOverride(input.provider.headers),
       },
     )

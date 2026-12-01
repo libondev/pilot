@@ -80,16 +80,20 @@ export const pilotUiModule = defineTool({
     let data: unknown
 
     try {
-      data =
-        params.action === 'act'
-          ? await callAgentUi('act', { steps: params.steps ?? [], timeout: params.timeout })
-          : params.action === 'query'
-            ? await callAgentUi('query', {
-                text: params.text,
-                within: params.within,
-                kind: params.kind,
-              })
-            : await callAgentUi('snapshot', { items: params.items })
+      switch (params.action) {
+        case 'act':
+          data = await callAgentUi('act', { steps: params.steps ?? [], timeout: params.timeout })
+          break
+        case 'query':
+          data = await callAgentUi('query', {
+            text: params.text,
+            within: params.within,
+            kind: params.kind,
+          })
+          break
+        default:
+          data = await callAgentUi('snapshot', { items: params.items })
+      }
     } catch (error) {
       // A closed window or a page that changed under the call is not an argument mistake, so it
       // comes back as an answer the model can read rather than as a thrown error

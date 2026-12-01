@@ -157,12 +157,13 @@ export const findModule = defineTool({
       )
     }
 
-    const note =
-      found.length >= limit
-        ? `\n\n[${limit} results limit reached. Use limit=${Math.min(limit * 2, maxLimit)} for more, or narrow the path or refine the pattern]`
-        : scanned >= maxScanned
-          ? `\n\n[Only the first ${maxScanned} files were searched. Narrow the path or the pattern for a complete answer]`
-          : ''
+    let note = ''
+
+    if (found.length >= limit) {
+      note = `\n\n[${limit} results limit reached. Use limit=${Math.min(limit * 2, maxLimit)} for more, or narrow the path or refine the pattern]`
+    } else if (scanned >= maxScanned) {
+      note = `\n\n[Only the first ${maxScanned} files were searched. Narrow the path or the pattern for a complete answer]`
+    }
 
     return textResult(`${found.join('\n')}${note}`)
   },

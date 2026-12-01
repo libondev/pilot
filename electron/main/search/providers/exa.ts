@@ -160,7 +160,13 @@ const fromText = (text: string) =>
 
     const textAt = block.indexOf('\nText: ')
     const highlightsAt = block.indexOf('\nHighlights:')
-    const start = textAt >= 0 ? textAt + 7 : highlightsAt >= 0 ? highlightsAt + 13 : -1
+    let start = -1
+
+    if (textAt >= 0) {
+      start = textAt + 7
+    } else if (highlightsAt >= 0) {
+      start = highlightsAt + 13
+    }
     const snippet =
       start >= 0
         ? block

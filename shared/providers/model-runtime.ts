@@ -181,6 +181,12 @@ const providerAuth = (provider: ModelProvider, resolveKey: ProviderKeyResolver):
   },
 })
 
+/**
+ * pi retries the SDK call itself on 408/409/429/5xx and a `retry-after`, before a stream starts; a
+ * break after the first token is not retried here. Its 60s cap fails fast when the server asks longer.
+ */
+export const modelRetryOptions = { maxRetries: 2 } as const
+
 /** Last hook before dispatch; its headers win over the adapter's, but not `content-type`. */
 export const providerHeaderOverride = (
   headers: ProviderHeaders | undefined,

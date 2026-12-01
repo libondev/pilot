@@ -286,12 +286,13 @@ const knownModel = (stored: string) =>
 const subagentModelValue = computed(() => knownModel(appSettings.value.toolsSubagentModel))
 const advisorModelValue = computed(() => knownModel(appSettings.value.toolsAdvisorModel))
 
-const imageModelOptions = computed(() =>
-  availableImageModels.value.map((model) => ({
+const imageModelOptions = computed(() => [
+  { value: '', label: t('settings.tools.imageModel.auto') },
+  ...availableImageModels.value.map((model) => ({
     value: modelValueOf(model),
     label: `${model.providerName}/${model.modelName}`,
   })),
-)
+])
 
 const imageModelValue = computed(() =>
   imageModelOptions.value.some((option) => option.value === appSettings.value.toolsImageModel)
@@ -438,7 +439,6 @@ const revoke = (rule: ApprovalRule) => {
             position="bottom-end"
             :model-value="imageModelValue"
             :options="imageModelOptions"
-            :placeholder="t('settings.tools.imageModel.placeholder')"
             :aria-labelledby="labelId"
             @update:model-value="(value) => setModelSetting('toolsImageModel', value)"
           />

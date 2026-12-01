@@ -55,14 +55,21 @@ const endpointOf = (server: ServerView) =>
     ? (server.config.url ?? '')
     : [server.config.command, ...(server.config.args ?? [])].join(' ')
 
-const statusVariant = (server: ServerView) =>
-  server.status === 'ready'
-    ? 'green'
-    : server.status === 'error'
-      ? 'red'
-      : server.status === 'needs-auth' || (server.status === 'off' && !isDisabled(server))
-        ? 'amber'
-        : 'gray-subtle'
+const statusVariant = (server: ServerView) => {
+  if (server.status === 'ready') {
+    return 'green'
+  }
+
+  if (server.status === 'error') {
+    return 'red'
+  }
+
+  if (server.status === 'needs-auth' || (server.status === 'off' && !isDisabled(server))) {
+    return 'amber'
+  }
+
+  return 'gray-subtle'
+}
 
 const openCreate = () => {
   editing.value = null

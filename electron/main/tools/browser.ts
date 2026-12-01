@@ -410,12 +410,20 @@ export const browserModule = defineTool({
           signal,
         )
 
+        let regionNote = ''
+
+        if (shot.region === 'element') {
+          regionNote = ` ref ${shot.element}`
+        } else if (shot.region === 'page') {
+          regionNote = ' (whole page)'
+        }
+
         return {
           content: [
             { type: 'image' as const, data: shot.data, mimeType: 'image/png' },
             {
               type: 'text' as const,
-              text: `Screenshot of tab ${shot.tab}${shot.region === 'element' ? ` ref ${shot.element}` : shot.region === 'page' ? ' (whole page)' : ''}: ${shot.url}${shot.title ? ` (${shot.title})` : ''}.${shot.truncatedHeight ? ` The page is ${shot.truncatedHeight}px tall; only the first part was captured.` : ''}`,
+              text: `Screenshot of tab ${shot.tab}${regionNote}: ${shot.url}${shot.title ? ` (${shot.title})` : ''}.${shot.truncatedHeight ? ` The page is ${shot.truncatedHeight}px tall; only the first part was captured.` : ''}`,
             },
           ],
           details: {},

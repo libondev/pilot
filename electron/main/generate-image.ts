@@ -11,16 +11,23 @@ import { providerFetch } from './provider-fetch.js'
 /** A failure here is read by the model, so it says what to do rather than carrying an error code. */
 const failure = (message: string) => new Error(`Image generation failed: ${message}`)
 
-/** Exactly the model the user picked: no silent fallback to another one. */
+/**
+ * The model a drawing uses: the picked one when it still exists, else the first image model on offer.
+ * A stale pick and no pick resolve the same way, so the settings row shows an empty value for both.
+ */
 const imageModelOf = (models: Models, stored: string | undefined) => {
   const chosen = parseModelValue(stored)
+  const picked = chosen
+    ? models.getModelOfType('image', chosen.providerId, chosen.modelId)
+    : undefined
 
-  return chosen ? models.getModelOfType('image', chosen.providerId, chosen.modelId) : undefined
+  return picked ?? models.getModelsOfType('image')[0]
 }
 
 /**
- * Asks the configured image model for a picture. Only models marked `type: 'image'` are registered
- * for this, and the provider key and endpoint travel with the model.
+ * Asks the configured image model for a picture, or the first one on offer when none is picked. Only
+ * models marked `type: 'image'` are registered for this, and the provider key and endpoint travel with
+ * the model.
  */
 export const generateImage = async (
   models: Models,
@@ -31,7 +38,7 @@ export const generateImage = async (
 
   if (!model) {
     throw failure(
-      'no image model is selected or the selected one is unavailable. Pick one under Settings → Tools → Image model.',
+      'no image model is set up. Mark one as an image model under Settings → Model providers.',
     )
   }
 
@@ -47,7 +54,9 @@ export const generateImage = async (
   )
 
   if (result.stopReason === 'error') {
-    throw failure(result.errorMessage ?? `${model.provider}/${model.id} returned no picture.`)
+    throw failure(
+      `${model.provider}/${model.id}: ${result.errorMessage ?? 'no picture was returned.'}`,
+    )
   }
 
   const pictures = result.output.flatMap((block) => (block.type === 'image' ? [block] : []))

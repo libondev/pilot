@@ -59,12 +59,13 @@ export const composerActionOf = (html: string, actions: readonly AppAction[]): A
     .join('')
     .trim()
 
-  const name =
-    chips.length === 1 && !text
-      ? chips[0].label
-      : chips.length === 0 && /^\/\S+$/.test(text)
-        ? text.slice(1)
-        : ''
+  let name = ''
+
+  if (chips.length === 1 && !text) {
+    name = chips[0].label
+  } else if (chips.length === 0 && /^\/\S+$/.test(text)) {
+    name = text.slice(1)
+  }
 
   return name ? (actions.find((action) => action.name === name) ?? null) : null
 }

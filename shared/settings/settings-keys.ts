@@ -60,7 +60,7 @@ export const settingsKeys = {
     subagentModel: 'tools.subagentModel',
     // The model the advisor tool consults, same encoding; empty consults the chat's own model
     advisorModel: 'tools.advisorModel',
-    // The model generate_image draws with; empty leaves the tool reporting that no model is set
+    // The model generate_image draws with; empty draws with the first image model on offer
     imageModel: 'tools.imageModel',
     advisorTurns: 'tools.advisorTurns',
     webSearchProvider: 'tools.webSearchProvider',

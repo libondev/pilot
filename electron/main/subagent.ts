@@ -18,7 +18,11 @@ import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
 import { parseModelValue } from '../../shared/chat/chat.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
-import { atEndpointPreset, providerHeaderOverride } from '../../shared/providers/model-runtime.js'
+import {
+  atEndpointPreset,
+  modelRetryOptions,
+  providerHeaderOverride,
+} from '../../shared/providers/model-runtime.js'
 import { subagentProfiles } from '../../shared/tools/subagent-profiles.js'
 import { reviewToolCall } from './chat-approval.js'
 import { pruneToolResults, toolResultText } from './chat-prune.js'
@@ -270,6 +274,7 @@ const runSideAgent = async (
         signal,
         sessionId: agentId,
         fetch: providerFetch,
+        ...modelRetryOptions,
         ...providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers),
       })
       let current: AssistantMessage | undefined

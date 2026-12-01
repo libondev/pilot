@@ -27,7 +27,11 @@ import { updateSessionCompaction } from '../../shared/chat/chat-store.js'
 import { outputImagePartsOf } from '../../shared/chat/chat.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { defaultModelInput } from '../../shared/providers/model-provider-schema.js'
-import { atEndpointPreset, providerHeaderOverride } from '../../shared/providers/model-runtime.js'
+import {
+  atEndpointPreset,
+  modelRetryOptions,
+  providerHeaderOverride,
+} from '../../shared/providers/model-runtime.js'
 import {
   messagesOfTranscript,
   promptMessageOf,
@@ -105,17 +109,21 @@ const transcriptFrom = (
     }
 
     const sent = messagesOfTranscript(stored.get(message.id) ?? null, message, read)
-    const replayed = sent.length
-      ? sent
-      : message.role === 'user'
-        ? [
-            promptMessageOf(message, {
-              images: options.images,
-              ...(returned ? { leading: returned } : {}),
-              ...(contextTextOf(message) ? { context: contextTextOf(message) } : {}),
-            }).message,
-          ]
-        : replyFallbackOf(message, provider, session.model.modelId)
+    let replayed: Message[]
+
+    if (sent.length) {
+      replayed = sent
+    } else if (message.role === 'user') {
+      replayed = [
+        promptMessageOf(message, {
+          images: options.images,
+          ...(returned ? { leading: returned } : {}),
+          ...(contextTextOf(message) ? { context: contextTextOf(message) } : {}),
+        }).message,
+      ]
+    } else {
+      replayed = replyFallbackOf(message, provider, session.model.modelId)
+    }
 
     returned =
       message.role === 'assistant'
@@ -439,6 +447,7 @@ const requestSummary = async (
       signal: input.signal,
       sessionId: input.session.id,
       fetch: providerFetch,
+      ...modelRetryOptions,
       // Without an explicit cap a long summary is cut at the model default and lands in `length`
       maxTokens: Math.min(input.budget.summaryBudget, input.model.maxTokens),
       ...providerHeaderOverride(input.provider.headers),

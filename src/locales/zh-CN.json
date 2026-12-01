@@ -1040,7 +1040,7 @@
         "title": "工具"
       },
       "hooks": {
-        "title": "Hooks"
+        "title": "挂钩"
       }
     },
     "startup": {
@@ -1094,8 +1094,8 @@
       },
       "imageModel": {
         "label": "图片模型",
-        "hint": "generate_image 使用的模型。在「模型供应商」里把模型标记为图片模型后会出现在这里；不选则无法生成图片",
-        "placeholder": "选择图片模型"
+        "hint": "generate_image 使用的模型。自动模式使用「模型供应商」里的第一个图片模型；在那里标记一个模型即可使用",
+        "auto": "自动"
       },
       "advisorTurns": {
         "label": "顾问读取轮数",
@@ -1218,7 +1218,7 @@
       "recordsTitle": "最近执行",
       "refresh": "刷新",
       "test": "试运行",
-      "title": "Hooks",
+      "title": "挂钩",
       "trust": "信任工作区",
       "trustHint": "工作区中的 hook 在信任该工作区前不会执行",
       "noWorkspaces": "暂无已知工作区",

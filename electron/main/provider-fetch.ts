@@ -60,8 +60,17 @@ const detailOf = (error: unknown): string => {
   return chain.length ? chain.join('\n') : String(error)
 }
 
-const urlOf = (input: Parameters<typeof fetch>[0]): string =>
-  typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+const urlOf = (input: Parameters<typeof fetch>[0]): string => {
+  if (typeof input === 'string') {
+    return input
+  }
+
+  if (input instanceof URL) {
+    return input.href
+  }
+
+  return input.url
+}
 
 // A stop the app itself asked for is not a provider failure: run aborts and title timeouts both end
 // their streams with one of these names

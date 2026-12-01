@@ -135,10 +135,8 @@ export const registerLogs = () => {
     lastMessage = text
     lastAt = now
 
-    logError(
-      'renderer',
-      text,
-      typeof detail === 'string' ? detail : isRecord(detail) ? detail : undefined,
-    )
+    const shown = typeof detail === 'string' || isRecord(detail) ? detail : undefined
+
+    logError('renderer', text, shown)
   })
 }

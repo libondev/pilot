@@ -118,8 +118,19 @@ const allowedV6 = (address: string) => {
   return !(lower === '::' || /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower))
 }
 
-const allowedAddress = (address: string) =>
-  isIP(address) === 6 ? allowedV6(address) : isIP(address) === 4 ? allowedV4(address) : false
+const allowedAddress = (address: string) => {
+  const version = isIP(address)
+
+  if (version === 6) {
+    return allowedV6(address)
+  }
+
+  if (version === 4) {
+    return allowedV4(address)
+  }
+
+  return false
+}
 
 const privateMessage = (host: string) =>
   `Refusing to fetch "${host}": it is on a private network. web_fetch reaches the public web and localhost only.`
@@ -179,11 +190,8 @@ const parseTarget = (raw: string): { url: URL } | { error: string } => {
 
   // A dev server is normally http, everything else https; a scheme the model already wrote wins
   const scheme = /^(localhost|127\.|\[::1\])/i.test(text) ? 'http' : 'https'
-  const normalized = /^https?:\/\//i.test(text)
-    ? text
-    : text.startsWith('//')
-      ? `${scheme}:${text}`
-      : `${scheme}://${text}`
+  const withScheme = text.startsWith('//') ? `${scheme}:${text}` : `${scheme}://${text}`
+  const normalized = /^https?:\/\//i.test(text) ? text : withScheme
 
   let url: URL
 

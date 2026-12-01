@@ -93,7 +93,7 @@ const open = (at: number) =>
       disabled
     >
       <template #placeholder>
-        <p class="p-6 pt-8 text-center text-xs break-words text-foreground-secondary line-clamp-4">
+        <p class="p-6 text-center text-xs break-words text-foreground-secondary">
           {{ prompt }}
         </p>
       </template>

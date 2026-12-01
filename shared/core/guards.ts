@@ -10,3 +10,12 @@ export const messageOf = (error: unknown) =>
  */
 export const describeValue = (value: unknown) =>
   typeof value === 'string' ? value : (JSON.stringify(value) ?? 'unknown')
+
+/** The message a thrown or IPC-rejected value carries; anything else carries none. */
+export const causeTextOf = (cause: unknown): string => {
+  if (cause instanceof Error) {
+    return cause.message
+  }
+
+  return typeof cause === 'string' ? cause : ''
+}

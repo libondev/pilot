@@ -117,7 +117,7 @@ watch(
   top: 50%;
   left: -0.5rem;
   width: 100vw;
-  height: 100%;
+  height: 150%;
   z-index: -1;
   transform: translateY(-50%);
   background-color: var(--color-background-100);

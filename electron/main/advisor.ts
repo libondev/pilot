@@ -13,7 +13,11 @@ import type {
 } from '@earendil-works/pi-ai'
 import { contentText } from '@earendil-works/pi-ai'
 import { estimateContextTokens } from '@earendil-works/pi-ai/utils/estimate'
-import { atEndpointPreset, providerHeaderOverride } from '../../shared/providers/model-runtime.js'
+import {
+  atEndpointPreset,
+  modelRetryOptions,
+  providerHeaderOverride,
+} from '../../shared/providers/model-runtime.js'
 import { compactionSummaryPrefix } from './chat-compaction.js'
 import { pruneToolResults } from './chat-prune.js'
 import { instructionFiles } from './instructions.js'
@@ -164,6 +168,7 @@ export const runAdvisor = async (input: {
     signal: input.signal,
     sessionId: input.sessionId,
     fetch: providerFetch,
+    ...modelRetryOptions,
     maxTokens: Math.min(maxAnswerTokens, input.model.maxTokens),
     ...providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers),
   })

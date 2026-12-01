@@ -120,7 +120,11 @@ export const parseAgentTools = (value: unknown): Record<string, AgentToolMode> =
       continue
     }
 
-    tools[name] = mode === false ? 'off' : isAgentToolMode(mode) ? mode : 'inherit'
+    if (mode === false) {
+      tools[name] = 'off'
+    } else {
+      tools[name] = isAgentToolMode(mode) ? mode : 'inherit'
+    }
   }
 
   return tools

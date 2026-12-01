@@ -4,7 +4,16 @@ import { busyBlocked, editingBlocked } from './guards.js'
 
 export const discardAction: AppAction = {
   name: 'discard',
-  blockedBy: (ctx) =>
-    ctx.editing ? editingBlocked('discard') : ctx.busy ? busyBlocked('discard') : null,
+  blockedBy: (ctx) => {
+    if (ctx.editing) {
+      return editingBlocked('discard')
+    }
+
+    if (ctx.busy) {
+      return busyBlocked('discard')
+    }
+
+    return null
+  },
   dialog: ChatDiscardDialog,
 }

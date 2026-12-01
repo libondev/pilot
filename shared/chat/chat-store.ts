@@ -190,6 +190,19 @@ const usageOf = (row: MessageRow): ChatUsage | undefined => {
 const textContentOf = (parts: ChatPart[]) =>
   parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
 
+/** A tool's own pictures and a picture part both land in `message_images`; other parts carry none. */
+const picturesOf = (part: ChatPart) => {
+  if (part.type === 'tool') {
+    return part.images ?? []
+  }
+
+  if (part.type === 'image' || part.type === 'output-image') {
+    return [part]
+  }
+
+  return []
+}
+
 /**
  * A picture's bytes move to `message_images` and the JSON keeps the reference. `replace` drops the image
  * rows first; `merge` only adds what is new, so a snapshot does not rewrite a picture every tick.
@@ -204,13 +217,7 @@ const storeParts = (
     db.prepare('delete from message_images where message_id = ?').run(messageId)
   }
 
-  const pictures = parts.flatMap((part) =>
-    part.type === 'tool'
-      ? (part.images ?? [])
-      : part.type === 'image' || part.type === 'output-image'
-        ? [part]
-        : [],
-  )
+  const pictures = parts.flatMap(picturesOf)
 
   if (pictures.length) {
     const known = db.prepare('select 1 from message_images where message_id = ? and part_id = ?')
@@ -353,16 +360,17 @@ type NewChatContainer = {
 export const addChatContainer = (input: NewChatContainer): ChatContainer => {
   const db = chatDatabase()
   const roots = JSON.stringify(input.roots)
-  const existing =
-    input.kind === 'folder'
-      ? (db
-          .prepare(`select ${containerColumns} from containers where kind = 'folder' and roots = ?`)
-          .get(roots) as ContainerRow | undefined)
-      : input.file
-        ? (db
-            .prepare(`select ${containerColumns} from containers where file = ?`)
-            .get(input.file) as ContainerRow | undefined)
-        : undefined
+  let existing: ContainerRow | undefined
+
+  if (input.kind === 'folder') {
+    existing = db
+      .prepare(`select ${containerColumns} from containers where kind = 'folder' and roots = ?`)
+      .get(roots) as ContainerRow | undefined
+  } else if (input.file) {
+    existing = db
+      .prepare(`select ${containerColumns} from containers where file = ?`)
+      .get(input.file) as ContainerRow | undefined
+  }
 
   if (existing) {
     return containerOf(existing)

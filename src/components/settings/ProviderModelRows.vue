@@ -309,7 +309,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
       </PButton>
     </div>
 
-    <div v-for="(model, index) in models" :key="index" class="space-y-1.5 not-last:mb-2">
+    <div v-for="(model, index) in models" :key="index" class="space-y-1.5 mbs-2">
       <div class="flex items-center gap-2">
         <PButton
           icon-only

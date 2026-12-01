@@ -236,12 +236,16 @@ const runCommand = async (
       : handler.command,
     vars,
   )
-  const args =
-    scriptShell && hasArgs
-      ? []
-      : hasArgs
-        ? (handler.args ?? []).map((arg) => expandPlaceholders(arg, vars))
-        : []
+  const args = (scriptShell ? [] : (handler.args ?? [])).map((arg) => expandPlaceholders(arg, vars))
+  // A .cmd/.bat file is only runnable by cmd.exe, whatever shell the handler prefers
+  let useShell = shell ?? true
+
+  if (scriptShell) {
+    useShell = true
+  } else if (hasArgs) {
+    useShell = false
+  }
+
   const envFile = input.PILOT_HOOK_ENV_FILE
   const options: SpawnOptions = {
     cwd: ctx.cwd,
@@ -254,8 +258,7 @@ const runCommand = async (
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: !isWindows,
-    // A .cmd/.bat file is only runnable by cmd.exe, whatever shell the handler prefers
-    shell: scriptShell ? true : hasArgs ? false : (shell ?? true),
+    shell: useShell,
   }
   let child: ChildProcess
 

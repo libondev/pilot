@@ -31,22 +31,34 @@ export interface PanelTab {
 
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path
 
-const keyOf = (target: PanelTarget) =>
-  target.kind === 'changes'
-    ? `changes:${target.containerId}`
-    : target.kind === 'browser'
-      ? 'browser'
-      : target.kind === 'context'
-        ? `context:${target.sessionId}`
-        : `${target.kind}:${target.path}`
+const keyOf = (target: PanelTarget) => {
+  if (target.kind === 'changes') {
+    return `changes:${target.containerId}`
+  }
+
+  if (target.kind === 'browser') {
+    return 'browser'
+  }
+
+  if (target.kind === 'context') {
+    return `context:${target.sessionId}`
+  }
+
+  return `${target.kind}:${target.path}`
+}
 
 /** A view named by its resource; the changes list, the browser and context page name themselves. */
-const titleOf = (target: PanelTarget) =>
-  target.kind === 'context'
-    ? target.title
-    : target.kind === 'file' || target.kind === 'turn-diff'
-      ? baseName(target.path)
-      : ''
+const titleOf = (target: PanelTarget) => {
+  if (target.kind === 'context') {
+    return target.title
+  }
+
+  if (target.kind === 'file' || target.kind === 'turn-diff') {
+    return baseName(target.path)
+  }
+
+  return ''
+}
 
 let nextId = 0
 

@@ -1,4 +1,5 @@
 import { errorPayload } from '../../shared/core/app-error.js'
+import { causeTextOf } from '../../shared/core/guards.js'
 import { electronApi as api } from '../ipc/electron-api.js'
 import { i18n } from './index.js'
 
@@ -7,7 +8,7 @@ export const errorText = (cause: unknown): string => {
   const payload = errorPayload(cause)
 
   if (!payload) {
-    return cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : ''
+    return causeTextOf(cause)
   }
 
   const key = `errors.${payload.code}`

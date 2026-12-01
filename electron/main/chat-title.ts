@@ -4,7 +4,11 @@ import { contentText } from '@earendil-works/pi-ai'
 import { randomUUID } from 'node:crypto'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
 import { messageOf } from '../../shared/core/guards.js'
-import { atEndpointPreset, providerHeaderOverride } from '../../shared/providers/model-runtime.js'
+import {
+  atEndpointPreset,
+  modelRetryOptions,
+  providerHeaderOverride,
+} from '../../shared/providers/model-runtime.js'
 import { logWarn } from './log.js'
 import { providerFetch } from './provider-fetch.js'
 
@@ -197,6 +201,7 @@ export const suggestChatTitle = async (input: {
           signal,
           maxTokens,
           fetch: providerFetch,
+          ...modelRetryOptions,
           ...providerHeaderOverride(input.provider.headers),
         },
       )

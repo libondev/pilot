@@ -386,7 +386,7 @@ const fileOf = async (project: string, change: GitFileRequest): Promise<GitFileT
     return { ok: false, reason: 'tooLarge' }
   }
 
-  const bytes = change.status === 'deleted' ? undefined : info ? readFileSync(target) : undefined
+  const bytes = change.status === 'deleted' || !info ? undefined : readFileSync(target)
 
   if (!bytes && !original) {
     return { ok: false, reason: 'missing' }
@@ -485,14 +485,17 @@ export const gitTurnBaseline = async (roots: readonly string[]): Promise<GitTurn
   return baseline
 }
 
-const changeOf = (status: GitChangeStatus, existed: boolean): ChatFileChange['status'] =>
-  status === 'deleted'
-    ? 'deleted'
-    : existed
-      ? 'modified'
-      : status === 'added'
-        ? 'created'
-        : 'modified'
+const changeOf = (status: GitChangeStatus, existed: boolean): ChatFileChange['status'] => {
+  if (status === 'deleted') {
+    return 'deleted'
+  }
+
+  if (existed) {
+    return 'modified'
+  }
+
+  return status === 'added' ? 'created' : 'modified'
+}
 
 /**
  * The files git shows as changed since the baseline: bash, a formatter or a script, none of which

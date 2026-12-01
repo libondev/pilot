@@ -1,3 +1,5 @@
+import { causeTextOf } from './guards.js'
+
 /** Parameters a localized error message can interpolate. */
 export type ErrorParams = Record<string, string | number>
 
@@ -74,5 +76,5 @@ export const errorPayload = (cause: unknown): ErrorPayload | null => {
     return { code: cause.code, ...(cause.params ? { params: cause.params } : {}) }
   }
 
-  return payloadOf(cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '')
+  return payloadOf(causeTextOf(cause))
 }

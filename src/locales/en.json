@@ -1094,8 +1094,8 @@
       },
       "imageModel": {
         "label": "Image model",
-        "hint": "The model generate_image draws with. Mark a model as an image model in Model providers to list it here; without one, image generation cannot run.",
-        "placeholder": "Select an image model"
+        "hint": "The model generate_image draws with. Automatic uses the first image model in Model providers; mark a model there to make one available.",
+        "auto": "Automatic"
       },
       "advisorTurns": {
         "label": "Advisor context turns",
