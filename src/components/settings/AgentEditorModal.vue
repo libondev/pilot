@@ -609,7 +609,7 @@ const setInstructionScope = (value: unknown) => {
 
       <PFormItem :aria-label="t('settings.agents.tools.label')">
         <div class="flex flex-col gap-2">
-          <div class="flex items-end gap-1">
+          <div class="flex min-h-8 items-end gap-1">
             <span class="text-xs font-medium text-foreground">
               {{ t('settings.agents.tools.label') }}
             </span>

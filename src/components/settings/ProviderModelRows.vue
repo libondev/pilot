@@ -5,6 +5,7 @@ import type {
   RemoteModel,
   ThinkingLevelAliases,
 } from '../../../shared/providers/model-provider-schema.js'
+import { isNil } from 'pxd/utils/is'
 import { computed, reactive, watch } from 'vue'
 import {
   defaultModelThinkingLevels,
@@ -127,7 +128,7 @@ const fillFromCatalog = async (model: ModelDefinition) => {
     model.modalities = modalities
   }
 
-  if (model.contextWindow === undefined && model.maxTokens === undefined) {
+  if (!isImageModel(model) && isNil(model.contextWindow) && isNil(model.maxTokens)) {
     const filled = limits ?? fallbackModelLimits
 
     model.contextWindow = filled.contextWindow
@@ -375,6 +376,8 @@ const isImageModel = (model: ModelDefinition) => model.type === 'image'
 const setImageModel = (model: ModelDefinition, value: unknown) => {
   if (value === true) {
     model.type = 'image'
+    delete model.contextWindow
+    delete model.maxTokens
   } else {
     delete model.type
   }
@@ -469,9 +472,10 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
           </template>
 
           <PNumberInput
-            :model-value="model.contextWindow"
+            :model-value="isImageModel(model) ? undefined : model.contextWindow"
             :min="1"
             :controls="false"
+            :disabled="isImageModel(model)"
             thousands
             align="left"
             @update:model-value="setLimit(model, 'contextWindow', $event)"
@@ -486,9 +490,10 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
           </template>
 
           <PNumberInput
-            :model-value="model.maxTokens"
+            :model-value="isImageModel(model) ? undefined : model.maxTokens"
             :min="1"
             :controls="false"
+            :disabled="isImageModel(model)"
             thousands
             align="left"
             @update:model-value="setLimit(model, 'maxTokens', $event)"

@@ -159,11 +159,15 @@ const parseModel = (value: unknown): ModelDefinition => {
   }
 
   const name = typeof value.name === 'string' ? value.name.trim() : ''
-  const contextWindow = parsePositiveInteger(
-    value.contextWindow,
-    'models.model.contextWindowInvalid',
-  )
-  const maxTokens = parsePositiveInteger(value.maxTokens, 'models.model.maxTokensInvalid')
+  // A picture request takes a prompt and returns image bytes, so neither figure applies; the catalog
+  // publishes 0 for both, which a chat model's positive-integer check would reject.
+  const image = value.type === 'image'
+  const contextWindow = image
+    ? undefined
+    : parsePositiveInteger(value.contextWindow, 'models.model.contextWindowInvalid')
+  const maxTokens = image
+    ? undefined
+    : parsePositiveInteger(value.maxTokens, 'models.model.maxTokensInvalid')
 
   // Legacy booleans become the levels they imply; an explicit `thinkingLevels` list wins.
   if (value.reasoning !== undefined && typeof value.reasoning !== 'boolean') {
@@ -207,7 +211,7 @@ const parseModel = (value: unknown): ModelDefinition => {
   return {
     id: value.id.trim(),
     ...(name ? { name } : {}),
-    ...(value.type === 'image' ? { type: 'image' as const } : {}),
+    ...(image ? { type: 'image' as const } : {}),
     ...(isModelImageApi(value.imageApi) ? { imageApi: value.imageApi } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
