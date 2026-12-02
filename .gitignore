@@ -30,8 +30,4 @@ package-lock.json
 yarn.lock
 bun.lock
 
-**/*/layouts.d.ts
-**/*/components.d.ts
-**/*/auto-imports.d.ts
-**/*/typed-router.d.ts
 tsconfig.node.tsbuildinfo

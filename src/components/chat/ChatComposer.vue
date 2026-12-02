@@ -685,17 +685,18 @@ const sendBtnDisabled = computed(() => {
   return !chatComposer.value.trim() && !chatAttachments.value.length
 })
 
-const mainButtonProps = computed(() => ({
-  icon: true,
-  variant: 'primary',
-  // A pending stop stays clickable, so the slot draws the spinner: `loading` would disable the button.
-  title: chatWaitingForThought.value ? t('chat.stoppingThought') : undefined,
-  class:
-    chatStreaming.value || chatCompacting.value
-      ? 'text-red-900 bg-red-200 active:bg-red-500 border-red-300 hover:bg-red-400'
-      : '',
-  disabled: mainIsStop.value ? false : sendBtnDisabled.value,
-}))
+const mainButtonProps = computed(() => {
+  return {
+    icon: true,
+    variant: 'primary',
+    title: chatWaitingForThought.value ? t('chat.stoppingThought') : undefined,
+    class:
+      chatStreaming.value || chatCompacting.value
+        ? 'text-red-900 bg-red-200 active:bg-red-500 border-red-300 hover:bg-red-400'
+        : '',
+    disabled: mainIsStop.value ? false : sendBtnDisabled.value,
+  } as const
+})
 
 const actionIcon = computed(() =>
   appSettings.value.sendMode === 'queue' &&
