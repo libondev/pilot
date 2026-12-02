@@ -1,6 +1,6 @@
 {
   "name": "pilot",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "An agent that runs on your computer, on the models you bring.",
   "keywords": [
