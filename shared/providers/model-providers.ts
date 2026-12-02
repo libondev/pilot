@@ -15,6 +15,7 @@ import { describeValue, isRecord } from '../core/guards.js'
 import { isCredentialId } from '../credentials/credentials.js'
 import { patchJsonFile, readJson, dataPath } from '../storage/json-file.js'
 import {
+  isModelImageApi,
   isModelProviderAuth,
   isModelProviderProtocol,
   thinkingParamLevelValues,
@@ -158,11 +159,15 @@ const parseModel = (value: unknown): ModelDefinition => {
   }
 
   const name = typeof value.name === 'string' ? value.name.trim() : ''
-  const contextWindow = parsePositiveInteger(
-    value.contextWindow,
-    'models.model.contextWindowInvalid',
-  )
-  const maxTokens = parsePositiveInteger(value.maxTokens, 'models.model.maxTokensInvalid')
+  // A picture request takes a prompt and returns image bytes, so neither figure applies; the catalog
+  // publishes 0 for both, which a chat model's positive-integer check would reject.
+  const image = value.type === 'image'
+  const contextWindow = image
+    ? undefined
+    : parsePositiveInteger(value.contextWindow, 'models.model.contextWindowInvalid')
+  const maxTokens = image
+    ? undefined
+    : parsePositiveInteger(value.maxTokens, 'models.model.maxTokensInvalid')
 
   // Legacy booleans become the levels they imply; an explicit `thinkingLevels` list wins.
   if (value.reasoning !== undefined && typeof value.reasoning !== 'boolean') {
@@ -206,6 +211,8 @@ const parseModel = (value: unknown): ModelDefinition => {
   return {
     id: value.id.trim(),
     ...(name ? { name } : {}),
+    ...(image ? { type: 'image' as const } : {}),
+    ...(isModelImageApi(value.imageApi) ? { imageApi: value.imageApi } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(cost ? { cost } : {}),
@@ -263,7 +270,7 @@ const parseThinkingParams = (value: unknown): ProviderThinkingParams | undefined
 const headerNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
 /** Names have no case, so a second spelling replaces the first; the last one wins. */
-const parseProviderHeaders = (value: unknown): ProviderHeaders | undefined => {
+export const parseProviderHeaders = (value: unknown): ProviderHeaders | undefined => {
   if (value === undefined) {
     return undefined
   }
@@ -301,15 +308,8 @@ const parseProviderHeaders = (value: unknown): ProviderHeaders | undefined => {
   return Object.keys(headers).length > 0 ? headers : undefined
 }
 
-const parseProvider = (value: unknown): ModelProviderConfig => {
-  if (!isRecord(value)) {
-    throw new AppError('models.provider.notObject')
-  }
-
-  if (!isNonEmptyString(value.name)) {
-    throw new AppError('models.provider.nameRequired')
-  }
-
+/** The three fields a provider form and a model listing both address, validated the same way. */
+export const parseEndpoint = (value: Record<string, unknown>) => {
   if (!isNonEmptyString(value.baseUrl)) {
     throw new AppError('models.provider.baseUrlRequired')
   }
@@ -332,6 +332,20 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
     throw new AppError('models.provider.authUnknown', { auth: describeValue(auth) })
   }
 
+  return { baseUrl, protocol, auth }
+}
+
+const parseProvider = (value: unknown): ModelProviderConfig => {
+  if (!isRecord(value)) {
+    throw new AppError('models.provider.notObject')
+  }
+
+  if (!isNonEmptyString(value.name)) {
+    throw new AppError('models.provider.nameRequired')
+  }
+
+  const { baseUrl, protocol, auth } = parseEndpoint(value)
+
   if (value.thinkingFormat !== undefined) {
     throw new AppError('models.provider.thinkingFormatRemoved', undefined, {
       detail: `thinkingFormat: ${describeValue(value.thinkingFormat)}`,
@@ -340,6 +354,11 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
 
   const thinkingParams = parseThinkingParams(value.thinkingParams)
   const headers = parseProviderHeaders(value.headers)
+  const imageApi = value.imageApi
+
+  if (imageApi !== undefined && !isModelImageApi(imageApi)) {
+    throw new AppError('models.provider.imageApiUnknown', { api: describeValue(imageApi) })
+  }
 
   if (value.disabled !== undefined && typeof value.disabled !== 'boolean') {
     throw new AppError('models.provider.disabledInvalid')
@@ -363,6 +382,7 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
     auth,
     models: parseModels(value.models),
     ...(thinkingParams ? { thinkingParams } : {}),
+    ...(imageApi ? { imageApi } : {}),
     ...(headers ? { headers } : {}),
     ...(credentialId ? { credentialId } : {}),
     // Only `true` is stored: enabling a provider removes the field instead of writing `false`

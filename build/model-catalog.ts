@@ -1,4 +1,3 @@
-import type { ModelDefinition } from '../shared/providers/model-provider-schema.js'
 import type { Plugin } from 'vite-plus'
 import {
   modelCostRatesOf,
@@ -6,24 +5,15 @@ import {
   type ModelCatalogEntry,
   type ModelCatalogProvider,
 } from '../shared/providers/model-catalog.js'
-import { pickPresetModels, presetCatalogProviders } from '../shared/providers/preset-catalog.js'
 
 /** The renderer imports this id; the plugin below is its only producer. */
 export const modelCatalogModule = 'virtual:model-catalog'
 
-type Projection = {
-  /** What the model form looks limits up in. */
-  catalog: ModelCatalog
-  /** The newest models of each built-in preset, keyed by preset id. */
-  presets: Record<string, ModelDefinition[]>
-}
-
 /**
  * Reads the catalog out of `@opencode-ai/models`, which ships it as one 7 MB module of every
- * provider, price and benchmark. Limits, price and modalities leave this function per model, and the
- * preset lists are narrowed to the hand-counted few a preset starts with.
+ * provider, price and benchmark. Limits, price and modalities leave this function per model.
  */
-const project = async (): Promise<Projection> => {
+const project = async (): Promise<ModelCatalog> => {
   const { providers } = await import('@opencode-ai/models/snapshot')
   const projected: Record<string, ModelCatalogProvider> = {}
 
@@ -32,6 +22,7 @@ const project = async (): Promise<Projection> => {
 
     for (const [modelId, model] of Object.entries(provider.models)) {
       models[modelId] = {
+        name: model.name,
         context: model.limit?.context,
         output: model.limit?.output,
         cost: modelCostRatesOf(model.cost),
@@ -42,19 +33,10 @@ const project = async (): Promise<Projection> => {
     projected[id] = { api: provider.api, models }
   }
 
-  return {
-    catalog: { providers: projected },
-    presets: Object.fromEntries(
-      Object.entries(presetCatalogProviders).map(([presetId, providerId]) => [
-        presetId,
-        pickPresetModels(providers[providerId]),
-      ]),
-    ),
-  }
+  return { providers: projected }
 }
 
-const render = ({ catalog, presets }: Projection) =>
-  `export default ${JSON.stringify(catalog)}\nexport const presets = ${JSON.stringify(presets)}`
+const render = (catalog: ModelCatalog) => `export default ${JSON.stringify(catalog)}`
 
 /**
  * Serves that projection as a module the form can look models up in. The snapshot is read here, at

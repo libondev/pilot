@@ -115,6 +115,7 @@ const draftState = (
     containerId,
     agentId,
     title: '',
+    titleAuto: false,
     createdAt,
     updatedAt,
     model,

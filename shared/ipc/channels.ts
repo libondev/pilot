@@ -3,9 +3,14 @@
  * instead of an invoke with no handler never settling at runtime.
  */
 export const ipcChannels = {
+  app: {
+    version: 'app:version',
+    checkUpdate: 'app:checkUpdate',
+  },
   window: {
     setChromeColors: 'window:set-chrome-colors',
     setTrayText: 'window:set-tray-text',
+    setContextMenuText: 'window:set-context-menu-text',
   },
   // The right panel's browser: its toolbar is ours, the page is a native view beside it
   browser: {
@@ -75,6 +80,9 @@ export const ipcChannels = {
     discovered: 'instructions:discovered',
     reveal: 'instructions:reveal',
   },
+  sources: {
+    trash: 'sources:trash',
+  },
   skills: {
     pick: 'skills:pick',
     inspect: 'skills:inspect',
@@ -122,6 +130,7 @@ export const ipcChannels = {
     setDisabled: 'models:setDisabled',
     delete: 'models:delete',
     test: 'models:test',
+    list: 'models:list',
     changed: 'models:changed',
   },
   chat: {
@@ -134,8 +143,11 @@ export const ipcChannels = {
     catalog: 'chat:catalog',
     get: 'chat:get',
     image: 'chat:image',
+    imageThumb: 'chat:imageThumb',
     saveImage: 'chat:saveImage',
     copyImage: 'chat:copyImage',
+    regenerateImage: 'chat:regenerateImage',
+    cancelImageRegeneration: 'chat:cancelImageRegeneration',
     markRead: 'chat:markRead',
     setActive: 'chat:setActive',
     draft: 'chat:draft',
@@ -162,6 +174,7 @@ export const ipcChannels = {
     setEffort: 'chat:setEffort',
     refreshContext: 'chat:refreshContext',
     renameSession: 'chat:renameSession',
+    regenerateTitle: 'chat:regenerateTitle',
     archive: 'chat:archive',
     duplicate: 'chat:duplicate',
     unarchive: 'chat:unarchive',

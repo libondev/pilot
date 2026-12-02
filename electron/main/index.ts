@@ -9,6 +9,7 @@ import {
   Tray,
   ipcMain,
   type BrowserWindowConstructorOptions,
+  type MenuItemConstructorOptions,
   type WebContents,
 } from 'electron'
 import path from 'node:path'
@@ -17,7 +18,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { closeChatDatabase } from '../../shared/chat/chat-db.js'
 import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import { titleBarHeight, type ChromeColors, type TrayText } from '../../shared/ipc/ipc-api.js'
+import {
+  titleBarHeight,
+  type ChromeColors,
+  type ContextMenuText,
+  type TrayText,
+} from '../../shared/ipc/ipc-api.js'
+import { isMac, isWindows } from '../../shared/platform.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { pilotHome } from '../../shared/storage/json-file.js'
 import { registerAgents } from './agents.js'
@@ -48,11 +55,13 @@ import { currentSettings } from './settings-store.js'
 import { registerSettings } from './settings.js'
 import { disposeSkillSources } from './skill-remote.js'
 import { registerSkills } from './skills.js'
+import { registerSourceTrash } from './source-trash.js'
 import { prepareToolPath } from './tool-path.js'
 import { sweepBashScripts } from './tools/bash-windows.js'
 import { registerTools } from './tools/index.js'
 import { warmProxyEnv } from './tools/proxy-env.js'
 import { registerAgentUi } from './ui-bridge.js'
+import { registerUpdates } from './updates.js'
 import { registerWorkspaceFiles } from './workspace-files.js'
 
 declare const __APP_ID__: string
@@ -87,7 +96,7 @@ const ICON_DIR = app.isPackaged
 
 const iconFile = (size: number) => path.join(ICON_DIR, `${size}x${size}.png`)
 
-if (process.platform === 'win32') {
+if (isWindows) {
   app.setAppUserModelId(__APP_ID__)
 }
 
@@ -96,7 +105,52 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0)
 }
 
-Menu.setApplicationMenu(null)
+// macOS delivers Cmd+C/X/V through the application menu, so without one the page never sees them and
+// a packaged build has no Electron default menu to fall back on. Windows and Linux handle those keys
+// in the renderer, where a menu bar would only crowd the hidden title bar.
+const installApplicationMenu = () => {
+  if (!isMac) {
+    Menu.setApplicationMenu(null)
+    return
+  }
+
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: app.getName(),
+        submenu: [
+          { role: 'about' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit' },
+        ],
+      },
+      // Clipboard roles only: a menu accelerator never reaches the page, and the code editor and the
+      // composer own undo, redo and select-all through their own keymaps.
+      {
+        label: 'Edit',
+        submenu: [
+          { role: 'cut' },
+          { role: 'copy' },
+          { role: 'paste' },
+          { role: 'pasteAndMatchStyle' },
+        ],
+      },
+      {
+        label: 'Window',
+        submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'front' }],
+      },
+    ]),
+  )
+}
+
+installApplicationMenu()
+
+// Read on every right-click: the menu is built then, so a language change needs no rebuild
+let contextMenuText: ContextMenuText = { cut: 'Cut', copy: 'Copy', paste: 'Paste' }
 
 let win: BrowserWindow | null = null
 
@@ -145,6 +199,40 @@ app.on('web-contents-created', (_event, contents) => {
   const noVisualZoom = contents.setVisualZoomLevelLimits(1, 1)
 
   noVisualZoom.catch(() => {})
+
+  // Clipboard only: undo, redo and select-all would run as native commands and bypass the editors'
+  // own history and selection. A menu with nothing to offer stays closed.
+  contents.on('context-menu', (_menuEvent, params) => {
+    const items: MenuItemConstructorOptions[] = []
+
+    if (params.isEditable) {
+      items.push({
+        label: contextMenuText.cut,
+        enabled: params.editFlags.canCut,
+        click: () => contents.cut(),
+      })
+    }
+
+    if (params.isEditable ? params.editFlags.canCopy : params.selectionText.trim() !== '') {
+      items.push({ label: contextMenuText.copy, click: () => contents.copy() })
+    }
+
+    if (params.isEditable) {
+      items.push({
+        label: contextMenuText.paste,
+        enabled: params.editFlags.canPaste,
+        click: () => contents.paste(),
+      })
+    }
+
+    if (!items.some((item) => item.enabled !== false)) {
+      return
+    }
+
+    Menu.buildFromTemplate(items).popup({
+      window: BrowserWindow.fromWebContents(contents) ?? undefined,
+    })
+  })
 })
 
 // The page paints the caption strip itself, so the overlay stays transparent and follows the theme
@@ -209,10 +297,10 @@ const trayMenu = () =>
 
 const createTray = async () => {
   // macOS draws a 1x 16px status item; Windows and Linux scale the 32px source for their DPI.
-  const shipped = nativeImage.createFromPath(iconFile(process.platform === 'darwin' ? 16 : 32))
+  const shipped = nativeImage.createFromPath(iconFile(isMac ? 16 : 32))
   const icon = shipped.isEmpty()
     ? await app.getFileIcon(process.execPath, {
-        size: process.platform === 'darwin' ? 'small' : 'normal',
+        size: isMac ? 'small' : 'normal',
       })
     : shipped
   const created = new Tray(icon)
@@ -275,7 +363,7 @@ async function createWindow() {
   }
 
   // macOS keeps traffic lights under 'hidden'; Windows/Linux need the overlay for any controls
-  if (process.platform !== 'darwin') {
+  if (!isMac) {
     options.titleBarOverlay = titleBarOverlay(chrome.symbolColor)
   }
 
@@ -356,7 +444,7 @@ ipcMain.on(ipcChannels.window.setChromeColors, ({ sender }, chrome: unknown) => 
     return
   }
 
-  if (process.platform !== 'darwin') {
+  if (!isMac) {
     target.setTitleBarOverlay(titleBarOverlay(chrome.symbolColor))
   }
 
@@ -376,10 +464,27 @@ ipcMain.on(ipcChannels.window.setTrayText, (_event, text: unknown) => {
   tray?.setContextMenu(trayMenu())
 })
 
+const isContextMenuText = (value: unknown): value is ContextMenuText =>
+  isRecord(value) &&
+  typeof value.cut === 'string' &&
+  typeof value.copy === 'string' &&
+  typeof value.paste === 'string'
+
+// The page's context menu is drawn by the OS too, and built per right-click, so storing the text is
+// all a language change needs
+ipcMain.on(ipcChannels.window.setContextMenuText, (_event, text: unknown) => {
+  if (!isContextMenuText(text)) {
+    return
+  }
+
+  contextMenuText = text
+})
+
 void app.whenReady().then(async () => {
   prepareToolPath()
   sweepBashScripts()
   registerLogs()
+  registerUpdates()
   logInfo('app', 'started', {
     version: app.getVersion(),
     platform: process.platform,
@@ -399,6 +504,7 @@ void app.whenReady().then(async () => {
   registerSkills()
   registerAgents()
   registerCommands()
+  registerSourceTrash()
   registerWorkspaceFiles()
   registerFilePreview()
   registerGitDiff()
@@ -475,7 +581,7 @@ app.on('before-quit', (event) => {
 })
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (!isMac) {
     app.quit()
   }
 })

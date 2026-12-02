@@ -55,14 +55,21 @@ const endpointOf = (server: ServerView) =>
     ? (server.config.url ?? '')
     : [server.config.command, ...(server.config.args ?? [])].join(' ')
 
-const statusVariant = (server: ServerView) =>
-  server.status === 'ready'
-    ? 'green'
-    : server.status === 'error'
-      ? 'red'
-      : server.status === 'needs-auth' || (server.status === 'off' && !isDisabled(server))
-        ? 'amber'
-        : 'gray-subtle'
+const statusVariant = (server: ServerView) => {
+  if (server.status === 'ready') {
+    return 'green'
+  }
+
+  if (server.status === 'error') {
+    return 'red'
+  }
+
+  if (server.status === 'needs-auth' || (server.status === 'off' && !isDisabled(server))) {
+    return 'amber'
+  }
+
+  return 'gray-subtle'
+}
 
 const openCreate = () => {
   editing.value = null
@@ -116,20 +123,19 @@ const authorize = (server: ServerView) => {
   void run(server, () => authorizeMcpServer(server.id))
 }
 
-// One popover covers every row, so the row under it is tracked here
-const removing = ref<ServerView | null>(null)
+// One popover covers every row, so the row under it is tracked here; the id is kept past close
+// because the popover still renders the description through its leave transition.
+const removing = ref<string | null>(null)
 
 const confirmRemove = async () => {
-  const server = removing.value
+  const id = removing.value
 
-  removing.value = null
-
-  if (!server) {
+  if (!id) {
     return
   }
 
   try {
-    await deleteMcpServer(server.id)
+    await deleteMcpServer(id)
   } catch (cause) {
     actionError.value = errorText(cause)
   }
@@ -174,7 +180,7 @@ onMounted(() => {
         trigger-selector="[data-remove-server]"
         class="w-full"
         :heading="t('settings.mcp.deleteTitle')"
-        :description="t('settings.mcp.deleteDescription', { name: removing?.id ?? '' })"
+        :description="t('settings.mcp.deleteDescription', { name: removing ?? '' })"
         :confirm-text="t('settings.mcp.deleteConfirm')"
         :cancel-text="t('settings.mcp.cancel')"
         confirm-variant="error"
@@ -247,7 +253,7 @@ onMounted(() => {
                 :title="t('settings.mcp.delete')"
                 :aria-label="t('settings.mcp.delete')"
                 :data-agent-confirm="t('settings.mcp.deleteDescription', { name: server.id })"
-                @click="removing = server"
+                @click="removing = server.id"
               >
                 <ITablerTrash />
               </PButton>

@@ -3,7 +3,8 @@ import { Markdown } from '@comark/vue'
 import { computed } from 'vue'
 import { useThrottleMarkdownRender } from '../../composables/use-throttle-markdown-render.js'
 import { provideMarkdownStreaming } from '../../contexts/markdown.js'
-import { markdownComponents, markdownPlugins } from './markdown/index.js'
+import { markdownComponents } from './markdown/index.js'
+import { markdownOptions, markdownPlugins } from './markdown/options.js'
 
 const props = defineProps<{ value: string; streaming?: boolean; compact?: boolean }>()
 
@@ -25,6 +26,7 @@ const shown = useThrottleMarkdownRender(
         :value="shown"
         :streaming="streaming"
         :components="markdownComponents"
+        :options="markdownOptions"
         :plugins="markdownPlugins"
       />
 
@@ -166,6 +168,7 @@ const shown = useThrottleMarkdownRender(
     border: 1px solid var(--color-border);
 
     th {
+      min-width: 4rem;
       font-weight: 500;
       background-color: var(--color-gray-alpha-100);
     }

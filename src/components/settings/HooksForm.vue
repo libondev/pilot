@@ -169,8 +169,11 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
   <!-- A hook is a shell command or a prompt that runs on its own, so no field here is a preference -->
   <div class="space-y-3" :data-agent-confirm="t('settings.hooks.form.confirm')">
     <div class="grid gap-2 sm:grid-cols-2">
-      <label>
-        <span class="text-xs">{{ t(label('event')) }}</span>
+      <PFormItem>
+        <template #label>
+          <span class="text-xs text-foreground">{{ t(label('event')) }}</span>
+        </template>
+
         <PSelect
           class="w-full"
           position="bottom-end"
@@ -179,16 +182,19 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
           :aria-label="t(label('event'))"
           @update:model-value="model.event = $event as HookEvent"
         />
-      </label>
+      </PFormItem>
 
-      <label>
-        <span class="text-xs">{{ fieldLabel('group.matcher') }}</span>
+      <PFormItem>
+        <template #label>
+          <span class="text-xs text-foreground">{{ fieldLabel('group.matcher') }}</span>
+        </template>
+
         <PInput
           v-model="model.group.matcher"
           class="w-full"
           :aria-label="fieldLabel('group.matcher')"
         />
-      </label>
+      </PFormItem>
     </div>
 
     <div class="divide-y rounded-md border bg-background-100">
@@ -215,63 +221,77 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
         </div>
 
         <div class="mt-3 grid gap-2 sm:grid-cols-2">
-          <label v-if="handler.type === 'command'">
-            <span class="text-xs"
-              >{{ fieldLabel('command.command') }} <span class="text-red-900">*</span></span
-            >
+          <PFormItem v-if="handler.type === 'command'" required>
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('command.command') }}</span>
+            </template>
+
             <PInput
               v-model="handler.command"
               class="w-full"
               :aria-label="fieldLabel('command.command')"
             />
-          </label>
+          </PFormItem>
 
-          <label v-if="handler.type === 'http'">
-            <span class="text-xs"
-              >{{ fieldLabel('http.url') }} <span class="text-red-900">*</span></span
-            >
+          <PFormItem v-if="handler.type === 'http'" required>
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('http.url') }}</span>
+            </template>
+
             <PInput v-model="handler.url" class="w-full" :aria-label="fieldLabel('http.url')" />
-          </label>
+          </PFormItem>
 
           <template v-if="handler.type === 'mcp_tool'">
-            <label>
-              <span class="text-xs"
-                >{{ fieldLabel('mcp_tool.server') }} <span class="text-red-900">*</span></span
-              >
+            <PFormItem required>
+              <template #label>
+                <span class="text-xs text-foreground">{{ fieldLabel('mcp_tool.server') }}</span>
+              </template>
+
               <PInput
                 v-model="handler.server"
                 class="w-full"
                 :aria-label="fieldLabel('mcp_tool.server')"
               />
-            </label>
-            <label>
-              <span class="text-xs"
-                >{{ fieldLabel('mcp_tool.tool') }} <span class="text-red-900">*</span></span
-              >
+            </PFormItem>
+
+            <PFormItem required>
+              <template #label>
+                <span class="text-xs text-foreground">{{ fieldLabel('mcp_tool.tool') }}</span>
+              </template>
+
               <PInput
                 v-model="handler.tool"
                 class="w-full"
                 :aria-label="fieldLabel('mcp_tool.tool')"
               />
-            </label>
+            </PFormItem>
           </template>
 
-          <label v-if="handler.type === 'prompt' || handler.type === 'agent'">
-            <span class="text-xs">{{ fieldLabel('model.model') }}</span>
+          <PFormItem v-if="handler.type === 'prompt' || handler.type === 'agent'">
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('model.model') }}</span>
+            </template>
+
             <PInput
               v-model="handler.model"
               class="w-full"
               :aria-label="fieldLabel('model.model')"
             />
-          </label>
+          </PFormItem>
 
-          <label>
-            <span class="text-xs">{{ fieldLabel('common.if') }}</span>
+          <PFormItem>
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('common.if') }}</span>
+            </template>
+
             <PInput v-model="handler.if" class="w-full" :aria-label="fieldLabel('common.if')" />
-          </label>
+          </PFormItem>
 
-          <label>
-            <span class="text-xs">{{ fieldLabel('common.timeout') }}</span>
+          <PFormItem>
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('common.timeout') }}</span>
+            </template>
+
             <PNumberInput
               :model-value="handler.timeout"
               :min="0"
@@ -281,19 +301,25 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
               :aria-label="fieldLabel('common.timeout')"
               @update:model-value="setNumber(handler, 'timeout', $event)"
             />
-          </label>
+          </PFormItem>
 
-          <label>
-            <span class="text-xs">{{ fieldLabel('common.statusMessage') }}</span>
+          <PFormItem>
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('common.statusMessage') }}</span>
+            </template>
+
             <PInput
               v-model="handler.statusMessage"
               class="w-full"
               :aria-label="fieldLabel('common.statusMessage')"
             />
-          </label>
+          </PFormItem>
 
-          <label>
-            <span class="text-xs">{{ fieldLabel('common.onFailure') }}</span>
+          <PFormItem>
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('common.onFailure') }}</span>
+            </template>
+
             <PSelect
               class="w-full"
               position="bottom-end"
@@ -302,10 +328,13 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
               :aria-label="fieldLabel('common.onFailure')"
               @update:model-value="setEnum(handler, 'onFailure', $event)"
             />
-          </label>
+          </PFormItem>
 
-          <label v-if="handler.type === 'command'">
-            <span class="text-xs">{{ fieldLabel('command.shell') }}</span>
+          <PFormItem v-if="handler.type === 'command'">
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('command.shell') }}</span>
+            </template>
+
             <PSelect
               class="w-full"
               position="bottom-end"
@@ -314,7 +343,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
               :aria-label="fieldLabel('command.shell')"
               @update:model-value="setShell(handler, $event)"
             />
-          </label>
+          </PFormItem>
 
           <label class="flex items-center gap-2">
             <PToggle
@@ -344,19 +373,25 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
           </label>
         </div>
 
-        <div class="mt-3 space-y-2">
-          <label v-if="handler.type === 'command'" class="block">
-            <span class="text-xs">{{ fieldLabel('command.args') }}</span>
+        <div class="mt-3 grid gap-2">
+          <PFormItem v-if="handler.type === 'command'">
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('command.args') }}</span>
+            </template>
+
             <PTextarea
               :model-value="linesOf(handler.args)"
               :rows="3"
               :aria-label="fieldLabel('command.args')"
               @update:model-value="setLines(handler, 'args', $event)"
             />
-          </label>
+          </PFormItem>
 
-          <label v-if="handler.type === 'http'" class="block">
-            <span class="text-xs">{{ fieldLabel('http.headers') }}</span>
+          <PFormItem v-if="handler.type === 'http'">
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('http.headers') }}</span>
+            </template>
+
             <PTextarea
               :model-value="headersOf(handler)"
               :rows="3"
@@ -364,38 +399,45 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
               data-agent-secret
               @update:model-value="setHeaders(handler, $event)"
             />
-          </label>
+          </PFormItem>
 
-          <label v-if="handler.type === 'http'" class="block">
-            <span class="text-xs">{{ fieldLabel('http.allowedEnvVars') }}</span>
+          <PFormItem v-if="handler.type === 'http'">
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('http.allowedEnvVars') }}</span>
+            </template>
+
             <PTextarea
               :model-value="linesOf(handler.allowedEnvVars)"
               :rows="3"
               :aria-label="fieldLabel('http.allowedEnvVars')"
               @update:model-value="setLines(handler, 'allowedEnvVars', $event)"
             />
-          </label>
+          </PFormItem>
 
-          <label v-if="handler.type === 'mcp_tool'" class="block">
-            <span class="text-xs">{{ fieldLabel('mcp_tool.input') }}</span>
+          <PFormItem v-if="handler.type === 'mcp_tool'">
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('mcp_tool.input') }}</span>
+            </template>
+
             <PTextarea
               :model-value="inputOf(handler)"
               :rows="4"
               :aria-label="fieldLabel('mcp_tool.input')"
               @update:model-value="setInput(handler, $event)"
             />
-          </label>
+          </PFormItem>
 
-          <label v-if="handler.type === 'prompt' || handler.type === 'agent'" class="block">
-            <span class="text-xs"
-              >{{ fieldLabel('model.prompt') }} <span class="text-red-900">*</span></span
-            >
+          <PFormItem v-if="handler.type === 'prompt' || handler.type === 'agent'" required>
+            <template #label>
+              <span class="text-xs text-foreground">{{ fieldLabel('model.prompt') }}</span>
+            </template>
+
             <PTextarea
               v-model="handler.prompt"
               :rows="4"
               :aria-label="fieldLabel('model.prompt')"
             />
-          </label>
+          </PFormItem>
         </div>
       </div>
     </div>

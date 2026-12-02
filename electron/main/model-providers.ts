@@ -18,12 +18,17 @@ import {
   saveModelProvider,
   setModelProviderDisabled,
 } from '../../shared/providers/model-providers.js'
-import { createModelRuntime, providerHeaderOverride } from '../../shared/providers/model-runtime.js'
+import {
+  atEndpointPreset,
+  createModelRuntime,
+  providerHeaderOverride,
+} from '../../shared/providers/model-runtime.js'
 import { providerFailureOf } from '../../shared/providers/provider-failure.js'
 import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
 import { emitConfigChange } from './hooks/emit.js'
+import { listProviderModels, parseModelListRequest } from './model-provider-list.js'
 import { providerFetch } from './provider-fetch.js'
 
 let store: FileStore<ModelProvider[]> | undefined
@@ -109,6 +114,7 @@ const saveProviderDraft = async (
         auth: draft.auth,
         models: draft.models,
         ...(draft.thinkingParams ? { thinkingParams: draft.thinkingParams } : {}),
+        ...(draft.imageApi ? { imageApi: draft.imageApi } : {}),
         ...(draft.headers ? { headers: draft.headers } : {}),
         ...(storedCredentialId ? { credentialId: storedCredentialId } : {}),
         ...(draft.disabled === true ? { disabled: true } : {}),
@@ -169,10 +175,11 @@ const testProviderById = async (id: string): Promise<ModelProviderTestResult> =>
     throw new AppError('models.provider.notFound', { id })
   }
 
-  const definition = provider.models[0]
+  // The probe is a chat request: an image model has no reply to test it with
+  const definition = provider.models.find((model) => model.type !== 'image')
 
   if (!definition) {
-    return { ok: false, message: 'This provider has no model to test.' }
+    return { ok: false, message: 'This provider has no chat model to test.' }
   }
 
   const models = createModelRuntime([{ ...provider, disabled: false }], (entry) =>
@@ -190,7 +197,7 @@ const testProviderById = async (id: string): Promise<ModelProviderTestResult> =>
 
   try {
     const stream = models.streamSimple(
-      model,
+      atEndpointPreset(model),
       { messages: [{ role: 'user', content: probePrompt, timestamp: started }] },
       {
         maxTokens: Math.min(probeTokens, model.maxTokens),
@@ -287,4 +294,26 @@ export const registerModelProviders = () => {
   ipcMain.handle(ipcChannels.models.test, (_event, value: unknown) =>
     testProviderById(typeof value === 'string' ? value : ''),
   )
+
+  // The form may not be saved yet, so the id names a stored key when one exists and the draft's own
+  // key wins when the user has typed a replacement.
+  ipcMain.handle(ipcChannels.models.list, async (_event, value: unknown) => {
+    const request = parseModelListRequest(value)
+    let key: string | undefined
+
+    if (request.auth === 'api-key' && !request.removeApiKey) {
+      key = request.apiKey
+
+      if (!key && request.providerId) {
+        const provider = readModelProviders().find((entry) => entry.id === request.providerId)
+        const credentialId = provider?.credentialId
+
+        if (credentialId) {
+          key = await withCredentialErrorAsync(() => credentialStore.get(credentialId))
+        }
+      }
+    }
+
+    return listProviderModels(request, key, providerFetch)
+  })
 }

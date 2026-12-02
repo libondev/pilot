@@ -24,8 +24,11 @@ const labelId = useId()
           <span :id="labelId" class="text-sm text-foreground" :class="labelClass">
             {{ label }}
           </span>
-          <span v-if="labelSuffix" class="font-mono font-normal text-xs text-foreground-secondary">
-            {{ labelSuffix }}
+          <span
+            v-if="labelSuffix"
+            class="font-mono leading-none font-normal text-xs text-foreground-secondary"
+          >
+            v{{ labelSuffix }}
           </span>
 
           <InfoHint v-if="hint" :label="label" :text="hint" />

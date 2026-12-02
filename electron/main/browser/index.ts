@@ -818,8 +818,17 @@ const pushCapture = <T>(capture: Capture<T>, entry: T) => {
 }
 
 /** CDP hands values back as unknown; only a string or a number is worth printing. */
-const asText = (value: unknown, fallback = '') =>
-  typeof value === 'string' ? value : typeof value === 'number' ? String(value) : fallback
+const asText = (value: unknown, fallback = '') => {
+  if (typeof value === 'string') {
+    return value
+  }
+
+  if (typeof value === 'number') {
+    return String(value)
+  }
+
+  return fallback
+}
 
 const remoteText = (arg: unknown): string => {
   if (!isRecord(arg)) {
@@ -1643,6 +1652,9 @@ const positionOf = async (contents: WebContents, ref: string) => {
   return { x: rect.x, y: rect.y, disabled: rect.disabled === true }
 }
 
+/** CDP's `buttons` bitmask for the pressed mouse button. */
+const buttonFlags = { left: 1, right: 2, middle: 4 } as const
+
 const dispatchClick = async (
   contents: WebContents,
   x: number,
@@ -1650,7 +1662,7 @@ const dispatchClick = async (
   options: { button: 'left' | 'right' | 'middle'; count: number },
 ) => {
   const button = options.button
-  const buttons = button === 'left' ? 1 : button === 'right' ? 2 : 4
+  const buttons = buttonFlags[button]
 
   await send(contents, 'Input.dispatchMouseEvent', {
     type: 'mouseMoved',

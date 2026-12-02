@@ -30,6 +30,7 @@ const { entries, paths, error, run, add, remove, toggle } = usePathSources(
 const info = ref<Record<string, CommandSourceInfo>>({})
 const rows = ref<CommandRow[]>([])
 const query = ref('')
+const removing = ref('')
 
 const workspaces = useSettingsWorkspaces()
 
@@ -276,46 +277,60 @@ const reveal = (path: string) => {
     <div v-if="entryMatches.length" class="flex flex-col gap-1">
       <p class="text-xs text-foreground-secondary">{{ t('settings.commands.imported') }}</p>
 
-      <div class="divide-y rounded-lg border bg-background-100">
-        <SettingRow
-          v-for="entry in entryMatches"
-          :key="entry.path"
-          :label="fileNameOf(entry.path)"
-          :label-class="entry.enabled ? '' : 'line-through text-foreground-secondary'"
-          :description="sourceMetaOf(entry.path)"
-        >
-          <template #default>
-            <PToggle :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
+      <PConfirmPopover
+        trigger-selector="[data-remove-source]"
+        class="w-full"
+        :heading="t('settings.sources.removeTitle')"
+        :description="t('settings.sources.removeDescription', { name: removing })"
+        :confirm-text="t('settings.sources.removeConfirm')"
+        :cancel-text="t('settings.sources.cancel')"
+        confirm-variant="error"
+        position="bottom-end"
+        :before-confirm="() => remove(removing)"
+      >
+        <div class="divide-y w-full rounded-lg border bg-background-100">
+          <SettingRow
+            v-for="entry in entryMatches"
+            :key="entry.path"
+            :label="fileNameOf(entry.path)"
+            :label-class="entry.enabled ? '' : 'line-through text-foreground-secondary'"
+            :description="sourceMetaOf(entry.path)"
+          >
+            <template #default>
+              <PToggle :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
 
-            <PButton
-              icon-only
-              size="xs"
-              variant="ghost"
-              :title="t('settings.commands.reveal')"
-              :aria-label="t('settings.commands.reveal')"
-              @click="reveal(entry.path)"
-            >
-              <ITablerFolderOpen />
-            </PButton>
+              <PButton
+                icon-only
+                size="xs"
+                variant="ghost"
+                :title="t('settings.commands.reveal')"
+                :aria-label="t('settings.commands.reveal')"
+                @click="reveal(entry.path)"
+              >
+                <ITablerFolderOpen />
+              </PButton>
 
-            <PButton
-              icon-only
-              size="xs"
-              variant="ghost"
-              class="text-red-900"
-              :title="t('settings.commands.remove')"
-              :aria-label="t('settings.commands.remove')"
-              @click="remove(entry.path)"
-            >
-              <ITablerTrash />
-            </PButton>
-          </template>
+              <PButton
+                icon-only
+                size="xs"
+                variant="ghost"
+                class="text-red-900"
+                data-remove-source
+                :title="t('settings.commands.remove')"
+                :aria-label="t('settings.commands.remove')"
+                :data-agent-confirm="t('settings.sources.removeDescription', { name: entry.path })"
+                @click="removing = entry.path"
+              >
+                <ITablerTrash />
+              </PButton>
+            </template>
 
-          <template #note>
-            <p class="text-xs break-all text-foreground-secondary">{{ entry.path }}</p>
-          </template>
-        </SettingRow>
-      </div>
+            <template #note>
+              <p class="text-xs break-all text-foreground-secondary">{{ entry.path }}</p>
+            </template>
+          </SettingRow>
+        </div>
+      </PConfirmPopover>
     </div>
 
     <div v-if="filteredRows.length" class="flex flex-col gap-4">

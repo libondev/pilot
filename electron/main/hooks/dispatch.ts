@@ -62,6 +62,19 @@ type Job = {
   background: boolean
 }
 
+/** The input field an event's matcher compares against when the call names no tool. */
+const matcherFieldOf: Partial<Record<HookEvent, string>> = {
+  SessionStart: 'source',
+  ConfigChange: 'source',
+  PreCompact: 'trigger',
+  PostCompact: 'trigger',
+  SessionEnd: 'reason',
+  Notification: 'notification_type',
+  SubagentStart: 'agent_type',
+  SubagentStop: 'agent_type',
+  DirectoryAdded: 'path',
+}
+
 const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
   const values = [
     textOf(input.tool_name),
@@ -80,20 +93,7 @@ const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
     )
   }
 
-  const field =
-    event === 'SessionStart' || event === 'ConfigChange'
-      ? 'source'
-      : event === 'PreCompact' || event === 'PostCompact'
-        ? 'trigger'
-        : event === 'SessionEnd'
-          ? 'reason'
-          : event === 'Notification'
-            ? 'notification_type'
-            : event === 'SubagentStart' || event === 'SubagentStop'
-              ? 'agent_type'
-              : event === 'DirectoryAdded'
-                ? 'path'
-                : undefined
+  const field = matcherFieldOf[event]
 
   const value = field ? textOf(input[field]) : undefined
   return value ? [value] : []

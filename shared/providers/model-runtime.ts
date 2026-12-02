@@ -7,6 +7,8 @@ import type {
 } from './model-provider-schema.js'
 import type {
   Api,
+  ImageApi,
+  ImageModel,
   Model,
   ModelCost,
   Models,
@@ -20,9 +22,12 @@ import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messag
 import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generative-ai.lazy'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
+import { openrouterImagesApi } from '@earendil-works/pi-ai/api/openrouter-images.lazy'
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models'
 import { zeroModelCost } from './model-catalog.js'
 import { defaultModelInput, isRequestModality, modelLimitsOf } from './model-provider-schema.js'
+import { openaiImagesApi } from './openai-images.js'
+import { mergeProviderHeaders } from './provider-headers.js'
 import { detectThinkingParams } from './thinking-params.js'
 
 // Decryption is async (safeStorage offers only async calls), so a resolver may be too
@@ -99,6 +104,18 @@ const toPiModel = (
     }
   }
 
+  // pi enables Anthropic cache_control on OpenRouter only when `provider === 'openrouter'`, not for
+  // custom provider ids pointed at openrouter.ai.
+  const openRouterAnthropicCache =
+    provider.protocol === 'openai-completions' &&
+    provider.baseUrl.toLowerCase().includes('openrouter.ai') &&
+    model.id.startsWith('anthropic/')
+  const compat = {
+    // Without this the request carries the legacy token budget newer Claude releases reject.
+    ...(catalog?.compat?.forceAdaptiveThinking ? { forceAdaptiveThinking: true } : {}),
+    ...(openRouterAnthropicCache ? { cacheControlFormat: 'anthropic' as const } : {}),
+  }
+
   return {
     id: model.id,
     name: model.name ?? model.id,
@@ -111,23 +128,46 @@ const toPiModel = (
     cost: model.cost ? { ...model.cost } : noCost,
     reasoning,
     ...modelLimitsOf(model),
-    // Without this the request carries the legacy token budget newer Claude releases reject.
-    ...(catalog?.compat?.forceAdaptiveThinking ? { compat: { forceAdaptiveThinking: true } } : {}),
+    ...(Object.keys(compat).length > 0 ? { compat } : {}),
     // pi merges the level's object into the body only when that level is requested.
     ...(thinkingParams ? { samplingParamsByThinkingLevel: thinkingParams } : {}),
     ...(Object.keys(thinkingLevelMap).length > 0 ? { thinkingLevelMap } : {}),
   }
 }
 
-/** The model without per-level parameters: pi reads a request without `reasoning` as `off`. */
-export const withoutThinkingLevelParams = (model: Model<Api>): Model<Api> => {
-  if (!model.samplingParamsByThinkingLevel) {
-    return model
-  }
-
+/**
+ * The model as the endpoint's own preset sees it: no per-level parameters and, on Anthropic, no
+ * explicit off. Without `off: null` pi writes `thinking.type.disabled`, which models that require
+ * adaptive thinking reject; other protocols keep their off field, which they accept.
+ */
+export const atEndpointPreset = (model: Model<Api>): Model<Api> => {
   const { samplingParamsByThinkingLevel: _params, ...rest } = model
 
-  return rest
+  return model.api === 'anthropic-messages'
+    ? { ...rest, thinkingLevelMap: { ...model.thinkingLevelMap, off: null } }
+    : rest
+}
+
+/** An image model's wire protocol: its own choice, then the provider's, then the OpenAI-style one. */
+const imageApiOf = (provider: ModelProvider, model: ModelDefinition): ImageApi =>
+  model.imageApi ?? provider.imageApi ?? 'openai-images'
+
+const toImageModel = (provider: ModelProvider, model: ModelDefinition): ImageModel<ImageApi> => {
+  const output = (model.modalities?.output ?? []).filter(
+    (modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image',
+  )
+
+  return {
+    id: model.id,
+    name: model.name ?? model.id,
+    type: 'image',
+    api: imageApiOf(provider, model),
+    provider: provider.id,
+    baseUrl: provider.baseUrl,
+    input: (model.modalities?.input ?? []).filter(isRequestModality),
+    output: output.length > 0 ? output : ['image'],
+    cost: model.cost ? { ...model.cost } : noCost,
+  }
 }
 
 /** Explicit settings win; otherwise a known endpoint is detected, otherwise pi guesses alone. */
@@ -153,6 +193,12 @@ const providerAuth = (provider: ModelProvider, resolveKey: ProviderKeyResolver):
   },
 })
 
+/**
+ * pi retries the SDK call itself on 408/409/429/5xx and a `retry-after`, before a stream starts; a
+ * break after the first token is not retried here. Its 60s cap fails fast when the server asks longer.
+ */
+export const modelRetryOptions = { maxRetries: 2 } as const
+
 /** Last hook before dispatch; its headers win over the adapter's, but not `content-type`. */
 export const providerHeaderOverride = (
   headers: ProviderHeaders | undefined,
@@ -162,23 +208,7 @@ export const providerHeaderOverride = (
   }
 
   return {
-    transformHeaders: (assembled) => {
-      const merged: ProviderHeaders = { ...assembled }
-
-      for (const [name, value] of Object.entries(headers)) {
-        const lower = name.toLowerCase()
-
-        for (const existing of Object.keys(merged)) {
-          if (existing.toLowerCase() === lower) {
-            delete merged[existing]
-          }
-        }
-
-        merged[name] = value
-      }
-
-      return merged
-    },
+    transformHeaders: (assembled) => mergeProviderHeaders(assembled, headers),
   }
 }
 
@@ -194,6 +224,8 @@ export const createModelRuntime = (
       continue
     }
 
+    const chatModels = provider.models.filter((model) => model.type !== 'image')
+    const imageModels = provider.models.filter((model) => model.type === 'image')
     const thinkingParams = thinkingParamsOf(provider)
 
     models.setProvider(
@@ -203,8 +235,20 @@ export const createModelRuntime = (
         baseUrl: provider.baseUrl,
         ...(provider.headers ? { headers: provider.headers } : {}),
         auth: providerAuth(provider, resolveKey),
-        models: provider.models.map((model) => toPiModel(provider, model, thinkingParams)),
-        api: providerStreams(provider.protocol),
+        // Both halves share the endpoint and key: a provider may serve chat and image models at once
+        ...(chatModels.length > 0 ? { api: providerStreams(provider.protocol) } : {}),
+        ...(imageModels.length > 0
+          ? {
+              images: {
+                'openrouter-images': openrouterImagesApi(),
+                'openai-images': openaiImagesApi(),
+              },
+            }
+          : {}),
+        models: [
+          ...chatModels.map((model) => toPiModel(provider, model, thinkingParams)),
+          ...imageModels.map((model) => toImageModel(provider, model)),
+        ],
       }),
     )
   }

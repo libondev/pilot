@@ -10,14 +10,15 @@ const MIDDLE_MIN = 420
 export const usePanes = () => {
   const sidebar = useStoredPane({
     width: 'sidebarWidth',
-    collapsed: 'sidebarCollapsed',
+    foldKey: 'sidebarCollapsed',
     edge: 'leading',
     min: SIDEBAR_MIN,
   })
 
+  // The right column opens on demand, so its fold is not worth keeping across launches: every start
+  // begins folded and remembers only the width.
   const right = useStoredPane({
     width: 'rightPanelWidth',
-    collapsed: 'rightPanelCollapsed',
     edge: 'trailing',
     min: RIGHT_MIN,
   })

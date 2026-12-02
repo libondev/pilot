@@ -115,16 +115,6 @@ const run = async (action: () => Promise<void>) => {
         </div>
 
         <PButton
-          variant="primary"
-          :loading="saving"
-          :disabled="!draft.trim() || !availability.available"
-          :data-agent-confirm="t('settings.keySaveConfirm')"
-          @click="run(() => saveKey(draft.trim()))"
-        >
-          {{ saveLabel }}
-        </PButton>
-
-        <PButton
           v-if="credential"
           variant="ghost"
           class="text-red-900"
@@ -132,6 +122,16 @@ const run = async (action: () => Promise<void>) => {
           @click="run(clearKey)"
         >
           {{ removeLabel }}
+        </PButton>
+
+        <PButton
+          variant="primary"
+          :loading="saving"
+          :disabled="!draft.trim() || !availability.available"
+          :data-agent-confirm="t('settings.keySaveConfirm')"
+          @click="run(() => saveKey(draft.trim()))"
+        >
+          {{ saveLabel }}
         </PButton>
       </div>
 

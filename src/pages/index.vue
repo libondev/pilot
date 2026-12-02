@@ -68,7 +68,7 @@ const add = async (kind: 'folder' | 'workspace') => {
           v-for="container in chatContainers"
           :key="container.id"
           type="button"
-          class="w-full flex items-center gap-3 text-foreground-secondary rounded-md border bg-background-100 px-3 py-2.5 text-start hover:bg-background-200 disabled:cursor-not-allowed disabled:opacity-50"
+          class="w-full flex items-center gap-2 text-foreground-secondary rounded-md border bg-background-100 px-3 py-2.5 text-start hover:bg-background-200 disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="!container.available"
           :title="detailOf(container)"
           @click="open(container)"

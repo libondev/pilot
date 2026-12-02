@@ -106,12 +106,13 @@ export const sourcesOf = (
     return undefined
   }
 
-  const found =
-    toolName === webSearchName
-      ? searchSources(output)
-      : toolName === webFetchName
-        ? fetchSource(output)
-        : []
+  let found: ChatSource[] = []
+
+  if (toolName === webSearchName) {
+    found = searchSources(output)
+  } else if (toolName === webFetchName) {
+    found = fetchSource(output)
+  }
 
   const seen = new Set<string>()
   const unique = found.filter((source) => {

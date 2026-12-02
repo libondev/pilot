@@ -11,12 +11,16 @@ import type {
   TextContent,
   UserMessage,
 } from '@earendil-works/pi-ai'
+import { contentText } from '@earendil-works/pi-ai'
 import { estimateContextTokens } from '@earendil-works/pi-ai/utils/estimate'
-import { providerHeaderOverride } from '../../shared/providers/model-runtime.js'
-import { compactionSummaryPrefix } from './chat-compaction.js'
+import { compactionSummaryPrefix } from '../../shared/chat/compaction-chain.js'
+import {
+  atEndpointPreset,
+  modelRetryOptions,
+  providerHeaderOverride,
+} from '../../shared/providers/model-runtime.js'
 import { pruneToolResults } from './chat-prune.js'
 import { instructionFiles } from './instructions.js'
-import { textOf } from './message-text.js'
 import { providerFetch } from './provider-fetch.js'
 import { instructionsHint } from './system-prompt.js'
 
@@ -160,11 +164,16 @@ export const runAdvisor = async (input: {
     messages: [...fitted.messages, question],
   }
 
-  const stream = input.models.streamSimple(input.model, context, {
+  const stream = input.models.streamSimple(atEndpointPreset(input.model), context, {
     signal: input.signal,
-    sessionId: input.sessionId,
+    // Scoped apart from the main session so the advisor keeps its own cache affinity without
+    // colliding with the main conversation's provider thread state
+    sessionId: `${input.sessionId}:advisor`,
     fetch: providerFetch,
+    ...modelRetryOptions,
     maxTokens: Math.min(maxAnswerTokens, input.model.maxTokens),
+    // Advice is read once by the working model, not by a person: it needs judgment, not deliberation
+    reasoning: 'low',
     ...providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers),
   })
   let text = ''
@@ -188,7 +197,7 @@ export const runAdvisor = async (input: {
     throw new Error(final.errorMessage ?? 'The advisor request failed.')
   }
 
-  const answer = text.trim() || textOf(final, '\n').trim()
+  const answer = text.trim() || contentText(final.content).trim()
 
   if (!answer) {
     return { text: 'The advisor returned no guidance.', trimmed: fitted.trimmed }

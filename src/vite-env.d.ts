@@ -13,12 +13,6 @@ declare module '*.vue' {
 declare module 'virtual:model-catalog' {
   const catalog: import('../shared/providers/model-catalog.js').ModelCatalog
   export default catalog
-
-  /** The newest models of each built-in preset, keyed by preset id. */
-  export const presets: Record<
-    string,
-    import('../shared/providers/model-provider-schema.js').ModelDefinition[]
-  >
 }
 
 // The shape of the bridge is declared once, in shared/ipc/ipc-api.ts, and the preload annotates its

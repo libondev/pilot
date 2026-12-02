@@ -58,6 +58,8 @@ const commitCustomPrompt = (value: unknown) => {
 
 const workspaces = useSettingsWorkspaces()
 
+const removing = ref('')
+
 const chains = ref<InstructionChain[]>([])
 
 // Only the rows and the workspace list change what has to be measured; a toggle does not.
@@ -177,84 +179,95 @@ const headingOf = useGroupTitle()
 
     <PNote v-if="error" variant="error" :text="error" />
 
-    <PNote
-      v-if="!loading && !entries.length && !chains.length"
-      :text="t('settings.instructions.empty')"
-    />
-
-    <div v-else class="flex flex-col gap-4">
+    <div v-if="loading || entries.length || chains.length" class="flex flex-col gap-4">
       <div v-if="entries.length" class="flex flex-col gap-2">
         <h3 class="text-xs font-medium text-foreground-secondary">
           {{ headingOf(t('settings.instructions.shared'), entries.length) }}
         </h3>
 
-        <div class="divide-y w-full rounded-lg border bg-background-100">
-          <SettingRow
-            v-for="entry in entries"
-            :key="entry.path"
-            :label="nameOf(entry)"
-            :label-class="entry.enabled ? '' : 'line-through text-foreground-secondary'"
-            :description="[priorityLine(entry), metaOf(entry.path)].filter(Boolean).join(' · ')"
-          >
-            <template #badge>
-              <PBadge v-if="info[entry.path]?.available === false" variant="red-subtle">
-                {{ t('settings.instructions.missing') }}
-              </PBadge>
-            </template>
+        <PConfirmPopover
+          trigger-selector="[data-remove-source]"
+          class="w-full"
+          :heading="t('settings.sources.removeTitle')"
+          :description="t('settings.sources.removeDescription', { name: removing })"
+          :confirm-text="t('settings.sources.removeConfirm')"
+          :cancel-text="t('settings.sources.cancel')"
+          confirm-variant="error"
+          position="bottom-end"
+          :before-confirm="() => remove(removing)"
+        >
+          <div class="divide-y w-full rounded-lg border bg-background-100">
+            <SettingRow
+              v-for="entry in entries"
+              :key="entry.path"
+              :label="nameOf(entry)"
+              :label-class="entry.enabled ? '' : 'line-through text-foreground-secondary'"
+              :description="[priorityLine(entry), metaOf(entry.path)].filter(Boolean).join(' · ')"
+            >
+              <template #badge>
+                <PBadge v-if="info[entry.path]?.available === false" variant="red-subtle">
+                  {{ t('settings.instructions.missing') }}
+                </PBadge>
+              </template>
 
-            <template #default="{ labelId }">
-              <PToggle
-                class="me-1"
-                :model-value="entry.enabled"
-                :aria-labelledby="labelId"
-                @change="toggle(entry.path, $event)"
-              />
+              <template #default="{ labelId }">
+                <PToggle
+                  class="me-1"
+                  :model-value="entry.enabled"
+                  :aria-labelledby="labelId"
+                  @change="toggle(entry.path, $event)"
+                />
 
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                :title="t('settings.instructions.reveal')"
-                :aria-label="t('settings.instructions.reveal')"
-                @click="reveal(entry.path)"
-              >
-                <ITablerFolderOpen />
-              </PButton>
+                <PButton
+                  icon-only
+                  size="xs"
+                  variant="ghost"
+                  :title="t('settings.instructions.reveal')"
+                  :aria-label="t('settings.instructions.reveal')"
+                  @click="reveal(entry.path)"
+                >
+                  <ITablerFolderOpen />
+                </PButton>
 
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                :title="t('settings.preview')"
-                :aria-label="t('settings.preview')"
-                @click="preview(entry.path)"
-              >
-                <ITablerEye />
-              </PButton>
+                <PButton
+                  icon-only
+                  size="xs"
+                  variant="ghost"
+                  :title="t('settings.preview')"
+                  :aria-label="t('settings.preview')"
+                  @click="preview(entry.path)"
+                >
+                  <ITablerEye />
+                </PButton>
 
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                class="text-red-900"
-                :title="t('settings.instructions.remove')"
-                :aria-label="t('settings.instructions.remove')"
-                @click="remove(entry.path)"
-              >
-                <ITablerTrash />
-              </PButton>
-            </template>
+                <PButton
+                  icon-only
+                  size="xs"
+                  variant="ghost"
+                  class="text-red-900"
+                  data-remove-source
+                  :title="t('settings.instructions.remove')"
+                  :aria-label="t('settings.instructions.remove')"
+                  :data-agent-confirm="
+                    t('settings.sources.removeDescription', { name: entry.path })
+                  "
+                  @click="removing = entry.path"
+                >
+                  <ITablerTrash />
+                </PButton>
+              </template>
 
-            <template #note>
-              <p
-                class="text-xs break-all text-foreground-secondary"
-                :title="t('settings.instructions.priority')"
-              >
-                {{ entry.path }}
-              </p>
-            </template>
-          </SettingRow>
-        </div>
+              <template #note>
+                <p
+                  class="text-xs break-all text-foreground-secondary"
+                  :title="t('settings.instructions.priority')"
+                >
+                  {{ entry.path }}
+                </p>
+              </template>
+            </SettingRow>
+          </div>
+        </PConfirmPopover>
       </div>
 
       <div v-for="chain in chains" :key="chain.workspace.id" class="flex flex-col gap-2">
@@ -305,5 +318,7 @@ const headingOf = useGroupTitle()
         </div>
       </div>
     </div>
+
+    <PNote v-else :text="t('settings.instructions.empty')" />
   </SettingsSection>
 </template>

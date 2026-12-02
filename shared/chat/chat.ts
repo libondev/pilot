@@ -139,6 +139,11 @@ export type ChatUsageTotals = {
   cacheRead: number
   cacheWrite: number
   output: number
+  /**
+   * Image output tokens, a subset of `output`. Kept only here, not in columns of its own: pricing is
+   * the one reader, and providers that do not report the split leave it absent.
+   */
+  imageOutput?: number
   /** The same split as `ChatUsage.context`, summed the same way: one fixed part per request. */
   context?: ChatUsageContext
   /** Each request on its own, oldest first; absent on rows stored before the split was kept. */
@@ -150,6 +155,10 @@ export type ChatUsageRequest = {
   cacheRead: number
   cacheWrite: number
   output: number
+  /** The request's share of the image output, when the provider reported the split. */
+  imageOutput?: number
+  /** Set for a call a tool made: it is billed at that model's rates, not the reply's. */
+  model?: ChatModelRef
   totalTokens: number
 }
 
@@ -435,8 +444,8 @@ export type ChatMessage = {
   model?: ChatModelRef
   /** Rows written before this clock existed hold their last request alone. */
   durationMs?: number
-  /** Divides `usage.totals.output`, written across those same requests. */
-  decodeMs?: number
+  /** The endpoint's own time for the requests behind `usage.totals.output`; tool runs excluded. */
+  responseMs?: number
   ttftMs?: number
   /** The process died while streaming; the turn is never replayed as a finished answer. */
   interrupted?: boolean
@@ -455,28 +464,75 @@ export const promptTokensOf = (usage: Pick<ChatUsage, 'input' | 'cacheRead' | 'c
   usage.input + usage.cacheRead + usage.cacheWrite
 
 /**
- * In USD per million tokens. The four parts are disjoint, as pi's adapters report them, so they are
- * added rather than adjusted for one another.
+ * In USD per million tokens. Input, output and the two cache figures are disjoint, as pi's adapters
+ * report them, so they are added rather than adjusted for one another. Picture tokens are output
+ * tokens, so they carry the same price.
  */
 export const usageCostOf = (
   usage: Pick<ChatUsage, 'input' | 'output' | 'cacheRead' | 'cacheWrite'> | undefined,
   cost: ModelCostRates,
-) =>
-  usage
-    ? (usage.input * cost.input +
-        usage.output * cost.output +
-        usage.cacheRead * cost.cacheRead +
-        usage.cacheWrite * cost.cacheWrite) /
-      1_000_000
-    : 0
+) => {
+  if (!usage) {
+    return 0
+  }
+
+  return (
+    (usage.input * cost.input +
+      usage.output * cost.output +
+      usage.cacheRead * cost.cacheRead +
+      usage.cacheWrite * cost.cacheWrite) /
+    1_000_000
+  )
+}
 
 /**
- * Every request's output over the time spent writing it; undefined without a recorded generation time.
+ * What a reply cost: its own requests at the model that answered it, and every call a tool made at
+ * the model that call named. Rows from before calls carried a model are priced with the reply's.
+ */
+export const replyCostOf = (
+  usage:
+    | (Pick<ChatUsageTotals, 'input' | 'output' | 'cacheRead' | 'cacheWrite'> & {
+        requests?: readonly ChatUsageRequest[]
+      })
+    | undefined,
+  chatCost: ModelCostRates,
+  costOf: (model: ChatModelRef) => ModelCostRates,
+): number => {
+  if (!usage) {
+    return 0
+  }
+
+  const tools = (usage.requests ?? []).filter(
+    (request): request is ChatUsageRequest & { model: ChatModelRef } => request.model !== undefined,
+  )
+
+  if (tools.length === 0) {
+    return usageCostOf(usage, chatCost)
+  }
+
+  const sumOf = (field: 'input' | 'output' | 'cacheRead' | 'cacheWrite') =>
+    tools.reduce((sum, request) => sum + request[field], 0)
+  const own = {
+    input: Math.max(0, usage.input - sumOf('input')),
+    output: Math.max(0, usage.output - sumOf('output')),
+    cacheRead: Math.max(0, usage.cacheRead - sumOf('cacheRead')),
+    cacheWrite: Math.max(0, usage.cacheWrite - sumOf('cacheWrite')),
+  }
+
+  return (
+    usageCostOf(own, chatCost) +
+    tools.reduce((sum, request) => sum + usageCostOf(request, costOf(request.model)), 0)
+  )
+}
+
+/**
+ * End-to-end output speed: every request's output over the endpoint's time for those requests, tool
+ * runs excluded. Undefined without a recorded time.
  */
 export const outputRateOf = (message: ChatMessage) => {
   const output = message.usage?.totals?.output ?? message.usage?.output
 
-  return output && message.decodeMs ? output / (message.decodeMs / 1000) : undefined
+  return output && message.responseMs ? output / (message.responseMs / 1000) : undefined
 }
 
 const chatTodoStatuses = ['pending', 'in_progress', 'completed', 'canceled'] as const
@@ -491,16 +547,64 @@ export type ChatTodo = {
 }
 
 /**
- * `summary` is stored without its fixed wrapper, which the context builder adds back, so the bytes
- * the model sees stay identical between requests.
+ * One fold of the conversation's history. `summary` is stored without its fixed wrapper, which the
+ * context builder adds back, so the bytes the model sees stay identical between requests.
+ */
+export type ChatCompactionSegment = {
+  summary: string
+  /** Seq of the last stored message this segment covers. */
+  coveredSeq: number
+  /** When the segment was made; also the timestamp of the synthetic message it becomes. */
+  createdAt: string
+}
+
+/**
+ * The conversation's folded history, oldest segment first. A stored segment is never rewritten — a
+ * later compaction appends its own — because folding an earlier summary again is how early facts get
+ * squeezed out, and because untouched bytes are bytes a provider can still serve from its cache.
  */
 export type ChatContextCompaction = {
-  summary: string
-  /** Seq of the last stored message the summary covers. */
+  segments: readonly ChatCompactionSegment[]
+  /** Last seq any segment covers, so a reader folds the list by one number. */
   compactedSeq: number
-  /** When the summary was made; also the timestamp of the synthetic message it becomes. */
+  /** When the newest segment was made. */
   compactedAt: string
+  /** The whole context after the newest cut: the summaries and the messages they kept. */
   estimatedTokens: number
+}
+
+const isCompactionSegment = (value: unknown): value is ChatCompactionSegment =>
+  isRecord(value) &&
+  typeof value.summary === 'string' &&
+  typeof value.coveredSeq === 'number' &&
+  typeof value.createdAt === 'string'
+
+/**
+ * The stored record: a JSON chain, or the plain text a version before the chain wrote, which reads as
+ * the one segment it was. JSON that is not a chain is corrupt, so nothing is folded and the full
+ * history replays.
+ */
+export const parseCompactionSegments = (
+  stored: string | null,
+  fallback: { coveredSeq: number | null; createdAt: string | null },
+): ChatCompactionSegment[] | undefined => {
+  if (!stored) {
+    return undefined
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(stored)
+
+    return Array.isArray(parsed) && parsed.length && parsed.every(isCompactionSegment)
+      ? parsed
+      : undefined
+  } catch {
+    // A legacy summary is prose, not JSON
+  }
+
+  return fallback.coveredSeq !== null && fallback.createdAt
+    ? [{ summary: stored, coveredSeq: fallback.coveredSeq, createdAt: fallback.createdAt }]
+    : undefined
 }
 
 /**
@@ -522,6 +626,8 @@ export type ChatSession = {
    */
   agentId: string | null
   title: string
+  /** The title was generated from the first prompt and may still be replaced; a rename clears it. */
+  titleAuto: boolean
   createdAt: string
   updatedAt: string
   model: ChatModelRef
@@ -701,6 +807,8 @@ export type ModelChoice = {
 /** Distinct from `shared/providers/model-catalog.ts`, which describes model *limits*, not choices. */
 export type ChatModelCatalog = {
   models: ModelChoice[]
+  /** The models marked `type: 'image'`: `generate_image` draws with one of these. */
+  imageModels: ModelChoice[]
   error: string | null
 }
 
@@ -936,16 +1044,29 @@ const requestOf = (value: unknown): ChatUsageRequest | undefined => {
     return undefined
   }
 
+  const model = isRecord(value.model) ? modelRefOf(value.model) : null
+
   return {
     input: value.input,
     cacheRead: value.cacheRead,
     cacheWrite: value.cacheWrite,
     output: value.output,
+    ...(isCount(value.imageOutput) ? { imageOutput: value.imageOutput } : {}),
+    ...(model ? { model } : {}),
     totalTokens: isCount(value.totalTokens)
       ? value.totalTokens
       : value.input + value.cacheRead + value.cacheWrite + value.output,
   }
 }
+
+/** The stored spelling of a model reference; anything incomplete is no reference at all. */
+const modelRefOf = (value: Record<string, unknown>): ChatModelRef | null =>
+  typeof value.providerId === 'string' &&
+  value.providerId &&
+  typeof value.modelId === 'string' &&
+  value.modelId
+    ? { providerId: value.providerId, modelId: value.modelId }
+    : null
 
 const requestsOf = (value: unknown): ChatUsageRequest[] | undefined => {
   if (!Array.isArray(value)) {
@@ -983,6 +1104,7 @@ export const parseChatUsageTotals = (value: unknown): ChatUsageTotals | undefine
     cacheRead: parsed.cacheRead,
     cacheWrite: parsed.cacheWrite,
     output: parsed.output,
+    ...(isCount(parsed.imageOutput) ? { imageOutput: parsed.imageOutput } : {}),
     ...(context ? { context } : {}),
     ...(requests ? { requests } : {}),
   }

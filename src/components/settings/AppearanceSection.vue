@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, watch } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import { isZoomPercent, zoomPercents } from '../../../shared/settings/zoom.js'
 import {
   appSettings,
@@ -11,6 +11,8 @@ import { LOCALE_LABELS, SUPPORTED_LOCALES, isLocalePreference } from '../../i18n
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
+const { t } = useI18n()
+
 const changeReduceMotion = (value: unknown) => {
   void setSetting('reduceMotion', Boolean(value))
 }
@@ -20,6 +22,11 @@ const changeLocale = (value: unknown) => {
     void setSetting('locale', value)
   }
 }
+
+const localeOptions = computed(() => [
+  { label: t('settings.language.system'), value: 'system' },
+  ...SUPPORTED_LOCALES.map((locale) => ({ label: LOCALE_LABELS[locale], value: locale })),
+])
 
 const zoomOptions = zoomPercents.map((percent) => ({ label: `${percent}%`, value: percent }))
 
@@ -70,29 +77,20 @@ const changeFont = (name: 'uiFont' | 'codeFont', value: unknown) => {
 
       <SettingRow :label="$t('settings.language.label')">
         <template #default="{ labelId }">
-          <PToggleButtonGroup
-            size="xs"
-            :multiple="false"
+          <PSelect
+            class="w-40"
             :aria-labelledby="labelId"
             :model-value="appSettings.locale"
+            :options="localeOptions"
             @update:model-value="changeLocale"
-          >
-            <PToggleButton :label="$t('settings.language.system')" value="system" />
-
-            <PToggleButton
-              v-for="locale in SUPPORTED_LOCALES"
-              :key="locale"
-              :label="LOCALE_LABELS[locale]"
-              :value="locale"
-            />
-          </PToggleButtonGroup>
+          />
         </template>
       </SettingRow>
 
       <SettingRow :label="$t('settings.zoom.label')">
         <template #default="{ labelId }">
           <PSelect
-            class="min-w-24"
+            class="w-40"
             :aria-labelledby="labelId"
             :model-value="appSettings.zoom"
             :options="zoomOptions"

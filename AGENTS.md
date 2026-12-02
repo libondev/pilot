@@ -29,6 +29,12 @@ One sentence, a second only for a real exception.
 - `data-agent-secret`, or a password / one-time-code field, keeps a value out of `snapshot`, `query` and `act` results.
 - Do not register `registerTools` / WebMCP: that would hand the window's controls to any browser agent.
 
+## Conditions
+
+A branch pair tests the positive case: `if (ready) { ... } else { ... }`, never `if (!ready) { ... } else { ... }`; `v-if` / `v-else` follows the same rule.
+
+A conditional expression makes one choice: `a ? b : c`. When a branch needs a condition of its own, write an if/else chain (early returns in a helper), a `switch`, or a lookup table; in a template, move it into a computed. Never `a ? b : c ? d : e`.
+
 ## Comments
 
 A comment earns its place only by saying what the code cannot: a non-obvious constraint, invariant, ordering requirement, platform quirk, security boundary, or a contract another file relies on. Keep the fact, not the story.

@@ -2,7 +2,7 @@
 import type { MarkdownNode } from './node.js'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useMarkdownStreaming } from '../../../contexts/markdown.js'
-import ChatImageFigure from '../ChatImageFigure.vue'
+import ChatPicture from '../ChatPicture.vue'
 
 const props = defineProps<{ __node?: MarkdownNode }>()
 
@@ -61,7 +61,7 @@ onUnmounted(() => clearTimeout(timer))
 </script>
 
 <template>
-  <ChatImageFigure
+  <ChatPicture
     v-if="shown && !blocked"
     :src="shown"
     :alt="alt"

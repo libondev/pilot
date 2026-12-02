@@ -1,6 +1,7 @@
+import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { Toolset } from './tools/types.js'
 import { describe, expect, it } from 'vite-plus/test'
-import { buildSystemPrompt } from './system-prompt.js'
+import { buildSystemPrompt, shellPathHint } from './system-prompt.js'
 
 const baseToolset: Toolset = {
   tools: [],
@@ -11,10 +12,15 @@ const baseToolset: Toolset = {
   disabled: new Set(),
 }
 
-const prompt = (instructionScope: 'inherit' | 'isolated', skills = '', toolset = baseToolset) =>
+const prompt = (
+  instructionScope: 'inherit' | 'isolated',
+  skills = '',
+  toolset = baseToolset,
+  roots: NamedRoot[] = [],
+) =>
   buildSystemPrompt({
     blocks: { identity: 'IDENTITY RULE', reminder: 'BEHAVIOUR RULE' },
-    roots: [],
+    roots,
     instructions: [],
     skills,
     toolset,
@@ -46,6 +52,20 @@ describe('buildSystemPrompt', () => {
 
   it('adds the skills it picks to an isolated prompt', () => {
     expect(prompt('isolated', 'SKILL TEXT')).toContain('<skills>\nSKILL TEXT\n</skills>')
+  })
+
+  it('describes shell paths only for Git Bash', () => {
+    expect(shellPathHint(true)).toContain('E:/dir/file')
+    expect(shellPathHint(false)).toBe('')
+  })
+
+  it('tells a multi-folder workspace where bash starts', () => {
+    const text = prompt('inherit', '', baseToolset, [
+      { label: 'frontend', path: '/work/frontend' },
+      { label: 'backend', path: '/work/backend' },
+    ])
+
+    expect(text).toContain('bash starts in the primary folder')
   })
 
   it('keeps the tool layer for an isolated agent', () => {

@@ -1,7 +1,13 @@
 import type { ChatImage } from '../../shared/chat/chat.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
-import { maxChatImageBytes, maxChatImages } from '../../shared/chat/chat.js'
+import {
+  chatImageBytesOf,
+  isChatImageMimeType,
+  maxChatImageBytes,
+  maxChatImages,
+  maxChatImagesTotalBytes,
+} from '../../shared/chat/chat.js'
 
 export type PlannedCall = {
   call: ToolCall
@@ -139,12 +145,30 @@ export const toolImagesOf = (result: AgentToolResult<unknown>): ChatImage[] =>
 
 /**
  * A single oversized picture is left to the text that described it, and one call never carries more
- * pictures than a message could.
+ * pictures, or bytes, than a message could.
  */
-export const cappedToolImages = (images: readonly ChatImage[]): ChatImage[] =>
-  images
-    .filter((image) => Math.ceil((image.data.length * 3) / 4) <= maxChatImageBytes)
-    .slice(0, maxChatImages)
+export const cappedToolImages = (images: readonly ChatImage[]): ChatImage[] => {
+  const kept: ChatImage[] = []
+  let bytes = 0
+
+  for (const image of images) {
+    const size = chatImageBytesOf(image.data)
+
+    if (
+      !isChatImageMimeType(image.mimeType) ||
+      size > maxChatImageBytes ||
+      kept.length >= maxChatImages ||
+      bytes + size > maxChatImagesTotalBytes
+    ) {
+      continue
+    }
+
+    kept.push(image)
+    bytes += size
+  }
+
+  return kept
+}
 
 /** Said the same way whether a rule refused the call or the user did, so the model reacts the same. */
 export const deniedOutput = (tool: string) =>

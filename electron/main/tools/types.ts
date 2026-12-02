@@ -1,5 +1,6 @@
 import type { ChatAnswers, ChatQuestion, ChatTodo } from '../../../shared/chat/chat.js'
 import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
+import type { DrawImageOptions, GeneratedImages } from '../../../shared/tools/generate-image.js'
 import type { ToolGroup, ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { ResolvedPath } from './paths.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
@@ -109,6 +110,8 @@ export type ToolHost = {
   ) => Promise<WorkerResult>
   /** Consults the advisor model with the conversation so far. Absent outside a run. */
   advise?: (question: string, signal?: AbortSignal) => Promise<{ text: string; trimmed: boolean }>
+  /** Draws a picture with the configured image model. Absent when none is set up. */
+  generateImage?: (prompt: string, options: DrawImageOptions) => Promise<GeneratedImages>
   /**
    * Declarations only, so a script cannot reach another tool's `execute` and skip the gate. Absent
    * outside a run.

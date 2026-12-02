@@ -1,21 +1,13 @@
-import type {
-  ModelDefinition,
-  ProviderDraft,
-} from '../../shared/providers/model-provider-schema.js'
+import type { ProviderDraft } from '../../shared/providers/model-provider-schema.js'
 import { thinkingFormatParams } from '../../shared/providers/thinking-params.js'
 
 /**
- * Starting points for the add form: a provider without the key and id the user or main process supplies.
+ * Starting points for the add form: a provider without the key and models the user supplies. The model
+ * list is fetched from the endpoint, because a build-time guess is rarely what the account serves.
  */
-export type ProviderPreset = Omit<ProviderDraft, 'apiKey' | 'id'> & { id: string }
+export type ProviderPreset = Omit<ProviderDraft, 'apiKey' | 'models'> & { id: string }
 
-type ProviderPresetTemplate = Omit<ProviderPreset, 'models'> & { models?: ModelDefinition[] }
-
-/**
- * No entry carries a model list: it is read from the installed `@opencode-ai/models` snapshot, so a
- * preset names what the vendor serves today.
- */
-export const providerPresets: ProviderPresetTemplate[] = [
+export const providerPresets: ProviderPreset[] = [
   {
     id: 'openai',
     name: 'OpenAI',
@@ -50,6 +42,8 @@ export const providerPresets: ProviderPresetTemplate[] = [
     baseUrl: 'https://openrouter.ai/api/v1',
     protocol: 'openai-completions',
     auth: 'api-key',
+    // Its image models answer a chat completion with an `images` array, not the images endpoint
+    imageApi: 'openrouter-images',
   },
   {
     id: 'opencode',
@@ -81,8 +75,6 @@ export const providerPresets: ProviderPresetTemplate[] = [
     baseUrl: 'http://localhost:11434/v1',
     protocol: 'openai-completions',
     auth: 'none',
-    // A local server serves whatever its user pulled, so no catalog knows the ids; one is typed in
-    models: [],
   },
   {
     id: 'lmstudio',
@@ -90,26 +82,8 @@ export const providerPresets: ProviderPresetTemplate[] = [
     baseUrl: 'http://localhost:1234/v1',
     protocol: 'openai-completions',
     auth: 'none',
-    models: [],
   },
 ]
 
-let presets: Promise<Record<string, ModelDefinition[]>> | undefined
-
-/** The generated lists, loaded once: the catalog is its own chunk, needed only after a selection. */
-const presetModels = async () => {
-  presets ??= import('virtual:model-catalog').then((module) => module.presets)
-
-  return presets
-}
-
-/** The preset with its model list attached; undefined for an id this build does not ship. */
-export const loadProviderPreset = async (id: string): Promise<ProviderPreset | undefined> => {
-  const template = providerPresets.find((entry) => entry.id === id)
-
-  if (!template) {
-    return undefined
-  }
-
-  return { ...template, models: template.models ?? (await presetModels())[id] ?? [] }
-}
+export const providerPresetOf = (id: string): ProviderPreset | undefined =>
+  providerPresets.find((entry) => entry.id === id)

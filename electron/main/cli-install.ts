@@ -7,6 +7,7 @@ import process from 'node:process'
 import { promisify } from 'node:util'
 import { AppError } from '../../shared/core/app-error.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
+import { isMac, isWindows } from '../../shared/platform.js'
 import { dataDir } from '../../shared/storage/json-file.js'
 
 const run = promisify(execFile)
@@ -78,12 +79,10 @@ const pathScript = (dir: string, add: boolean) => {
 // No registry to write outside Windows, so expose a symlink in a directory that is normally already
 // on PATH
 const linkFile = () =>
-  process.platform === 'darwin'
-    ? '/usr/local/bin/pilot'
-    : path.join(os.homedir(), '.local', 'bin', 'pilot')
+  isMac ? '/usr/local/bin/pilot' : path.join(os.homedir(), '.local', 'bin', 'pilot')
 
 const exposePath = async () => {
-  if (process.platform === 'win32') {
+  if (isWindows) {
     await runCommand(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', pathScript(binDir(), true)],
@@ -92,7 +91,7 @@ const exposePath = async () => {
     return
   }
 
-  if (process.platform === 'darwin') {
+  if (isMac) {
     await runCommand(
       'osascript',
       [
@@ -110,7 +109,7 @@ const exposePath = async () => {
 }
 
 const hidePath = async () => {
-  if (process.platform === 'win32') {
+  if (isWindows) {
     await runCommand(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', pathScript(binDir(), false)],
@@ -119,7 +118,7 @@ const hidePath = async () => {
     return
   }
 
-  if (process.platform === 'darwin') {
+  if (isMac) {
     await runCommand(
       'osascript',
       ['-e', `do shell script "rm -f '${linkFile()}'" with administrator privileges`],

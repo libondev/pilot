@@ -1,4 +1,5 @@
 import type { Agent, AgentRow } from '../agents/profile.js'
+import type { UpdateCheck } from '../app/updates.js'
 import type {
   ChatAbortMode,
   ChatAnswers,
@@ -34,6 +35,8 @@ import type {
 import type { HookConfig, HookInput, HookNotice, HookRunRecord, HookState } from '../hooks/types.js'
 import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
 import type {
+  ModelListRequest,
+  ModelProviderListResult,
   ModelProvidersState,
   ModelProviderTestResult,
   ProviderDraft,
@@ -87,6 +90,9 @@ export type TurnFileBefore = {
 /** The tray menu is painted by the OS, so the renderer sends its text in the active language. */
 export type TrayText = { show: string; quit: string }
 
+/** The page's context menu is painted by the OS as well, so it takes the same route. */
+export type ContextMenuText = { cut: string; copy: string; paste: string }
+
 /** Caption strip height: the native overlay and the page that paints it must agree on it. */
 export const titleBarHeight = 40
 
@@ -97,8 +103,15 @@ export type CredentialStatus = {
 
 /** The surface the preload exposes; `src/vite-env.d.ts` puts it on `window` as optional. */
 export type ElectronApi = {
+  app: {
+    /** The version this build reports, which is the one packaged into it. */
+    version: () => Promise<string>
+    /** Asks GitHub for the latest release; `failed` when it cannot be reached. */
+    checkUpdate: () => Promise<UpdateCheck>
+  }
   setChromeColors: (colors: ChromeColors) => void
   setTrayText: (text: TrayText) => void
+  setContextMenuText: (text: ContextMenuText) => void
   /** The real path of a dropped file: the only thing a drop hands the page is a `File`. */
   getPathForFile: (file: File) => string
   /** The browser panel; `null` from a window that is not showing it. */
@@ -179,6 +192,10 @@ export type ElectronApi = {
     discovered: (workspaces: SettingsWorkspace[]) => Promise<InstructionChain[]>
     reveal: (path: string) => Promise<void>
   }
+  sources: {
+    /** Moves a listed instruction, skill or command source to the system trash; an unlisted path is refused. */
+    trash: (path: string) => Promise<void>
+  }
   skills: {
     pick: () => Promise<string[]>
     /** The skills each imported source holds, or why it holds none, in the order asked for. */
@@ -246,6 +263,8 @@ export type ElectronApi = {
     delete: (id: string) => Promise<ModelProvidersState>
     /** One tiny request through the path a chat takes; the answer is the provider's own words. */
     test: (id: string) => Promise<ModelProviderTestResult>
+    /** What the endpoint says it serves, asked before the provider may be saved. */
+    list: (request: ModelListRequest) => Promise<ModelProviderListResult>
     onChange: (callback: (state: ModelProvidersState) => void) => () => void
   }
   chat: {
@@ -263,8 +282,14 @@ export type ElectronApi = {
     get: (id: string) => Promise<ChatSessionState | null>
     /** The state carries an image part without its bytes; this fills a bubble on first draw. */
     image: (messageId: string, partId: string) => Promise<ChatImage | null>
+    /** The small copy a media strip draws; null when the row is gone or the format cannot be decoded. */
+    imageThumb: (messageId: string, partId: string) => Promise<ChatImage | null>
     saveImage: (messageId: string, partId: string) => Promise<boolean>
     copyImage: (messageId: string, partId: string) => Promise<boolean>
+    /** Re-runs one `generate_image` call and replaces the pictures it returned. */
+    regenerateImage: (messageId: string, partId: string) => Promise<void>
+    /** Stops the redraw running for one picture. */
+    cancelImageRegeneration: (messageId: string, partId: string) => Promise<void>
     markRead: (id: string) => Promise<void>
     /** The conversation a window shows, or null. Only decides whether a finishing reply is unread. */
     setActive: (id: string | null) => void
@@ -366,6 +391,8 @@ export type ElectronApi = {
     /** Drops the frozen prompt and tool list; the next run rebuilds both from current settings. */
     refreshContext: (id: string) => Promise<void>
     renameSession: (id: string, title: string) => Promise<void>
+    /** Asks the model for a new short title, even when automatic titles are off. */
+    regenerateTitle: (id: string) => Promise<void>
     /** Hides a conversation without deleting it; its messages stay stored. */
     archive: (id: string) => Promise<void>
     unarchive: (id: string) => Promise<void>

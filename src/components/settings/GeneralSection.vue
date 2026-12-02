@@ -61,6 +61,32 @@ const changeFollowUpSuggestions = (value: unknown) => {
   }
 }
 
+const changeAutoTitles = (value: unknown) => {
+  if (typeof value === 'boolean') {
+    void setSetting('autoTitles', value)
+  }
+}
+
+const titleModelOptions = computed(() => [
+  { value: '', label: t('settings.modelInherit') },
+  ...availableModels.value.map((model) => ({
+    value: modelValueOf(model),
+    label: `${model.providerName}/${model.modelName}`,
+  })),
+])
+
+const titleModelValue = computed(() => {
+  const stored = appSettings.value.titleModel
+
+  return titleModelOptions.value.some((option) => option.value === stored) ? stored : ''
+})
+
+const setTitleModel = (value: unknown) => {
+  if (typeof value === 'string') {
+    void setSetting('titleModel', value)
+  }
+}
+
 const suggestionModelOptions = computed(() => [
   { value: '', label: t('settings.modelInherit') },
   ...availableModels.value.map((model) => ({
@@ -102,7 +128,7 @@ const openLogs = () => {
         </PButton>
 
         <template #note>
-          <div class="text-xs break-all text-foreground-secondary">
+          <div class="text-xs break-all -mbs-1 text-foreground-secondary">
             {{ defaultWorkspaceDir }}
           </div>
 
@@ -168,33 +194,52 @@ const openLogs = () => {
         </template>
       </SettingRow>
 
+      <SettingRow :label="$t('settings.autoTitles.label')" :hint="$t('settings.autoTitles.hint')">
+        <template #default="{ labelId }">
+          <div class="flex items-center gap-2">
+            <PSelect
+              class="w-40"
+              filterable
+              position="bottom-end"
+              :disabled="!appSettings.autoTitles"
+              :aria-label="$t('settings.titleModel.label')"
+              :model-value="titleModelValue"
+              :options="titleModelOptions"
+              @update:model-value="setTitleModel"
+            />
+
+            <PToggle
+              :model-value="appSettings.autoTitles"
+              :aria-labelledby="labelId"
+              @change="changeAutoTitles"
+            />
+          </div>
+        </template>
+      </SettingRow>
+
       <SettingRow
         :label="$t('settings.followUpSuggestions.label')"
         :hint="$t('settings.followUpSuggestions.hint')"
       >
         <template #default="{ labelId }">
-          <PToggle
-            :model-value="appSettings.followUpSuggestions"
-            :aria-labelledby="labelId"
-            @change="changeFollowUpSuggestions"
-          />
-        </template>
-      </SettingRow>
+          <div class="flex items-center gap-2">
+            <PSelect
+              class="w-40"
+              filterable
+              position="bottom-end"
+              :disabled="!appSettings.followUpSuggestions"
+              :aria-label="$t('settings.followUpSuggestions.model.label')"
+              :model-value="suggestionModelValue"
+              :options="suggestionModelOptions"
+              @update:model-value="setSuggestionModel"
+            />
 
-      <SettingRow
-        :label="$t('settings.followUpSuggestions.model.label')"
-        :hint="$t('settings.followUpSuggestions.model.hint')"
-      >
-        <template #default="{ labelId }">
-          <PSelect
-            class="w-40"
-            filterable
-            position="bottom-end"
-            :model-value="suggestionModelValue"
-            :options="suggestionModelOptions"
-            :aria-labelledby="labelId"
-            @update:model-value="setSuggestionModel"
-          />
+            <PToggle
+              :model-value="appSettings.followUpSuggestions"
+              :aria-labelledby="labelId"
+              @change="changeFollowUpSuggestions"
+            />
+          </div>
         </template>
       </SettingRow>
 

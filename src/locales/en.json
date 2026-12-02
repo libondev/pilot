@@ -47,6 +47,8 @@
     "dropFiles": "Drop images to attach, files or folders to mention",
     "newSession": "New chat",
     "renameChat": "Rename chat",
+    "regenerateTitle": "Regenerate title",
+    "regeneratingTitle": "Generating title…",
     "renameWorkspace": "Rename workspace",
     "removeWorkspace": "Remove workspace",
     "removeWorkspaceHint": "Removes it from the sidebar; its chats move to the default workspace.",
@@ -126,7 +128,9 @@
     },
     "copy": "Copy reply",
     "sources": {
-      "title": "Sources"
+      "title": "Sources",
+      "more": "+{count} more",
+      "less": "Show less"
     },
     "nested": {
       "calls": "{count} nested call | {count} nested calls",
@@ -167,7 +171,7 @@
     },
     "mention": {
       "actions": "App actions",
-      "builtin": "Built-in",
+      "builtin": "Built-in Commands",
       "commands": "Commands",
       "search": "Filter…",
       "skills": "Skills",
@@ -253,6 +257,7 @@
     "editCancel": "Cancel",
     "editingNotice": "Editing an earlier message. Sending replaces it and everything after.",
     "regenerate": "Regenerate",
+    "cancelRegenerate": "Cancel redraw",
     "continue": "Continue writing",
     "previousVersion": "Previous version",
     "nextVersion": "Next version",
@@ -352,6 +357,8 @@
       "failureQuota": "The provider says this key is out of credit. Add credit there, or switch to another model.",
       "failureRate": "The provider is rate limiting this key. Wait a moment, then send again.",
       "failureRegion": "The provider does not serve this region, so the request was refused.",
+      "imageFailed": "The image model could not draw that picture. Try again.",
+      "imageMissing": "That image is no longer part of the conversation.",
       "imagesTooLarge": "These images are too large to send in one message. Remove one and try again.",
       "invalid": "The request was invalid.",
       "keyMissing": "No API key is saved for {provider}.",
@@ -368,6 +375,7 @@
       "runFailed": "Request failed: {message}",
       "sessionIdInvalid": "That chat id is not valid.",
       "storeFailed": "Pilot could not save that change. Try again; if it keeps happening, open the log from Settings.",
+      "titleFailed": "The title could not be generated. Try again.",
       "toolLimit": "This reply hit its tool budget with no continuations left, so it stopped."
     },
     "cli": {
@@ -464,6 +472,7 @@
         "headerNameInvalid": "The header name \"{name}\" contains characters HTTP does not allow.",
         "headerValueInvalid": "The value of header \"{name}\" must be a string.",
         "headersInvalid": "Custom headers must be a JSON object of header names to values.",
+        "imageApiUnknown": "Unknown image API: {api}.",
         "nameRequired": "Every provider needs a name.",
         "notFound": "No provider with id \"{id}\" is configured.",
         "notObject": "Each provider must be a JSON object.",
@@ -610,6 +619,19 @@
     }
   },
   "settings": {
+    "about": {
+      "version": {
+        "label": "Version",
+        "check": "Check for updates",
+        "current": "You are on the latest version.",
+        "newer": "Version {version} is available.",
+        "download": "Download",
+        "failed": "GitHub could not be reached. Try again later."
+      },
+      "repository": {
+        "label": "GitHub"
+      }
+    },
     "back": "Back",
     "pickerConfirm": "Opens the system file picker, which you have to choose in.",
     "keySaveConfirm": "Saves the key, encrypted, on this machine.",
@@ -624,12 +646,18 @@
       "label": "Warn when switching models",
       "hint": "A chat that already has messages asks first, because switching rebuilds its cache."
     },
+    "autoTitles": {
+      "label": "Auto title",
+      "hint": "Adds one short model request per new chat; a title you rename is never overwritten."
+    },
+    "titleModel": {
+      "label": "Title model"
+    },
     "followUpSuggestions": {
       "label": "Follow-up suggestions",
       "hint": "Each reply costs one short extra model request.",
       "model": {
-        "label": "Suggestion model",
-        "hint": "Defaults to the chat's model."
+        "label": "Suggestion model"
       }
     },
     "cli": {
@@ -753,7 +781,7 @@
       "missing": "Missing",
       "disabled": "Disabled",
       "injection": "Priority {n}",
-      "remove": "Remove file",
+      "remove": "Move file to trash",
       "reveal": "Show in folder",
       "shared": "All workspaces",
       "tokens": "≈ {count} token | ≈ {count} tokens",
@@ -770,7 +798,7 @@
       "imported": "Imported sources",
       "noMatch": "No commands match the search.",
       "none": "No valid commands found — a source needs .md files with a description.",
-      "remove": "Remove source",
+      "remove": "Move source to trash",
       "reveal": "Show in folder",
       "search": "Filter commands and actions by name or description",
       "shadowed": "shadowed by the app action of the same name",
@@ -812,7 +840,9 @@
       "manualOnly": "Manual only — call it as /name",
       "none": "No valid skills found — a source needs a SKILL.md or .md files with name and description frontmatter.",
       "remove": "Remove source",
-      "removeConfirm": "Stops using this source; the folder on disk stays.",
+      "removeConfirm": "Remove",
+      "removeDescription": "Stops using “{name}”; the folder on disk stays.",
+      "removeTitle": "Remove source?",
       "reveal": "Show in folder",
       "search": "Filter skills by name, description or path",
       "noMatch": "No skills match the search.",
@@ -906,6 +936,8 @@
       "form": {
         "preset": "Start from a preset",
         "presetCustom": "Custom",
+        "imageApi": "Image generation API",
+        "imageApiHint": "Only generate_image uses this; a chat model's pictures come from its own stream.",
         "auth": "Authentication",
         "authApiKey": "API key",
         "authNone": "No key (local)",
@@ -924,7 +956,6 @@
         "thinkingAlias": "Custom names and sent values",
         "thinkingLabel": "Label",
         "thinkingWire": "Sent value",
-        "thinkingWirePlaceholder": "Default",
         "apiKey": "API key",
         "apiKeyPlaceholder": "Paste the API key",
         "removeKey": "Remove saved key",
@@ -932,18 +963,26 @@
         "removeKeyPending": "The saved key will be deleted when you save.",
         "models": "Models",
         "addModel": "Add model",
+        "fetchModels": "Fetch models",
+        "noModelsFetched": "The endpoint returned no models.",
+        "searchModels": "Search or type a model ID",
         "modelId": "Model ID",
         "modelName": "Display name (optional)",
-        "contextWindow": "Context window",
-        "maxTokens": "Max output",
+        "contextWindow": "Context window (tokens)",
+        "maxTokens": "Max output (tokens)",
         "costInput": "Input (USD per 1M tokens)",
         "costOutput": "Output (USD per 1M tokens)",
         "costCacheRead": "Cache read",
         "costCacheWrite": "Cache write",
+        "imageModel": "Image model",
         "thinking": "Supports thinking",
         "thinkingLevels": "Thinking levels",
         "toggleLimits": "Limits and pricing",
         "removeModel": "Remove model"
+      },
+      "imageApis": {
+        "openai": "/images/generations",
+        "chat": "/chat/completions"
       },
       "protocols": {
         "openai": "OpenAI compatible",
@@ -964,7 +1003,16 @@
     "refresh": "Re-read from disk",
     "search": "Search settings…",
     "searchEmpty": "No settings match your search",
+    "sources": {
+      "cancel": "Cancel",
+      "removeConfirm": "Move to trash",
+      "removeDescription": "“{name}” will be removed from this list and moved to the system trash.",
+      "removeTitle": "Move to trash?"
+    },
     "sections": {
+      "about": {
+        "title": "About"
+      },
       "appearance": {
         "title": "Appearance"
       },
@@ -1046,6 +1094,11 @@
       "advisorModel": {
         "label": "Advisor model",
         "hint": "The model the advisor consults; empty uses the chat's. Every call resends the turns it reads."
+      },
+      "imageModel": {
+        "label": "Image model",
+        "hint": "The model generate_image draws with. Automatic uses the first image model in Model providers; mark a model there to make one available.",
+        "auto": "Automatic"
       },
       "advisorTurns": {
         "label": "Advisor context turns",
@@ -1257,6 +1310,10 @@
       "description": "Consult a stronger model at a decision point; it reads the whole conversation and answers with guidance.",
       "label": "Advisor (second opinion)"
     },
+    "generate_image": {
+      "description": "Draw a picture with the configured image model and show it in the reply.",
+      "label": "Generate images"
+    },
     "read": {
       "description": "Open a file, optionally a range of lines.",
       "label": "Read files"
@@ -1281,6 +1338,11 @@
       "description": "Create a file or replace all of its content.",
       "label": "Write files"
     }
+  },
+  "contextMenu": {
+    "copy": "Copy",
+    "cut": "Cut",
+    "paste": "Paste"
   },
   "tray": {
     "quit": "Quit Pilot",

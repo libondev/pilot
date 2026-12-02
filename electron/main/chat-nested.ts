@@ -115,14 +115,15 @@ export const createNestedCalls = (deps: {
         await deps.gate.run(entry, { signal })
       }
 
-      const status =
-        entry.refused === true
-          ? 'denied'
-          : signal.aborted && entry.durationMs === undefined
-            ? 'cancelled'
-            : entry.isError === true
-              ? 'error'
-              : 'ok'
+      let status: ChatNestedCall['status'] = 'ok'
+
+      if (entry.refused === true) {
+        status = 'denied'
+      } else if (signal.aborted && entry.durationMs === undefined) {
+        status = 'cancelled'
+      } else if (entry.isError === true) {
+        status = 'error'
+      }
 
       deps.show(parentId, {
         ...shown,

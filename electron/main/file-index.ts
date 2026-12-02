@@ -171,7 +171,13 @@ const rank = (entries: readonly Entry[], needle: string): Scored[] => {
     }
 
     // The whole name spelled out is a better answer than the same characters spread over the path
-    const whole = name.startsWith(needle) ? 30 : name.includes(needle) ? 14 : 0
+    let whole = 0
+
+    if (name.startsWith(needle)) {
+      whole = 30
+    } else if (name.includes(needle)) {
+      whole = 14
+    }
 
     scored.push({ entry, score: match.score + whole })
   }

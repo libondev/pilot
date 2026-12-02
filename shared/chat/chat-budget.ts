@@ -9,6 +9,8 @@ export type ContextBudget = {
   inputBudget: number
   /** Tokens the summary itself may take, paid out of the same window. */
   summaryBudget: number
+  /** What the whole summary chain may reach; the next compaction folds it into one past this. */
+  summaryLimit: number
   /** Estimated input at which a run compacts before its request. */
   trigger: number
   /** What the fixed prefix, the summary and the retained messages may add up to after a cut. */
@@ -22,6 +24,8 @@ const minReserve = 1024
 
 const reserveRatio = 0.03
 const summaryRatio = 0.05
+/** A chain may hold several segments; past this share of the window it is folded back into one. */
+const summaryChainRatio = 0.15
 const triggerRatio = 0.8
 const targetRatio = 0.6
 const minReductionRatio = 0.1
@@ -35,6 +39,7 @@ export const contextBudgetOf = (contextWindow: number, maxTokens: number): Conte
     maxTokens,
     inputBudget,
     summaryBudget: Math.max(minReserve, Math.round(inputBudget * summaryRatio)),
+    summaryLimit: Math.max(minReserve * 3, Math.round(inputBudget * summaryChainRatio)),
     trigger: Math.round(inputBudget * triggerRatio),
     target: Math.round(inputBudget * targetRatio),
     minReduction: Math.round(inputBudget * minReductionRatio),

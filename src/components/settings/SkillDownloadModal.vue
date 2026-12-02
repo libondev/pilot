@@ -156,10 +156,12 @@ const install = async () => {
     :close-on-press-escape="!installing && !scanning"
   >
     <div class="space-y-4">
-      <label class="block">
-        <span class="mbe-1.5 block text-xs font-medium text-foreground">
-          {{ t('settings.skills.download.source') }}
-        </span>
+      <PFormItem>
+        <template #label>
+          <span class="text-xs font-medium text-foreground">
+            {{ t('settings.skills.download.source') }}
+          </span>
+        </template>
 
         <div class="flex items-center gap-2">
           <PInput
@@ -174,24 +176,28 @@ const install = async () => {
             {{ t('settings.skills.download.check') }}
           </PButton>
         </div>
-      </label>
+      </PFormItem>
 
-      <div class="grid grid-cols-2 gap-3">
-        <label class="block">
-          <span class="mbe-1.5 block text-xs font-medium text-foreground">
-            {{ t('settings.skills.download.scope') }}
-          </span>
+      <div class="grid gap-2 sm:grid-cols-2">
+        <PFormItem>
+          <template #label>
+            <span class="text-xs font-medium text-foreground">
+              {{ t('settings.skills.download.scope') }}
+            </span>
+          </template>
 
           <PSelect v-model="scope" class="w-full" :options="scopeOptions" />
-        </label>
+        </PFormItem>
 
-        <label v-if="scope === 'workspace'" class="block">
-          <span class="mbe-1.5 block text-xs font-medium text-foreground">
-            {{ t('settings.skills.download.workspace') }}
-          </span>
+        <PFormItem v-if="scope === 'workspace'">
+          <template #label>
+            <span class="text-xs font-medium text-foreground">
+              {{ t('settings.skills.download.workspace') }}
+            </span>
+          </template>
 
           <PSelect v-model="workspaceId" class="w-full" :options="workspaceOptions" />
-        </label>
+        </PFormItem>
       </div>
 
       <p v-if="scope === 'workspace' && roots.length > 1" class="text-xs text-foreground-secondary">

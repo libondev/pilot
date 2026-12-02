@@ -32,7 +32,7 @@ import {
   isWebSearchProvider,
   webSearchProviders,
 } from '../../../shared/tools/web-search.js'
-import { availableModels } from '../../composables/chat/catalog.js'
+import { availableImageModels, availableModels } from '../../composables/chat/catalog.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { errorText } from '../../i18n/errors.js'
@@ -286,7 +286,24 @@ const knownModel = (stored: string) =>
 const subagentModelValue = computed(() => knownModel(appSettings.value.toolsSubagentModel))
 const advisorModelValue = computed(() => knownModel(appSettings.value.toolsAdvisorModel))
 
-const setModelSetting = (key: 'toolsSubagentModel' | 'toolsAdvisorModel', value: unknown) => {
+const imageModelOptions = computed(() => [
+  { value: '', label: t('settings.tools.imageModel.auto') },
+  ...availableImageModels.value.map((model) => ({
+    value: modelValueOf(model),
+    label: `${model.providerName}/${model.modelName}`,
+  })),
+])
+
+const imageModelValue = computed(() =>
+  imageModelOptions.value.some((option) => option.value === appSettings.value.toolsImageModel)
+    ? appSettings.value.toolsImageModel
+    : '',
+)
+
+const setModelSetting = (
+  key: 'toolsSubagentModel' | 'toolsAdvisorModel' | 'toolsImageModel',
+  value: unknown,
+) => {
   if (typeof value === 'string') {
     void setSetting(key, value)
   }
@@ -412,6 +429,22 @@ const revoke = (rule: ApprovalRule) => {
         </template>
       </SettingRow>
       <SettingRow
+        :label="t('settings.tools.imageModel.label')"
+        :hint="t('settings.tools.imageModel.hint')"
+      >
+        <template #default="{ labelId }">
+          <PSelect
+            class="w-40"
+            filterable
+            position="bottom-end"
+            :model-value="imageModelValue"
+            :options="imageModelOptions"
+            :aria-labelledby="labelId"
+            @update:model-value="(value) => setModelSetting('toolsImageModel', value)"
+          />
+        </template>
+      </SettingRow>
+      <SettingRow
         :label="t('settings.tools.maxRounds.label')"
         :hint="t('settings.tools.maxRounds.hint')"
       >
@@ -509,13 +542,9 @@ const revoke = (rule: ApprovalRule) => {
       </h3>
 
       <div
-        v-if="!appSettings.toolApprovals.length"
-        class="rounded-lg border bg-background-100 p-3 text-[13px] text-foreground-secondary"
+        v-if="appSettings.toolApprovals.length"
+        class="divide-y rounded-lg border bg-background-100"
       >
-        {{ t('settings.tools.approvals.empty') }}
-      </div>
-
-      <div v-else class="divide-y rounded-lg border bg-background-100">
         <SettingRow
           v-for="rule in appSettings.toolApprovals"
           :key="`${rule.tool}\n${rule.arg}`"
@@ -528,6 +557,13 @@ const revoke = (rule: ApprovalRule) => {
             </PButton>
           </template>
         </SettingRow>
+      </div>
+
+      <div
+        v-else
+        class="rounded-lg border bg-background-100 p-3 text-[13px] text-foreground-secondary"
+      >
+        {{ t('settings.tools.approvals.empty') }}
       </div>
     </div>
 

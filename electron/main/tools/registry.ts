@@ -7,6 +7,7 @@ import { builtinModules } from './builtins.js'
 import { codemodeModule } from './codemode.js'
 import { exploreModule } from './explore.js'
 import { findModule } from './find.js'
+import { generateImageModule } from './generate-image.js'
 import { pilotConfigModule } from './pilot-config.js'
 import { pilotUiModule } from './pilot-ui.js'
 import { todoListModule } from './todo-list.js'
@@ -33,6 +34,7 @@ const builtinToolModules: readonly ToolModule[] = [
   exploreModule,
   workerModule,
   advisorModule,
+  generateImageModule,
 ]
 
 export const toolModules = (): readonly ToolModule[] => [...builtinToolModules, ...mcpToolModules()]

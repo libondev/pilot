@@ -25,10 +25,10 @@ Download the installer for your platform from [Releases](https://github.com/libo
 
 | platform | artifact |
 | --- | --- |
-| Windows (x64) | `pilot-Windows-<version>-Setup.exe` |
-| macOS (Apple silicon) | `pilot-Mac-<version>-arm64-Installer.dmg` |
-| macOS (Intel) | `pilot-Mac-<version>-x64-Installer.dmg` |
-| Linux (x64) | `pilot-Linux-<version>.AppImage` |
+| Windows (x64) | `Pilot-Windows-<version>-Setup.exe` |
+| macOS (Apple silicon) | `Pilot-Mac-<version>-arm64-Installer.dmg` |
+| macOS (Intel) | `Pilot-Mac-<version>-x64-Installer.dmg` |
+| Linux (x64) | `Pilot-Linux-<version>.AppImage` |
 
 Builds are not code-signed, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
 

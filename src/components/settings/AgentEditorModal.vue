@@ -48,13 +48,17 @@ const skills = ref<SkillRow[]>([])
 const isNew = computed(() => !props.agent)
 const writable = computed(() => props.agent?.writable !== false)
 const deletable = computed(() => props.agent?.source === 'global' && props.agent.writable)
-const title = computed(() =>
-  isNew.value
-    ? t('settings.agents.addTitle')
-    : writable.value
-      ? t('settings.agents.editTitle')
-      : t('settings.agents.viewTitle'),
-)
+const title = computed(() => {
+  if (isNew.value) {
+    return t('settings.agents.addTitle')
+  }
+
+  if (writable.value) {
+    return t('settings.agents.editTitle')
+  }
+
+  return t('settings.agents.viewTitle')
+})
 
 const scopeOptions = computed(() => [
   { value: 'global', label: t('settings.agents.target.global') },
@@ -115,11 +119,14 @@ const prepare = async () => {
   const presetKnown = props.workspaces.some((entry) => entry.id === presetWorkspace)
 
   scope.value = presetKnown ? 'workspace' : 'global'
-  workspaceId.value = presetKnown
-    ? (presetWorkspace ?? '')
-    : known
-      ? (recent ?? '')
-      : (props.workspaces[0]?.id ?? '')
+
+  if (presetKnown) {
+    workspaceId.value = presetWorkspace ?? ''
+  } else if (known) {
+    workspaceId.value = recent ?? ''
+  } else {
+    workspaceId.value = props.workspaces[0]?.id ?? ''
+  }
 
   if (!api) {
     return
@@ -332,12 +339,13 @@ const toolModeOf = (name: string) => {
 /** Locked tools are always available; every other mode is the agent's choice, global off included. */
 const isReadOnly = (row: ToolInfo) => row.locked === true
 
-const hintOf = (row: ToolInfo) =>
-  row.locked
-    ? t('settings.tools.locked')
-    : row.mode === 'off'
-      ? t('settings.agents.tools.offOverridable')
-      : ''
+const hintOf = (row: ToolInfo) => {
+  if (row.locked) {
+    return t('settings.tools.locked')
+  }
+
+  return row.mode === 'off' ? t('settings.agents.tools.offOverridable') : ''
+}
 
 const shownModeOf = (row: ToolInfo) => (row.locked ? 'always' : toolModeOf(row.name))
 
@@ -437,7 +445,7 @@ const setInstructionScope = (value: unknown) => {
     :close-on-press-escape="!saving"
   >
     <PForm v-if="draft" :model="draft" :disabled="!writable" class="space-y-4 -me-1.5">
-      <div v-if="isNew" class="grid grid-cols-2 gap-3">
+      <div v-if="isNew" class="grid gap-2 sm:grid-cols-2">
         <PFormItem>
           <template #label>
             <span class="text-xs font-medium text-foreground">
@@ -468,7 +476,7 @@ const setInstructionScope = (value: unknown) => {
 
       <PNote v-if="workspaceMissing" :text="t('settings.agents.target.workspaceMissing')" />
 
-      <div class="grid gap-4 sm:grid-cols-2">
+      <div class="grid gap-2 sm:grid-cols-2">
         <PFormItem>
           <template #label>
             <span class="flex items-center gap-1 text-xs font-medium text-foreground">
@@ -549,7 +557,7 @@ const setInstructionScope = (value: unknown) => {
         />
       </PFormItem>
 
-      <div class="grid gap-4 sm:grid-cols-2">
+      <div class="grid gap-2 sm:grid-cols-2">
         <PFormItem>
           <template #label>
             <span class="flex items-center gap-1 text-xs font-medium text-foreground">
@@ -601,7 +609,7 @@ const setInstructionScope = (value: unknown) => {
 
       <PFormItem :aria-label="t('settings.agents.tools.label')">
         <div class="flex flex-col gap-2">
-          <div class="flex items-end gap-1">
+          <div class="flex min-h-8 items-end gap-1">
             <span class="text-xs font-medium text-foreground">
               {{ t('settings.agents.tools.label') }}
             </span>

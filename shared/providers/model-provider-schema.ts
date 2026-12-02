@@ -65,6 +65,20 @@ export const isRequestModality = (value: unknown): value is RequestModality =>
 /** What a model whose input was never recorded is assumed to accept. */
 export const defaultModelInput: readonly RequestModality[] = requestModalities
 
+/**
+ * The image wire protocols implemented: a chat completion that carries an image modality, and the
+ * OpenAI-style `POST <baseUrl>/images/generations`.
+ */
+export const modelImageApis = ['openrouter-images', 'openai-images'] as const
+
+export type ModelImageApi = (typeof modelImageApis)[number]
+
+/** What a provider or model gets when it names none: the OpenAI-style endpoint most gateways copy. */
+export const defaultImageApi: ModelImageApi = 'openai-images'
+
+export const isModelImageApi = (value: unknown): value is ModelImageApi =>
+  typeof value === 'string' && (modelImageApis as readonly string[]).includes(value)
+
 export type ModelDefinition = {
   /** Model id sent to the provider. */
   id: string
@@ -74,6 +88,13 @@ export type ModelDefinition = {
   maxTokens?: number
   /** USD per million tokens. Absent means no known price, which the runtime reads as zero. */
   cost?: ModelCostRates
+  /**
+   * `image` marks a model that is asked for a picture instead of a reply. It never joins a chat's
+   * model list; `generate_image` reaches it through an image API.
+   */
+  type?: 'image'
+  /** Which image API answers; absent uses the provider's, and then `openai-images`. */
+  imageApi?: ModelImageApi
   /**
    * The thinking stops the model offers in scale order. `off` present means the endpoint can be
    * switched off; absent or empty hides the slider. `max` is the tier past `high`.
@@ -98,6 +119,8 @@ export type ModelProviderConfig = {
    * endpoint detection in thinking-params.ts.
    */
   thinkingParams?: ProviderThinkingParams
+  /** The image API its image models speak unless a model overrides it; absent means `openai-images`. */
+  imageApi?: ModelImageApi
   /** Name of the entry in secrets.json, not the key itself; never inferred from `id`. */
   credentialId?: string
   /** `true` parks the provider without deleting it; absent means enabled. */
@@ -132,6 +155,30 @@ export type ModelProviderTestResult =
   | { ok: true; model: string; ms: number }
   | { ok: false; message: string; reason?: ModelProviderTestFailure }
 
+export type RemoteModel = {
+  id: string
+  name?: string
+  /** USD per million tokens. */
+  cost?: ModelCostRates
+}
+
+export type ModelProviderListResult =
+  | { ok: true; models: RemoteModel[] }
+  | { ok: false; message: string; reason?: ModelProviderTestFailure }
+
+export type ModelListRequest = {
+  /** The saved provider whose key signs the request when `apiKey` is blank. */
+  providerId?: string
+  baseUrl: string
+  protocol: ModelProviderProtocol
+  auth: ModelProviderAuth
+  headers?: ProviderHeaders
+  /** A key typed into the form and not saved yet. */
+  apiKey?: string
+  /** A pending removal: the stored key must not be used instead. */
+  removeApiKey?: boolean
+}
+
 export type ProviderDraft = {
   /** Absent when creating; the main process generates a stable id. */
   id?: string
@@ -140,6 +187,8 @@ export type ProviderDraft = {
   protocol: ModelProviderProtocol
   auth: ModelProviderAuth
   thinkingParams?: ProviderThinkingParams
+  /** The image API this provider's image models speak; the editor always writes one. */
+  imageApi?: ModelImageApi
   headers?: ProviderHeaders
   /** Copied from the edited provider so an edit does not switch a disabled provider back on. */
   disabled?: boolean
