@@ -1,6 +1,6 @@
 /**
- * The slice of the models.dev catalog the app reads: limits, prices and modalities the provider form
- * fills in. build/model-catalog.ts projects it at build time and the renderer receives this shape.
+ * The slice of the models.dev catalog the app reads: names, limits, prices and modalities the provider
+ * form fills in. build/model-catalog.ts projects it at build time and the renderer receives this shape.
  */
 /**
  * Modalities exactly as the catalog publishes them ("text", "image", "pdf"…); a new one needs no
@@ -48,6 +48,7 @@ export const modelCostRatesOf = (
     : undefined
 
 export type ModelCatalogEntry = {
+  readonly name?: string
   /** Context window in tokens; absent when the catalog has no figure. */
   readonly context?: number
   readonly output?: number

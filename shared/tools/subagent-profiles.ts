@@ -1,4 +1,5 @@
 import type { ToolMode } from './tool-catalog.js'
+import type { ThinkingLevel } from '@earendil-works/pi-ai'
 
 /** The side agents that run in a context of their own. `advisor` is not one: it has no tool loop. */
 export const subagentKinds = ['explore', 'worker'] as const
@@ -16,6 +17,8 @@ export type SubagentProfile = {
   maxSteps: number
   maxToolCalls: number
   defaultMode: ToolMode
+  /** Set only where the job is mechanical; absent keeps the endpoint's own level for real work. */
+  reasoning?: ThinkingLevel
 }
 
 export const subagentProfiles: Record<SubagentKind, SubagentProfile> = {
@@ -27,6 +30,8 @@ export const subagentProfiles: Record<SubagentKind, SubagentProfile> = {
     maxSteps: 12,
     maxToolCalls: 24,
     defaultMode: 'always',
+    // Finding and quoting files is a search, not a decision; the parent does the thinking
+    reasoning: 'low',
   },
   worker: {
     kind: 'worker',

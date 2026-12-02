@@ -1,10 +1,12 @@
 import type { ContextBudget } from '../../shared/chat/chat-budget.js'
 import type {
+  ChatCompactionSegment,
   ChatContextCompaction,
   ChatMessage,
   ChatPicture,
   ChatSession,
 } from '../../shared/chat/chat.js'
+import type { SummaryMode } from '../../shared/chat/compaction-chain.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { TranscriptReadOptions } from './chat-transcript.js'
 import type {
@@ -25,6 +27,7 @@ import {
 } from '@earendil-works/pi-ai/utils/estimate'
 import { updateSessionCompaction } from '../../shared/chat/chat-store.js'
 import { outputImagePartsOf } from '../../shared/chat/chat.js'
+import { chainAfter, summaryMessage, summaryPlanOf } from '../../shared/chat/compaction-chain.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { defaultModelInput } from '../../shared/providers/model-provider-schema.js'
 import {
@@ -140,21 +143,6 @@ const transcriptFrom = (
   return { messages, tokensBySeq }
 }
 
-/** The advisor recognises it to keep the summary when it cuts to the newest turns. */
-export const compactionSummaryPrefix =
-  'The conversation history before this point was compacted into the following summary:'
-
-/**
- * The wrapper makes the model read it as history rather than a request. Its timestamp is the stored
- * compaction time, never `Date.now()`: the bytes must be identical between turns, and an older anchor
- * stops counting in the estimate.
- */
-const summaryMessage = (compaction: ChatContextCompaction): UserMessage => ({
-  role: 'user',
-  content: `${compactionSummaryPrefix}\n\n<summary>\n${compaction.summary}\n</summary>`,
-  timestamp: Date.parse(compaction.compactedAt) || 0,
-})
-
 /**
  * Two user messages in a row read to the model like one was never seen. Claude Code writes the same
  * sentinel; text and timestamp are deterministic, so the prefix stays cacheable.
@@ -247,8 +235,10 @@ export const estimateContextTokensFromAnchor = (
 type CutPlan = {
   /** Last seq the summary would cover. */
   cutSeq: number
-  /** Estimated context right after the cut, with `summaryBudget` standing in for the summary. */
+  /** Estimated context right after the cut, with the summary chain standing in for it. */
   estimateAfter: number
+  /** What that chain will cost: the segments that stay, plus the new one. */
+  summaryTokens: number
 }
 
 type CutInput = {
@@ -258,6 +248,8 @@ type CutInput = {
   compactedSeq: number
   fixed: FixedTokens
   budget: ContextBudget
+  /** What the summaries will cost after the cut: the chain that stays, plus the new segment. */
+  summaryTokens: number
   estimateBefore: number
 }
 
@@ -304,10 +296,11 @@ const afterCutTokens = (fixed: FixedTokens, summaryTokens: number, retained: num
  * would not pay for itself.
  */
 const planCut = (input: CutInput): CutPlan | null => {
-  const { messages, tokensBySeq, compactedSeq, fixed, budget, estimateBefore } = input
+  const { messages, tokensBySeq, compactedSeq, fixed, budget, summaryTokens, estimateBefore } =
+    input
   const starts = turnStarts(messages)
   const price = (fromIndex: number) =>
-    afterCutTokens(fixed, budget.summaryBudget, retainedTokens(messages, tokensBySeq, fromIndex))
+    afterCutTokens(fixed, summaryTokens, retainedTokens(messages, tokensBySeq, fromIndex))
 
   // The newest turn with a complete reply; a pending prompt of a just-started run sits after it, so
   // the same cut keeps that too
@@ -355,7 +348,7 @@ const planCut = (input: CutInput): CutPlan | null => {
     return null
   }
 
-  return { cutSeq, estimateAfter }
+  return { cutSeq, estimateAfter, summaryTokens }
 }
 
 /** The context size after a real summary replaced the cut range, measured without an anchor. */
@@ -378,7 +371,40 @@ const estimateAfterCompaction = (
 
 // --- summary -------------------------------------------------------------------------------------
 
-const summaryInstruction = (session: ChatSession, summaryBudget: number, strict: boolean) => {
+const replyOnly =
+  'Do not continue the conversation, do not answer anything in it, and do not call a tool: reply with the summary only.'
+
+/**
+ * The opening says which range to fold. With a chain, the stored summaries are already folded and are
+ * left alone: the model reads them only because they are part of the prompt the conversation sends.
+ */
+const summaryOpening = (mode: SummaryMode, again: boolean) => {
+  if (mode === 'fold') {
+    return [
+      'Everything above is conversation history that has to be folded into one summary. The history already starts with earlier summaries: merge them with the newer messages into a single one, and do not repeat or quote them as sections of their own.',
+      replyOnly,
+    ]
+  }
+
+  if (again) {
+    return [
+      'The messages above, after the last <summary> block, have to be folded into one summary. The blocks themselves are already folded and are kept exactly as they are: do not repeat, shorten, quote or merge them.',
+      replyOnly,
+    ]
+  }
+
+  return [
+    'Everything above is conversation history that has to be folded into one summary.',
+    replyOnly,
+  ]
+}
+
+const summaryInstruction = (
+  session: ChatSession,
+  summaryBudget: number,
+  strict: boolean,
+  mode: SummaryMode,
+) => {
   // The plan is an input to the summary, not part of it: a todo update must not change the summary
   const plan = session.todos.length
     ? [
@@ -388,15 +414,12 @@ const summaryInstruction = (session: ChatSession, summaryBudget: number, strict:
     : ''
 
   return [
-    'Everything above is conversation history that has to be folded into one summary. Do not continue the conversation, do not answer anything in it, and do not call a tool: reply with the summary only.',
+    ...summaryOpening(mode, session.compaction !== undefined),
     ...(strict
       ? [
           'The tool declarations above are there only to keep this request identical to the conversation. Calling any tool is forbidden; its result would be discarded.',
         ]
       : []),
-    session.compaction
-      ? 'The history above already starts with the previous version of this same summary. Merge it with the newer messages into a single summary; do not repeat it or quote it as a section of its own.'
-      : '',
     'Keep: what the user is trying to do, their constraints and stated preferences; decisions already made and why; what is finished, what is still open and the next step; files, symbols and configuration that were changed; conclusions of tool calls that matter later; test and build results including failures; paths, URLs and identifiers needed later; unresolved problems.',
     'Drop: repeated chatter, file contents and command output that can be read again, tool schemas and search results, abandoned attempts, secrets and tokens.',
     plan,
@@ -428,10 +451,11 @@ const requestSummary = async (
   input: CompactionInput,
   messages: readonly Message[],
   strict: boolean,
+  mode: SummaryMode,
 ): Promise<AssistantMessage | { failed: CompactionFailure; detail?: string }> => {
   const instruction: UserMessage = {
     role: 'user',
-    content: summaryInstruction(input.session, input.budget.summaryBudget, strict),
+    content: summaryInstruction(input.session, input.budget.summaryBudget, strict, mode),
     timestamp: Date.now(),
   }
   const context: Context = {
@@ -450,6 +474,8 @@ const requestSummary = async (
       ...modelRetryOptions,
       // Without an explicit cap a long summary is cut at the model default and lands in `length`
       maxTokens: Math.min(input.budget.summaryBudget, input.model.maxTokens),
+      // Folding history into notes is mechanical work; the reasoning tokens would bill as output
+      reasoning: 'low',
       ...providerHeaderOverride(input.provider.headers),
     })
 
@@ -499,7 +525,11 @@ const requestSummary = async (
  * A summary request is a byte-for-byte prefix of the request the conversation sends anyway, so only the
  * last instruction is new and everything before it comes from the provider's cache.
  */
-const runSummary = async (input: CompactionInput, plan: CutPlan): Promise<SummaryRun> => {
+const runSummary = async (
+  input: CompactionInput,
+  plan: CutPlan,
+  mode: SummaryMode,
+): Promise<SummaryRun> => {
   const { session, provider } = input
   const from = session.compaction?.compactedSeq ?? 0
   let cutSeq = plan.cutSeq
@@ -508,11 +538,11 @@ const runSummary = async (input: CompactionInput, plan: CutPlan): Promise<Summar
   let requested = false
 
   for (;;) {
-    // The run's own replay, including repaired prompts and per-turn context messages
-    const messages = contextMessages(session, provider, cutSeq)
+    // The run's own replay, including repaired prompts, per-turn context and any stored prune boundary
+    const messages = contextMessages(session, provider, cutSeq, input.pruneBefore)
     attempts += 1
 
-    const result = await requestSummary(input, messages, strict)
+    const result = await requestSummary(input, messages, strict, mode)
 
     if (!('failed' in result)) {
       const text = unwrapSummary(contentText(result.content))
@@ -542,11 +572,11 @@ const runSummary = async (input: CompactionInput, plan: CutPlan): Promise<Summar
 
     const shorterReplay = transcriptFrom(session, provider, from, shorter, {
       images: modelReadsImages(provider, session.model.modelId),
-      pruneBefore: 0,
+      pruneBefore: input.pruneBefore,
     })
     const estimateAfter = afterCutTokens(
       input.fixed,
-      input.budget.summaryBudget,
+      plan.summaryTokens,
       [...shorterReplay.tokensBySeq.values()].reduce((total, value) => total + value, 0),
     )
 
@@ -576,6 +606,8 @@ type CompactionInput = {
   fixed: FixedTokens
   budget: ContextBudget
   signal: AbortSignal
+  /** The stored prune boundary so the summary request reuses the conversation's cached prefix. */
+  pruneBefore: number
   /** The current estimate, which the cut has to improve on by `budget.minReduction`. */
   estimateBefore: number
   /** Set by the run that compacts before its first request; only changes the log. */
@@ -597,14 +629,18 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
     provider,
     compaction?.compactedSeq ?? 0,
     Number.POSITIVE_INFINITY,
-    { images: modelReadsImages(provider, session.model.modelId), pruneBefore: 0 },
+    { images: modelReadsImages(provider, session.model.modelId), pruneBefore: input.pruneBefore },
   )
+
+  // What the chain costs today; the new segment is paid on top of it
+  const { mode, summaryTokens } = summaryPlanOf(compaction, budget)
   const plan = planCut({
     messages: session.messages,
     tokensBySeq: replay.tokensBySeq,
     compactedSeq: compaction?.compactedSeq ?? 0,
     fixed: input.fixed,
     budget,
+    summaryTokens,
     estimateBefore: input.estimateBefore,
   })
 
@@ -613,7 +649,7 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
   }
 
   const startedAt = performance.now()
-  const summary = await runSummary(input, plan)
+  const summary = await runSummary(input, plan, mode)
 
   if ('failed' in summary) {
     logInfo('chat', 'compaction failed', {
@@ -632,10 +668,17 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
     }
   }
 
-  const next: ChatContextCompaction = {
+  const segment: ChatCompactionSegment = {
     summary: summary.text,
-    compactedSeq: summary.cutSeq,
-    compactedAt: new Date().toISOString(),
+    coveredSeq: summary.cutSeq,
+    createdAt: new Date().toISOString(),
+  }
+  const segments = chainAfter(compaction, segment, mode)
+
+  const next: ChatContextCompaction = {
+    segments,
+    compactedSeq: segment.coveredSeq,
+    compactedAt: segment.createdAt,
     estimatedTokens: 0,
   }
   next.estimatedTokens = estimateAfterCompaction(
@@ -665,7 +708,9 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
     manual: !input.automatic,
     tokensBefore: input.estimateBefore,
     tokensAfter: next.estimatedTokens,
-    summaryTokens: estimateTextTokens(next.summary),
+    summaryTokens: estimateTextTokens(segment.summary),
+    segments: segments.length,
+    mode,
     cutSeq: next.compactedSeq,
     retained: session.messages.filter((message) => message.seq > next.compactedSeq).length,
     summaryInput: summary.usage?.input,

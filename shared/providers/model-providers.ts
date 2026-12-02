@@ -266,7 +266,7 @@ const parseThinkingParams = (value: unknown): ProviderThinkingParams | undefined
 const headerNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
 /** Names have no case, so a second spelling replaces the first; the last one wins. */
-const parseProviderHeaders = (value: unknown): ProviderHeaders | undefined => {
+export const parseProviderHeaders = (value: unknown): ProviderHeaders | undefined => {
   if (value === undefined) {
     return undefined
   }
@@ -304,15 +304,8 @@ const parseProviderHeaders = (value: unknown): ProviderHeaders | undefined => {
   return Object.keys(headers).length > 0 ? headers : undefined
 }
 
-const parseProvider = (value: unknown): ModelProviderConfig => {
-  if (!isRecord(value)) {
-    throw new AppError('models.provider.notObject')
-  }
-
-  if (!isNonEmptyString(value.name)) {
-    throw new AppError('models.provider.nameRequired')
-  }
-
+/** The three fields a provider form and a model listing both address, validated the same way. */
+export const parseEndpoint = (value: Record<string, unknown>) => {
   if (!isNonEmptyString(value.baseUrl)) {
     throw new AppError('models.provider.baseUrlRequired')
   }
@@ -334,6 +327,20 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
   if (!isModelProviderAuth(auth)) {
     throw new AppError('models.provider.authUnknown', { auth: describeValue(auth) })
   }
+
+  return { baseUrl, protocol, auth }
+}
+
+const parseProvider = (value: unknown): ModelProviderConfig => {
+  if (!isRecord(value)) {
+    throw new AppError('models.provider.notObject')
+  }
+
+  if (!isNonEmptyString(value.name)) {
+    throw new AppError('models.provider.nameRequired')
+  }
+
+  const { baseUrl, protocol, auth } = parseEndpoint(value)
 
   if (value.thinkingFormat !== undefined) {
     throw new AppError('models.provider.thinkingFormatRemoved', undefined, {

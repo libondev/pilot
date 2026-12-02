@@ -28,6 +28,7 @@ import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
 import { emitConfigChange } from './hooks/emit.js'
+import { listProviderModels, parseModelListRequest } from './model-provider-list.js'
 import { providerFetch } from './provider-fetch.js'
 
 let store: FileStore<ModelProvider[]> | undefined
@@ -293,4 +294,26 @@ export const registerModelProviders = () => {
   ipcMain.handle(ipcChannels.models.test, (_event, value: unknown) =>
     testProviderById(typeof value === 'string' ? value : ''),
   )
+
+  // The form may not be saved yet, so the id names a stored key when one exists and the draft's own
+  // key wins when the user has typed a replacement.
+  ipcMain.handle(ipcChannels.models.list, async (_event, value: unknown) => {
+    const request = parseModelListRequest(value)
+    let key: string | undefined
+
+    if (request.auth === 'api-key' && !request.removeApiKey) {
+      key = request.apiKey
+
+      if (!key && request.providerId) {
+        const provider = readModelProviders().find((entry) => entry.id === request.providerId)
+        const credentialId = provider?.credentialId
+
+        if (credentialId) {
+          key = await withCredentialErrorAsync(() => credentialStore.get(credentialId))
+        }
+      }
+    }
+
+    return listProviderModels(request, key, providerFetch)
+  })
 }

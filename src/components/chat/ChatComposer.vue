@@ -687,6 +687,7 @@ const sendBtnDisabled = computed(() => {
 
 const mainButtonProps = computed(() => ({
   icon: true,
+  variant: 'primary',
   // A pending stop stays clickable, so the slot draws the spinner: `loading` would disable the button.
   title: chatWaitingForThought.value ? t('chat.stoppingThought') : undefined,
   class:
@@ -930,42 +931,44 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       {{ t('chat.imageModelHint') }}
     </p>
 
-    <PMention
-      ref="mentionRef"
-      :model-value="composerHtml"
-      :triggers="['@', '/']"
-      :rows="3"
-      :max-rows="8"
-      inline-query
-      position="top"
-      :placeholder="composerHint"
-      :options="optionsFor"
-      :filter-debounce="false"
-      :remote-filter="filterOptions"
-      :search-placeholder="t('chat.mention.search')"
-      :editor-attrs="{ onKeydown: onEditorKeydown }"
-      @update:model-value="onInput"
-      @submit="submit"
-    >
-      <template #item="{ item }">
-        <div class="min-w-0 flex-1">
-          <div class="truncate">
-            <span
-              v-for="(segment, index) in segmentsOf(String(item.display ?? item.label ?? ''))"
-              :key="index"
-              :class="segment.hit ? 'text-blue-900' : 'text-foreground'"
-              >{{ segment.text }}</span
-            >
-          </div>
+    <PBorderBeam :animated="chatStreaming" variant="bottom" class="rounded-md">
+      <PMention
+        ref="mentionRef"
+        :model-value="composerHtml"
+        :triggers="['@', '/']"
+        :rows="3"
+        :max-rows="8"
+        inline-query
+        position="top"
+        :placeholder="composerHint"
+        :options="optionsFor"
+        :filter-debounce="false"
+        :remote-filter="filterOptions"
+        :search-placeholder="t('chat.mention.search')"
+        :editor-attrs="{ onKeydown: onEditorKeydown }"
+        @update:model-value="onInput"
+        @submit="submit"
+      >
+        <template #item="{ item }">
+          <div class="min-w-0 flex-1">
+            <div class="truncate">
+              <span
+                v-for="(segment, index) in segmentsOf(String(item.display ?? item.label ?? ''))"
+                :key="index"
+                :class="segment.hit ? 'text-blue-900' : 'text-foreground'"
+                >{{ segment.text }}</span
+              >
+            </div>
 
-          <div v-if="item.description" class="text-xs truncate text-foreground-secondary">
-            {{ item.description }}
+            <div v-if="item.description" class="text-xs truncate text-foreground-secondary">
+              {{ item.description }}
+            </div>
           </div>
-        </div>
-      </template>
+        </template>
 
-      <template #empty>{{ t('chat.mention.noMatch') }}</template>
-    </PMention>
+        <template #empty>{{ t('chat.mention.noMatch') }}</template>
+      </PMention>
+    </PBorderBeam>
 
     <div class="flex items-center gap-1">
       <PMenu position="top-start" :options="insertEntries" @change="openInsert">

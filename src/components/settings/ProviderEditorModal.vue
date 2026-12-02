@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import type {
   ModelProvider,
+  ModelProviderListResult,
   ProviderDraft,
   ProviderHeaders,
   ProviderThinkingParams,
+  RemoteModel,
   ThinkingParamLevel,
 } from '../../../shared/providers/model-provider-schema.js'
 import type { Diagnostic } from '@codemirror/lint'
@@ -28,6 +30,7 @@ import {
   useKeyringMessage,
 } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
+import { electronApi as api } from '../../ipc/electron-api.js'
 import {
   diagnosticsOf,
   formattedJsonOf,
@@ -35,6 +38,7 @@ import {
   problemIn,
   type JsonProblem,
 } from '../../settings/json-text.js'
+import { normalizeRemoteModels } from '../../settings/model-names.js'
 import { useImageApiLabel, useProtocolLabel } from '../../settings/protocol-labels.js'
 import {
   authLabelKey,
@@ -43,7 +47,7 @@ import {
   draftFromProvider,
   emptyDraft,
 } from '../../settings/provider-drafts.js'
-import { loadProviderPreset, providerPresets } from '../../settings/provider-presets.js'
+import { providerPresetOf, providerPresets } from '../../settings/provider-presets.js'
 import { thinkingFormatIdOf, useThinkingFormatOptions } from '../../settings/thinking-params.js'
 import CodeEditor from '../editor/CodeEditor.vue'
 import ProviderModelRows from './ProviderModelRows.vue'
@@ -64,6 +68,22 @@ const saving = ref(false)
 const error = ref('')
 
 const modelRows = ref<InstanceType<typeof ProviderModelRows> | null>(null)
+
+const remoteModels = ref<RemoteModel[]>([])
+const remoteLoading = ref(false)
+const remoteWarning = ref('')
+const remoteError = ref('')
+
+// A reset or a changed endpoint invalidates whatever request is still in flight.
+let remoteRequest = 0
+
+const clearRemote = () => {
+  remoteRequest += 1
+  remoteModels.value = []
+  remoteWarning.value = ''
+  remoteError.value = ''
+  remoteLoading.value = false
+}
 
 const existingCredential = computed(() =>
   props.provider ? credentialOf(props.provider) : undefined,
@@ -182,6 +202,7 @@ const reset = () => {
   removeKey.value = false
   error.value = ''
   customEditing.value = false
+  clearRemote()
   syncThinkingParamsText(draft.value.thinkingParams)
   syncHeadersText()
 }
@@ -190,6 +211,7 @@ watch(
   open,
   (visible) => {
     if (!visible) {
+      clearRemote()
       return
     }
 
@@ -199,6 +221,94 @@ watch(
   },
   { immediate: true },
 )
+
+watch(
+  () => [draft.value.baseUrl, draft.value.protocol, draft.value.auth] as const,
+  () => clearRemote(),
+)
+
+const remoteFailureText = (result: Extract<ModelProviderListResult, { ok: false }>) =>
+  t(
+    result.reason
+      ? `settings.providers.test.failedBecause.${result.reason}`
+      : 'settings.providers.test.failed',
+    { message: result.message },
+  )
+
+const fetchRemoteModels = async () => {
+  if (!api || remoteLoading.value) {
+    return
+  }
+
+  // The listing travels the same path a chat would, so it carries the headers as edited, not as saved.
+  if (headerIssue.value) {
+    remoteError.value = headerIssue.value.error
+    return
+  }
+
+  const headers = headersOfText()
+  const request = ++remoteRequest
+
+  remoteLoading.value = true
+  remoteError.value = ''
+  remoteWarning.value = ''
+
+  try {
+    const result = await api.models.list({
+      ...(draft.value.id ? { providerId: draft.value.id } : {}),
+      baseUrl: draft.value.baseUrl.trim(),
+      protocol: draft.value.protocol,
+      auth: draft.value.auth,
+      ...(headers ? { headers } : {}),
+      ...(draft.value.apiKey ? { apiKey: draft.value.apiKey } : {}),
+      ...(removeKey.value ? { removeApiKey: true } : {}),
+    })
+
+    if (request !== remoteRequest) {
+      return
+    }
+
+    if (result.ok) {
+      let models: RemoteModel[] = []
+
+      // A listing that already names every model needs no catalog pass at all.
+      if (result.models.length > 0) {
+        const named = result.models.every((model) => {
+          const name = model.name?.trim()
+
+          return Boolean(name) && name !== model.id
+        })
+
+        models = named
+          ? result.models
+          : await normalizeRemoteModels(result.models, {
+              providerId: catalogHint.value,
+              baseUrl: draft.value.baseUrl.trim(),
+            }).catch(() => result.models)
+      }
+
+      if (request !== remoteRequest) {
+        return
+      }
+
+      remoteModels.value = models
+
+      if (models.length === 0) {
+        remoteWarning.value = t('settings.providers.form.noModelsFetched')
+      }
+    } else {
+      remoteError.value = remoteFailureText(result)
+    }
+  } catch (cause) {
+    if (request === remoteRequest) {
+      remoteError.value = errorText(cause)
+    }
+  } finally {
+    if (request === remoteRequest) {
+      remoteLoading.value = false
+    }
+  }
+}
 
 const changeProtocol = (value: unknown) => {
   if (isModelProviderProtocol(value)) {
@@ -258,14 +368,13 @@ const changeAuth = (value: unknown) => {
   }
 }
 
-const applyPreset = async (value: unknown) => {
+const applyPreset = (value: unknown) => {
   if (typeof value !== 'string') {
     return
   }
 
-  presetId.value = value
-
   if (value === 'custom') {
+    presetId.value = value
     draft.value = emptyDraft()
     removeKey.value = false
     customEditing.value = false
@@ -274,12 +383,13 @@ const applyPreset = async (value: unknown) => {
     return
   }
 
-  const preset = await loadProviderPreset(value)
+  const preset = providerPresetOf(value)
 
-  if (!preset || presetId.value !== value) {
+  if (!preset) {
     return
   }
 
+  presetId.value = value
   draft.value = draftFromPreset(preset)
   removeKey.value = false
   customEditing.value = false
@@ -538,6 +648,11 @@ const save = async () => {
         v-model="draft.models"
         :provider-id="catalogHint"
         :base-url="draft.baseUrl"
+        :remote-models="remoteModels"
+        :remote-loading="remoteLoading"
+        :remote-warning="remoteWarning"
+        :remote-error="remoteError"
+        @fetch-models="fetchRemoteModels"
       />
 
       <PFormItem v-if="draft.protocol === 'openai-completions'">

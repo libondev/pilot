@@ -35,6 +35,8 @@ import type {
 import type { HookConfig, HookInput, HookNotice, HookRunRecord, HookState } from '../hooks/types.js'
 import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
 import type {
+  ModelListRequest,
+  ModelProviderListResult,
   ModelProvidersState,
   ModelProviderTestResult,
   ProviderDraft,
@@ -261,6 +263,8 @@ export type ElectronApi = {
     delete: (id: string) => Promise<ModelProvidersState>
     /** One tiny request through the path a chat takes; the answer is the provider's own words. */
     test: (id: string) => Promise<ModelProviderTestResult>
+    /** What the endpoint says it serves, asked before the provider may be saved. */
+    list: (request: ModelListRequest) => Promise<ModelProviderListResult>
     onChange: (callback: (state: ModelProvidersState) => void) => () => void
   }
   chat: {

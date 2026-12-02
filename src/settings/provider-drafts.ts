@@ -76,7 +76,7 @@ export const draftFromPreset = (preset: ProviderPreset): ProviderDraft => ({
   auth: preset.auth,
   ...(preset.thinkingParams ? { thinkingParams: preset.thinkingParams } : {}),
   imageApi: preset.imageApi ?? defaultImageApi,
-  models: preset.models.map(cloneModel),
+  models: [emptyModel()],
   apiKey: '',
 })
 

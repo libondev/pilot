@@ -818,7 +818,6 @@ onMounted(() => {
 
 .pxd-stick-to-bottom--wrapper {
   padding-inline: 0.5rem;
-  padding-block: 1rem 1.5rem;
 }
 
 [data-role='assistant'] .pxd-bubble--content,

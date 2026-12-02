@@ -24,6 +24,8 @@ export type ModelLimitsHints = {
 
 type ModelLimitsIndex = {
   providers: ModelCatalog['providers']
+  /** The catalog provider whose API lives on a host, so a typed endpoint resolves without a scan. */
+  byHost: Map<string, ModelCatalogProvider>
   /** Most commonly published limits per model id, so one optimistic listing cannot set the preset. */
   byId: Map<string, ModelCatalogEntry>
   bySpelling: Map<string, ModelCatalogEntry>
@@ -32,6 +34,7 @@ type ModelLimitsIndex = {
   costsBySpelling: Map<string, ModelCostRates>
   /** Input modalities per model id (and spelling), unioned across listings: one saying image is enough. */
   inputs: Map<string, readonly string[]>
+  names: Map<string, string>
 }
 
 let index: Promise<ModelLimitsIndex> | undefined
@@ -71,6 +74,18 @@ const spellingOf = (id: string) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '')
 
+const hostOf = (url: string | undefined) => {
+  if (!url) {
+    return undefined
+  }
+
+  try {
+    return new URL(url).hostname
+  } catch {
+    return undefined
+  }
+}
+
 const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
   const votes = new Map<string, Map<string, number>>()
   const costVotes = new Map<string, Map<string, number>>()
@@ -78,6 +93,16 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
   const published = new Map<string, ModelCatalogEntry>()
   const costPublished = new Map<string, ModelCostRates>()
   const inputs = new Map<string, readonly string[]>()
+  const names = new Map<string, string>()
+  const byHost = new Map<string, ModelCatalogProvider>()
+
+  for (const provider of Object.values(catalog.providers)) {
+    const host = hostOf(provider.api)
+
+    if (host && !byHost.has(host)) {
+      byHost.set(host, provider)
+    }
+  }
 
   // Union rather than a vote: one listing that takes images is enough for the hint, which exists to
   // catch text-only models, not to arbitrate between providers that disagree
@@ -98,6 +123,12 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
       tally(spellings, spellingOf(id), id)
       noteInputs(id, entry.modalities?.input)
       noteInputs(spellingOf(id), entry.modalities?.input)
+
+      const name = entry.name?.trim()
+
+      if (name && name !== id) {
+        names.set(id, names.get(id) ?? name)
+      }
 
       if (entry.cost) {
         const cost = costKey(entry.cost)
@@ -154,7 +185,16 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
     }
   }
 
-  return { providers: catalog.providers, byId, bySpelling, costsById, costsBySpelling, inputs }
+  return {
+    providers: catalog.providers,
+    byHost,
+    byId,
+    bySpelling,
+    costsById,
+    costsBySpelling,
+    inputs,
+    names,
+  }
 }
 
 const loadIndex = async () => {
@@ -162,18 +202,6 @@ const loadIndex = async () => {
   index ??= import('virtual:model-catalog').then((module) => buildIndex(module.default))
 
   return index
-}
-
-const hostOf = (url: string | undefined) => {
-  if (!url) {
-    return undefined
-  }
-
-  try {
-    return new URL(url).hostname
-  } catch {
-    return undefined
-  }
 }
 
 const providerOf = (state: ModelLimitsIndex, hints: ModelLimitsHints) => {
@@ -185,13 +213,7 @@ const providerOf = (state: ModelLimitsIndex, hints: ModelLimitsHints) => {
 
   const host = hostOf(hints.baseUrl)
 
-  if (!host) {
-    return undefined
-  }
-
-  const match = Object.values(state.providers).find((provider) => hostOf(provider.api) === host)
-
-  return match
+  return host ? state.byHost.get(host) : undefined
 }
 
 /** A provider may prefix the vendor ("anthropic/claude-sonnet-4.5"), so the bare name is worth a try. */
@@ -291,6 +313,38 @@ export const lookupModelModalities = async (
   const published = resolve(await loadIndex(), id, hints)?.modalities
 
   return published ? { input: [...published.input], output: [...published.output] } : undefined
+}
+
+const publishedName = (
+  state: ModelLimitsIndex,
+  provider: ModelCatalogProvider | undefined,
+  id: string,
+): string | undefined => {
+  for (const candidate of candidates(id)) {
+    const local = provider?.models[candidate]?.name?.trim()
+
+    if (local && local !== candidate) {
+      return local
+    }
+
+    const known = state.names.get(candidate)
+
+    if (known) {
+      return known
+    }
+  }
+
+  return undefined
+}
+
+export const lookupModelNames = async (
+  ids: readonly string[],
+  hints: ModelLimitsHints = {},
+): Promise<(string | undefined)[]> => {
+  const state = await loadIndex()
+  const provider = providerOf(state, hints)
+
+  return ids.map((id) => (id.trim() ? publishedName(state, provider, id) : undefined))
 }
 
 /** The prices the catalog publishes for `id`; undefined is the caller's cue to fall back to zero. */

@@ -13,12 +13,12 @@ import type {
 } from '@earendil-works/pi-ai'
 import { contentText } from '@earendil-works/pi-ai'
 import { estimateContextTokens } from '@earendil-works/pi-ai/utils/estimate'
+import { compactionSummaryPrefix } from '../../shared/chat/compaction-chain.js'
 import {
   atEndpointPreset,
   modelRetryOptions,
   providerHeaderOverride,
 } from '../../shared/providers/model-runtime.js'
-import { compactionSummaryPrefix } from './chat-compaction.js'
 import { pruneToolResults } from './chat-prune.js'
 import { instructionFiles } from './instructions.js'
 import { providerFetch } from './provider-fetch.js'
@@ -166,10 +166,14 @@ export const runAdvisor = async (input: {
 
   const stream = input.models.streamSimple(atEndpointPreset(input.model), context, {
     signal: input.signal,
-    sessionId: input.sessionId,
+    // Scoped apart from the main session so the advisor keeps its own cache affinity without
+    // colliding with the main conversation's provider thread state
+    sessionId: `${input.sessionId}:advisor`,
     fetch: providerFetch,
     ...modelRetryOptions,
     maxTokens: Math.min(maxAnswerTokens, input.model.maxTokens),
+    // Advice is read once by the working model, not by a person: it needs judgment, not deliberation
+    reasoning: 'low',
     ...providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers),
   })
   let text = ''

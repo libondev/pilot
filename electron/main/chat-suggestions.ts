@@ -2,6 +2,7 @@ import type { ChatSuggestion } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { Api, Model, Models } from '@earendil-works/pi-ai'
 import { contentText } from '@earendil-works/pi-ai'
+import { randomUUID } from 'node:crypto'
 import { isRecord } from '../../shared/core/guards.js'
 import {
   atEndpointPreset,
@@ -115,9 +116,10 @@ export const suggestReplies = async (input: {
         messages: [{ role: 'user', content: exchange, timestamp: Date.now() }],
       },
       {
-        sessionId: input.sessionId,
+        sessionId: randomUUID(),
         ...(input.signal ? { signal: input.signal } : {}),
         maxTokens: 400,
+        reasoning: 'low',
         fetch: providerFetch,
         ...modelRetryOptions,
         ...providerHeaderOverride(input.provider.headers),

@@ -69,7 +69,9 @@ type ServerState = {
 const connectTimeoutMs = 15_000
 const callTimeoutMs = 60_000
 /** One result may not eat the context: the model reads a shortened copy with a note. */
-const maxOutputChars = 100_000
+const maxOutputChars = 25_000
+/** Where the cut lands: the head names the file or the command, the tail holds the error. */
+const outputHeadShare = 0.6
 /** How many stderr lines a failure keeps, enough to explain a crash and short enough to show. */
 const stderrTailLines = 8
 /** A bound no real tool description reaches, kept so one server cannot flood the request. */
@@ -392,6 +394,24 @@ const clientOf = async (id: string) => {
   return reconnected
 }
 
+/** Code points, so a cut never splits an emoji or a CJK character. */
+const capOutput = (text: string) => {
+  const chars = Array.from(text)
+
+  if (chars.length <= maxOutputChars) {
+    return text
+  }
+
+  const head = Math.floor(maxOutputChars * outputHeadShare)
+  const removed = chars.length - maxOutputChars
+
+  return [
+    chars.slice(0, head).join(''),
+    `…[${removed} characters omitted from the middle of this output]…`,
+    chars.slice(-(maxOutputChars - head)).join(''),
+  ].join('\n\n')
+}
+
 /**
  * MCP content is richer than a tool result: audio, resource links and embedded resources are
  * flattened to text, and a long block is cut so one call cannot flood the conversation.
@@ -405,10 +425,7 @@ const contentOf = (blocks: readonly { type: string; [key: string]: unknown }[]) 
     if (block.type === 'text' && typeof block.text === 'string') {
       content.push({
         type: 'text',
-        text:
-          block.text.length > maxOutputChars
-            ? `${block.text.slice(0, maxOutputChars)}\n\n[output truncated]`
-            : block.text,
+        text: capOutput(block.text),
       })
       continue
     }
@@ -426,7 +443,10 @@ const contentOf = (blocks: readonly { type: string; [key: string]: unknown }[]) 
       const resource = block.resource
       const text = textOf(resource.text)
 
-      content.push({ type: 'text', text: text || `[resource: ${textOf(resource.uri)}]` })
+      content.push({
+        type: 'text',
+        text: text ? capOutput(text) : `[resource: ${textOf(resource.uri)}]`,
+      })
       continue
     }
 

@@ -7,7 +7,7 @@ import {
 } from '../../shared/chat/chat-store.js'
 import { imagesOf, outputImagePartsOf } from '../../shared/chat/chat.js'
 import { isRecord } from '../../shared/core/guards.js'
-import { prunedToolOutput } from './chat-prune.js'
+import { prunedToolOutputOf } from './chat-prune.js'
 
 /**
  * The messages a conversation actually sent, stored rather than rebuilt: the order of thinking blocks,
@@ -154,7 +154,11 @@ const readMessageOf = (
   }
 
   if (message.role === 'toolResult' && row.seq <= options.pruneBefore) {
-    return { ...message, content: [{ type: 'text', text: prunedToolOutput }] }
+    const text = message.content
+      .flatMap((block) => (block.type === 'text' ? [block.text] : []))
+      .join('\n')
+
+    return { ...message, content: [{ type: 'text', text: prunedToolOutputOf(text) }] }
   }
 
   if (!Array.isArray(message.content)) {

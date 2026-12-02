@@ -27,6 +27,7 @@ import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.mode
 import { zeroModelCost } from './model-catalog.js'
 import { defaultModelInput, isRequestModality, modelLimitsOf } from './model-provider-schema.js'
 import { openaiImagesApi } from './openai-images.js'
+import { mergeProviderHeaders } from './provider-headers.js'
 import { detectThinkingParams } from './thinking-params.js'
 
 // Decryption is async (safeStorage offers only async calls), so a resolver may be too
@@ -103,6 +104,18 @@ const toPiModel = (
     }
   }
 
+  // pi enables Anthropic cache_control on OpenRouter only when `provider === 'openrouter'`, not for
+  // custom provider ids pointed at openrouter.ai.
+  const openRouterAnthropicCache =
+    provider.protocol === 'openai-completions' &&
+    provider.baseUrl.toLowerCase().includes('openrouter.ai') &&
+    model.id.startsWith('anthropic/')
+  const compat = {
+    // Without this the request carries the legacy token budget newer Claude releases reject.
+    ...(catalog?.compat?.forceAdaptiveThinking ? { forceAdaptiveThinking: true } : {}),
+    ...(openRouterAnthropicCache ? { cacheControlFormat: 'anthropic' as const } : {}),
+  }
+
   return {
     id: model.id,
     name: model.name ?? model.id,
@@ -115,8 +128,7 @@ const toPiModel = (
     cost: model.cost ? { ...model.cost } : noCost,
     reasoning,
     ...modelLimitsOf(model),
-    // Without this the request carries the legacy token budget newer Claude releases reject.
-    ...(catalog?.compat?.forceAdaptiveThinking ? { compat: { forceAdaptiveThinking: true } } : {}),
+    ...(Object.keys(compat).length > 0 ? { compat } : {}),
     // pi merges the level's object into the body only when that level is requested.
     ...(thinkingParams ? { samplingParamsByThinkingLevel: thinkingParams } : {}),
     ...(Object.keys(thinkingLevelMap).length > 0 ? { thinkingLevelMap } : {}),
@@ -196,23 +208,7 @@ export const providerHeaderOverride = (
   }
 
   return {
-    transformHeaders: (assembled) => {
-      const merged: ProviderHeaders = { ...assembled }
-
-      for (const [name, value] of Object.entries(headers)) {
-        const lower = name.toLowerCase()
-
-        for (const existing of Object.keys(merged)) {
-          if (existing.toLowerCase() === lower) {
-            delete merged[existing]
-          }
-        }
-
-        merged[name] = value
-      }
-
-      return merged
-    },
+    transformHeaders: (assembled) => mergeProviderHeaders(assembled, headers),
   }
 }
 

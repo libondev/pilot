@@ -37,6 +37,7 @@ import {
   parseChatTodos,
   parseChatUsageContext,
   parseChatUsageTotals,
+  parseCompactionSegments,
   parseModelValue,
   persistedPartOf,
 } from './chat.js'
@@ -534,14 +535,27 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
 
 /** Complete or absent: a half-written value reads as no compaction, so the full history replays. */
 const compactionOf = (row: SessionRow): ChatContextCompaction | undefined => {
-  const { context_summary: summary, context_compacted_seq: seq, context_compacted_at: at } = row
   const estimated = row.context_estimated_tokens
+  const segments = parseCompactionSegments(row.context_summary, {
+    coveredSeq: row.context_compacted_seq,
+    createdAt: row.context_compacted_at,
+  })
 
-  if (!summary || seq === null || !at || estimated === null) {
+  if (
+    !segments ||
+    row.context_compacted_seq === null ||
+    !row.context_compacted_at ||
+    estimated === null
+  ) {
     return undefined
   }
 
-  return { summary, compactedSeq: seq, compactedAt: at, estimatedTokens: estimated }
+  return {
+    segments,
+    compactedSeq: row.context_compacted_seq,
+    compactedAt: row.context_compacted_at,
+    estimatedTokens: estimated,
+  }
 }
 
 const messageColumns = `id, seq, role, provider_id, model_id, parts, display, created_at, error, interrupted, stopped,
@@ -991,7 +1005,7 @@ export const updateSessionCompaction = (id: string, compaction: ChatContextCompa
         where id = ? and (context_compacted_seq is null or context_compacted_seq < ?)`,
     )
     .run(
-      compaction.summary,
+      JSON.stringify(compaction.segments),
       compaction.compactedSeq,
       compaction.compactedAt,
       compaction.estimatedTokens,
@@ -1299,8 +1313,11 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
     const untilSeq = input.untilSeq ?? Number.MAX_SAFE_INTEGER
     const now = new Date().toISOString()
     const title = source.title ? `forked · ${source.title}` : source.title
-    const compacted = source.context_compacted_seq
-    const keepCompaction = compacted !== null && compacted <= untilSeq
+    // A fork keeps the segments whose range it copied; the rest folded messages it does not have
+    const keptSegments = (compactionOf(source)?.segments ?? []).filter(
+      (segment) => segment.coveredSeq <= untilSeq,
+    )
+    const keptSeq = keptSegments.at(-1)?.coveredSeq ?? null
 
     db.prepare(
       `insert into sessions (${sessionsColumns})
@@ -1320,10 +1337,11 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       source.prompt_stamp,
       source.tool_names,
       source.agent_tools,
-      keepCompaction ? source.context_summary : null,
-      keepCompaction ? source.context_compacted_seq : null,
-      keepCompaction ? source.context_compacted_at : null,
-      keepCompaction ? source.context_estimated_tokens : null,
+      keptSegments.length ? JSON.stringify(keptSegments) : null,
+      keptSeq,
+      keptSegments.at(-1)?.createdAt ?? null,
+      // The estimate described the source; the fork's own rows replace it as soon as one lands
+      keptSegments.length ? source.context_estimated_tokens : null,
       // The fork replays the same messages, so a pruned prefix stays pruned — up to what it kept
       source.prune_before_seq === null ? null : Math.min(source.prune_before_seq, untilSeq),
     )

@@ -14,8 +14,10 @@ import type {
   ToolCall,
 } from '@earendil-works/pi-ai'
 import { contentText } from '@earendil-works/pi-ai'
+import { estimateContextTokens, estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
+import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
 import { parseModelValue } from '../../shared/chat/chat.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import {
@@ -25,7 +27,12 @@ import {
 } from '../../shared/providers/model-runtime.js'
 import { subagentProfiles } from '../../shared/tools/subagent-profiles.js'
 import { reviewToolCall } from './chat-approval.js'
-import { pruneToolResults, toolResultText } from './chat-prune.js'
+import {
+  capToolOutput,
+  maxSubagentToolResultChars,
+  pruneToolResults,
+  toolResultText,
+} from './chat-prune.js'
 import { toolOutputOf } from './chat-tools.js'
 import { dispatch } from './hooks/dispatch.js'
 import { transcriptPathForMessages } from './hooks/transcript.js'
@@ -242,6 +249,9 @@ const runSideAgent = async (
   })
   const declarations = toolset.tools.map((tool) => toToolDeclaration(tool))
   const tools = new Map(toolset.tools.map((tool) => [tool.name, tool]))
+  const fixedTokens =
+    estimateTextTokens(options.systemPrompt) + estimateTextTokens(JSON.stringify(declarations))
+  const budget = contextBudgetOf(input.model.contextWindow, input.model.maxTokens)
 
   let messages: Message[] = [
     {
@@ -257,11 +267,20 @@ const runSideAgent = async (
     for (let step = 0; step < profile.maxSteps && !signal.aborted; step += 1) {
       steps = step + 1
 
-      // A sub-agent has no compaction of its own: pruning old tool output is what keeps it in the window
-      const pruned = pruneToolResults(messages)
+      // Only prune when approaching the window: rewriting old tool results on every step moves the
+      // cache boundary and discards the provider's cached prefix on every round.
+      if (budget.trigger > 0) {
+        const estimate = estimateContextTokens(messages)
+        const promptTokens =
+          estimate.lastUsageIndex === null ? fixedTokens + estimate.tokens : estimate.tokens
 
-      if (pruned.saved > 0) {
-        messages = pruned.messages
+        if (promptTokens >= budget.trigger) {
+          const pruned = pruneToolResults(messages)
+
+          if (pruned.saved > 0) {
+            messages = pruned.messages
+          }
+        }
       }
 
       const context: Context = {
@@ -275,6 +294,7 @@ const runSideAgent = async (
         sessionId: agentId,
         fetch: providerFetch,
         ...modelRetryOptions,
+        ...(profile.reasoning ? { reasoning: profile.reasoning } : {}),
         ...providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers),
       })
       let current: AssistantMessage | undefined
@@ -330,7 +350,15 @@ const runSideAgent = async (
           role: 'toolResult',
           toolCallId: call.id,
           toolName: call.name,
-          content: [{ type: 'text', text: toolResultText(call.name, outcome.output) }],
+          content: [
+            {
+              type: 'text',
+              text: toolResultText(
+                call.name,
+                capToolOutput(outcome.output, maxSubagentToolResultChars),
+              ),
+            },
+          ],
           isError: outcome.isError,
           timestamp: Date.now(),
         })

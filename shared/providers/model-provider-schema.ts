@@ -155,6 +155,30 @@ export type ModelProviderTestResult =
   | { ok: true; model: string; ms: number }
   | { ok: false; message: string; reason?: ModelProviderTestFailure }
 
+export type RemoteModel = {
+  id: string
+  name?: string
+  /** USD per million tokens. */
+  cost?: ModelCostRates
+}
+
+export type ModelProviderListResult =
+  | { ok: true; models: RemoteModel[] }
+  | { ok: false; message: string; reason?: ModelProviderTestFailure }
+
+export type ModelListRequest = {
+  /** The saved provider whose key signs the request when `apiKey` is blank. */
+  providerId?: string
+  baseUrl: string
+  protocol: ModelProviderProtocol
+  auth: ModelProviderAuth
+  headers?: ProviderHeaders
+  /** A key typed into the form and not saved yet. */
+  apiKey?: string
+  /** A pending removal: the stored key must not be used instead. */
+  removeApiKey?: boolean
+}
+
 export type ProviderDraft = {
   /** Absent when creating; the main process generates a stable id. */
   id?: string

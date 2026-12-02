@@ -55,6 +55,8 @@ import type {
 } from '../../shared/ipc/ipc-api.js'
 import type { McpServerDraft, McpState } from '../../shared/mcp/mcp-schema.js'
 import type {
+  ModelListRequest,
+  ModelProviderListResult,
   ModelProvidersState,
   ModelProviderTestResult,
   ProviderDraft,
@@ -240,6 +242,8 @@ const api: ElectronApi = {
       invoke<ModelProvidersState>(ipcChannels.models.setDisabled, id, disabled),
     delete: (id: string) => invoke<ModelProvidersState>(ipcChannels.models.delete, id),
     test: (id: string) => invoke<ModelProviderTestResult>(ipcChannels.models.test, id),
+    list: (request: ModelListRequest) =>
+      invoke<ModelProviderListResult>(ipcChannels.models.list, request),
     onChange: (callback: (state: ModelProvidersState) => void) =>
       subscribe(ipcChannels.models.changed, callback),
   },

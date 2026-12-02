@@ -547,16 +547,64 @@ export type ChatTodo = {
 }
 
 /**
- * `summary` is stored without its fixed wrapper, which the context builder adds back, so the bytes
- * the model sees stay identical between requests.
+ * One fold of the conversation's history. `summary` is stored without its fixed wrapper, which the
+ * context builder adds back, so the bytes the model sees stay identical between requests.
+ */
+export type ChatCompactionSegment = {
+  summary: string
+  /** Seq of the last stored message this segment covers. */
+  coveredSeq: number
+  /** When the segment was made; also the timestamp of the synthetic message it becomes. */
+  createdAt: string
+}
+
+/**
+ * The conversation's folded history, oldest segment first. A stored segment is never rewritten — a
+ * later compaction appends its own — because folding an earlier summary again is how early facts get
+ * squeezed out, and because untouched bytes are bytes a provider can still serve from its cache.
  */
 export type ChatContextCompaction = {
-  summary: string
-  /** Seq of the last stored message the summary covers. */
+  segments: readonly ChatCompactionSegment[]
+  /** Last seq any segment covers, so a reader folds the list by one number. */
   compactedSeq: number
-  /** When the summary was made; also the timestamp of the synthetic message it becomes. */
+  /** When the newest segment was made. */
   compactedAt: string
+  /** The whole context after the newest cut: the summaries and the messages they kept. */
   estimatedTokens: number
+}
+
+const isCompactionSegment = (value: unknown): value is ChatCompactionSegment =>
+  isRecord(value) &&
+  typeof value.summary === 'string' &&
+  typeof value.coveredSeq === 'number' &&
+  typeof value.createdAt === 'string'
+
+/**
+ * The stored record: a JSON chain, or the plain text a version before the chain wrote, which reads as
+ * the one segment it was. JSON that is not a chain is corrupt, so nothing is folded and the full
+ * history replays.
+ */
+export const parseCompactionSegments = (
+  stored: string | null,
+  fallback: { coveredSeq: number | null; createdAt: string | null },
+): ChatCompactionSegment[] | undefined => {
+  if (!stored) {
+    return undefined
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(stored)
+
+    return Array.isArray(parsed) && parsed.length && parsed.every(isCompactionSegment)
+      ? parsed
+      : undefined
+  } catch {
+    // A legacy summary is prose, not JSON
+  }
+
+  return fallback.coveredSeq !== null && fallback.createdAt
+    ? [{ summary: stored, coveredSeq: fallback.coveredSeq, createdAt: fallback.createdAt }]
+    : undefined
 }
 
 /**

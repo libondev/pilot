@@ -57,8 +57,8 @@ const sessionsBody = `
   tool_names text,
   -- For an agent: the per-tool modes and the allowlist; frozen so an edit cannot change a cached prefix.
   agent_tools text,
-  -- The compaction point: summary, last seq covered, when, the estimate after it. All null when never
-  -- compacted; messages stay either way.
+  -- The compaction record: the summary chain as JSON, the last seq it covers, when its newest segment
+  -- was made, and the estimate after it. All null when never compacted; messages stay either way.
   context_summary          text,
   context_compacted_seq    integer,
   context_compacted_at     text,

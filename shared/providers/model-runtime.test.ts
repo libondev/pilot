@@ -116,4 +116,26 @@ describe('createModelRuntime', () => {
     expect(result.stopReason).toBe('stop')
     expect(result.output).toContainEqual({ type: 'image', data, mimeType: 'image/png' })
   })
+
+  it('enables Anthropic cache_control for custom providers pointed at OpenRouter', () => {
+    const models = createModelRuntime(
+      [
+        {
+          ...provider([{ id: 'anthropic/claude-sonnet-4.5' }, { id: 'openai/gpt-5' }]),
+          id: 'my-openrouter',
+        },
+      ],
+      () => 'key',
+    )
+
+    const claude = models.getModel('my-openrouter', 'anthropic/claude-sonnet-4.5')
+    const gpt = models.getModel('my-openrouter', 'openai/gpt-5')
+
+    expect(
+      (claude as { compat?: { cacheControlFormat?: string } })?.compat?.cacheControlFormat,
+    ).toBe('anthropic')
+    expect(
+      (gpt as { compat?: { cacheControlFormat?: string } })?.compat?.cacheControlFormat,
+    ).toBeUndefined()
+  })
 })

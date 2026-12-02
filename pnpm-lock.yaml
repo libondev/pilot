@@ -82,8 +82,8 @@ catalogs:
       specifier: ^0.6.0
       version: 0.6.0
     '@opencode-ai/models':
-      specifier: ^0.0.139
-      version: 0.0.139
+      specifier: ^0.0.153
+      version: 0.0.153
     '@tailwindcss/vite':
       specifier: ^4.3.5
       version: 4.3.5
@@ -123,9 +123,6 @@ catalogs:
     lru-cache:
       specifier: ^11.5.4
       version: 11.5.4
-    pxd:
-      specifier: ^0.3.2
-      version: 0.3.2
     skills:
       specifier: 1.8.1
       version: 1.8.1
@@ -259,7 +256,7 @@ importers:
         version: 0.6.0
       '@opencode-ai/models':
         specifier: 'catalog:'
-        version: 0.0.139
+        version: 0.0.153
       '@tanstack/vue-hotkeys':
         specifier: 'catalog:'
         version: 0.25.6(vue@3.5.46(typescript@6.0.3))
@@ -282,8 +279,8 @@ importers:
         specifier: 'catalog:'
         version: 11.5.4
       pxd:
-        specifier: 'catalog:'
-        version: 0.3.2(vue@3.5.46(typescript@6.0.3))
+        specifier: link:../pxd
+        version: link:../pxd
       skills:
         specifier: 'catalog:'
         version: 1.8.1
@@ -516,9 +513,6 @@ packages:
 
   '@blazediff/core@1.10.0':
     resolution: {integrity: sha512-AOQff0zgR7cGsZL+4E7hVkmujoPUpm0J9xzWGWZj5wCjd3gmxESXAPfKyuzs93VdpQNFhHlBhfOjrcZ+XTERtQ==}
-
-  '@chenglou/pretext@0.0.9':
-    resolution: {integrity: sha512-vInlpC//3vjRfWTs78k2BBIq/0bUdpjIp8TIn9fXe0NvnChhTQZfjioVzERQQbkQvCVpPpw7PDOrTWMHpq27VA==}
 
   '@codemirror/autocomplete@6.20.4':
     resolution: {integrity: sha512-yF8RhOf2SXlg00+qtupzLhrglcas61boqaONiNcbPIebHCpJocpqTBA6dyrtUrQO47hqyTdeob/3XnYilT7TaQ==}
@@ -823,20 +817,6 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@floating-ui/core@1.8.0':
-    resolution: {integrity: sha512-0CIZ5itps/8x7BG8dEIhs53BvCUH2PCoogtakwRTut+Arm58sJooJ0AuZhLw2HJYIR5cMLNPBSS728sPho2khQ==}
-
-  '@floating-ui/dom@1.8.0':
-    resolution: {integrity: sha512-yXSrzeHZBTZadLOlfyhCkJHNeLJnHRnRInwdZ40L7ZiaAtrBwoYlsDrX3v5zB1Utk7CLfzcOVnVVWoXEky7Ceg==}
-
-  '@floating-ui/utils@0.2.12':
-    resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
-
-  '@gdsicon/vue@1.0.9':
-    resolution: {integrity: sha512-Zq6chKOUv3QTJYjhpiYzxaboXDcOGUcjD6Hkhlzo+eFLfMrosHztp8EQt1dpo2zgeGPtewOA2XJgio6QNsXM2w==}
-    peerDependencies:
-      vue: '*'
-
   '@google/genai@3.6.1':
     resolution: {integrity: sha512-DQIkZkl+VoZc+RUSaJ41vRuywjQDpP0t/oUf5/ddQhNW6JsPjVULW2EgHmuJ1mrr6ACtrmUdPlqtNXF1yfKySg==}
     engines: {node: '>=22.0.0'}
@@ -989,8 +969,8 @@ packages:
     resolution: {integrity: sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==}
     engines: {node: ^14.21.3 || >=16}
 
-  '@opencode-ai/models@0.0.139':
-    resolution: {integrity: sha512-iHJvaWXaSoNn08t0P9plumH9le2AvUmn9217uwiiswgXzVwiMUCWVJAPABW8sKnMvCA6Z7PU2EKs+YYYUQVdhA==}
+  '@opencode-ai/models@0.0.153':
+    resolution: {integrity: sha512-JnvaVOGk1Du0kU7CuNTfWwAeRq7wPdmrDEXmLuUw9WqW5yUQMSEculse3bwOocRmtkAVvoaKuRZMkKzyc7+qfg==}
     engines: {node: '>=18'}
     peerDependencies:
       effect: 4.0.0-beta.83
@@ -1450,9 +1430,6 @@ packages:
   '@tanstack/hotkeys@0.36.0':
     resolution: {integrity: sha512-kgpt1ri0zpEJ6zAzPtngKDhxU/SWRnMGTb/Re/5iJyXKO9+D6fn7+vvJNYFEnD2ss+oZDTUFAS87NwoFcfYUWw==}
     engines: {node: '>=20'}
-
-  '@tanstack/virtual-core@3.19.16':
-    resolution: {integrity: sha512-bdHBFIYGLvR/yb7slnoR+PdbgxBnLG2emsjxpOrXBbY9scz6hNyCYJqA2oXEF/xOYcy8iyxO413qMgBbwkBjmQ==}
 
   '@tanstack/vue-hotkeys@0.25.6':
     resolution: {integrity: sha512-G44bvKjnS1n3+q2IGvAgCqfOw3sKSD5imzzTZqfFhs2Kpkk8t6RUPmNqFz0565EeZiuaZ78ghesMtrUOfATVWw==}
@@ -2170,11 +2147,6 @@ packages:
   clone-response@1.0.3:
     resolution: {integrity: sha512-ROoL94jJH2dUVML2Y/5PEDNaSHgeOdSDicUyS7izcF63G6sTc/FTjLub4b8Il9S8S0beOfYt0TaA5qvFK+w0wA==}
 
-  cn@0.5.2:
-    resolution: {integrity: sha512-wm10E6iuJ37rALOw3D+3cfaXXZSLNMh2uxpQn3dNICqfJM59yXqgbA9/9Iiz155j5kYNLdK6WreNdW3NQtx3OQ==}
-    engines: {node: '>=22'}
-    hasBin: true
-
   color-convert@2.0.1:
     resolution: {integrity: sha512-RRECPsj7iu/xb5oKYcsFHSppFNnsj/52OVTRKb4zP5onXwVF3zVmmToNcOfGC+CRDpfK/U584fMg38ZHCaElKQ==}
     engines: {node: '>=7.0.0'}
@@ -2265,9 +2237,6 @@ packages:
   data-uri-to-buffer@4.0.1:
     resolution: {integrity: sha512-0R9ikRb668HB7QDxT1vkpuUBtqc53YyAwMwGeUFKRojY/NWKvdZ+9UYtRfGmhqNbRkTSVpMbmyhXipFFv2cb/A==}
     engines: {node: '>= 12'}
-
-  dayjs@1.11.23:
-    resolution: {integrity: sha512-QDTCU0M0MxR3hQfnlDJfwekQiaanm1ubOD231u73WBckQ/fsamwRLiE2GBz6D3a/xF1NgfiDLJjXBa1hYOYTtQ==}
 
   debug@4.4.3:
     resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
@@ -2523,9 +2492,6 @@ packages:
 
   flatted@3.4.4:
     resolution: {integrity: sha512-5+ybhBZANEJxaH3X5evAFatUxLfEHSr7n6kYJ+1Qd0mUqr4eu9gIf6GDbWHf8RJijHrjjO8G+la14SlL2SeS1Q==}
-
-  focus-trap@8.2.6:
-    resolution: {integrity: sha512-4V7uTf/7Ax3ynfbey6K3o8NOfIz+go9atKNtFU+KCP5NWhyvn2M/Qk4HY+9kOi8NWujpglRGe0y6G3r/L5M/Pw==}
 
   form-data@4.0.6:
     resolution: {integrity: sha512-vKatAh4SlVfgbv+YtmhiRjhEMJsYpsG1Y2rMQtR+SVSbytsSD1YGzDIcrAJmdFec88u/+VoGmxnl+80gL1tRCQ==}
@@ -2962,10 +2928,6 @@ packages:
   mdurl@2.1.0:
     resolution: {integrity: sha512-1+HBaOx0zi/dQWht8rNv9MYf9qqpqL/kxI0hXImU6Y547zM6Sni8BQibt7ifgMcYtQg41ao3Ivd6cnSM86inpg==}
 
-  microlighter@2.2.0:
-    resolution: {integrity: sha512-XFUHmKclX4taKWVpYkqJ/GlfUS27FzQTCph1u3v9OwkmQJGXry3Pk1e7SivLz6xGOCxRVyi3DSrztF3e460jrg==}
-    engines: {node: '>=18'}
-
   mime-db@1.52.0:
     resolution: {integrity: sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg==}
     engines: {node: '>= 0.6'}
@@ -3276,11 +3238,6 @@ packages:
     resolution: {integrity: sha512-BbubeCEyTuQjVMakvJQ/Sxbc93F2pwmbsxONT/ZRrwU7Ua38d8unYTwXpTVLAKJ4BDuH9IGztCjQcd/N/39Dvg==}
     engines: {node: '>=16.0.0'}
 
-  pxd@0.3.2:
-    resolution: {integrity: sha512-NHQVcQLOQo6YOLUOpJNjKVL6X5n8QSpyezICJQltKIdnOc955jQFzCwRvcbRtFfsDd7/u3VAcd7GXT9gzwebDA==}
-    peerDependencies:
-      vue: '>=3.3.0'
-
   quansync@0.2.11:
     resolution: {integrity: sha512-AifT7QEbW9Nri4tAwR5M/uzpBuqfZf+zwaEM/QkzEjj7NBuFD2rBuy0K3dE+8wltbezDV7JMA0WfnCPYRSYbXA==}
 
@@ -3460,9 +3417,6 @@ packages:
   supports-color@7.2.0:
     resolution: {integrity: sha512-qpCAvRl9stuOHveKsn7HncJRvv501qIacKzQlO/+Lwxc9+0q2wLyv4Dfvt80/DPn2pqOBsJdDiogXGR9+OvwRw==}
     engines: {node: '>=8'}
-
-  tabbable@6.5.2:
-    resolution: {integrity: sha512-XgdnB1nGU6KU4VgMnZPaZCx7M1hBrLyEiZYau2G2gq9UT0d7d4FUBlNX7vvPlm/B1vk1PjrzJBx9Lbv4fsqS9g==}
 
   tailwindcss@4.3.5:
     resolution: {integrity: sha512-FcQk9BuffmEHJP2G0XmB2SplU1aLTI7j07Kunk+U74Ny+XiWOtzXz9aujFZ/avntw1e2cOv/3PkgzflQ7gX2vQ==}
@@ -4220,8 +4174,6 @@ snapshots:
 
   '@blazediff/core@1.10.0': {}
 
-  '@chenglou/pretext@0.0.9': {}
-
   '@codemirror/autocomplete@6.20.4':
     dependencies:
       '@codemirror/language': 6.13.1
@@ -4614,21 +4566,6 @@ snapshots:
   '@esbuild/win32-x64@0.25.12':
     optional: true
 
-  '@floating-ui/core@1.8.0':
-    dependencies:
-      '@floating-ui/utils': 0.2.12
-
-  '@floating-ui/dom@1.8.0':
-    dependencies:
-      '@floating-ui/core': 1.8.0
-      '@floating-ui/utils': 0.2.12
-
-  '@floating-ui/utils@0.2.12': {}
-
-  '@gdsicon/vue@1.0.9(vue@3.5.46(typescript@6.0.3))':
-    dependencies:
-      vue: 3.5.46(typescript@6.0.3)
-
   '@google/genai@3.6.1':
     dependencies:
       google-auth-library: 10.9.1
@@ -4802,7 +4739,7 @@ snapshots:
 
   '@noble/hashes@1.8.0': {}
 
-  '@opencode-ai/models@0.0.139': {}
+  '@opencode-ai/models@0.0.153': {}
 
   '@oxc-project/runtime@0.159.0': {}
 
@@ -5090,8 +5027,6 @@ snapshots:
       vite: '@voidzero-dev/vite-plus-core@8.3.8001(@types/node@26.6.11)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1)'
 
   '@tanstack/hotkeys@0.36.0': {}
-
-  '@tanstack/virtual-core@3.19.16': {}
 
   '@tanstack/vue-hotkeys@0.25.6(vue@3.5.46(typescript@6.0.3))':
     dependencies:
@@ -5775,8 +5710,6 @@ snapshots:
     dependencies:
       mimic-response: 1.0.1
 
-  cn@0.5.2: {}
-
   color-convert@2.0.1:
     dependencies:
       color-name: 1.1.4
@@ -5842,8 +5775,6 @@ snapshots:
   csstype@3.2.4: {}
 
   data-uri-to-buffer@4.0.1: {}
-
-  dayjs@1.11.23: {}
 
   debug@4.4.3:
     dependencies:
@@ -6139,10 +6070,6 @@ snapshots:
       minimatch: 5.1.9
 
   flatted@3.4.4: {}
-
-  focus-trap@8.2.6:
-    dependencies:
-      tabbable: 6.5.2
 
   form-data@4.0.6:
     dependencies:
@@ -6604,8 +6531,6 @@ snapshots:
 
   mdurl@2.1.0: {}
 
-  microlighter@2.2.0: {}
-
   mime-db@1.52.0: {}
 
   mime-types@2.1.35:
@@ -6902,18 +6827,6 @@ snapshots:
 
   pvutils@1.2.0: {}
 
-  pxd@0.3.2(vue@3.5.46(typescript@6.0.3)):
-    dependencies:
-      '@chenglou/pretext': 0.0.9
-      '@floating-ui/dom': 1.8.0
-      '@gdsicon/vue': 1.0.9(vue@3.5.46(typescript@6.0.3))
-      '@tanstack/virtual-core': 3.19.16
-      cn: 0.5.2
-      dayjs: 1.11.23
-      focus-trap: 8.2.6
-      microlighter: 2.2.0
-      vue: 3.5.46(typescript@6.0.3)
-
   quansync@0.2.11: {}
 
   quansync@1.0.0: {}
@@ -7078,8 +6991,6 @@ snapshots:
   supports-color@7.2.0:
     dependencies:
       has-flag: 4.0.0
-
-  tabbable@6.5.2: {}
 
   tailwindcss@4.3.5: {}
 

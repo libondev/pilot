@@ -7,7 +7,7 @@ import { afterAll, expect, it } from 'vite-plus/test'
 const home = mkdtempSync(join(tmpdir(), 'pilot-chat-store-'))
 process.env.PILOT_HOME = home
 
-const { closeChatDatabase } = await import('./chat-db.js')
+const { closeChatDatabase, chatDatabase } = await import('./chat-db.js')
 const { defaultChatContainerId } = await import('./chat.js')
 const {
   addMessageUsage,
@@ -23,6 +23,7 @@ const {
   saveReplyParts,
   saveReplyTranscript,
   startSession,
+  updateSessionCompaction,
 } = await import('./chat-store.js')
 
 afterAll(() => {
@@ -193,4 +194,50 @@ it('replaces a generated title only while it is still ours', () => {
   expect(readSessionTitleAuto(id)).toBe(false)
   expect(autoTitleChatSession(id, 'Another title')).toBe(false)
   expect(readChatSession(id)?.title).toBe('Mine')
+})
+
+it('round-trips a summary chain and refuses to move the point back', () => {
+  const id = start()
+  const chain = {
+    segments: [
+      { summary: 'Earliest facts.', coveredSeq: 2, createdAt: '2026-01-01T00:00:00.000Z' },
+      { summary: 'Later work.', coveredSeq: 4, createdAt: '2026-01-02T00:00:00.000Z' },
+    ],
+    compactedSeq: 4,
+    compactedAt: '2026-01-02T00:00:00.000Z',
+    estimatedTokens: 1200,
+  }
+
+  expect(updateSessionCompaction(id, chain)).toBe(true)
+  expect(readChatSession(id)?.compaction).toEqual(chain)
+
+  // A second compaction that started from a stale read must not overwrite the newer chain
+  expect(updateSessionCompaction(id, { ...chain, compactedSeq: 2 })).toBe(false)
+  expect(readChatSession(id)?.compaction).toEqual(chain)
+})
+
+it('reads a summary written before the chain as the one segment it was', () => {
+  const id = start()
+
+  chatDatabase()
+    .prepare(
+      `update sessions
+          set context_summary = ?, context_compacted_seq = 3,
+              context_compacted_at = ?, context_estimated_tokens = 900
+        where id = ?`,
+    )
+    .run('Old prose summary.', '2025-12-01T00:00:00.000Z', id)
+
+  expect(readChatSession(id)?.compaction).toEqual({
+    segments: [
+      {
+        summary: 'Old prose summary.',
+        coveredSeq: 3,
+        createdAt: '2025-12-01T00:00:00.000Z',
+      },
+    ],
+    compactedSeq: 3,
+    compactedAt: '2025-12-01T00:00:00.000Z',
+    estimatedTokens: 900,
+  })
 })

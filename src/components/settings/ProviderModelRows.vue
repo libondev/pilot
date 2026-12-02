@@ -2,6 +2,7 @@
 import type { ChatThinkingLevel } from '../../../shared/chat/chat.js'
 import type {
   ModelDefinition,
+  RemoteModel,
   ThinkingLevelAliases,
 } from '../../../shared/providers/model-provider-schema.js'
 import { computed, reactive, watch } from 'vue'
@@ -17,12 +18,19 @@ import {
   lookupModelLimits,
   lookupModelModalities,
 } from '../../settings/model-limits.js'
+import { humanizeModelId } from '../../settings/model-names.js'
 
 const props = defineProps<{
   /** Catalog lookup hint: the id as typed, not necessarily a saved provider. */
   providerId: string
   baseUrl: string
+  remoteModels: RemoteModel[]
+  remoteLoading: boolean
+  remoteWarning: string
+  remoteError: string
 }>()
+
+const emit = defineEmits<{ fetchModels: [] }>()
 
 // The draft's own array: the parent reads it when it builds the ProviderDraft payload.
 const models = defineModel<ModelDefinition[]>({ required: true })
@@ -30,6 +38,35 @@ const models = defineModel<ModelDefinition[]>({ required: true })
 const expanded = reactive(new Set<ModelDefinition>())
 
 const aliasOpen = reactive(new Set<ModelDefinition>())
+
+const modelOptions = computed(() =>
+  props.remoteModels.map((model) => ({ value: model.id, label: model.id })),
+)
+
+const remoteById = computed(
+  () => new Map(props.remoteModels.map((model) => [model.id, model] as const)),
+)
+
+/** The endpoint has not answered yet, so a new row would have nothing to pick from. */
+const listingMissing = () => {
+  return (
+    props.remoteModels.length === 0 &&
+    !props.remoteLoading &&
+    !props.remoteWarning &&
+    !props.remoteError
+  )
+}
+
+/** A saved or typed id stays visible before the endpoint has been asked for anything. */
+const optionsFor = (model: ModelDefinition) => {
+  const options = modelOptions.value
+
+  if (!model.id || options.some((option) => option.value === model.id)) {
+    return options
+  }
+
+  return [{ value: model.id, label: model.id }, ...options]
+}
 
 watch(
   () => models.value,
@@ -40,6 +77,11 @@ watch(
 )
 
 const addModel = () => {
+  // First model of an endpoint that was never asked: the fetch saves the user a click on the picker.
+  if (listingMissing() && props.baseUrl.trim()) {
+    emit('fetchModels')
+  }
+
   models.value.push({ id: '', name: '', thinkingLevels: [...defaultModelThinkingLevels] })
 }
 
@@ -61,28 +103,11 @@ const toggleLimits = (model: ModelDefinition) => {
   }
 }
 
-// Ownership is per fact: a value the user typed is kept, while data the last lookup wrote is refillable.
-const catalogLimits = new WeakSet<ModelDefinition>()
-const catalogCost = new WeakSet<ModelDefinition>()
-const catalogModalities = new WeakSet<ModelDefinition>()
-
-const canPrefillLimits = (model: ModelDefinition) =>
-  catalogLimits.has(model) || (model.contextWindow === undefined && model.maxTokens === undefined)
-
-const canPrefillCost = (model: ModelDefinition) =>
-  catalogCost.has(model) || model.cost === undefined
-
-const canPrefillModalities = (model: ModelDefinition) =>
-  catalogModalities.has(model) || model.modalities === undefined
-
-/** An unknown model gets the fallback limits and an explicit zero price, never a guessed rate. */
+/** The id decides limits, price and modalities, so a fill only completes what the row is missing. */
 const fillFromCatalog = async (model: ModelDefinition) => {
   const id = model.id.trim()
-  const fillLimits = canPrefillLimits(model)
-  const fillCost = canPrefillCost(model)
-  const fillModalities = canPrefillModalities(model)
 
-  if (!id || (!fillLimits && !fillCost && !fillModalities)) {
+  if (!id) {
     return
   }
 
@@ -93,41 +118,100 @@ const fillFromCatalog = async (model: ModelDefinition) => {
     lookupModelModalities(id, hints),
   ])
 
-  // The id may have moved on while the catalog was loading.
+  // The id may have moved on — or the user may have typed a value — while the catalog loaded.
   if (model.id.trim() !== id) {
     return
   }
 
-  if (fillModalities && canPrefillModalities(model)) {
+  if (model.modalities === undefined) {
     model.modalities = modalities
-
-    if (modalities) {
-      catalogModalities.add(model)
-    } else {
-      catalogModalities.delete(model)
-    }
   }
 
-  if (fillLimits && canPrefillLimits(model)) {
+  if (model.contextWindow === undefined && model.maxTokens === undefined) {
     const filled = limits ?? fallbackModelLimits
 
     model.contextWindow = filled.contextWindow
     model.maxTokens = filled.maxTokens
-    catalogLimits.add(model)
   }
 
-  if (fillCost && canPrefillCost(model)) {
+  if (model.cost === undefined) {
     model.cost = cost ?? { ...zeroModelCost }
-    catalogCost.add(model)
   }
 }
 
-// Saving waits for the queue, so a form typed and saved in one motion still carries the catalog
-// values: the click that submits blurs the id field, which starts the lookup first.
+// Saving waits for the queue, so a model picked and saved in one motion still carries the catalog values.
 let pendingPrefill = Promise.resolve()
 
 const prefillModel = (model: ModelDefinition) => {
   pendingPrefill = pendingPrefill.then(() => fillFromCatalog(model))
+}
+
+/** Fetched names are normalized; a typed id still gets a readable fallback. */
+const nameOf = (id: string) => {
+  const remote = remoteById.value.get(id)
+  const name = remote?.name?.trim()
+
+  return name && name !== id ? name : humanizeModelId(id)
+}
+
+/** A name still standing at the readable fallback belongs to the id, so a listing may replace it. */
+const fillModelName = (model: ModelDefinition) => {
+  const id = model.id.trim()
+  const fallback = humanizeModelId(id)
+  const current = model.name?.trim() ?? ''
+
+  if (current && current !== id && current !== fallback) {
+    return
+  }
+
+  model.name = nameOf(id)
+}
+
+/** The picked model's own price from the listing, when the listing carries one. */
+const applyRemoteCost = (model: ModelDefinition) => {
+  const cost = remoteById.value.get(model.id.trim())?.cost
+
+  if (cost) {
+    model.cost = { ...cost }
+  }
+}
+
+// A fetch only names rows still standing at the readable fallback; saved parameters are untouched.
+watch(
+  () => props.remoteModels,
+  () => {
+    for (const model of models.value) {
+      fillModelName(model)
+    }
+  },
+  { immediate: true },
+)
+
+const setModelId = (model: ModelDefinition, value: unknown) => {
+  const next = typeof value === 'string' ? value : ''
+
+  // Re-picking the same id is not a choice: every field, price included, stays as it is.
+  if (next.trim() === model.id.trim()) {
+    return
+  }
+
+  model.id = next
+
+  // The id decides these, so a switch drops everything that described the previous model.
+  model.name = nameOf(next.trim())
+  delete model.cost
+  delete model.contextWindow
+  delete model.maxTokens
+  delete model.modalities
+  delete model.type
+  model.thinkingLevels = [...defaultModelThinkingLevels]
+  model.thinkingLevelAliases = undefined
+
+  applyRemoteCost(model)
+
+  if (model.id.trim()) {
+    prefillModel(model)
+  }
 }
 
 /** The queue save waits for; the parent drains it before building the payload. */
@@ -137,7 +221,7 @@ const flushPrefill = () => pendingPrefill
 const fillCost = async (model: ModelDefinition) => {
   const id = model.id.trim()
 
-  if (!id || !canPrefillCost(model)) {
+  if (!id || model.cost !== undefined) {
     return
   }
 
@@ -146,17 +230,16 @@ const fillCost = async (model: ModelDefinition) => {
     baseUrl: props.baseUrl,
   })
 
-  if (model.id.trim() !== id || !canPrefillCost(model)) {
+  if (model.id.trim() !== id || model.cost !== undefined) {
     return
   }
 
   model.cost = cost ?? { ...zeroModelCost }
-  catalogCost.add(model)
 }
 
 const prefillCosts = () => {
   for (const model of models.value) {
-    if (model.id.trim() && canPrefillCost(model)) {
+    if (model.id.trim() && model.cost === undefined) {
       pendingPrefill = pendingPrefill.then(() => fillCost(model))
     }
   }
@@ -243,7 +326,10 @@ const setAlias = (
 const checkedLevels = (model: ModelDefinition): string[] => [...(model.thinkingLevels ?? [])]
 
 const thinkingLevelOptions = computed(() =>
-  modelThinkingLevels.map((level: ChatThinkingLevel) => ({ value: level, label: level })),
+  modelThinkingLevels.map((level: ChatThinkingLevel) => ({
+    value: level,
+    label: level.charAt(0).toUpperCase() + level.slice(1),
+  })),
 )
 
 // `null` is what an emptied number field reports; the parser only understands absent or a count.
@@ -252,7 +338,6 @@ const setLimit = (
   field: 'contextWindow' | 'maxTokens',
   value: number | null | undefined,
 ) => {
-  catalogLimits.delete(model)
   model[field] =
     typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : undefined
 }
@@ -278,7 +363,6 @@ const setCost = (
   field: keyof ModelCostRates,
   value: number | null | undefined,
 ) => {
-  catalogCost.delete(model)
   model.cost = {
     ...costOf(model),
     [field]: typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0,
@@ -304,12 +388,29 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
         {{ $t('settings.providers.form.models') }}
       </span>
 
-      <PButton variant="ghost" @click="addModel">
-        {{ $t('settings.providers.form.addModel') }}
-      </PButton>
+      <div class="flex items-center gap-1">
+        <PButton
+          variant="ghost"
+          :loading="remoteLoading"
+          :disabled="remoteLoading || !baseUrl.trim()"
+          @click="emit('fetchModels')"
+        >
+          {{ $t('settings.providers.form.fetchModels') }}
+        </PButton>
+
+        <PButton variant="ghost" @click="addModel">
+          {{ $t('settings.providers.form.addModel') }}
+        </PButton>
+      </div>
     </div>
 
-    <div v-for="(model, index) in models" :key="index" class="space-y-1.5 mbs-2">
+    <PNote v-if="remoteError" variant="error" class="mbs-2">{{ remoteError }}</PNote>
+
+    <PNote v-else-if="remoteWarning" variant="warning" class="mbs-2">
+      {{ remoteWarning }}
+    </PNote>
+
+    <div v-for="(model, index) in models" :key="index" class="space-y-1 mbs-2">
       <div class="flex items-center gap-2">
         <PButton
           icon-only
@@ -326,11 +427,17 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
         </PButton>
 
         <div class="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
-          <PInput
-            v-model="model.id"
+          <PSelect
+            class="w-full"
+            :model-value="model.id"
+            :options="optionsFor(model)"
+            filterable
+            allow-create
+            virtual
             :placeholder="$t('settings.providers.form.modelId')"
+            :search-placeholder="$t('settings.providers.form.searchModels')"
             :aria-label="$t('settings.providers.form.modelId')"
-            @change="prefillModel(model)"
+            @update:model-value="setModelId(model, $event)"
           />
 
           <PInput
@@ -405,7 +512,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
           />
         </PFormItem>
 
-        <div class="flex flex-wrap items-center min-h-7 gap-x-4 gap-y-2 sm:col-span-2">
+        <div class="flex flex-wrap items-center min-h-8 gap-x-4 gap-y-2">
           <PToggle
             :model-value="isImageModel(model)"
             :aria-label="$t('settings.providers.form.imageModel')"
@@ -420,64 +527,60 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
             :active-label="$t('settings.providers.form.thinking')"
             @change="setThinks(model, $event)"
           />
-
-          <PButton
-            v-if="!isImageModel(model)"
-            size="xs"
-            class="ms-auto"
-            :disabled="!thinks(model)"
-            @click="toggleAliases(model)"
-          >
-            {{ $t('settings.providers.form.thinkingAlias') }}
-          </PButton>
         </div>
 
-        <div v-if="!isImageModel(model)" class="sm:col-span-2">
-          <PToggleButtonGroup
-            size="xs"
+        <div v-if="!isImageModel(model)" class="flex min-w-0 items-center gap-2">
+          <PSelect
+            class="min-w-0 flex-1"
             multiple
-            class="capitalize"
             :disabled="!thinks(model)"
             :model-value="checkedLevels(model)"
             :options="thinkingLevelOptions"
+            :placeholder="$t('settings.providers.form.thinkingLevels')"
             :aria-label="$t('settings.providers.form.thinkingLevels')"
             @update:model-value="setThinkingLevels(model, $event)"
           />
 
-          <div
-            v-if="thinks(model) && aliasOpen.has(model)"
-            class="mbs-1.5 grid grid-cols-[auto_1fr_1fr] items-center gap-x-3 gap-y-1.5"
+          <PToggleButton
+            icon-only
+            :disabled="!thinks(model)"
+            :model-value="aliasOpen.has(model)"
+            :aria-label="$t('settings.providers.form.thinkingAlias')"
+            :title="$t('settings.providers.form.thinkingAlias')"
+            @update:model-value="toggleAliases(model)"
           >
-            <span />
+            <ITablerSettings />
+          </PToggleButton>
+        </div>
 
-            <span class="text-xs text-foreground-secondary">
-              {{ $t('settings.providers.form.thinkingLabel') }}
-            </span>
+        <div
+          v-if="thinks(model) && aliasOpen.has(model)"
+          class="grid grid-cols-[1fr_1fr] items-center gap-2 sm:col-span-2"
+        >
+          <span class="text-xs text-foreground-secondary">
+            {{ $t('settings.providers.form.thinkingLabel') }}
+          </span>
 
-            <span class="text-xs text-foreground-secondary">
-              {{ $t('settings.providers.form.thinkingWire') }}
-            </span>
+          <span class="text-xs text-foreground-secondary">
+            {{ $t('settings.providers.form.thinkingWire') }}
+          </span>
 
-            <template v-for="level in model.thinkingLevels" :key="level">
-              <span class="text-xs min-w-12 capitalize text-foreground-secondary">
-                {{ level }}
-              </span>
+          <template v-for="level in model.thinkingLevels" :key="level">
+            <PInput
+              :model-value="aliasOf(model, level)?.label ?? ''"
+              :placeholder="level"
+              class="[&_input::placeholder]:capitalize"
+              autocomplete="off"
+              @update:model-value="setAlias(model, level, 'label', $event)"
+            />
 
-              <PInput
-                :model-value="aliasOf(model, level)?.label ?? ''"
-                :placeholder="level"
-                class="[&_input::placeholder]:capitalize"
-                autocomplete="off"
-                @update:model-value="setAlias(model, level, 'label', $event)"
-              />
-
-              <PInput
-                :model-value="aliasOf(model, level)?.wire ?? ''"
-                autocomplete="off"
-                @update:model-value="setAlias(model, level, 'wire', $event)"
-              />
-            </template>
-          </div>
+            <PInput
+              :model-value="aliasOf(model, level)?.wire ?? ''"
+              autocomplete="off"
+              :placeholder="level.toLocaleLowerCase()"
+              @update:model-value="setAlias(model, level, 'wire', $event)"
+            />
+          </template>
         </div>
       </div>
     </div>

@@ -200,6 +200,9 @@ export const suggestChatTitle = async (input: {
           sessionId: randomUUID(),
           signal,
           maxTokens,
+          // A title is not a task: an endpoint that thinks by default would spend the budget
+          // reasoning about a one-line caption, and bill for it
+          reasoning: 'low',
           fetch: providerFetch,
           ...modelRetryOptions,
           ...providerHeaderOverride(input.provider.headers),

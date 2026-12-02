@@ -130,6 +130,7 @@ export const ipcChannels = {
     setDisabled: 'models:setDisabled',
     delete: 'models:delete',
     test: 'models:test',
+    list: 'models:list',
     changed: 'models:changed',
   },
   chat: {

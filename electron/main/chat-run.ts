@@ -114,7 +114,7 @@ import {
   withToolCall,
   withToolOutput,
 } from './chat-parts.js'
-import { keepToolTurns, pruneBoundaryOf, toolResultText } from './chat-prune.js'
+import { capToolOutput, keepToolTurns, pruneBoundaryOf, toolResultText } from './chat-prune.js'
 import { askUser, questionnaireOf } from './chat-questions.js'
 import { suggestReplies } from './chat-suggestions.js'
 import { isThinTitlePrompt, cleanTitle, suggestChatTitle } from './chat-title.js'
@@ -183,6 +183,9 @@ const continueInstruction =
 
 const isResultFor = (message: Message, callId: string) =>
   message.role === 'toolResult' && message.toolCallId === callId
+
+/** Below this, a prompt is too short for caching to matter and too noisy to report a miss on. */
+const cacheMissMinPromptTokens = 4096
 
 export type ChatRun = {
   controller: AbortController
@@ -1594,6 +1597,11 @@ const executeRun = async (
 
     let estimate = estimateContextTokensFromAnchor(messages, fixed)
 
+    /** A fresh compaction rewrites the prefix on purpose, so the request after it is expected cold. */
+    let compactionFresh = false
+    /** One line per reply is enough: a prefix that moved stays moved for the rounds after it. */
+    let cacheMissReported = false
+
     /** Compaction changes which messages the next request sends, so the run engine owns it. */
     const compact = async (estimateBefore: number) => {
       // The run still holds the slot; this flag is what the window reads
@@ -1628,6 +1636,7 @@ const executeRun = async (
           fixed,
           budget,
           signal: controller.signal,
+          pruneBefore: pruneBeforeSeq,
           estimateBefore,
           automatic: true,
         })
@@ -1640,6 +1649,7 @@ const executeRun = async (
           )
 
           session.compaction = result.compaction
+          compactionFresh = true
 
           // The reply row already holds this run's rounds; nothing has to be spliced in
           const live = readChatSession(session.id, { unfinished: true })
@@ -1985,6 +1995,27 @@ const executeRun = async (
       totals.cacheWrite += current.usage.cacheWrite
       totals.output += current.usage.output
 
+      // Rounds of one reply sit seconds apart: either the prefix was cached or something moved it,
+      // which is the cheapest visible sign that a frozen prompt stopped being frozen.
+      if (compactionFresh) {
+        compactionFresh = false
+      } else if (
+        !cacheMissReported &&
+        requests > 1 &&
+        current.usage.cacheRead === 0 &&
+        promptTokensOf(current.usage) >= cacheMissMinPromptTokens
+      ) {
+        cacheMissReported = true
+        logWarn('chat', 'the prefix was not cached between rounds', {
+          sessionId: id,
+          provider: provider.id,
+          model: model.id,
+          prompt: promptTokensOf(current.usage),
+          cacheWrite: current.usage.cacheWrite,
+          requests,
+        })
+      }
+
       if (current.usage.imageOutput !== undefined) {
         totals.imageOutput = (totals.imageOutput ?? 0) + current.usage.imageOutput
       }
@@ -2087,9 +2118,10 @@ const executeRun = async (
         const hookText = [entry.hookContext, nested.takeHookContext(entry.call.id)]
           .filter(Boolean)
           .join('\n\n')
+        const toolOutput = capToolOutput(entry.output ?? '')
         const output = hookText
-          ? `${entry.output ?? ''}\n\n<system-reminder>${hookText.replace(/</g, '&lt;')}</system-reminder>`
-          : (entry.output ?? '')
+          ? `${toolOutput}\n\n<system-reminder>${hookText.replace(/</g, '&lt;')}</system-reminder>`
+          : toolOutput
         const images = (entry.images ?? []).map((image) => ({ id: randomUUID(), ...image }))
         const sources = entry.isError ? undefined : sourcesOf(entry.call.name, output)
 
@@ -2552,6 +2584,7 @@ export const compactChatSession = async (
       tools: estimateToolsTokens(toolset.tools),
     }
 
+    const pruneBefore = readSessionPruneBefore(session.id)
     const result = await compactContext({
       session,
       provider,
@@ -2562,14 +2595,10 @@ export const compactChatSession = async (
       fixed,
       budget: contextBudgetOf(model.contextWindow, model.maxTokens),
       signal: controller.signal,
+      pruneBefore,
       // The same bytes the run sends, boundary included: the estimate has to describe them
       estimateBefore: estimateContextTokensFromAnchor(
-        contextMessages(
-          session,
-          provider,
-          Number.POSITIVE_INFINITY,
-          readSessionPruneBefore(session.id),
-        ),
+        contextMessages(session, provider, Number.POSITIVE_INFINITY, pruneBefore),
         fixed,
       ),
       automatic: false,
