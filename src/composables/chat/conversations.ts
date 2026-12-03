@@ -68,7 +68,7 @@ const reportRequestError = (cause: unknown) => {
   requestError.value = errorText(cause)
 }
 
-const addContainer = (request: (chat: ElectronApi['chat']) => Promise<ChatContainer | null>) =>
+const changeContainers = (request: (chat: ElectronApi['chat']) => Promise<ChatContainer | null>) =>
   withApi(
     async (api) => {
       const container = await request(api.chat)
@@ -87,11 +87,19 @@ const addContainer = (request: (chat: ElectronApi['chat']) => Promise<ChatContai
 
 /** Opens the native picker; null when the user cancels. */
 export const openChatContainer = (kind: 'folder' | 'workspace') =>
-  addContainer((chat) => chat.addContainer(kind))
+  changeContainers((chat) => chat.addContainer(kind))
 
 /** Adds the folder or `.code-workspace` file a path names, as when it is dropped on the sidebar. */
 export const openChatContainerAt = (path: string) =>
-  addContainer((chat) => chat.addContainerPath(path))
+  changeContainers((chat) => chat.addContainerPath(path))
+
+/** Opens the native folder picker and appends the chosen folder to a workspace. */
+export const addChatContainerRoot = (id: string) =>
+  changeContainers((chat) => chat.addContainerRoot(id))
+
+/** Drops one root from the workspace; the folder stays on disk. */
+export const removeChatContainerRoot = (id: string, index: number) =>
+  changeContainers((chat) => chat.removeContainerRoot(id, index))
 
 export const removeChatContainer = async (id: string) => {
   const removed = await withApi(

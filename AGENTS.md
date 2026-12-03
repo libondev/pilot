@@ -2,7 +2,7 @@
 
 ## PXD docs
 
-Index: <https://pxd.libondev.cn/llms.txt>. Any page is also raw Markdown: append `.md` to its URL. Before using a PXD component, read <https://pxd.libondev.cn/components/.md> and take its props, slots, events and methods from the tables; do not guess prop names.
+Index: <https://pxd.libondev.cn/llms.txt>. Any page is also raw Markdown: append `.md` to its URL. Before using a PXD component, read its page — `/components/<name>.md`, for example <https://pxd.libondev.cn/components/button.md> — and take its props, slots, events and methods from the tables; do not guess prop names. `/guide/components` is the rendered overview and has no Markdown source.
 
 ## i18n
 

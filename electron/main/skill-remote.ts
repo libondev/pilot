@@ -3,11 +3,11 @@ import type {
   RemoteSkillInfo,
   SkillInstallRequest,
 } from '../../shared/settings/skills.js'
-import type { DiagnosticCode, SkillsConfig, SkillSource } from 'skills'
+import type { SkillsConfig, SkillSource } from 'skills'
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { diagnostics, getSupportedAgents, installSkills, isDiagnostic, resolveSource } from 'skills'
+import { diagnostics, getSupportedAgents, installSkills, resolveSource } from 'skills'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord } from '../../shared/core/guards.js'
@@ -40,9 +40,7 @@ const forget = async (key: string) => {
   )
 }
 
-const diagnosticCodes = Object.keys(diagnostics) as DiagnosticCode[]
-
-const codeOf = (cause: unknown) => (isDiagnostic(cause, ...diagnosticCodes) ? cause.code : '')
+const codeOf = (cause: unknown) => (diagnostics.is(cause) ? cause.code : '')
 
 const failureOf = (cause: unknown, source: string): AppError => {
   if (cause instanceof AppError) {
@@ -75,6 +73,14 @@ const failureOf = (cause: unknown, source: string): AppError => {
     )
   ) {
     return new AppError('skills.sourceNotFound', undefined, options)
+  }
+
+  if (code === 'SKILLS_WELLKNOWN_INDEX_RATE_LIMITED') {
+    return new AppError('skills.indexRateLimited', undefined, options)
+  }
+
+  if (code === 'SKILLS_SKILL_MD_NOT_COPYABLE') {
+    return new AppError('skills.skillMdNotCopyable', undefined, options)
   }
 
   if (
@@ -137,7 +143,7 @@ const prepare = async (input: string): Promise<Prepared> => {
           // Dropped files are the only trace of a source that lists less than it holds
           logWarn('skills', warning.message, { source: input })
 
-          if (isDiagnostic(warning, 'SKILLS_SKILL_SKIPPED')) {
+          if (diagnostics.SKILLS_SKILL_SKIPPED.is(warning)) {
             skipped += 1
           }
         },
@@ -315,7 +321,7 @@ export const installRemoteSkills = async (request: unknown): Promise<void> => {
 
   try {
     const written = new Map<string, number>()
-    const failed = new Set<string>()
+    const failed = new Map<string, string>()
 
     for (const target of targets) {
       const result = await guarded(
@@ -338,7 +344,7 @@ export const installRemoteSkills = async (request: unknown): Promise<void> => {
       }
 
       for (const failure of result.failed) {
-        failed.add(failure.skill)
+        failed.set(failure.skill, failure.code)
       }
     }
 
@@ -347,6 +353,14 @@ export const installRemoteSkills = async (request: unknown): Promise<void> => {
     )
 
     if (incomplete.length) {
+      const linkOnly = incomplete.filter(
+        (name) => !written.get(name) && failed.get(name) === 'SKILLS_SKILL_MD_NOT_COPYABLE',
+      )
+
+      if (linkOnly.length === incomplete.length) {
+        throw new AppError('skills.skillMdNotCopyableNames', { names: linkOnly.join(', ') })
+      }
+
       const done = selected.length - incomplete.length
       const failedNames = incomplete.join(', ')
 

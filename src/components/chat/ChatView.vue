@@ -833,7 +833,6 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
-.pxd-mention,
 .pxd-bubble--content {
   font-size: 0.9375rem;
 }

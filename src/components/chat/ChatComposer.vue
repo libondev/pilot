@@ -289,7 +289,7 @@ const recallKey = (event: KeyboardEvent) => {
   return true
 }
 
-// The suggestion popover closes on Esc before this runs, so a prevented event still belongs to it
+// A key another handler already claimed belongs to it
 const onEditorKeydown = (event: KeyboardEvent) => {
   if (event.defaultPrevented) {
     return
@@ -305,13 +305,32 @@ const onEditorKeydown = (event: KeyboardEvent) => {
 
     return
   }
+}
 
-  if (event.key !== 'Escape' || !composerEditing.value) {
+/** An Esc the suggest popover did not claim still reaches the composer, where it stops the run. */
+const onComposerKeydown = (event: KeyboardEvent) => {
+  if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) {
     return
   }
 
-  event.preventDefault()
-  emit('cancelEdit')
+  const editor = editorOf()
+
+  if (!editor || !(event.target instanceof Node) || !editor.contains(event.target)) {
+    return
+  }
+
+  if (composerEditing.value) {
+    event.preventDefault()
+    emit('cancelEdit')
+
+    return
+  }
+
+  // Focus sits in the box while a run streams, so Esc doubles as the stop button
+  if (chatStreaming.value || chatCompacting.value) {
+    event.preventDefault()
+    void chat.abort()
+  }
 }
 
 const containerRoots = computed<WorkspaceRoot[]>(
@@ -805,6 +824,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
   <div
     ref="composerEl"
     class="chat-composer overflow-hidden border flex flex-col bg-background-200 rounded-xl p-1 gap-1 relative z-1"
+    @keydown="onComposerKeydown"
     @paste.capture="onPaste"
   >
     <div v-if="chatQueue.length" class="flex flex-col gap-1 max-w-full">
@@ -872,7 +892,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       <div v-for="(image, index) in chatAttachments" :key="image.id" class="relative">
         <button
           type="button"
-          class="block border rounded-lg bg-background-100 cursor-zoom-in overflow-hidden"
+          class="block border rounded-lg bg-background-100 cursor-zoom-in"
           :title="t('chat.openImage')"
           @click="openPreview(index)"
         >
@@ -880,7 +900,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
             :src="attachmentSrc(image)"
             alt=""
             :title="image.name"
-            class="size-16 object-cover"
+            class="size-16 object-cover rounded-inherit"
           />
         </button>
 
@@ -937,13 +957,14 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         ref="mentionRef"
         :model-value="composerHtml"
         :triggers="['@', '/']"
-        :rows="3"
+        :rows="4.5"
         :max-rows="8"
         inline-query
         position="top"
         :placeholder="composerHint"
         :options="optionsFor"
         :filter-debounce="false"
+        :close-on-invisible="false"
         :remote-filter="filterOptions"
         :search-placeholder="t('chat.mention.search')"
         :editor-attrs="{ onKeydown: onEditorKeydown }"
@@ -969,49 +990,49 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
         <template #empty>{{ t('chat.mention.noMatch') }}</template>
       </PMention>
+
+      <div class="flex items-center absolute bottom-1 left-1 right-1 gap-1">
+        <PMenu position="top-start" :options="insertEntries" @change="openInsert">
+          <PButton icon-only variant="ghost" class="rounded-bl-lg" :title="t('chat.insert.label')">
+            <ITablerPlus />
+          </PButton>
+
+          <template #item="{ item }">
+            <span class="flex-1 truncate pe-4">{{ item.label }}</span>
+
+            <span
+              v-if="insertHint(item.value)"
+              class="text-xs text-foreground-secondary translate-x-2"
+            >
+              {{ insertHint(item.value) }}
+            </span>
+          </template>
+        </PMenu>
+
+        <ChatAgentSelect />
+
+        <ChatApprovalSelect />
+
+        <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
+
+        <div class="flex-1" />
+
+        <ChatContextUsage />
+
+        <PSplitButton
+          position="top-end"
+          :options="modeOptions"
+          :model-value="appSettings.sendMode"
+          :main-button-props="mainButtonProps"
+          :data-agent-confirm="t('chat.sendConfirm')"
+          @change="onModeChange"
+          @main-click="onMainClick"
+        >
+          <PSpinner v-if="chatStopping" />
+          <component v-else :is="mainIsStop ? ITablerPlayerStopFilled : actionIcon" />
+        </PSplitButton>
+      </div>
     </PBorderBeam>
-
-    <div class="flex items-center gap-1">
-      <PMenu position="top-start" :options="insertEntries" @change="openInsert">
-        <PButton icon-only variant="ghost" class="rounded-bl-lg" :title="t('chat.insert.label')">
-          <ITablerPlus />
-        </PButton>
-
-        <template #item="{ item }">
-          <span class="flex-1 truncate pe-4">{{ item.label }}</span>
-
-          <span
-            v-if="insertHint(item.value)"
-            class="text-xs text-foreground-secondary translate-x-2"
-          >
-            {{ insertHint(item.value) }}
-          </span>
-        </template>
-      </PMenu>
-
-      <ChatAgentSelect />
-
-      <ChatApprovalSelect />
-
-      <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
-
-      <div class="flex-1" />
-
-      <ChatContextUsage />
-
-      <PSplitButton
-        position="top-end"
-        :options="modeOptions"
-        :model-value="appSettings.sendMode"
-        :main-button-props="mainButtonProps"
-        :data-agent-confirm="t('chat.sendConfirm')"
-        @change="onModeChange"
-        @main-click="onMainClick"
-      >
-        <PSpinner v-if="chatStopping" />
-        <component v-else :is="mainIsStop ? ITablerPlayerStopFilled : actionIcon" />
-      </PSplitButton>
-    </div>
 
     <ChatModelSwitchDialog
       :target="pendingModel"
@@ -1030,14 +1051,8 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 </template>
 
 <style>
-.chat-composer [data-split-button-trigger] {
-  border-end-end-radius: var(--radius-lg);
-}
-
 .pxd-mention--editor.pxd-mention--editor.pxd-input--border {
-  border-top-left-radius: var(--radius-lg);
-  border-top-right-radius: var(--radius-lg);
-  box-shadow: none;
+  padding-block-end: 3rem;
 }
 
 .chat-composer {

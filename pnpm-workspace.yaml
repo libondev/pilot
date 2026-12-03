@@ -44,7 +44,7 @@ catalog:
   linkedom: ^0.18.15
   lru-cache: ^11.5.4
   pxd: ^0.3.2
-  skills: 1.8.1
+  skills: 1.10.0
   tailwindcss: ^4.3.5
   turndown: ^7.2.5
   typescript: ^6.0.3

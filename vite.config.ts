@@ -35,6 +35,7 @@ export default defineConfig(({ command }) => {
     'node_modules',
     '.vscode',
     '*.md',
+    'src/types/*.ts',
   ]
 
   return {
@@ -94,6 +95,7 @@ export default defineConfig(({ command }) => {
     },
     plugins: lazyPlugins(() => [
       VueRouter({
+        caseSensitive: true,
         dts: 'src/types/typed-router.d.ts',
       }),
       Vue(),

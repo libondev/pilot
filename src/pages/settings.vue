@@ -1,5 +1,16 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
+import ITablerBrain from '~icons/tabler/brain'
+import ITablerFileText from '~icons/tabler/file-text'
+import ITablerInfoCircle from '~icons/tabler/info-circle'
+import ITablerPalette from '~icons/tabler/palette'
+import ITablerPlugConnected from '~icons/tabler/plug-connected'
+import ITablerRobot from '~icons/tabler/robot'
+import ITablerSettings from '~icons/tabler/settings'
+import ITablerSparkles from '~icons/tabler/sparkles'
+import ITablerTerminal from '~icons/tabler/terminal'
+import ITablerTool from '~icons/tabler/tool'
+import ITablerWebhook from '~icons/tabler/webhook'
 import { asyncView } from '../components/common/async-view.js'
 import AppRightPanel from '../components/layout/AppRightPanel.vue'
 import { appSettings, appSettingsError, setSetting } from '../composables/use-app-settings.js'
@@ -64,6 +75,22 @@ const sectionViews: Record<SettingsSection, Component> = {
   providers: asyncView(() => import('../components/settings/ModelProvidersSection.vue')),
   about: asyncView(() => import('../components/settings/AboutSection.vue')),
 }
+
+const sectionIcons: Record<SettingsSection, Component> = {
+  general: ITablerSettings,
+  appearance: ITablerPalette,
+  agents: ITablerRobot,
+  mcp: ITablerPlugConnected,
+  tools: ITablerTool,
+  instructions: ITablerFileText,
+  skills: ITablerSparkles,
+  commands: ITablerTerminal,
+  hooks: ITablerWebhook,
+  providers: ITablerBrain,
+  about: ITablerInfoCircle,
+}
+
+const sectionIcon = (value: unknown) => (isSettingsSection(value) ? sectionIcons[value] : undefined)
 
 interface SettingsNavNode {
   value: SettingsSection | string
@@ -159,6 +186,10 @@ const goBack = () => {
             :search-placeholder="t('settings.search')"
             @update:model-value="selectSection"
           >
+            <template #node-icon="{ node }">
+              <component :is="sectionIcon(node.value)" v-if="sectionIcon(node.value)" />
+            </template>
+
             <template #empty>{{ t('settings.searchEmpty') }}</template>
           </PTree>
         </PScrollable>

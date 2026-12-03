@@ -274,6 +274,10 @@ export type ElectronApi = {
     addContainer: (kind: 'folder' | 'workspace') => Promise<ChatContainer | null>
     /** Null when the path names neither a folder nor a `.code-workspace` file. */
     addContainerPath: (path: string) => Promise<ChatContainer | null>
+    /** Opens the native folder picker and appends the folder to the container's roots. */
+    addContainerRoot: (id: string) => Promise<ChatContainer | null>
+    /** Drops one root by its position; the folder on disk stays. */
+    removeContainerRoot: (id: string, index: number) => Promise<ChatContainer>
     /** Removes the container only: its conversations move to the built-in one. */
     removeContainer: (id: string) => Promise<void>
     /** Renames the container in place. The built-in default one keeps its localized name. */

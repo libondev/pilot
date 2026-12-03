@@ -138,6 +138,8 @@ export const ipcChannels = {
     containers: 'chat:containers',
     addContainer: 'chat:addContainer',
     addContainerPath: 'chat:addContainerPath',
+    addContainerRoot: 'chat:addContainerRoot',
+    removeContainerRoot: 'chat:removeContainerRoot',
     removeContainer: 'chat:removeContainer',
     renameContainer: 'chat:renameContainer',
     catalog: 'chat:catalog',

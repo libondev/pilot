@@ -43,7 +43,7 @@ import {
 } from './chat.js'
 import { dropCheckpointsFrom } from './checkpoints.js'
 import { forgetDraftImages, pruneDraftImages } from './draft-images.js'
-import { parseWorkspaceRoots, readWorkspaceRoots } from './workspace-file.js'
+import { parseWorkspaceRoots } from './workspace-file.js'
 
 /** Memory state added by the main process on the way out, never stored. */
 type ChatSessionRecord = Omit<ChatSessionSummary, 'running' | 'waiting'>
@@ -318,11 +318,7 @@ const availableOf = ({ kind, roots }: { kind: ChatContainerKind; roots: Workspac
 
 const containerOf = (row: ContainerRow): ChatContainer => {
   const kind = kindOf(row.kind)
-  const stored = rootsOf(row.roots)
-  // The workspace file is the source of truth, so a `folders` edit is picked up on the next read. An
-  // unreadable file falls back to what was stored when it was last readable.
-  const fresh = kind === 'workspace' && row.file ? readWorkspaceRoots(row.file) : null
-  const roots = fresh ?? stored
+  const roots = rootsOf(row.roots)
 
   return {
     id: row.id,
@@ -441,6 +437,62 @@ export const renameChatContainer = (id: string, name: string): ChatContainer => 
   }
 
   return read()
+}
+
+const editableContainer = (id: string) => {
+  const containerId = assertContainerId(id)
+  const row = chatDatabase()
+    .prepare(`select ${containerColumns} from containers where id = ?`)
+    .get(containerId) as ContainerRow | undefined
+
+  if (!row || kindOf(row.kind) === 'default') {
+    throw new AppError('chat.containerMissing')
+  }
+
+  return row
+}
+
+/** The file a workspace was imported from is never rewritten; its roots live here once imported. */
+const writeRoots = (row: ContainerRow, roots: WorkspaceRoot[]): ChatContainer => {
+  const stored = { ...row, roots: JSON.stringify(roots) }
+
+  chatDatabase()
+    .prepare('update containers set roots = ?, updated_at = ? where id = ?')
+    .run(stored.roots, new Date().toISOString(), row.id)
+
+  return containerOf(stored)
+}
+
+/** A folder joins the workspace; one already listed is left as it is. */
+export const addChatContainerRoot = (id: string, root: WorkspaceRoot): ChatContainer => {
+  const row = editableContainer(id)
+  const roots = rootsOf(row.roots)
+
+  if (roots.some((existing) => existing.path === root.path)) {
+    return containerOf(row)
+  }
+
+  roots.push(root)
+
+  return writeRoots(row, roots)
+}
+
+/** Only the root goes; the folder and everything in it stay on disk. */
+export const removeChatContainerRoot = (id: string, index: number): ChatContainer => {
+  const row = editableContainer(id)
+  const roots = rootsOf(row.roots)
+
+  if (roots.length <= 1) {
+    throw new AppError('chat.lastWorkspaceRoot')
+  }
+
+  if (!Number.isInteger(index) || index < 0 || index >= roots.length) {
+    throw new AppError('chat.invalid')
+  }
+
+  roots.splice(index, 1)
+
+  return writeRoots(row, roots)
 }
 
 const draftOf = (row: DraftRow | undefined): ChatDraft | undefined => {

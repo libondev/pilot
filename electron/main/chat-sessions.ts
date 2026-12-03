@@ -31,6 +31,7 @@ import { isAgentId } from '../../shared/agents/profile.js'
 import { reclaimSpace } from '../../shared/chat/chat-db.js'
 import {
   addChatContainer,
+  addChatContainerRoot,
   archiveChatSession,
   beginRun,
   deleteChatSession,
@@ -47,6 +48,7 @@ import {
   replaceToolImages,
   recoverInterruptedRuns,
   removeChatContainer,
+  removeChatContainerRoot,
   renameChatContainer,
   renameChatSession,
   saveChatDraft,
@@ -473,6 +475,55 @@ const pickContainer = async (kind: unknown): Promise<ChatContainer | null> => {
   )
 
   return picked ? containerFromPath(kind, picked) : null
+}
+
+const addContainerRoot = async (value: unknown): Promise<ChatContainer | null> => {
+  const id = asId(value, 'container id')
+  const [picked] = await pickPaths({ properties: ['openDirectory'] })
+
+  if (!picked) {
+    return null
+  }
+
+  let container: ChatContainer
+
+  try {
+    const added = canonicalPath(picked)
+    const before = listChatContainers().find((entry) => entry.id === id)?.roots.length ?? 0
+    container = addChatContainerRoot(id, { path: added, name: null })
+
+    if (container.roots.length > before) {
+      emitHookEvent(
+        'DirectoryAdded',
+        { hook_event_name: 'DirectoryAdded', source: 'workspace_add', path: added },
+        { cwd: added, roots: container.roots.map((root) => root.path) },
+      )
+    }
+  } catch (error) {
+    throw failedFrom(error)
+  }
+
+  broadcastContainers()
+
+  return container
+}
+
+const removeContainerRoot = (value: unknown, index: unknown): ChatContainer => {
+  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
+    throw invalidRequest('root index')
+  }
+
+  let container: ChatContainer
+
+  try {
+    container = removeChatContainerRoot(asId(value, 'container id'), index)
+  } catch (error) {
+    throw failedFrom(error)
+  }
+
+  broadcastContainers()
+
+  return container
 }
 
 /** Only the names travel to the renderer: the wire value is the main process's business. */
@@ -1188,6 +1239,12 @@ export const registerChatSessions = () => {
   ipcMain.handle(ipcChannels.chat.addContainer, (_event, kind: unknown) => pickContainer(kind))
   ipcMain.handle(ipcChannels.chat.addContainerPath, (_event, path: unknown) =>
     addContainerByPath(path),
+  )
+
+  ipcMain.handle(ipcChannels.chat.addContainerRoot, (_event, id: unknown) => addContainerRoot(id))
+
+  ipcMain.handle(ipcChannels.chat.removeContainerRoot, (_event, id: unknown, index: unknown) =>
+    removeContainerRoot(id, index),
   )
 
   ipcMain.handle(ipcChannels.chat.removeContainer, (_event, value: unknown) => {

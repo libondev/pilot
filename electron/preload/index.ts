@@ -254,6 +254,10 @@ const api: ElectronApi = {
       invoke<ChatContainer | null>(ipcChannels.chat.addContainer, kind),
     addContainerPath: (path: string) =>
       invoke<ChatContainer | null>(ipcChannels.chat.addContainerPath, path),
+    addContainerRoot: (id: string) =>
+      invoke<ChatContainer | null>(ipcChannels.chat.addContainerRoot, id),
+    removeContainerRoot: (id: string, index: number) =>
+      invoke<ChatContainer>(ipcChannels.chat.removeContainerRoot, id, index),
     removeContainer: (id: string) => invoke<void>(ipcChannels.chat.removeContainer, id),
     renameContainer: (id: string, name: string) =>
       invoke<ChatContainer>(ipcChannels.chat.renameContainer, id, name),

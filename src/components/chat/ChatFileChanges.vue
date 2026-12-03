@@ -107,7 +107,7 @@ const hintOf = (file: ChatFileChange) =>
     }}</span>
 
     <template #meta>
-      <span v-if="measured" class="shrink-0 text-xs tabular-nums">
+      <span v-if="measured" class="shrink-0 text-xs">
         <span class="text-green-900">+{{ total.added }}</span>
         <span class="ms-1 text-red-900">−{{ total.removed }}</span>
       </span>

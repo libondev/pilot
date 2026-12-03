@@ -10,6 +10,8 @@ process.env.PILOT_HOME = home
 const { closeChatDatabase, chatDatabase } = await import('./chat-db.js')
 const { defaultChatContainerId } = await import('./chat.js')
 const {
+  addChatContainer,
+  addChatContainerRoot,
   addMessageUsage,
   autoTitleChatSession,
   finishRun,
@@ -18,6 +20,7 @@ const {
   readReplyTranscript,
   readSessionTitleAuto,
   readToolImages,
+  removeChatContainerRoot,
   renameChatSession,
   replaceToolImages,
   saveReplyParts,
@@ -240,4 +243,26 @@ it('reads a summary written before the chain as the one segment it was', () => {
     compactedAt: '2025-12-01T00:00:00.000Z',
     estimatedTokens: 900,
   })
+})
+
+it('keeps workspace roots in the database and refuses to drop the last one', () => {
+  const container = addChatContainer({
+    kind: 'workspace',
+    name: 'Test workspace',
+    roots: [{ path: join(home, 'one'), name: null }],
+    file: join(home, 'test.code-workspace'),
+  })
+
+  const added = addChatContainerRoot(container.id, { path: join(home, 'two'), name: null })
+
+  expect(added.roots.map((root) => root.path)).toEqual([join(home, 'one'), join(home, 'two')])
+  // A folder already listed is not duplicated
+  expect(
+    addChatContainerRoot(container.id, { path: join(home, 'two'), name: null }).roots,
+  ).toHaveLength(2)
+
+  const removed = removeChatContainerRoot(container.id, 0)
+
+  expect(removed.roots.map((root) => root.path)).toEqual([join(home, 'two')])
+  expect(() => removeChatContainerRoot(container.id, 0)).toThrow()
 })

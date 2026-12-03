@@ -114,7 +114,7 @@ const shown = useThrottleMarkdownRender(
   }
 
   hr {
-    margin-block: 0.5rem;
+    margin-block: 1.5rem;
   }
 
   code:not(pre code) {
@@ -175,7 +175,7 @@ const shown = useThrottleMarkdownRender(
 
     th,
     td {
-      padding: 0.625rem;
+      padding: 0.5rem 0.625rem;
     }
 
     th,
