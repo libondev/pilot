@@ -19,14 +19,11 @@ export const useProtocolLabel = () => {
   return (protocol: ModelProviderProtocol) => t(protocolKeys[protocol])
 }
 
-const imageApiKeys: Record<ModelImageApi, string> = {
-  'openai-images': 'settings.providers.imageApis.openai',
-  'openrouter-images': 'settings.providers.imageApis.chat',
+const imageApiPaths: Record<ModelImageApi, string> = {
+  'openai-images': '/images/generations',
+  'openrouter-chat-images': '/chat/completions',
+  'openrouter-images': '/images',
 }
 
-/** The label half of the image API list, named by wire shape rather than by the vendor that ships it. */
-export const useImageApiLabel = () => {
-  const { t } = useI18n()
-
-  return (api: ModelImageApi) => t(imageApiKeys[api])
-}
+/** Named by the endpoint it posts to, which reads the same in every language. */
+export const imageApiLabel = (api: ModelImageApi) => imageApiPaths[api]

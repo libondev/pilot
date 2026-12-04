@@ -1,5 +1,4 @@
 import type { Agent } from '../../shared/agents/profile.js'
-import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type {
   DiscoveredInstructionFile,
   InstructionChain,
@@ -9,11 +8,12 @@ import type {
 import type { PathSourceEntry } from '../../shared/settings/path-source.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
-import { ipcMain, shell } from 'electron'
+import { ipcMain } from 'electron'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
+import { namedRootsOfPaths, type NamedRoot } from '../../shared/chat/workspace-roots.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { workspaceInstructionFile } from '../../shared/settings/instructions.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
@@ -354,7 +354,7 @@ export const discoveredInstructionFiles = (
   workspaces: readonly SettingsWorkspace[],
 ): InstructionChain[] =>
   workspaces.flatMap((workspace) => {
-    const files = workspaceChain(workspace.roots.map((path) => ({ label: basename(path), path })))
+    const files = workspaceChain(namedRootsOfPaths(workspace.roots))
 
     return files.length ? [{ workspace: { id: workspace.id, name: workspace.name }, files }] : []
   })
@@ -387,13 +387,6 @@ export const registerInstructions = () => {
         : [],
     ),
   )
-
-  // A file the row names may be gone; showing the folder unselected is still the useful reaction
-  ipcMain.handle(ipcChannels.instructions.reveal, (_event, path: unknown) => {
-    if (typeof path === 'string' && path) {
-      shell.showItemInFolder(path)
-    }
-  })
 
   ipcMain.handle(ipcChannels.instructions.discovered, (_event, workspaces: unknown) =>
     discoveredInstructionFiles(parseSettingsWorkspaces(workspaces)),

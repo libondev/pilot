@@ -3,8 +3,8 @@
  * and the run engine reads the file directly, never seeing decoded defaults.
  */
 export const toolLimitDefaults = {
-  maxRounds: 64,
-  maxCalls: 128,
+  maxRounds: 128,
+  maxCalls: 256,
   maxExtensions: 3,
 } as const
 

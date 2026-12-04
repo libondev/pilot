@@ -1,5 +1,6 @@
 import type { ChatModelRef } from '../chat/chat.js'
 import type { ToolMode } from '../tools/tool-catalog.js'
+import { fileNameOf } from '../core/file-name.js'
 import { isRecord } from '../core/guards.js'
 import { fnv1a } from '../core/hash.js'
 
@@ -82,9 +83,7 @@ const slug = (value: string) =>
 
 /** File name plus a digest of its path, so two repositories both carrying `reviewer.md` stay apart. */
 export const fallbackAgentId = (path: string): string => {
-  const parts = path.split(/[\\/]/)
-  const name = parts.pop() ?? 'agent'
-  const stem = name.replace(/\.md$/i, '')
+  const stem = fileNameOf(path).replace(/\.md$/i, '')
   const hash = fnv1a(path)
 
   return `${slug(stem) || 'agent'}-${hash.toString(16).padStart(8, '0').slice(0, 8)}`

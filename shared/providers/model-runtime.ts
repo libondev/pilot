@@ -1,13 +1,13 @@
 import type { ChatModelRef } from '../chat/chat.js'
 import type {
   ModelDefinition,
+  ModelImageApi,
   ModelProvider,
   ModelProviderProtocol,
   ProviderThinkingParams,
 } from './model-provider-schema.js'
 import type {
   Api,
-  ImageApi,
   ImageModel,
   Model,
   ModelCost,
@@ -22,10 +22,16 @@ import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messag
 import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generative-ai.lazy'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
+import { openrouterChatImagesApi } from '@earendil-works/pi-ai/api/openrouter-chat-images.lazy'
 import { openrouterImagesApi } from '@earendil-works/pi-ai/api/openrouter-images.lazy'
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models'
 import { zeroModelCost } from './model-catalog.js'
-import { defaultModelInput, isRequestModality, modelLimitsOf } from './model-provider-schema.js'
+import {
+  defaultImageApi,
+  defaultModelInput,
+  isRequestModality,
+  modelLimitsOf,
+} from './model-provider-schema.js'
 import { openaiImagesApi } from './openai-images.js'
 import { mergeProviderHeaders } from './provider-headers.js'
 import { detectThinkingParams } from './thinking-params.js'
@@ -149,10 +155,13 @@ export const atEndpointPreset = (model: Model<Api>): Model<Api> => {
 }
 
 /** An image model's wire protocol: its own choice, then the provider's, then the OpenAI-style one. */
-const imageApiOf = (provider: ModelProvider, model: ModelDefinition): ImageApi =>
-  model.imageApi ?? provider.imageApi ?? 'openai-images'
+const imageApiOf = (provider: ModelProvider, model: ModelDefinition): ModelImageApi =>
+  model.imageApi ?? provider.imageApi ?? defaultImageApi
 
-const toImageModel = (provider: ModelProvider, model: ModelDefinition): ImageModel<ImageApi> => {
+const toImageModel = (
+  provider: ModelProvider,
+  model: ModelDefinition,
+): ImageModel<ModelImageApi> => {
   const output = (model.modalities?.output ?? []).filter(
     (modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image',
   )
@@ -240,8 +249,9 @@ export const createModelRuntime = (
         ...(imageModels.length > 0
           ? {
               images: {
-                'openrouter-images': openrouterImagesApi(),
                 'openai-images': openaiImagesApi(),
+                'openrouter-chat-images': openrouterChatImagesApi(),
+                'openrouter-images': openrouterImagesApi(),
               },
             }
           : {}),

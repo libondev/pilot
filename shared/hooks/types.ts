@@ -128,7 +128,6 @@ export type HookInput = {
   effort?: { level?: string }
   prompt_id?: string
   scratchpad_dir?: string
-  transcript_path?: string
   tool_name?: string
   tool_name_raw?: string
   pilot_tool_name?: string
@@ -145,7 +144,6 @@ export type HookInput = {
   custom_instructions?: string
   agent_id?: string
   agent_type?: string
-  agent_transcript_path?: string
   stop_hook_active?: boolean
   last_assistant_message?: string
   task?: unknown

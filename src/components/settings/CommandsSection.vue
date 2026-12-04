@@ -195,7 +195,7 @@ const sourceMetaOf = (path: string) => {
 }
 
 const reveal = (path: string) => {
-  void api?.commands.reveal(path)
+  void api?.files.reveal(path)
 }
 </script>
 

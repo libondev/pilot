@@ -7,7 +7,7 @@ import { modelValueOf, sameModel } from '../../../shared/chat/chat.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { availableModels } from '../../composables/chat/catalog.js'
-import { containerOf } from '../../composables/chat/state.js'
+import { containerOf, containerRootsOf } from '../../composables/chat/state.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import InfoHint from '../common/InfoHint.vue'
 
@@ -22,13 +22,14 @@ const { setAgent, chat: activeChat, draft: isDraft } = useChatSessionContext()
 const agentId = computed(() => activeChat.value?.session.agentId ?? null)
 
 const container = computed(() => containerOf(activeChat.value?.session.containerId))
+const roots = computed(() => containerRootsOf(activeChat.value?.session.containerId))
 
 // Only the folders this conversation runs in: another repository's agents and skills are no choice.
 const workspaces = computed<SettingsWorkspace[]>(() => {
   const current = container.value
 
-  return current && current.roots.length
-    ? [{ id: current.id, name: current.name, roots: current.roots.map((root) => root.path) }]
+  return current && roots.value.length
+    ? [{ id: current.id, name: current.name, roots: roots.value.map((root) => root.path) }]
     : []
 })
 

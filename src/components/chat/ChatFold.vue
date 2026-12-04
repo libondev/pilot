@@ -26,7 +26,7 @@ const toggle = () => emit('update:open', !props.open)
   <details class="w-full" :open="detailsOpen" @toggle="onDetailsToggle">
     <summary
       class="gap-2 flex w-max cursor-pointer touch-manipulation list-none appearance-none items-center self-focus-ring bg-background-100 text-foreground-secondary outline-none select-none hover:text-foreground motion-safe:transition-colors"
-      :class="[summaryClass, sticky && 'sticky -top-2 z-1']"
+      :class="[summaryClass, sticky && 'sticky top-2 z-1']"
       @click.prevent="toggle"
     >
       <slot name="icon" />

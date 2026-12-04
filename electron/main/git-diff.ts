@@ -21,6 +21,7 @@ import { promisify } from 'node:util'
 import { listChatContainers } from '../../shared/chat/chat-store.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
+import { pathKeyOf, toPosixPath } from '../../shared/core/path-text.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { defaultWorkspacePath } from './default-workspace.js'
 import { isInside } from './tools/paths.js'
@@ -528,7 +529,7 @@ export const gitTurnChanges = async (baseline: GitTurnBaseline): Promise<ChatFil
 
       const absolute = resolve(top, path)
 
-      changes.set(absolute.replaceAll('\\', '/').toLowerCase(), {
+      changes.set(pathKeyOf(absolute), {
         path: absolute,
         status: changeOf(state.status, previous !== undefined),
         // An already dirty file has no counts of its own: its numbers compare the worktree to HEAD,
@@ -557,7 +558,7 @@ export const headBefore = async (path: string): Promise<TurnFileBefore | null> =
     return null
   }
 
-  const from = relative(top, path).replaceAll('\\', '/')
+  const from = toPosixPath(relative(top, path))
 
   if (!from || from.startsWith('..')) {
     return null

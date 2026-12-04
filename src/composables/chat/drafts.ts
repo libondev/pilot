@@ -26,14 +26,26 @@ export const draftIdFor = (containerId: string) => {
 export const draftContainerOf = (id: string) =>
   Object.entries(drafts()).find(([, draft]) => draft === id)?.[0]
 
-export const forgetDraft = (containerId: string) => {
-  const next = { ...drafts() }
+/** Deletes every mapping that points at this draft id. */
+export const forgetDraft = (id: string) => {
+  const next = Object.fromEntries(Object.entries(drafts()).filter(([, draftId]) => draftId !== id))
 
-  delete next[containerId]
   void setSetting('draftIds', next)
 }
 
-/** Moves a draft id to the workspace its row was moved to, unless that one already has a draft. */
+/** Moves a draft id to the workspace it now belongs to; replacedId is that workspace's old draft. */
+export const moveDraft = async (id: string, target: string, replacedId?: string) => {
+  const next = Object.fromEntries(
+    Object.entries(drafts()).filter(([, draftId]) => draftId !== id && draftId !== replacedId),
+  )
+
+  next[target] = id
+  await setSetting('draftIds', next)
+
+  return appSettings.value.draftIds[target] === id
+}
+
+/** Moves a draft id to the workspace its row was moved to, replacing that workspace's own draft. */
 export const adoptDraftOf = (containerId: string, targetId: string) => {
   const current = drafts()
   const id = current[containerId]
@@ -45,10 +57,7 @@ export const adoptDraftOf = (containerId: string, targetId: string) => {
   const next = { ...current }
 
   delete next[containerId]
-
-  if (!next[targetId]) {
-    next[targetId] = id
-  }
+  next[targetId] = id
 
   void setSetting('draftIds', next)
 }

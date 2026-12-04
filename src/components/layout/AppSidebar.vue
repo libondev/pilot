@@ -30,6 +30,7 @@ import {
   setChatArchived,
 } from '../../composables/chat/conversations.js'
 import { chatSessions } from '../../composables/chat/state.js'
+import { useNewChatPath } from '../../composables/chat/use-new-chat.js'
 import { useInlineRename } from '../../composables/layout/use-inline-rename.js'
 import {
   containerOf,
@@ -44,6 +45,7 @@ import SidebarNodeSuffix from './SidebarNodeSuffix.vue'
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const newChatPath = useNewChatPath()
 
 const { showArchived, tree } = useSidebarTree()
 
@@ -248,7 +250,7 @@ const removeTarget = async (target: RemovingTarget) => {
 
   // The window may still be showing the conversation that just went away
   if (activeId.value === target.id) {
-    void router.push('/')
+    void router.push(newChatPath.value)
   }
 }
 
@@ -476,7 +478,7 @@ const confirmMenu = () => {
     @drop="onDrop"
   >
     <div class="border-b p-2">
-      <PLinkButton full-width variant="ghost" :text="t('chat.newChat')" href="/">
+      <PLinkButton full-width variant="ghost" :text="t('chat.newChat')" :href="newChatPath">
         <template #prefix>
           <ITablerPlusFilled />
         </template>

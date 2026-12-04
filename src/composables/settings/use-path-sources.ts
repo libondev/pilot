@@ -2,6 +2,7 @@ import type { PathSourceEntry } from '../../../shared/settings/path-source.js'
 import { computed, ref } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
+import { plain } from '../../ipc/plain.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 
 /** A stored list of paths with a switch each, shared by the instruction, skill and command sections. */
@@ -28,13 +29,6 @@ export const usePathSources = (
       return true
     }
   }
-
-  /**
-   * Copied field by field: an array out of reactive state carries proxies the IPC clone rejects.
-   * Every write below goes through it, so that requirement lives in one place.
-   */
-  const plain = (list: readonly PathSourceEntry[]): PathSourceEntry[] =>
-    list.map((entry) => ({ path: entry.path, enabled: entry.enabled }))
 
   const add = () =>
     run(async () => {

@@ -40,7 +40,6 @@
     "workspace": "工作区",
     "defaultWorkspace": "默认工作区",
     "defaultWorkspaceHint": "不属于任何文件夹的对话",
-    "pickWorkspace": "选择工作区",
     "createWorkspace": "创建工作区",
     "importWorkspaceFile": "导入工作区文件",
     "dropWorkspace": "拖入文件夹或 .code-workspace 文件以添加工作区",
@@ -58,6 +57,13 @@
     "removeWorkspaceRootTitle": "从工作区移除「{name}」？",
     "removeWorkspaceRootHint": "文件夹及其中的文件仍保留在磁盘上",
     "workspaceMissing": "这个文件夹已不存在，其中的对话仍可读取",
+    "workspaceSwitch": {
+      "change": "切换工作区",
+      "locked": "会话开始后工作区不可更改",
+      "replaceTitle": "该工作区有未发送的草稿",
+      "replaceDescription": "切换到「{name}」会替换该草稿",
+      "replaceAction": "替换并切换"
+    },
     "status": {
       "running": "运行中",
       "done": "已完成，尚未查看",
@@ -561,6 +567,7 @@
     "closeTab": "关闭标签",
     "wrap": "自动换行",
     "refresh": "刷新",
+    "reveal": "在文件夹中显示",
     "openCurrent": "打开当前文件",
     "binary": "这看起来是二进制文件，无法预览",
     "truncated": "文件较大，仅显示前 {size}",
@@ -607,6 +614,8 @@
       "messages": "消息数",
       "provider": "提供商",
       "model": "模型",
+      "tools": "工具",
+      "skills": "技能",
       "limit": "上下文限制",
       "used": "总数",
       "percent": "使用率",
@@ -617,6 +626,7 @@
       "cost": "预估费用",
       "userMessages": "用户消息",
       "assistantMessages": "助手消息",
+      "toolCalls": "工具调用",
       "createdAt": "创建时间",
       "updatedAt": "最后活动",
       "compaction": "压缩",
@@ -624,6 +634,8 @@
       "folded": "已折叠消息",
       "estimatedTokens": "压缩后估算",
       "inContext": "当前上下文消息",
+      "systemPrompt": "系统提示词",
+      "systemPromptEmpty": "首次发送消息时生成。",
       "gone": "这个对话已不存在"
     }
   },
@@ -988,10 +1000,6 @@
         "thinkingLevels": "思考档位",
         "toggleLimits": "限制与费用",
         "removeModel": "移除模型"
-      },
-      "imageApis": {
-        "openai": "/images/generations",
-        "chat": "/chat/completions"
       },
       "protocols": {
         "openai": "OpenAI 兼容",

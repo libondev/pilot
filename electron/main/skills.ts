@@ -4,7 +4,7 @@ import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { loadSkills } from '@earendil-works/pi-coding-agent'
-import { ipcMain, shell } from 'electron'
+import { ipcMain } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
@@ -253,10 +253,8 @@ const setSkillDiscoverable = (path: string, discoverable: boolean) => {
   }
 }
 
-const pickSkillSources = () => pickMarkdownSources()
-
 export const registerSkills = () => {
-  ipcMain.handle(ipcChannels.skills.pick, () => pickSkillSources())
+  ipcMain.handle(ipcChannels.skills.pick, () => pickMarkdownSources())
   ipcMain.handle(ipcChannels.skills.inspect, (_event, paths: unknown) =>
     inspectSkillSources(
       Array.isArray(paths)
@@ -302,11 +300,6 @@ export const registerSkills = () => {
       }
     },
   )
-  ipcMain.handle(ipcChannels.skills.reveal, (_event, path: unknown) => {
-    if (typeof path === 'string' && path) {
-      shell.showItemInFolder(path)
-    }
-  })
   ipcMain.handle(ipcChannels.skills.preview, (_event, source: unknown) =>
     remoteSkillCatalog(source),
   )

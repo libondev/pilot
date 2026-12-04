@@ -40,7 +40,6 @@
     "workspace": "Workspaces",
     "defaultWorkspace": "Default workspace",
     "defaultWorkspaceHint": "A chat with no folder of its own",
-    "pickWorkspace": "Choose a workspace",
     "createWorkspace": "Create workspace",
     "importWorkspaceFile": "Import workspace file",
     "dropWorkspace": "Drop a folder or .code-workspace file to add a workspace",
@@ -58,6 +57,13 @@
     "removeWorkspaceRootTitle": "Remove {name} from this workspace?",
     "removeWorkspaceRootHint": "The folder and its files stay on disk.",
     "workspaceMissing": "This folder is no longer available. Its chats are still readable.",
+    "workspaceSwitch": {
+      "change": "Change workspace",
+      "locked": "The workspace is fixed once the chat starts",
+      "replaceTitle": "This workspace has an unsent draft",
+      "replaceDescription": "Switching to {name} will replace that draft",
+      "replaceAction": "Replace and switch"
+    },
     "status": {
       "running": "Running",
       "done": "Done, not opened yet",
@@ -561,6 +567,7 @@
     "closeTab": "Close tab",
     "wrap": "Wrap long lines",
     "refresh": "Refresh",
+    "reveal": "Show in folder",
     "openCurrent": "Open the current file",
     "binary": "This looks like a binary file, so there is nothing to preview.",
     "truncated": "Large file: showing the first {size}.",
@@ -607,6 +614,8 @@
       "messages": "Messages",
       "provider": "Provider",
       "model": "Model",
+      "tools": "Tools",
+      "skills": "Skills",
       "limit": "Context limit",
       "used": "Tokens in context",
       "percent": "Used",
@@ -617,6 +626,7 @@
       "cost": "Estimated cost",
       "userMessages": "User messages",
       "assistantMessages": "Assistant messages",
+      "toolCalls": "Tool calls",
       "createdAt": "Created",
       "updatedAt": "Last activity",
       "compaction": "Compaction",
@@ -624,6 +634,8 @@
       "folded": "Folded messages",
       "estimatedTokens": "Estimated tokens after compaction",
       "inContext": "Messages in context",
+      "systemPrompt": "System prompt",
+      "systemPromptEmpty": "Built on the first message.",
       "gone": "This chat no longer exists."
     }
   },
@@ -988,10 +1000,6 @@
         "thinkingLevels": "Thinking levels",
         "toggleLimits": "Limits and pricing",
         "removeModel": "Remove model"
-      },
-      "imageApis": {
-        "openai": "/images/generations",
-        "chat": "/chat/completions"
       },
       "protocols": {
         "openai": "OpenAI compatible",

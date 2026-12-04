@@ -1,7 +1,7 @@
 import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type { Toolset } from './tools/types.js'
 import { describe, expect, it } from 'vite-plus/test'
-import { buildSystemPrompt, shellPathHint } from './system-prompt.js'
+import { buildSystemPrompt, promptSkillCount, shellPathHint } from './system-prompt.js'
 
 const baseToolset: Toolset = {
   tools: [],
@@ -24,6 +24,7 @@ const prompt = (
     instructions: [],
     skills,
     toolset,
+    model: { name: 'Test Model', id: 'test-model', provider: 'Test' },
     customPrompt: 'GLOBAL RULE',
     agent: { name: 'Agent', prompt: 'AGENT BODY', instructionScope },
   })
@@ -35,6 +36,14 @@ describe('buildSystemPrompt', () => {
     expect(text).toContain('IDENTITY RULE')
     expect(text).toContain('BEHAVIOUR RULE')
     expect(text).toContain('GLOBAL RULE')
+  })
+
+  it('keeps the model and date in a context block', () => {
+    const text = prompt('inherit')
+
+    expect(text).toContain('<context>')
+    expect(text).toContain('Test Model')
+    expect(text).toContain('never bring them up unprompted')
   })
 
   it('uses the agent body as the only instruction source when isolated', () => {
@@ -66,6 +75,23 @@ describe('buildSystemPrompt', () => {
     ])
 
     expect(text).toContain('bash starts in the primary folder')
+  })
+
+  it('counts the skills a stored prompt advertises', () => {
+    const text = [
+      '<available_skills>',
+      '<skill>',
+      '<name>one</name>',
+      '</skill>',
+      '<skill>',
+      '<name>two</name>',
+      '</skill>',
+      '</available_skills>',
+    ].join('\n')
+
+    expect(promptSkillCount(text)).toBe(2)
+    expect(promptSkillCount('no skills here')).toBe(0)
+    expect(promptSkillCount(null)).toBe(0)
   })
 
   it('keeps the tool layer for an isolated agent', () => {

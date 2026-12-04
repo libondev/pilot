@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChatSessionState } from '../../../shared/chat/chat.js'
+import type { ChatPromptInfo, ChatSessionState } from '../../../shared/chat/chat.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { sameModel } from '../../../shared/chat/chat.js'
@@ -19,6 +19,7 @@ const { t, n } = useI18n()
 const sessionId = computed(() => (props.target.kind === 'context' ? props.target.sessionId : ''))
 
 const state = ref<ChatSessionState | null>(null)
+const promptInfo = ref<ChatPromptInfo | null>(null)
 const loading = ref(false)
 const failure = ref('')
 
@@ -42,9 +43,18 @@ const choice = computed(() => {
 const providerName = computed(() => choice.value?.providerName ?? model.value?.providerId ?? '')
 const modelName = computed(() => choice.value?.modelName ?? model.value?.modelId ?? '')
 
+const promptBuilt = computed(() => Boolean(promptInfo.value?.systemPrompt))
+
 const userCount = computed(() => messages.value.filter((message) => message.role === 'user').length)
 const assistantCount = computed(
   () => messages.value.filter((message) => message.role === 'assistant').length,
+)
+const toolCallCount = computed(() =>
+  messages.value.reduce(
+    (total, message) =>
+      total + (message.parts ?? []).filter((part) => part.type === 'tool').length,
+    0,
+  ),
 )
 
 const foldedCount = computed(() => {
@@ -86,6 +96,14 @@ const overview = computed<Stat[]>(() => {
     { label: t('rightPanel.context.messages'), value: n(messages.value.length) },
     { label: t('rightPanel.context.provider'), value: providerName.value || '—' },
     { label: t('rightPanel.context.model'), value: modelName.value || '—' },
+    {
+      label: t('rightPanel.context.tools'),
+      value: promptBuilt.value ? n(promptInfo.value?.tools.length ?? 0) : '—',
+    },
+    {
+      label: t('rightPanel.context.skills'),
+      value: promptBuilt.value ? n(promptInfo.value?.skills ?? 0) : '—',
+    },
     { label: t('rightPanel.context.limit'), value: limit.value ? n(limit.value) : '—' },
     { label: t('rightPanel.context.used'), value: used.value ? n(used.value) : '—' },
     {
@@ -110,6 +128,7 @@ const overview = computed<Stat[]>(() => {
   stats.push(
     { label: t('rightPanel.context.userMessages'), value: n(userCount.value) },
     { label: t('rightPanel.context.assistantMessages'), value: n(assistantCount.value) },
+    { label: t('rightPanel.context.toolCalls'), value: n(toolCallCount.value) },
     { label: t('rightPanel.context.createdAt'), value: timeText(current.createdAt) },
     { label: t('rightPanel.context.updatedAt'), value: timeText(current.updatedAt) },
   )
@@ -144,6 +163,7 @@ const load = async () => {
 
   if (!id) {
     state.value = null
+    promptInfo.value = null
 
     return
   }
@@ -152,7 +172,10 @@ const load = async () => {
   failure.value = ''
 
   try {
-    const next = await electronApi?.chat.get(id)
+    const [next, prompt] = await Promise.all([
+      electronApi?.chat.get(id),
+      electronApi?.chat.prompt(id),
+    ])
 
     if (token !== generation) {
       return
@@ -160,12 +183,14 @@ const load = async () => {
 
     if (!next) {
       state.value = null
+      promptInfo.value = null
       failure.value = t('rightPanel.context.gone')
 
       return
     }
 
     state.value = next
+    promptInfo.value = prompt ?? null
 
     // Prices the conversation's own models, the way the composer's popover does
     void loadCatalogCosts()
@@ -258,9 +283,28 @@ onBeforeUnmount(() => {
         <dl class="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
           <div v-for="stat in compactionStats" :key="stat.label">
             <dt class="text-foreground-secondary">{{ stat.label }}</dt>
-            <dd class="break-words text-sm tabular-nums text-foreground">{{ stat.value }}</dd>
+            <dd class="break-words text-sm tabular-nums text-foreground">
+              {{ stat.value }}
+            </dd>
           </div>
         </dl>
+      </template>
+
+      <template v-if="promptInfo">
+        <div>
+          <h2 class="mbs-3 mbe-1 text-xs text-foreground-secondary">
+            {{ t('rightPanel.context.systemPrompt') }}
+          </h2>
+
+          <textarea
+            readonly
+            :rows="8"
+            :value="promptInfo.systemPrompt"
+            class="font-mono w-full p-2 bg-background-200 outline-none self-focus-ring text-[0.8125rem] border rounded-lg"
+            :aria-label="t('rightPanel.context.systemPrompt')"
+            :placeholder="t('rightPanel.context.systemPromptEmpty')"
+          />
+        </div>
       </template>
     </PScrollable>
   </div>

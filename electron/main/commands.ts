@@ -1,5 +1,5 @@
-import { ipcMain, shell } from 'electron'
-import { basename } from 'node:path'
+import { ipcMain } from 'electron'
+import { namedRootsOfPaths } from '../../shared/chat/workspace-roots.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
 import { allCommandRows, commandRows, inspectCommandSources } from './command-discovery.js'
@@ -9,9 +9,9 @@ export const registerCommands = () => {
   ipcMain.handle(ipcChannels.commands.list, (_event, roots: unknown) =>
     commandRows(
       Array.isArray(roots)
-        ? roots
-            .filter((entry): entry is string => typeof entry === 'string' && entry !== '')
-            .map((path) => ({ label: basename(path), path }))
+        ? namedRootsOfPaths(
+            roots.filter((entry): entry is string => typeof entry === 'string' && entry !== ''),
+          )
         : [],
     ),
   )
@@ -27,9 +27,4 @@ export const registerCommands = () => {
         : [],
     ),
   )
-  ipcMain.handle(ipcChannels.commands.reveal, (_event, path: unknown) => {
-    if (typeof path === 'string' && path) {
-      shell.showItemInFolder(path)
-    }
-  })
 }

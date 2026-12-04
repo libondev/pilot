@@ -1,0 +1,59 @@
+import type { WorkspaceRoot } from '../../../../shared/chat/chat.js'
+import { describe, expect, it } from 'vite-plus/test'
+import { linkTargetOf } from './link-target.js'
+
+const roots: WorkspaceRoot[] = [{ path: 'E:\\work\\pilot', name: 'pilot' }]
+
+describe('linkTargetOf', () => {
+  it('opens a relative path under the workspace root', () => {
+    expect(linkTargetOf('tool-test/retest-report.md', roots)).toEqual({
+      kind: 'file',
+      path: 'E:/work/pilot/tool-test/retest-report.md',
+      href: 'file:///E:/work/pilot/tool-test/retest-report.md',
+    })
+  })
+
+  it('opens an absolute path without a root', () => {
+    expect(linkTargetOf('D:\\Users\\me\\report.md', [])).toEqual({
+      kind: 'file',
+      path: 'D:/Users/me/report.md',
+      href: 'file:///D:/Users/me/report.md',
+    })
+  })
+
+  it('opens a network path', () => {
+    expect(linkTargetOf('\\\\server\\share\\report.md', [])).toEqual({
+      kind: 'file',
+      path: '//server/share/report.md',
+      href: 'file://server/share/report.md',
+    })
+  })
+
+  it('opens a file url on its own, without a root', () => {
+    expect(linkTargetOf('file:///C:/Users/me/report.md', [])).toEqual({
+      kind: 'file',
+      path: 'C:/Users/me/report.md',
+      href: 'file:///C:/Users/me/report.md',
+    })
+  })
+
+  it('opens a web address in the browser', () => {
+    expect(linkTargetOf('https://example.com/a?b=c', roots)).toEqual({
+      kind: 'url',
+      url: 'https://example.com/a?b=c',
+      href: 'https://example.com/a?b=c',
+    })
+  })
+
+  it('has no target for an anchor or another scheme', () => {
+    expect(linkTargetOf('#section', roots)).toBeNull()
+    expect(linkTargetOf('mailto:me@example.com', roots)).toBeNull()
+  })
+
+  it('keeps a relative path openable even before roots are known', () => {
+    expect(linkTargetOf('tool-test/retest-report.md', [])).toEqual({
+      kind: 'file',
+      path: 'tool-test/retest-report.md',
+    })
+  })
+})

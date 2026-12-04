@@ -13,6 +13,7 @@ import type {
   ChatImage,
   ChatLimitDecision,
   ChatModelRef,
+  ChatPromptInfo,
   ChatRollbackOutcome,
   ChatRollbackPreview,
   ChatRollbackRestore,
@@ -179,7 +180,6 @@ const api: ElectronApi = {
       invoke<InstructionFileInfo[]>(ipcChannels.instructions.inspect, paths),
     discovered: (workspaces: SettingsWorkspace[]) =>
       invoke<InstructionChain[]>(ipcChannels.instructions.discovered, workspaces),
-    reveal: (path: string) => invoke<void>(ipcChannels.instructions.reveal, path),
   },
   sources: {
     trash: (path: string) => invoke<void>(ipcChannels.sources.trash, path),
@@ -193,7 +193,6 @@ const api: ElectronApi = {
       invoke<void>(ipcChannels.skills.discoverable, path, discoverable),
     discoverableAll: (paths: string[], discoverable: boolean) =>
       invoke<void>(ipcChannels.skills.discoverableAll, paths, discoverable),
-    reveal: (path: string) => invoke<void>(ipcChannels.skills.reveal, path),
     preview: (source: string) => invoke<RemoteSkillCatalog>(ipcChannels.skills.preview, source),
     install: (request: SkillInstallRequest) => invoke<void>(ipcChannels.skills.install, request),
   },
@@ -213,13 +212,13 @@ const api: ElectronApi = {
       invoke<CommandRow[]>(ipcChannels.commands.all, workspaces),
     pick: () => invoke<string[]>(ipcChannels.commands.pick),
     inspect: (paths: string[]) => invoke<CommandSourceInfo[]>(ipcChannels.commands.inspect, paths),
-    reveal: (path: string) => invoke<void>(ipcChannels.commands.reveal, path),
   },
   files: {
     search: (roots: WorkspaceRoot[], query: string) =>
       invoke<MentionFile[]>(ipcChannels.files.search, roots, query),
     mention: (paths: string[]) => invoke<string[]>(ipcChannels.files.mention, paths),
     read: (path: string) => invoke<FilePreviewResult>(ipcChannels.files.read, path),
+    reveal: (path: string) => invoke<void>(ipcChannels.files.reveal, path),
     pick: () => invoke<string>(ipcChannels.files.pick),
     pickMany: () => invoke<string[]>(ipcChannels.files.pickMany),
   },
@@ -263,6 +262,7 @@ const api: ElectronApi = {
       invoke<ChatContainer>(ipcChannels.chat.renameContainer, id, name),
     catalog: () => invoke<ChatModelCatalog>(ipcChannels.chat.catalog),
     get: (id: string) => invoke<ChatSessionState | null>(ipcChannels.chat.get, id),
+    prompt: (id: string) => invoke<ChatPromptInfo | null>(ipcChannels.chat.prompt, id),
     image: (messageId: string, partId: string) =>
       invoke<ChatImage | null>(ipcChannels.chat.image, messageId, partId),
     imageThumb: (messageId: string, partId: string) =>

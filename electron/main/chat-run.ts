@@ -66,6 +66,7 @@ import { sourcesOf } from '../../shared/chat/tool-sources.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
+import { pathKeyOf } from '../../shared/core/path-text.js'
 import { redactSecrets } from '../../shared/core/redact.js'
 import { emptyOutcome } from '../../shared/hooks/types.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
@@ -135,7 +136,6 @@ import {
   type PromptSizes,
 } from './chat-usage.js'
 import { captureBefore, checkpointWindow, commitTurn, openTurn } from './checkpoints.js'
-import { contextMessageOf } from './context-message.js'
 import { credentialStore } from './credentials.js'
 import { defaultWorkspacePath } from './default-workspace.js'
 import { gitTurnBaseline, gitTurnChanges, type GitTurnBaseline } from './git-diff.js'
@@ -162,6 +162,7 @@ import {
   promptStampOf,
   readCustomPrompt,
   readPromptBlocks,
+  type PromptModel,
 } from './system-prompt.js'
 import { askUserName } from './tools/ask-user.js'
 import {
@@ -552,12 +553,9 @@ const withGitChanges = (
     return [...tools]
   }
 
-  const known = new Set(tools.map((file) => file.path.replaceAll('\\', '/').toLowerCase()))
+  const known = new Set(tools.map((file) => pathKeyOf(file.path)))
 
-  return [
-    ...tools,
-    ...git.filter((file) => !known.has(file.path.replaceAll('\\', '/').toLowerCase())),
-  ]
+  return [...tools, ...git.filter((file) => !known.has(pathKeyOf(file.path)))]
 }
 
 /**
@@ -661,11 +659,18 @@ const openModel = (session: ChatSession, providers: ModelProvider[], provider: M
   return { models, model }
 }
 
+const promptModelOf = (model: Model<Api>, provider: ModelProvider): PromptModel => ({
+  name: model.name,
+  id: model.id,
+  provider: provider.name,
+})
+
 /** Everything the prompt is composed from, read fresh: a conversation frozen before this ran keeps its own. */
 const composePrompt = (
   roots: readonly NamedRoot[],
   toolset: Toolset,
   agent: Agent | null,
+  model: PromptModel,
   sessionId?: string,
   blocks = readPromptBlocks(),
 ) =>
@@ -675,6 +680,7 @@ const composePrompt = (
     instructions: instructionFiles(roots, agent, sessionId),
     skills: skillsHint(roots, agent),
     toolset,
+    model,
     customPrompt: readCustomPrompt(),
     agent: agent
       ? {
@@ -699,6 +705,7 @@ const promptFor = (
   roots: readonly NamedRoot[],
   toolset: Toolset,
   agent: Agent | null,
+  model: PromptModel,
 ) => {
   // Read once and reused: the stamp catches an edited packaged block without bumping a version number
   const blocks = readPromptBlocks()
@@ -716,7 +723,7 @@ const promptFor = (
     }
   }
 
-  const prompt = composePrompt(roots, toolset, agent, session.id, blocks)
+  const prompt = composePrompt(roots, toolset, agent, model, session.id, blocks)
 
   try {
     // The stale path lands here too: the row is overwritten, so the next turn reads the new text
@@ -1522,7 +1529,7 @@ const executeRun = async (
       byName.set(name, tool)
     }
 
-    const prompt = promptFor(session, roots, toolset, agent)
+    const prompt = promptFor(session, roots, toolset, agent, promptModelOf(model, provider))
     const fixed: FixedTokens = {
       systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(tools),
@@ -1539,16 +1546,9 @@ const executeRun = async (
       run.hookContext.push(...reminders)
     }
 
-    const contextText = [
-      contextMessageOf(new Date(), {
-        name: model.name,
-        id: model.id,
-        provider: provider.name,
-      }),
-      run.hookContext.join('\n\n'),
-    ]
-      .filter(Boolean)
-      .join('\n\n')
+    // The date and model live in the frozen system prompt: they are the same for this conversation's
+    // whole life, and a message would be cut by compaction.
+    const contextText = run.hookContext.join('\n\n')
 
     // The prompt's turn is written before anything is read: whatever this run sends, the row says it
     // sent. A regenerate reuses the row and may run on another model, so it is written again rather
@@ -2578,7 +2578,13 @@ export const compactChatSession = async (
     // Not stored: the following run builds the same text, and this one sends no prompt
     const prompt =
       readSessionSystemPrompt(session.id) ??
-      composePrompt(roots, toolset, agentOf(session, roots), session.id)
+      composePrompt(
+        roots,
+        toolset,
+        agentOf(session, roots),
+        promptModelOf(model, provider),
+        session.id,
+      )
     const fixed: FixedTokens = {
       systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(toolset.tools),

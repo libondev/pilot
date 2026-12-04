@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { fileNameOf } from '../../../shared/core/file-name.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
 /** What the panel shows. A new view adds a kind here and one entry to the registry. */
@@ -29,8 +30,6 @@ export interface PanelTab {
   target: PanelTarget
 }
 
-const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path
-
 const keyOf = (target: PanelTarget) => {
   if (target.kind === 'changes') {
     return `changes:${target.containerId}`
@@ -54,7 +53,7 @@ const titleOf = (target: PanelTarget) => {
   }
 
   if (target.kind === 'file' || target.kind === 'turn-diff') {
-    return baseName(target.path)
+    return fileNameOf(target.path)
   }
 
   return ''

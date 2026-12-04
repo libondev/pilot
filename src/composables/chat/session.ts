@@ -34,7 +34,7 @@ import { electronApi as api } from '../../ipc/electron-api.js'
 import { plain } from '../../ipc/plain.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 import { availableModels, modelEffortLabelsOf, modelEffortLevelsOf } from './catalog.js'
-import { draftContainerOf, forgetDraft } from './drafts.js'
+import { draftContainerOf, forgetDraft, moveDraft } from './drafts.js'
 import { ensureImage } from './images.js'
 import { clearRequestError, rememberLastChat } from './state.js'
 
@@ -134,6 +134,8 @@ export const createChatSession = () => {
   /** The open conversation has no stored session yet; its first message creates one. */
   const draft = ref(false)
   const loading = ref(false)
+  /** A draft is being moved to another workspace, so its id must not be sent yet. */
+  const switching = ref(false)
   /** A stop was sent and its end has not reached this page yet. */
   const stopping = ref(false)
   const stopMode = ref<ChatAbortMode>('now')
@@ -797,6 +799,11 @@ export const createChatSession = () => {
       await editImagesReady
     }
 
+    // A workspace switch is rewriting the draft's mapping; sending now could file it under the old one
+    if (switching.value) {
+      return null
+    }
+
     const current = state.value
     const model = current?.session.model
     // A queued item comes out of a ref, and its arrays are Proxies the IPC clone cannot copy; a chip
@@ -917,7 +924,7 @@ export const createChatSession = () => {
 
       draft.value = false
       // The draft is a stored conversation now: the next empty page needs an id of its own
-      forgetDraft(current.session.containerId)
+      forgetDraft(current.session.id)
 
       const latest = state.value
 
@@ -1243,6 +1250,97 @@ export const createChatSession = () => {
       .catch(() => undefined)
   }
 
+  /**
+   * v1 clears the agent on every workspace change: the server answers an unknown id with null instead
+   * of an error, so keeping it would show one that no longer applies.
+   */
+  const applyContainer = (current: ChatSessionState, containerId: string) => {
+    const agentId = null
+
+    state.value = {
+      ...current,
+      session: { ...current.session, containerId, agentId },
+    }
+
+    if (current.session.agentId) {
+      void setSetting('chatAgent', '')
+    }
+
+    void api?.chat
+      .saveDraft(
+        current.session.id,
+        composerHtml.value,
+        containerId,
+        agentId,
+        plain(current.session.model),
+      )
+      .catch(() => undefined)
+  }
+
+  /** Moves an unsent draft to another workspace; a started conversation keeps the one it was sent in. */
+  const setContainer = async (containerId: string, replacedDraftId?: string) => {
+    const current = state.value
+
+    if (!current || !draft.value || streaming.value || switching.value) {
+      return false
+    }
+
+    if (current.session.containerId === containerId) {
+      return true
+    }
+
+    switching.value = true
+
+    try {
+      // The pending save still belongs to the old workspace, so it lands before the mapping moves
+      flushComposerSave()
+
+      if (!(await moveDraft(current.session.id, containerId, replacedDraftId))) {
+        return false
+      }
+
+      // The page moved on while the mapping was written; a draft that became a stored conversation
+      // in the meantime must not keep a draft mapping, or reopening it would show an empty box
+      if (state.value !== current) {
+        if (state.value?.session.id === current.session.id && !draft.value) {
+          forgetDraft(current.session.id)
+
+          return false
+        }
+
+        return true
+      }
+
+      applyContainer(current, containerId)
+
+      return true
+    } finally {
+      switching.value = false
+    }
+  }
+
+  /** Follows a conversation the store moved out of a workspace that was removed. */
+  const rehomeContainer = (containerId: string) => {
+    const current = state.value
+
+    if (!current || switching.value || current.session.containerId === containerId) {
+      return
+    }
+
+    if (!draft.value) {
+      state.value = { ...current, session: { ...current.session, containerId } }
+
+      return
+    }
+
+    // A first send already froze the workspace it started in; its snapshot brings the new one
+    if (streaming.value) {
+      return
+    }
+
+    applyContainer(current, containerId)
+  }
+
   const duplicate = async (untilSeq?: number) => {
     const current = state.value
 
@@ -1403,6 +1501,7 @@ export const createChatSession = () => {
     draft: readonly(draft),
     loading: readonly(loading),
     stopping: readonly(stopping),
+    switching: readonly(switching),
     waitingForThought,
     error: readonly(error),
     queue: readonly(queue),
@@ -1441,6 +1540,8 @@ export const createChatSession = () => {
     setEffort,
     setModel,
     setAgent,
+    setContainer,
+    rehomeContainer,
     duplicate,
     beginEdit,
     cancelEdit,

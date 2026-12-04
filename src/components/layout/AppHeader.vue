@@ -3,7 +3,7 @@ import { useHotkey } from '@tanstack/vue-hotkeys'
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { titleBarHeight } from '../../../shared/ipc/ipc-api.js'
-import { lastChat } from '../../composables/chat/state.js'
+import { useNewChatPath } from '../../composables/chat/use-new-chat.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { modKey } from '../../i18n/shortcut.js'
 import { electronApi } from '../../ipc/electron-api.js'
@@ -21,28 +21,7 @@ const { sidebar, right, toggleSidebar, toggleRight } = usePanesContext()
 const sidebarVisible = computed(() => !sidebar.collapsed.value)
 const rightVisible = computed(() => !right.collapsed.value)
 
-const routeId = computed(() => {
-  const id = (route.params as Record<string, unknown>).id
-  return typeof id === 'string' ? id : ''
-})
-
-// A session page carries no container, and the conversation last opened outlives the page, so only
-// the workspace of the session the route names may be used.
-const containerId = computed(() => {
-  const query = route.query.container
-
-  if (typeof query === 'string') {
-    return query
-  }
-
-  const last = lastChat.value
-
-  return last && last.sessionId === routeId.value ? last.containerId : ''
-})
-
-const newChatPath = computed(() =>
-  containerId.value ? `/?container=${encodeURIComponent(containerId.value)}` : '/',
-)
+const newChatPath = useNewChatPath()
 
 useHotkey('Mod+N', () => void router.push(newChatPath.value))
 
@@ -156,7 +135,7 @@ onBeforeUnmount(() => observer?.disconnect())
       <ITablerSettings />
     </PLinkButton>
 
-    <PLinkButton v-else icon href="/" variant="ghost" data-press-ok>
+    <PLinkButton v-else icon :href="newChatPath" variant="ghost" data-press-ok>
       <ITablerHome />
     </PLinkButton>
   </header>

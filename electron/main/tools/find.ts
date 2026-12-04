@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs'
 import { basename, matchesGlob, relative } from 'node:path'
 import * as z from 'zod'
+import { pathDepthOf } from '../../../shared/core/path-text.js'
 import { listWithGit, walkFiles } from '../file-walk.js'
 import { defineTool, textResult } from './define.js'
 import { isInside } from './paths.js'
@@ -31,11 +32,9 @@ const maxScanned = 50_000
 
 const slash = (path: string) => path.split(/[\\/]+/).join('/')
 
-const depthOf = (path: string) => path.split('/').length
-
 /** Shallow first, then by path: the same order whichever way the files were found. */
 const sortPaths = (paths: string[]) =>
-  paths.sort((left, right) => depthOf(left) - depthOf(right) || left.localeCompare(right))
+  paths.sort((left, right) => pathDepthOf(left) - pathDepthOf(right) || left.localeCompare(right))
 
 /** The folder whose rules govern the search: the workspace folder holding it, else itself. */
 const baseOf = (roots: readonly { path: string }[], target: string) =>

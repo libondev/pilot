@@ -759,6 +759,16 @@ export type ChatSessionState = {
   revision: number
 } & ChatRunState
 
+/** What a conversation fixed into its request prefix on the first run. */
+export type ChatPromptInfo = {
+  /** Null before that run builds it. */
+  systemPrompt: string | null
+  /** Declared tool names, frozen on the first run. */
+  tools: string[]
+  /** Skills the stored prompt advertises. */
+  skills: number
+}
+
 export type ChatRollbackRestore = 'conversation' | 'code' | 'both'
 
 export type ChatRollbackFile = {

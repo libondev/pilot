@@ -57,7 +57,6 @@ import { disposeSkillSources } from './skill-remote.js'
 import { registerSkills } from './skills.js'
 import { registerSourceTrash } from './source-trash.js'
 import { prepareToolPath } from './tool-path.js'
-import { sweepBashScripts } from './tools/bash-windows.js'
 import { registerTools } from './tools/index.js'
 import { warmProxyEnv } from './tools/proxy-env.js'
 import { registerAgentUi } from './ui-bridge.js'
@@ -482,7 +481,6 @@ ipcMain.on(ipcChannels.window.setContextMenuText, (_event, text: unknown) => {
 
 void app.whenReady().then(async () => {
   prepareToolPath()
-  sweepBashScripts()
   registerLogs()
   registerUpdates()
   logInfo('app', 'started', {

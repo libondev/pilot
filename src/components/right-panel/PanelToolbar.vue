@@ -1,19 +1,32 @@
 <script setup lang="ts">
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
+import { electronApi } from '../../ipc/electron-api.js'
 
-const props = defineProps<{
-  title?: string
-  /**
-   * `undefined` hides the open button, `false` keeps it disabled (a deleted file has nothing to open).
-   */
-  openable?: boolean
-  busy?: boolean
-  wrap?: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    title?: string
+    /** An absolute path; the folder button is hidden when it is empty. */
+    revealPath?: string
+    /**
+     * `undefined` hides the open button, `false` keeps it disabled (a deleted file has nothing to open).
+     */
+    openable?: boolean
+    busy?: boolean
+    wrap?: boolean
+  }>(),
+  // An absent boolean prop is false in Vue, but both buttons read absence as "not offered".
+  { openable: undefined, wrap: undefined },
+)
 
 defineEmits<{ open: []; refresh: [] }>()
 
 const { t } = useI18n()
+
+const reveal = () => {
+  if (props.revealPath) {
+    void electronApi?.files.reveal(props.revealPath)
+  }
+}
 
 // Stored, so the next preview opens the way the last one was left
 const wrapped = computed({
@@ -41,6 +54,18 @@ const wrapped = computed({
       @click="$emit('open')"
     >
       <ITablerFile class="text-gray-900" />
+    </PButton>
+
+    <PButton
+      v-if="props.revealPath"
+      icon-only
+      size="xxs"
+      variant="ghost"
+      :title="t('rightPanel.reveal')"
+      :aria-label="t('rightPanel.reveal')"
+      @click="reveal"
+    >
+      <ITablerFolder class="text-gray-900" />
     </PButton>
 
     <PToggleButton

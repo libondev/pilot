@@ -8,6 +8,7 @@ import type {
   ChatImage,
   ChatLimitDecision,
   ChatModelRef,
+  ChatPromptInfo,
   ChatRollbackOutcome,
   ChatRollbackPreview,
   ChatRollbackRestore,
@@ -43,6 +44,8 @@ import {
   readChatMessage,
   readChatSession,
   readMessageImage,
+  readSessionSystemPrompt,
+  readSessionToolNames,
   addMessageUsage,
   readToolImages,
   replaceToolImages,
@@ -124,6 +127,7 @@ import { drawPicture } from './image-draw.js'
 import { readMessageThumb } from './image-thumbs.js'
 import { forgetInstructionAnnouncements } from './instructions.js'
 import { logError, logInfo, logWarn } from './log.js'
+import { promptSkillCount } from './system-prompt.js'
 import { forgetLoadedTools } from './tools/index.js'
 
 /**
@@ -145,6 +149,21 @@ const workspaceRootsOf = (containerId: string | undefined): NamedRoot[] =>
     listChatContainers().find((entry) => entry.id === containerId)?.roots ?? [],
     defaultWorkspacePath(),
   )
+
+/** What the conversation's next request carries as its fixed prefix, without building it. */
+const promptInfoOf = (id: string): ChatPromptInfo | null => {
+  if (!readSession(id)) {
+    return null
+  }
+
+  const systemPrompt = readSessionSystemPrompt(id)
+
+  return {
+    systemPrompt,
+    tools: readSessionToolNames(id) ?? [],
+    skills: promptSkillCount(systemPrompt),
+  }
+}
 
 const load = (id: string): ChatSession => {
   const session = readSession(id)
@@ -1277,6 +1296,8 @@ export const registerChatSessions = () => {
 
     return session ? stateOf(session) : null
   })
+
+  ipcMain.handle(ipcChannels.chat.prompt, (_event, value: unknown) => promptInfoOf(asId(value)))
 
   // Ids are matched against the row rather than validated: an unknown one simply answers nothing
   ipcMain.handle(ipcChannels.chat.image, (_event, messageId: unknown, partId: unknown) =>

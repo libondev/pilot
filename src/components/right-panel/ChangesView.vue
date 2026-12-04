@@ -233,6 +233,7 @@ onMounted(() => void load())
   <div class="changes-view size-full flex flex-col">
     <PanelToolbar
       :title="selected ? titleOf(selected.file) : ''"
+      :reveal-path="selected ? absoluteOf(selected.project, selected.file.path) : ''"
       :openable="selected ? selected.file.status !== 'deleted' : undefined"
       :busy="loading"
       @open="openFile"

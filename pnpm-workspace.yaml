@@ -18,12 +18,12 @@ catalog:
   '@codemirror/state': ^6.7.6
   '@codemirror/view': ^6.44.2
   '@comark/vue': ^0.9.2
-  '@earendil-works/pi-agent-core': ^1.7.0
-  '@earendil-works/pi-ai': ^1.7.0
-  '@earendil-works/pi-codemode': ^1.7.0
-  '@earendil-works/pi-coding-agent': ^1.7.0
-  '@iconify-json/lucide': ^1.2.163
-  '@iconify-json/tabler': ^1.2.48
+  '@earendil-works/pi-agent-core': ^1.8.0
+  '@earendil-works/pi-ai': ^1.8.0
+  '@earendil-works/pi-codemode': ^1.8.0
+  '@earendil-works/pi-coding-agent': ^1.8.0
+  '@iconify-json/lucide': ^1.2.164
+  '@iconify-json/tabler': ^1.2.49
   '@intlify/unplugin-vue-i18n': ^11.2.9
   '@lezer/highlight': ^1.2.5
   '@lezer/markdown': ^1.8.3
@@ -35,9 +35,9 @@ catalog:
   '@vscode/ripgrep': ^1.18.0
   '@types/node': ^26.6.11
   '@types/turndown': ^5.0.6
-  '@vitejs/plugin-vue': ^6.1.0
+  '@vitejs/plugin-vue': ^6.1.1
   commander: ^15.1.0
-  electron: ^45.5.0
+  electron: ^45.6.1
   electron-builder: ^26.18.0
   ignore: ^7.0.17
   jsonc-parser: ^3.3.1
@@ -51,14 +51,14 @@ catalog:
   unplugin-auto-import: ^21.1.0
   unplugin-icons: ^24.0.0
   unplugin-vue-components: ^32.1.0
-  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
   vite-plugin-electron: ^1.2.0
   vite-plugin-electron-renderer: ^1.0.0
   vite-plugin-vue-layouts-next: ^3.3.1
-  vite-plus: 1.8.0
-  vue: ^3.5.46
-  vue-i18n: ^11.4.24
-  vue-router: ^5.6.0
+  vite-plus: 1.9.0
+  vue: ^3.5.47
+  vue-i18n: ^11.4.25
+  vue-router: ^5.6.1
   vue-tsc: ^3.3.14
   zod: ^4.6.7
 

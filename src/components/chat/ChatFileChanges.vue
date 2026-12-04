@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ChatFileChange } from '../../../shared/chat/chat.js'
 import { computed, ref } from 'vue'
-import { containerOf } from '../../composables/chat/state.js'
+import { containerRootsOf } from '../../composables/chat/state.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import ChatFold from './ChatFold.vue'
@@ -16,7 +16,7 @@ const expanded = ref(false)
 
 const sessionId = computed(() => chat.chat.value?.session.id ?? '')
 
-const roots = computed(() => containerOf(chat.chat.value?.session.containerId)?.roots ?? [])
+const roots = computed(() => containerRootsOf(chat.chat.value?.session.containerId))
 
 const slashed = (path: string) => path.replaceAll('\\', '/')
 

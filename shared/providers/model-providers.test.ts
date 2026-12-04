@@ -12,8 +12,8 @@ const draft = (extra: Record<string, unknown> = {}) => ({
 
 describe('parseProviderDraft', () => {
   it('keeps the image API the provider names', () => {
-    expect(parseProviderDraft(draft({ imageApi: 'openrouter-images' })).imageApi).toBe(
-      'openrouter-images',
+    expect(parseProviderDraft(draft({ imageApi: 'openrouter-chat-images' })).imageApi).toBe(
+      'openrouter-chat-images',
     )
   })
 

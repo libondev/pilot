@@ -7,6 +7,7 @@ import type { PathSourceEntry } from '../../../shared/settings/path-source.js'
 import { computed, ref } from 'vue'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { fileNameOf } from '../../../shared/core/file-name.js'
+import { formatByteSize } from '../../../shared/core/text.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
 import { useSectionRefresh } from '../../composables/settings/use-section-refresh.js'
@@ -91,7 +92,7 @@ const metaOf = (path: string) => {
   const row = info.value[path]
   const bytes = row?.bytes ?? 0
   const tokens = row?.tokens ?? 0
-  const size = bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`
+  const size = formatByteSize(bytes)
 
   return [size, t('settings.instructions.tokens', { count: n(tokens, 'tokens') }, tokens)].join(
     ' · ',
@@ -109,7 +110,7 @@ const priorityLine = (entry: PathSourceEntry) => {
 
 const { panel } = usePanesContext()
 
-const reveal = (path: string) => void api?.instructions.reveal(path)
+const reveal = (path: string) => void api?.files.reveal(path)
 const preview = (path: string) => panel.open({ kind: 'file', path })
 
 /** Injection rank among the enabled files, or `null` when the row injects nothing. */

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChatModelRef, WorkspaceRoot } from '../../../shared/chat/chat.js'
+import type { ChatModelRef } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { ActionContext, ActionMessage, AppAction } from '../../actions/types.js'
@@ -42,7 +42,7 @@ import {
   searchChatFiles,
 } from '../../composables/chat/files.js'
 import { chatSkills, loadChatSkills } from '../../composables/chat/skills.js'
-import { containerOf } from '../../composables/chat/state.js'
+import { containerRootsOf } from '../../composables/chat/state.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -333,9 +333,7 @@ const onComposerKeydown = (event: KeyboardEvent) => {
   }
 }
 
-const containerRoots = computed<WorkspaceRoot[]>(
-  () => containerOf(activeChat.value?.session.containerId)?.roots ?? [],
-)
+const containerRoots = computed(() => containerRootsOf(activeChat.value?.session.containerId))
 
 const rootPaths = computed(() => containerRoots.value.map((root) => root.path))
 
@@ -823,7 +821,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 <template>
   <div
     ref="composerEl"
-    class="chat-composer overflow-hidden border flex flex-col bg-background-200 rounded-xl p-1 gap-1 relative z-1"
+    class="chat-composer overflow-hidden border flex flex-col bg-background-200 rounded-xl gap-1 relative z-1"
     @keydown="onComposerKeydown"
     @paste.capture="onPaste"
   >
@@ -871,28 +869,11 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       </div>
     </div>
 
-    <div
-      v-if="composerEditing"
-      class="flex items-center gap-1 rounded-lg border bg-background-100 ps-2 pe-1 py-1 text-xs text-foreground-secondary"
-    >
-      <span class="flex-1 truncate">{{ t('chat.editingNotice') }}</span>
-
-      <PButton
-        icon-only
-        size="xxs"
-        variant="ghost"
-        :title="t('chat.editCancel')"
-        @click="emit('cancelEdit')"
-      >
-        <ITablerX />
-      </PButton>
-    </div>
-
-    <div v-if="chatAttachments.length" class="flex flex-wrap gap-1">
+    <div v-if="chatAttachments.length" class="flex flex-wrap gap-1 px-1 pbs-1 pbe-0.5">
       <div v-for="(image, index) in chatAttachments" :key="image.id" class="relative">
         <button
           type="button"
-          class="block border rounded-lg bg-background-100 cursor-zoom-in"
+          class="block rounded-lg bg-background-100 cursor-zoom-in"
           :title="t('chat.openImage')"
           @click="openPreview(index)"
         >
@@ -952,12 +933,29 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       {{ t('chat.imageModelHint') }}
     </p>
 
-    <PBorderBeam :animated="chatStreaming" variant="bottom" class="rounded-md">
+    <div
+      v-if="composerEditing"
+      class="flex items-center gap-1 rounded-lg border bg-background-100 ps-2 pe-1 py-1 text-xs text-foreground-secondary"
+    >
+      <span class="flex-1 truncate">{{ t('chat.editingNotice') }}</span>
+
+      <PButton
+        icon-only
+        size="xxs"
+        variant="ghost"
+        :title="t('chat.editCancel')"
+        @click="emit('cancelEdit')"
+      >
+        <ITablerX />
+      </PButton>
+    </div>
+
+    <PBorderBeam :animated="chatStreaming" variant="bottom" class="border-t -mbs-px">
       <PMention
         ref="mentionRef"
         :model-value="composerHtml"
         :triggers="['@', '/']"
-        :rows="4.5"
+        :rows="2.5"
         :max-rows="8"
         inline-query
         position="top"
@@ -991,7 +989,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         <template #empty>{{ t('chat.mention.noMatch') }}</template>
       </PMention>
 
-      <div class="flex items-center absolute bottom-1 left-1 right-1 gap-1">
+      <div class="flex items-center p-1 bg-background-100 rounded-inherit gap-1">
         <PMenu position="top-start" :options="insertEntries" @change="openInsert">
           <PButton icon-only variant="ghost" class="rounded-bl-lg" :title="t('chat.insert.label')">
             <ITablerPlus />
@@ -1051,12 +1049,23 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 </template>
 
 <style>
-.pxd-mention--editor.pxd-mention--editor.pxd-input--border {
-  padding-block-end: 3rem;
-}
-
 .chat-composer {
   container-type: inline-size;
+}
+
+.pxd-mention--editor,
+.pxd-mention--editor-placeholder {
+  padding: 0.75rem;
+}
+
+.pxd-mention--editor.pxd-mention--editor.pxd-input--border {
+  border: none;
+  box-shadow: none;
+  scrollbar-gutter: stable;
+}
+
+[data-split-button] [data-button]:last-child {
+  border-bottom-right-radius: var(--radius-lg);
 }
 
 @container (max-width: 395px) {

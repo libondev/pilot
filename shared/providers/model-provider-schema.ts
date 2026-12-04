@@ -66,10 +66,14 @@ export const isRequestModality = (value: unknown): value is RequestModality =>
 export const defaultModelInput: readonly RequestModality[] = requestModalities
 
 /**
- * The image wire protocols implemented: a chat completion that carries an image modality, and the
- * OpenAI-style `POST <baseUrl>/images/generations`.
+ * The image wire protocols implemented: the OpenAI-style `POST <baseUrl>/images/generations`, and
+ * OpenRouter's chat completion or `POST <baseUrl>/images`, which serve different model sets.
  */
-export const modelImageApis = ['openrouter-images', 'openai-images'] as const
+export const modelImageApis = [
+  'openai-images',
+  'openrouter-chat-images',
+  'openrouter-images',
+] as const
 
 export type ModelImageApi = (typeof modelImageApis)[number]
 

@@ -100,6 +100,24 @@ const environmentHint = () => {
   )
 }
 
+export type PromptModel = { name: string; id: string; provider: string }
+
+/** The prompt is frozen per conversation, so these facts describe when it was built, not this turn. */
+const contextHint = (model: PromptModel) => {
+  const now = new Date()
+  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const label = model.name === model.id ? model.name : `${model.name} (${model.id})`
+
+  return tag(
+    'context',
+    [
+      `This prompt was built on ${date} for ${label} from ${model.provider}.`,
+      'Mention the date, model or provider only when the user asks for one directly; never bring them up unprompted.',
+      "Skills, instructions and tools are a snapshot from when this prompt was built; a change made since then may not be reflected until the user refreshes them.",
+    ].join(' '),
+  )
+}
+
 const priorityHint = () =>
   tag(
     'instruction-priority',
@@ -214,12 +232,20 @@ const agentHint = (agent: { name: string; prompt: string } | null | undefined) =
   ].join('\n\n')
 }
 
+/** A frozen prompt is the only record of the skills that run was offered. */
+export const promptSkillCount = (prompt: string | null) => {
+  const block = prompt ? /<available_skills>([\s\S]*?)<\/available_skills>/.exec(prompt) : null
+
+  return block ? block[1].split('<skill>').length - 1 : 0
+}
+
 export const buildSystemPrompt = (input: {
   blocks: PromptBlocks
   roots: readonly NamedRoot[]
   instructions: readonly InstructionFile[]
   skills: string
   toolset: Toolset
+  model: PromptModel
   customPrompt: string
   agent?: { name: string; prompt: string; instructionScope: AgentScope } | null
 }) => {
@@ -228,6 +254,7 @@ export const buildSystemPrompt = (input: {
     return [
       input.agent.prompt.trim(),
       environmentHint(),
+      contextHint(input.model),
       priorityHint(),
       dataBoundaryHint(),
       guidelinesHint(input.toolset.guidelines),
@@ -242,6 +269,7 @@ export const buildSystemPrompt = (input: {
   return [
     tag('identity', input.blocks.identity),
     environmentHint(),
+    contextHint(input.model),
     priorityHint(),
     dataBoundaryHint(),
     tag('behaviour', input.blocks.reminder),

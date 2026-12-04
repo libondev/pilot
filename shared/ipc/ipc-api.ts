@@ -13,6 +13,7 @@ import type {
   ChatImage,
   ChatLimitDecision,
   ChatModelRef,
+  ChatPromptInfo,
   ChatRollbackOutcome,
   ChatRollbackPreview,
   ChatRollbackRestore,
@@ -190,7 +191,6 @@ export type ElectronApi = {
     inspect: (paths: string[]) => Promise<InstructionFileInfo[]>
     /** Each listed workspace's chain, weakest first; one that discovers nothing is left out. */
     discovered: (workspaces: SettingsWorkspace[]) => Promise<InstructionChain[]>
-    reveal: (path: string) => Promise<void>
   }
   sources: {
     /** Moves a listed instruction, skill or command source to the system trash; an unlisted path is refused. */
@@ -206,7 +206,6 @@ export type ElectronApi = {
     discoverable: (path: string, discoverable: boolean) => Promise<void>
     /** The same write for every listed file; one that cannot be rewritten is skipped. */
     discoverableAll: (paths: string[], discoverable: boolean) => Promise<void>
-    reveal: (path: string) => Promise<void>
     /** The skills a source offers, without writing anything; several is a list, not an error. */
     preview: (source: string) => Promise<RemoteSkillCatalog>
     /** Installs the chosen skills into `~/.agents/skills` or one workspace's `.agents/skills`. */
@@ -231,7 +230,6 @@ export type ElectronApi = {
     all: (workspaces: SettingsWorkspace[]) => Promise<CommandRow[]>
     pick: () => Promise<string[]>
     inspect: (paths: string[]) => Promise<CommandSourceInfo[]>
-    reveal: (path: string) => Promise<void>
   }
   files: {
     /** Files to mention with `@`, best match first; an empty query lists what the roots hold. */
@@ -240,6 +238,8 @@ export type ElectronApi = {
     mention: (paths: string[]) => Promise<string[]>
     /** The head of a file for the preview panel. */
     read: (path: string) => Promise<FilePreviewResult>
+    /** Opens the file's folder with the file selected. */
+    reveal: (path: string) => Promise<void>
     pick: () => Promise<string>
     pickMany: () => Promise<string[]>
   }
@@ -284,6 +284,8 @@ export type ElectronApi = {
     renameContainer: (id: string, name: string) => Promise<ChatContainer>
     catalog: () => Promise<ChatModelCatalog>
     get: (id: string) => Promise<ChatSessionState | null>
+    /** The frozen prompt prefix; null for an unknown conversation. */
+    prompt: (id: string) => Promise<ChatPromptInfo | null>
     /** The state carries an image part without its bytes; this fills a bubble on first draw. */
     image: (messageId: string, partId: string) => Promise<ChatImage | null>
     /** The small copy a media strip draws; null when the row is gone or the format cannot be decoded. */

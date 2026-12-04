@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { FilePreview } from '../../../shared/files/file-preview.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
+import { formatByteSize } from '../../../shared/core/text.js'
 import { appSettings } from '../../composables/use-app-settings.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
@@ -21,13 +22,7 @@ const loading = ref(false)
 
 const language = computed(() => languageOfPath(path.value))
 
-const sizeText = computed(() => {
-  const size = file.value?.size ?? 0
-
-  return size >= 1024 * 1024
-    ? `${(size / 1024 / 1024).toFixed(1)} MB`
-    : `${Math.max(1, Math.round(size / 1024))} KB`
-})
+const sizeText = computed(() => formatByteSize(file.value?.size ?? 0))
 
 const load = async () => {
   loading.value = true
@@ -58,7 +53,7 @@ watch(() => path.value, load, { immediate: true })
 
 <template>
   <div class="size-full flex flex-col">
-    <PanelToolbar :title="path" :busy="loading" @refresh="load" />
+    <PanelToolbar :title="path" :reveal-path="path" :busy="loading" @refresh="load" />
 
     <div class="min-h-0 flex-1 flex flex-col">
       <div v-if="loading" class="flex flex-1 items-center justify-center">

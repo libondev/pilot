@@ -1,20 +1,20 @@
 import type { ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { ResolvedPath } from './paths.js'
 import type { ToolModule } from './types.js'
-import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
-import {
-  createBashTool,
-  createEditTool,
-  createGrepTool,
-  createLsTool,
-  createReadTool,
-  createWriteTool,
-} from '@earendil-works/pi-coding-agent'
+import type { AgentTool } from '@earendil-works/pi-agent-core'
+import { createBashTool, createGrepTool, createLsTool } from '@earendil-works/pi-coding-agent'
+import { isRecord } from '../../../shared/core/guards.js'
 import { bashToolOptions } from './bash-windows.js'
+import {
+  appendToolNote,
+  createPilotEditTool,
+  createPilotReadTool,
+  createPilotWriteTool,
+} from './file-tools.js'
 
 /**
  * pi's file tools, one module each so they share the list and toggles of the custom ones.
- * Descriptions and schemas stay pi's: model-facing and already tuned.
+ * Schemas stay pi's; `read`, `edit` and `write` add UTF-8, line-ending and error-message guards.
  */
 type BuiltinDefinition = {
   name: string
@@ -27,37 +27,20 @@ type BuiltinDefinition = {
 
 const definitions: BuiltinDefinition[] = [
   // Locked: every other file tool assumes the model has read what it is about to change
-  { name: 'read', create: createReadTool, locked: true },
+  { name: 'read', create: createPilotReadTool, locked: true },
   {
     name: 'bash',
     create: createBashTool,
     guideline:
       'Prefer the file tools for changes: a file written by shell redirection, sed, tee or a script is only caught when git sees it, and it cannot be rolled back with the turn. A network command keeps its errors visible (`curl -S`) and retries a reset link (`--retry 3 --retry-all-errors`).',
   },
-  { name: 'edit', create: createEditTool },
-  { name: 'write', create: createWriteTool },
+  { name: 'edit', create: createPilotEditTool },
+  { name: 'write', create: createPilotWriteTool },
   { name: 'grep', create: createGrepTool },
   // `find` is ours (tools/find.ts): pi's shells out to `fd`, which it has to download
   // On demand: a single folder listing is one search away, and `find` covers the rest
   { name: 'ls', create: createLsTool, defaultMode: 'lazy' },
 ]
-
-/**
- * The note goes after the tool's own output: `read` numbers lines, so anything prepended would shift
- * every number the model then uses to place an edit.
- */
-const withNote = (result: AgentToolResult<any>, note: string) => {
-  const content = [...result.content]
-  const last = content.at(-1)
-
-  if (last?.type === 'text') {
-    content[content.length - 1] = { ...last, text: `${last.text}\n\n${note}` }
-  } else {
-    content.push({ type: 'text', text: note })
-  }
-
-  return { ...result, content }
-}
 
 /**
  * A tool that takes a `path` resolves it against the single directory it was built with, which in a
@@ -95,8 +78,28 @@ const withResolvedPath = (
         onUpdate,
       )
 
-      return resolved.note ? withNote(result, resolved.note) : result
+      return resolved.note ? appendToolNote(result, resolved.note) : result
     },
+  }
+}
+
+/**
+ * Pilot invokes `tool.execute` directly rather than through pi's `AgentSession`, so any tool with
+ * `prepareArguments` runs it here before executing.
+ */
+const withPreparedArguments = (tool: AgentTool<any>): AgentTool<any> => {
+  const prepare = tool.prepareArguments
+
+  if (!prepare) {
+    return tool
+  }
+
+  const execute = tool.execute
+
+  return {
+    ...tool,
+    execute: (toolCallId, params, signal, onUpdate) =>
+      execute(toolCallId, prepare(isRecord(params) ? { ...params } : params), signal, onUpdate),
   }
 }
 
@@ -118,7 +121,7 @@ const withSilentFailureHint = (tool: AgentTool<any>): AgentTool<any> => {
         return result
       }
 
-      return withNote(
+      return appendToolNote(
         result,
         'The command printed nothing, which -s, --quiet or >/dev/null causes: rerun it without them to read the error.',
       )
@@ -141,13 +144,13 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
         ? withSilentFailureHint(
             createBashTool(
               host.cwd,
-              // Windows hands the shell a script through the command line, which rewrites its
-              // backslashes; this reads it from a file instead, and fixes the output code page
+              // Windows switches the console to UTF-8 first, so a native program's output reaches
+              // the model unbroken; the command itself travels in pi's own environment variable
               bashToolOptions(typeof env === 'function' ? env : () => env ?? {}),
             ),
           )
         : definition.create(host.cwd)
 
-    return withResolvedPath(tool, host.resolvePath)
+    return withPreparedArguments(withResolvedPath(tool, host.resolvePath))
   },
 }))

@@ -1,62 +1,47 @@
 <script setup lang="ts">
-import type { MarkdownNode } from './node.js'
 import { computed } from 'vue'
-import { containerOf } from '../../../composables/chat/state.js'
+import { containerRootsOf } from '../../../composables/chat/state.js'
 import { useChatSessionContext } from '../../../contexts/chat-session.js'
 import { usePanesContext } from '../../../contexts/panes.js'
 import { electronApi } from '../../../ipc/electron-api.js'
-import { linkFilePath } from './file-link.js'
+import { linkTargetOf } from './link-target.js'
 
-const props = defineProps<{ __node?: MarkdownNode }>()
+const props = defineProps<{ href?: unknown }>()
 
 const chat = useChatSessionContext()
 const { panel } = usePanesContext()
 
-const href = computed(() => {
-  const value = props.__node?.[1]?.href
-  return typeof value === 'string' ? value : ''
-})
+// Comark passes a node's `href` attribute to the component, and a code span hands one in directly.
+const href = computed(() => (typeof props.href === 'string' ? props.href : ''))
 
-const roots = computed(() => containerOf(chat.chat.value?.session.containerId)?.roots ?? [])
+const roots = computed(() => containerRootsOf(chat.chat.value?.session.containerId))
 
-const path = computed(() => linkFilePath(href.value, roots.value))
-
-// A cited page is read in Pilot's browser, which shows only http(s): a "mailto:" is neither a file
-// nor a page here.
-const url = computed(() => {
-  if (path.value) {
-    return ''
-  }
-
-  try {
-    const parsed = new URL(href.value)
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : ''
-  } catch {
-    return ''
-  }
-})
+// A real href keeps the anchor focusable and copyable; a click still routes to the panel instead.
+const target = computed(() => linkTargetOf(href.value, roots.value))
 
 const open = async (event: MouseEvent) => {
-  if (path.value) {
+  const value = target.value
+
+  if (value?.kind === 'file') {
     event.preventDefault()
-    panel.open({ kind: 'file', path: path.value })
+    panel.open({ kind: 'file', path: value.path })
 
     return
   }
 
-  if (!url.value || !electronApi?.browser) {
+  if (value?.kind !== 'url' || !electronApi?.browser) {
     return
   }
 
   event.preventDefault()
 
   // The page belongs to the panel, not to the conversation: a page the agent is on keeps its place
-  const state = await electronApi.browser.go(url.value, { own: true })
+  const state = await electronApi.browser.go(value.url, { own: true })
 
   panel.open({ kind: 'browser', tab: state.active ?? '' })
 }
 </script>
 
 <template>
-  <a @click="open"><slot /></a>
+  <a :href="target?.href" @click="open" @auxclick.prevent="open"><slot /></a>
 </template>

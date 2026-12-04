@@ -149,7 +149,7 @@ const sourceMetaOf = (path: string) => {
 const { panel } = usePanesContext()
 
 const reveal = (path: string) => {
-  void api?.skills.reveal(path)
+  void api?.files.reveal(path)
 }
 
 const preview = (path: string) => panel.open({ kind: 'file', path })

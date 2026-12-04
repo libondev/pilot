@@ -1,3 +1,5 @@
+import { fileNameOf } from '../core/file-name.js'
+
 /**
  * Read in a narrow column, so attachments, quotes and pasted code are dropped before the first line of
  * prose is kept.
@@ -41,7 +43,7 @@ const hasWord = (text: string) => word.test(text)
 const baseName = (token: string) => {
   const path = token.replace(/#.*$/, '').replace(/[\\/]+$/, '')
 
-  return (path.split(/[\\/]/).pop() ?? '').replace(/[.,;:!?，。；：！？]+$/, '')
+  return fileNameOf(path).replace(/[.,;:!?，。；：！？]+$/, '')
 }
 
 const tidy = (line: string) =>

@@ -85,6 +85,7 @@ const openFile = () => {
   <div class="size-full flex flex-col">
     <PanelToolbar
       :title="path"
+      :reveal-path="path"
       :openable="exists"
       :busy="loading"
       @open="openFile"

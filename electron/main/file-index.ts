@@ -5,7 +5,7 @@ import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fuzzyMatch } from '../../shared/chat/fuzzy.js'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
-import { toPosixPath } from '../../shared/core/path-text.js'
+import { pathDepthOf, toPosixPath } from '../../shared/core/path-text.js'
 import { listWithGit, walkFiles } from './file-walk.js'
 
 /**
@@ -143,8 +143,6 @@ const entriesOf = (roots: readonly NamedRoot[]): Promise<Entry[]> => {
   return task
 }
 
-const depthOf = (path: string) => path.split('/').length
-
 type Scored = { entry: Entry; score: number }
 
 /** Ranking: how well the query matches the shown path and how much of the name it covers. */
@@ -197,7 +195,7 @@ export const searchWorkspaceFiles = async (
       right.score - left.score ||
       // A folder and a file that match equally well: the file is the more specific answer
       Number(left.entry.dir) - Number(right.entry.dir) ||
-      depthOf(left.entry.display) - depthOf(right.entry.display) ||
+      pathDepthOf(left.entry.display) - pathDepthOf(right.entry.display) ||
       left.entry.display.localeCompare(right.entry.display),
   )
   const found: MentionFile[] = []

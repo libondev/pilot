@@ -1133,7 +1133,7 @@ export const readChatDraft = (id: string): ChatDraft | undefined =>
       .get(assertSessionId(id)) as DraftRow | undefined,
   )
 
-/** An empty box with no agent picked drops the row; the workspace is written on the insert only. */
+/** An empty box with no agent picked drops the row. */
 export const saveChatDraft = (
   id: string,
   html: string,
@@ -1156,7 +1156,8 @@ export const saveChatDraft = (
     `insert into drafts (id, container_id, agent_id, model, html, created_at, updated_at)
      values (?, ?, ?, ?, ?, ?, ?)
      on conflict (id) do update
-       set agent_id = excluded.agent_id, model = excluded.model, html = excluded.html,
+       set container_id = excluded.container_id,
+           agent_id = excluded.agent_id, model = excluded.model, html = excluded.html,
            updated_at = excluded.updated_at`,
   ).run(
     sessionId,

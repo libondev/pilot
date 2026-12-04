@@ -1,0 +1,84 @@
+import type { WorkspaceRoot } from '../../../../shared/chat/chat.js'
+import { describe, expect, it } from 'vite-plus/test'
+import { filePathOfUrl, fileUrlOf, linkFilePath } from './file-link.js'
+
+const roots: WorkspaceRoot[] = [
+  { path: 'E:\\work\\pilot', name: 'pilot' },
+  { path: 'E:\\work\\docs', name: 'docs' },
+]
+
+describe('linkFilePath', () => {
+  it('anchors a relative path to the first root, which is the working directory', () => {
+    expect(linkFilePath('tool-test/retest-report.md', roots)).toBe(
+      'E:/work/pilot/tool-test/retest-report.md',
+    )
+  })
+
+  it('uses the root a path is labelled with', () => {
+    expect(linkFilePath('docs/readme.md', roots)).toBe('E:/work/docs/readme.md')
+  })
+
+  it('numbers roots that share a label', () => {
+    const duplicate: WorkspaceRoot[] = [
+      { path: 'E:\\one\\src', name: null },
+      { path: 'E:\\two\\src', name: null },
+    ]
+
+    expect(linkFilePath('src/a.ts', duplicate)).toBe('E:/one/src/a.ts')
+    expect(linkFilePath('src-2/a.ts', duplicate)).toBe('E:/two/src/a.ts')
+  })
+
+  it('keeps an absolute path as it is', () => {
+    expect(linkFilePath('D:\\Users\\me\\report.md', roots)).toBe('D:/Users/me/report.md')
+  })
+
+  it('keeps a network path as it is', () => {
+    expect(linkFilePath('\\\\server\\share\\report.md', roots)).toBe('//server/share/report.md')
+  })
+
+  it('keeps a posix absolute path only under posix roots', () => {
+    const posix: WorkspaceRoot[] = [{ path: '/home/me/project', name: null }]
+
+    expect(linkFilePath('/home/me/other/report.md', posix)).toBe('/home/me/other/report.md')
+    expect(linkFilePath('/home/me/other/report.md', roots)).toBe(
+      'E:/work/pilot/home/me/other/report.md',
+    )
+  })
+
+  it('leaves urls and anchors alone', () => {
+    expect(linkFilePath('https://example.com/a', roots)).toBe('')
+    expect(linkFilePath('#section', roots)).toBe('')
+  })
+})
+
+describe('filePathOfUrl', () => {
+  it('reads a file url as a path', () => {
+    expect(filePathOfUrl('file:///C:/Users/me/report.md')).toBe('C:/Users/me/report.md')
+    expect(filePathOfUrl('file:///home/me/report.md')).toBe('/home/me/report.md')
+    expect(filePathOfUrl('file://server/share/report.md')).toBe('\\\\server\\share\\report.md')
+  })
+
+  it('ignores another scheme', () => {
+    expect(filePathOfUrl('https://example.com/a')).toBe('')
+    expect(filePathOfUrl('tool-test/retest-report.md')).toBe('')
+  })
+})
+
+describe('fileUrlOf', () => {
+  it('builds a file url for a drive path', () => {
+    expect(fileUrlOf('D:/Users/me/My Files/a.md')).toBe('file:///D:/Users/me/My%20Files/a.md')
+  })
+
+  it('builds a file url for a unix path', () => {
+    expect(fileUrlOf('/home/me/a.md')).toBe('file:///home/me/a.md')
+  })
+
+  it('builds a file url for a network path', () => {
+    expect(fileUrlOf('\\\\server\\share\\a.md')).toBe('file://server/share/a.md')
+    expect(fileUrlOf('//server/share/a.md')).toBe('file://server/share/a.md')
+  })
+
+  it('has no href for a relative path', () => {
+    expect(fileUrlOf('tool-test/retest-report.md')).toBe('')
+  })
+})

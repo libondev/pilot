@@ -9,7 +9,7 @@ import type {
 import type { DeepReadonly } from 'vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { isHookHandlerComplete } from '../../../shared/hooks/fields.js'
-import { chatContainers, refreshChatState } from '../../composables/chat/state.js'
+import { chatContainers, containerRootsOf, refreshChatState } from '../../composables/chat/state.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import {
   clearHookRecords,
@@ -202,7 +202,7 @@ const workspaceRows = computed<WorkspaceRow[]>(() => {
   const rows = new Map<string, WorkspaceRow>()
 
   for (const container of chatContainers.value) {
-    for (const root of container.roots) {
+    for (const root of containerRootsOf(container.id)) {
       rows.set(root.path, {
         path: root.path,
         label: container.name || root.path,
@@ -263,7 +263,7 @@ const describeHandler = (handler: CommonHookHandler | DeepReadonly<CommonHookHan
 const describeGroup = (group: HookMatcherGroup) => group.hooks.map(describeHandler).join(' · ')
 
 const testCwd = computed(
-  () => chatContainers.value.flatMap((container) => container.roots)[0]?.path ?? '',
+  () => chatContainers.value.flatMap((container) => containerRootsOf(container.id))[0]?.path ?? '',
 )
 
 const test = async (view: HookView | HookRow) => {

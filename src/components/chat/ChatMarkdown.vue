@@ -124,6 +124,7 @@ const shown = useThrottleMarkdownRender(
     line-height: 150%;
     font-weight: 400;
     vertical-align: 1px;
+    word-break: break-all;
     margin-inline-start: 0.125rem;
     background: var(--color-gray-100);
     border: 1px solid var(--color-border);

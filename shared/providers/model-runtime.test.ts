@@ -56,10 +56,10 @@ describe('createModelRuntime', () => {
         {
           ...provider([{ id: 'from-provider', type: 'image' }]),
           id: 'gateway',
-          imageApi: 'openrouter-images',
+          imageApi: 'openrouter-chat-images',
         },
         {
-          ...provider([{ id: 'from-model', type: 'image', imageApi: 'openrouter-images' }]),
+          ...provider([{ id: 'from-model', type: 'image', imageApi: 'openrouter-chat-images' }]),
           id: 'mixed',
           imageApi: 'openai-images',
         },
@@ -70,8 +70,8 @@ describe('createModelRuntime', () => {
       () => 'key',
     )
 
-    expect(models.getModelsOfType('image', 'gateway')[0]?.api).toBe('openrouter-images')
-    expect(models.getModelsOfType('image', 'mixed')[0]?.api).toBe('openrouter-images')
+    expect(models.getModelsOfType('image', 'gateway')[0]?.api).toBe('openrouter-chat-images')
+    expect(models.getModelsOfType('image', 'mixed')[0]?.api).toBe('openrouter-chat-images')
     expect(models.getModelsOfType('image', 'legacy')[0]?.api).toBe('openai-images')
   })
 
@@ -100,7 +100,7 @@ describe('createModelRuntime', () => {
       [
         {
           ...provider([{ id: 'image-model', type: 'image' }]),
-          imageApi: 'openrouter-images',
+          imageApi: 'openrouter-chat-images',
         },
       ],
       () => 'key',
@@ -113,6 +113,35 @@ describe('createModelRuntime', () => {
       { fetch },
     )
 
+    expect(result.stopReason).toBe('stop')
+    expect(result.output).toContainEqual({ type: 'image', data, mimeType: 'image/png' })
+  })
+
+  it('draws through OpenRouter’s own images endpoint when the provider names it', async () => {
+    const data = Buffer.from('picture').toString('base64')
+    const urls: string[] = []
+    const fetch = async (url: string | URL | Request) => {
+      urls.push(String(url))
+
+      return new Response(JSON.stringify({ data: [{ b64_json: data, media_type: 'image/png' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+
+    const models = createModelRuntime(
+      [{ ...provider([{ id: 'image-model', type: 'image' }]), imageApi: 'openrouter-images' }],
+      () => 'key',
+    )
+    const model = models.getModelsOfType('image', 'openrouter')[0]!
+
+    const result = await models.generateImages(
+      model,
+      { input: [{ type: 'text', text: 'a cat' }] },
+      { fetch },
+    )
+
+    expect(urls).toEqual(['https://openrouter.ai/api/v1/images'])
     expect(result.stopReason).toBe('stop')
     expect(result.output).toContainEqual({ type: 'image', data, mimeType: 'image/png' })
   })

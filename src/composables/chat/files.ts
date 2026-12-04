@@ -2,16 +2,13 @@ import type { WorkspaceRoot } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import { withApi } from '../../ipc/action.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
+import { plain } from '../../ipc/plain.js'
 import { createScopedList } from './scoped-list.js'
 
 /** The files an `@` mention can name; the main process holds the index, not this side. */
 
-/** Copied field by field: roots come out of reactive state, and the IPC clone rejects proxies. */
-const plainRoots = (roots: readonly WorkspaceRoot[]) =>
-  roots.map((root) => ({ path: root.path, name: root.name }))
-
 const list = createScopedList<MentionFile, readonly WorkspaceRoot[]>(
-  (roots) => api?.files.search(plainRoots(roots), '') ?? Promise.resolve([]),
+  (roots) => api?.files.search(plain([...roots]), '') ?? Promise.resolve([]),
 )
 
 export const chatFiles = list.rows
@@ -23,7 +20,7 @@ export const searchChatFiles = (
   query: string,
 ): Promise<readonly MentionFile[]> =>
   withApi(
-    (client) => client.files.search(plainRoots(roots), query),
+    (client) => client.files.search(plain([...roots]), query),
     [],
     () => undefined,
   )

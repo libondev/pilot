@@ -1,6 +1,7 @@
 import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
 import { existsSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
+import { rootNamedBy } from '../../../shared/chat/workspace-labels.js'
 import { isWindows } from '../../../shared/platform.js'
 
 /** Where a path the model sent ended up, and what to tell it about that. */
@@ -73,11 +74,10 @@ export const createPathResolver =
       return known(input)
     }
 
-    const [head, ...rest] = value.split(/[\\/]+/)
-    const named = roots.find((root) => root.label.toLowerCase() === head.toLowerCase())
+    const named = rootNamedBy(roots, value)
 
     if (named) {
-      return known(rest.length ? resolve(named.path, ...rest) : named.path)
+      return known(named.rest.length ? resolve(named.root.path, ...named.rest) : named.root.path)
     }
 
     // A bare path: the primary folder first, then whichever other folder actually holds it

@@ -1,4 +1,5 @@
 import type { LanguageName } from './languages.js'
+import { fileNameOf } from '../../../shared/core/file-name.js'
 
 // An extension with no parser is shown as plain text: line numbers and folding still work
 const LANGUAGES: Record<string, LanguageName> = {
@@ -30,7 +31,7 @@ const LANGUAGES: Record<string, LanguageName> = {
 }
 
 export const languageOfPath = (path: string): LanguageName | undefined => {
-  const name = path.split(/[\\/]/).pop() ?? ''
+  const name = fileNameOf(path)
   const dot = name.lastIndexOf('.')
 
   return dot < 0 ? undefined : LANGUAGES[name.slice(dot + 1).toLowerCase()]

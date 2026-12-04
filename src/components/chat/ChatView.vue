@@ -5,7 +5,6 @@ import type {
   ChatRollbackRestore,
 } from '../../../shared/chat/chat.js'
 import type { BubbleGroup, ListOptionEntry, TocItem, VirtualListScrollSource } from 'pxd'
-import { useHotkey } from '@tanstack/vue-hotkeys'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ITablerChevronLeft from '~icons/tabler/chevron-left'
@@ -17,7 +16,12 @@ import ITablerPlayerPlay from '~icons/tabler/player-play'
 import ITablerReload from '~icons/tabler/reload'
 import ITablerUpload from '~icons/tabler/upload'
 import ITablerWand from '~icons/tabler/wand'
-import { imagesOf, outputRateOf, promptTextOf } from '../../../shared/chat/chat.js'
+import {
+  defaultChatContainerId,
+  imagesOf,
+  outputRateOf,
+  promptTextOf,
+} from '../../../shared/chat/chat.js'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
 import {
   renameChatSession,
@@ -25,9 +29,16 @@ import {
   setChatArchived,
 } from '../../composables/chat/conversations.js'
 import { bindImageViewer, imageViewerItems } from '../../composables/chat/image-viewer.js'
-import { chatSessions, containerOf, requestError, sessions } from '../../composables/chat/state.js'
+import {
+  chatContainers,
+  chatSessions,
+  containerOf,
+  requestError,
+  sessions,
+} from '../../composables/chat/state.js'
 import { useChatDrop } from '../../composables/chat/use-chat-drop.js'
 import { useChatTransfer } from '../../composables/chat/use-chat-transfer.js'
+import { useDraftWorkspaceSwitch } from '../../composables/chat/use-draft-workspace-switch.js'
 import { useReplyActions } from '../../composables/chat/use-reply-actions.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { appSettings } from '../../composables/use-app-settings.js'
@@ -43,6 +54,8 @@ import ChatReply from './ChatReply.vue'
 import ChatRollbackDialog from './ChatRollbackDialog.vue'
 import ChatRunPanels from './ChatRunPanels.vue'
 import ChatTocRail from './ChatTocRail.vue'
+import ChatWorkspaceReplaceDialog from './ChatWorkspaceReplaceDialog.vue'
+import ChatWorkspaceSelect from './ChatWorkspaceSelect.vue'
 import {
   createMessageCapabilities,
   changesFor,
@@ -63,6 +76,7 @@ const chat = provideChatSession()
 const {
   chat: activeChat,
   streaming: chatStreaming,
+  switching: chatSwitching,
   parts: chatParts,
   replyId: chatReplyId,
   loading: chatLoading,
@@ -70,6 +84,13 @@ const {
   draft: isDraft,
   editing: composerEditing,
 } = chat
+
+const {
+  pendingReplace,
+  switching: switchingWorkspace,
+  switchTo,
+  confirmReplace,
+} = useDraftWorkspaceSwitch(chat)
 
 // The conversation's own failure first, then a list-level one, which has no other place to show.
 const bannerError = computed(
@@ -114,22 +135,40 @@ const currentContainerId = computed(() => {
     return ''
   }
 
-  return chatSessions.value.find((entry) => entry.id === open.id)?.containerId ?? open.containerId
+  const stored = chatSessions.value.find((entry) => entry.id === open.id)?.containerId
+
+  if (stored) {
+    return stored
+  }
+
+  // A removed workspace is moved to the default one; never name an id the selector cannot resolve
+  if (
+    chatContainers.value.length &&
+    !chatContainers.value.some((entry) => entry.id === open.containerId)
+  ) {
+    return defaultChatContainerId
+  }
+
+  return open.containerId
 })
 
-// Wraps through the workspace, so Ctrl+W never lands back on the conversation it left
-const switchConversation = () => {
-  const current = activeChat.value?.session.id ?? props.sessionId
-  const siblings = chatSessions.value.filter(
-    (entry) => entry.containerId === currentContainerId.value,
-  )
-  const index = siblings.findIndex((entry) => entry.id === current)
-  const next = siblings[(index + 1) % siblings.length]
+// The store moves a conversation out of a removed workspace and broadcasts the list; the open state
+// follows here, so the title and selector do not name a workspace that no longer exists.
+watch(
+  [() => activeChat.value?.session.containerId, chatContainers, chatStreaming, chatSwitching],
+  ([containerId, containers]) => {
+    if (!containerId || !containers.length) {
+      return
+    }
 
-  void router.push(next && next.id !== current ? `/sessions/${next.id}` : '/')
-}
+    if (containers.some((entry) => entry.id === containerId)) {
+      return
+    }
 
-useHotkey('Mod+W', switchConversation, { preventDefault: true })
+    chat.rehomeContainer(defaultChatContainerId)
+  },
+  { immediate: true },
+)
 
 const modelUnavailable = computed(() => !chatCatalogLoading.value && !availableModels.value.length)
 
@@ -505,16 +544,23 @@ onMounted(() => {
     @dragleave="onDragLeave"
     @drop="onDrop"
   >
-    <header class="relative flex shrink-0 items-center gap-1 border-b py-2 ps-4 pe-2">
+    <header class="relative flex shrink-0 items-center gap-1 border-b py-2 ps-3 pe-2">
       <h1 class="min-w-0 flex-1 flex items-center min-h-8">
+        <ChatWorkspaceSelect
+          v-if="isDraft"
+          :model-value="currentContainerId"
+          :disabled="chatStreaming || chatSwitching || switchingWorkspace"
+          @change="switchTo"
+        />
+
         <input
+          v-else
           :value="title"
           spellcheck="false"
           autocorrect="off"
           autocomplete="off"
           autocapitalize="off"
-          :disabled="isDraft"
-          class="appearance-none py-1 outline-none w-full truncate text-sm font-medium text-foreground"
+          class="appearance-none p-1 outline-none w-full truncate text-sm font-medium text-foreground"
           @change="renameTitle"
         />
       </h1>
@@ -627,7 +673,7 @@ onMounted(() => {
                 v-if="changesFor(item).length"
                 :files="changesFor(item)"
                 :seq="changesSeqOf(item)"
-                class="w-full mbe-3 ps-2"
+                class="mbe-3 ps-2"
               />
 
               <div v-if="canShowSuggestions(item)" class="flex flex-wrap gap-1.5 ps-2 -mbs-1 mbe-3">
@@ -774,7 +820,7 @@ onMounted(() => {
       </PBubbleGroup>
     </div>
 
-    <div class="max-w-[60rem] flex flex-col px-2 pbe-2 gap-1 mx-auto w-full">
+    <div class="max-w-[60rem] flex flex-col px-1.5 pbe-1.5 gap-1 mx-auto w-full">
       <PNote v-if="archived" :text="t('chat.archivedNotice')">
         <template #action>
           <PButton size="xs" @click="restoreChat">{{ t('chat.unarchive') }}</PButton>
@@ -802,6 +848,12 @@ onMounted(() => {
 
     <ChatRefreshContextDialog :open="refreshConfirm" @close="refreshConfirm = false" />
 
+    <ChatWorkspaceReplaceDialog
+      :target="pendingReplace"
+      @close="pendingReplace = null"
+      @confirm="confirmReplace"
+    />
+
     <PLoadingMask v-if="chatLoading" :text="t('chat.loading')" />
 
     <PImagePreview ref="imageViewer" mode="viewer" :data="imageViewerItems" />
@@ -817,7 +869,7 @@ onMounted(() => {
 }
 
 .pxd-stick-to-bottom--wrapper {
-  padding-inline: 0.5rem;
+  padding-inline: 0.75rem;
 }
 
 [data-role='assistant'] .pxd-bubble--content,
@@ -833,6 +885,7 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
+.pxd-mention--editor,
 .pxd-bubble--content {
   font-size: 0.9375rem;
 }

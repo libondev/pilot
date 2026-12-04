@@ -1,5 +1,5 @@
 import type { FilePreviewResult } from '../../shared/files/file-preview.js'
-import { ipcMain } from 'electron'
+import { ipcMain, shell } from 'electron'
 import { open, readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { ipcChannels } from '../../shared/ipc/channels.js'
@@ -61,6 +61,12 @@ export const registerFilePreview = () => {
   ipcMain.handle(ipcChannels.files.read, (_event, path: unknown) =>
     typeof path === 'string' && path ? previewOf(path) : MISSING,
   )
+
+  ipcMain.handle(ipcChannels.files.reveal, (_event, path: unknown) => {
+    if (typeof path === 'string' && path) {
+      shell.showItemInFolder(path)
+    }
+  })
 
   ipcMain.handle(ipcChannels.files.pick, async () => {
     const [path] = await pickPaths({ properties: ['openFile'] })

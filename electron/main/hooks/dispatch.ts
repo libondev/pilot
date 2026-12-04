@@ -24,7 +24,6 @@ import { queueHookReminder } from './reminders.js'
 import { runHookHandler } from './runner.js'
 import { consumeOnceHandler, sessionGroupsFor } from './session-hooks.js'
 import { groupsFor, rememberRoots, untrustedWithHooks, warnOnce } from './store.js'
-import { transcriptPathFor } from './transcript.js'
 
 export type DispatchContext = {
   signal: AbortSignal
@@ -34,7 +33,6 @@ export type DispatchContext = {
   roots: readonly string[]
   /** The session's thinking level, exposed to hooks as `effort` and `$PILOT_EFFORT`. */
   effort?: string
-  transcriptPath?: string
   emit?: (event: ChatEvent) => void
   onNotice?: (notice: HookNotice) => void
   onStop?: (reason: string, event: HookEvent) => void
@@ -102,8 +100,8 @@ const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
 const record = (result: HookResult, event: HookEvent) => recordHook(hookRunRecordOf(result, event))
 
 /**
- * A transcript is a file rewrite, so it is only materialised when a handler reads it: `JSON.stringify`
- * and object spread both trigger the getter, every other path pays nothing.
+ * The env file is only resolved when a handler reads it: `JSON.stringify` and object spread both
+ * trigger the getter, every other path pays nothing.
  */
 const lazyField = (target: object, key: string, resolve: () => string) => {
   let value: string | undefined
@@ -180,7 +178,7 @@ export const dispatch = async (
 
   const jobs = collectJobs(event, groups, input, ctx)
 
-  // Configured but nothing matches this call: no payload, no transcript export, no environment read
+  // Configured but nothing matches this call: no payload and no environment read
   if (!jobs.length) {
     return mergeResults([])
   }
@@ -194,14 +192,6 @@ export const dispatch = async (
     cwd: ctx.cwd,
     ...(ctx.effort ? { effort: { level: ctx.effort } } : {}),
     permission_mode: hookPermissionMode(isApprovalMode(approval) ? approval : undefined),
-  }
-
-  if (ctx.transcriptPath || ctx.sessionId) {
-    lazyField(
-      payload,
-      'transcript_path',
-      () => ctx.transcriptPath ?? transcriptPathFor(ctx.sessionId),
-    )
   }
 
   if (ctx.sessionId) {

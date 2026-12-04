@@ -4,6 +4,7 @@ import { defaultChatContainerId } from '../../../shared/chat/chat.js'
 import { errorText } from '../../i18n/errors.js'
 import { withApi } from '../../ipc/action.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
+import { appSettings } from '../use-app-settings.js'
 import { refreshChatCatalog } from './catalog.js'
 import { adoptDraftOf } from './drafts.js'
 import { dispatchChatEvent, dispatchSessionsChanged } from './session.js'
@@ -112,9 +113,28 @@ export const removeChatContainer = async (id: string) => {
     reportRequestError,
   )
 
-  if (removed) {
-    // The store moves the unsent text to the built-in workspace; its id follows it there
-    adoptDraftOf(id, defaultChatContainerId)
+  if (!removed) {
+    return
+  }
+
+  const source = appSettings.value.draftIds[id]
+  const target = appSettings.value.draftIds[defaultChatContainerId]
+
+  // The workspace's draft row followed it to the built-in one, so its id replaces that workspace's
+  // own draft instead of leaving one of them without a mapping
+  adoptDraftOf(id, defaultChatContainerId)
+
+  if (source && target && target !== source) {
+    await withApi(
+      async (api) => {
+        await Promise.all([
+          api.chat.saveDraft(target, '', defaultChatContainerId, null, null),
+          api.chat.saveDraftImages(target, []),
+        ])
+      },
+      undefined,
+      reportRequestError,
+    )
   }
 }
 

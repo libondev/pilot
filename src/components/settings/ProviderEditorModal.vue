@@ -39,7 +39,7 @@ import {
   type JsonProblem,
 } from '../../settings/json-text.js'
 import { normalizeRemoteModels } from '../../settings/model-names.js'
-import { useImageApiLabel, useProtocolLabel } from '../../settings/protocol-labels.js'
+import { imageApiLabel, useProtocolLabel } from '../../settings/protocol-labels.js'
 import {
   authLabelKey,
   authValues,
@@ -58,7 +58,6 @@ const open = defineModel<boolean>({ required: true })
 const { t } = useI18n()
 
 const protocolLabel = useProtocolLabel()
-const imageApiLabel = useImageApiLabel()
 const thinkingFormatOptions = useThinkingFormatOptions()
 
 const draft = ref<ProviderDraft>(emptyDraft())

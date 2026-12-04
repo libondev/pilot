@@ -35,7 +35,6 @@ import {
 } from './chat-prune.js'
 import { toolOutputOf } from './chat-tools.js'
 import { dispatch } from './hooks/dispatch.js'
-import { transcriptPathForMessages } from './hooks/transcript.js'
 import { instructionFiles } from './instructions.js'
 import { providerFetch } from './provider-fetch.js'
 import { instructionsHint } from './system-prompt.js'
@@ -226,7 +225,6 @@ const runSideAgent = async (
     runId: agentId,
     cwd: input.host.cwd,
     roots: input.roots.map((root) => root.path),
-    transcriptPath: transcriptPathForMessages(agentId, []),
     onStop: () => agentController.abort(),
   }
   const started = input.skipHooks
@@ -237,7 +235,6 @@ const runSideAgent = async (
           hook_event_name: 'SubagentStart',
           agent_id: agentId,
           agent_type: profile.agentType,
-          agent_transcript_path: hookCtx.transcriptPath,
           prompt: input.prompt,
         },
         hookCtx,
@@ -368,7 +365,6 @@ const runSideAgent = async (
     input.signal.removeEventListener('abort', onParentAbort)
   }
 
-  hookCtx.transcriptPath = transcriptPathForMessages(agentId, messages)
   const conclusion = answer.trim() || 'The sub-agent did not produce a conclusion.'
   // This event is observational: a block only appends feedback to the result, it does not resume the
   // loop. Rejecting a conclusion belongs to `PostToolUse` on the tool that spawned the sub-agent.
@@ -380,7 +376,6 @@ const runSideAgent = async (
           hook_event_name: 'SubagentStop',
           agent_id: agentId,
           agent_type: profile.agentType,
-          agent_transcript_path: hookCtx.transcriptPath,
           last_assistant_message: conclusion,
           stop_hook_active: false,
         },

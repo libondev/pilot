@@ -1,4 +1,3 @@
-import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
 import type {
   CommandRow,
   CommandScope,
@@ -9,8 +8,9 @@ import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import { parseFrontmatter } from '@earendil-works/pi-coding-agent'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
+import { namedRootsOfPaths, type NamedRoot } from '../../shared/chat/workspace-roots.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { builtinCommandsDir } from './builtin-assets.js'
@@ -183,7 +183,7 @@ export const allCommandRows = (workspaces: readonly SettingsWorkspace[]): Comman
   const seen = new Set(shared.map((row) => canonicalPath(row.path)))
 
   for (const workspace of workspaces) {
-    const roots = workspace.roots.map((path) => ({ label: basename(path), path }))
+    const roots = namedRootsOfPaths(workspace.roots)
 
     for (const row of commandRows(roots)) {
       const path = canonicalPath(row.path)

@@ -15,6 +15,7 @@ const {
   addMessageUsage,
   autoTitleChatSession,
   finishRun,
+  readChatDraft,
   readChatSession,
   readMessageImage,
   readReplyTranscript,
@@ -23,6 +24,7 @@ const {
   removeChatContainerRoot,
   renameChatSession,
   replaceToolImages,
+  saveChatDraft,
   saveReplyParts,
   saveReplyTranscript,
   startSession,
@@ -265,4 +267,19 @@ it('keeps workspace roots in the database and refuses to drop the last one', () 
 
   expect(removed.roots.map((root) => root.path)).toEqual([join(home, 'two')])
   expect(() => removeChatContainerRoot(container.id, 0)).toThrow()
+})
+
+it('moves a stored draft to the workspace it was saved under last', () => {
+  const id = randomUUID()
+  const container = addChatContainer({
+    kind: 'folder',
+    name: 'Draft target',
+    roots: [{ path: join(home, 'draft-target'), name: null }],
+    file: null,
+  })
+
+  saveChatDraft(id, '<p>kept</p>', defaultChatContainerId)
+  saveChatDraft(id, '<p>kept</p>', container.id)
+
+  expect(readChatDraft(id)).toMatchObject({ containerId: container.id, html: '<p>kept</p>' })
 })
