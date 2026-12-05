@@ -133,29 +133,19 @@ describe('parseChatUsageTotals', () => {
 })
 
 describe('parseCompactionSegments', () => {
-  const fallback = { coveredSeq: 40, createdAt: '2026-01-01T00:00:00.000Z' }
-
-  it('reads the chain a compaction now stores', () => {
+  it('reads the chain a compaction stores', () => {
     const segments = [
       { summary: 'first', coveredSeq: 10, createdAt: '2026-01-01T00:00:00.000Z' },
       { summary: 'second', coveredSeq: 30, createdAt: '2026-01-02T00:00:00.000Z' },
     ]
 
-    expect(parseCompactionSegments(JSON.stringify(segments), fallback)).toEqual(segments)
+    expect(parseCompactionSegments(JSON.stringify(segments))).toEqual(segments)
   })
 
-  it('reads a summary written before the chain as the one segment it was', () => {
-    expect(parseCompactionSegments('Earliest facts.\n\nOpen work.', fallback)).toEqual([
-      { summary: 'Earliest facts.\n\nOpen work.', ...fallback },
-    ])
-  })
-
-  it('reads nothing when the record is empty, corrupt or has no point beside it', () => {
-    expect(parseCompactionSegments(null, fallback)).toBeUndefined()
-    expect(parseCompactionSegments('[]', fallback)).toBeUndefined()
-    expect(parseCompactionSegments(JSON.stringify([{ summary: 1 }]), fallback)).toBeUndefined()
-    expect(
-      parseCompactionSegments('Earliest facts.', { coveredSeq: null, createdAt: null }),
-    ).toBeUndefined()
+  it('reads nothing when the record is empty or corrupt', () => {
+    expect(parseCompactionSegments(null)).toBeUndefined()
+    expect(parseCompactionSegments('[]')).toBeUndefined()
+    expect(parseCompactionSegments(JSON.stringify([{ summary: 1 }]))).toBeUndefined()
+    expect(parseCompactionSegments('Earliest facts.')).toBeUndefined()
   })
 })

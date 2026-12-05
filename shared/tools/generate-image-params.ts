@@ -20,8 +20,8 @@ export type GenerateImageParams = {
 }
 
 /**
- * Reads a stored call back; the snake_case spelling stays readable because stored calls are never
- * rewritten. Anything unreadable is undefined, so the caller names the problem instead of guessing.
+ * Reads a stored call back. Anything unreadable is undefined, so the caller names the problem instead
+ * of guessing.
  */
 export const generateImageParamsOf = (input: string): GenerateImageParams | undefined => {
   let value: unknown
@@ -36,10 +36,7 @@ export const generateImageParamsOf = (input: string): GenerateImageParams | unde
     return undefined
   }
 
-  const legacy = value.aspectRatio === undefined && typeof value.aspect_ratio === 'string'
-  const parsed = generateImageParameters.safeParse(
-    legacy ? { ...value, aspectRatio: value.aspect_ratio } : value,
-  )
+  const parsed = generateImageParameters.safeParse(value)
 
   return parsed.success ? parsed.data : undefined
 }

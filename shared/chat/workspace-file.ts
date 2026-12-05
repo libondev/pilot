@@ -19,18 +19,15 @@ export const canonicalPath = (value: string) => {
 }
 
 const rootOf = (entry: unknown): WorkspaceRoot | undefined => {
-  const value = typeof entry === 'string' ? { path: entry } : entry
-
-  if (!isRecord(value) || typeof value.path !== 'string' || !value.path.trim()) {
+  if (!isRecord(entry) || typeof entry.path !== 'string' || !entry.path.trim()) {
     return undefined
   }
 
-  const name = typeof value.name === 'string' ? value.name.trim() : ''
+  const name = typeof entry.name === 'string' ? entry.name.trim() : ''
 
-  return { path: value.path.trim(), name: name || null }
+  return { path: entry.path.trim(), name: name || null }
 }
 
-/** Older versions wrote this as a plain array of path strings. */
 export const parseWorkspaceRoots = (value: unknown): WorkspaceRoot[] => {
   const roots: WorkspaceRoot[] = []
 

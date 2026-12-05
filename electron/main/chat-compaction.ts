@@ -81,10 +81,6 @@ const readOptionsOf = (
   stripThinking: provider.protocol === 'openai-completions',
 })
 
-/** The reminder a prompt row carries from before the reminder was stored inside its transcript. */
-const contextTextOf = (message: ChatMessage) =>
-  (message.parts ?? []).flatMap((part) => (part.type === 'context' ? [part.text] : []))[0]
-
 type Replay = {
   messages: Message[]
   /** Estimated tokens each stored message contributes, keyed by its seq. */
@@ -121,7 +117,6 @@ const transcriptFrom = (
         promptMessageOf(message, {
           images: options.images,
           ...(returned ? { leading: returned } : {}),
-          ...(contextTextOf(message) ? { context: contextTextOf(message) } : {}),
         }).message,
       ]
     } else {

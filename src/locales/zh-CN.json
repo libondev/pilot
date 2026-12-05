@@ -468,10 +468,8 @@
         "costInvalid": "价格必须是以美元/百万 token 计的非负数",
         "idDuplicate": "模型 ID \"{id}\" 重复",
         "idRequired": "每个模型都需要一个非空 ID",
-        "maxEffortInvalid": "Max 档标记必须是 true 或 false",
         "maxTokensInvalid": "最大输出必须是正数",
         "modalitiesInvalid": "模态的 \"input\" 和 \"output\" 必须是非空字符串列表；{field} 不符合",
-        "reasoningInvalid": "推理标记必须是 true 或 false",
         "thinkingLevelAliasesInvalid": "思考档位 \"{level}\" 的自定义名称或发送值无效",
         "thinkingLevelsInvalid": "思考档位必须是 \"off\"、\"minimal\"、\"low\"、\"medium\"、\"high\"、\"xhigh\" 或 \"max\" 组成的列表；{level} 不在其中"
       },

@@ -425,7 +425,7 @@ const containerFromPath = (kind: 'folder' | 'workspace', target: string): ChatCo
       ? addChatContainer({
           kind: 'folder',
           name: basename(target) || target,
-          roots: [{ path: target, name: null }],
+          roots: [{ path: canonicalPath(target), name: null }],
           file: null,
         })
       : addChatContainer({

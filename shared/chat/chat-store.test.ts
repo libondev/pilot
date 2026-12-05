@@ -221,32 +221,6 @@ it('round-trips a summary chain and refuses to move the point back', () => {
   expect(readChatSession(id)?.compaction).toEqual(chain)
 })
 
-it('reads a summary written before the chain as the one segment it was', () => {
-  const id = start()
-
-  chatDatabase()
-    .prepare(
-      `update sessions
-          set context_summary = ?, context_compacted_seq = 3,
-              context_compacted_at = ?, context_estimated_tokens = 900
-        where id = ?`,
-    )
-    .run('Old prose summary.', '2025-12-01T00:00:00.000Z', id)
-
-  expect(readChatSession(id)?.compaction).toEqual({
-    segments: [
-      {
-        summary: 'Old prose summary.',
-        coveredSeq: 3,
-        createdAt: '2025-12-01T00:00:00.000Z',
-      },
-    ],
-    compactedSeq: 3,
-    compactedAt: '2025-12-01T00:00:00.000Z',
-    estimatedTokens: 900,
-  })
-})
-
 it('keeps workspace roots in the database and refuses to drop the last one', () => {
   const container = addChatContainer({
     kind: 'workspace',

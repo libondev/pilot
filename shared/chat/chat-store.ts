@@ -588,10 +588,7 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
 /** Complete or absent: a half-written value reads as no compaction, so the full history replays. */
 const compactionOf = (row: SessionRow): ChatContextCompaction | undefined => {
   const estimated = row.context_estimated_tokens
-  const segments = parseCompactionSegments(row.context_summary, {
-    coveredSeq: row.context_compacted_seq,
-    createdAt: row.context_compacted_at,
-  })
+  const segments = parseCompactionSegments(row.context_summary)
 
   if (
     !segments ||

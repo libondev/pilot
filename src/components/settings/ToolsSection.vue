@@ -26,7 +26,7 @@ import {
   isWebFetchProvider,
   webFetchProviders,
 } from '../../../shared/tools/web-fetch.js'
-import { webKeyCredentialIds } from '../../../shared/tools/web-keys.js'
+import { webKeyCredentialId } from '../../../shared/tools/web-keys.js'
 import {
   defaultWebSearchProvider,
   isWebSearchProvider,
@@ -67,11 +67,9 @@ const searchProviderOptions = computed(() =>
   })),
 )
 
-/** The first entry a vendor's key has: the shared id, or a per-tool one. */
+/** The vendor's stored key, shared by search and fetch. */
 const credentialOf = (provider: WebKeyProviderId) =>
-  webKeyCredentialIds(provider)
-    .map((id) => credentialEntries.value[id])
-    .find(Boolean)
+  credentialEntries.value[webKeyCredentialId(provider)]
 
 const searchCredential = computed(() => credentialOf(searchProvider.value))
 

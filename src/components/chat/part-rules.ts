@@ -36,11 +36,7 @@ export type PartEntry = { part: ChatPart; ordinal?: number }
 
 export const shownParts = (parts: readonly ChatPart[]) =>
   parts.filter(
-    (part) =>
-      part.type !== 'context' &&
-      part.type !== 'tools' &&
-      part.type !== 'suggestions' &&
-      part.type !== 'changes',
+    (part) => part.type !== 'tools' && part.type !== 'suggestions' && part.type !== 'changes',
   )
 
 /** Hash and a trailing slash do not make a page a second source. */

@@ -351,12 +351,6 @@ export type ChatPart =
       declarations: Tool[]
     }
   | {
-      /** Read only by the fallback for rows written before the reminder moved into the transcript. */
-      id: string
-      type: 'context'
-      text: string
-    }
-  | {
       /** Follow-ups for a finished reply; written after the run, never replayed to the model. */
       id: string
       type: 'suggestions'
@@ -580,13 +574,11 @@ const isCompactionSegment = (value: unknown): value is ChatCompactionSegment =>
   typeof value.createdAt === 'string'
 
 /**
- * The stored record: a JSON chain, or the plain text a version before the chain wrote, which reads as
- * the one segment it was. JSON that is not a chain is corrupt, so nothing is folded and the full
- * history replays.
+ * The stored record: a JSON chain. JSON that is not a chain is corrupt, so nothing is folded and the
+ * full history replays.
  */
 export const parseCompactionSegments = (
   stored: string | null,
-  fallback: { coveredSeq: number | null; createdAt: string | null },
 ): ChatCompactionSegment[] | undefined => {
   if (!stored) {
     return undefined
@@ -599,12 +591,8 @@ export const parseCompactionSegments = (
       ? parsed
       : undefined
   } catch {
-    // A legacy summary is prose, not JSON
+    return undefined
   }
-
-  return fallback.coveredSeq !== null && fallback.createdAt
-    ? [{ summary: stored, coveredSeq: fallback.coveredSeq, createdAt: fallback.createdAt }]
-    : undefined
 }
 
 /**
@@ -885,10 +873,6 @@ const isPart = (value: unknown): value is ChatPart => {
       (value.translation === undefined ||
         (isRecord(value.translation) && typeof value.translation.key === 'string'))
     )
-  }
-
-  if (value.type === 'context') {
-    return typeof value.text === 'string'
   }
 
   if (value.type === 'tools') {

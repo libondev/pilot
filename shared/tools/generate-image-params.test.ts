@@ -8,12 +8,6 @@ describe('generateImageParamsOf', () => {
     ).toEqual({ prompt: 'a cat', aspectRatio: '16:9', size: '2K' })
   })
 
-  it('reads the snake_case spelling of an older call', () => {
-    expect(generateImageParamsOf(JSON.stringify({ prompt: 'a cat', aspect_ratio: '1:1' }))).toEqual(
-      { prompt: 'a cat', aspectRatio: '1:1' },
-    )
-  })
-
   it('refuses what cannot be re-run', () => {
     expect(generateImageParamsOf('not json')).toBeUndefined()
     expect(generateImageParamsOf(JSON.stringify({ prompt: '' }))).toBeUndefined()

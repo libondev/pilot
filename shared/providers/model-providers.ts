@@ -169,15 +169,6 @@ const parseModel = (value: unknown): ModelDefinition => {
     ? undefined
     : parsePositiveInteger(value.maxTokens, 'models.model.maxTokensInvalid')
 
-  // Legacy booleans become the levels they imply; an explicit `thinkingLevels` list wins.
-  if (value.reasoning !== undefined && typeof value.reasoning !== 'boolean') {
-    throw new AppError('models.model.reasoningInvalid')
-  }
-
-  if (value.maxEffort !== undefined && typeof value.maxEffort !== 'boolean') {
-    throw new AppError('models.model.maxEffortInvalid')
-  }
-
   const levels: ChatThinkingLevel[] = []
 
   if (Array.isArray(value.thinkingLevels)) {
@@ -194,14 +185,6 @@ const parseModel = (value: unknown): ModelDefinition => {
     }
 
     levels.sort((a, b) => modelThinkingLevels.indexOf(a) - modelThinkingLevels.indexOf(b))
-  } else if (value.reasoning === true) {
-    // The legacy boolean says "can think" without saying it can be switched off, and predates the
-    // tiers either side of the middle of the scale
-    for (const level of modelThinkingLevels) {
-      if (level !== 'off' && level !== 'minimal' && (level !== 'max' || value.maxEffort === true)) {
-        levels.push(level)
-      }
-    }
   }
 
   const thinkingLevelAliases = parseThinkingLevelAliases(value.thinkingLevelAliases, levels)
