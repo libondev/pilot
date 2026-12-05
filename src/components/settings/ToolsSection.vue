@@ -376,7 +376,7 @@ const revoke = (rule: ApprovalRule) => {
     :title="t('settings.sections.tools.title')"
     :hint="t('settings.sections.tools.hint')"
   >
-    <PNote v-if="error" variant="error" :text="error" />
+    <PAlert v-if="error" variant="error" :text="error" />
 
     <div class="divide-y rounded-lg border bg-background-100">
       <SettingRow
@@ -416,7 +416,7 @@ const revoke = (rule: ApprovalRule) => {
         :hint="t('settings.tools.advisorTurns.hint')"
       >
         <template #default="{ labelId }">
-          <PNumberInput
+          <PInputNumber
             :model-value="appSettings.toolsAdvisorTurns"
             :min="advisorTurnsBounds.min"
             :max="advisorTurnsBounds.max"
@@ -447,7 +447,7 @@ const revoke = (rule: ApprovalRule) => {
         :hint="t('settings.tools.maxRounds.hint')"
       >
         <template #default="{ labelId }">
-          <PNumberInput
+          <PInputNumber
             :model-value="appSettings.toolMaxRounds"
             :min="toolLimitBounds.maxRounds.min"
             :max="toolLimitBounds.maxRounds.max"
@@ -462,7 +462,7 @@ const revoke = (rule: ApprovalRule) => {
         :hint="t('settings.tools.maxCalls.hint')"
       >
         <template #default="{ labelId }">
-          <PNumberInput
+          <PInputNumber
             :model-value="appSettings.toolMaxCalls"
             :min="toolLimitBounds.maxCalls.min"
             :max="toolLimitBounds.maxCalls.max"
@@ -477,7 +477,7 @@ const revoke = (rule: ApprovalRule) => {
         :hint="t('settings.tools.maxExtensions.hint')"
       >
         <template #default="{ labelId }">
-          <PNumberInput
+          <PInputNumber
             :model-value="appSettings.toolMaxExtensions"
             :min="toolLimitBounds.maxExtensions.min"
             :max="toolLimitBounds.maxExtensions.max"
@@ -605,7 +605,7 @@ const revoke = (rule: ApprovalRule) => {
       </SettingRow>
     </div>
 
-    <PNote
+    <PAlert
       v-if="upFrontCount > upFrontSuggestionThreshold"
       variant="warning"
       :text="

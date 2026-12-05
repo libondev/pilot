@@ -10,7 +10,7 @@ const { sizes: rightSizes, collapsed: rightCollapsed, defaultSizes: rightDefault
 
 <template>
   <div class="flex-1 min-h-0 flex">
-    <PResizable
+    <PSplitter
       v-model="sidebarSizes"
       v-model:collapsed="sidebarCollapsed"
       :min-size="sidebarMinSize"
@@ -22,7 +22,7 @@ const { sizes: rightSizes, collapsed: rightCollapsed, defaultSizes: rightDefault
       </template>
 
       <template #trailing>
-        <PResizable
+        <PSplitter
           v-model="rightSizes"
           v-model:collapsed="rightCollapsed"
           reverse
@@ -40,9 +40,9 @@ const { sizes: rightSizes, collapsed: rightCollapsed, defaultSizes: rightDefault
           <template #trailing>
             <AppRightPanel />
           </template>
-        </PResizable>
+        </PSplitter>
       </template>
-    </PResizable>
+    </PSplitter>
   </div>
 </template>
 

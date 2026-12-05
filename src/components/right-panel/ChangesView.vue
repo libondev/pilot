@@ -242,7 +242,7 @@ onMounted(() => void load())
 
     <div class="changes-view-split flex-1 min-h-0">
       <div class="changes-view-list min-h-0 flex flex-col">
-        <PScrollable class="flex-1 min-h-0" content-class="p-1" fader-direction="vertical">
+        <PScrollArea class="flex-1 min-h-0" content-class="p-1" fader-direction="vertical">
           <PTree
             :expanded-keys="expandedKeys"
             :data="tree"
@@ -293,19 +293,19 @@ onMounted(() => void load())
               </div>
             </template>
           </PTree>
-        </PScrollable>
+        </PScrollArea>
       </div>
 
       <div class="changes-view-detail min-h-0 min-w-0 flex flex-1 flex-col">
-        <PNote v-if="failure" variant="error" class="m-2" :text="failure" />
+        <PAlert v-if="failure" variant="error" class="m-2" :text="failure" />
 
         <div v-else-if="textLoading" class="flex-1 flex items-center justify-center">
           <PSpinner />
         </div>
 
-        <PNote v-else-if="textFailure" variant="error" class="m-2" :text="textFailure" />
+        <PAlert v-else-if="textFailure" variant="error" class="m-2" :text="textFailure" />
 
-        <PNote
+        <PAlert
           v-else-if="text?.binary"
           variant="warning"
           class="m-2"
@@ -313,7 +313,7 @@ onMounted(() => void load())
         />
 
         <template v-else-if="text">
-          <PNote
+          <PAlert
             v-if="selected?.file.conflict"
             variant="warning"
             class="m-2"
@@ -340,7 +340,7 @@ onMounted(() => void load())
       </div>
     </div>
 
-    <PNote
+    <PAlert
       v-if="changes.truncated"
       variant="warning"
       class="m-2"

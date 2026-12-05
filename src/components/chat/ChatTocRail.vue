@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { TocItem, VirtualListScrollSource } from 'pxd'
+import type { AnchorItem, VirtualListScrollSource } from 'pxd'
 
 defineProps<{
-  data: TocItem[]
+  data: AnchorItem[]
   source: VirtualListScrollSource | null
 }>()
 </script>
@@ -14,7 +14,7 @@ defineProps<{
     trigger-selector="[data-toc-rail-item]"
     class="absolute left-0 top-1/2 -translate-y-1/2 z-1 shrink-0 hidden! sm:flex! ms-1 items-center"
   >
-    <PToc
+    <PAnchor
       v-show="data.length > 1"
       :data="data"
       :offset="48"
@@ -37,7 +37,7 @@ defineProps<{
           />
         </div>
       </template>
-    </PToc>
+    </PAnchor>
 
     <template #content="{ activeTrigger }">
       {{ activeTrigger?.dataset.label?.slice(0, 25) }}

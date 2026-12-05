@@ -292,7 +292,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
               <span class="text-xs text-foreground">{{ fieldLabel('common.timeout') }}</span>
             </template>
 
-            <PNumberInput
+            <PInputNumber
               :model-value="handler.timeout"
               :min="0"
               :controls="false"
@@ -346,7 +346,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
           </PFormItem>
 
           <label class="flex items-center gap-2">
-            <PToggle
+            <PSwitch
               :model-value="handler.once === true"
               :aria-label="fieldLabel('common.once')"
               @change="setBoolean(handler, 'once', $event)"
@@ -355,7 +355,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
           </label>
 
           <label class="flex items-center gap-2">
-            <PToggle
+            <PSwitch
               :model-value="handler.async === true"
               :aria-label="fieldLabel('common.async')"
               @change="setBoolean(handler, 'async', $event)"
@@ -364,7 +364,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
           </label>
 
           <label class="flex items-center gap-2">
-            <PToggle
+            <PSwitch
               :model-value="handler.asyncRewake === true"
               :aria-label="fieldLabel('common.asyncRewake')"
               @change="setBoolean(handler, 'asyncRewake', $event)"

@@ -60,10 +60,10 @@ watch(() => path.value, load, { immediate: true })
         <PSpinner />
       </div>
 
-      <PNote v-else-if="failure" variant="error" :text="failure" class="mx-2 mbs-2" />
+      <PAlert v-else-if="failure" variant="error" :text="failure" class="mx-2 mbs-2" />
 
       <template v-else-if="file">
-        <PNote
+        <PAlert
           v-if="file.binary"
           variant="warning"
           class="mx-2 mbs-2"
@@ -71,7 +71,7 @@ watch(() => path.value, load, { immediate: true })
         />
 
         <template v-else>
-          <PNote
+          <PAlert
             v-if="file.truncated"
             variant="warning"
             class="mx-2 mbs-2"

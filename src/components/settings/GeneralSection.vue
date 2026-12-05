@@ -132,7 +132,7 @@ const openLogs = () => {
             {{ defaultWorkspaceDir }}
           </div>
 
-          <PNote v-if="defaultDirError" variant="error" :text="defaultDirError" />
+          <PAlert v-if="defaultDirError" variant="error" :text="defaultDirError" />
         </template>
       </SettingRow>
 
@@ -153,7 +153,7 @@ const openLogs = () => {
 
       <SettingRow :label="$t('settings.cli.label')">
         <template #default="{ labelId }">
-          <PToggle
+          <PSwitch
             :model-value="cliInstalled"
             :loading="cliBusy"
             :aria-labelledby="labelId"
@@ -163,17 +163,17 @@ const openLogs = () => {
         </template>
 
         <template v-if="cliError" #note>
-          <PNote variant="error" :text="cliError" />
+          <PAlert variant="error" :text="cliError" />
         </template>
 
         <template v-else-if="cliInstalled" #note>
-          <PNote variant="success" :text="$t('settings.cli.installed')" />
+          <PAlert variant="success" :text="$t('settings.cli.installed')" />
         </template>
       </SettingRow>
 
       <SettingRow :label="$t('settings.tray.label')" :hint="$t('settings.tray.hint')">
         <template #default="{ labelId }">
-          <PToggle
+          <PSwitch
             :model-value="appSettings.keepInTray"
             :aria-labelledby="labelId"
             @change="changeKeepInTray"
@@ -186,7 +186,7 @@ const openLogs = () => {
         :hint="$t('settings.modelSwitchWarning.hint')"
       >
         <template #default="{ labelId }">
-          <PToggle
+          <PSwitch
             :model-value="appSettings.modelSwitchWarning"
             :aria-labelledby="labelId"
             @change="changeModelSwitchWarning"
@@ -208,7 +208,7 @@ const openLogs = () => {
               @update:model-value="setTitleModel"
             />
 
-            <PToggle
+            <PSwitch
               :model-value="appSettings.autoTitles"
               :aria-labelledby="labelId"
               @change="changeAutoTitles"
@@ -234,7 +234,7 @@ const openLogs = () => {
               @update:model-value="setSuggestionModel"
             />
 
-            <PToggle
+            <PSwitch
               :model-value="appSettings.followUpSuggestions"
               :aria-labelledby="labelId"
               @change="changeFollowUpSuggestions"

@@ -990,7 +990,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       </PMention>
 
       <div class="flex items-center p-1 bg-background-100 rounded-inherit gap-1">
-        <PMenu position="top-start" :options="insertEntries" @change="openInsert">
+        <PDropdown position="top-start" :options="insertEntries" @change="openInsert">
           <PButton icon-only variant="ghost" class="rounded-bl-lg" :title="t('chat.insert.label')">
             <ITablerPlus />
           </PButton>
@@ -1005,7 +1005,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
               {{ insertHint(item.value) }}
             </span>
           </template>
-        </PMenu>
+        </PDropdown>
 
         <ChatAgentSelect />
 

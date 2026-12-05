@@ -219,9 +219,9 @@ const reveal = (path: string) => {
       </PButton>
     </template>
 
-    <PNote v-if="error" variant="error" :text="error" />
+    <PAlert v-if="error" variant="error" :text="error" />
 
-    <PSearchInput
+    <PInputSearch
       v-if="rows.length || entries.length || appActions.length"
       v-model="query"
       :placeholder="t('settings.commands.search')"
@@ -242,7 +242,7 @@ const reveal = (path: string) => {
           "
         >
           <template #default>
-            <PToggle
+            <PSwitch
               :model-value="isActionEnabled(action.name)"
               @change="toggleAction(action.name, $event)"
             />
@@ -265,7 +265,7 @@ const reveal = (path: string) => {
           "
         >
           <template #default>
-            <PToggle
+            <PSwitch
               :model-value="isBuiltinEnabled(command.name)"
               @change="toggleBuiltin(command.name, $event)"
             />
@@ -277,7 +277,7 @@ const reveal = (path: string) => {
     <div v-if="entryMatches.length" class="flex flex-col gap-1">
       <p class="text-xs text-foreground-secondary">{{ t('settings.commands.imported') }}</p>
 
-      <PConfirmPopover
+      <PPopconfirm
         trigger-selector="[data-remove-source]"
         class="w-full"
         :heading="t('settings.sources.removeTitle')"
@@ -297,7 +297,7 @@ const reveal = (path: string) => {
             :description="sourceMetaOf(entry.path)"
           >
             <template #default>
-              <PToggle :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
+              <PSwitch :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
 
               <PButton
                 icon-only
@@ -330,7 +330,7 @@ const reveal = (path: string) => {
             </template>
           </SettingRow>
         </div>
-      </PConfirmPopover>
+      </PPopconfirm>
     </div>
 
     <div v-if="filteredRows.length" class="flex flex-col gap-4">
@@ -345,7 +345,7 @@ const reveal = (path: string) => {
             :description="row.description"
           >
             <template #badge>
-              <PBadge variant="gray-subtle">{{ t(`chat.scope.${row.source}`) }}</PBadge>
+              <PTag variant="gray-subtle">{{ t(`chat.scope.${row.source}`) }}</PTag>
             </template>
 
             <template #default>
@@ -369,6 +369,6 @@ const reveal = (path: string) => {
       </div>
     </div>
 
-    <PNote v-if="noMatch" :text="t('settings.commands.noMatch')" />
+    <PAlert v-if="noMatch" :text="t('settings.commands.noMatch')" />
   </SettingsSection>
 </template>

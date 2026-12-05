@@ -150,7 +150,7 @@ const goBack = () => {
 </script>
 
 <template>
-  <PResizable
+  <PSplitter
     v-model="sidebarSizes"
     v-model:collapsed="sidebarCollapsed"
     :min-size="sidebarMinSize"
@@ -175,7 +175,7 @@ const goBack = () => {
           </PButton>
         </div>
 
-        <PScrollable class="flex-1 min-h-0" content-class="p-2" fader-direction="vertical">
+        <PScrollArea class="flex-1 min-h-0" content-class="p-2" fader-direction="vertical">
           <PTree
             :data="navNodes"
             :model-value="active"
@@ -192,12 +192,12 @@ const goBack = () => {
 
             <template #empty>{{ t('settings.searchEmpty') }}</template>
           </PTree>
-        </PScrollable>
+        </PScrollArea>
       </aside>
     </template>
 
     <template #trailing>
-      <PResizable
+      <PSplitter
         v-model="rightSizes"
         v-model:collapsed="rightCollapsed"
         reverse
@@ -209,7 +209,7 @@ const goBack = () => {
           <div
             class="h-full overflow-y-auto overflow-x-clip scrollbar-gutter-stable flex flex-col px-4 pbs-4 pbe-12"
           >
-            <PNote v-if="appSettingsError" variant="error" :text="appSettingsError" />
+            <PAlert v-if="appSettingsError" variant="error" :text="appSettingsError" />
 
             <div class="w-full min-w-0 max-w-2xl">
               <component :is="sectionViews[active]" />
@@ -220,9 +220,9 @@ const goBack = () => {
         <template #trailing>
           <AppRightPanel />
         </template>
-      </PResizable>
+      </PSplitter>
     </template>
-  </PResizable>
+  </PSplitter>
 </template>
 
 <route lang="yaml">

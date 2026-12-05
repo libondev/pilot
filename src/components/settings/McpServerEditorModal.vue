@@ -204,7 +204,7 @@ const save = async () => {
         @submit="save"
       />
 
-      <PNote v-if="error" variant="error" class="absolute inset-x-1 bottom-1 z-1" :text="error" />
+      <PAlert v-if="error" variant="error" class="absolute inset-x-1 bottom-1 z-1" :text="error" />
     </div>
 
     <template #footer>

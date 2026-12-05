@@ -51,8 +51,7 @@ const assistantCount = computed(
 )
 const toolCallCount = computed(() =>
   messages.value.reduce(
-    (total, message) =>
-      total + (message.parts ?? []).filter((part) => part.type === 'tool').length,
+    (total, message) => total + (message.parts ?? []).filter((part) => part.type === 'tool').length,
     0,
   ),
 )
@@ -254,9 +253,9 @@ onBeforeUnmount(() => {
       <PSpinner />
     </div>
 
-    <PNote v-else-if="failure" variant="error" class="m-2" :text="failure" />
+    <PAlert v-else-if="failure" variant="error" class="m-2" :text="failure" />
 
-    <PScrollable
+    <PScrollArea
       v-else-if="session"
       class="flex-1 min-h-0"
       content-class="p-4"
@@ -306,6 +305,6 @@ onBeforeUnmount(() => {
           />
         </div>
       </template>
-    </PScrollable>
+    </PScrollArea>
   </div>
 </template>

@@ -204,7 +204,7 @@ const install = async () => {
         {{ t('settings.skills.download.roots', { count: roots.length }, roots.length) }}
       </p>
 
-      <PNote v-if="workspaceMissing" :text="t('settings.skills.download.workspaceMissing')" />
+      <PAlert v-if="workspaceMissing" :text="t('settings.skills.download.workspaceMissing')" />
 
       <div v-if="catalog" class="space-y-2">
         <p class="text-xs text-foreground-secondary">
@@ -224,7 +224,7 @@ const install = async () => {
         />
       </div>
 
-      <PNote v-if="error" variant="error" :text="error" />
+      <PAlert v-if="error" variant="error" :text="error" />
     </div>
 
     <template #footer>

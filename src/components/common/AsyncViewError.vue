@@ -9,7 +9,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <PNote variant="error">
+  <PAlert variant="error">
     <div class="flex items-center justify-between gap-2">
       <span class="text-sm">{{ $t('common.loadFailed') }}</span>
 
@@ -17,5 +17,5 @@ const emit = defineEmits<{
         {{ $t('common.retry') }}
       </PButton>
     </div>
-  </PNote>
+  </PAlert>
 </template>

@@ -62,7 +62,7 @@ const changeFont = (name: 'uiFont' | 'codeFont', value: unknown) => {
     <div class="divide-y rounded-lg border bg-background-100">
       <SettingRow :label="$t('settings.motion.label')">
         <template #default="{ labelId }">
-          <PToggle
+          <PSwitch
             :model-value="effectiveReduceMotion"
             :disabled="systemReduceMotion"
             :aria-labelledby="labelId"
@@ -71,7 +71,7 @@ const changeFont = (name: 'uiFont' | 'codeFont', value: unknown) => {
         </template>
 
         <template v-if="systemReduceMotion" #note>
-          <PNote>{{ $t('settings.motion.locked') }}</PNote>
+          <PAlert>{{ $t('settings.motion.locked') }}</PAlert>
         </template>
       </SettingRow>
 

@@ -49,21 +49,21 @@ const checkUpdate = async () => {
         </PButton>
 
         <template #note>
-          <PNote v-if="error" variant="error" :text="error" />
+          <PAlert v-if="error" variant="error" :text="error" />
 
-          <PNote
+          <PAlert
             v-else-if="status === 'failed'"
             variant="error"
             :text="$t('settings.about.version.failed')"
           />
 
-          <PNote
+          <PAlert
             v-else-if="status === 'current'"
             variant="success"
             :text="$t('settings.about.version.current')"
           />
 
-          <PNote v-else-if="status === 'newer'" variant="primary">
+          <PAlert v-else-if="status === 'newer'" variant="primary">
             {{ $t('settings.about.version.newer', { version: latestVersion }) }}
 
             <template #action>
@@ -78,7 +78,7 @@ const checkUpdate = async () => {
                 {{ $t('settings.about.version.download') }}
               </PButton>
             </template>
-          </PNote>
+          </PAlert>
         </template>
       </SettingRow>
 

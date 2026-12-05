@@ -178,7 +178,7 @@ const headingOf = useGroupTitle()
       />
     </div>
 
-    <PNote v-if="error" variant="error" :text="error" />
+    <PAlert v-if="error" variant="error" :text="error" />
 
     <div v-if="loading || entries.length || chains.length" class="flex flex-col gap-4">
       <div v-if="entries.length" class="flex flex-col gap-2">
@@ -186,7 +186,7 @@ const headingOf = useGroupTitle()
           {{ headingOf(t('settings.instructions.shared'), entries.length) }}
         </h3>
 
-        <PConfirmPopover
+        <PPopconfirm
           trigger-selector="[data-remove-source]"
           class="w-full"
           :heading="t('settings.sources.removeTitle')"
@@ -206,13 +206,13 @@ const headingOf = useGroupTitle()
               :description="[priorityLine(entry), metaOf(entry.path)].filter(Boolean).join(' · ')"
             >
               <template #badge>
-                <PBadge v-if="info[entry.path]?.available === false" variant="red-subtle">
+                <PTag v-if="info[entry.path]?.available === false" variant="red-subtle">
                   {{ t('settings.instructions.missing') }}
-                </PBadge>
+                </PTag>
               </template>
 
               <template #default="{ labelId }">
-                <PToggle
+                <PSwitch
                   class="me-1"
                   :model-value="entry.enabled"
                   :aria-labelledby="labelId"
@@ -268,7 +268,7 @@ const headingOf = useGroupTitle()
               </template>
             </SettingRow>
           </div>
-        </PConfirmPopover>
+        </PPopconfirm>
       </div>
 
       <div v-for="chain in chains" :key="chain.workspace.id" class="flex flex-col gap-2">
@@ -291,7 +291,7 @@ const headingOf = useGroupTitle()
             "
           >
             <template #badge>
-              <PBadge>{{ t(`settings.instructions.tier.${file.tier}`) }}</PBadge>
+              <PTag>{{ t(`settings.instructions.tier.${file.tier}`) }}</PTag>
             </template>
 
             <template #default>
@@ -320,6 +320,6 @@ const headingOf = useGroupTitle()
       </div>
     </div>
 
-    <PNote v-else :text="t('settings.instructions.empty')" />
+    <PAlert v-else :text="t('settings.instructions.empty')" />
   </SettingsSection>
 </template>

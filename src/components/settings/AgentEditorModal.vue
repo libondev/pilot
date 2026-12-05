@@ -474,7 +474,7 @@ const setInstructionScope = (value: unknown) => {
         {{ t('settings.agents.target.roots', { count: targetRootCount }) }}
       </p>
 
-      <PNote v-if="workspaceMissing" :text="t('settings.agents.target.workspaceMissing')" />
+      <PAlert v-if="workspaceMissing" :text="t('settings.agents.target.workspaceMissing')" />
 
       <div class="grid gap-2 sm:grid-cols-2">
         <PFormItem>
@@ -686,20 +686,20 @@ const setInstructionScope = (value: unknown) => {
             {{ t('settings.agents.tools.subagents') }}; {{ t('settings.agents.tools.search') }}
           </p>
 
-          <PNote
+          <PAlert
             v-if="toolModeOf('mcp__*') === 'always'"
             variant="warning"
             :text="t('settings.agents.tools.allMcpAlways')"
           />
 
-          <PNote
+          <PAlert
             v-if="unknownTools.length && tools.length"
             :text="t('settings.agents.tools.unknown', { names: unknownTools.join(', ') })"
           />
         </div>
       </PFormItem>
 
-      <PNote v-if="error" variant="error" :text="error" />
+      <PAlert v-if="error" variant="error" :text="error" />
     </PForm>
 
     <template #footer>

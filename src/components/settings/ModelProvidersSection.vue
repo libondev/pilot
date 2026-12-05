@@ -188,11 +188,11 @@ onMounted(() => {
     </template>
 
     <div class="space-y-3">
-      <PNote v-if="modelProvidersError" variant="error">{{ modelProvidersError }}</PNote>
+      <PAlert v-if="modelProvidersError" variant="error">{{ modelProvidersError }}</PAlert>
 
-      <PNote v-if="actionError" variant="error">{{ actionError }}</PNote>
+      <PAlert v-if="actionError" variant="error">{{ actionError }}</PAlert>
 
-      <PNote v-if="keyringMessage" variant="warning">{{ keyringMessage }}</PNote>
+      <PAlert v-if="keyringMessage" variant="warning">{{ keyringMessage }}</PAlert>
 
       <p
         v-if="modelProvidersLoading && !modelProviders.length"
@@ -201,7 +201,7 @@ onMounted(() => {
         {{ t('settings.providers.loading') }}
       </p>
 
-      <PConfirmPopover
+      <PPopconfirm
         v-if="modelProviders.length"
         trigger-selector="[data-remove-provider]"
         class="w-full"
@@ -222,13 +222,13 @@ onMounted(() => {
             :description="provider.baseUrl"
           >
             <template #badge>
-              <PBadge v-if="isDisabled(provider)" variant="gray-subtle">
+              <PTag v-if="isDisabled(provider)" variant="gray-subtle">
                 {{ t('settings.providers.disabled') }}
-              </PBadge>
+              </PTag>
             </template>
 
             <template #default>
-              <PToggle
+              <PSwitch
                 class="me-1"
                 :model-value="!isDisabled(provider)"
                 :aria-label="t('settings.providers.enable')"
@@ -295,9 +295,9 @@ onMounted(() => {
               </p>
 
               <div v-if="provider.models.length" class="flex flex-wrap gap-1.5">
-                <PBadge v-for="model in provider.models" :key="model.id" variant="secondary">
+                <PTag v-for="model in provider.models" :key="model.id" variant="secondary">
                   {{ model.name || model.id }}
-                </PBadge>
+                </PTag>
               </div>
 
               <p v-else class="text-xs text-foreground-secondary">
@@ -306,9 +306,9 @@ onMounted(() => {
             </template>
           </SettingRow>
         </div>
-      </PConfirmPopover>
+      </PPopconfirm>
 
-      <PEmptyState
+      <PEmpty
         v-else-if="!modelProvidersError && !modelProvidersLoading"
         :heading="t('settings.providers.emptyTitle')"
       >
@@ -317,7 +317,7 @@ onMounted(() => {
         </template>
 
         <PButton @click="openCreate">{{ t('settings.providers.add') }}</PButton>
-      </PEmptyState>
+      </PEmpty>
     </div>
 
     <ProviderEditorModal v-model="editorOpen" :provider="editing" />

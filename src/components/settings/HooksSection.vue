@@ -304,22 +304,24 @@ onMounted(() => {
         :label="t('settings.hooks.disableAll.label')"
         :description="t('settings.hooks.disableAll.hint')"
       >
-        <PToggle
+        <PSwitch
           :model-value="!appSettings.hooksDisableAll"
           :aria-label="t('settings.hooks.disableAll.label')"
           @change="toggleDisabled"
         />
       </SettingRow>
 
-      <PNote v-if="hooksError || localError" variant="error">{{ localError || hooksError }}</PNote>
-      <PNote v-if="hookLastNotice" variant="warning">
+      <PAlert v-if="hooksError || localError" variant="error">{{
+        localError || hooksError
+      }}</PAlert>
+      <PAlert v-if="hookLastNotice" variant="warning">
         {{
           t('settings.hooks.notice', { kind: hookLastNotice.kind, message: hookLastNotice.message })
         }}
-      </PNote>
-      <PNote v-for="warning in hooks.warnings" :key="warning" variant="warning">{{
+      </PAlert>
+      <PAlert v-for="warning in hooks.warnings" :key="warning" variant="warning">{{
         warning
-      }}</PNote>
+      }}</PAlert>
 
       <div v-if="userEntries.length" class="divide-y rounded-lg border bg-background-100">
         <SettingRow
@@ -329,7 +331,7 @@ onMounted(() => {
           :description="describeGroup(entry.group)"
         >
           <template #badge>
-            <PBadge v-if="entry.group.matcher">{{ entry.group.matcher }}</PBadge>
+            <PTag v-if="entry.group.matcher">{{ entry.group.matcher }}</PTag>
           </template>
           <template #default>
             <PButton size="xs" variant="ghost" @click="editHook(entry.event, entry.group)">
@@ -368,7 +370,7 @@ onMounted(() => {
         </SettingRow>
       </div>
 
-      <PNote v-else>{{ t('settings.hooks.form.empty') }}</PNote>
+      <PAlert v-else>{{ t('settings.hooks.form.empty') }}</PAlert>
 
       <div v-if="otherViews.length" class="rounded-lg border bg-background-100 p-3">
         <p class="mb-2 text-xs text-foreground-secondary">
@@ -382,8 +384,8 @@ onMounted(() => {
             :description="describeHandler(view.handler)"
           >
             <template #badge>
-              <PBadge>{{ view.source }}</PBadge>
-              <PBadge v-if="view.matcher">{{ view.matcher }}</PBadge>
+              <PTag>{{ view.source }}</PTag>
+              <PTag v-if="view.matcher">{{ view.matcher }}</PTag>
             </template>
             <template #default>
               <PButton
@@ -408,12 +410,12 @@ onMounted(() => {
           :description="workspace.path"
         >
           <template #badge>
-            <PBadge v-if="!workspace.trusted" variant="gray-subtle">
+            <PTag v-if="!workspace.trusted" variant="gray-subtle">
               {{ t('settings.hooks.untrusted') }}
-            </PBadge>
+            </PTag>
           </template>
           <template #default>
-            <PToggle
+            <PSwitch
               :model-value="workspace.trusted"
               :disabled="busy"
               :aria-label="`${t('settings.hooks.trust')} ${workspace.path}`"
@@ -423,7 +425,7 @@ onMounted(() => {
         </SettingRow>
       </div>
 
-      <PNote v-else>{{ t('settings.hooks.noWorkspaces') }}</PNote>
+      <PAlert v-else>{{ t('settings.hooks.noWorkspaces') }}</PAlert>
 
       <div v-if="hooks.records.length" class="rounded-lg border bg-background-100 p-3">
         <div class="mb-2 flex items-center justify-between">
@@ -453,9 +455,9 @@ onMounted(() => {
           }}</span>
         </div>
 
-        <PNote v-if="hookLastRecord?.error" variant="error">{{ hookLastRecord.error }}</PNote>
+        <PAlert v-if="hookLastRecord?.error" variant="error">{{ hookLastRecord.error }}</PAlert>
       </div>
-      <PNote v-else>{{ t('settings.hooks.recordsEmpty') }}</PNote>
+      <PAlert v-else>{{ t('settings.hooks.recordsEmpty') }}</PAlert>
     </div>
 
     <HookEditorModal

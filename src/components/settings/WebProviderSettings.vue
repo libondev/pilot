@@ -135,8 +135,8 @@ const run = async (action: () => Promise<void>) => {
         </PButton>
       </div>
 
-      <PNote v-if="keyringMessage" variant="warning" :text="keyringMessage" />
-      <PNote v-if="error" variant="error" :text="error" />
+      <PAlert v-if="keyringMessage" variant="warning" :text="keyringMessage" />
+      <PAlert v-if="error" variant="error" :text="error" />
     </div>
   </div>
 </template>

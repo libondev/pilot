@@ -91,7 +91,7 @@ const apply = async () => {
     @update:model-value="emit('done')"
   >
     <div class="flex flex-col gap-2">
-      <PNote v-if="failure" variant="error" :text="failure" />
+      <PAlert v-if="failure" variant="error" :text="failure" />
 
       <p v-else-if="total === 0" class="text-xs text-foreground-secondary">
         {{ t('chat.discard.none') }}

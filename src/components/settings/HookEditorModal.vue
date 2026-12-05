@@ -55,7 +55,7 @@ const save = () => {
       <p class="mb-2 text-xs text-foreground-secondary">
         {{ t('settings.hooks.form.requiredHint') }}
       </p>
-      <PNote v-if="error" variant="error" :text="error" class="mb-2" />
+      <PAlert v-if="error" variant="error" :text="error" class="mb-2" />
       <HooksForm v-model="draft" />
     </div>
 

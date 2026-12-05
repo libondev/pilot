@@ -179,14 +179,14 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
       </PButton>
     </template>
 
-    <PNote v-if="error" variant="error" :text="error" />
+    <PAlert v-if="error" variant="error" :text="error" />
 
     <SettingRow
       class="p-0!"
       :label="t('settings.skills.discoverAll.label')"
       :description="t('settings.skills.discoverAll.hint')"
     >
-      <PToggle
+      <PSwitch
         :model-value="allDiscoverable"
         :disabled="!writableRows.length"
         :aria-label="t('settings.skills.discoverAll.label')"
@@ -194,16 +194,16 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
       />
     </SettingRow>
 
-    <PNote v-if="!loading && !entries.length && !rows.length" :text="t('settings.skills.empty')" />
+    <PAlert v-if="!loading && !entries.length && !rows.length" :text="t('settings.skills.empty')" />
 
     <div v-if="entries.length || rows.length" class="flex flex-col gap-2">
-      <PSearchInput
+      <PInputSearch
         v-model="query"
         :placeholder="t('settings.skills.search')"
         :aria-label="t('settings.skills.search')"
       />
 
-      <PConfirmPopover
+      <PPopconfirm
         v-if="entries.length"
         trigger-selector="[data-remove-source]"
         class="w-full"
@@ -223,7 +223,7 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
             :description="sourceMetaOf(entry.path)"
           >
             <template #default>
-              <PToggle :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
+              <PSwitch :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
 
               <PButton
                 icon-only
@@ -256,7 +256,7 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
             </template>
           </SettingRow>
         </div>
-      </PConfirmPopover>
+      </PPopconfirm>
 
       <div v-for="group in groups" :key="group.key" class="flex flex-col gap-2">
         <h3 class="text-xs font-medium text-foreground-secondary">{{ group.title }}</h3>
@@ -269,17 +269,17 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
             :description="skill.description"
           >
             <template #badge>
-              <PBadge
+              <PTag
                 v-if="skill.disableModelInvocation"
                 variant="gray-subtle"
                 :title="t('settings.skills.manualOnly')"
               >
                 <ITablerHandFinger />
-              </PBadge>
+              </PTag>
             </template>
 
             <template #default>
-              <PToggle
+              <PSwitch
                 :model-value="!skill.disableModelInvocation"
                 :disabled="skill.readonly"
                 :title="t('settings.skills.discoverable')"
@@ -317,7 +317,7 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
         </div>
       </div>
 
-      <PNote v-if="!filteredRows.length" :text="t('settings.skills.noMatch')" />
+      <PAlert v-if="!filteredRows.length" :text="t('settings.skills.noMatch')" />
     </div>
   </SettingsSection>
 

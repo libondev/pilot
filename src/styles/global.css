@@ -33,7 +33,7 @@ pre,
   font-family: var(--font-mono);
 }
 
-.pxd-resizable--handle[data-collapsed='true'] {
+.pxd-splitter--handle[data-collapsed='true'] {
   pointer-events: none;
   opacity: 0;
 }

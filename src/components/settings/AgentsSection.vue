@@ -120,14 +120,14 @@ const groups = computed<AgentGroup[]>(() => {
       <PButton variant="primary" @click="add">{{ t('settings.agents.add') }}</PButton>
     </template>
 
-    <PNote v-if="error" variant="error" :text="error" />
+    <PAlert v-if="error" variant="error" :text="error" />
 
     <div class="divide-y rounded-lg border bg-background-100">
       <SettingRow :label="t('chat.agent.default')" :description="t('chat.agent.defaultHint')" />
     </div>
 
     <div v-if="rows.length" class="flex flex-col gap-2">
-      <PSearchInput
+      <PInputSearch
         v-if="rows.length > 1"
         v-model="query"
         :placeholder="t('settings.agents.search')"
@@ -147,12 +147,12 @@ const groups = computed<AgentGroup[]>(() => {
             :description="summaryOf(row)"
           >
             <template #badge>
-              <PBadge v-if="row.error" variant="red-subtle">
+              <PTag v-if="row.error" variant="red-subtle">
                 {{ t('settings.agents.invalid') }}
-              </PBadge>
-              <PBadge v-else-if="row.shadowedBy" variant="gray-subtle">
+              </PTag>
+              <PTag v-else-if="row.shadowedBy" variant="gray-subtle">
                 {{ t('settings.agents.shadowed') }}
-              </PBadge>
+              </PTag>
             </template>
 
             <template #default>
@@ -211,7 +211,7 @@ const groups = computed<AgentGroup[]>(() => {
         </div>
       </div>
 
-      <PNote v-if="!filtered.length" :text="t('settings.agents.noMatch')" />
+      <PAlert v-if="!filtered.length" :text="t('settings.agents.noMatch')" />
     </div>
 
     <AgentEditorModal

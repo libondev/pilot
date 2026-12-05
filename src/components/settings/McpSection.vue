@@ -159,23 +159,23 @@ onMounted(() => {
     </template>
 
     <div class="space-y-3">
-      <PNote v-if="mcpServersError" variant="error">{{ mcpServersError }}</PNote>
+      <PAlert v-if="mcpServersError" variant="error">{{ mcpServersError }}</PAlert>
 
-      <PNote v-if="actionError" variant="error">{{ actionError }}</PNote>
+      <PAlert v-if="actionError" variant="error">{{ actionError }}</PAlert>
 
       <p v-if="mcpServersLoading && !mcpServers.length" class="text-xs text-foreground-secondary">
         {{ t('settings.mcp.loading') }}
       </p>
 
-      <PEmptyState v-if="empty" :heading="t('settings.mcp.emptyTitle')">
+      <PEmpty v-if="empty" :heading="t('settings.mcp.emptyTitle')">
         <template #icon>
           <ITablerPlug class="text-4xl" />
         </template>
 
         <PButton @click="openCreate">{{ t('settings.mcp.add') }}</PButton>
-      </PEmptyState>
+      </PEmpty>
 
-      <PConfirmPopover
+      <PPopconfirm
         v-else-if="mcpServers.length"
         trigger-selector="[data-remove-server]"
         class="w-full"
@@ -196,9 +196,9 @@ onMounted(() => {
             :description="endpointOf(server)"
           >
             <template #badge>
-              <PBadge>{{ server.config.type }}</PBadge>
+              <PTag>{{ server.config.type }}</PTag>
 
-              <PBadge :variant="statusVariant(server)">{{ statusText(server) }}</PBadge>
+              <PTag :variant="statusVariant(server)">{{ statusText(server) }}</PTag>
             </template>
 
             <template #default>
@@ -213,7 +213,7 @@ onMounted(() => {
                 {{ t('settings.mcp.authorize') }}
               </PButton>
 
-              <PToggle
+              <PSwitch
                 class="me-1"
                 :model-value="!isDisabled(server)"
                 :disabled="busy[server.id]"
@@ -266,7 +266,7 @@ onMounted(() => {
             </template>
           </SettingRow>
         </div>
-      </PConfirmPopover>
+      </PPopconfirm>
     </div>
 
     <McpServerEditorModal v-model="editorOpen" :server="editing" />

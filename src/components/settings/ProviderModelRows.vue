@@ -407,11 +407,11 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
       </div>
     </div>
 
-    <PNote v-if="remoteError" variant="error" class="mbs-2">{{ remoteError }}</PNote>
+    <PAlert v-if="remoteError" variant="error" class="mbs-2">{{ remoteError }}</PAlert>
 
-    <PNote v-else-if="remoteWarning" variant="warning" class="mbs-2">
+    <PAlert v-else-if="remoteWarning" variant="warning" class="mbs-2">
       {{ remoteWarning }}
-    </PNote>
+    </PAlert>
 
     <div v-for="(model, index) in models" :key="index" class="space-y-1 mbs-2">
       <div class="flex items-center gap-2">
@@ -471,7 +471,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
             </span>
           </template>
 
-          <PNumberInput
+          <PInputNumber
             :model-value="isImageModel(model) ? undefined : model.contextWindow"
             :min="1"
             :controls="false"
@@ -489,7 +489,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
             </span>
           </template>
 
-          <PNumberInput
+          <PInputNumber
             :model-value="isImageModel(model) ? undefined : model.maxTokens"
             :min="1"
             :controls="false"
@@ -507,7 +507,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
             </span>
           </template>
 
-          <PNumberInput
+          <PInputNumber
             :model-value="costOf(model)[field.key]"
             :min="0"
             :step="0.0001"
@@ -518,14 +518,14 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
         </PFormItem>
 
         <div class="flex flex-wrap items-center min-h-8 gap-x-4 gap-y-2">
-          <PToggle
+          <PSwitch
             :model-value="isImageModel(model)"
             :aria-label="$t('settings.providers.form.imageModel')"
             :active-label="$t('settings.providers.form.imageModel')"
             @change="setImageModel(model, $event)"
           />
 
-          <PToggle
+          <PSwitch
             v-if="!isImageModel(model)"
             :model-value="thinks(model)"
             :aria-label="$t('settings.providers.form.thinking')"

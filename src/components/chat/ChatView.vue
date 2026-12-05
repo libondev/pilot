@@ -4,7 +4,7 @@ import type {
   ChatRollbackOutcome,
   ChatRollbackRestore,
 } from '../../../shared/chat/chat.js'
-import type { BubbleGroup, ListOptionEntry, TocItem, VirtualListScrollSource } from 'pxd'
+import type { AnchorItem, BubbleGroup, ListOptionEntry, VirtualListScrollSource } from 'pxd'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ITablerChevronLeft from '~icons/tabler/chevron-left'
@@ -220,7 +220,7 @@ const tocEntries = computed<ChatTocEntry[]>(() => {
   return entries
 })
 
-const tocData = computed<TocItem[]>(() =>
+const tocData = computed<AnchorItem[]>(() =>
   tocEntries.value.map((entry) => ({ id: entry.id, label: entry.label, level: 1 })),
 )
 
@@ -578,7 +578,7 @@ onMounted(() => {
         <ITablerFileDiff class="text-sm" />
       </PButton>
 
-      <PMenu position="bottom-end" :options="headerActions" @change="runHeaderAction">
+      <PDropdown position="bottom-end" :options="headerActions" @change="runHeaderAction">
         <PButton
           icon-only
           size="xs"
@@ -589,27 +589,27 @@ onMounted(() => {
         >
           <ITablerDots class="text-sm" />
         </PButton>
-      </PMenu>
+      </PDropdown>
     </header>
 
     <div class="relative flex-1 min-h-0 overflow-hidden">
       <ChatTocRail :data="tocData" :source="scrollSource" />
 
-      <PNote v-if="draftCatalogFailed" variant="error" class="mx-2 mbs-2">
+      <PAlert v-if="draftCatalogFailed" variant="error" class="mx-2 mbs-2">
         {{ errorText(chatCatalog.error) }}
-      </PNote>
+      </PAlert>
 
-      <PNote v-else-if="draftWithoutModel" variant="warning" class="mx-2 mbs-2">
+      <PAlert v-else-if="draftWithoutModel" variant="warning" class="mx-2 mbs-2">
         {{ t('chat.noModels') }}
 
         <template #action>
           <PLinkButton size="xs" href="/settings">{{ t('chat.configure') }}</PLinkButton>
         </template>
-      </PNote>
+      </PAlert>
 
-      <PNote v-if="bannerError" variant="error" class="mx-2 mbs-2">{{ bannerError }}</PNote>
+      <PAlert v-if="bannerError" variant="error" class="mx-2 mbs-2">{{ bannerError }}</PAlert>
 
-      <PNote v-if="menuError" variant="error" class="mx-2 mbs-2">{{ menuError }}</PNote>
+      <PAlert v-if="menuError" variant="error" class="mx-2 mbs-2">{{ menuError }}</PAlert>
 
       <PBubbleGroup
         ref="bubbleGroupRef"
@@ -656,17 +656,17 @@ onMounted(() => {
               />
             </div>
 
-            <PNote v-if="item.stopped" variant="default" class="not-first:mbs-2">
+            <PAlert v-if="item.stopped" variant="default" class="not-first:mbs-2">
               {{ t('chat.stopped') }}
-            </PNote>
+            </PAlert>
 
-            <PNote v-else-if="item.interrupted" variant="warning" class="not-first:mbs-2">
+            <PAlert v-else-if="item.interrupted" variant="warning" class="not-first:mbs-2">
               {{ t('chat.interrupted') }}
-            </PNote>
+            </PAlert>
 
-            <PNote v-else-if="item.error" variant="error" class="not-first:mbs-2">
+            <PAlert v-else-if="item.error" variant="error" class="not-first:mbs-2">
               {{ errorText(item.error) }}
-            </PNote>
+            </PAlert>
 
             <template v-if="item.role === 'assistant'" #footer>
               <ChatFileChanges
@@ -821,11 +821,11 @@ onMounted(() => {
     </div>
 
     <div class="max-w-[60rem] flex flex-col px-1.5 pbe-1.5 gap-1 mx-auto w-full">
-      <PNote v-if="archived" :text="t('chat.archivedNotice')">
+      <PAlert v-if="archived" :text="t('chat.archivedNotice')">
         <template #action>
           <PButton size="xs" @click="restoreChat">{{ t('chat.unarchive') }}</PButton>
         </template>
-      </PNote>
+      </PAlert>
       <template v-else>
         <ChatRunPanels />
 

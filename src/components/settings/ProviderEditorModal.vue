@@ -733,7 +733,7 @@ const save = async () => {
             :format-paste="formattedJsonOf"
           />
 
-          <PNote
+          <PAlert
             v-if="headerIssue"
             variant="error"
             class="absolute inset-x-1 bottom-1 z-1"
@@ -742,7 +742,7 @@ const save = async () => {
         </div>
       </PFormItem>
 
-      <PNote v-if="error" variant="error">{{ error }}</PNote>
+      <PAlert v-if="error" variant="error">{{ error }}</PAlert>
     </PForm>
 
     <template #footer>

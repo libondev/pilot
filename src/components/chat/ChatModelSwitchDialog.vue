@@ -40,7 +40,7 @@ const setDontAsk = (value: unknown) => {
     @update:model-value="emit('close')"
   >
     <template #footer>
-      <PToggle
+      <PSwitch
         :model-value="dontAsk"
         :aria-label="$t('chat.modelSwitch.dontAsk')"
         :active-label="$t('chat.modelSwitch.dontAsk')"

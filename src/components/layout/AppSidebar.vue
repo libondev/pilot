@@ -527,7 +527,7 @@ const confirmMenu = () => {
       </PToggleButton>
     </div>
 
-    <PScrollable
+    <PScrollArea
       class="flex-1 min-h-0"
       content-class="p-2"
       fader-direction="vertical"
@@ -592,7 +592,7 @@ const confirmMenu = () => {
 
         <template #empty>{{ t('chat.noSessions') }}</template>
       </PTree>
-    </PScrollable>
+    </PScrollArea>
 
     <PPopover
       ref="menu"

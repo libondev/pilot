@@ -97,24 +97,24 @@ const openFile = () => {
         <PSpinner />
       </div>
 
-      <PNote v-else-if="failure" variant="error" class="mx-2 mbs-2" :text="failure" />
+      <PAlert v-else-if="failure" variant="error" class="mx-2 mbs-2" :text="failure" />
 
       <template v-else>
-        <PNote
+        <PAlert
           v-if="changedLater"
           variant="warning"
           class="mx-2 mbs-2"
           :text="t('rightPanel.turnDiff.changedLater')"
         />
 
-        <PNote
+        <PAlert
           v-if="truncated"
           variant="warning"
           class="mx-2 mbs-2"
           :text="t('rightPanel.turnDiff.truncated')"
         />
 
-        <PNote
+        <PAlert
           v-else-if="binary"
           variant="warning"
           class="mx-2 mbs-2"
