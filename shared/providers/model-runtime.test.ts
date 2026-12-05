@@ -167,4 +167,48 @@ describe('createModelRuntime', () => {
       (gpt as { compat?: { cacheControlFormat?: string } })?.compat?.cacheControlFormat,
     ).toBeUndefined()
   })
+
+  it('leaves Claude models on another gateway without Anthropic cache_control', () => {
+    const models = createModelRuntime(
+      [
+        {
+          ...provider([{ id: 'anthropic/claude-sonnet-4.5' }]),
+          id: 'my-gateway',
+          baseUrl: 'https://openrouter.ai.example/v1',
+        },
+      ],
+      () => 'key',
+    )
+
+    expect(
+      (
+        models.getModel('my-gateway', 'anthropic/claude-sonnet-4.5') as {
+          compat?: { cacheControlFormat?: string }
+        }
+      )?.compat?.cacheControlFormat,
+    ).toBeUndefined()
+  })
+
+  it('takes adaptive thinking from the Anthropic catalog', () => {
+    const models = createModelRuntime(
+      [
+        {
+          ...provider([{ id: 'claude-sonnet-4-6' }]),
+          id: 'anthropic',
+          name: 'Anthropic',
+          baseUrl: 'https://api.anthropic.com',
+          protocol: 'anthropic-messages',
+        },
+      ],
+      () => 'key',
+    )
+
+    expect(
+      (
+        models.getModel('anthropic', 'claude-sonnet-4-6') as {
+          compat?: { forceAdaptiveThinking?: boolean }
+        }
+      )?.compat?.forceAdaptiveThinking,
+    ).toBe(true)
+  })
 })

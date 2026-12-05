@@ -100,6 +100,31 @@ const noCost: ModelCost = zeroModelCost
 const anthropicCatalogModel = (id: string) =>
   (ANTHROPIC_MODELS as Record<string, Model<'anthropic-messages'>>)[id]
 
+/**
+ * Hosts whose OpenAI-compatible endpoint accepts Anthropic `cache_control` on Anthropic models.
+ * Keyed by hostname, so a path or a lookalike domain cannot opt in by accident.
+ */
+const anthropicCacheHosts = new Set(['openrouter.ai'])
+
+const hostnameOf = (baseUrl: string) => {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * pi enables Anthropic cache_control only when the provider id is exactly `openrouter`. A custom id
+ * pointed at the same host is the one case the app settles itself.
+ */
+const cacheControlFormatOf = (provider: ModelProvider, model: ModelDefinition) =>
+  provider.protocol === 'openai-completions' &&
+  anthropicCacheHosts.has(hostnameOf(provider.baseUrl)) &&
+  model.id.startsWith('anthropic/')
+    ? ('anthropic' as const)
+    : undefined
+
 /** `reasoning` must mirror the declared capability: pi's disable flag needs it. */
 const toPiModel = (
   provider: ModelProvider,
@@ -135,16 +160,13 @@ const toPiModel = (
     }
   }
 
-  // pi enables Anthropic cache_control on OpenRouter only when `provider === 'openrouter'`, not for
-  // custom provider ids pointed at openrouter.ai.
-  const openRouterAnthropicCache =
-    provider.protocol === 'openai-completions' &&
-    provider.baseUrl.toLowerCase().includes('openrouter.ai') &&
-    model.id.startsWith('anthropic/')
+  // The catalog knows which Claude releases require adaptive thinking; the cache format is the one
+  // compatibility the app infers, so a custom gateway id still reaches OpenRouter's cache.
+  const cacheControlFormat = cacheControlFormatOf(provider, model)
   const compat = {
     // Without this the request carries the legacy token budget newer Claude releases reject.
     ...(catalog?.compat?.forceAdaptiveThinking ? { forceAdaptiveThinking: true } : {}),
-    ...(openRouterAnthropicCache ? { cacheControlFormat: 'anthropic' as const } : {}),
+    ...(cacheControlFormat ? { cacheControlFormat } : {}),
   }
 
   return {
