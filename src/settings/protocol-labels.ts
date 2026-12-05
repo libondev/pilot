@@ -3,6 +3,7 @@ import type {
   ModelProviderProtocol,
 } from '../../shared/providers/model-provider-schema.js'
 import { useI18n } from 'vue-i18n'
+import { imageApiPaths } from '../../shared/providers/model-provider-schema.js'
 
 /** The label half of the protocol list; values are message keys. */
 const protocolKeys: Record<ModelProviderProtocol, string> = {
@@ -17,12 +18,6 @@ export const useProtocolLabel = () => {
   const { t } = useI18n()
 
   return (protocol: ModelProviderProtocol) => t(protocolKeys[protocol])
-}
-
-const imageApiPaths: Record<ModelImageApi, string> = {
-  'openai-images': '/images/generations',
-  'openrouter-chat-images': '/chat/completions',
-  'openrouter-images': '/images',
 }
 
 /** Named by the endpoint it posts to, which reads the same in every language. */

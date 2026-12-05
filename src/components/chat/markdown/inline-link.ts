@@ -1,3 +1,4 @@
+import { isDrivePath, isUncPath } from '../../../../shared/core/path-text.js'
 import { filePathOfUrl } from './file-link.js'
 
 /** A code span shows its text verbatim, so it becomes a link only when the whole text names
@@ -20,7 +21,7 @@ const isFilePath = (value: string) => {
     return false
   }
 
-  if (/^[a-z]:[\\/]/i.test(value) || /^\\\\[^\\/\s]+[\\/]/.test(value)) {
+  if (isDrivePath(value) || isUncPath(value)) {
     return true
   }
 

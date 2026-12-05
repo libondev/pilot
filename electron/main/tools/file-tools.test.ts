@@ -3,12 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
 import { diagnoseNotFound, findOccurrenceLines, normalizeEditArgs } from './edit-diagnostics.js'
-import {
-  ByteSample,
-  dominantLineEnding,
-  inspectTextBytes,
-  preserveExistingFormat,
-} from './file-encoding.js'
+import { ByteSample, inspectTextBytes, preserveExistingFormat } from './file-encoding.js'
 import { createPilotEditTool, createPilotReadTool, createPilotWriteTool } from './file-tools.js'
 
 const textOf = (result: { content: { type: string; text?: string }[] }) =>
@@ -63,12 +58,6 @@ describe('file-encoding', () => {
     sample.push(Buffer.from([0xd6, 0xd0, 0xce, 0xc4]))
 
     expect(sample.inspect()?.kind).toBe('non-utf8')
-  })
-
-  it('picks the dominant line ending for mixed files', () => {
-    expect(dominantLineEnding('a\nb\nc\r\nd\n')).toBe('\n')
-    expect(dominantLineEnding('a\r\nb\r\nc\nd\r\n')).toBe('\r\n')
-    expect(dominantLineEnding('a\r\nb\n')).toBe('\r\n')
   })
 
   it('preserves UTF-8 BOM and dominant CRLF line endings including mixed input breaks', () => {
@@ -359,10 +348,7 @@ describe('pilot file tools', () => {
 
   it('preserves CRLF and BOM when write overwrites an existing UTF-8 file', async () => {
     const file = join(dir, 'win.txt')
-    writeFileSync(
-      file,
-      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('a\r\nb\r\n')]),
-    )
+    writeFileSync(file, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('a\r\nb\r\n')]))
 
     const write = createPilotWriteTool(dir)
     await write.execute('call-1', { path: file, content: 'one\ntwo\n' })

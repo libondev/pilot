@@ -83,6 +83,13 @@ export const defaultImageApi: ModelImageApi = 'openai-images'
 export const isModelImageApi = (value: unknown): value is ModelImageApi =>
   typeof value === 'string' && (modelImageApis as readonly string[]).includes(value)
 
+/** Where each image API posts; the settings row names the wire protocol this way. */
+export const imageApiPaths: Record<ModelImageApi, string> = {
+  'openai-images': '/images/generations',
+  'openrouter-chat-images': '/chat/completions',
+  'openrouter-images': '/images',
+}
+
 export type ModelDefinition = {
   /** Model id sent to the provider. */
   id: string

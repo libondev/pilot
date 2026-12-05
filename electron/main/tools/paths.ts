@@ -2,6 +2,7 @@ import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
 import { existsSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { rootNamedBy } from '../../../shared/chat/workspace-labels.js'
+import { gitBashDrivePath } from '../../../shared/core/path-text.js'
 import { isWindows } from '../../../shared/platform.js'
 
 /** Where a path the model sent ended up, and what to tell it about that. */
@@ -14,22 +15,6 @@ export type ResolvedPath = {
    * which one.
    */
   note: string | null
-}
-
-/**
- * A path as Git Bash writes it — `/e/dir/file`, or `/cygdrive/e/dir/file` — as Windows means it.
- * Only a one-letter first segment is a drive, so `/tmp` and `/usr` stay where they are.
- */
-export const gitBashDrivePath = (value: string) => {
-  const match = /^\/(?:cygdrive\/)?([a-zA-Z])(?=\/|$)/.exec(value)
-
-  if (!match) {
-    return null
-  }
-
-  const rest = value.slice(match[0].length).replaceAll('/', '\\')
-
-  return `${match[1].toUpperCase()}:${rest || '\\'}`
 }
 
 /** Whether `path` sits inside `root`, which decides what `note` can say about it. */

@@ -2,6 +2,7 @@ import ignore from 'ignore'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { toPosixPath } from '../../shared/core/path-text.js'
+import { stripBom } from '../../shared/core/text-format.js'
 
 /**
  * One tree's ignore rules: the `.gitignore` files from a base folder down, asked as a question about a
@@ -22,7 +23,7 @@ export type IgnoreLookup = (absolute: string, dir: boolean) => boolean
 /** A parsed `.gitignore`; null for a file that holds nothing but comments and blank lines. */
 const parseIgnoreFile = (content: string, base: string): IgnoreRules | null => {
   // A Windows editor may save with a BOM, which `ignore` would read as part of the first pattern
-  const text = content.replace(/^\uFEFF/, '')
+  const text = stripBom(content)
   const hasRule = text.split(/\r?\n/).some((line) => line.trim() && !line.startsWith('#'))
 
   return hasRule ? { base, matcher: ignore().add(text) } : null

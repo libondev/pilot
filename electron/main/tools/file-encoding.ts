@@ -1,3 +1,5 @@
+import { dominantLineEnding } from '../../../shared/core/text-format.js'
+
 const utf8Strict = new TextDecoder('utf-8', { fatal: true })
 
 /** Byte window inspected during `read` to detect binary or non-UTF-8 files without buffering huge files. */
@@ -121,26 +123,6 @@ export class ByteSample {
 
     return inspectTextBytes(buffer, this.truncated)
   }
-}
-
-/** Counts CRLF vs standalone LF line breaks; CRLF wins when it is at least half of all breaks. */
-export const dominantLineEnding = (text: string): '\r\n' | '\n' => {
-  let crlf = 0
-  let lf = 0
-
-  for (let i = 0; i < text.length; i += 1) {
-    if (text.charCodeAt(i) !== 10) {
-      continue
-    }
-
-    if (i > 0 && text.charCodeAt(i - 1) === 13) {
-      crlf += 1
-    } else {
-      lf += 1
-    }
-  }
-
-  return crlf > 0 && crlf >= lf ? '\r\n' : '\n'
 }
 
 /**

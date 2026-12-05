@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { isMac, isWindows } from '../platform.js'
+import { platformName } from '../platform.js'
 
 /**
  * The OS installation's identity, read at runtime and never written; it only has to be unique, so a
@@ -40,20 +40,18 @@ const darwinId = () => {
   return /"IOPlatformUUID"\s*=\s*"([^"]+)"/.exec(output)?.[1] ?? ''
 }
 
+const platformIds = {
+  win32: windowsId,
+  darwin: darwinId,
+  linux: linuxId,
+} as const
+
 export const machineId = () => {
   if (cached) {
     return cached
   }
 
-  let value = ''
-
-  if (isWindows) {
-    value = windowsId()
-  } else if (isMac) {
-    value = darwinId()
-  } else {
-    value = linuxId()
-  }
+  const value = platformIds[platformName]()
 
   if (!value) {
     throw new Error(

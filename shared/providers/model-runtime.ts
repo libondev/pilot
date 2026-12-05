@@ -41,34 +41,57 @@ export type ProviderKeyResolver = (
   provider: ModelProvider,
 ) => string | undefined | Promise<string | undefined>
 
-const providerStreams = (protocol: ModelProviderProtocol): ProviderStreams => {
-  switch (protocol) {
-    case 'anthropic-messages':
-      return anthropicMessagesApi()
-    case 'google-generative-ai':
-      return googleGenerativeAIApi()
-    case 'openai-completions':
-      return openAICompletionsApi()
-    case 'openai-responses':
-      return openAIResponsesApi()
-  }
+/**
+ * What differs between the wire protocols. Each capability is read by a different layer, so this
+ * table is the one place a new protocol has to be described.
+ */
+type ProtocolTraits = {
+  streams: () => ProviderStreams
+  /** The wire value Max maps to; `undefined` means pi clamps `max` to `high`. */
+  maxThinkingLevel: 'high' | 'max' | 'xhigh' | undefined
+  /** Whether the protocol accepts a signed thinking block back in the request. */
+  replaysSignedThinking: boolean
+  /** Anthropic rejects an explicit `thinking: disabled` on models that require adaptive thinking. */
+  hidesExplicitOff: boolean
+  /** Only this protocol takes per-level sampling parameters from `thinkingParams`. */
+  takesSamplingParams: boolean
 }
 
-/** The wire value Max maps to per protocol; no entry means pi clamps `max` to `high`. */
-const maxThinkingLevel = (
-  protocol: ModelProviderProtocol,
-): 'high' | 'max' | 'xhigh' | undefined => {
-  switch (protocol) {
-    case 'anthropic-messages':
-      return 'max'
-    case 'openai-completions':
-      return 'high'
-    case 'openai-responses':
-      return 'xhigh'
-    case 'google-generative-ai':
-      return undefined
-  }
+const protocolTraits: Record<ModelProviderProtocol, ProtocolTraits> = {
+  'anthropic-messages': {
+    streams: anthropicMessagesApi,
+    maxThinkingLevel: 'max',
+    replaysSignedThinking: true,
+    hidesExplicitOff: true,
+    takesSamplingParams: false,
+  },
+  'google-generative-ai': {
+    streams: googleGenerativeAIApi,
+    maxThinkingLevel: undefined,
+    replaysSignedThinking: true,
+    hidesExplicitOff: false,
+    takesSamplingParams: false,
+  },
+  'openai-completions': {
+    streams: openAICompletionsApi,
+    maxThinkingLevel: 'high',
+    replaysSignedThinking: false,
+    hidesExplicitOff: false,
+    takesSamplingParams: true,
+  },
+  'openai-responses': {
+    streams: openAIResponsesApi,
+    maxThinkingLevel: 'xhigh',
+    replaysSignedThinking: true,
+    hidesExplicitOff: false,
+    takesSamplingParams: false,
+  },
 }
+
+export const protocolTraitsOf = (protocol: ModelProviderProtocol) => protocolTraits[protocol]
+
+/** pi's `Api` is a wider string; an id this app did not create has no traits. */
+const traitsFor = (api: Api) => (protocolTraits as Record<string, ProtocolTraits | undefined>)[api]
 
 // pi's Model type requires a cost; a model the user never priced is free
 const noCost: ModelCost = zeroModelCost
@@ -90,7 +113,9 @@ const toPiModel = (
   const catalog =
     provider.protocol === 'anthropic-messages' ? anthropicCatalogModel(model.id) : undefined
 
-  const wireMax = thinkingLevels.includes('max') ? maxThinkingLevel(provider.protocol) : undefined
+  const wireMax = thinkingLevels.includes('max')
+    ? protocolTraits[provider.protocol].maxThinkingLevel
+    : undefined
 
   // `null` is pi's "this level is unsupported". A model without `off` in its declaration is
   // registered with `off: null`, as is one the catalog marks that way.
@@ -149,7 +174,7 @@ const toPiModel = (
 export const atEndpointPreset = (model: Model<Api>): Model<Api> => {
   const { samplingParamsByThinkingLevel: _params, ...rest } = model
 
-  return model.api === 'anthropic-messages'
+  return traitsFor(model.api)?.hidesExplicitOff
     ? { ...rest, thinkingLevelMap: { ...model.thinkingLevelMap, off: null } }
     : rest
 }
@@ -181,7 +206,7 @@ const toImageModel = (
 
 /** Explicit settings win; otherwise a known endpoint is detected, otherwise pi guesses alone. */
 const thinkingParamsOf = (provider: ModelProvider): ProviderThinkingParams | undefined =>
-  provider.protocol === 'openai-completions'
+  protocolTraits[provider.protocol].takesSamplingParams
     ? (provider.thinkingParams ?? detectThinkingParams(provider.baseUrl))
     : undefined
 
@@ -245,7 +270,7 @@ export const createModelRuntime = (
         ...(provider.headers ? { headers: provider.headers } : {}),
         auth: providerAuth(provider, resolveKey),
         // Both halves share the endpoint and key: a provider may serve chat and image models at once
-        ...(chatModels.length > 0 ? { api: providerStreams(provider.protocol) } : {}),
+        ...(chatModels.length > 0 ? { api: protocolTraits[provider.protocol].streams() } : {}),
         ...(imageModels.length > 0
           ? {
               images: {

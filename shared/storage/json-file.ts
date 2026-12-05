@@ -20,6 +20,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { AppError } from '../core/app-error.js'
+import { dominantLineEnding, stripBom } from '../core/text-format.js'
 import { isWindows } from '../platform.js'
 
 /** A single edit. `undefined` as the value removes the path instead of setting it. */
@@ -33,9 +34,6 @@ export const pilotHome = (home: string) => path.join(home, '.config', 'pilot')
 export const dataDir = () => process.env.PILOT_HOME ?? pilotHome(homedir())
 
 export const dataPath = (name: string) => path.join(dataDir(), name)
-
-// A BOM is what a Windows editor adds on save, so it is noise rather than corruption
-const stripBom = (raw: string) => (raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw)
 
 const readText = (file: string) => {
   try {
@@ -79,9 +77,6 @@ export const readJson = <T>(file: string): T | undefined => {
 
   return text === undefined ? undefined : parseChecked<T>(file, text)
 }
-
-// Match the line endings already in the file, otherwise one edit produces a mixed-EOL document
-const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n')
 
 // `mode` is for files whose contents are secret: a stale temp file may already exist with wider
 // permissions, so set them before the rename instead of relying on creation defaults.
@@ -156,7 +151,7 @@ export const patchJsonFile = (file: string, changes: JsonChange[]) => {
       next = applyEdits(
         next,
         modify(next, jsonPath, value, {
-          formattingOptions: { tabSize: 2, insertSpaces: true, eol: eolOf(next) },
+          formattingOptions: { tabSize: 2, insertSpaces: true, eol: dominantLineEnding(next) },
         }),
       )
     }

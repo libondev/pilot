@@ -14,6 +14,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { namedRootsOfPaths, type NamedRoot } from '../../shared/chat/workspace-roots.js'
+import { stripBom } from '../../shared/core/text-format.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { workspaceInstructionFile } from '../../shared/settings/instructions.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
@@ -76,9 +77,6 @@ const readText = (path: string): string | null => {
     return null
   }
 }
-
-/** An editor that writes a BOM would otherwise put it in front of the first rule. */
-const stripBom = (content: string) => (content.startsWith('\uFEFF') ? content.slice(1) : content)
 
 const contextFileOf = (dir: string): { path: string; content: string } | null => {
   for (const name of contextFileCandidates) {

@@ -74,6 +74,7 @@ import {
   atEndpointPreset,
   createModelRuntime,
   modelRetryOptions,
+  protocolTraitsOf,
   providerHeaderOverride,
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
@@ -1185,7 +1186,7 @@ const executeRun = async (
 
   /** A block goes back to the provider only when the protocol accepts it and it was signed. */
   const keepThinking = (block: AssistantMessage['content'][number]) =>
-    provider.protocol !== 'openai-completions' &&
+    protocolTraitsOf(provider.protocol).replaysSignedThinking &&
     block.type === 'thinking' &&
     Boolean(block.thinkingSignature)
 

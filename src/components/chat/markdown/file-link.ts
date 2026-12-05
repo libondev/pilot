@@ -1,21 +1,21 @@
 import type { WorkspaceRoot } from '../../../../shared/chat/chat.js'
 import { nameWorkspaceRoots, rootNamedBy } from '../../../../shared/chat/workspace-labels.js'
-import { toPosixPath } from '../../../../shared/core/path-text.js'
+import {
+  isAbsolutePath,
+  isDrivePath,
+  isUncPath,
+  pathSegmentsOf,
+  toPosixPath,
+} from '../../../../shared/core/path-text.js'
 
 /** A scheme names something not on this disk; a drive letter looks like one but is a path. */
 const hasScheme = /^[a-z][\w+.-]*:/i
-const isDrivePath = /^[a-z]:[\\/]/i
-const isNetworkPath = /^\\\\[^\\/]+[\\/]/
 const isPosixAbsolute = /^\/(?!\/)/
 
 const withoutTrailing = (path: string) => path.replace(/[\\/]+$/, '')
 
 /** The usual normaliser drops an empty first part, and the double slash is the network host. */
-const normaliseNetwork = (path: string) =>
-  `//${path
-    .split(/[\\/]+/)
-    .filter(Boolean)
-    .join('/')}`
+const normaliseNetwork = (path: string) => `//${pathSegmentsOf(path).join('/')}`
 
 /** One spelling for the tab key and its title, so `./src/a.ts` and `src/a.ts` are one file; a leading
  * part is kept, which is how an absolute path survives untouched. */
@@ -67,7 +67,7 @@ export const fileUrlOf = (path: string): string => {
     return `file://${host}/${rest.split(/[\\/]/).map(encodeURIComponent).join('/')}`
   }
 
-  if (!/^(?:[a-z]:[\\/]|\/)/i.test(path)) {
+  if (!isAbsolutePath(path)) {
     return ''
   }
 
@@ -87,11 +87,11 @@ export const linkFilePath = (href: string, roots: readonly WorkspaceRoot[]): str
     return ''
   }
 
-  if (isDrivePath.test(value)) {
+  if (isDrivePath(value)) {
     return normalise(value)
   }
 
-  if (isNetworkPath.test(value)) {
+  if (isUncPath(value)) {
     return normaliseNetwork(value)
   }
 

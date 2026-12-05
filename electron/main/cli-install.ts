@@ -7,7 +7,7 @@ import process from 'node:process'
 import { promisify } from 'node:util'
 import { AppError } from '../../shared/core/app-error.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import { isMac, isWindows } from '../../shared/platform.js'
+import { isMac, platformName } from '../../shared/platform.js'
 import { dataDir } from '../../shared/storage/json-file.js'
 
 const run = promisify(execFile)
@@ -81,54 +81,58 @@ const pathScript = (dir: string, add: boolean) => {
 const linkFile = () =>
   isMac ? '/usr/local/bin/pilot' : path.join(os.homedir(), '.local', 'bin', 'pilot')
 
-const exposePath = async () => {
-  if (isWindows) {
-    await runCommand(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', pathScript(binDir(), true)],
-      'cli.path.powershell',
-    )
-    return
-  }
+const exposeWindows = () =>
+  runCommand(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', pathScript(binDir(), true)],
+    'cli.path.powershell',
+  )
 
-  if (isMac) {
-    await runCommand(
-      'osascript',
-      [
-        '-e',
-        `do shell script "ln -sf '${shimFile()}' '${linkFile()}'" with administrator privileges`,
-      ],
-      'cli.path.osascript',
-    )
-    return
-  }
+const hideWindows = () =>
+  runCommand(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', pathScript(binDir(), false)],
+    'cli.path.powershell',
+  )
 
+const exposeMac = () =>
+  runCommand(
+    'osascript',
+    [
+      '-e',
+      `do shell script "ln -sf '${shimFile()}' '${linkFile()}'" with administrator privileges`,
+    ],
+    'cli.path.osascript',
+  )
+
+const hideMac = () =>
+  runCommand(
+    'osascript',
+    ['-e', `do shell script "rm -f '${linkFile()}'" with administrator privileges`],
+    'cli.path.osascript',
+  )
+
+const exposeLinux = async () => {
   mkdirSync(path.dirname(linkFile()), { recursive: true })
   rmSync(linkFile(), { force: true })
   symlinkSync(shimFile(), linkFile())
 }
 
-const hidePath = async () => {
-  if (isWindows) {
-    await runCommand(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', pathScript(binDir(), false)],
-      'cli.path.powershell',
-    )
-    return
-  }
-
-  if (isMac) {
-    await runCommand(
-      'osascript',
-      ['-e', `do shell script "rm -f '${linkFile()}'" with administrator privileges`],
-      'cli.path.osascript',
-    )
-    return
-  }
-
+const hideLinux = async () => {
   rmSync(linkFile(), { force: true })
 }
+
+// Each platform keeps its own way of putting a directory on PATH; only the dispatch is shared.
+const pathAdapters = {
+  win32: { expose: exposeWindows, hide: hideWindows },
+  darwin: { expose: exposeMac, hide: hideMac },
+  linux: { expose: exposeLinux, hide: hideLinux },
+} as const
+
+const pathAdapter = () => pathAdapters[platformName]
+
+const exposePath = () => pathAdapter().expose()
+const hidePath = () => pathAdapter().hide()
 
 const install = async () => {
   const entry = cliEntry()
