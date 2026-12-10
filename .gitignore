@@ -30,4 +30,5 @@ package-lock.json
 yarn.lock
 bun.lock
 
+tsconfig.tsbuildinfo
 tsconfig.node.tsbuildinfo

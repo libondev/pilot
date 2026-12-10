@@ -81,6 +81,10 @@ export default defineConfig(({ command }) => {
     },
     test: {
       environment: 'node',
+      // Off: the only stateful tests (chat-db, chat-store) point the data directory at a fresh temp
+      // dir via setDataDirForTest() and chatDatabase() reopens on a path change, so shared workers
+      // stay independent.
+      isolate: false,
     },
     lint: {
       jsPlugins: [{ name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' }],

@@ -40,7 +40,7 @@ Builds are not code-signed, so Windows SmartScreen and macOS Gatekeeper warn on 
 
 ## Your data
 
-Conversations, settings and logs stay in `~/.config/pilot` (`PILOT_HOME` overrides it). API keys live in the OS keychain and are encrypted a second time against this machine, so a copied file is useless elsewhere and keys never appear in settings or provider files. The window itself is sandboxed and can only reach what the app exposes.
+Conversations, settings and logs stay in `~/.config/pilot`. API keys live in the OS keychain and are encrypted a second time against this machine, so a copied file is useless elsewhere and keys never appear in settings or provider files. The window itself is sandboxed and can only reach what the app exposes.
 
 ## Development
 

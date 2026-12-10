@@ -17,21 +17,20 @@ catalog:
   '@codemirror/search': ^6.7.3
   '@codemirror/state': ^6.7.6
   '@codemirror/view': ^6.44.2
-  '@comark/vue': ^0.9.2
+  '@comark/vue': ^0.10.0
   '@earendil-works/pi-agent-core': ^1.8.0
   '@earendil-works/pi-ai': ^1.8.0
   '@earendil-works/pi-codemode': ^1.8.0
   '@earendil-works/pi-coding-agent': ^1.8.0
-  '@iconify-json/lucide': ^1.2.164
   '@iconify-json/tabler': ^1.2.49
   '@intlify/unplugin-vue-i18n': ^11.2.9
   '@lezer/highlight': ^1.2.5
   '@lezer/markdown': ^1.8.3
   '@modelcontextprotocol/sdk': ^1.32.2
   '@mozilla/readability': ^0.6.0
-  '@opencode-ai/models': ^0.0.153
+  '@opencode-ai/models': ^0.0.158
   '@tailwindcss/vite': ^4.3.5
-  '@tanstack/vue-hotkeys': ^0.25.6
+  '@tanstack/vue-hotkeys': ^0.33.0
   '@vscode/ripgrep': ^1.18.0
   '@types/node': ^26.6.11
   '@types/turndown': ^5.0.6
@@ -43,7 +42,7 @@ catalog:
   jsonc-parser: ^3.3.1
   linkedom: ^0.18.15
   lru-cache: ^11.5.4
-  pxd: ^0.3.2
+  pxd: ^0.4.0
   skills: 1.10.0
   tailwindcss: ^4.3.5
   turndown: ^7.2.5
@@ -54,12 +53,11 @@ catalog:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
   vite-plugin-electron: ^1.2.0
   vite-plugin-electron-renderer: ^1.0.0
-  vite-plugin-vue-layouts-next: ^3.3.1
   vite-plus: 1.9.0
   vue: ^3.5.47
-  vue-i18n: ^11.4.25
+  vue-i18n: ^11.4.26
   vue-router: ^5.6.1
-  vue-tsc: ^3.3.14
+  vue-tsc: ^3.4.1
   zod: ^4.6.7
 
 minimumReleaseAgeExclude:
