@@ -67,7 +67,7 @@ const rowsIn = (
  * Every agent visible to these workspaces, the nearest first: each workspace's own files, then the
  * user's global ones, then the build's. Two files that claim one id are one agent.
  */
-export const agentsFor = (workspaces: readonly SettingsWorkspace[]): AgentRow[] => {
+const agentsFor = (workspaces: readonly SettingsWorkspace[]): AgentRow[] => {
   const rows = sourceChain({
     winner: 'first',
     local: workspaceSources(workspaces, agentDirOf),

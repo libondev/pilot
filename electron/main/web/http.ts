@@ -141,7 +141,7 @@ export const stringOf = (value: unknown) => (typeof value === 'string' ? value :
 export const codeOf = (value: unknown) =>
   typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 
-export const dateOf = (value: string | undefined | null) => {
+const dateOf = (value: string | undefined | null) => {
   const text = value?.trim()
 
   return text && !/^(n\/?a|unknown|—|-)$/i.test(text) ? text.slice(0, 40) : undefined

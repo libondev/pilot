@@ -13,7 +13,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
-import { namedRootsOfPaths, type NamedRoot } from '../../shared/chat/workspace-roots.js'
+import { namedRootsOfPaths, type NamedRoot } from '../../shared/chat/workspace-labels.js'
 import { stripBom } from '../../shared/core/text-format.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { workspaceInstructionFile } from '../../shared/settings/instructions.js'
@@ -54,7 +54,7 @@ const sharedInstructionPath = (home: string) => join(home, '.agents', workspaceI
 /**
  * Offered on the first run. Only a missing key counts as "never set up": an empty list is a removal.
  */
-export const seedDefaultInstructionFile = () => {
+const seedDefaultInstructionFile = () => {
   if (currentSettings()[settingsKeys.instructions.files] !== undefined) {
     return
   }
@@ -348,9 +348,7 @@ const workspaceChain = (roots: readonly NamedRoot[]): DiscoveredInstructionFile[
  * Listing all of them keeps the page the same whichever workspace the window was opened from, and a
  * workspace with nothing of its own is left out.
  */
-export const discoveredInstructionFiles = (
-  workspaces: readonly SettingsWorkspace[],
-): InstructionChain[] =>
+const discoveredInstructionFiles = (workspaces: readonly SettingsWorkspace[]): InstructionChain[] =>
   workspaces.flatMap((workspace) => {
     const files = workspaceChain(namedRootsOfPaths(workspace.roots))
 

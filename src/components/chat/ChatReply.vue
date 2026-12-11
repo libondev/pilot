@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import type { ChatPart } from '../../../shared/chat/chat.js'
+import type { ChatPart, ChatPicture } from '../../../shared/chat/chat.js'
 import { computed } from 'vue'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+import ChatImageGallery from './ChatImageGallery.vue'
 import ChatPartRow from './ChatPartRow.vue'
 import ChatSources from './ChatSources.vue'
 import ChatStepBatch from './ChatStepBatch.vue'
@@ -21,6 +22,8 @@ const props = defineProps<{
   streaming?: boolean
 }>()
 
+const { t } = useI18n()
+
 const chat = useChatSessionContext()
 
 const shown = computed(() => shownParts(props.parts ?? []))
@@ -35,10 +38,16 @@ const blocks = computed(() =>
     liveId: liveId.value,
     approval: chat.approval.value,
     streaming: props.streaming,
-  }).map((block) => ({
-    ...block,
-    media: mediaOf(block.kind === 'steps' ? partsOf(block.entries) : [block.entry.part]),
-  })),
+  }).map((block) => {
+    if (block.kind === 'gallery') {
+      return { ...block, media: [] }
+    }
+
+    return {
+      ...block,
+      media: mediaOf(block.kind === 'steps' ? partsOf(block.entries) : [block.entry.part]),
+    }
+  }),
 )
 
 // Sources belong to the answer, not the call that found them: one list closes the reply.
@@ -50,12 +59,28 @@ const rowProps = (entry: PartEntry) => ({
   messageId: props.messageId,
   streaming: props.streaming,
   live: entry.part.id === liveId.value,
-  ordinal: entry.ordinal,
 })
+
+// The reply's pictures keep the numbering the whole message gave them, not their place in this set
+const galleryProps = (entries: readonly PartEntry[]) => {
+  const pictures = entries.flatMap<ChatPicture>((entry) =>
+    entry.part.type === 'output-image' ? [entry.part] : [],
+  )
+
+  const ordinalOf = (picture: ChatPicture) =>
+    entries.find((entry) => entry.part.id === picture.id)?.ordinal ?? 1
+
+  return {
+    messageId: props.messageId,
+    pictures,
+    alt: (picture: ChatPicture) => t('chat.outputImageAlt', { index: ordinalOf(picture) }),
+    actions: true,
+  }
+}
 </script>
 
 <template>
-  <div class="chat-reply flex flex-col gap-1 max-w-full">
+  <div v-if="blocks.length || sources.length" class="chat-reply flex flex-col gap-1 max-w-full">
     <template v-for="block in blocks" :key="block.key">
       <ChatStepBatch
         v-if="block.kind === 'steps'"
@@ -69,9 +94,13 @@ const rowProps = (entry: PartEntry) => ({
       </ChatStepBatch>
 
       <template v-else>
-        <ChatPartRow v-bind="rowProps(block.entry)" />
+        <ChatImageGallery v-if="block.kind === 'gallery'" v-bind="galleryProps(block.entries)" />
 
-        <ChatToolMedia v-if="block.media.length" :message-id="messageId" :media="block.media" />
+        <template v-else>
+          <ChatPartRow v-bind="rowProps(block.entry)" />
+
+          <ChatToolMedia v-if="block.media.length" :message-id="messageId" :media="block.media" />
+        </template>
       </template>
     </template>
 

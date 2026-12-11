@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import type { McpServerConfig, McpServerInfo } from '../../../shared/mcp/mcp-schema.js'
+import type {
+  McpServerConfig,
+  McpServerDraft,
+  McpServerInfo,
+} from '../../../shared/mcp/mcp-schema.js'
 import type { Diagnostic } from '@codemirror/lint'
 import type { DeepReadonly } from 'vue'
 import { onUnmounted, ref, watch } from 'vue'
-import { isRecord } from '../../../shared/core/guards.js'
+import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import { parseMcpServerConfig } from '../../../shared/mcp/mcp-schema.js'
-import { mcpServers, saveMcpServer } from '../../composables/use-mcp-servers.js'
 import { errorText } from '../../i18n/errors.js'
 import {
   diagnosticsOf,
@@ -17,7 +20,11 @@ import {
 } from '../../settings/json-text.js'
 import CodeEditor from '../editor/CodeEditor.vue'
 
-const props = defineProps<{ server: DeepReadonly<McpServerInfo> | null }>()
+const props = defineProps<{
+  server: DeepReadonly<McpServerInfo> | null
+  servers: readonly DeepReadonly<McpServerInfo>[]
+  save: (draft: McpServerDraft) => Promise<void>
+}>()
 const open = defineModel<boolean>({ required: true })
 
 const { t } = useI18n()
@@ -54,7 +61,7 @@ const configsOf = (raw: string): { configs: Record<string, McpServerConfig> } | 
     return problemAt(
       raw,
       t('settings.mcp.paste.invalidJson', {
-        message: cause instanceof Error ? cause.message : String(cause),
+        message: messageOf(cause),
       }),
     )
   }
@@ -151,7 +158,7 @@ const save = async () => {
   }
 
   const conflicts = ids.filter((id) =>
-    mcpServers.value.some((entry) => entry.id === id && entry.id !== edited?.id),
+    props.servers.some((entry) => entry.id === id && entry.id !== edited?.id),
   )
 
   if (conflicts.length > 0) {
@@ -165,7 +172,7 @@ const save = async () => {
 
   try {
     for (const id of ids) {
-      await saveMcpServer({
+      await props.save({
         id,
         config: parsed.configs[id],
         ...(edited && edited.id !== id ? { previousId: edited.id } : {}),

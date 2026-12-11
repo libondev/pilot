@@ -1,5 +1,4 @@
-import type { ChatFileChange } from '../../shared/chat/chat.js'
-import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
+import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type {
   GitChangeStatus,
   GitDiscardResult,
@@ -12,16 +11,15 @@ import type {
   GitUnstagedProject,
   GitWorkspaceChanges,
 } from '../../shared/git/changes.js'
-import type { TurnFileBefore } from '../../shared/ipc/ipc-api.js'
 import { ipcMain } from 'electron'
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { dirname, relative, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { listChatContainers } from '../../shared/chat/chat-store.js'
+import { readChatContainer } from '../../shared/chat/chat-store.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
-import { pathKeyOf, toPosixPath } from '../../shared/core/path-text.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { defaultWorkspacePath } from './default-workspace.js'
 import { isInside } from './tools/paths.js'
@@ -158,9 +156,9 @@ const readNumstat = (stdout: string) => {
   return counts
 }
 
-const statOf = (path: string) => {
+const statOf = async (path: string) => {
   try {
-    const info = statSync(path)
+    const info = await stat(path)
 
     return info.isFile() ? info : undefined
   } catch {
@@ -168,41 +166,35 @@ const statOf = (path: string) => {
   }
 }
 
-const readIfSmall = (path: string, limit: number) => {
+const readIfSmall = async (path: string, limit: number) => {
   try {
-    const info = statSync(path)
+    const info = await stat(path)
 
-    return info.isFile() && info.size <= limit ? readFileSync(path) : undefined
+    return info.isFile() && info.size <= limit ? await readFile(path) : undefined
   } catch {
     return undefined
   }
 }
 
-/** An untracked file never went through git, so its counts come from the file on disk. */
-const diskCounts = (path: string): { count: Count; text: boolean } => {
-  const content = readIfSmall(path, MAX_TEXT_BYTES)
+const countOnDisk = async (path: string): Promise<Count> => {
+  const content = await readIfSmall(path, MAX_TEXT_BYTES)
 
   if (!content) {
-    return { count: { added: 0, removed: 0, binary: false }, text: false }
+    return { added: 0, removed: 0, binary: false }
   }
 
   if (content.includes(0)) {
-    return { count: { added: 0, removed: 0, binary: true }, text: false }
+    return { added: 0, removed: 0, binary: true }
   }
 
   const text = content.toString('utf8')
 
   return {
-    count: {
-      added: text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0,
-      removed: 0,
-      binary: false,
-    },
-    text: true,
+    added: text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0,
+    removed: 0,
+    binary: false,
   }
 }
-
-const countOnDisk = (path: string): Count => diskCounts(path).count
 
 const numstatOf = async (cwd: string) => {
   try {
@@ -217,40 +209,52 @@ const numstatOf = async (cwd: string) => {
   }
 }
 
-const projectOf = async (root: NamedRoot): Promise<GitProjectChanges> => {
+const projectOf = async (
+  root: NamedRoot,
+  limit: number,
+): Promise<{ project: GitProjectChanges; truncated: boolean }> => {
   const base = { label: root.label, path: root.path }
 
   if (!existsSync(root.path)) {
-    return { ...base, state: 'missing', files: [] }
+    return { project: { ...base, state: 'missing', files: [] }, truncated: false }
   }
 
   try {
-    const status = await git(root.path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-    const counts = await numstatOf(root.path)
-    const files: GitFileChange[] = readStatus(status)
-      .map(({ path, from, status: change, conflict }) => ({
+    const [status, counts] = await Promise.all([
+      git(root.path, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
+      numstatOf(root.path),
+    ])
+    const sorted = readStatus(status).sort((left, right) =>
+      left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
+    )
+    const truncated = sorted.length > limit
+    const capped = truncated ? sorted.slice(0, limit) : sorted
+    const files: GitFileChange[] = await Promise.all(
+      capped.map(async ({ path, from, status: change, conflict }) => ({
         path,
         from,
         status: change,
         conflict,
         ...(counts.get(path) ??
           (change === 'added'
-            ? countOnDisk(resolve(root.path, path))
+            ? await countOnDisk(resolve(root.path, path))
             : { added: 0, removed: 0, binary: false })),
-      }))
-      .sort((left, right) => left.path.localeCompare(right.path))
+      })),
+    )
 
-    return { ...base, state: 'ok', files }
+    return { project: { ...base, state: 'ok', files }, truncated }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
 
-    return { ...base, state: code === 'ENOENT' ? 'noGit' : 'notRepository', files: [] }
+    return {
+      project: { ...base, state: code === 'ENOENT' ? 'noGit' : 'notRepository', files: [] },
+      truncated: false,
+    }
   }
 }
 
-/** The container's roots, minus any root a previous one already covers: a nested root has no files of its own. */
 const rootsOf = (containerId: string): NamedRoot[] => {
-  const container = listChatContainers().find((entry) => entry.id === containerId)
+  const container = readChatContainer(containerId)
   const named = namedRootsOrHome(container?.roots ?? [], defaultWorkspacePath())
   const roots: NamedRoot[] = []
 
@@ -264,12 +268,18 @@ const rootsOf = (containerId: string): NamedRoot[] => {
 }
 
 const changesOf = async (containerId: string): Promise<GitWorkspaceChanges> => {
+  const roots = rootsOf(containerId)
+  const results = await Promise.all(roots.map((root) => projectOf(root, MAX_FILES)))
   const projects: GitProjectChanges[] = []
   let budget = MAX_FILES
   let truncated = false
 
-  for (const root of rootsOf(containerId)) {
-    const project = await projectOf(root)
+  for (const result of results) {
+    if (result.truncated) {
+      truncated = true
+    }
+
+    const project = result.project
 
     if (project.files.length > budget) {
       project.files = project.files.slice(0, budget)
@@ -374,7 +384,7 @@ const fileOf = async (project: string, change: GitFileRequest): Promise<GitFileT
     return { ok: false, reason: 'missing' }
   }
 
-  const info = statOf(target)
+  const info = await statOf(target)
 
   if (info && info.size > MAX_FILE_BYTES) {
     return { ok: false, reason: 'tooLarge' }
@@ -387,7 +397,7 @@ const fileOf = async (project: string, change: GitFileRequest): Promise<GitFileT
     return { ok: false, reason: 'tooLarge' }
   }
 
-  const bytes = change.status === 'deleted' || !info ? undefined : readFileSync(target)
+  const bytes = change.status === 'deleted' || !info ? undefined : await readFile(target)
 
   if (!bytes && !original) {
     return { ok: false, reason: 'missing' }
@@ -406,172 +416,6 @@ const fileOf = async (project: string, change: GitFileRequest): Promise<GitFileT
 }
 
 const statusValues: readonly GitChangeStatus[] = ['added', 'modified', 'deleted', 'renamed']
-
-/** One path as a turn's baseline saw it, relative to the repository root. */
-type GitTurnFile = {
-  status: GitChangeStatus
-  added?: number
-  removed?: number
-}
-
-/** What each repository held when the turn started, keyed by its top-level folder. */
-export type GitTurnBaseline = Map<string, Map<string, GitTurnFile>>
-
-/** The repository a path belongs to, or null when it is missing or no git sees it. */
-const repoTopOf = async (path: string) => {
-  if (!existsSync(path)) {
-    return null
-  }
-
-  try {
-    return resolve((await git(path, ['rev-parse', '--show-toplevel'])).trim())
-  } catch {
-    return null
-  }
-}
-
-/** Counts for a path git has no numstat for: an untracked file, or one too large to read. */
-const addedCountOf = (path: string): Count | undefined => {
-  const counts = diskCounts(path)
-
-  return counts.text ? counts.count : undefined
-}
-
-/**
- * Every path git sees as changed, with the counts the worktree shows. The commands run from the
- * repository root itself, so a workspace that names a folder inside a larger repository still spells
- * its paths the same way on both snapshots.
- */
-const snapshotOf = async (top: string) => {
-  const status = await git(top, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-  const counts = await numstatOf(top)
-  const files = new Map<string, GitTurnFile>()
-
-  for (const entry of readStatus(status)) {
-    const count =
-      counts.get(entry.path) ??
-      (entry.status === 'added' ? addedCountOf(resolve(top, entry.path)) : undefined)
-
-    files.set(entry.path, {
-      status: entry.status,
-      // A binary file has no line counts; the row says so by leaving them out
-      ...(count && !count.binary ? { added: count.added, removed: count.removed } : {}),
-    })
-  }
-
-  return files
-}
-
-/**
- * What git saw before the turn. A root that is not a repository (or is missing) contributes nothing,
- * and two roots inside one repository are read once.
- */
-export const gitTurnBaseline = async (roots: readonly string[]): Promise<GitTurnBaseline> => {
-  const baseline: GitTurnBaseline = new Map()
-
-  for (const root of roots) {
-    const top = await repoTopOf(root)
-
-    if (!top || baseline.has(top)) {
-      continue
-    }
-
-    try {
-      baseline.set(top, await snapshotOf(top))
-    } catch {
-      // A repository that cannot be read right now leaves the turn with its tool record alone
-    }
-  }
-
-  return baseline
-}
-
-const changeOf = (status: GitChangeStatus, existed: boolean): ChatFileChange['status'] => {
-  if (status === 'deleted') {
-    return 'deleted'
-  }
-
-  if (existed) {
-    return 'modified'
-  }
-
-  return status === 'added' ? 'created' : 'modified'
-}
-
-/**
- * The files git shows as changed since the baseline: bash, a formatter or a script, none of which
- * name their target to a tool. A path the file tools already reported is left to them by the caller.
- */
-export const gitTurnChanges = async (baseline: GitTurnBaseline): Promise<ChatFileChange[]> => {
-  const changes = new Map<string, ChatFileChange>()
-
-  for (const [top, before] of baseline) {
-    let after: Map<string, GitTurnFile>
-
-    try {
-      after = await snapshotOf(top)
-    } catch {
-      continue
-    }
-
-    for (const [path, state] of after) {
-      const previous = before.get(path)
-
-      // The same entry as before the turn: already dirty, and not touched by this one
-      if (
-        previous &&
-        previous.status === state.status &&
-        previous.added === state.added &&
-        previous.removed === state.removed
-      ) {
-        continue
-      }
-
-      const absolute = resolve(top, path)
-
-      changes.set(pathKeyOf(absolute), {
-        path: absolute,
-        status: changeOf(state.status, previous !== undefined),
-        // An already dirty file has no counts of its own: its numbers compare the worktree to HEAD,
-        // not to where this turn started
-        ...(previous || state.added === undefined
-          ? {}
-          : { added: state.added, removed: state.removed ?? 0 }),
-        fromGit: true,
-        // Clean before the turn: HEAD is exactly what the turn found, so the diff is exact
-        ...(previous ? {} : { fromHead: true }),
-      })
-    }
-  }
-
-  return [...changes.values()]
-}
-
-/**
- * The file as HEAD has it, for a turn that started with the file clean. Null when git cannot answer;
- * a path absent from HEAD is a file the turn created, which the caller compares against nothing.
- */
-export const headBefore = async (path: string): Promise<TurnFileBefore | null> => {
-  const top = await repoTopOf(dirname(path))
-
-  if (!top) {
-    return null
-  }
-
-  const from = toPosixPath(relative(top, path))
-
-  if (!from || from.startsWith('..')) {
-    return null
-  }
-
-  try {
-    const text = await git(top, ['show', `HEAD:${from}`])
-
-    return text.includes('\u0000') ? null : { before: text, changedLater: false }
-  } catch {
-    return { before: null, changedLater: false }
-  }
-}
 
 const isChangeRequest = (value: unknown): value is GitFileRequest => {
   if (!isRecord(value)) {

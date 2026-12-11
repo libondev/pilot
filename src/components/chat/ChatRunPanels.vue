@@ -54,7 +54,11 @@ const answerLimit = async (decision: ChatLimitDecision) => {
     role="region"
     :aria-label="$t('chat.questionnaire.title')"
   >
-    <PQuestionnaire :data="questionnaire.questions" @submit="answer" />
+    <PQuestionnaire
+      :key="questionnaire.requestId"
+      :data="questionnaire.questions"
+      @submit="answer"
+    />
   </section>
 
   <section
@@ -63,7 +67,7 @@ const answerLimit = async (decision: ChatLimitDecision) => {
     role="region"
     :aria-label="$t('chat.todos.title')"
   >
-    <PTodoList readonly :options="todos" :heading="$t('chat.todos.title')" />
+    <PTodoList readonly :data="todos" :heading="$t('chat.todos.title')" />
   </section>
 
   <PModal

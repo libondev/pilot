@@ -8,7 +8,7 @@ import { appSettings } from '../use-app-settings.js'
 import { refreshChatCatalog } from './catalog.js'
 import { adoptDraftOf } from './drafts.js'
 import { dispatchChatEvent, dispatchSessionsChanged } from './session.js'
-import { containers, refreshChatState, requestError, sessions } from './state.js'
+import { refreshChatState, requestError, sessions, setContainers } from './state.js'
 
 /** The chat features every page shares: one subscription, and the actions on the list of conversations. */
 
@@ -34,7 +34,7 @@ const handleEvent = (event: ChatEvent) => {
   }
 
   if (event.type === 'containers') {
-    containers.value = event.containers
+    setContainers(event.containers)
 
     return
   }
@@ -77,7 +77,7 @@ const changeContainers = (request: (chat: ElectronApi['chat']) => Promise<ChatCo
       // Read back rather than push the reply: a container that already existed comes with the roots,
       // the file and the icon the store has, which the reply of a fresh insert does not rewrite
       if (container) {
-        containers.value = await api.chat.containers()
+        setContainers(await api.chat.containers())
       }
 
       return container
@@ -181,7 +181,6 @@ export const setChatArchived = (id: string, archived: boolean) =>
     reportRequestError,
   )
 
-/** Removes the conversation and its messages. Only archived conversations offer this. */
 export const deleteChat = (id: string) =>
   withApi(
     async (api) => {

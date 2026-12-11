@@ -1,12 +1,12 @@
 <script lang="ts" setup>
 import type { ChatContainer } from '../../../shared/chat/chat.js'
-import type { TreeOption } from 'pxd'
+import type { TreeNode } from 'pxd'
 import { computed } from 'vue'
 import { setChatArchived } from '../../composables/chat/conversations.js'
 import { containerOf, sessionOf } from '../../composables/layout/use-sidebar-tree.js'
 
 const props = defineProps<{
-  node: TreeOption
+  node: TreeNode
   archivedView: boolean
 }>()
 
@@ -26,13 +26,17 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
 
 <template>
   <template v-if="session">
-    <PTimeAgo :value="session.updatedAt" class="text-xs text-foreground-secondary text-trim-both" />
+    <PTimeAgo
+      :value="session.updatedAt"
+      class="text-xs text-foreground-secondary min-w-12 text-right text-trim-both group-hover:opacity-0 group-focus-within:opacity-0"
+    />
 
     <div
-      class="shrink-0 flex items-center gap-0.5 p-1 ps-2 absolute right-0 inset-y-0 rounded-r-inherit bg-background-200 before:pointer-events-none before:absolute before:inset-y-0 before:-start-3 before:w-3 before:content-[''] before:bg-linear-to-r before:from-transparent before:to-background-200 motion-safe:transition-opacity opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+      class="shrink-0 flex items-center gap-0.5 p-1 absolute right-0 inset-y-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
     >
       <PButton
         icon-only
+        data-press-ok
         size="xxs"
         variant="ghost"
         class="hover:bg-gray-alpha-200"
@@ -60,11 +64,12 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
 
   <template v-else-if="container && !archivedView">
     <div
-      class="shrink-0 flex items-center gap-0.5 p-1 absolute right-0 inset-y-0 motion-safe:transition-opacity opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+      class="shrink-0 flex items-center gap-0.5 p-1 absolute right-0 inset-y-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
     >
       <template v-if="container.kind !== 'default'">
         <PButton
           icon-only
+          data-press-ok
           size="xxs"
           variant="ghost"
           class="hover:bg-gray-alpha-200"
@@ -78,6 +83,7 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
 
       <PButton
         icon-only
+        data-press-ok
         size="xxs"
         variant="ghost"
         class="hover:bg-gray-alpha-200"

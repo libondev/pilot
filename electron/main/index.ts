@@ -26,9 +26,13 @@ import {
 } from '../../shared/ipc/ipc-api.js'
 import { isMac, isWindows } from '../../shared/platform.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { pilotHome } from '../../shared/storage/json-file.js'
 import { registerAgents } from './agents.js'
-import { disposeBrowser, ownsBrowserContents, registerBrowser } from './browser/index.js'
+import {
+  disposeBrowser,
+  guardBrowserWebview,
+  ownsBrowserContents,
+  registerBrowser,
+} from './browser/index.js'
 import {
   flushRuns,
   resumeActiveSession,
@@ -41,10 +45,9 @@ import { registerCliInstall } from './cli-install.js'
 import { registerCommands } from './commands.js'
 import { registerCredentials } from './credentials.js'
 import { registerDownloads } from './downloads.js'
-import { registerFilePreview } from './file-preview.js'
+import { registerFilePreview, registerPreviewScheme } from './file-preview.js'
 import { registerGitDiff } from './git-diff.js'
 import { dispatch } from './hooks/dispatch.js'
-import { stopHookWatchers } from './hooks/file-watch.js'
 import { registerHooks, stopHooks } from './hooks/index.js'
 import { clearAllSessionHooks } from './hooks/session-hooks.js'
 import { registerInstructions } from './instructions.js'
@@ -69,10 +72,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 const APP_ROOT = path.join(__dirname, '../..')
 process.env.APP_ROOT = APP_ROOT
-
-// Not userData: the installer owns that directory and wipes it on uninstall, and an update runs the
-// uninstaller on the way through. Pinned here so the CLI, which cannot call app.getPath(), agrees.
-process.env.PILOT_HOME ??= pilotHome(app.getPath('home'))
 
 // The log is the only place a packaged build can leave these: the monitor keeps Electron's own
 // handling of an exception, and a rejected promise is logged while the app keeps running.
@@ -103,6 +102,14 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
   process.exit(0)
 }
+
+registerPreviewScheme()
+
+// Chromium's QUIC blackhole recovery takes >20s before falling back to HTTP/2, which trips our 15s
+// fetch timeouts on networks that drop UDP 443.
+app.commandLine.appendSwitch('disable-quic')
+// Keep Chromium compositing background <webview> tabs when another OS window covers Pilot.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 
 // macOS delivers Cmd+C/X/V through the application menu, so without one the page never sees them and
 // a packaged build has no Electron default menu to fall back on. Windows and Linux handle those keys
@@ -162,6 +169,9 @@ const webPreferences = {
   sandbox: true,
   contextIsolation: true,
   nodeIntegration: false,
+  webviewTag: true,
+  // Required for Chromium's built-in PDF viewer inside file preview iframes
+  plugins: true,
 }
 
 const isInternalUrl = (url: string) =>
@@ -191,6 +201,10 @@ app.on('web-contents-created', (_event, contents) => {
       void shell.openExternal(url)
     }
     return { action: 'deny' }
+  })
+
+  contents.on('will-attach-webview', (event, guestPreferences, params) => {
+    guardBrowserWebview(event, guestPreferences, params)
   })
 
   contents.setZoomMode('disabled')
@@ -556,7 +570,6 @@ app.on('before-quit', (event) => {
     cleanedUp = true
 
     stopHooks()
-    stopHookWatchers()
     clearAllSessionHooks()
 
     // A reply in flight is snapshotted once a second, and quitting is the one moment that can be

@@ -2,7 +2,10 @@
 import type { ChatNestedCall, ChatToolPart } from '../../../shared/chat/chat.js'
 import PCodeBlock from 'pxd/components/code-block'
 import PToolCall from 'pxd/components/tool-call'
+import { isNil } from 'pxd/utils/is'
 import { computed } from 'vue'
+import { isRecord } from '../../../shared/core/guards.js'
+import { useToolLabel } from '../../composables/use-tool-label.js'
 import { prettyJson } from '../../utils/code-output.js'
 import { toolStatus } from './part-rules.js'
 
@@ -15,11 +18,13 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
+const toolLabel = useToolLabel()
+
 const inputOf = computed(() => {
   try {
     const parsed: unknown = JSON.parse(props.part.input)
 
-    if (typeof parsed === 'object' && parsed !== null) {
+    if (isRecord(parsed)) {
       if ('code' in parsed) {
         const { code } = parsed as { code?: unknown }
 
@@ -46,7 +51,7 @@ const outputOf = computed(() => prettyJson(props.part.output ?? ''))
 const statusOf = (call: ChatNestedCall) => t(`chat.nested.status.${call.status}`)
 
 const durationOf = (call: ChatNestedCall) => {
-  if (call.durationMs === undefined) {
+  if (isNil(call.durationMs)) {
     return ''
   }
 
@@ -57,7 +62,7 @@ const durationOf = (call: ChatNestedCall) => {
 <template>
   <PToolCall
     variant="simple"
-    :heading="part.name"
+    :heading="toolLabel(part.name)"
     :status="toolStatus(part, streaming)"
     :input="part.input"
     :output="part.output"
@@ -81,7 +86,7 @@ const durationOf = (call: ChatNestedCall) => {
             role="listitem"
             class="flex min-w-0 items-baseline gap-2 text-xs"
           >
-            <span class="shrink-0 font-mono text-foreground">{{ call.name }}</span>
+            <span class="shrink-0 text-foreground">{{ toolLabel(call.name) }}</span>
             <span class="shrink-0 text-foreground-secondary">{{ statusOf(call) }}</span>
             <span v-if="durationOf(call)" class="shrink-0 text-foreground-secondary">
               {{ durationOf(call) }}

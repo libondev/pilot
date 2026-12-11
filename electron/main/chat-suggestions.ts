@@ -5,7 +5,7 @@ import { contentText } from '@earendil-works/pi-ai'
 import { randomUUID } from 'node:crypto'
 import { isRecord } from '../../shared/core/guards.js'
 import {
-  atEndpointPreset,
+  lowestThinkingRequest,
   modelRetryOptions,
   providerHeaderOverride,
 } from '../../shared/providers/model-runtime.js'
@@ -108,9 +108,11 @@ export const suggestReplies = async (input: {
 }): Promise<ChatSuggestion[]> => {
   const exchange = `User:\n${clipped(input.prompt)}\n\nAssistant:\n${clipped(input.answer)}`
 
+  const { model: requestModel, reasoning } = lowestThinkingRequest(input.model)
+
   try {
     const final = await input.models.completeSimple(
-      atEndpointPreset(input.model),
+      requestModel,
       {
         systemPrompt: instruction,
         messages: [{ role: 'user', content: exchange, timestamp: Date.now() }],
@@ -119,7 +121,7 @@ export const suggestReplies = async (input: {
         sessionId: randomUUID(),
         ...(input.signal ? { signal: input.signal } : {}),
         maxTokens: 400,
-        reasoning: 'low',
+        ...(reasoning ? { reasoning } : {}),
         fetch: providerFetch,
         ...modelRetryOptions,
         ...providerHeaderOverride(input.provider.headers),

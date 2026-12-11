@@ -1,5 +1,6 @@
 import type { AgentScope } from '../../shared/agents/profile.js'
-import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
+import type { ChatPromptSkill } from '../../shared/chat/chat.js'
+import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { InstructionFile } from './instructions.js'
 import type { Toolset } from './tools/types.js'
 import { createHash } from 'node:crypto'
@@ -14,7 +15,7 @@ import { windowsShellConfig } from './tools/bash-windows.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-export const systemPromptVersion = 9
+const systemPromptVersion = 9
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -23,7 +24,7 @@ const deferredDetailLimit = 12
 // A name the model never sees is a tool it cannot search for, so names stay listed past the cap.
 const deferredNameLimit = 120
 
-export type PromptBlocks = {
+type PromptBlocks = {
   identity: string
   reminder: string
 }
@@ -84,7 +85,8 @@ export const shellPathHint = (gitBash: boolean) =>
     ? "Inside bash use forward slashes (E:/dir/file): /e/... and /tmp are Git Bash's own, and node, python or another native program reads them as different Windows paths."
     : ''
 
-const environmentHint = () => {
+/** Exported because sub-agents share the same OS and path conventions in their own prompts. */
+export const environmentHint = () => {
   const shell = windowsShellConfig()
 
   return tag(
@@ -113,7 +115,7 @@ const contextHint = (model: PromptModel) => {
     [
       `This prompt was built on ${date} for ${label} from ${model.provider}.`,
       'Mention the date, model or provider only when the user asks for one directly; never bring them up unprompted.',
-      "Skills, instructions and tools are a snapshot from when this prompt was built; a change made since then may not be reflected until the user refreshes them.",
+      'Skills, instructions and tools are a snapshot from when this prompt was built; a change made since then may not be reflected until the user refreshes them.',
     ].join(' '),
   )
 }
@@ -138,7 +140,8 @@ const dataBoundaryHint = () =>
     ].join(' '),
   )
 
-const workspaceHint = (roots: readonly NamedRoot[]) => {
+/** Exported because sub-agents share the same workspace root layout and folder labels. */
+export const workspaceHint = (roots: readonly NamedRoot[]) => {
   const primary = roots[0]?.path ?? homedir()
   const text =
     roots.length < 2
@@ -232,11 +235,39 @@ const agentHint = (agent: { name: string; prompt: string } | null | undefined) =
   ].join('\n\n')
 }
 
-/** A frozen prompt is the only record of the skills that run was offered. */
-export const promptSkillCount = (prompt: string | null) => {
+const skillEntities: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+}
+
+const unescapeSkillText = (value: string) =>
+  value.replace(/&(amp|lt|gt|quot|apos);/g, (match, name: string) => skillEntities[name] ?? match)
+
+const skillField = (block: string, field: 'name' | 'description') => {
+  const found = new RegExp(`<${field}>([\\s\\S]*?)</${field}>`).exec(block)
+
+  return found ? unescapeSkillText(found[1].trim()) : ''
+}
+
+/** A frozen prompt is the only record of the skills that run was offered, so it is read back out. */
+export const promptSkills = (prompt: string | null): ChatPromptSkill[] => {
   const block = prompt ? /<available_skills>([\s\S]*?)<\/available_skills>/.exec(prompt) : null
 
-  return block ? block[1].split('<skill>').length - 1 : 0
+  if (!block) {
+    return []
+  }
+
+  return block[1]
+    .split('<skill>')
+    .slice(1)
+    .flatMap((skill) => {
+      const name = skillField(skill, 'name')
+
+      return name ? [{ name, description: skillField(skill, 'description') }] : []
+    })
 }
 
 export const buildSystemPrompt = (input: {

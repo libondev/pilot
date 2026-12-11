@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNil } from 'pxd/utils/is'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
@@ -44,7 +45,7 @@ const wrapped = computed({
     </span>
 
     <PButton
-      v-if="props.openable !== undefined"
+      v-if="!isNil(props.openable)"
       icon-only
       size="xxs"
       variant="ghost"
@@ -74,6 +75,7 @@ const wrapped = computed({
       icon-only
       size="xxs"
       variant="ghost"
+      data-press-ok
       :aria-pressed="wrapped"
       :aria-label="t('rightPanel.wrap')"
       :title="t('rightPanel.wrap')"

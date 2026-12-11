@@ -68,7 +68,7 @@ export const capHookOutput = (result: HookResult, sessionId: string): HookResult
   }
 
   if (specific) {
-    for (const key of ['additionalContext', 'displayContent', 'permissionDecisionReason']) {
+    for (const key of ['additionalContext', 'permissionDecisionReason']) {
       capField(specific, key, specific[key], sessionId, result.id)
     }
     next.hookSpecificOutput = specific

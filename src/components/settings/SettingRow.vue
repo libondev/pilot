@@ -28,7 +28,7 @@ const labelId = useId()
             v-if="labelSuffix"
             class="font-mono leading-none font-normal text-xs text-foreground-secondary"
           >
-            v{{ labelSuffix }}
+            {{ labelSuffix }}
           </span>
 
           <InfoHint v-if="hint" :label="label" :text="hint" />

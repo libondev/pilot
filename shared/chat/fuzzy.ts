@@ -3,7 +3,7 @@
  * of characters beats scattered ones. `positions` indexes into `text`, for marking what matched.
  */
 
-export type FuzzyMatch = {
+type FuzzyMatch = {
   score: number
   positions: number[]
 }

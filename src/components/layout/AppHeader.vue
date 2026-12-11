@@ -1,17 +1,16 @@
 <script setup lang="ts">
 import { useHotkey } from '@tanstack/vue-hotkeys'
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { titleBarHeight } from '../../../shared/ipc/ipc-api.js'
 import { useNewChatPath } from '../../composables/chat/use-new-chat.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { modKey } from '../../i18n/shortcut.js'
 import { electronApi } from '../../ipc/electron-api.js'
+import ChatSearch from './ChatSearch.vue'
+import ConversationBar from './ConversationBar.vue'
 
-defineProps<{
-  title: string
-  hasSidebar: boolean
-}>()
+defineProps<{ inSettings: boolean }>()
 
 const route = useRoute()
 const router = useRouter()
@@ -25,8 +24,6 @@ const newChatPath = useNewChatPath()
 
 useHotkey('Mod+N', () => void router.push(newChatPath.value))
 
-// The platform convention for preferences; /settings resumes the section the user left, so a plain
-// push is enough.
 useHotkey('Mod+,', () => {
   if (route.path !== '/settings') {
     void router.push('/settings')
@@ -58,28 +55,19 @@ const syncChromeColors = () => {
   })
 }
 
-let observer: MutationObserver | undefined
-
-onMounted(() => {
-  syncChromeColors()
-
-  observer = new MutationObserver(syncChromeColors)
-  observer.observe(document.documentElement, { attributeFilter: ['class'] })
-})
-
-onBeforeUnmount(() => observer?.disconnect())
+onMounted(syncChromeColors)
 </script>
 
 <template>
   <header
-    class="app-header shrink-0 flex gap-1 items-center select-none bg-background-200"
+    class="app-header shrink-0 flex items-center gap-1 select-none bg-background-200"
     :style="{ '--app-titlebar-height': `${titleBarHeight}px` }"
     @dragstart.prevent
   >
     <PButton
       icon-only
-      variant="ghost"
       data-press-ok
+      variant="ghost"
       :aria-label="sidebarVisible ? $t('header.hideSidebar') : $t('header.showSidebar')"
       :title="
         sidebarVisible
@@ -93,22 +81,25 @@ onBeforeUnmount(() => observer?.disconnect())
     </PButton>
 
     <PLinkButton
-      v-if="hasSidebar && !sidebarVisible"
+      icon-only
+      data-press-ok
       :href="newChatPath"
       variant="ghost"
       :aria-label="$t('chat.newChat')"
       :title="$t('chat.newChatShortcut', { mod: modKey })"
-      icon
     >
-      <ITablerCirclePlus2 />
+      <ITablerMessageCirclePlus />
     </PLinkButton>
 
-    <span class="text-sm font-medium truncate ps-0.5 flex-1 text-foreground">{{ title }}</span>
+    <ChatSearch />
+
+    <ConversationBar />
 
     <PButton
       icon-only
-      variant="ghost"
       data-press-ok
+      variant="ghost"
+      class="ms-auto"
       :aria-label="rightVisible ? $t('header.hideRightPanel') : $t('header.showRightPanel')"
       :title="
         rightVisible
@@ -121,11 +112,15 @@ onBeforeUnmount(() => observer?.disconnect())
       <ITablerLayoutSidebarRight v-else />
     </PButton>
 
-    <PThemeSwitcher icon variant="ghost" />
+    <PThemeSwitcher variant="ghost" data-press-ok @change="syncChromeColors" />
+
+    <PLinkButton v-if="inSettings" icon-only :href="newChatPath" variant="ghost" data-press-ok>
+      <ITablerHome />
+    </PLinkButton>
 
     <PLinkButton
-      v-if="hasSidebar"
-      icon
+      v-else
+      icon-only
       href="/settings"
       variant="ghost"
       data-press-ok
@@ -134,30 +129,22 @@ onBeforeUnmount(() => observer?.disconnect())
     >
       <ITablerSettings />
     </PLinkButton>
-
-    <PLinkButton v-else icon :href="newChatPath" variant="ghost" data-press-ok>
-      <ITablerHome />
-    </PLinkButton>
   </header>
 </template>
 
 <style>
 .app-header {
-  padding-block: 0.25rem;
-  padding-inline-start: calc(env(titlebar-area-x, 5rem) + 0.25rem);
+  --app-header-start: calc(env(titlebar-area-x, 5rem) + 0.25rem);
+  -webkit-app-region: drag;
+  padding-inline-start: var(--app-header-start);
   padding-inline-end: calc(
     100% - env(titlebar-area-x, 5rem) - env(titlebar-area-width, calc(100% - 5rem)) + 0.25rem
   );
   block-size: env(titlebar-area-height, var(--app-titlebar-height, 2.5rem));
-  -webkit-app-region: drag;
 }
 
 .app-header button,
 .app-header a {
   -webkit-app-region: no-drag;
-}
-
-.pxd-theme-switcher svg {
-  font-size: 0.6875rem;
 }
 </style>

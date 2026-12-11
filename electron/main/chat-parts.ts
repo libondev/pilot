@@ -44,13 +44,20 @@ const unchanged = (parts: readonly ChatPart[]): Folded => ({ parts: [...parts] }
  * What the model is sent is the row's transcript, so a round boundary is nothing this fold has to
  * preserve.
  */
+const replaceTail = (parts: readonly ChatPart[], grown: ChatPart): ChatPart[] => {
+  const next = parts.slice()
+  next[next.length - 1] = grown
+
+  return next
+}
+
 export const withTextDelta = (parts: readonly ChatPart[], text: string): Folded => {
   const last = parts.at(-1)
 
   if (last?.type === 'text') {
     const grown: ChatPart = { ...last, text: last.text + text }
 
-    return { parts: [...parts.slice(0, -1), grown], grown }
+    return { parts: replaceTail(parts, grown), grown }
   }
 
   const added: ChatPart = { id: nextPartId(parts), type: 'text', text }
@@ -58,56 +65,75 @@ export const withTextDelta = (parts: readonly ChatPart[], text: string): Folded 
   return { parts: [...parts, added], added }
 }
 
-/** Thinking arrives as one block: a start, its deltas, then an end with the final text. */
-export const withThinkingStart = (parts: readonly ChatPart[]): Folded => {
-  const added: ChatPart = { id: nextPartId(parts), type: 'thinking', text: '' }
+/** Thinking opens on its first non-blank delta so encrypted/signature-only blocks leave no empty row. */
+export const withThinkingDelta = (parts: readonly ChatPart[], delta: string): Folded => {
+  if (!delta) {
+    return unchanged(parts)
+  }
+
+  const last = parts.at(-1)
+
+  if (last?.type === 'thinking' && last.durationMs === undefined) {
+    const grown: ChatPart = { ...last, text: last.text + delta }
+
+    return { parts: replaceTail(parts, grown), grown }
+  }
+
+  if (!delta.trim()) {
+    return unchanged(parts)
+  }
+
+  const added: ChatPart = { id: nextPartId(parts), type: 'thinking', text: delta }
 
   return { parts: [...parts, added], added }
 }
 
-export const withThinkingDelta = (parts: readonly ChatPart[], delta: string): Folded => {
-  const last = parts.at(-1)
-
-  // A block that already has a duration is closed: a late delta belongs to nothing
-  if (last?.type !== 'thinking' || last.durationMs !== undefined) {
-    return unchanged(parts)
-  }
-
-  const grown: ChatPart = { ...last, text: last.text + delta }
-
-  return { parts: [...parts.slice(0, -1), grown], grown }
-}
-
-export type ThinkingEnd = {
+type ThinkingEnd = {
   /** The adapter's final text, which is authoritative over the deltas that built it. */
   text: string
   /** First thinking token to last; the clock lives in the run, not here. */
   durationMs: number
-  signature?: string
   redacted?: boolean
+}
+
+const thinkingEndText = (end: ThinkingEnd, fallback: string) => {
+  if (end.redacted) {
+    return ''
+  }
+
+  return end.text.trim() ? end.text : fallback
 }
 
 export const withThinkingEnd = (parts: readonly ChatPart[], end: ThinkingEnd): Folded => {
   const last = parts.at(-1)
 
-  if (last?.type !== 'thinking') {
+  if (last?.type === 'thinking' && last.durationMs === undefined) {
+    const grown: ChatPart = {
+      ...last,
+      text: thinkingEndText(end, last.text),
+      durationMs: end.durationMs,
+      ...(end.redacted ? { redacted: true } : {}),
+    }
+
+    return { parts: replaceTail(parts, grown), grown }
+  }
+
+  if (!end.redacted && !end.text.trim()) {
     return unchanged(parts)
   }
 
-  const grown: ChatPart = {
-    ...last,
-    text: end.text,
+  const added: ChatPart = {
+    id: nextPartId(parts),
+    type: 'thinking',
+    // Redacted blocks render localized copy in the UI instead of the adapter's placeholder text.
+    text: end.redacted ? '' : end.text,
     durationMs: end.durationMs,
-    ...(end.signature ? { signature: end.signature } : {}),
     ...(end.redacted ? { redacted: true } : {}),
   }
 
-  return { parts: [...parts.slice(0, -1), grown], grown }
+  return { parts: [...parts, added], added }
 }
 
-/**
- * Some adapters never emit an end event; the first event that is not thinking closes the block.
- */
 export const withThinkingDuration = (parts: readonly ChatPart[], durationMs: number): Folded => {
   const last = parts.at(-1)
 
@@ -117,7 +143,7 @@ export const withThinkingDuration = (parts: readonly ChatPart[], durationMs: num
 
   const grown: ChatPart = { ...last, durationMs }
 
-  return { parts: [...parts.slice(0, -1), grown], grown }
+  return { parts: replaceTail(parts, grown), grown }
 }
 
 /** A call the model made; its id is the provider's, which a replayed transcript must name. */
@@ -132,7 +158,7 @@ export const withToolCall = (parts: readonly ChatPart[], call: ToolCall): Folded
   return { parts: [...parts, added], added }
 }
 
-export type ToolOutcome = {
+type ToolOutcome = {
   output: string
   isError?: boolean
   durationMs?: number
@@ -190,7 +216,7 @@ export const withNestedCall = (
   return { parts: parts.map((entry, i) => (i === index ? grown : entry)), grown }
 }
 
-export const unclosedToolOutput = '[aborted before the tool returned a result]'
+const unclosedToolOutput = '[aborted before the tool returned a result]'
 
 /**
  * The card would spin forever and a replay has no result to pair with the call. A call inside a

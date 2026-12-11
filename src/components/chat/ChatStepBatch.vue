@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ChatPart, ChatToolPart } from '../../../shared/chat/chat.js'
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import ChatFold from './ChatFold.vue'
 import ChatToolMedia from './ChatToolMedia.vue'
 import { mediaImagesOf, toolStatus, type ToolMedia } from './part-rules.js'
@@ -9,12 +9,14 @@ const props = defineProps<{
   /** The steps this fold summarizes; the rows come in through the default slot. */
   parts: readonly ChatPart[]
   streaming?: boolean
-  /** The run is still writing this batch, so it stays open unless the reader closed it. */
+  /** The run is still writing this batch; its header reads as in progress. */
   live?: boolean
   /** Pictures the calls returned; the strip sits outside the fold, so folding keeps them. */
   media?: readonly ToolMedia[]
   messageId: string
 }>()
+
+const open = ref(false)
 
 const { t } = useI18n()
 
@@ -55,26 +57,6 @@ const title = computed(() => {
 
   return tools === count ? t('chat.steps.tools', { count }) : t('chat.steps.count', { count })
 })
-
-/** A click settles it; until then the fold follows the run. */
-const open = ref(props.live === true)
-
-const touched = ref(false)
-
-const setOpen = (value: boolean) => {
-  touched.value = true
-  open.value = value
-}
-
-// A batch folds once the run moves past it, unless its reader opened or closed it themselves
-watch(
-  () => props.live === true,
-  (live) => {
-    if (!touched.value) {
-      open.value = live
-    }
-  },
-)
 </script>
 
 <template>
@@ -83,14 +65,17 @@ watch(
     sticky
     summary-class="chat-step-batch w-max text-sm"
     content-class="flex flex-col gap-1 items-start pbs-1"
-    @update:open="setOpen"
+    @update:open="open = $event"
   >
     <template #icon>
-      <PSpinner v-if="running" class="size-em shrink-0 text-blue-900" />
-      <ITablerTool v-else class="size-em shrink-0" />
+      <ITablerLoader
+        v-if="running"
+        class="size-em block shrink-0 text-blue-900 motion-safe:animate-spin"
+      />
+      <ITablerTool v-else class="size-em block shrink-0" />
     </template>
 
-    <span class="min-w-0 truncate tabular-nums">{{ title }}</span>
+    <span class="min-w-0 tabular-nums truncate">{{ title }}</span>
 
     <template #meta>
       <span v-if="failed" class="text-red-900 shrink-0 leading-none">

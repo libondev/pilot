@@ -1,10 +1,7 @@
 import type { PageContent } from '../fetch/types.js'
-import { Readability } from '@mozilla/readability'
 import { session } from 'electron'
-import { parseHTML } from 'linkedom'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import TurndownService from 'turndown'
 import * as z from 'zod'
 import { messageOf } from '../../../shared/core/guards.js'
 import { truncateText } from '../../../shared/core/text.js'
@@ -346,38 +343,63 @@ const discardedTags = new Set([
   'audio',
 ])
 
-const converter = new TurndownService({
-  headingStyle: 'atx',
-  codeBlockStyle: 'fenced',
-  bulletListMarker: '-',
-}).remove((node) => discardedTags.has(node.nodeName.toLowerCase()))
+type HtmlPipeline = {
+  parseHTML: typeof import('linkedom').parseHTML
+  Readability: typeof import('@mozilla/readability').Readability
+  converter: import('turndown')
+}
 
-// Turndown has no table rule: without this, a table arrives as cells on separate paragraphs
-converter.addRule('table', {
-  filter: 'table',
-  replacement: (_content, table) => {
-    // Turndown's NodeList is array-like, not iterable, so it cannot be spread
-    const rows = Array.from(table.querySelectorAll('tr')).map((row) =>
-      Array.from(row.querySelectorAll('th, td')).map((cell) =>
-        (cell.textContent ?? '').replace(/\s+/g, ' ').trim().replaceAll('|', '\\|'),
-      ),
-    )
+let htmlPipelinePromise: Promise<HtmlPipeline> | undefined
 
-    if (!rows.length) {
-      return ''
+/** Defers loading linkedom, Readability, and Turndown until web_fetch actually parses HTML. */
+const loadHtmlPipeline = (): Promise<HtmlPipeline> => {
+  htmlPipelinePromise ??= Promise.all([
+    import('linkedom'),
+    import('@mozilla/readability'),
+    import('turndown'),
+  ]).then(([linkedom, readability, turndownMod]) => {
+    const TurndownService = turndownMod.default
+    const converter = new TurndownService({
+      headingStyle: 'atx',
+      codeBlockStyle: 'fenced',
+      bulletListMarker: '-',
+    }).remove((node) => discardedTags.has(node.nodeName.toLowerCase()))
+
+    converter.addRule('table', {
+      filter: 'table',
+      replacement: (_content, table) => {
+        const rows = Array.from(table.querySelectorAll('tr')).map((row) =>
+          Array.from(row.querySelectorAll('th, td')).map((cell) =>
+            (cell.textContent ?? '').replace(/\s+/g, ' ').trim().replaceAll('|', '\\|'),
+          ),
+        )
+
+        if (!rows.length) {
+          return ''
+        }
+
+        const width = Math.max(...rows.map((row) => row.length))
+        const line = (cells: string[]) =>
+          `| ${Array.from({ length: width }, (_, index) => cells[index] ?? '').join(' | ')} |`
+        const divider = `| ${Array.from({ length: width }, () => '---').join(' | ')} |`
+
+        return `\n\n${[line(rows[0]), divider, ...rows.slice(1).map(line)].join('\n')}\n\n`
+      },
+    })
+
+    return {
+      parseHTML: linkedom.parseHTML,
+      Readability: readability.Readability,
+      converter,
     }
+  })
 
-    const width = Math.max(...rows.map((row) => row.length))
-    const line = (cells: string[]) =>
-      `| ${Array.from({ length: width }, (_, index) => cells[index] ?? '').join(' | ')} |`
-    const divider = `| ${Array.from({ length: width }, () => '---').join(' | ')} |`
+  return htmlPipelinePromise
+}
 
-    return `\n\n${[line(rows[0]), divider, ...rows.slice(1).map(line)].join('\n')}\n\n`
-  },
-})
-
-const readableHtml = (html: string, url: string) => {
+const readableHtml = async (html: string, url: string) => {
   try {
+    const { parseHTML, Readability, converter } = await loadHtmlPipeline()
     const { document } = parseHTML(withAbsoluteBase(html, url))
     // Readability mutates the document it is given, so the fallback is read before it runs
     const pageTitle = document.title
@@ -529,7 +551,7 @@ export const webFetchModule = defineTool({
       )
     }
 
-    const extracted = html ? readableHtml(decoded, finalUrl) : { title: '', text: decoded }
+    const extracted = html ? await readableHtml(decoded, finalUrl) : { title: '', text: decoded }
     const head = [
       `URL: ${finalUrl}`,
       extracted.title ? `Title: ${extracted.title}` : '',

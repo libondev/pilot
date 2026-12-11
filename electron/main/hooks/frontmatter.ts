@@ -1,6 +1,6 @@
-import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
+import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import type { HookMatcherGroup } from '../../../shared/hooks/types.js'
-import { parseFrontmatter } from '@earendil-works/pi-coding-agent'
+import { parseFrontmatter } from '../frontmatter.js'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'

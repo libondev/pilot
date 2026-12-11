@@ -2,6 +2,7 @@ import type { FileState, Settings } from '../../shared/settings/settings-schema.
 import type { ZoomPercent } from '../../shared/settings/zoom.js'
 import type { AppLocale } from '../i18n/locales.js'
 import type { Router } from 'vue-router'
+import { isNil } from 'pxd/utils/is'
 import { computed, readonly, ref } from 'vue'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { errorText } from '../i18n/errors.js'
@@ -208,7 +209,7 @@ export const trackLastRoute = (router: Router) => {
   let firstNavigation = true
 
   const write = () => {
-    if (pending === undefined) {
+    if (isNil(pending)) {
       return
     }
 

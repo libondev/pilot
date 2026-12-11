@@ -12,12 +12,14 @@ import type {
   ChatMessageOp,
   ChatModelRef,
   ChatPart,
+  ChatQueuedPrompt,
   ChatRollbackRestore,
   ChatSessionState,
   ChatSessionSummary,
 } from '../../../shared/chat/chat.js'
+import { isNil } from 'pxd/utils/is'
 import { escapePlainTextAsHtml, mentionHtmlToText } from 'pxd/utils/mention-html'
-import { computed, readonly, ref, watch } from 'vue'
+import { computed, readonly, ref, shallowRef, watch } from 'vue'
 import {
   clampEffortLevel,
   defaultChatEffort,
@@ -31,12 +33,11 @@ import {
 import { AppError } from '../../../shared/core/app-error.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
-import { plain } from '../../ipc/plain.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 import { availableModels, modelEffortLabelsOf, modelEffortLevelsOf } from './catalog.js'
 import { draftContainerOf, forgetDraft, moveDraft } from './drafts.js'
 import { ensureImage } from './images.js'
-import { clearRequestError, rememberLastChat } from './state.js'
+import { rememberLastChat, requestError } from './state.js'
 
 /**
  * A chat page owns one of these and releases it on unmount; app-wide lists live in the sibling modules.
@@ -44,22 +45,21 @@ import { clearRequestError, rememberLastChat } from './state.js'
 
 export type ChatAttachment = ChatImage & { id: string }
 
-export type ChatQueueItem = {
-  id: string
-  /** What the model is sent, already expanded. */
-  text: string
-  /** The box's shorthand when it differs from `text`: a `/` command and its arguments. */
-  display?: string
-  images: readonly ChatImage[]
-}
-
 /** The events a page applies itself; the ones about the lists are handled app-wide. */
-export type ChatSessionEvent = Extract<
+type ChatSessionEvent = Extract<
   ChatEvent,
   { type: 'session' | 'messages' | 'run' | 'delta' | 'part' }
 >
 
 const instances = new Set<ReturnType<typeof createChatSession>>()
+
+/**
+ * The conversation this window shows: a page opens one at a time, and the title bar reads the same
+ * instance the page does, so it needs no copy of its own.
+ */
+const current = shallowRef<ReturnType<typeof createChatSession> | null>(null)
+
+export const useCurrentChatSession = () => current
 
 const DRAFT_SAVE_DELAY = 400
 
@@ -71,6 +71,21 @@ const withPart = (state: ChatSessionState, part: ChatPart): ChatSessionState => 
   parts: state.parts.some((entry) => entry.id === part.id)
     ? state.parts.map((entry) => (entry.id === part.id ? part : entry))
     : [...state.parts, part],
+})
+
+/**
+ * A push repeats the pause the renderer already holds. Every event crosses IPC, so the clone is a new
+ * object even when nothing changed, and a form reading the questions would reset on each push.
+ */
+const keepPauses = (before: ChatSessionState, after: ChatSessionState): ChatSessionState => ({
+  ...after,
+  questionnaire:
+    before.questionnaire?.requestId === after.questionnaire?.requestId
+      ? before.questionnaire
+      : after.questionnaire,
+  pause: before.pause?.requestId === after.pause?.requestId ? before.pause : after.pause,
+  approval:
+    before.approval?.requestId === after.approval?.requestId ? before.approval : after.approval,
 })
 
 /** A remembered model whose provider is gone is dropped; one that lost its key still comes back. */
@@ -126,11 +141,22 @@ const draftState = (
   revision: 0,
   streaming: false,
   compacting: false,
+  queue: [],
   parts: [],
 })
 
 export const createChatSession = () => {
-  const state = ref<ChatSessionState | null>(null)
+  const state = shallowRef<ChatSessionState | null>(null)
+  // Decoupled from `state` so 30Hz streaming deltas only re-render parts, not the whole chat page.
+  const liveParts = shallowRef<readonly ChatPart[]>([])
+
+  watch(
+    state,
+    (next) => {
+      liveParts.value = next?.parts ?? []
+    },
+    { flush: 'sync' },
+  )
   /** The open conversation has no stored session yet; its first message creates one. */
   const draft = ref(false)
   const loading = ref(false)
@@ -141,7 +167,6 @@ export const createChatSession = () => {
   const stopMode = ref<ChatAbortMode>('now')
   // A failure of the call itself (transport, IPC), not of the run: the run reports inside `state`.
   const error = ref('')
-  const queue = ref<readonly ChatQueueItem[]>([])
   const composerText = ref('')
   /** The box's mention HTML, chips included; `composerText` is what it converts to. */
   const composerHtml = ref('')
@@ -170,13 +195,19 @@ export const createChatSession = () => {
   const chat = computed(() => state.value)
   const streaming = computed(() => state.value?.streaming ?? false)
   const compacting = computed(() => state.value?.compacting ?? false)
-  const parts = computed<readonly ChatPart[]>(() => state.value?.parts ?? [])
+  /** The session's queue lives in the main process, so a page leaving cannot strand it in a draft. */
+  const queue = computed<readonly ChatQueuedPrompt[]>(() => state.value?.queue ?? [])
+  const parts = computed<readonly ChatPart[]>(() => liveParts.value)
   const replyId = computed(() => state.value?.replyId)
   const todos = computed(() => state.value?.session.todos ?? [])
   const effort = computed<ChatEffortLevel>(() => state.value?.session.effort ?? defaultChatEffort)
   const questionnaire = computed(() => state.value?.questionnaire)
   const pause = computed(() => state.value?.pause)
   const approval = computed(() => state.value?.approval)
+  /** A run parked on the user sends nothing: silence is the pause, not a lost stream. */
+  const waitingForUser = computed(() =>
+    Boolean(questionnaire.value || pause.value || approval.value),
+  )
   const editing = computed(() => Boolean(composerEdit.value))
   /** The stops the open conversation's model declares; empty means no effort slider. */
   const effortLevels = computed(() => modelEffortLevelsOf(state.value?.session.model))
@@ -242,11 +273,11 @@ export const createChatSession = () => {
       return
     }
 
-    state.value = next
+    state.value = keepPauses(latest, next)
   }
 
   const disarmWatchdog = () => {
-    if (stallTimer !== undefined) {
+    if (!isNil(stallTimer)) {
       clearTimeout(stallTimer)
       stallTimer = undefined
     }
@@ -268,7 +299,7 @@ export const createChatSession = () => {
         return
       }
 
-      if (Date.now() - lastEventAt >= STALL_MS) {
+      if (Date.now() - lastEventAt >= STALL_MS && !waitingForUser.value) {
         lastEventAt = Date.now()
         void resync()
       }
@@ -282,7 +313,7 @@ export const createChatSession = () => {
   // --- draft saving -------------------------------------------------------------------------------
 
   const takePendingSave = () => {
-    if (saveTimer !== undefined) {
+    if (!isNil(saveTimer)) {
       clearTimeout(saveTimer)
       saveTimer = undefined
     }
@@ -302,7 +333,7 @@ export const createChatSession = () => {
 
     // A failed save is not worth interrupting typing for: the next keystroke queues another attempt.
     void api.chat
-      .saveDraft(save.id, save.html, save.containerId, save.agentId, plain(save.model))
+      .saveDraft(save.id, save.html, save.containerId, save.agentId, save.model)
       .catch(() => undefined)
   }
 
@@ -331,7 +362,7 @@ export const createChatSession = () => {
       model: current.session.model,
     }
 
-    if (saveTimer !== undefined) {
+    if (!isNil(saveTimer)) {
       clearTimeout(saveTimer)
     }
 
@@ -484,10 +515,25 @@ export const createChatSession = () => {
     return next
   }
 
+  const applySnapshot = (snapshot: ChatSessionState) => {
+    const latest = state.value
+
+    // Never overwrite a newer event stream (parts or fast-settled completion/error) with an older snapshot.
+    if (
+      latest &&
+      latest.session.id === snapshot.session.id &&
+      latest.revision > snapshot.revision
+    ) {
+      return
+    }
+
+    state.value = snapshot
+  }
+
   const handleEvent = (event: ChatSessionEvent) => {
     const current = state.value
 
-    if (!current || current.session.id !== event.sessionId) {
+    if (!current || current.session.id !== event.sessionId || event.revision <= current.revision) {
       return
     }
 
@@ -517,7 +563,11 @@ export const createChatSession = () => {
     }
 
     if (event.type === 'run') {
-      state.value = { ...current, ...event.run, revision: event.revision }
+      state.value = keepPauses(current, {
+        ...current,
+        ...event.run,
+        revision: event.revision,
+      })
 
       // The only report that cannot be stale, so it clears a mark the main process may have missed
       if (current.streaming && !event.run.streaming && focusedId.value === current.session.id) {
@@ -528,21 +578,22 @@ export const createChatSession = () => {
     }
 
     if (event.type === 'part') {
-      state.value = { ...withPart(current, event.part), revision: event.revision }
+      const nextParts = withPart(current, event.part).parts
+      current.parts = nextParts
+      current.revision = event.revision
+      liveParts.value = nextParts
 
       return
     }
 
-    // A delta is appended; the next run event re-sends the authoritative parts and fixes ordering.
-    state.value = {
-      ...current,
-      revision: event.revision,
-      parts: current.parts.map((part) =>
-        part.id === event.partId && (part.type === 'text' || part.type === 'thinking')
-          ? { ...part, text: part.text + event.delta }
-          : part,
-      ),
-    }
+    const nextParts = liveParts.value.map((part) =>
+      part.id === event.partId && (part.type === 'text' || part.type === 'thinking')
+        ? { ...part, text: part.text + event.delta }
+        : part,
+    )
+    current.parts = nextParts
+    current.revision = event.revision
+    liveParts.value = nextParts
   }
 
   // --- focus --------------------------------------------------------------------------------------
@@ -571,8 +622,6 @@ export const createChatSession = () => {
     flushComposerSave()
     dropEdit()
     clearAttachments()
-    // The queue is local to this page and would otherwise drain into the conversation opened next
-    queue.value = []
 
     const generation = (openGeneration += 1)
     const draftContainer = draftContainerOf(id)
@@ -588,7 +637,7 @@ export const createChatSession = () => {
     }
 
     error.value = ''
-    clearRequestError()
+    requestError.value = ''
 
     try {
       const images = api.chat.draftImages(id).catch(() => [])
@@ -663,7 +712,7 @@ export const createChatSession = () => {
     openGeneration += 1
     loading.value = false
     error.value = ''
-    clearRequestError()
+    requestError.value = ''
     focus(id)
   }
 
@@ -673,14 +722,19 @@ export const createChatSession = () => {
     }
 
     const generation = openGeneration
-    const next = await api.chat.get(id).catch(() => undefined)
+    let next: ChatSessionState | null
+
+    try {
+      next = await api.chat.get(id)
+    } catch {
+      return
+    }
+
     const current = state.value
 
-    // A run in flight is ahead of the store; a draft's text lives in the box, not the store
     if (
       generation !== openGeneration ||
       !current ||
-      next === undefined ||
       current.session.id !== id ||
       current.streaming ||
       draft.value
@@ -722,48 +776,6 @@ export const createChatSession = () => {
 
   // --- sending ------------------------------------------------------------------------------------
 
-  /** True once the run ends; after `ms` it reads the state back and answers whether it did. */
-  const streamingSettled = (ms = 15_000) =>
-    new Promise<boolean>((resolve) => {
-      if (!streaming.value) {
-        resolve(true)
-
-        return
-      }
-
-      let done = false
-
-      const finish = (settled: boolean) => {
-        if (done) {
-          return
-        }
-
-        done = true
-        clearTimeout(timer)
-        stop()
-        resolve(settled)
-      }
-
-      const stop = watch(streaming, (value) => {
-        if (!value) {
-          finish(true)
-        }
-      })
-
-      const timer = setTimeout(() => {
-        void resync().finally(() => finish(!streaming.value))
-      }, ms)
-    })
-
-  /** Resolves after as many windows as the run needs: a graceful stop waits on the model. */
-  const runSettled = async () => {
-    let settled = !streaming.value
-
-    while (!settled) {
-      settled = await streamingSettled()
-    }
-  }
-
   const handOverBox = (current: ChatSessionState) => {
     composerText.value = ''
     composerHtml.value = ''
@@ -777,7 +789,7 @@ export const createChatSession = () => {
         '',
         current.session.containerId,
         current.session.agentId,
-        plain(current.session.model),
+        current.session.model,
       )
       .catch(() => undefined)
   }
@@ -786,14 +798,9 @@ export const createChatSession = () => {
   const send = async (
     value: string,
     html = '',
-    fromQueue = false,
-    queued: readonly ChatImage[] = [],
-    fromSuggestion = false,
-    /** The box was already handed over for this message, so a failed send has to put it back. */
-    handedOver = false,
-    /** The box's shorthand, when it differs from `value`: a `/` command and its expansion. */
-    display = '',
+    options: { fromSuggestion?: boolean; immediate?: boolean } = {},
   ): Promise<string | null> => {
+    const { fromSuggestion = false, immediate = false } = options
     // An edit reads the prompt's images back before it starts; sending first would drop them
     if (composerEdit.value) {
       await editImagesReady
@@ -806,61 +813,54 @@ export const createChatSession = () => {
 
     const current = state.value
     const model = current?.session.model
-    // A queued item comes out of a ref, and its arrays are Proxies the IPC clone cannot copy; a chip
-    // is not the box, so it leaves the draft and pictures alone.
-    const images = fromSuggestion
-      ? []
-      : payloadImages(fromQueue || handedOver ? queued : composerImages.value)
+    // A chip is not the box, so it leaves the draft and pictures alone.
+    const images = fromSuggestion ? [] : payloadImages(composerImages.value)
     // The model reads the expanded `value`; the reader's shorthand rides along for the bubble.
-    const shown = (display || (html ? mentionHtmlToText(html) : '')).trim()
+    const shown = html ? mentionHtmlToText(html).trim() : ''
 
     // A run cannot start without a model, so a draft needs one picked before its first message
     if (!api || !current || !model || (!value.trim() && !images.length)) {
       return null
     }
 
-    // While streaming, the send mode chooses between queuing and stopping the run first; a message
-    // typed while an interject waits for its thought joins the queue instead of racing it.
+    // While streaming, a prompt joins the queue by default and interjects on demand; a message typed
+    // while a graceful stop waits for its thought still joins the queue instead of racing it.
     if (current.streaming) {
-      if (appSettings.value.sendMode === 'interject' && !waitingForThought.value) {
-        // The box hands over before the wait: a second click would otherwise send it twice.
-        if (!fromQueue && !fromSuggestion && !handedOver) {
-          handOverBox(current)
-        }
+      const interject = immediate && !waitingForThought.value
 
-        const accepted = await abort('afterThinking')
-
-        // A stop nobody took is a run this page no longer hears; reading the state back settles it
-        if (!accepted && streaming.value) {
-          fail(new AppError('chat.busy'))
-
-          if (!fromQueue && !fromSuggestion && !handedOver) {
-            setComposer(html ? mentionHtmlToText(html) : value, html)
-            addAttachments(images)
-          }
-
-          return null
-        }
-
-        await runSettled()
-
-        return send(value, html, fromQueue, images, fromSuggestion, true, shown)
+      // The box hands over before the call: a second click must not queue the same prompt twice, and
+      // the stored draft must not keep text that now lives in the queue
+      if (!fromSuggestion) {
+        handOverBox(current)
       }
 
-      queue.value = [
-        ...queue.value,
-        {
-          id: crypto.randomUUID(),
-          text: value.trim(),
-          ...(shown ? { display: shown } : {}),
-          images,
-        },
-      ]
+      try {
+        if (interject) {
+          const stoppingRun = await api.chat.interject(
+            current.session.id,
+            value.trim(),
+            images,
+            shown || undefined,
+          )
 
-      // A queued item never was in the box: clearing it would wipe what the user is typing meanwhile
-      if (!fromQueue) {
-        setComposer('')
-        clearAttachments(true)
+          // The stop waits for the thought; the run's end clears this through `streaming`
+          if (stoppingRun && streaming.value) {
+            stopping.value = true
+            stopMode.value = 'afterThinking'
+          }
+        } else {
+          await api.chat.enqueue(current.session.id, value.trim(), images, shown || undefined)
+        }
+      } catch (cause) {
+        fail(cause)
+
+        // The box was cleared for this prompt; a keystroke since then keeps the newer text
+        if (!fromSuggestion && !composerHtml.value && !composerImages.value.length) {
+          setComposer(html ? mentionHtmlToText(html) : value, html)
+          addAttachments(images)
+        }
+
+        return null
       }
 
       return null
@@ -883,7 +883,7 @@ export const createChatSession = () => {
         composerHtml.value = ''
         clearAttachments(true)
         composerEdit.value = undefined
-        state.value = snapshot
+        applySnapshot(snapshot)
 
         return snapshot.session.id
       } catch (cause) {
@@ -895,7 +895,7 @@ export const createChatSession = () => {
 
     const wasDraft = draft.value
 
-    if (!fromQueue && !fromSuggestion && !handedOver) {
+    if (!fromSuggestion) {
       // The box clears as the message leaves, and the stored copy has to go with it: a queued save
       // would write the sent text back.
       handOverBox(current)
@@ -914,7 +914,7 @@ export const createChatSession = () => {
             current.session.id,
             current.session.containerId,
             current.session.agentId,
-            plain(model),
+            model,
             current.session.effort,
             value,
             images,
@@ -923,26 +923,17 @@ export const createChatSession = () => {
         : await api.chat.send(current.session.id, value, images, shown || undefined)
 
       draft.value = false
-      // The draft is a stored conversation now: the next empty page needs an id of its own
       forgetDraft(current.session.id)
-
-      const latest = state.value
-
-      // The reply can land after the first delta; a higher revision means that delta is newer
-      const ahead =
-        latest?.session.id === snapshot.session.id && latest.revision > snapshot.revision
-
-      state.value =
-        ahead && latest ? { ...snapshot, revision: latest.revision, parts: latest.parts } : snapshot
+      applySnapshot(snapshot)
 
       return snapshot.session.id
     } catch (cause) {
       fail(cause)
       state.value = current
       draft.value = wasDraft
-      // The text left the box before the call, so a failed send must not lose it; a chip never took the
-      // box, and a queued item returns to the queue, so neither is put back here.
-      if (!fromSuggestion && (!fromQueue || handedOver)) {
+      // The text left the box before the call, so a failed send must not lose it; a chip never took
+      // the box, so it is not put back here.
+      if (!fromSuggestion) {
         setComposer(html ? mentionHtmlToText(html) : value, html)
         addAttachments(images)
       }
@@ -979,7 +970,7 @@ export const createChatSession = () => {
     }
 
     try {
-      // The answer is whether a run took the stop; `runSettled` waits for the next state event.
+      // The answer is whether a run took the stop; its end arrives as the next state event.
       if (await api.chat.abort(current.session.id, mode)) {
         return true
       }
@@ -1002,13 +993,13 @@ export const createChatSession = () => {
 
   const regenerate = () =>
     forCurrent(async (current, bridge) => {
-      state.value = await bridge.chat.regenerate(current.session.id)
+      applySnapshot(await bridge.chat.regenerate(current.session.id))
       error.value = ''
     })
 
   const continueReply = () =>
     forCurrent(async (current, bridge) => {
-      state.value = await bridge.chat.continueReply(current.session.id)
+      applySnapshot(await bridge.chat.continueReply(current.session.id))
       error.value = ''
     })
 
@@ -1071,7 +1062,7 @@ export const createChatSession = () => {
     }
 
     try {
-      await api.chat.answerQuestion(requestId, plain(answers))
+      await api.chat.answerQuestion(requestId, answers)
       error.value = ''
     } catch (cause) {
       fail(cause)
@@ -1180,11 +1171,11 @@ export const createChatSession = () => {
             composerHtml.value,
             current.session.containerId,
             current.session.agentId,
-            plain(model),
+            model,
           )
           .catch(() => undefined)
       } else {
-        state.value = await api.chat.setModel(current.session.id, plain(model))
+        state.value = await api.chat.setModel(current.session.id, model)
 
         // A session has one effort field, not one per model, so the level is written here
         if (current.session.effort !== nextEffort) {
@@ -1222,9 +1213,7 @@ export const createChatSession = () => {
     // The file's model applies to this draft only, never to the app-wide default; an unknown model is
     // left alone rather than naming a provider the request could not reach.
     const appliesModel =
-      agent?.model !== null &&
-      agent?.model !== undefined &&
-      availableModels.value.some((entry) => sameModel(entry, agent.model!))
+      !isNil(agent?.model) && availableModels.value.some((entry) => sameModel(entry, agent.model!))
     const model = appliesModel ? agent.model : current.session.model
 
     state.value = {
@@ -1240,13 +1229,7 @@ export const createChatSession = () => {
     void setSetting('chatAgent', next ?? '')
     // Written now rather than with the next keystroke: a pick is all this draft may ever hold
     void api?.chat
-      .saveDraft(
-        current.session.id,
-        composerHtml.value,
-        current.session.containerId,
-        next,
-        plain(model),
-      )
+      .saveDraft(current.session.id, composerHtml.value, current.session.containerId, next, model)
       .catch(() => undefined)
   }
 
@@ -1272,7 +1255,7 @@ export const createChatSession = () => {
         composerHtml.value,
         containerId,
         agentId,
-        plain(current.session.model),
+        current.session.model,
       )
       .catch(() => undefined)
   }
@@ -1360,48 +1343,60 @@ export const createChatSession = () => {
     }
   }
 
-  const removeQueued = (id: string) => {
-    queue.value = queue.value.filter((item) => item.id !== id)
-  }
+  const removeQueued = async (id: string) => {
+    const current = state.value
 
-  const editQueued = (id: string) => {
-    const item = queue.value.find((entry) => entry.id === id)
-
-    if (!item) {
+    if (!api || !current) {
       return
     }
 
-    queue.value = queue.value.filter((entry) => entry.id !== id)
-    dropEdit()
-    setComposer(item.display ?? item.text)
-    addAttachments(item.images)
+    try {
+      await api.chat.removeQueued(current.session.id, id)
+    } catch (cause) {
+      fail(cause)
+    }
+  }
+
+  const editQueued = async (id: string) => {
+    const current = state.value
+
+    if (!api || !current) {
+      return
+    }
+
+    try {
+      const item = await api.chat.takeQueued(current.session.id, id)
+
+      if (!item) {
+        return
+      }
+
+      dropEdit()
+      setComposer(item.display ?? item.text)
+      addAttachments(item.images)
+    } catch (cause) {
+      fail(cause)
+    }
   }
 
   const sendQueuedNow = async (id: string) => {
-    const item = queue.value.find((entry) => entry.id === id)
+    const current = state.value
 
-    if (!item) {
+    if (!api || !current) {
       return
     }
 
-    if (!streaming.value) {
-      // Only a failed send leaves a queue with no run to cut, and it has to be drained by hand
-      queue.value = queue.value.filter((entry) => entry.id !== id)
+    try {
+      const stoppingRun = await api.chat.sendQueuedNow(current.session.id, id)
 
-      if (
-        !(await send(item.text, '', true, item.images, false, false, item.display)) &&
-        !streaming.value
-      ) {
-        queue.value = [item, ...queue.value]
+      // Sending it stops the run in the main process; this only mirrors the stop on the button
+      if (stoppingRun && streaming.value) {
+        stopping.value = true
+        stopMode.value = 'afterThinking'
       }
-
-      return
+    } catch (cause) {
+      fail(cause)
     }
-
-    // It becomes the head so the run's end picks it first; `send` would queue it again
-    queue.value = [item, ...queue.value.filter((entry) => entry.id !== id)]
-
-    await abort('afterThinking')
   }
 
   // --- lifecycle ----------------------------------------------------------------------------------
@@ -1433,62 +1428,18 @@ export const createChatSession = () => {
     { immediate: true },
   )
 
-  // One message per run, in send order; `draining` keeps a failed send from re-entering the loop
-  let draining = false
-
-  const stopQueue = watch(
-    streaming,
-    async (value, was) => {
-      if (!was || value || draining || !queue.value.length) {
-        return
-      }
-
-      draining = true
-
-      try {
-        while (queue.value.length && !streaming.value) {
-          const [next] = queue.value
-
-          queue.value = queue.value.slice(1)
-
-          if (await send(next.text, '', true, next.images, false, false, next.display)) {
-            continue
-          }
-
-          // A send that queued the item itself leaves the run streaming; only a real failure is put back
-          if (!streaming.value) {
-            queue.value = [next, ...queue.value]
-          }
-
-          break
-        }
-      } finally {
-        draining = false
-      }
-    },
-    { flush: 'post' },
-  )
-
   const release = () => {
     instances.delete(session)
+
+    if (current.value === session) {
+      current.value = null
+    }
+
     stopRemember()
     stopWatchdog()
     clearTimeout(stopTimer)
     disarmWatchdog()
-    stopQueue()
     document.removeEventListener('visibilitychange', onVisible)
-
-    // Queued texts never reached the store, and the page that would have sent them is gone; they go
-    // back into the draft for the next open.
-    if (queue.value.length) {
-      setComposer(
-        [...queue.value.map((item) => item.display ?? item.text), composerText.value]
-          .filter(Boolean)
-          .join('\n'),
-      )
-      addAttachments(queue.value.flatMap((item) => item.images))
-      queue.value = []
-    }
 
     focus(null)
     flushComposerSave()
@@ -1504,7 +1455,7 @@ export const createChatSession = () => {
     switching: readonly(switching),
     waitingForThought,
     error: readonly(error),
-    queue: readonly(queue),
+    queue,
     streaming,
     compacting,
     parts,
@@ -1556,6 +1507,7 @@ export const createChatSession = () => {
   }
 
   instances.add(session)
+  current.value = session
 
   return session
 }

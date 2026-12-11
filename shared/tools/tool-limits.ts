@@ -10,9 +10,9 @@ export const toolLimitDefaults = {
 
 /** What the form will accept, and what a hand-edited file is clamped to. */
 export const toolLimitBounds = {
-  maxRounds: { min: 1, max: 200 },
-  maxCalls: { min: 1, max: 1000 },
-  maxExtensions: { min: 0, max: 10 },
+  maxRounds: { min: 1, max: 512 },
+  maxCalls: { min: 1, max: 1024 },
+  maxExtensions: { min: 0, max: 12 },
 } as const
 
 export type ToolLimit = keyof typeof toolLimitBounds

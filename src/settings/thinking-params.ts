@@ -1,5 +1,6 @@
 import type { ProviderThinkingParams } from '../../shared/providers/model-provider-schema.js'
 import type { ThinkingFormatPreset } from '../../shared/providers/thinking-params.js'
+import { isNil } from 'pxd/utils/is'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { thinkingParamLevels } from '../../shared/providers/model-provider-schema.js'
@@ -32,7 +33,7 @@ export const useThinkingFormatOptions = () => {
  * parameters it reproduces, or `custom`. A configuration saved before the select still reads back.
  */
 export const thinkingFormatIdOf = (params: ProviderThinkingParams | undefined): string => {
-  if (!params || thinkingParamLevels.every((level) => params[level] === undefined)) {
+  if (!params || thinkingParamLevels.every((level) => isNil(params[level]))) {
     return 'auto'
   }
 

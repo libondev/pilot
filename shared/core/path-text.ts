@@ -7,6 +7,8 @@ export const toPosixPath = (value: string) => value.replace(/\\/g, '/')
 /** The meaningful segments of a path, whichever separator family it uses. */
 export const pathSegmentsOf = (value: string) => value.split(/[\\/]+/).filter(Boolean)
 
+export const stripTrailingSeparators = (value: string) => value.replace(/[\\/]+$/, '')
+
 /** A drive-letter path as Windows writes it: `C:\dir` or `C:/dir`. */
 export const isDrivePath = (value: string) => /^[a-z]:[\\/]/i.test(value)
 

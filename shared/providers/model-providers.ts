@@ -25,7 +25,7 @@ import {
 // and shared. The key referenced by `credentialId` lives in secrets.json and never appears here.
 const modelProvidersFileName = 'providers.json'
 
-export type ModelProvidersFile = {
+type ModelProvidersFile = {
   version: 1
   providers: Record<string, ModelProviderConfig>
 }
@@ -190,6 +190,15 @@ const parseModel = (value: unknown): ModelDefinition => {
   const thinkingLevelAliases = parseThinkingLevelAliases(value.thinkingLevelAliases, levels)
   const cost = parseCostRates(value.cost)
   const modalities = parseModalities(value.modalities)
+  // Read as a stop of its own, but only one this model declared: a default it cannot reach would
+  // contradict the slider, and the request would be clamped to a level the file never named.
+  const declaredDefault =
+    typeof value.defaultThinkingLevel === 'string' &&
+    isChatThinkingLevel(value.defaultThinkingLevel)
+      ? value.defaultThinkingLevel
+      : undefined
+  const defaultThinkingLevel =
+    declaredDefault && levels.includes(declaredDefault) ? declaredDefault : undefined
 
   return {
     id: value.id.trim(),
@@ -201,6 +210,7 @@ const parseModel = (value: unknown): ModelDefinition => {
     ...(cost ? { cost } : {}),
     ...(levels.length > 0 ? { thinkingLevels: levels } : {}),
     ...(thinkingLevelAliases ? { thinkingLevelAliases } : {}),
+    ...(defaultThinkingLevel ? { defaultThinkingLevel } : {}),
     ...(modalities ? { modalities } : {}),
   }
 }
@@ -328,13 +338,6 @@ const parseProvider = (value: unknown): ModelProviderConfig => {
   }
 
   const { baseUrl, protocol, auth } = parseEndpoint(value)
-
-  if (value.thinkingFormat !== undefined) {
-    throw new AppError('models.provider.thinkingFormatRemoved', undefined, {
-      detail: `thinkingFormat: ${describeValue(value.thinkingFormat)}`,
-    })
-  }
-
   const thinkingParams = parseThinkingParams(value.thinkingParams)
   const headers = parseProviderHeaders(value.headers)
   const imageApi = value.imageApi

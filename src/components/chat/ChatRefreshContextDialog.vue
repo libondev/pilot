@@ -1,13 +1,11 @@
 <script setup lang="ts">
+import type { ChatSession } from '../../composables/chat/session.js'
 import { ref } from 'vue'
-import { useChatSessionContext } from '../../contexts/chat-session.js'
 
 /** The rebuild happens on the next send, which is why the caller guards against a reply in flight. */
-defineProps<{ open: boolean }>()
+const props = defineProps<{ open: boolean; session: ChatSession }>()
 
 const emit = defineEmits<{ close: [] }>()
-
-const chat = useChatSessionContext()
 
 const refreshing = ref(false)
 
@@ -19,7 +17,7 @@ const apply = async () => {
   refreshing.value = true
 
   try {
-    await chat.refreshContext()
+    await props.session.refreshContext()
     emit('close')
   } finally {
     refreshing.value = false

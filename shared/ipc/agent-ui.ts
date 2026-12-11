@@ -6,7 +6,7 @@
 export type AgentUiMethod = 'snapshot' | 'query' | 'act'
 
 /** One step of a run: a component, its action and the arguments. */
-export type AgentUiStep = {
+type AgentUiStep = {
   /** The component's ref, or the name a person reads for it. */
   ref: string
   action: string

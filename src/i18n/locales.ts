@@ -3,7 +3,7 @@ export const SUPPORTED_LOCALES = ['en', 'zh-CN'] as const
 
 export type AppLocale = (typeof SUPPORTED_LOCALES)[number]
 
-export type LocalePreference = 'system' | AppLocale
+type LocalePreference = 'system' | AppLocale
 
 // English is the source language every catalog is translated from, so it also backs 'system'.
 export const DEFAULT_LOCALE: AppLocale = 'en'

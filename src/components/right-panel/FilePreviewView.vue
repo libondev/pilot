@@ -53,7 +53,13 @@ watch(() => path.value, load, { immediate: true })
 
 <template>
   <div class="size-full flex flex-col">
-    <PanelToolbar :title="path" :reveal-path="path" :busy="loading" @refresh="load" />
+    <PanelToolbar
+      :title="path"
+      :reveal-path="path"
+      :busy="loading"
+      :wrap="!file?.pdfUrl"
+      @refresh="load"
+    />
 
     <div class="min-h-0 flex-1 flex flex-col">
       <div v-if="loading" class="flex flex-1 items-center justify-center">
@@ -63,8 +69,16 @@ watch(() => path.value, load, { immediate: true })
       <PAlert v-else-if="failure" variant="error" :text="failure" class="mx-2 mbs-2" />
 
       <template v-else-if="file">
+        <iframe
+          v-if="file.pdfUrl"
+          :key="file.pdfUrl"
+          :src="file.pdfUrl"
+          :title="file.name"
+          class="size-full border-0"
+        />
+
         <PAlert
-          v-if="file.binary"
+          v-else-if="file.binary"
           variant="warning"
           class="mx-2 mbs-2"
           :text="t('rightPanel.binary')"

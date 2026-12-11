@@ -9,7 +9,7 @@ import type {
 import type { FileState } from '../../../shared/settings/settings-schema.js'
 import { statSync } from 'node:fs'
 import path from 'node:path'
-import { isRecord, messageOf } from '../../../shared/core/guards.js'
+import { messageOf } from '../../../shared/core/guards.js'
 import { emptyHooksConfig } from '../../../shared/hooks/config-schema.js'
 import {
   hooksFile,
@@ -85,17 +85,9 @@ const workspaceWarnings = (): string[] =>
 export const trustedRoots = (): string[] => {
   const value = currentSettings()[settingsKeys.hooks.trustedWorkspaces]
 
-  if (Array.isArray(value)) {
-    return value.filter((entry): entry is string => typeof entry === 'string').map(normalizeRoot)
-  }
-
-  if (isRecord(value)) {
-    return Object.entries(value)
-      .filter(([, trusted]) => trusted === true)
-      .map(([root]) => normalizeRoot(root))
-  }
-
-  return []
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string').map(normalizeRoot)
+    : []
 }
 
 export const rememberRoots = (incoming: readonly string[]) => {
@@ -105,7 +97,7 @@ export const rememberRoots = (incoming: readonly string[]) => {
 }
 
 /** Every root this process has touched: what the settings UI lists, never what a dispatch runs. */
-export const knownRoots = (): string[] => [...seenRoots]
+const knownRoots = (): string[] => [...seenRoots]
 
 const workspaceSources = (
   roots: readonly string[],
@@ -130,7 +122,7 @@ const workspaceSources = (
 }
 
 /** `roots` scopes project/local layers to the session issuing the event; user hooks always apply. */
-export const mergedConfig = (roots: readonly string[]): HookConfig =>
+const mergedConfig = (roots: readonly string[]): HookConfig =>
   mergeHookSources([
     { source: 'user', config: globalStore.get().value.config },
     ...workspaceSources(roots),
@@ -225,5 +217,3 @@ export const untrustedWithHooks = (incoming: readonly string[]): string[] => {
   untrustedChecks.set(key, untrusted)
   return untrusted
 }
-
-export const warnOnce = (message: string) => logWarn('hooks', message)

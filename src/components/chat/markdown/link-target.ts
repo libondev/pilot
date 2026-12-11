@@ -2,7 +2,7 @@ import type { WorkspaceRoot } from '../../../../shared/chat/chat.js'
 import { filePathOfUrl, fileUrlOf, linkFilePath } from './file-link.js'
 
 /** What a markdown link opens: a file in the panel, or a page in Pilot's browser. */
-export type LinkTarget =
+type LinkTarget =
   | { kind: 'file'; path: string; href?: string }
   | { kind: 'url'; url: string; href: string }
 

@@ -16,12 +16,6 @@ export const availableModels = computed(() =>
   catalog.value.models.filter((model) => model.available),
 )
 
-/** The models `generate_image` can draw with; kept apart because no chat can switch to one. */
-// `?? []`: a renderer hot-reloaded over an older main process has no list to read yet
-export const availableImageModels = computed(() =>
-  (catalog.value.imageModels ?? []).filter((model) => model.available),
-)
-
 const modelChoiceOf = (model: ChatModelRef | null | undefined) =>
   model && catalog.value.models.find((entry) => sameModel(entry, model))
 

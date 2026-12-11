@@ -9,6 +9,8 @@
   "chat": {
     "newChat": "新建对话",
     "newChatShortcut": "新建对话（{mod}+N）",
+    "searchChats": "搜索对话",
+    "searchChatsShortcut": "搜索对话（{mod}+K）",
     "untitled": "未命名对话",
     "noSessions": "还没有对话",
     "pickModel": "选择一个模型开始对话",
@@ -16,6 +18,7 @@
     "sendConfirm": "会发送输入框里的内容，或中止正在生成的回复",
     "thinking": "思考中",
     "thought": "已思考",
+    "thoughtRedacted": "思考过程已隐藏",
     "waiting": "等待模型响应…",
     "effort": {
       "label": "思考强度"
@@ -33,6 +36,7 @@
     "unarchive": "恢复对话",
     "archivedNotice": "这是已归档的对话，恢复后才能继续",
     "showArchived": "显示已归档的对话",
+    "archived": "已归档",
     "deleteChat": "删除对话",
     "deleteChatDescription": "将永久删除该对话及其全部消息，且无法恢复",
     "tocLabel": "跳转到提问",
@@ -49,6 +53,8 @@
     "regenerateTitle": "重新生成标题",
     "regeneratingTitle": "正在生成标题…",
     "renameWorkspace": "重命名工作区",
+    "pinWorkspace": "置顶工作区",
+    "unpinWorkspace": "取消置顶",
     "removeWorkspace": "移除工作区",
     "removeWorkspaceHint": "从侧边栏移除该工作区，其中的对话会移到「默认工作区」",
     "addWorkspaceRoot": "添加文件夹到工作区…",
@@ -58,11 +64,7 @@
     "removeWorkspaceRootHint": "文件夹及其中的文件仍保留在磁盘上",
     "workspaceMissing": "这个文件夹已不存在，其中的对话仍可读取",
     "workspaceSwitch": {
-      "change": "切换工作区",
-      "locked": "会话开始后工作区不可更改",
-      "replaceTitle": "该工作区有未发送的草稿",
-      "replaceDescription": "切换到「{name}」会替换该草稿",
-      "replaceAction": "替换并切换"
+      "change": "切换工作区"
     },
     "status": {
       "running": "运行中",
@@ -79,7 +81,6 @@
     "configure": "打开设置",
     "interrupted": "这条回复因应用意外关闭而中断，以上是最后一次保存的快照",
     "stopped": "你停止了这条回复",
-    "tokens": "{count}",
     "contextUsage": "{used} / {limit} · 已用 {percent}%",
     "contextUsageEstimated": "≈ {used} / {limit} · 已用 {percent}%",
     "contextUsageUnknown": "0 / {limit}",
@@ -94,7 +95,6 @@
       "estimated": "这是上次压缩后的估算值，收到下一条回复后会换成实测值",
       "details": "上下文详情",
       "compacting": "正在压缩…",
-      "compacted": "历史已压缩，消息仍保留在对话里",
       "compactNoCut": "暂时无需压缩：至少要有两轮完整对话才能折叠出新的一层",
       "compactNotWorth": "暂时无需压缩：此刻生成摘要的开销比省下的更多",
       "compactCancelled": "已停止压缩，未做任何改动",
@@ -103,19 +103,19 @@
     "duration": "{seconds} 秒",
     "durationMinutes": "{minutes} 分 {seconds} 秒",
     "durationHours": "{hours} 小时 {minutes} 分 {seconds} 秒",
+    "streamingElapsed": "已用时 {duration}",
     "steps": {
-      "count": "{count} 个步骤",
-      "tools": "{count} 次工具调用",
-      "countWithCalls": "{count} 个步骤 · {calls} 次嵌套调用",
-      "toolsWithCalls": "{count} 次工具调用 · {calls} 次嵌套",
-      "thoughts": "{count} 段思考",
-      "failed": "{count} 个失败",
-      "images": "{count} 张图片"
+      "count": "含 {count} 个步骤",
+      "tools": "含 {count} 次工具调用",
+      "countWithCalls": "含 {count} 个步骤 · {calls} 次嵌套调用",
+      "toolsWithCalls": "含 {count} 次工具调用 · {calls} 次嵌套",
+      "thoughts": "含 {count} 段思考",
+      "failed": "含 {count} 个失败",
+      "images": "含 {count} 张图片"
     },
     "media": {
       "title": "工具返回的图片",
-      "alt": "工具返回的第 {index} 张图片",
-      "more": "另有 {count} 张图片"
+      "alt": "工具返回的第 {index} 张图片"
     },
     "outputSpeed": "{rate} tok/s",
     "editMessage": "编辑消息",
@@ -156,20 +156,15 @@
     "changes": {
       "title": "本轮改动 {count} 个文件",
       "open": "查看 {path} 的改动",
-      "openFile": "打开 {path}",
-      "scope": "列表包含通过 edit、write 工具改动的文件，以及本轮 git 检测到的变化；在非 git 目录中由 shell 命令改动的文件仍不会出现在这里",
+      "scope": "只包含通过 edit、write 工具写过的文件；由 shell 命令、格式化工具或脚本改动的文件不在此列，可在「工作区变更」中查看",
       "status": {
         "created": "新增",
         "modified": "修改",
         "deleted": "删除"
       }
     },
-    "mode": {
-      "queue": "排队发送",
-      "queueDescription": "当前回复结束后自动发送",
-      "interject": "中途接话",
-      "interjectDescription": "等当前思考结束后停止并发送"
-    },
+    "stopShortcut": "停止生成（Esc）",
+    "queueShortcut": "排队发送（{mod}+Enter 立即发送）",
     "stoppingThought": "正在等待思考结束，点击立即停止",
     "hint": {
       "placeholder": "提问或描述任务，{'@'} 提及文件，/ 调用命令"
@@ -204,12 +199,17 @@
       "failed": "操作执行失败。"
     },
     "builtin": {
+      "browser": "在浏览器里验证一条界面流程，并给出证据",
       "commit": "提交当前改动，提交信息跟随仓库历史风格",
       "continue": "把当前任务推到底：先盘点剩余，再逐项做完，不再反问",
+      "customizations": "Pilot 命令、技能、Agent、Hook 与 MCP 的配置参考；创建或修复这些扩展时使用",
       "debug": "从证据出发：复现、假设、验证，再说明根因",
       "feat": "先找现有实现：优先复用仓库与社区的成熟方案，避免重复造轮子",
       "grill": "逐轮访谈需求，直到设计决策全部明确",
       "handoff": "把当前会话整理成交接文档，供新会话直接接手",
+      "init": "摸清工作区如何安装、运行和测试，并写入 AGENTS.md",
+      "learn": "把这次会话得到的经验整理成可复用的技能或规则",
+      "migrate": "把其他工具的规则、命令、技能和 Agent 迁移过来",
       "plan": "只做调研并给出实施计划，不修改任何内容",
       "ping": "以最小请求测试当前选中的模型能否正常调用",
       "refactor": "审计并重构指定功能：契约漂移、过度设计、历史债务与重复代码",
@@ -245,7 +245,6 @@
     "removeImage": "移除图片",
     "imageCount": "图片 ×{count}",
     "imageUnreadable": "{count} 张图片无法读取",
-    "imageDuplicate": "已跳过 {count} 张重复图片",
     "imageLimit": "一条消息最多 {max} 张图片，多余的已跳过",
     "imageTotal": "一条消息的图片合计最多 {max} MB，多余的已跳过",
     "imageAlt": "附件图片 {index}",
@@ -281,11 +280,8 @@
       "default": "默认模式",
       "defaultHint": "设置里启用的工具、技能和指令文件",
       "hint": "选择这条新对话使用的智能体",
-      "locked": "发送第一条消息后就固定了智能体，需要切换时请开一个新对话",
       "deleted": "已删除的智能体",
-      "loading": "正在加载智能体…",
-      "modelUnavailable": "模型不可用",
-      "modelUnavailableHint": "这个智能体指定了 {model}，但本机没有配置它，将沿用当前模型"
+      "loading": "正在加载智能体…"
     },
     "pause": {
       "title": "继续本次回复？",
@@ -361,14 +357,6 @@
       "containerMissing": "这个工作区已不存在",
       "lastWorkspaceRoot": "工作区至少需要保留一个文件夹",
       "editMissingPrompt": "这条消息不是提问，无法编辑重发",
-      "failureAuth": "服务商拒绝了这个密钥。请在设置里为 {provider} 保存新密钥",
-      "failureEndpoint": "该接口地址上没有服务商应答。请检查设置里的接口地址",
-      "failureModel": "服务商已不再提供这个模型。请换一个模型",
-      "failureNetwork": "无法连接到服务商。请检查网络后重试",
-      "failureProvider": "服务商自身出错了。稍后重发同一个提问通常可以恢复",
-      "failureQuota": "服务商表示这个密钥的余额已用尽。请到服务商处充值，或换一个模型",
-      "failureRate": "服务商正在限流这个密钥。稍等片刻再发送",
-      "failureRegion": "服务商不在此地区提供服务，请求被拒绝",
       "imageFailed": "图片模型没能画出这张图，请重试",
       "imageMissing": "这张图片已不在对话里了",
       "imagesTooLarge": "这些图片一起发送太大了，删掉一张再试",
@@ -384,7 +372,6 @@
       "importTooLarge": "文件过大，无法导入",
       "rollbackMissingPrompt": "这条消息不是提问，无法回滚到它",
       "replyNotSaved": "这条回复没能保存，已经丢失。请检查磁盘剩余空间后重新发送",
-      "runFailed": "请求失败：{message}",
       "sessionIdInvalid": "对话 ID 无效",
       "storeFailed": "Pilot 无法保存这次改动。请重试；如果反复出现，请从设置里打开日志",
       "titleFailed": "标题生成失败，请重试",
@@ -427,9 +414,7 @@
         "serversInvalid": "mcp-servers.json 需要有 \"mcpServers\" 对象"
       },
       "oauth": {
-        "denied": "授权没有完成（{error}）",
-        "onlyHttp": "只有远程 HTTP 服务可以授权",
-        "timeout": "浏览器没有返回结果，请重试"
+        "onlyHttp": "只有远程 HTTP 服务可以授权"
       },
       "server": {
         "argsInvalid": "参数必须是字符串列表",
@@ -487,7 +472,6 @@
         "notFound": "没有配置 ID 为 \"{id}\" 的服务商",
         "notObject": "每个服务商必须是一个 JSON 对象",
         "protocolUnknown": "未知的服务商接口格式：{protocol}",
-        "thinkingFormatRemoved": "\"thinkingFormat\" 字段已被 \"thinkingParams\" 取代",
         "thinkingParamsInvalid": "思考参数必须把 \"off\"、\"minimal\"、\"low\"、\"medium\"、\"high\"、\"xhigh\" 或 \"max\" 映射到 JSON 对象"
       }
     },
@@ -518,8 +502,7 @@
         "version": "不支持 hooks.json 版本 {version}，请使用版本 1"
       },
       "draft": {
-        "notObject": "hook 设置无效",
-        "sourceReadOnly": "只能编辑用户级 hooks.json；{source} 为只读"
+        "notObject": "hook 设置无效"
       },
       "http": {
         "urlNotAllowed": "hook 的 URL 不在 hooks.allowedHttpHookUrls 中"
@@ -545,6 +528,17 @@
         "invalidSample": "样例输入必须是 JSON 对象",
         "notFound": "没有找到该 hook"
       }
+    },
+    "provider": {
+      "baseUrlInvalid": "接口地址无效",
+      "bodyTooLarge": "服务商返回的内容过大，无法读取",
+      "invalidList": "服务商没有返回模型列表",
+      "invalidResponse": "服务商返回的内容无效",
+      "noResponse": "服务商没有响应",
+      "rejected": "服务商拒绝了请求",
+      "stopped": "服务商停止发送数据已达 {seconds} 秒",
+      "timeout": "服务商在 {seconds} 秒内没有响应",
+      "unknown": "服务商没有返回详细错误"
     }
   },
   "header": {
@@ -609,11 +603,13 @@
     },
     "context": {
       "session": "会话",
+      "workspace": "工作区",
+      "agent": "智能体",
       "messages": "消息数",
       "provider": "提供商",
       "model": "模型",
-      "tools": "工具",
-      "skills": "技能",
+      "toolsHeading": "工具 · {count}",
+      "skillsHeading": "技能 · {count}",
       "limit": "上下文限制",
       "used": "总数",
       "percent": "使用率",
@@ -854,7 +850,7 @@
         "install": "安装",
         "cancel": "取消"
       },
-      "empty": "还没有技能。添加一个技能文件夹或单个技能文件，或把技能放进 ~/.agents/skills 或工作区的 .agents/skills",
+      "empty": "暂无技能。添加技能文件夹或文件即可开始。",
       "global": "全局",
       "manualOnly": "只能手动调用（/name）",
       "none": "未找到有效技能——来源需要包含 SKILL.md，或带 name 与 description frontmatter 的 .md 文件",
@@ -938,17 +934,6 @@
       "test": {
         "action": "测试连通性",
         "failed": "测试失败：{message}",
-        "failedBecause": {
-          "auth": "认证失败：{message}",
-          "endpoint": "接口路径不可用：{message}",
-          "model": "模型不可用：{message}",
-          "quota": "额度或计费受限：{message}",
-          "rate": "请求被限流，稍后再试：{message}",
-          "region": "上游按国家/地区拒绝了请求，配置本身可能没有问题：{message}",
-          "network": "网络无法到达该端点：{message}",
-          "timeout": "等待端点响应超时",
-          "provider": "上游返回了错误：{message}"
-        },
         "ok": "连接正常，{model} 在 {ms} 毫秒内响应",
         "testing": "测试中…"
       },
@@ -1079,7 +1064,6 @@
         "workspace": "文件与命令"
       },
       "webSearch": {
-        "title": "联网搜索",
         "provider": {
           "label": "搜索服务",
           "hint": "查询会发送给该服务。Exa 无需 key 但有限流，其他服务需要各自的 key。不会静默回退"
@@ -1090,8 +1074,7 @@
           "exaHint": "可选。不填时走 Exa 免费端点，可能被限流；填了走 REST API",
           "placeholder": "粘贴 API Key",
           "save": "保存 Key",
-          "remove": "移除",
-          "saved": "已保存 {hint}"
+          "remove": "移除"
         },
         "providers": {
           "exa": "Exa",
@@ -1183,12 +1166,10 @@
       "label": "界面缩放"
     },
     "hooks": {
-      "delete": "删除",
       "disableAll": {
         "hint": "临时关闭全部已配置 hook，不删除任何配置",
         "label": "启用 hooks"
       },
-      "empty": "尚未配置 hook。可编写 hooks.json，或在下方粘贴 目标 hook 规范 风格的配置",
       "guide": {
         "fields": {
           "command": {
@@ -1203,11 +1184,9 @@
             "onFailure": "hook 报告失败时如何处理",
             "once": "成功后每个对话只执行一次",
             "statusMessage": "hook 执行时显示的简短状态",
-            "timeout": "超时时间，单位是秒",
-            "type": "处理器类型"
+            "timeout": "超时时间，单位是秒"
           },
           "group": {
-            "hooks": "该 matcher 分组下的处理器",
             "matcher": "可选工具名模式，例如 bash|write 或 *"
           },
           "http": {
@@ -1224,10 +1203,7 @@
             "model": "可选的 provider/model 覆盖",
             "prompt": "prompt / agent 处理器的指令"
           },
-          "root": {
-            "hooks": "事件名到 matcher 分组数组的映射",
-            "version": "配置版本，填 1"
-          }
+          "root": {}
         }
       },
       "hint": "在生命周期节点自动执行。JSON 遵循 Pilot 的 hook 配置格式；项目级 hook 需要显式信任工作区",
@@ -1283,11 +1259,11 @@
     },
     "web_browser": {
       "description": "打开并操作 Pilot 内置的浏览器",
-      "label": "使用内置浏览器"
+      "label": "操作浏览器"
     },
     "pilot_ui": {
       "description": "查看 Pilot 自身窗口上的控件，并通过控件修改设置",
-      "label": "读取并操作界面"
+      "label": "界面操作"
     },
     "ask_user": {
       "description": "需要做决定时暂停并显示一份问卷",
@@ -1319,11 +1295,11 @@
     },
     "explore": {
       "description": "在独立的上下文里搜索和阅读代码，只返回结论",
-      "label": "探索（子代理）"
+      "label": "探索"
     },
     "advisor": {
       "description": "在关键决策点咨询更强的模型；它读取整个对话，只返回建议",
-      "label": "顾问（第二意见）"
+      "label": "顾问"
     },
     "generate_image": {
       "description": "用已配置的图片模型生成图片，并显示在回复里",
@@ -1335,7 +1311,11 @@
     },
     "todo_list": {
       "description": "展示当前任务的执行计划，并实时更新各步骤状态",
-      "label": "跟踪执行计划"
+      "label": "执行计划"
+    },
+    "tool_search": {
+      "description": "在尚未声明的工具中搜索，并把匹配的工具载入本次对话",
+      "label": "加载工具"
     },
     "web_fetch": {
       "description": "按 URL 读取网页并返回正文",
@@ -1347,7 +1327,7 @@
     },
     "worker": {
       "description": "把独立的编辑任务交给子代理；它可以读取、搜索、编辑和写入文件，只返回摘要和改动的文件列表",
-      "label": "执行（子代理）"
+      "label": "执行"
     },
     "write": {
       "description": "新建文件，或覆盖文件的全部内容",

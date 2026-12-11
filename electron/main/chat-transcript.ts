@@ -34,7 +34,7 @@ export type TranscriptReadOptions = {
   images: boolean
   /** Messages at or below this seq replay their tool output as a placeholder. */
   pruneBefore: number
-  /** Anthropic-style providers need a signed thinking block back; an OpenAI-shaped one strips it. */
+  /** Drop stored thinking blocks when the active protocol cannot replay them. */
   stripThinking: boolean
 }
 
@@ -245,7 +245,7 @@ const imageBlocks = (
   return { blocks, ids }
 }
 
-export type PromptOptions = {
+type PromptOptions = {
   images: boolean
   /** The reminder this turn carries, stored so a later read cannot re-announce it. */
   context?: string

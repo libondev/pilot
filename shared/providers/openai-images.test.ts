@@ -203,4 +203,71 @@ describe('openaiImagesApi', () => {
     expect(result.stopReason).toBe('error')
     expect(result.errorMessage).toBe('A credential is required')
   })
+
+  it('posts multipart FormData to /images/edits when a reference image is supplied', async () => {
+    const calls: { url: string; init?: RequestInit }[] = []
+    const refData = Buffer.from('source-png').toString('base64')
+    const outData = Buffer.from('edited-png').toString('base64')
+    const fetch = async (url: string, init?: RequestInit) => {
+      calls.push({ url, init })
+
+      return json({ data: [{ b64_json: outData }] })
+    }
+
+    const result = await openaiImagesApi().generateImages(
+      model(),
+      {
+        input: [
+          { type: 'text', text: 'make it watercolor' },
+          { type: 'image', data: refData, mimeType: 'image/png' },
+        ],
+      },
+      { apiKey: 'secret', aspectRatio: '16:9', fetch: fetch as typeof globalThis.fetch },
+    )
+    const [first] = calls
+    const form = first?.init?.body as FormData
+    const headers = first?.init?.headers as Record<string, string>
+
+    expect(first?.url).toBe('https://opencode.ai/inference/openai/v1/images/edits')
+    expect(headers['content-type']).toBeUndefined()
+    expect(headers.authorization).toBe('Bearer secret')
+    expect(form).toBeInstanceOf(FormData)
+    expect(form.get('model')).toBe('image-model')
+    expect(form.get('prompt')).toBe('make it watercolor')
+    expect(form.get('size')).toBe('1360x768')
+    expect(form.getAll('image')).toHaveLength(1)
+    expect(result.stopReason).toBe('stop')
+    expect(result.output[0]).toEqual({ type: 'image', data: outData, mimeType: 'image/png' })
+  })
+
+  it('uses image[] for multiple reference images and retries edits without size when refused', async () => {
+    const calls: FormData[] = []
+    const fetch = async (_url: string, init?: RequestInit) => {
+      const form = init?.body as FormData
+      calls.push(form)
+
+      return form.has('size')
+        ? json({ error: { message: 'Unsupported size for edits' } }, 400)
+        : json({ data: [{ b64_json: Buffer.from('merged').toString('base64') }] })
+    }
+
+    const result = await openaiImagesApi().generateImages(
+      model(),
+      {
+        input: [
+          { type: 'text', text: 'combine both scenes' },
+          { type: 'image', data: Buffer.from('one').toString('base64'), mimeType: 'image/png' },
+          { type: 'image', data: Buffer.from('two').toString('base64'), mimeType: 'image/jpeg' },
+        ],
+      },
+      { apiKey: 'secret', size: '2K', fetch: fetch as typeof globalThis.fetch },
+    )
+
+    expect(result.stopReason).toBe('stop')
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.getAll('image[]')).toHaveLength(2)
+    expect(calls[0]?.get('size')).toBe('2048x2048')
+    expect(calls[1]?.has('size')).toBe(false)
+    expect(calls[1]?.getAll('image[]')).toHaveLength(2)
+  })
 })

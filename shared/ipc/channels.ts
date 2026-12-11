@@ -12,7 +12,7 @@ export const ipcChannels = {
     setTrayText: 'window:set-tray-text',
     setContextMenuText: 'window:set-context-menu-text',
   },
-  // The right panel's browser: its toolbar is ours, the page is a native view beside it
+  // The right panel's browser: its toolbar is ours, the page lives in a sandboxed <webview> guest
   browser: {
     current: 'browser:current',
     go: 'browser:go',
@@ -23,10 +23,10 @@ export const ipcChannels = {
     select: 'browser:select',
     close: 'browser:close',
     share: 'browser:share',
-    bounds: 'browser:bounds',
+    attach: 'browser:attach',
+    visible: 'browser:visible',
     state: 'browser:state',
     reveal: 'browser:reveal',
-    conceal: 'browser:conceal',
   },
   cli: {
     status: 'cli:status',
@@ -157,6 +157,11 @@ export const ipcChannels = {
     saveDraftImages: 'chat:saveDraftImages',
     start: 'chat:start',
     send: 'chat:send',
+    enqueue: 'chat:enqueue',
+    interject: 'chat:interject',
+    removeQueued: 'chat:removeQueued',
+    takeQueued: 'chat:takeQueued',
+    sendQueuedNow: 'chat:sendQueuedNow',
     regenerate: 'chat:regenerate',
     continueReply: 'chat:continueReply',
     switchVariant: 'chat:switchVariant',

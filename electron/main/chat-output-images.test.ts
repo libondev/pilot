@@ -47,6 +47,23 @@ describe('outputImagesOf', () => {
     expect(inline.images).toEqual([{ data: png, mimeType: 'image/png' }])
     expect(linked.urls).toEqual(['https://cdn.example/b.png'])
   })
+
+  it('reads Gemini candidate inlineData images while skipping thought parts', () => {
+    const found = outputImagesOf({
+      candidates: [
+        {
+          content: {
+            parts: [
+              { thought: true, inlineData: { mimeType: 'image/webp', data: webp } },
+              { inlineData: { mimeType: 'image/png', data: png } },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(found).toEqual({ images: [{ data: png, mimeType: 'image/png' }], urls: [] })
+  })
 })
 
 const link = (url: string) => ({

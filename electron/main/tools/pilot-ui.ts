@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { messageOf } from '../../../shared/core/guards.js'
 import { callAgentUi } from '../ui-bridge.js'
 import { defineTool, textResult } from './define.js'
 
@@ -36,8 +37,9 @@ const uiSchema = z.object({
     .number()
     .int()
     .positive()
+    .max(300_000)
     .optional()
-    .describe('act: how many milliseconds the whole run may take (default: 30000).'),
+    .describe('act: how many milliseconds the whole run may take (default: 30000, max: 300000).'),
 })
 
 /** Said again after a refusal, because the rule is easy to forget between two runs. */
@@ -76,28 +78,36 @@ export const pilotUiModule = defineTool({
   group: 'app',
   // On demand: the interface is rarely the subject, and the bridge must be asked for by name
   schema: uiSchema,
-  execute: async (params) => {
+  execute: async (params, _host, { signal }) => {
     let data: unknown
 
     try {
       switch (params.action) {
         case 'act':
-          data = await callAgentUi('act', { steps: params.steps ?? [], timeout: params.timeout })
+          data = await callAgentUi(
+            'act',
+            { steps: params.steps ?? [], timeout: params.timeout },
+            undefined,
+            signal,
+          )
           break
         case 'query':
-          data = await callAgentUi('query', {
-            text: params.text,
-            within: params.within,
-            kind: params.kind,
-          })
+          data = await callAgentUi(
+            'query',
+            {
+              text: params.text,
+              within: params.within,
+              kind: params.kind,
+            },
+            undefined,
+            signal,
+          )
           break
         default:
-          data = await callAgentUi('snapshot', { items: params.items })
+          data = await callAgentUi('snapshot', { items: params.items }, undefined, signal)
       }
     } catch (error) {
-      // A closed window or a page that changed under the call is not an argument mistake, so it
-      // comes back as an answer the model can read rather than as a thrown error
-      return textResult(error instanceof Error ? error.message : String(error))
+      return textResult(messageOf(error))
     }
 
     if (Array.isArray(data) && data.length === 0) {

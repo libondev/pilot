@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { imageMimeTypeOf, inlineImageOf } from './image-bytes.js'
+import { detectImageMimeType, imageMimeTypeOf, inlineImageOf } from './image-bytes.js'
+
+describe('detectImageMimeType', () => {
+  it('identifies supported image headers strictly from magic bytes', () => {
+    expect(
+      detectImageMimeType(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+    ).toBe('image/png')
+    expect(detectImageMimeType(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))).toBe('image/jpeg')
+    expect(detectImageMimeType(Buffer.from('GIF89a'))).toBe('image/gif')
+    expect(detectImageMimeType(Buffer.from('RIFF\x00\x00\x00\x00WEBP'))).toBe('image/webp')
+  })
+
+  it('rejects non-image bytes instead of guessing PNG', () => {
+    expect(detectImageMimeType(Buffer.from('hello world'))).toBeUndefined()
+    expect(detectImageMimeType(new Uint8Array())).toBeUndefined()
+  })
+})
 
 describe('imageMimeTypeOf', () => {
   it('reads the type from the bytes it can see', () => {

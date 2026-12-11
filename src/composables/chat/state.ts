@@ -1,5 +1,5 @@
 import type { ChatContainer, ChatSessionSummary, WorkspaceRoot } from '../../../shared/chat/chat.js'
-import { computed, ref } from 'vue'
+import { computed, ref, shallowReadonly } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { withApi } from '../../ipc/action.js'
 import { defaultWorkspaceDir } from '../use-default-workspace.js'
@@ -7,7 +7,8 @@ import { defaultWorkspaceDir } from '../use-default-workspace.js'
 /** Application-wide chat data; the conversation on screen belongs to its page (`session.ts`). */
 
 export const sessions = ref<ChatSessionSummary[]>([])
-export const containers = ref<ChatContainer[]>([])
+
+const containers = ref<ChatContainer[]>([])
 
 /** Where the conversation last opened lives, for the pages that outlive it (header, settings). */
 export const lastChat = ref<{ sessionId: string; containerId: string } | null>(null)
@@ -16,14 +17,23 @@ export const lastChat = ref<{ sessionId: string; containerId: string } | null>(n
 export const requestError = ref('')
 
 export const chatSessions = computed(() => sessions.value.filter((session) => !session.archived))
-export const archivedChatSessions = computed(() =>
-  sessions.value.filter((session) => session.archived),
+export const chatContainers = shallowReadonly(containers)
+
+export const setContainers = (next: ChatContainer[]) => {
+  containers.value = next
+}
+
+/** One index for every reader that names a conversation by id; the list arrives whole on a push. */
+export const sessionById = computed(() => new Map(sessions.value.map((entry) => [entry.id, entry])))
+
+/** One index for every reader that names a workspace by id. */
+export const containerById = computed(
+  () => new Map(containers.value.map((entry) => [entry.id, entry])),
 )
-export const chatContainers = computed<readonly ChatContainer[]>(() => containers.value)
 
 /** The workspace a conversation is filed under, or undefined while its id is unknown. */
 export const containerOf = (containerId: string | undefined) =>
-  chatContainers.value.find((entry) => entry.id === containerId)
+  containerId ? containerById.value.get(containerId) : undefined
 
 /** The folders a conversation runs in. The default container stores none: main runs it in the
  * default workspace, so the renderer has to resolve relative paths there too. */
@@ -39,10 +49,6 @@ export const containerRootsOf = (containerId: string | undefined): readonly Work
 
 export const rememberLastChat = (sessionId: string, containerId: string) => {
   lastChat.value = { sessionId, containerId }
-}
-
-export const clearRequestError = () => {
-  requestError.value = ''
 }
 
 export const refreshChatState = async () => {

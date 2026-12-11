@@ -10,7 +10,7 @@ export type PathSourceEntry = {
   enabled: boolean
 }
 
-export const pathSourceSchema = z.object({ path: z.string().min(1), enabled: z.boolean() })
+const pathSourceSchema = z.object({ path: z.string().min(1), enabled: z.boolean() })
 
 export const parsePathSources = (value: unknown): PathSourceEntry[] => {
   const entries: PathSourceEntry[] = []

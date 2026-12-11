@@ -4,18 +4,13 @@ import type {
   ChatRollbackOutcome,
   ChatRollbackRestore,
 } from '../../../shared/chat/chat.js'
-import type { AnchorItem, BubbleGroup, ListOptionEntry, VirtualListScrollSource } from 'pxd'
+import type { AnchorItem, BubbleGroup, VirtualListScrollSource } from 'pxd'
+import { isNil } from 'pxd/utils/is'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ITablerChevronLeft from '~icons/tabler/chevron-left'
 import ITablerChevronRight from '~icons/tabler/chevron-right'
-import ITablerCopy from '~icons/tabler/copy'
-import ITablerDots from '~icons/tabler/dots'
-import ITablerDownload from '~icons/tabler/download'
 import ITablerPlayerPlay from '~icons/tabler/player-play'
-import ITablerReload from '~icons/tabler/reload'
-import ITablerUpload from '~icons/tabler/upload'
-import ITablerWand from '~icons/tabler/wand'
 import {
   defaultChatContainerId,
   imagesOf,
@@ -23,39 +18,22 @@ import {
   promptTextOf,
 } from '../../../shared/chat/chat.js'
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
-import {
-  renameChatSession,
-  regenerateChatTitle,
-  setChatArchived,
-} from '../../composables/chat/conversations.js'
-import { bindImageViewer, imageViewerItems } from '../../composables/chat/image-viewer.js'
-import {
-  chatContainers,
-  chatSessions,
-  containerOf,
-  requestError,
-  sessions,
-} from '../../composables/chat/state.js'
+import { setChatArchived } from '../../composables/chat/conversations.js'
+import { provideImageViewer } from '../../composables/chat/image-viewer.js'
+import { chatContainers, requestError, sessionById } from '../../composables/chat/state.js'
 import { useChatDrop } from '../../composables/chat/use-chat-drop.js'
-import { useChatTransfer } from '../../composables/chat/use-chat-transfer.js'
-import { useDraftWorkspaceSwitch } from '../../composables/chat/use-draft-workspace-switch.js'
 import { useReplyActions } from '../../composables/chat/use-reply-actions.js'
-import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { appSettings } from '../../composables/use-app-settings.js'
 import { useMessageTime } from '../../composables/use-message-time.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
-import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
 import ChatComposer from './ChatComposer.vue'
 import ChatFileChanges from './ChatFileChanges.vue'
 import ChatImageChips from './ChatImageChips.vue'
-import ChatRefreshContextDialog from './ChatRefreshContextDialog.vue'
 import ChatReply from './ChatReply.vue'
 import ChatRollbackDialog from './ChatRollbackDialog.vue'
 import ChatRunPanels from './ChatRunPanels.vue'
 import ChatTocRail from './ChatTocRail.vue'
-import ChatWorkspaceReplaceDialog from './ChatWorkspaceReplaceDialog.vue'
-import ChatWorkspaceSelect from './ChatWorkspaceSelect.vue'
 import {
   createMessageCapabilities,
   changesFor,
@@ -85,13 +63,6 @@ const {
   editing: composerEditing,
 } = chat
 
-const {
-  pendingReplace,
-  switching: switchingWorkspace,
-  switchTo,
-  confirmReplace,
-} = useDraftWorkspaceSwitch(chat)
-
 // The conversation's own failure first, then a list-level one, which has no other place to show.
 const bannerError = computed(
   () =>
@@ -108,10 +79,11 @@ const bubbleGroupRef = shallowRef<InstanceType<typeof BubbleGroup>>()
 const composerRef = ref<InstanceType<typeof ChatComposer>>()
 
 // An archived conversation is read-only: no composer, no action that cuts or extends it
-const archived = computed(
-  () =>
-    sessions.value.find((entry) => entry.id === activeChat.value?.session.id)?.archived ?? false,
-)
+const archived = computed(() => {
+  const id = activeChat.value?.session.id
+
+  return id ? (sessionById.value.get(id)?.archived ?? false) : false
+})
 
 const restoreChat = () => {
   const id = activeChat.value?.session.id
@@ -125,31 +97,6 @@ const { dragActive, onDragEnter, onDragOver, onDragLeave, onDrop } = useChatDrop
   disabled: () => archived.value,
   addImages: (files) => void composerRef.value?.addDroppedImages(files),
   addPaths: (paths) => void composerRef.value?.addDroppedPaths(paths),
-})
-
-// A draft is only in the open instance, not in the sidebar's list, so the container falls back to it.
-const currentContainerId = computed(() => {
-  const open = activeChat.value?.session
-
-  if (!open) {
-    return ''
-  }
-
-  const stored = chatSessions.value.find((entry) => entry.id === open.id)?.containerId
-
-  if (stored) {
-    return stored
-  }
-
-  // A removed workspace is moved to the default one; never name an id the selector cannot resolve
-  if (
-    chatContainers.value.length &&
-    !chatContainers.value.some((entry) => entry.id === open.containerId)
-  ) {
-    return defaultChatContainerId
-  }
-
-  return open.containerId
 })
 
 // The store moves a conversation out of a removed workspace and broadcasts the list; the open state
@@ -174,16 +121,7 @@ const modelUnavailable = computed(() => !chatCatalogLoading.value && !availableM
 
 // The one viewer of this window: a picture anywhere in the chat opens through it.
 const imageViewer = ref<{ open: (index?: number) => void }>()
-
-watch(
-  imageViewer,
-  (viewer, _previous, onCleanup) => {
-    if (viewer) {
-      onCleanup(bindImageViewer(viewer))
-    }
-  },
-  { flush: 'post' },
-)
+const { items: imageViewerItems } = provideImageViewer(imageViewer)
 
 // The reply being written has no finished row yet, so it rides as a synthetic last item.
 const streamingItem = { id: '__streaming__', kind: 'streaming' as const }
@@ -238,52 +176,19 @@ const scrollSource = computed<VirtualListScrollSource | null>(() => {
     getOffsetForIndex: (index) => {
       const itemIndex = indexes[index]
 
-      return itemIndex === undefined ? undefined : source.getOffsetForIndex(itemIndex)
+      return isNil(itemIndex) ? undefined : source.getOffsetForIndex(itemIndex)
     },
     getScrollOffset: () => source.getScrollOffset(),
     getMaxScrollOffset: () => source.getMaxScrollOffset(),
     scrollToIndex: (index, options) => {
       const itemIndex = indexes[index]
 
-      if (itemIndex !== undefined) {
+      if (!isNil(itemIndex)) {
         source.scrollToIndex(itemIndex, options)
       }
     },
   }
 })
-
-// A draft has no title, so the header names its workspace; the resolved id keeps that working on a
-// session page too.
-const container = computed(() => containerOf(currentContainerId.value))
-const containerName = useContainerName()
-const { panel } = usePanesContext()
-
-const openChanges = () => {
-  if (currentContainerId.value) {
-    panel.open({ kind: 'changes', containerId: currentContainerId.value })
-  }
-}
-
-const title = computed(() => {
-  const name = container.value
-
-  return activeChat.value?.session.title || (name ? containerName(name) : '') || t('chat.untitled')
-})
-
-// Enter or blur commits; the store's broadcast brings the sidebar and this header back in step
-const renameTitle = (event: Event) => {
-  const input = event.target as HTMLInputElement
-  const id = activeChat.value?.session.id
-  const next = input.value.trim()
-
-  if (!id || isDraft.value || !next || next === title.value) {
-    input.value = title.value
-
-    return
-  }
-
-  void renameChatSession(id, next)
-}
 
 const open = (id: string | undefined) => {
   // Without an id the page has nothing to show: the router sends every new conversation to its draft
@@ -303,33 +208,56 @@ const open = (id: string | undefined) => {
 }
 
 const durationText = (ms: number) => {
-  const seconds = ms / 1000
+  const total = Math.floor(ms / 1000)
 
-  if (seconds < 60) {
-    return t('chat.duration', { seconds: seconds.toFixed(1) })
+  if (total < 60) {
+    return t('chat.duration', { seconds: total })
   }
 
-  const total = Math.floor(seconds)
+  const seconds = total % 60
   const minutes = Math.floor(total / 60) % 60
-  const rest = total % 60
   const hours = Math.floor(total / 3600)
 
   return hours
-    ? t('chat.durationHours', { hours, minutes, seconds: rest })
-    : t('chat.durationMinutes', { minutes, seconds: rest })
+    ? t('chat.durationHours', { hours, minutes, seconds })
+    : t('chat.durationMinutes', { minutes, seconds })
 }
+
+const elapsedText = (times: { dd: string; hh: string; mm: string; ss: string }) => {
+  const hours = Number(times.dd) * 24 + Number(times.hh)
+  const minutes = Number(times.mm)
+  const seconds = Number(times.ss)
+
+  return durationText(((hours * 60 + minutes) * 60 + seconds) * 1000)
+}
+
+// Seeded once per run: a computed would read Date.now() again on every event and restart the count.
+const liveStartAt = ref<number>()
+
+watch(
+  [() => activeChat.value?.startedAt, () => activeChat.value?.resumeDurationMs],
+  ([startedAt, resumeDurationMs]) => {
+    liveStartAt.value = isNil(startedAt)
+      ? undefined
+      : Math.max(0, Date.now() - startedAt) + (resumeDurationMs ?? 0)
+  },
+  { immediate: true },
+)
+
+/** Present once the model finished, while the file checkpoint still runs; the countdown pauses on it. */
+const finishedAt = computed(() => activeChat.value?.durationMs)
 
 /** Localised; `undefined` when the message recorded no generation time. */
 const rateText = (message: ChatMessage) => {
   const rate = outputRateOf(message)
 
-  return rate === undefined ? undefined : t('chat.outputSpeed', { rate: rate.toFixed(1) })
+  return isNil(rate) ? undefined : t('chat.outputSpeed', { rate: rate.toFixed(1) })
 }
 
 const messageTime = useMessageTime()
 
-const send = (text: string, html: string) => {
-  void chat.send(text, html)
+const send = (text: string, html: string, immediate: boolean) => {
+  void chat.send(text, html, { immediate })
 }
 
 // A chip is sent as the user's own message; the box, its draft and its pictures are left alone
@@ -338,17 +266,13 @@ const sendSuggestion = (text: string) => {
     return
   }
 
-  void chat.send(text, '', false, [], true)
+  void chat.send(text, '', { fromSuggestion: true })
 }
 
 // --- what a message offers ----------------------------------------------------------------------
 // The rules live in message-capabilities.ts; the page supplies the facts they read.
 
-const hasStoredSession = computed(() => !isDraft.value)
-
 const isWritable = computed(() => !archived.value)
-
-const canInspectSession = computed(() => hasStoredSession.value && isWritable.value)
 
 const draftCatalogFailed = computed(() => isDraft.value && Boolean(chatCatalog.value.error))
 const draftWithoutModel = computed(() => isDraft.value && modelUnavailable.value)
@@ -382,97 +306,13 @@ const { regenerating, regenerate, continuing, continueReply, switchingVariant, s
     stickToBottom: () => bubbleGroupRef.value?.forceStickToBottom(),
   })
 
-// --- header menu actions -------------------------------------------------------------------------
-
-const { menuError, exporting, importing, copySessionId, exportChat, importChat } = useChatTransfer({
-  sessionId: () => activeChat.value?.session.id,
-})
-
-const retitling = ref(false)
-
-const regenerateTitle = async () => {
-  const id = activeChat.value?.session.id
-
-  if (!id || retitling.value) {
-    return
-  }
-
-  requestError.value = ''
-  retitling.value = true
-
-  try {
-    await regenerateChatTitle(id)
-  } finally {
-    retitling.value = false
-  }
-}
-
-/** One header menu for the occasional actions, so a new one costs an entry, not an icon. */
-const headerActions = computed<ListOptionEntry[]>(() => {
-  const entries: ListOptionEntry[] = []
-
-  if (canInspectSession.value) {
-    entries.push({
-      label: t('chat.refreshContext.title'),
-      value: 'refresh',
-      icon: markRaw(ITablerReload),
-      disabled: chatStreaming.value,
-    })
-
-    entries.push({
-      label: retitling.value ? t('chat.regeneratingTitle') : t('chat.regenerateTitle'),
-      value: 'regenerate-title',
-      icon: markRaw(ITablerWand),
-      disabled: retitling.value,
-    })
-  }
-
-  if (hasStoredSession.value) {
-    entries.push({
-      label: t('chat.copySessionId'),
-      value: 'copy-id',
-      icon: markRaw(ITablerCopy),
-    })
-
-    entries.push({
-      label: t('chat.exportChat'),
-      value: 'export',
-      icon: markRaw(ITablerDownload),
-      disabled: exporting.value,
-    })
-  }
-
-  entries.push({
-    label: t('chat.importChat'),
-    value: 'import',
-    icon: markRaw(ITablerUpload),
-    disabled: importing.value,
-  })
-
-  return entries
-})
-
-const runHeaderAction = (value: unknown) => {
-  if (value === 'regenerate-title') {
-    void regenerateTitle()
-  } else if (value === 'refresh') {
-    refreshConfirm.value = true
-  } else if (value === 'copy-id') {
-    void copySessionId()
-  } else if (value === 'export') {
-    void exportChat()
-  } else if (value === 'import') {
-    void importChat()
-  }
-}
-
 // A fork copies the conversation up to this message and opens the copy; the original stays as it is
 const forkingSeq = ref<number | undefined>()
 
 const fork = async (seq: number) => {
   const sessionId = activeChat.value?.session.id
 
-  if (!sessionId || forkingSeq.value !== undefined) {
+  if (!sessionId || !isNil(forkingSeq.value)) {
     return
   }
 
@@ -518,8 +358,6 @@ const beginEdit = (item: ChatMessage) => {
   void chat.beginEdit(item).then(() => composerRef.value?.focus())
 }
 
-const refreshConfirm = ref(false)
-
 const focusComposer = () => composerRef.value?.focus()
 
 watch(
@@ -544,54 +382,6 @@ onMounted(() => {
     @dragleave="onDragLeave"
     @drop="onDrop"
   >
-    <header class="relative flex shrink-0 items-center gap-1 border-b py-2 ps-3 pe-2">
-      <h1 class="min-w-0 flex-1 flex items-center min-h-8">
-        <ChatWorkspaceSelect
-          v-if="isDraft"
-          :model-value="currentContainerId"
-          :disabled="chatStreaming || chatSwitching || switchingWorkspace"
-          @change="switchTo"
-        />
-
-        <input
-          v-else
-          :value="title"
-          spellcheck="false"
-          autocorrect="off"
-          autocomplete="off"
-          autocapitalize="off"
-          class="appearance-none p-1 outline-none w-full truncate text-sm font-medium text-foreground"
-          @change="renameTitle"
-        />
-      </h1>
-
-      <PButton
-        v-if="canInspectSession"
-        icon-only
-        size="xs"
-        variant="ghost"
-        class="text-gray-900"
-        :title="t('chat.viewChanges')"
-        :aria-label="t('chat.viewChanges')"
-        @click="openChanges"
-      >
-        <ITablerFileDiff class="text-sm" />
-      </PButton>
-
-      <PDropdown position="bottom-end" :options="headerActions" @change="runHeaderAction">
-        <PButton
-          icon-only
-          size="xs"
-          variant="ghost"
-          class="text-gray-900"
-          :title="t('chat.moreActions')"
-          :aria-label="t('chat.moreActions')"
-        >
-          <ITablerDots class="text-sm" />
-        </PButton>
-      </PDropdown>
-    </header>
-
     <div class="relative flex-1 min-h-0 overflow-hidden">
       <ChatTocRail :data="tocData" :source="scrollSource" />
 
@@ -609,8 +399,6 @@ onMounted(() => {
 
       <PAlert v-if="bannerError" variant="error" class="mx-2 mbs-2">{{ bannerError }}</PAlert>
 
-      <PAlert v-if="menuError" variant="error" class="mx-2 mbs-2">{{ menuError }}</PAlert>
-
       <PBubbleGroup
         ref="bubbleGroupRef"
         class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
@@ -618,12 +406,7 @@ onMounted(() => {
         :data="chatItems"
       >
         <template #item="{ item }">
-          <PBubble
-            v-if="item.kind === 'streaming'"
-            role="assistant"
-            variant="ghost"
-            class="min-h-[4.25rem]"
-          >
+          <PBubble v-if="item.kind === 'streaming'" role="assistant" variant="ghost">
             <ChatReply
               v-if="chatParts.length"
               :message-id="chatReplyId ?? '__streaming__'"
@@ -634,8 +417,23 @@ onMounted(() => {
               v-else
               variant="tonic"
               :text="t('chat.waiting')"
-              class="text-foreground-secondary text-sm"
+              class="text-foreground-secondary text-sm flex!"
             />
+
+            <template #footer>
+              <div v-if="!isNil(liveStartAt)" class="ps-3">
+                <PCountdown
+                  count-up
+                  :enabled="isNil(finishedAt)"
+                  :start-at="finishedAt ?? liveStartAt"
+                  class="text-foreground-secondary leading-6 min-h-6"
+                >
+                  <template #default="{ times }">
+                    {{ t('chat.streamingElapsed', { duration: elapsedText(times) }) }}
+                  </template>
+                </PCountdown>
+              </div>
+            </template>
           </PBubble>
 
           <PBubble
@@ -646,7 +444,7 @@ onMounted(() => {
           >
             <ChatReply v-if="item.role === 'assistant'" :message-id="item.id" :parts="item.parts" />
 
-            <div v-else class="flex flex-col gap-2">
+            <div v-else class="flex flex-col gap-1">
               <template v-if="promptTextOf(item)">{{ promptTextOf(item) }}</template>
 
               <ChatImageChips
@@ -673,10 +471,10 @@ onMounted(() => {
                 v-if="changesFor(item).length"
                 :files="changesFor(item)"
                 :seq="changesSeqOf(item)"
-                class="mbe-3 ps-2"
+                class="ps-2"
               />
 
-              <div v-if="canShowSuggestions(item)" class="flex flex-wrap gap-1.5 ps-2 -mbs-1 mbe-3">
+              <div v-if="canShowSuggestions(item)" class="flex flex-wrap gap-1.5 ps-2 mbe-3">
                 <PButton
                   v-for="suggestion in suggestionsFor(item)"
                   :key="suggestion.text"
@@ -688,9 +486,7 @@ onMounted(() => {
                 </PButton>
               </div>
 
-              <div
-                class="flex items-center gap-1 text-foreground-secondary flex-wrap ps-1.25 -mbs-2"
-              >
+              <div class="flex items-center gap-1 text-foreground-secondary flex-wrap ps-2">
                 <template v-if="hasVariants(item)">
                   <PButton
                     icon-only
@@ -758,14 +554,14 @@ onMounted(() => {
                   icon-only
                   size="xxs"
                   variant="ghost"
-                  :disabled="forkingSeq !== undefined"
+                  :disabled="!isNil(forkingSeq)"
                   :title="t('chat.fork')"
                   @click="fork(item.seq)"
                 >
                   <ITablerGitFork class="text-gray-900" />
                 </PButton>
 
-                <span v-if="item.durationMs" class="meta-info-item ms-1">
+                <span v-if="!isNil(item.durationMs)" class="meta-info-item ms-1">
                   {{ durationText(item.durationMs) }}
                 </span>
 
@@ -820,7 +616,7 @@ onMounted(() => {
       </PBubbleGroup>
     </div>
 
-    <div class="max-w-[60rem] flex flex-col px-1.5 pbe-1.5 gap-1 mx-auto w-full">
+    <div class="relative max-w-[60rem] flex flex-col px-2 pbe-2 gap-1 mx-auto w-full">
       <PAlert v-if="archived" :text="t('chat.archivedNotice')">
         <template #action>
           <PButton size="xs" @click="restoreChat">{{ t('chat.unarchive') }}</PButton>
@@ -846,14 +642,6 @@ onMounted(() => {
       @applied="rolledBack"
     />
 
-    <ChatRefreshContextDialog :open="refreshConfirm" @close="refreshConfirm = false" />
-
-    <ChatWorkspaceReplaceDialog
-      :target="pendingReplace"
-      @close="pendingReplace = null"
-      @confirm="confirmReplace"
-    />
-
     <PLoadingMask v-if="chatLoading" :text="t('chat.loading')" />
 
     <PImagePreview ref="imageViewer" mode="viewer" :data="imageViewerItems" />
@@ -870,15 +658,12 @@ onMounted(() => {
 
 .pxd-stick-to-bottom--wrapper {
   padding-inline: 0.75rem;
+  padding-block-end: 1.5rem;
 }
 
 [data-role='assistant'] .pxd-bubble--content,
 [data-role='assistant'] .pxd-bubble--wrapper {
   width: 100%;
-}
-
-[data-role='assistant'] .pxd-bubble--content {
-  overflow: clip;
 }
 
 [data-role='assistant'] .pxd-bubble--footer {

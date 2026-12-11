@@ -15,11 +15,8 @@ describe('parseAgentToolSnapshot', () => {
     })
   })
 
-  it('keeps a bare mode map and restricts nothing beyond it', () => {
-    expect(parseAgentToolSnapshot({ read: 'always', bash: 'off' })).toEqual({
-      modes: { read: 'always', bash: 'off' },
-      allow: null,
-    })
+  it('rejects bare mode maps without a modes wrapper', () => {
+    expect(parseAgentToolSnapshot({ read: 'always', bash: 'off' })).toBeNull()
   })
 
   it('keeps an empty list, which means locked tools only', () => {

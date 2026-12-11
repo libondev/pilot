@@ -1,5 +1,5 @@
 import type { AgentProfile } from '../../../shared/agents/profile.js'
-import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
+import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import type { AgentToolSnapshot, ToolInfo, ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { DeferredTool, ToolHost, ToolModule, Toolset } from './types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
@@ -158,11 +158,10 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
   // Read once: a server that finishes connecting mid-turn must not change this run's declarations
   const modules = toolModules()
   const allowed = (module: ToolModule) => toolAllowed(module, options.allow)
-  const active = modules.filter(
-    (module) =>
-      allowed(module) &&
-      modeOf(module, toggles) !== 'off' &&
-      (!options.only || options.only.includes(module.name)),
+  const active = modules.filter((module) =>
+    options.only
+      ? options.only.includes(module.name)
+      : allowed(module) && modeOf(module, toggles) !== 'off',
   )
   const frozen = options.frozen
   const byName = new Map(modules.map((module) => [module.name, module]))

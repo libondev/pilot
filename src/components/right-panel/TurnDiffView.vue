@@ -17,7 +17,6 @@ const { panel } = usePanesContext()
 const path = computed(() => (props.target.kind === 'turn-diff' ? props.target.path : ''))
 const seq = computed(() => (props.target.kind === 'turn-diff' ? props.target.seq : 0))
 const sessionId = computed(() => (props.target.kind === 'turn-diff' ? props.target.sessionId : ''))
-const base = computed(() => (props.target.kind === 'turn-diff' ? props.target.base : undefined))
 
 const before = ref('')
 const current = ref('')
@@ -37,7 +36,7 @@ const load = async () => {
 
   try {
     const [checkpoint, file] = await Promise.all([
-      electronApi?.chat.turnBefore(sessionId.value, seq.value, path.value, base.value),
+      electronApi?.chat.turnBefore(sessionId.value, seq.value, path.value),
       electronApi?.files.read(path.value),
     ])
 
@@ -74,7 +73,7 @@ const load = async () => {
   }
 }
 
-watch([path, seq, sessionId, base], () => void load(), { immediate: true })
+watch([path, seq, sessionId], () => void load(), { immediate: true })
 
 const openFile = () => {
   panel.open({ kind: 'file', path: path.value })

@@ -2,11 +2,13 @@
 import type { ChatModelRef } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
+import type { SkillRow } from '../../../shared/settings/skills.js'
 import type { ActionContext, ActionMessage, AppAction } from '../../actions/types.js'
 import type { ChatAttachment } from '../../composables/chat/session.js'
 import type { ListOption, ListOptions } from 'pxd'
 import PImagePreview from 'pxd/components/image-preview'
 import PMention from 'pxd/components/mention'
+import { isNil } from 'pxd/utils/is'
 import { mentionHtmlToText } from 'pxd/utils/mention-html'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import ITablerBolt from '~icons/tabler/bolt'
@@ -20,31 +22,30 @@ import ITablerPlus from '~icons/tabler/plus'
 import ITablerSend from '~icons/tabler/send'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerTool from '~icons/tabler/tool'
-import { maxChatImages, maxChatImagesTotalBytes, sameModel } from '../../../shared/chat/chat.js'
-import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
-import { isSendMode } from '../../../shared/settings/send-mode.js'
-import { appActions } from '../../actions/index.js'
 import {
-  attachmentSrc,
-  clipboardImages,
-  imageBytes,
-  readImages,
-} from '../../composables/chat/attachments.js'
+  chatImageBytesOf,
+  maxChatImages,
+  maxChatImagesTotalBytes,
+  sameModel,
+} from '../../../shared/chat/chat.js'
+import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
+import { appActions } from '../../actions/index.js'
+import { attachmentSrc, clipboardImages, readImages } from '../../composables/chat/attachments.js'
 import { isActionEnabled } from '../../composables/chat/builtin-actions.js'
 import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
-import { chatCommands, loadChatCommands } from '../../composables/chat/command-catalog.js'
+import { useChatCommands } from '../../composables/chat/command-catalog.js'
 import { expandComposerText, composerActionOf } from '../../composables/chat/commands.js'
 import {
-  chatFiles,
-  loadChatFiles,
   mentionChatFiles,
   pickChatFiles,
   searchChatFiles,
+  useChatFiles,
 } from '../../composables/chat/files.js'
-import { chatSkills, loadChatSkills } from '../../composables/chat/skills.js'
+import { useChatSkills } from '../../composables/chat/skills.js'
 import { containerRootsOf } from '../../composables/chat/state.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+import { hasModKey, modKey } from '../../i18n/shortcut.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { lookupModelVision } from '../../settings/model-limits.js'
 import ChatAgentSelect from './ChatAgentSelect.vue'
@@ -52,16 +53,18 @@ import ChatApprovalSelect from './ChatApprovalSelect.vue'
 import ChatContextUsage from './ChatContextUsage.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
 import ChatModelSwitchDialog from './ChatModelSwitchDialog.vue'
+import ChatWorkspaceSelect from './ChatWorkspaceSelect.vue'
 import { filterCommandGroups } from './composer-completion.js'
 
 /** Sending is emitted, not navigated: the URL already names the conversation. */
-const emit = defineEmits<{ send: [text: string, html: string]; cancelEdit: [] }>()
+const emit = defineEmits<{ send: [text: string, html: string, immediate: boolean]; cancelEdit: [] }>()
 
 const { t, te } = useI18n()
 
 const chat = useChatSessionContext()
 const {
   chat: activeChat,
+  draft: chatDraft,
   streaming: chatStreaming,
   stopping: chatStopping,
   waitingForThought: chatWaitingForThought,
@@ -289,9 +292,18 @@ const recallKey = (event: KeyboardEvent) => {
   return true
 }
 
+// PMention's @submit carries only the HTML; track whether Enter came with the primary modifier.
+let submitImmediate = false
+
 // A key another handler already claimed belongs to it
 const onEditorKeydown = (event: KeyboardEvent) => {
   if (event.defaultPrevented) {
+    return
+  }
+
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    submitImmediate = hasModKey(event)
+
     return
   }
 
@@ -333,6 +345,10 @@ const onComposerKeydown = (event: KeyboardEvent) => {
   }
 }
 
+const { rows: chatCommands, read: loadChatCommands } = useChatCommands()
+const { rows: chatSkills, read: loadChatSkills } = useChatSkills()
+const { rows: chatFiles, read: loadChatFiles } = useChatFiles()
+
 const containerRoots = computed(() => containerRootsOf(activeChat.value?.session.containerId))
 
 const rootPaths = computed(() => containerRoots.value.map((root) => root.path))
@@ -342,7 +358,6 @@ watch(
   () => {
     void loadChatCommands(rootPaths.value)
     void loadChatSkills(rootPaths.value)
-    void loadChatFiles(containerRoots.value)
   },
   { immediate: true },
 )
@@ -390,9 +405,9 @@ const attachImages = async (files: readonly File[]) => {
   // The main process refuses an over-total request after the box is cleared, so the box refuses first.
   let room =
     maxChatImagesTotalBytes -
-    chatAttachments.value.reduce((sum, image) => sum + imageBytes(image), 0)
+    chatAttachments.value.reduce((sum, image) => sum + chatImageBytesOf(image.data), 0)
   const fitting = images.filter((image) => {
-    const bytes = imageBytes(image)
+    const bytes = chatImageBytesOf(image.data)
 
     if (bytes > room) {
       return false
@@ -424,10 +439,9 @@ const containerId = computed(() => chat.chat.value?.session.containerId ?? '')
 const showMessage = (message: ActionMessage | null) => {
   commandNotice.value = message
     ? {
-        text:
-          message.count === undefined
-            ? t(message.key, message.named ?? {})
-            : t(message.key, message.named ?? {}, message.count),
+        text: isNil(message.count)
+          ? t(message.key, message.named ?? {})
+          : t(message.key, message.named ?? {}, message.count),
         error: message.error,
       }
     : null
@@ -509,11 +523,12 @@ const onPaste = (event: ClipboardEvent) => {
   void attachImages(files)
 }
 
-/** A built-in shares the list with the user's commands, so a translated key wins over its own text. */
-const descriptionOf = (command: CommandTemplate) => {
-  const key = `chat.builtin.${command.name}`
+/** A shipped command or skill is app copy, so its translated description wins over its own text. */
+const descriptionOf = (item: CommandTemplate | SkillRow, kind: 'command' | 'skill') => {
+  const key = `chat.builtin.${item.name}`
+  const shipped = kind === 'command' || ('readonly' in item && item.readonly)
 
-  return te(key) ? t(key) : command.description
+  return shipped && te(key) ? t(key) : item.description
 }
 
 /** Every action name is reserved, even while the action is off, so a command cannot shadow one. */
@@ -538,7 +553,7 @@ const builtinOptions = (): ListOption[] =>
     .map((command) => ({
       label: command.name,
       value: command.name,
-      description: descriptionOf(command),
+      description: descriptionOf(command, 'command'),
       icon: ITablerBolt,
     }))
 
@@ -573,7 +588,7 @@ const commandGroups = computed<ListOptions>(() => {
     .map<ListOption>((skill) => ({
       label: skill.name,
       value: skill.name,
-      description: skill.description,
+      description: descriptionOf(skill, 'skill'),
       icon: ITablerBook,
     }))
   const builtins = builtinOptions()
@@ -621,7 +636,13 @@ const mentionQuery = ref('')
 const optionsFor = (trigger: string): ListOptions => {
   mentionQuery.value = ''
 
-  return trigger === '@' ? fileOptions.value : commandGroups.value
+  if (trigger === '@') {
+    void loadChatFiles(containerRoots.value)
+
+    return fileOptions.value
+  }
+
+  return commandGroups.value
 }
 
 // Files are searched in the main process, which holds the index; commands answer in the same tick.
@@ -694,56 +715,41 @@ const segmentsOf = (text: string) => {
   return segments
 }
 
+const hasContent = computed(() => Boolean(chatComposer.value.trim() || chatAttachments.value.length))
+
 const sendBtnDisabled = computed(() => {
   if (!currentModel.value || chatCompacting.value) {
     return true
   }
 
-  return !chatComposer.value.trim() && !chatAttachments.value.length
+  return !hasContent.value
 })
 
-const mainButtonProps = computed(() => {
-  return {
-    icon: true,
-    variant: 'primary',
-    title: chatWaitingForThought.value ? t('chat.stoppingThought') : undefined,
-    class:
-      chatStreaming.value || chatCompacting.value
-        ? 'text-red-900 bg-red-200 active:bg-red-500 border-red-300 hover:bg-red-400'
-        : '',
-    disabled: mainIsStop.value ? false : sendBtnDisabled.value,
-  } as const
-})
-
-const actionIcon = computed(() =>
-  appSettings.value.sendMode === 'queue' &&
-  chatStreaming.value &&
-  (chatComposer.value.trim() || chatAttachments.value.length)
-    ? ITablerHourglass
-    : ITablerSend,
+const mainIsStop = computed(
+  () => chatCompacting.value || (chatStreaming.value && !hasContent.value),
 )
 
-// Only the two modes: stopping lives in the footer slot, so it cannot pollute the model value.
-const modeOptions = computed(() => [
-  {
-    label: t('chat.mode.queue'),
-    value: 'queue',
-    description: t('chat.mode.queueDescription'),
-  },
-  {
-    label: t('chat.mode.interject'),
-    value: 'interject',
-    description: t('chat.mode.interjectDescription'),
-  },
-])
+const actionIcon = computed(() =>
+  chatStreaming.value && hasContent.value ? ITablerHourglass : ITablerSend,
+)
 
-const onModeChange = (value: unknown) => {
-  if (isSendMode(value)) {
-    void setSetting('sendMode', value)
+const mainButtonTitle = computed(() => {
+  if (chatWaitingForThought.value) {
+    return t('chat.stoppingThought')
   }
-}
 
-const submit = async () => {
+  if (mainIsStop.value) {
+    return t('chat.stopShortcut')
+  }
+
+  if (chatStreaming.value && hasContent.value) {
+    return t('chat.queueShortcut', { mod: modKey })
+  }
+
+  return t('chat.send')
+})
+
+const submit = async (immediate = false) => {
   hookNotice.value = ''
   commandNotice.value = null
 
@@ -785,23 +791,23 @@ const submit = async () => {
   draftBeforeRecall = ''
 
   // The markup rides along so a failed send can put the chips back rather than their expansion
-  emit('send', text, composerHtml.value)
+  emit('send', text, composerHtml.value, immediate)
 }
 
-const mainIsStop = computed(
-  () =>
-    chatCompacting.value ||
-    (chatStreaming.value && !chatComposer.value.trim() && !chatAttachments.value.length),
-)
+const onEditorSubmit = () => {
+  const immediate = submitImmediate
+  submitImmediate = false
+  void submit(immediate)
+}
 
-const onMainClick = () => {
+const onMainClick = (event: MouseEvent) => {
   if (mainIsStop.value) {
     void chat.abort()
 
     return
   }
 
-  submit()
+  void submit(hasModKey(event))
 }
 
 const removeAttachment = (image: ChatAttachment) => {
@@ -820,12 +826,21 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
 <template>
   <div
+    v-show="chatDraft"
+    class="absolute -top-1 inset-x-2 -translate-y-full flex items-center gap-1"
+  >
+    <ChatWorkspaceSelect />
+
+    <ChatAgentSelect />
+  </div>
+
+  <div
     ref="composerEl"
-    class="chat-composer overflow-hidden border flex flex-col bg-background-200 rounded-xl gap-1 relative z-1"
+    class="chat-composer overflow-hidden flex flex-col bg-background-100 shadow-tooltip border rounded-xl gap-1 relative z-1"
     @keydown="onComposerKeydown"
     @paste.capture="onPaste"
   >
-    <div v-if="chatQueue.length" class="flex flex-col gap-1 max-w-full">
+    <div v-if="chatQueue.length" class="flex flex-col gap-1 max-w-full px-1 first:pbs-1">
       <div
         v-for="item in chatQueue"
         :key="item.id"
@@ -834,7 +849,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         <ITablerMessage2Pause class="shrink-0 text-foreground-secondary" />
 
         <span class="flex-1 truncate">
-          {{ item.display || item.text || t('chat.imageCount', { count: item.images.length }) }}
+          {{ item.display || item.text || t('chat.imageCount', { count: item.imageCount }) }}
         </span>
 
         <PButton
@@ -869,11 +884,11 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       </div>
     </div>
 
-    <div v-if="chatAttachments.length" class="flex flex-wrap gap-1 px-1 pbs-1 pbe-0.5">
+    <div v-if="chatAttachments.length" class="flex flex-wrap gap-2 px-1 first:pbs-1">
       <div v-for="(image, index) in chatAttachments" :key="image.id" class="relative">
         <button
           type="button"
-          class="block rounded-lg bg-background-100 cursor-zoom-in"
+          class="block rounded-lg bg-background-100 border outline-none self-focus-ring cursor-zoom-in"
           :title="t('chat.openImage')"
           @click="openPreview(index)"
         >
@@ -888,7 +903,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         <PButton
           icon-only
           size="xxs"
-          class="absolute -top-1.5 -end-1.5 size-5 rounded-full bg-background-100 border"
+          class="absolute -top-0.5 -end-0.5 size-5 rounded-full ring-offset-0 bg-background-100 border"
           :title="t('chat.removeImage')"
           @click="removeAttachment(image)"
         >
@@ -899,43 +914,39 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       <PImagePreview ref="previewRef" mode="viewer" :data="previewItems" />
     </div>
 
-    <p v-if="hookNotice" class="px-1 text-xs text-red-900">
+    <p v-if="hookNotice" class="px-3 first:pbs-2.5 text-xs text-red-900">
       {{ t('chat.hookBlocked', { reason: hookNotice }) }}
     </p>
 
     <p
       v-if="commandNotice"
-      class="px-1 text-xs"
+      class="px-3 first:pbs-2.5 text-xs"
       :class="commandNotice.error ? 'text-red-900' : 'text-foreground-secondary'"
     >
       {{ commandNotice.text }}
     </p>
-    <p v-if="attachNotice.unreadable" class="px-1 text-xs text-red-900">
+    <p v-if="attachNotice.unreadable" class="px-3 first:pbs-2.5 text-xs text-red-900">
       {{ t('chat.imageUnreadable', { count: attachNotice.unreadable }, attachNotice.unreadable) }}
     </p>
 
-    <p v-if="attachNotice.over" class="px-1 text-xs text-red-900">
+    <p v-if="attachNotice.over" class="px-3 first:pbs-2.5 text-xs text-red-900">
       {{ t('chat.imageLimit', { max: maxChatImages }) }}
     </p>
 
-    <p v-if="attachNotice.total" class="px-1 text-xs text-red-900">
+    <p v-if="attachNotice.total" class="px-3 first:pbs-2.5 text-xs text-red-900">
       {{ t('chat.imageTotal', { max: Math.round(maxChatImagesTotalBytes / 1024 / 1024) }) }}
-    </p>
-
-    <p v-if="attachNotice.duplicate" class="px-1 text-xs text-foreground-secondary">
-      {{ t('chat.imageDuplicate', { count: attachNotice.duplicate }, attachNotice.duplicate) }}
     </p>
 
     <p
       v-if="chatAttachments.length && modelSeesImages === false"
-      class="px-1 text-xs text-foreground-secondary"
+      class="px-3 text-xs first:pbs-2.5 text-foreground-secondary"
     >
       {{ t('chat.imageModelHint') }}
     </p>
 
     <div
       v-if="composerEditing"
-      class="flex items-center gap-1 rounded-lg border bg-background-100 ps-2 pe-1 py-1 text-xs text-foreground-secondary"
+      class="flex items-center gap-1 rounded-lg border bg-background-100 mx-1 first:mbs-1 ps-2 pe-1 py-1 text-xs text-foreground-secondary"
     >
       <span class="flex-1 truncate">{{ t('chat.editingNotice') }}</span>
 
@@ -950,12 +961,12 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       </PButton>
     </div>
 
-    <PBorderBeam :animated="chatStreaming" variant="bottom" class="border-t -mbs-px">
+    <PBorderBeam :animated="chatStreaming" variant="bottom" class="not-first:border-t">
       <PMention
         ref="mentionRef"
         :model-value="composerHtml"
         :triggers="['@', '/']"
-        :rows="2.5"
+        :rows="3"
         :max-rows="8"
         inline-query
         position="top"
@@ -967,7 +978,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         :search-placeholder="t('chat.mention.search')"
         :editor-attrs="{ onKeydown: onEditorKeydown }"
         @update:model-value="onInput"
-        @submit="submit"
+        @submit="onEditorSubmit"
       >
         <template #item="{ item }">
           <div class="min-w-0 flex-1">
@@ -989,9 +1000,11 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         <template #empty>{{ t('chat.mention.noMatch') }}</template>
       </PMention>
 
-      <div class="flex items-center p-1 bg-background-100 rounded-inherit gap-1">
+      <div
+        class="chat-composer-toolbar flex items-center p-1 bg-background-100 rounded-inherit gap-1"
+      >
         <PDropdown position="top-start" :options="insertEntries" @change="openInsert">
-          <PButton icon-only variant="ghost" class="rounded-bl-lg" :title="t('chat.insert.label')">
+          <PButton icon-only class="rounded-bl-lg" data-press-ok :title="t('chat.insert.label')">
             <ITablerPlus />
           </PButton>
 
@@ -1007,28 +1020,29 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
           </template>
         </PDropdown>
 
-        <ChatAgentSelect />
-
         <ChatApprovalSelect />
 
         <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
 
-        <div class="flex-1" />
-
         <ChatContextUsage />
 
-        <PSplitButton
-          position="top-end"
-          :options="modeOptions"
-          :model-value="appSettings.sendMode"
-          :main-button-props="mainButtonProps"
+        <PButton
+          icon-only
+          variant="primary"
+          class="rounded-br-lg"
+          :class="
+            mainIsStop
+              ? 'text-red-900 bg-red-200 active:bg-red-500 border-red-300 hover:bg-red-400'
+              : ''
+          "
+          :title="mainButtonTitle"
+          :disabled="mainIsStop ? false : sendBtnDisabled"
           :data-agent-confirm="t('chat.sendConfirm')"
-          @change="onModeChange"
-          @main-click="onMainClick"
+          @click="onMainClick"
         >
           <PSpinner v-if="chatStopping" />
           <component v-else :is="mainIsStop ? ITablerPlayerStopFilled : actionIcon" />
-        </PSplitButton>
+        </PButton>
       </div>
     </PBorderBeam>
 
@@ -1055,7 +1069,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
 .pxd-mention--editor,
 .pxd-mention--editor-placeholder {
-  padding: 0.75rem;
+  padding: 0.75rem 0.25rem 0.75rem 0.75rem;
 }
 
 .pxd-mention--editor.pxd-mention--editor.pxd-input--border {
@@ -1064,13 +1078,9 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
   scrollbar-gutter: stable;
 }
 
-[data-split-button] [data-button]:last-child {
-  border-bottom-right-radius: var(--radius-lg);
-}
-
-@container (max-width: 395px) {
-  .chat-model-select .min-w-0.flex {
-    width: 2rem;
+@container (max-width: 580px) {
+  .chat-composer-toolbar .pxd-select .min-w-0.flex {
+    display: none;
   }
 }
 </style>

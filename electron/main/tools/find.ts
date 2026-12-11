@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs'
 import { basename, matchesGlob, relative } from 'node:path'
 import * as z from 'zod'
-import { pathDepthOf } from '../../../shared/core/path-text.js'
+import { pathDepthOf, toPosixPath } from '../../../shared/core/path-text.js'
 import { listWithGit, walkFiles } from '../file-walk.js'
 import { defineTool, textResult } from './define.js'
 import { isInside } from './paths.js'
@@ -30,11 +30,11 @@ const maxLimit = 10_000
 /** How many files a search may look at before it answers with what it has. */
 const maxScanned = 50_000
 
-const slash = (path: string) => path.split(/[\\/]+/).join('/')
-
-/** Shallow first, then by path: the same order whichever way the files were found. */
 const sortPaths = (paths: string[]) =>
-  paths.sort((left, right) => pathDepthOf(left) - pathDepthOf(right) || left.localeCompare(right))
+  paths.sort(
+    (left, right) =>
+      pathDepthOf(left) - pathDepthOf(right) || (left < right ? -1 : left > right ? 1 : 0),
+  )
 
 /** The folder whose rules govern the search: the workspace folder holding it, else itself. */
 const baseOf = (roots: readonly { path: string }[], target: string) =>
@@ -90,7 +90,7 @@ export const findModule = defineTool({
       .describe('Maximum number of results (default: 300).'),
   }),
   execute: async (params, host) => {
-    const pattern = params.pattern.trim().replace(/\\/g, '/')
+    const pattern = toPosixPath(params.pattern.trim())
 
     if (!pattern) {
       return textResult('Pass a glob pattern, for example "*.ts" or "src/**/*.test.ts".')
@@ -116,12 +116,10 @@ export const findModule = defineTool({
         : textResult(`No files found matching "${pattern}" under ${target}.`)
     }
 
-    // `*.ts` means "any file with that name, at any depth" to the person typing it; fd reads a
-    // slash-less pattern as a name, and so does this.
     const search = pattern.includes('/') ? pattern : `**/${pattern}`
     const base = baseOf(host.roots, target)
-    const prefix = base === target ? '' : slash(relative(base, target))
-    const listed = await listWithGit(base)
+    const prefix = base === target ? '' : toPosixPath(relative(base, target))
+    const listed = await listWithGit(base, prefix || '.')
     let found: string[]
 
     let scanned = 0

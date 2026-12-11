@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { downloadsDir } from './downloads.js'
-import { currentSettings } from './settings.js'
+import { currentSettings } from './settings-store.js'
 
 /**
  * The folder the built-in workspace works in. A folder that is gone falls back to the downloads

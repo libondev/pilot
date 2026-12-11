@@ -1,4 +1,4 @@
-import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
+import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import { ipcMain } from 'electron'
 import { parseWorkspaceRoots } from '../../shared/chat/workspace-file.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'

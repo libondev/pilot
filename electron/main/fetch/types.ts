@@ -8,7 +8,7 @@ export const remoteFetchTimeoutMs = 30_000
 /** What every service's answer is normalized to: what the built-in fetcher would have produced. */
 export type PageContent = { title: string; text: string }
 
-export type FetchRequest = {
+type FetchRequest = {
   url: string
   /** Where the service takes a cap, it is passed along; the result is cut at this length anyway. */
   maxChars: number

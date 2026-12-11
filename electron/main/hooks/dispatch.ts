@@ -9,12 +9,14 @@ import type {
   HookOutcome,
   HookResult,
 } from '../../../shared/hooks/types.js'
-import { isRecord } from '../../../shared/core/guards.js'
+import { randomUUID } from 'node:crypto'
+import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import { compileMatcher, ifMatches, matcherMatches } from '../../../shared/hooks/config.js'
 import { mergeResults } from '../../../shared/hooks/protocol.js'
 import { hookPermissionMode } from '../../../shared/hooks/types.js'
 import { isApprovalMode } from '../../../shared/settings/approval-mode.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
+import { logError, logWarn } from '../log.js'
 import { currentSettings } from '../settings-store.js'
 import { hookEnvFileFor, readHookEnv } from './env-file.js'
 import { capHookOutput } from './output.js'
@@ -23,7 +25,7 @@ import { recordHook } from './records.js'
 import { queueHookReminder } from './reminders.js'
 import { runHookHandler } from './runner.js'
 import { consumeOnceHandler, sessionGroupsFor } from './session-hooks.js'
-import { groupsFor, rememberRoots, untrustedWithHooks, warnOnce } from './store.js'
+import { groupsFor, rememberRoots, untrustedWithHooks } from './store.js'
 
 export type DispatchContext = {
   signal: AbortSignal
@@ -82,13 +84,6 @@ const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
 
   if (values.length) {
     return values
-  }
-
-  // The watch hands both the absolute path and the base name, so an exact name or a path regex matches
-  if (event === 'FileChanged') {
-    return [textOf(input.file_path), textOf(input.matcher)].filter(
-      (value): value is string => value !== undefined,
-    )
   }
 
   const field = matcherFieldOf[event]
@@ -159,10 +154,8 @@ export const dispatch = async (
   // Remembered for the settings UI even when nothing matches: this is a string operation, no I/O
   rememberRoots(ctx.roots)
 
-  // Told before the match, because a project hook that never runs is what this explains. Cached per
-  // root set, so a workspace's files are stat-ed once per process.
   for (const root of untrustedWithHooks(ctx.roots)) {
-    warnOnce(`project hooks in ${root} are ignored until the workspace is trusted`)
+    logWarn('hooks', `project hooks in ${root} are ignored until the workspace is trusted`)
   }
 
   // The cheapest test comes first: with no configured handler the settings file is not even read
@@ -201,36 +194,53 @@ export const dispatch = async (
   const hookEnv = ctx.sessionId ? readHookEnv(ctx.sessionId) : undefined
 
   const runJob = async (job: Job): Promise<HookResult> => {
-    const captured = await runHookHandler(payload, job.handler, job.group.source, {
-      signal: ctx.signal,
-      cwd: ctx.cwd,
-      env: hookEnv,
-      background: job.background,
-    })
-    const result = capHookOutput(captured, ctx.sessionId)
+    try {
+      const captured = await runHookHandler(payload, job.handler, job.group.source, {
+        signal: ctx.signal,
+        cwd: ctx.cwd,
+        env: hookEnv,
+        background: job.background,
+      })
+      const result = capHookOutput(captured, ctx.sessionId)
 
-    record(result, event)
+      record(result, event)
 
-    if (result.status === 'ok') {
-      consumeOnceHandler(job.handler, ctx.sessionId)
+      if (result.status === 'ok') {
+        consumeOnceHandler(job.handler, ctx.sessionId)
+      }
+
+      return result
+    } catch (error) {
+      logError('hooks', `hook job failed for ${event}`, error)
+
+      return {
+        id: randomUUID(),
+        source: job.group.source,
+        handler: job.handler,
+        status: job.handler.onFailure === 'block' ? 'blocked' : 'error',
+        durationMs: 0,
+        error: messageOf(error),
+      }
     }
-
-    return result
   }
 
   for (const job of jobs.filter((entry) => entry.background)) {
-    void runJob(job).then((result) => {
-      if (job.handler.asyncRewake && result.status === 'blocked') {
-        const message = result.stderr || result.stdout || 'A background hook requested attention'
+    void runJob(job)
+      .then((result) => {
+        if (job.handler.asyncRewake && result.status === 'blocked') {
+          const message = result.stderr || result.stdout || 'A background hook requested attention'
 
-        queueHookReminder(ctx.sessionId, message)
-        ctx.onNotice?.({
-          kind: 'system',
-          message,
-          translation: { key: 'chat.hookNotice.background', params: { reason: message } },
-        })
-      }
-    })
+          queueHookReminder(ctx.sessionId, message)
+          ctx.onNotice?.({
+            kind: 'system',
+            message,
+            translation: { key: 'chat.hookNotice.background', params: { reason: message } },
+          })
+        }
+      })
+      .catch((error) => {
+        logError('hooks', `background hook failed for ${event}`, error)
+      })
   }
 
   const foreground = jobs.filter((entry) => !entry.background)

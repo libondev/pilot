@@ -22,7 +22,7 @@ export type CheckpointEntry = CheckpointFile & {
   createdAt: string
 }
 
-export type CheckpointInput = {
+type CheckpointInput = {
   sessionId: string
   seq: number
   files: readonly CheckpointFile[]
@@ -119,16 +119,24 @@ export const dropSessionCheckpoints = (sessionId: string) => {
  * Returns the blobs nothing references any more so the caller can unlink the files. `refs = 0` is
  * normal: a crash between writing a blob and its checkpoint leaves one.
  */
-export const releaseStaleBlobs = (): { hash: string; size: number }[] =>
+export const releaseStaleBlobs = (
+  keepHashes?: { has: (hash: string) => boolean },
+): { hash: string; size: number }[] =>
   transaction(() => {
     const db = chatDatabase()
-    const rows = db.prepare('select hash, size from snapshot_blobs where refs <= 0').all() as {
-      hash: string
-      size: number
-    }[]
+    const rows = (
+      db.prepare('select hash, size from snapshot_blobs where refs <= 0').all() as {
+        hash: string
+        size: number
+      }[]
+    ).filter((row) => !keepHashes?.has(row.hash))
 
     if (rows.length) {
-      db.prepare('delete from snapshot_blobs where refs <= 0').run()
+      const del = db.prepare('delete from snapshot_blobs where hash = ? and refs <= 0')
+
+      for (const row of rows) {
+        del.run(row.hash)
+      }
     }
 
     return rows

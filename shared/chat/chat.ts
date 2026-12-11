@@ -159,6 +159,10 @@ export type ChatUsageRequest = {
   imageOutput?: number
   /** Set for a call a tool made: it is billed at that model's rates, not the reply's. */
   model?: ChatModelRef
+  /** Milliseconds between the first and last non-empty output deltas in this request. */
+  decodeMs?: number
+  /** Tokens streamed during `decodeMs`; excludes unstreamed reasoning and image output. */
+  decodeTokens?: number
   totalTokens: number
 }
 
@@ -260,10 +264,6 @@ export type ChatFileChange = {
   status: 'created' | 'modified' | 'deleted'
   added?: number
   removed?: number
-  /** Git reported this file rather than a file tool: a shell command, a formatter or a script. */
-  fromGit?: boolean
-  /** The file was clean when the turn started, so the diff can be read from git; absent when dirty. */
-  fromHead?: boolean
 }
 
 /**
@@ -291,8 +291,6 @@ export type ChatPart =
       type: 'thinking'
       text: string
       durationMs?: number
-      /** Anthropic's opaque signature, required to send the block back; absent on older rows. */
-      signature?: string
       /** True when safety filtering replaced the content with an encrypted payload. */
       redacted?: boolean
     }
@@ -436,7 +434,7 @@ export type ChatMessage = {
   error?: string
   usage?: ChatUsage
   model?: ChatModelRef
-  /** Rows written before this clock existed hold their last request alone. */
+  /** Wall time of the whole turn, a continue's halves included; rows from before this clock hold the last request alone. */
   durationMs?: number
   /** The endpoint's own time for the requests behind `usage.totals.output`; tool runs excluded. */
   responseMs?: number
@@ -519,21 +517,41 @@ export const replyCostOf = (
   )
 }
 
+/** Minimum streamed decode window (ms) before trusting delta-to-delta timing over a burst. */
+const minDecodeWindowMs = 50
+
 /**
- * End-to-end output speed: every request's output over the endpoint's time for those requests, tool
- * runs excluded. Undefined without a recorded time.
+ * Output generation speed (tokens/s) for the chat model's own requests, measured across each
+ * request's streamed decode window (TTFT, tool runs and side-agent calls excluded).
  */
 export const outputRateOf = (message: ChatMessage) => {
-  const output = message.usage?.totals?.output ?? message.usage?.output
+  const requests = message.usage?.totals?.requests
 
-  return output && message.responseMs ? output / (message.responseMs / 1000) : undefined
+  if (!requests?.length) {
+    return undefined
+  }
+
+  let decodeTokens = 0
+  let decodeMs = 0
+
+  for (const request of requests) {
+    if (request.model !== undefined || !request.decodeMs || !request.decodeTokens) {
+      continue
+    }
+
+    decodeTokens += request.decodeTokens
+    decodeMs += request.decodeMs
+  }
+
+  return decodeTokens > 0 && decodeMs >= minDecodeWindowMs
+    ? decodeTokens / (decodeMs / 1000)
+    : undefined
 }
 
 const chatTodoStatuses = ['pending', 'in_progress', 'completed', 'canceled'] as const
 
 export type ChatTodoStatus = (typeof chatTodoStatuses)[number]
 
-/** The shape is pxd's `TodoOption` without its interaction fields, so `PTodoList` takes it untouched. */
 export type ChatTodo = {
   content: string
   description: string
@@ -566,6 +584,18 @@ export type ChatContextCompaction = {
   /** The whole context after the newest cut: the summaries and the messages they kept. */
   estimatedTokens: number
 }
+
+/**
+ * A cut rewrites the prompt, so a reply stored before it measured a context the conversation no longer
+ * sends, even when the cut kept that reply's own messages. Its usage cannot stand for the current
+ * context; the estimate a compaction leaves behind does.
+ */
+export const replyPredatesCompaction = (
+  message: Pick<ChatMessage, 'seq' | 'createdAt'>,
+  compaction: Pick<ChatContextCompaction, 'compactedSeq' | 'compactedAt'>,
+) =>
+  message.seq <= compaction.compactedSeq ||
+  Date.parse(message.createdAt) <= Date.parse(compaction.compactedAt)
 
 const isCompactionSegment = (value: unknown): value is ChatCompactionSegment =>
   isRecord(value) &&
@@ -714,12 +744,37 @@ export type ChatSessionMeta = Omit<ChatSession, 'model' | 'messages'> & {
   model: ChatModelRef | null
 }
 
+/** A prompt waiting for the run in flight to end; it belongs to the session, not to the page showing it. */
+export type ChatQueuedPrompt = {
+  id: string
+  /** What the model is sent, already expanded. */
+  text: string
+  /** The box's shorthand when it differs from `text`: a `/` command and its arguments. */
+  display?: string
+  imageCount: number
+}
+
+/** A queued prompt taken back for editing: the pictures come with it, which the state does not carry. */
+export type ChatQueuedPromptContent = {
+  text: string
+  display?: string
+  images: ChatImage[]
+}
+
 export type ChatRunState = {
   streaming: boolean
   /** Memory only, never stored. */
   compacting: boolean
+  /** Prompts waiting for this run to end, in send order. */
+  queue: readonly ChatQueuedPrompt[]
   /** The reply row being written, so a reload can read its pictures by id. */
   replyId?: string
+  /** Epoch ms the turn began; the window's live clock counts from it, never from the click. */
+  startedAt?: number
+  /** The reply's duration before this run appended to it, so a continue keeps one clock and one total. */
+  resumeDurationMs?: number
+  /** The turn's final time, present once the model finished while the file checkpoint still runs. */
+  durationMs?: number
   parts: ChatPart[]
   error?: string
   questionnaire?: ChatQuestionnaire
@@ -747,6 +802,12 @@ export type ChatSessionState = {
   revision: number
 } & ChatRunState
 
+/** One skill the frozen prompt offered, read back out of it: plain text, `…` when the prompt cut it short. */
+export type ChatPromptSkill = {
+  name: string
+  description: string
+}
+
 /** What a conversation fixed into its request prefix on the first run. */
 export type ChatPromptInfo = {
   /** Null before that run builds it. */
@@ -754,7 +815,7 @@ export type ChatPromptInfo = {
   /** Declared tool names, frozen on the first run. */
   tools: string[]
   /** Skills the stored prompt advertises. */
-  skills: number
+  skills: ChatPromptSkill[]
 }
 
 export type ChatRollbackRestore = 'conversation' | 'code' | 'both'
@@ -793,6 +854,8 @@ export type ModelChoice = {
   thinkingLevels: readonly ChatThinkingLevel[]
   /** Names the model gave its own stops; a level absent here reads with its built-in label. */
   thinkingLevelLabels: ChatThinkingLabels
+  /** The stop a `default` request sends; absent means the endpoint named none. */
+  defaultThinkingLevel?: ChatThinkingLevel
   available: boolean
   /** Already defaulted in the main process, so the chat can report usage against it. */
   contextWindow: number
@@ -845,7 +908,6 @@ const isPart = (value: unknown): value is ChatPart => {
     return (
       typeof value.text === 'string' &&
       (value.durationMs === undefined || typeof value.durationMs === 'number') &&
-      (value.signature === undefined || typeof value.signature === 'string') &&
       (value.redacted === undefined || typeof value.redacted === 'boolean')
     )
   }
@@ -898,9 +960,7 @@ const isPart = (value: unknown): value is ChatPart => {
           typeof file.path === 'string' &&
           (file.status === 'created' || file.status === 'modified' || file.status === 'deleted') &&
           (file.added === undefined || typeof file.added === 'number') &&
-          (file.removed === undefined || typeof file.removed === 'number') &&
-          (file.fromGit === undefined || typeof file.fromGit === 'boolean') &&
-          (file.fromHead === undefined || typeof file.fromHead === 'boolean'),
+          (file.removed === undefined || typeof file.removed === 'number'),
       )
     )
   }
@@ -1008,6 +1068,7 @@ const contextOf = (parsed: unknown): ChatUsageContext | undefined => {
   if (
     !isRecord(parsed) ||
     !isCount(parsed.systemPrompt) ||
+    !isCount(parsed.skills) ||
     !isCount(parsed.tools) ||
     !isCount(parsed.messages)
   ) {
@@ -1016,8 +1077,7 @@ const contextOf = (parsed: unknown): ChatUsageContext | undefined => {
 
   return {
     systemPrompt: parsed.systemPrompt,
-    // Absent on rows from before the skills slice existed, which counted it inside systemPrompt
-    skills: isCount(parsed.skills) ? parsed.skills : 0,
+    skills: parsed.skills,
     tools: parsed.tools,
     messages: parsed.messages,
   }
@@ -1033,7 +1093,8 @@ const requestOf = (value: unknown): ChatUsageRequest | undefined => {
     !isCount(value.input) ||
     !isCount(value.cacheRead) ||
     !isCount(value.cacheWrite) ||
-    !isCount(value.output)
+    !isCount(value.output) ||
+    !isCount(value.totalTokens)
   ) {
     return undefined
   }
@@ -1047,9 +1108,9 @@ const requestOf = (value: unknown): ChatUsageRequest | undefined => {
     output: value.output,
     ...(isCount(value.imageOutput) ? { imageOutput: value.imageOutput } : {}),
     ...(model ? { model } : {}),
-    totalTokens: isCount(value.totalTokens)
-      ? value.totalTokens
-      : value.input + value.cacheRead + value.cacheWrite + value.output,
+    ...(isCount(value.decodeMs) ? { decodeMs: value.decodeMs } : {}),
+    ...(isCount(value.decodeTokens) ? { decodeTokens: value.decodeTokens } : {}),
+    totalTokens: value.totalTokens,
   }
 }
 

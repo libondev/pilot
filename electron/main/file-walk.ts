@@ -19,7 +19,7 @@ const YIELD_EVERY = 64
 
 // Anything a build, a dependency manager or a home directory's own furniture writes: large,
 // generated, and never worth searching. Only the walk needs this: git already knows what to ignore.
-export const SKIP_DIRS = new Set([
+const SKIP_DIRS = new Set([
   '.android',
   '.bun',
   '.cargo',
@@ -54,8 +54,7 @@ export const SKIP_DIRS = new Set([
   'venv',
 ])
 
-/** What git knows about `dir`: tracked files plus untracked ones no ignore rule covers. */
-export const listWithGit = (dir: string): Promise<string[] | null> =>
+export const listWithGit = (dir: string, subPath = '.'): Promise<string[] | null> =>
   new Promise((resolve) => {
     execFile(
       'git',
@@ -71,7 +70,7 @@ export const listWithGit = (dir: string): Promise<string[] | null> =>
         '--exclude-standard',
         '-z',
         '--',
-        '.',
+        subPath,
       ],
       { timeout: GIT_TIMEOUT, maxBuffer: 256 * 1024 * 1024, windowsHide: true },
       (error, stdout) => {
@@ -80,13 +79,13 @@ export const listWithGit = (dir: string): Promise<string[] | null> =>
     )
   })
 
-export type WalkFile = {
+type WalkFile = {
   /** Path relative to the walk root, with `/` whatever the platform separator is. */
   path: string
   abs: string
 }
 
-export type WalkOptions = {
+type WalkOptions = {
   /** The folder the `.gitignore` chain is read from; the walk root itself by default. */
   ignoreRoot?: string
   maxFiles?: number

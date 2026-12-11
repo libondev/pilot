@@ -19,7 +19,7 @@ const maxBytes = 2 * 1024 * 1024
 
 const logFile = () => dataPath('logs/pilot.log')
 
-export const openLogFolder = () => {
+const openLogFolder = () => {
   const folder = dirname(logFile())
 
   try {

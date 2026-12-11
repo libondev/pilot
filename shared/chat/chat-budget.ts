@@ -23,6 +23,14 @@ export type ContextBudget = {
 const minReserve = 1024
 
 const reserveRatio = 0.03
+/**
+ * The share of the window a nonsensical output ceiling is replaced with. Some catalog entries publish
+ * `output` equal to the whole window (deepseek-v3.2, grok-4.5); reserving all of it leaves no input
+ * budget, and a zero input budget switches compaction off for that model. A ceiling that actually
+ * fits is left alone: MiniMax-M2's 131k of 204k is a real pair, and cutting its reservation would
+ * overstate the room its prompt has.
+ */
+const maxReserveRatio = 0.5
 const summaryRatio = 0.05
 /** A chain may hold several segments; past this share of the window it is folded back into one. */
 const summaryChainRatio = 0.15
@@ -32,7 +40,11 @@ const minReductionRatio = 0.1
 
 export const contextBudgetOf = (contextWindow: number, maxTokens: number): ContextBudget => {
   const reserve = Math.max(minReserve, Math.round(contextWindow * reserveRatio))
-  const inputBudget = Math.max(0, contextWindow - maxTokens - reserve)
+  // Only a ceiling that would swallow the whole window is replaced; `maxTokens` itself still reports
+  // the endpoint's real limit, so the figure a request may emit never changes here.
+  const reservation =
+    maxTokens >= contextWindow - reserve ? Math.round(contextWindow * maxReserveRatio) : maxTokens
+  const inputBudget = Math.max(0, contextWindow - reservation - reserve)
 
   return {
     contextWindow,

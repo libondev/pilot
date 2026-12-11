@@ -21,7 +21,7 @@ import { backoffRetry } from 'pxd/utils/backoff-retry'
 import { AppError } from '../../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import { redactSecrets } from '../../../shared/core/redact.js'
-import { truncateText } from '../../../shared/core/text.js'
+import { capMiddleText, truncateText } from '../../../shared/core/text.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import {
   mcpToolName,
@@ -97,15 +97,22 @@ const setState = (id: string, state: ServerState) => {
   broadcastToWindows(ipcChannels.mcp.changed, snapshot())
 }
 
+let serverConfigStore: ReturnType<typeof createFileStore<McpServer[]>> | undefined
+
 export const snapshot = (): McpState => {
   let servers: McpServer[] = []
   let error: string | null = null
 
-  try {
-    servers = readMcpServers()
-  } catch (cause) {
-    // A hand-edited file that no longer parses must not empty the page silently
-    error = messageOf(cause)
+  if (serverConfigStore) {
+    const state = serverConfigStore.get()
+    servers = state.value
+    error = state.error
+  } else {
+    try {
+      servers = readMcpServers()
+    } catch (cause) {
+      error = messageOf(cause)
+    }
   }
 
   return {
@@ -394,23 +401,13 @@ const clientOf = async (id: string) => {
   return reconnected
 }
 
-/** Code points, so a cut never splits an emoji or a CJK character. */
-const capOutput = (text: string) => {
-  const chars = Array.from(text)
-
-  if (chars.length <= maxOutputChars) {
-    return text
-  }
-
-  const head = Math.floor(maxOutputChars * outputHeadShare)
-  const removed = chars.length - maxOutputChars
-
-  return [
-    chars.slice(0, head).join(''),
-    `…[${removed} characters omitted from the middle of this output]…`,
-    chars.slice(-(maxOutputChars - head)).join(''),
-  ].join('\n\n')
-}
+const capOutput = (text: string) =>
+  capMiddleText(
+    text,
+    maxOutputChars,
+    Math.floor(maxOutputChars * outputHeadShare),
+    (removed) => `…[${removed} characters omitted from the middle of this output]…`,
+  )
 
 /**
  * MCP content is richer than a tool result: audio, resource links and embedded resources are
@@ -693,6 +690,7 @@ export const registerMcp = () => {
   // The file is edited by hand or by another process as often as by this app: the page always shows
   // what is in it, and an outside change connects on its own.
   const config = createFileStore(mcpServersFile(), readMcpServers, [])
+  serverConfigStore = config
 
   try {
     rememberConfigs(readMcpServers())

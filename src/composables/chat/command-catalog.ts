@@ -3,10 +3,7 @@ import { electronApi as api } from '../../ipc/electron-api.js'
 import { createScopedList } from './scoped-list.js'
 
 /** The `/` commands of the workspace on screen, shared with the settings page. */
-const list = createScopedList<CommandTemplate>(
-  (roots) => api?.commands.list([...roots]) ?? Promise.resolve([]),
-)
-
-export const chatCommands = list.rows
-
-export const loadChatCommands = list.read
+export const useChatCommands = () =>
+  createScopedList<CommandTemplate>(
+    (roots) => api?.commands.list([...roots]) ?? Promise.resolve([]),
+  )

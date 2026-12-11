@@ -12,7 +12,7 @@ export const agentToolModeValues = ['inherit', 'always', 'lazy', 'off'] as const
 
 export type AgentToolMode = (typeof agentToolModeValues)[number]
 
-export const isAgentToolMode = (value: unknown): value is AgentToolMode =>
+const isAgentToolMode = (value: unknown): value is AgentToolMode =>
   typeof value === 'string' && (agentToolModeValues as readonly string[]).includes(value)
 
 /** `inherit` reads everything the workspace and the globals offer; `isolated` reads only the agent. */
@@ -46,7 +46,7 @@ export type Agent = {
 }
 
 /** Decides whether the app may rewrite the file. */
-export type AgentSource = 'global' | 'workspace' | 'builtin'
+type AgentSource = 'global' | 'workspace' | 'builtin'
 
 export type AgentRow = Agent & {
   path: string
@@ -69,7 +69,7 @@ export const emptyAgentProfile = (): AgentProfile => ({
 })
 
 /** An id survives a file rename, which is what keeps a conversation pointing at its agent. */
-export const agentIdPattern = /^[A-Za-z0-9_-]{1,64}$/
+const agentIdPattern = /^[A-Za-z0-9_-]{1,64}$/
 
 export const isAgentId = (value: unknown): value is string =>
   typeof value === 'string' && agentIdPattern.test(value)

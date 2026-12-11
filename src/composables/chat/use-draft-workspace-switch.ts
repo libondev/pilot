@@ -1,22 +1,15 @@
 import type { ChatSession } from './session.js'
-import { ref } from 'vue'
+import { readonly, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
-import { useContainerName } from '../layout/use-sidebar-tree.js'
 import { appSettings } from '../use-app-settings.js'
 import { forgetDraft } from './drafts.js'
-import { containerOf, requestError } from './state.js'
+import { requestError } from './state.js'
 
-/** The draft a workspace switch would overwrite, kept until the user confirms or closes the dialog. */
-type DraftWorkspaceReplace = { target: string; targetId?: string; name: string }
-
-/** Moving an unsent draft between workspaces, including the two-content confirmation. */
-export const useDraftWorkspaceSwitch = (chat: ChatSession) => {
+/** Moving an unsent draft between workspaces. */
+export const useDraftWorkspaceSwitch = (session: () => ChatSession | undefined) => {
   const router = useRouter()
-  const containerName = useContainerName()
-
-  const pendingReplace = ref<DraftWorkspaceReplace | null>(null)
   /** Covers the target-content read too, before `chat.setContainer` starts its own lock. */
   const switching = ref(false)
 
@@ -47,14 +40,8 @@ export const useDraftWorkspaceSwitch = (chat: ChatSession) => {
     await clearDraftRow(id, containerId)
   }
 
-  const containerNameOf = (containerId: string) => {
-    const target = containerOf(containerId)
-
-    return target ? containerName(target) : containerId
-  }
-
   const moveToWorkspace = async (target: string, targetId?: string) => {
-    if (!(await chat.setContainer(target, targetId))) {
+    if (!(await session()?.setContainer(target, targetId))) {
       return false
     }
 
@@ -67,9 +54,10 @@ export const useDraftWorkspaceSwitch = (chat: ChatSession) => {
   }
 
   const switchTo = async (target: string) => {
-    const current = chat.chat.value
+    const chat = session()
+    const current = chat?.chat.value
 
-    if (!current || !chat.draft.value || chat.streaming.value || switching.value) {
+    if (!chat || !current || !chat.draft.value || chat.streaming.value || switching.value) {
       return
     }
 
@@ -84,9 +72,7 @@ export const useDraftWorkspaceSwitch = (chat: ChatSession) => {
 
       const mapped = appSettings.value.draftIds[target]
       const targetId = mapped && mapped !== current.session.id ? mapped : undefined
-      const currentHasContent = Boolean(
-        chat.composer.value.trim() || chat.attachments.value.length,
-      )
+      const currentHasContent = Boolean(chat.composer.value.trim() || chat.attachments.value.length)
 
       let targetHasContent = false
 
@@ -117,29 +103,11 @@ export const useDraftWorkspaceSwitch = (chat: ChatSession) => {
         return
       }
 
-      if (currentHasContent && targetHasContent) {
-        pendingReplace.value = { target, targetId, name: containerNameOf(target) }
-
-        return
-      }
-
       await moveToWorkspace(target, targetId)
     } finally {
       switching.value = false
     }
   }
 
-  const confirmReplace = async () => {
-    const pending = pendingReplace.value
-
-    if (!pending) {
-      return
-    }
-
-    pendingReplace.value = null
-
-    await moveToWorkspace(pending.target, pending.targetId)
-  }
-
-  return { pendingReplace, switching, switchTo, confirmReplace }
+  return { switchTo, switching: readonly(switching) }
 }

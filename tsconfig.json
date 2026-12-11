@@ -3,12 +3,7 @@
     "target": "ESNext",
     "useDefineForClassFields": true,
     "lib": ["DOM", "DOM.Iterable", "ESNext"],
-    "types": [
-      "vite/client",
-      "vite-plugin-vue-layouts-next/client",
-      "pxd/volar",
-      "unplugin-icons/types/vue"
-    ],
+    "types": ["vite/client", "pxd/volar", "unplugin-icons/types/vue"],
     "allowJs": false,
     "skipLibCheck": true,
     "esModuleInterop": true,

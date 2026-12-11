@@ -1,23 +1,20 @@
 <script lang="ts" setup>
-import type { ChatContainer, ChatRunStatus, WorkspaceRoot } from '../../../shared/chat/chat.js'
+import type { ChatContainer, WorkspaceRoot } from '../../../shared/chat/chat.js'
 import type { ListOptionEntry } from 'pxd'
-import type { Component } from 'vue'
 import PPopover from 'pxd/components/popover'
 import { computed, markRaw, ref, shallowRef, watch } from 'vue'
-import ITablerAlertTriangleFilled from '~icons/tabler/alert-triangle-filled'
 import ITablerArchive from '~icons/tabler/archive'
 import ITablerArchiveOff from '~icons/tabler/archive-off'
-import ITablerBellRingingFilled from '~icons/tabler/bell-ringing-filled'
-import ITablerCircleCheckFilled from '~icons/tabler/circle-check-filled'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerFolderPlus from '~icons/tabler/folder-plus'
-import ITablerLoader from '~icons/tabler/loader'
 import ITablerPencil from '~icons/tabler/pencil'
-import ITablerPlugConnectedX from '~icons/tabler/plug-connected-x'
+import ITablerPin from '~icons/tabler/pin'
+import ITablerPinnedOff from '~icons/tabler/pinned-off'
 import ITablerPlusFilled from '~icons/tabler/plus-filled'
 import ITablerTrash from '~icons/tabler/trash'
 import ITablerUsersGroup from '~icons/tabler/users-group'
 import { isWorkspaceFile } from '../../../shared/chat/chat.js'
+import { workspaceRootLabel } from '../../../shared/chat/workspace-labels.js'
 import {
   addChatContainerRoot,
   deleteChat,
@@ -32,11 +29,14 @@ import {
 import { chatSessions } from '../../composables/chat/state.js'
 import { useNewChatPath } from '../../composables/chat/use-new-chat.js'
 import { useInlineRename } from '../../composables/layout/use-inline-rename.js'
+import { useSessionStatus } from '../../composables/layout/use-session-status.js'
 import {
   containerOf,
   containerValue,
+  isPinned,
   sessionOf,
   sessionValue,
+  togglePinned,
   useSidebarTree,
 } from '../../composables/layout/use-sidebar-tree.js'
 import { electronApi } from '../../ipc/electron-api.js'
@@ -47,58 +47,12 @@ const route = useRoute()
 const router = useRouter()
 const newChatPath = useNewChatPath()
 
-const { showArchived, tree } = useSidebarTree()
+const { showArchived, tree, expandedKeys, expandContainers } = useSidebarTree()
 
-type SessionStatus = ChatRunStatus | 'running' | 'waiting'
+const { markOf, labelOf } = useSessionStatus()
 
-const statusMark: Record<SessionStatus, { icon: Component; class: string }> = {
-  waiting: { icon: ITablerBellRingingFilled, class: 'text-amber-700' },
-  running: { icon: ITablerLoader, class: 'text-blue-600 motion-safe:animate-spin' },
-  done: { icon: ITablerCircleCheckFilled, class: 'text-green-700' },
-  error: { icon: ITablerAlertTriangleFilled, class: 'text-red-700' },
-  interrupted: { icon: ITablerPlugConnectedX, class: 'text-purple-700' },
-}
-
-const sessionStatus = (value: unknown): SessionStatus | null => {
-  const session = sessionOf(value)
-
-  if (!session) {
-    return null
-  }
-
-  if (session.waiting) {
-    return 'waiting'
-  }
-
-  if (session.running) {
-    return 'running'
-  }
-
-  return session.unread ? session.runStatus : null
-}
-
-const statusMarkOf = (value: unknown) => {
-  const status = sessionStatus(value)
-
-  return status ? statusMark[status] : null
-}
-
-const statusTitleOf = (value: unknown) => {
-  const session = sessionOf(value)
-
-  if (!session) {
-    return ''
-  }
-
-  // The pause names itself: "waiting for you" alone does not say what for
-  if (session.waiting) {
-    return t(`chat.status.waiting.${session.waiting}`)
-  }
-
-  const status = sessionStatus(value)
-
-  return status ? t(`chat.status.${status}`) : ''
-}
+const statusMarkOf = (value: unknown) => markOf(sessionOf(value))
+const statusTitleOf = (value: unknown) => labelOf(sessionOf(value))
 
 const activeId = computed(() => {
   const id = (route.params as Record<string, unknown>).id
@@ -106,14 +60,7 @@ const activeId = computed(() => {
   return typeof id === 'string' ? id : ''
 })
 
-const expandedKeys = ref<string[]>([])
 const seenRoots = new Set<string>()
-
-const expand = (keys: readonly string[]) => {
-  if (keys.length) {
-    expandedKeys.value = [...new Set([...expandedKeys.value, ...keys])]
-  }
-}
 
 // A conversation that changes title or starts running must not undo a branch the user collapsed.
 watch(
@@ -122,7 +69,7 @@ watch(
     const fresh = values.filter((value) => !seenRoots.has(value))
 
     values.forEach((value) => seenRoots.add(value))
-    expand(fresh)
+    expandContainers(fresh)
   },
   { immediate: true },
 )
@@ -134,9 +81,10 @@ watch(
       return
     }
 
-    const fresh = new Set(ids.filter((id) => !previous.includes(id)))
+    const seen = new Set(previous)
+    const fresh = new Set(ids.filter((id) => !seen.has(id)))
 
-    expand(
+    expandContainers(
       chatSessions.value
         .filter((session) => fresh.has(session.id))
         .map((session) => containerValue(session.containerId)),
@@ -155,7 +103,7 @@ const onSelect = (value: unknown) => {
 }
 
 const revealContainer = (container: ChatContainer) => {
-  expandedKeys.value = [...new Set([...expandedKeys.value, containerValue(container.id)])]
+  expandContainers([containerValue(container.id)])
   void router.push({ path: '/', query: { container: container.id } })
 }
 
@@ -278,33 +226,27 @@ const menuRoot = ref<{ containerId: string; index: number; name: string } | null
 const menuSession = computed(() => sessionOf(menuTarget.value))
 const menuContainer = computed(() => containerOf(menuTarget.value))
 
-const rootLabel = (root: WorkspaceRoot) =>
-  root.name?.trim() || root.path.split(/[\\/]/).filter(Boolean).pop() || root.path
+const rootLabel = workspaceRootLabel
 
 const menuOptions = computed<ListOptionEntry[]>(() => {
   const session = menuSession.value
   const container = menuContainer.value
 
   if (session) {
-    const entries: ListOptionEntry[] = [
+    return [
       { label: t('chat.renameChat'), value: 'rename', icon: markRaw(ITablerPencil) },
       {
         label: session.archived ? t('chat.unarchive') : t('chat.archive'),
         value: 'archive',
         icon: markRaw(session.archived ? ITablerArchiveOff : ITablerArchive),
       },
-    ]
-
-    if (session.archived) {
-      entries.push({
+      {
         label: t('chat.deleteChat'),
         value: 'delete',
         icon: markRaw(ITablerTrash),
         variant: 'error',
-      })
-    }
-
-    return entries
+      },
+    ]
   }
 
   if (!container || showArchived.value) {
@@ -316,11 +258,20 @@ const menuOptions = computed<ListOptionEntry[]>(() => {
   ]
 
   if (container.kind !== 'default') {
-    entries.push({
-      label: t('chat.addWorkspaceRoot'),
-      value: 'add-root',
-      icon: markRaw(ITablerFolderPlus),
-    })
+    const pinned = isPinned(container.id)
+
+    entries.push(
+      {
+        label: pinned ? t('chat.unpinWorkspace') : t('chat.pinWorkspace'),
+        value: 'pin',
+        icon: markRaw(pinned ? ITablerPinnedOff : ITablerPin),
+      },
+      {
+        label: t('chat.addWorkspaceRoot'),
+        value: 'add-root',
+        icon: markRaw(ITablerFolderPlus),
+      },
+    )
 
     if (container.roots.length > 1) {
       entries.push(
@@ -446,6 +397,11 @@ const runMenuAction = (value: unknown) => {
 
   if (value === 'new-session' && container) {
     void router.push({ path: '/', query: { container: container.id } })
+    return
+  }
+
+  if (value === 'pin' && container) {
+    togglePinned(container.id)
   }
 }
 
@@ -471,14 +427,20 @@ const confirmMenu = () => {
 
 <template>
   <div
-    class="relative size-full flex flex-col bg-background-200"
+    class="relative size-full flex flex-col"
     @dragenter="onDragEnter"
     @dragover="onDragOver"
     @dragleave="onDragLeave"
     @drop="onDrop"
   >
     <div class="border-b p-2">
-      <PLinkButton full-width variant="ghost" :text="t('chat.newChat')" :href="newChatPath">
+      <PLinkButton
+        full-width
+        variant="ghost"
+        data-press-ok
+        :text="t('chat.newChat')"
+        :href="newChatPath"
+      >
         <template #prefix>
           <ITablerPlusFilled />
         </template>
@@ -563,6 +525,7 @@ const confirmMenu = () => {
             :is="statusMarkOf(node.value)?.icon"
             :class="statusMarkOf(node.value)?.class"
             :title="statusTitleOf(node.value)"
+            class="size-em"
           />
         </template>
 
@@ -605,10 +568,10 @@ const confirmMenu = () => {
       @escape="menu?.hide()"
     >
       <template #content>
-        <div v-if="menuStep === 'confirm'" class="p-3 w-56 flex flex-col gap-2">
-          <p class="m-0 text-sm font-medium">{{ menuConfirmText.heading }}</p>
+        <div v-if="menuStep === 'confirm'" class="p-2 w-56 flex flex-col gap-2">
+          <p class="m-0 text-sm font-medium ps-1">{{ menuConfirmText.heading }}</p>
 
-          <p class="m-0 text-xs text-foreground-secondary">
+          <p class="m-0 text-xs text-foreground-secondary ps-1">
             {{ menuConfirmText.description }}
           </p>
 
@@ -625,7 +588,7 @@ const confirmMenu = () => {
 
         <PList
           v-else
-          class="w-56 max-h-68 rounded-inherit"
+          class="sm:w-56 max-h-68 rounded-inherit"
           :options="menuOptions"
           @update:model-value="runMenuAction"
         />

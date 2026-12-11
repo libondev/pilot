@@ -6,21 +6,17 @@ import ITablerFileCode from '~icons/tabler/file-code'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerMessageCircle from '~icons/tabler/message-circle'
 import ITablerUsersGroup from '~icons/tabler/users-group'
+import { defaultChatContainerId } from '../../../shared/chat/chat.js'
 import { chatContainers } from '../../composables/chat/state.js'
+import { useDraftWorkspaceSwitch } from '../../composables/chat/use-draft-workspace-switch.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { defaultWorkspaceDir } from '../../composables/use-default-workspace.js'
-
-const props = defineProps<{
-  modelValue: string
-  disabled?: boolean
-}>()
-
-const emit = defineEmits<{
-  change: [value: string]
-}>()
+import { useChatSessionContext } from '../../contexts/chat-session.js'
 
 const { t } = useI18n()
 const nameOf = useContainerName()
+const chat = useChatSessionContext()
+const { switchTo, switching } = useDraftWorkspaceSwitch(() => chat)
 
 const icons = {
   default: markRaw(ITablerMessageCircle),
@@ -29,7 +25,23 @@ const icons = {
   workspace: markRaw(ITablerFileCode),
 }
 
-const current = computed(() => chatContainers.value.find((entry) => entry.id === props.modelValue))
+const currentContainerId = computed(() => {
+  const containerId = chat.chat.value?.session.containerId
+
+  if (!containerId) {
+    return ''
+  }
+
+  const known =
+    !chatContainers.value.length || chatContainers.value.some((entry) => entry.id === containerId)
+
+  // A removed workspace resolves to the default one; never name an id the selector cannot show
+  return known ? containerId : defaultChatContainerId
+})
+
+const disabled = computed(
+  () => !chat.draft.value || chat.streaming.value || chat.switching.value || switching.value,
+)
 
 const detailOf = (container: ChatContainer) => {
   if (!container.available) {
@@ -59,7 +71,7 @@ const options = computed<ListOptionEntry[]>(() =>
 
 const change = (value: unknown) => {
   if (typeof value === 'string') {
-    emit('change', value)
+    void switchTo(value)
   }
 }
 </script>
@@ -68,18 +80,21 @@ const change = (value: unknown) => {
   <PSelect
     filterable
     variant="ghost"
-    size="xs"
+    position="top-start"
     :suffix-icon="false"
     :match-width="false"
     :max-width="360"
-    position="bottom-start"
-    class="chat-workspace-class w-max max-w-full"
-    trigger-class="text-sm font-medium"
+    class="chat-workspace-select w-max max-w-56 min-w-0"
+    trigger-class="text-[0.8125rem]"
     :search-placeholder="t('chat.mention.search')"
-    :model-value="modelValue"
+    :model-value="currentContainerId"
     :options="options"
     :disabled="disabled"
-    :title="disabled ? t('chat.workspaceSwitch.locked') : t('chat.workspaceSwitch.change')"
+    :title="t('chat.workspaceSwitch.change')"
     @update:model-value="change"
-  />
+  >
+    <template #prefix>
+      <ITablerFolder />
+    </template>
+  </PSelect>
 </template>

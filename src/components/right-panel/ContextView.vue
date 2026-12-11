@@ -1,11 +1,19 @@
 <script setup lang="ts">
 import type { ChatPromptInfo, ChatSessionState } from '../../../shared/chat/chat.js'
+import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
+import type { ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
+import { isNil } from 'pxd/utils/is'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { sameModel } from '../../../shared/chat/chat.js'
+import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
+import { useAgents } from '../../composables/agents/use-agents.js'
 import { chatCatalog } from '../../composables/chat/catalog.js'
+import { containerOf, containerRootsOf } from '../../composables/chat/state.js'
 import { useChatContext } from '../../composables/chat/use-chat-context.js'
+import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { useMessageTime } from '../../composables/use-message-time.js'
+import { useToolLabel } from '../../composables/use-tool-label.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import PanelToolbar from './PanelToolbar.vue'
@@ -14,12 +22,18 @@ import PanelToolbar from './PanelToolbar.vue'
 // because the panel lives beside the chat page, not inside it.
 const props = defineProps<{ target: PanelTarget }>()
 
-const { t, n } = useI18n()
+const { t, n, te } = useI18n()
+
+const toolLabel = useToolLabel()
+const containerNameOf = useContainerName()
+const { nameOf: agentNameOf } = useAgentCopy()
 
 const sessionId = computed(() => (props.target.kind === 'context' ? props.target.sessionId : ''))
 
 const state = ref<ChatSessionState | null>(null)
 const promptInfo = ref<ChatPromptInfo | null>(null)
+/** The live catalog, only for the copy a frozen tool name no longer carries. */
+const catalogTools = ref<ToolInfo[]>([])
 const loading = ref(false)
 const failure = ref('')
 
@@ -42,6 +56,35 @@ const choice = computed(() => {
 
 const providerName = computed(() => choice.value?.providerName ?? model.value?.providerId ?? '')
 const modelName = computed(() => choice.value?.modelName ?? model.value?.modelId ?? '')
+
+const container = computed(() => containerOf(session.value?.containerId))
+const roots = computed(() => containerRootsOf(session.value?.containerId))
+const workspaces = computed<SettingsWorkspace[]>(() => {
+  const current = container.value
+
+  return current && roots.value.length
+    ? [{ id: current.id, name: current.name, roots: roots.value.map((root) => root.path) }]
+    : []
+})
+const { rows: agentRows, loading: agentsLoading } = useAgents(workspaces)
+
+const workspaceName = computed(() => (container.value ? containerNameOf(container.value) : ''))
+
+const agentName = computed(() => {
+  const id = session.value?.agentId
+
+  if (!id) {
+    return t('chat.agent.default')
+  }
+
+  const row = agentRows.value.find((entry) => entry.id === id && !entry.error)
+
+  if (row) {
+    return agentNameOf(row)
+  }
+
+  return agentsLoading.value ? t('chat.agent.loading') : t('chat.agent.deleted')
+})
 
 const promptBuilt = computed(() => Boolean(promptInfo.value?.systemPrompt))
 
@@ -67,9 +110,54 @@ const inContextCount = computed(() =>
 )
 
 /** An absent count shows as an em dash; a provider reports whole tokens, so nothing is rounded here. */
-const countText = (value?: number) => (value === undefined ? '—' : n(value))
+const countText = (value?: number) => (isNil(value) ? '—' : n(value))
 
 const timeText = useMessageTime()
+
+interface PromptRow {
+  name: string
+  label: string
+  description: string
+}
+
+/** A frozen name outlives its tool: the catalog copy is a bonus, never a requirement. */
+const promptTools = computed<PromptRow[]>(() => {
+  const known = new Map(catalogTools.value.map((tool) => [tool.name, tool]))
+
+  return (promptInfo.value?.tools ?? []).map((name) => {
+    const info = known.get(name)
+    const key = `tools.${name}.description`
+
+    return {
+      name,
+      label: toolLabel(name, info?.displayName),
+      description: te(key) ? t(key) : (info?.description ?? ''),
+    }
+  })
+})
+
+const promptSkills = computed<PromptRow[]>(() =>
+  (promptInfo.value?.skills ?? []).map((skill) => ({ ...skill, label: skill.name })),
+)
+
+interface PromptGroup {
+  key: string
+  heading: string
+  rows: PromptRow[]
+}
+
+const promptGroups = computed<PromptGroup[]>(() => [
+  {
+    key: 'tools',
+    heading: t('rightPanel.context.toolsHeading', { count: n(promptTools.value.length) }),
+    rows: promptTools.value,
+  },
+  {
+    key: 'skills',
+    heading: t('rightPanel.context.skillsHeading', { count: n(promptSkills.value.length) }),
+    rows: promptSkills.value,
+  },
+])
 
 interface Stat {
   label: string
@@ -92,17 +180,19 @@ const overview = computed<Stat[]>(() => {
       wide: true,
       title: current.title,
     },
+    {
+      label: t('rightPanel.context.workspace'),
+      value: workspaceName.value || '—',
+      title: workspaceName.value || undefined,
+    },
+    {
+      label: t('rightPanel.context.agent'),
+      value: agentName.value,
+      title: agentName.value,
+    },
     { label: t('rightPanel.context.messages'), value: n(messages.value.length) },
     { label: t('rightPanel.context.provider'), value: providerName.value || '—' },
     { label: t('rightPanel.context.model'), value: modelName.value || '—' },
-    {
-      label: t('rightPanel.context.tools'),
-      value: promptBuilt.value ? n(promptInfo.value?.tools.length ?? 0) : '—',
-    },
-    {
-      label: t('rightPanel.context.skills'),
-      value: promptBuilt.value ? n(promptInfo.value?.skills ?? 0) : '—',
-    },
     { label: t('rightPanel.context.limit'), value: limit.value ? n(limit.value) : '—' },
     { label: t('rightPanel.context.used'), value: used.value ? n(used.value) : '—' },
     {
@@ -117,7 +207,7 @@ const overview = computed<Stat[]>(() => {
     },
   ]
 
-  if (cachePercent.value !== undefined) {
+  if (!isNil(cachePercent.value)) {
     stats.push({
       label: t('rightPanel.context.cacheHit'),
       value: `${cachePercent.value.toFixed(1)}%`,
@@ -155,6 +245,16 @@ const compactionStats = computed<Stat[]>(() => {
 })
 
 let generation = 0
+
+/** Read once per tab: a tool's copy does not change within a conversation. */
+const loadTools = async () => {
+  try {
+    catalogTools.value = (await electronApi?.tools.list()) ?? []
+  } catch {
+    // The copy is a bonus; the frozen names still list without it
+    catalogTools.value = []
+  }
+}
 
 const load = async () => {
   const id = sessionId.value
@@ -209,7 +309,7 @@ let refreshTimer: ReturnType<typeof setTimeout> | undefined
 
 /** A run reports every delta; the numbers only change when a message or the session does. */
 const scheduleRefresh = () => {
-  if (refreshTimer !== undefined) {
+  if (!isNil(refreshTimer)) {
     return
   }
 
@@ -221,6 +321,7 @@ const scheduleRefresh = () => {
 
 onMounted(() => {
   void load()
+  void loadTools()
 
   stopEvents = electronApi?.chat.onEvent((event) => {
     if (event.type !== 'session' && event.type !== 'messages' && event.type !== 'run') {
@@ -275,7 +376,7 @@ onBeforeUnmount(() => {
       </p>
 
       <template v-if="compactionStats.length">
-        <h2 class="mbs-5 mbe-2 text-xs font-medium text-foreground">
+        <h2 class="mbs-5 mbe-2 text-xs text-foreground">
           {{ t('rightPanel.context.compaction') }}
         </h2>
 
@@ -290,6 +391,26 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-if="promptInfo">
+        <div v-if="promptBuilt" class="mbs-4 flex flex-col gap-3">
+          <div v-for="group in promptGroups" :key="group.key">
+            <h2 class="mbe-1.5 text-xs text-foreground-secondary">{{ group.heading }}</h2>
+
+            <div v-if="group.rows.length" class="flex flex-wrap gap-1">
+              <template v-for="row in group.rows" :key="row.name">
+                <PTag
+                  variant="gray-subtle"
+                  :title="row.description"
+                  class="font-normal cursor-default"
+                >
+                  {{ row.label }}
+                </PTag>
+              </template>
+            </div>
+
+            <p v-else class="text-xs text-foreground-secondary">—</p>
+          </div>
+        </div>
+
         <div>
           <h2 class="mbs-3 mbe-1 text-xs text-foreground-secondary">
             {{ t('rightPanel.context.systemPrompt') }}
@@ -297,7 +418,7 @@ onBeforeUnmount(() => {
 
           <textarea
             readonly
-            :rows="8"
+            :rows="12"
             :value="promptInfo.systemPrompt"
             class="font-mono w-full p-2 bg-background-200 outline-none self-focus-ring text-[0.8125rem] border rounded-lg"
             :aria-label="t('rightPanel.context.systemPrompt')"

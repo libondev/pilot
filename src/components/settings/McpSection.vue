@@ -2,16 +2,7 @@
 import type { McpServerConfig, McpServerInfo } from '../../../shared/mcp/mcp-schema.js'
 import type { DeepReadonly } from 'vue'
 import { computed, onMounted, ref } from 'vue'
-import {
-  authorizeMcpServer,
-  deleteMcpServer,
-  mcpServers,
-  mcpServersError,
-  mcpServersLoading,
-  refreshMcpServers,
-  restartMcpServer,
-  saveMcpServer,
-} from '../../composables/use-mcp-servers.js'
+import { useMcpServers } from '../../composables/use-mcp-servers.js'
 import { errorText } from '../../i18n/errors.js'
 import McpServerEditorModal from './McpServerEditorModal.vue'
 import SettingRow from './SettingRow.vue'
@@ -20,6 +11,16 @@ import SettingsSection from './SettingsSection.vue'
 type ServerView = DeepReadonly<McpServerInfo>
 
 const { t } = useI18n()
+const {
+  authorizeMcpServer,
+  deleteMcpServer,
+  mcpServers,
+  mcpServersError,
+  mcpServersLoading,
+  refreshMcpServers,
+  restartMcpServer,
+  saveMcpServer,
+} = useMcpServers()
 
 const editorOpen = ref(false)
 const editing = ref<ServerView | null>(null)
@@ -269,6 +270,11 @@ onMounted(() => {
       </PPopconfirm>
     </div>
 
-    <McpServerEditorModal v-model="editorOpen" :server="editing" />
+    <McpServerEditorModal
+      v-model="editorOpen"
+      :server="editing"
+      :servers="mcpServers"
+      :save="saveMcpServer"
+    />
   </SettingsSection>
 </template>

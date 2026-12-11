@@ -37,3 +37,8 @@ pre,
   pointer-events: none;
   opacity: 0;
 }
+
+.app-content,
+.pxd-message {
+  zoom: var(--app-zoom, 1);
+}

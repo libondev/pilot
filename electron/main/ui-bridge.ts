@@ -4,24 +4,14 @@ import { randomUUID } from 'node:crypto'
 import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 
-/**
- * The main process's end of `pilot_ui`. A tool cannot read a Vue component, so the question is sent
- * to the page and the answer comes back on `ui:reply`, matched by id.
- *
- * The window is looked up per call rather than captured: a window closed and reopened must answer with
- * the page it has now, and a run that outlives the window gets an error instead of a hang.
- */
-
-/** A page answers in a render, so a read that takes this long means the page is gone or stuck. */
 const readTimeout = 10_000
-
-/** A run of steps is slower than a read by its own budget, which the caller adds to this. */
 const runMargin = 5_000
+const maxActTimeout = 300_000
 
 type Waiting = {
   resolve: (data: unknown) => void
   reject: (error: Error) => void
-  timer: ReturnType<typeof setTimeout>
+  cleanup: () => void
 }
 
 const waiting = new Map<string, Waiting>()
@@ -38,8 +28,7 @@ export const registerAgentUi = () => {
       return
     }
 
-    waiting.delete(reply.id)
-    clearTimeout(entry.timer)
+    entry.cleanup()
 
     if (reply.ok === true) {
       entry.resolve(reply.data)
@@ -59,7 +48,8 @@ const pageWindow = () =>
 export const callAgentUi = (
   method: AgentUiMethod,
   input: AgentUiInput,
-  timeout = method === 'act' ? (input.timeout ?? 30_000) + runMargin : readTimeout,
+  timeout?: number,
+  signal?: AbortSignal,
 ) => {
   const target = pageWindow()
 
@@ -71,16 +61,39 @@ export const callAgentUi = (
     )
   }
 
+  if (signal?.aborted) {
+    return Promise.reject(new Error('Cancelled.'))
+  }
+
+  const budget = Math.min(Math.max(1, input.timeout ?? 30_000), maxActTimeout)
+  const effectiveTimeout = Math.min(
+    Math.max(1, timeout ?? (method === 'act' ? budget + runMargin : readTimeout)),
+    maxActTimeout + runMargin,
+  )
   const id = randomUUID()
-  const call: AgentUiCall = { id, method, input }
+  const call: AgentUiCall = {
+    id,
+    method,
+    input: method === 'act' ? { ...input, timeout: budget } : input,
+  }
 
   return new Promise<unknown>((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const cleanup = () => {
       waiting.delete(id)
-      reject(new Error(`The page did not answer "${method}" within ${timeout / 1000}s.`))
-    }, timeout)
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    const onAbort = () => {
+      cleanup()
+      reject(new Error('Cancelled.'))
+    }
+    const timer = setTimeout(() => {
+      cleanup()
+      reject(new Error(`The page did not answer "${method}" within ${effectiveTimeout / 1000}s.`))
+    }, effectiveTimeout)
 
-    waiting.set(id, { resolve, reject, timer })
+    signal?.addEventListener('abort', onAbort, { once: true })
+    waiting.set(id, { resolve, reject, cleanup })
     target.webContents.send(ipcChannels.ui.call, call)
   })
 }

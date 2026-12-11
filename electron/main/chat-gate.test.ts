@@ -1,10 +1,12 @@
-import type { ChatApprovalPause } from '../../shared/chat/chat.js'
+import type { ChatApprovalPause, ChatNestedCall } from '../../shared/chat/chat.js'
 import type { CallGateDeps } from './chat-gate.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { emptyOutcome } from '../../shared/hooks/types.js'
 import { createCallGate } from './chat-gate.js'
+import { createNestedCalls } from './chat-nested.js'
+import { createLimiter } from './chat-tools.js'
 
 vi.mock('./log.js', () => ({ logWarn: vi.fn() }))
 
@@ -46,7 +48,6 @@ const makeGate = (overrides: Partial<CallGateDeps> = {}) => {
       return 'approved'
     },
     savePermissions: () => {},
-    ensureGitBaseline: async () => {},
     captureBefore: () => {},
     ...overrides,
   }
@@ -112,5 +113,142 @@ describe('call gate', () => {
     expect(entry.refused).toBe(true)
     expect(entry.isError).toBe(true)
     expect(asked).toEqual([])
+  })
+
+  it('runs a pre-resolved side-agent tool even when the parent disabled it, while keeping forced approval', async () => {
+    const { gate, asked } = makeGate({
+      lookup: () => undefined,
+      isDisabled: () => true,
+    })
+
+    const entry = await gate.clear(editCall, {
+      signal,
+      parent: { id: 'part-9', tool: 'worker' },
+      forceApproval: true,
+      tool: editTool,
+    })
+
+    expect(entry.refused).toBeUndefined()
+    expect(entry.tool).toBe(editTool)
+    expect(asked).toHaveLength(1)
+  })
+
+  it('short-circuits clear when the signal is already aborted without running hooks or approval', async () => {
+    const dispatch = vi.fn(async () => emptyOutcome())
+    const { gate, asked } = makeGate({ dispatch })
+    const controller = new AbortController()
+    controller.abort()
+
+    const entry = await gate.clear(editCall, {
+      signal: controller.signal,
+      forceApproval: true,
+    })
+
+    expect(entry.refused).toBe(true)
+    expect(entry.isError).toBe(true)
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(asked).toEqual([])
+  })
+
+  it('forwards parent tool id to PostToolUse hooks and isolates throwing hook dispatch', async () => {
+    const seen: Record<string, unknown>[] = []
+    const dispatch = vi.fn(async (event: string, input: Record<string, unknown>) => {
+      seen.push({ event, ...input })
+      if (event === 'PostToolUse') {
+        throw new Error('post hook boom')
+      }
+
+      return emptyOutcome()
+    })
+    const { gate } = makeGate({ dispatch: dispatch as CallGateDeps['dispatch'] })
+    const entry = await gate.clear(editCall, {
+      signal,
+      parent: { id: 'parent-42', tool: 'codemode' },
+    })
+
+    await expect(gate.run(entry, { signal })).resolves.toBeUndefined()
+    const post = seen.find((item) => item.event === 'PostToolUse')
+    expect(post?.pilot_parent_tool_use_id).toBe('parent-42')
+  })
+
+  it('notifies onApprovalWait around user approval and anchors multi-level nested calls to the root part', async () => {
+    const events: boolean[] = []
+    const shown: { parentId: string; call: ChatNestedCall }[] = []
+    const asked: Omit<ChatApprovalPause, 'requestId'>[] = []
+
+    let nested!: ReturnType<typeof createNestedCalls>
+
+    const outerTool = {
+      name: 'worker',
+      description: '',
+      parameters: {},
+      execute: async (toolCallId: string) => {
+        await nested.call({
+          parentId: toolCallId,
+          parentTool: 'worker',
+          name: 'edit',
+          args: { path: 'src/a.ts' },
+          signal,
+          forceApproval: true,
+        })
+
+        return { content: [{ type: 'text', text: 'done' }] }
+      },
+    } as unknown as AgentTool<any>
+
+    const { gate } = makeGate({
+      lookup: (name) => {
+        if (name === 'worker') {
+          return outerTool
+        }
+
+        if (name === 'edit') {
+          return editTool
+        }
+
+        return undefined
+      },
+      askApproval: async (input) => {
+        asked.push(input.pause)
+
+        return 'approved'
+      },
+      dispatch: async (event) =>
+        event === 'PostToolUse'
+          ? { ...emptyOutcome(), additionalContext: ['remember this'] }
+          : emptyOutcome(),
+    })
+
+    nested = createNestedCalls({
+      gate,
+      runSignal: signal,
+      budget: { take: () => true, limit: () => 20 },
+      show: (parentId, call) => shown.push({ parentId, call }),
+      limiter: createLimiter(4),
+    })
+
+    await nested.call({
+      parentId: 'root-part',
+      parentTool: 'codemode',
+      name: 'worker',
+      args: { prompt: 'edit file' },
+      signal,
+      onApprovalWait: (waiting) => events.push(waiting),
+    })
+
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.partId).toBe('root-part')
+    expect(shown.every((entry) => entry.parentId === 'root-part')).toBe(true)
+    expect(nested.takeHookContext('root-part')).toContain('remember this')
+
+    // Direct approval wait callback fires true then false around askApproval
+    const { gate: waitGate } = makeGate()
+    await waitGate.clear(editCall, {
+      signal,
+      parent: { id: 'root-part', tool: 'codemode' },
+      forceApproval: true,
+      onApprovalWait: (waiting) => events.push(waiting),
+    })
+    expect(events).toEqual([true, false])
   })
 })

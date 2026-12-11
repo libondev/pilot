@@ -1,14 +1,6 @@
 import type { ApprovalMode } from '../settings/approval-mode.js'
-import { isApprovalMode } from '../settings/approval-mode.js'
 
-/** The hook wire format's name for the approval mode; the values live in settings. */
-export type HookApprovalMode = ApprovalMode
-
-/**
- * Every event name Pilot understands; events with no trigger point yet stay in the union so
- * configurations can be written ahead of their call sites.
- */
-export const hookEvents = [
+const hookEvents = [
   'SessionStart',
   'SessionEnd',
   'Setup',
@@ -28,43 +20,26 @@ export const hookEvents = [
   'TaskCompleted',
   'Stop',
   'StopFailure',
-  'TeammateIdle',
   'InstructionsLoaded',
   'ConfigChange',
   'CwdChanged',
   'DirectoryAdded',
-  'FileChanged',
-  'WorktreeCreate',
-  'WorktreeRemove',
   'PreCompact',
   'PostCompact',
   'PreModelSwitch',
   'PostModelSwitch',
-  'Elicitation',
-  'ElicitationResult',
 ] as const
 
 export type HookEvent = (typeof hookEvents)[number]
 
-/**
- * Kept for shape compatibility but never emitted: configurations may name them, the form does not.
- */
-const unwiredHookEvents = new Set<HookEvent>([
-  'TeammateIdle',
-  'WorktreeCreate',
-  'WorktreeRemove',
-  'Elicitation',
-  'ElicitationResult',
-])
-
-export const wiredHookEvents = hookEvents.filter((event) => !unwiredHookEvents.has(event))
+export const wiredHookEvents: readonly HookEvent[] = hookEvents
 
 export const isHookEvent = (value: unknown): value is HookEvent =>
   typeof value === 'string' && (hookEvents as readonly string[]).includes(value)
 
 export type HookSource = 'user' | 'project' | 'local' | 'skill'
 
-export type HookCommandHandler = {
+type HookCommandHandler = {
   type: 'command'
   command: string
   args?: string[]
@@ -73,21 +48,21 @@ export type HookCommandHandler = {
   asyncRewake?: boolean
 }
 
-export type HookHttpHandler = {
+type HookHttpHandler = {
   type: 'http'
   url: string
   headers?: Record<string, string>
   allowedEnvVars?: string[]
 }
 
-export type HookMcpHandler = {
+type HookMcpHandler = {
   type: 'mcp_tool'
   server: string
   tool: string
   input?: Record<string, unknown>
 }
 
-export type HookModelHandler = {
+type HookModelHandler = {
   type: 'prompt' | 'agent'
   prompt: string
   model?: string
@@ -165,7 +140,6 @@ export type HookInputLike = Omit<HookInput, 'hook_event_name' | 'session_id' | '
 export type HookOutput = {
   continue?: boolean
   stopReason?: string
-  suppressOutput?: boolean
   systemMessage?: string
   terminalSequence?: string
   decision?: 'block'
@@ -183,19 +157,11 @@ export type HookOutput = {
       updatedPermissions?: unknown
     }
     retry?: boolean
-    watchPaths?: string[]
-    sessionTitle?: string
-    reloadSkills?: boolean
-    initialUserMessage?: string
-    displayContent?: string
-    worktreePath?: string
-    action?: 'accept' | 'decline' | 'cancel'
-    content?: Record<string, unknown>
     [key: string]: unknown
   }
 }
 
-export type HookNoticeKind = 'status' | 'system' | 'terminal'
+type HookNoticeKind = 'status' | 'system' | 'terminal'
 
 export type HookNotice = {
   kind: HookNoticeKind
@@ -223,7 +189,6 @@ export type HookOutcome = {
   results: HookResult[]
   additionalContext: string[]
   notices: HookNotice[]
-  watchPaths: string[]
   blockReason?: string
   permissionDecision?: 'allow' | 'deny' | 'ask' | 'defer'
   permissionReason?: string
@@ -239,7 +204,6 @@ export const emptyOutcome = (results: HookResult[] = []): HookOutcome => ({
   results,
   additionalContext: [],
   notices: [],
-  watchPaths: [],
 })
 
 export type HookRunRecord = {
@@ -276,10 +240,5 @@ export type HookState = {
   records: HookRunRecord[]
 }
 
-export const hookPermissionMode = (mode: HookApprovalMode | undefined, raw?: unknown): string => {
-  if (isApprovalMode(raw)) {
-    return raw === 'allow' ? 'bypassPermissions' : 'default'
-  }
-
-  return mode === 'allow' ? 'bypassPermissions' : 'default'
-}
+export const hookPermissionMode = (mode: ApprovalMode | undefined): string =>
+  mode === 'allow' ? 'bypassPermissions' : 'default'

@@ -81,24 +81,17 @@ export const toolModeFor = <T extends string>(
   return best === undefined ? undefined : modes[best]
 }
 
-/** A stored snapshot, or a bare mode map from before allowlists; a bare map excludes nothing. */
 export const parseAgentToolSnapshot = (value: unknown): AgentToolSnapshot | null => {
-  if (!isRecord(value)) {
+  if (!isRecord(value) || !isRecord(value.modes)) {
     return null
   }
 
-  if (isRecord(value.modes)) {
-    return {
-      modes: parseToolModes(value.modes),
-      allow: Array.isArray(value.allow)
-        ? value.allow.filter((name): name is string => typeof name === 'string')
-        : null,
-    }
+  return {
+    modes: parseToolModes(value.modes),
+    allow: Array.isArray(value.allow)
+      ? value.allow.filter((name): name is string => typeof name === 'string')
+      : null,
   }
-
-  const modes = parseToolModes(value)
-
-  return Object.keys(modes).length ? { modes, allow: null } : null
 }
 
 /** One row of the tool list. `mode` is the effective state, after the user's overrides. */

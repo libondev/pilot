@@ -5,7 +5,7 @@ import { initAppSettings, trackLastRoute } from './composables/use-app-settings.
 import { i18n } from './i18n/index.js'
 import { startAgentBridge } from './ipc/agent-bridge.js'
 import { electronApi as api } from './ipc/electron-api.js'
-import { router } from './router'
+import { router } from './router/index.js'
 import './styles/global.css'
 
 // An uncaught failure leaves no trace the user can report, so it goes to the app log; the window
@@ -35,9 +35,9 @@ const watchForFailures = () => {
 const bootstrap = async () => {
   watchForFailures()
 
-  // Both must finish before the first paint: the settings decide the locale and the motion override,
-  // and the chat lists decide what the sidebar and the home page show.
-  await Promise.all([initAppSettings(), initChat()])
+  // Settings decide locale and motion before first paint; chat lists hydrate without blocking mount.
+  await initAppSettings()
+  const chatReady = initChat()
   trackLastRoute(router)
 
   const app = createApp(App)
@@ -47,6 +47,7 @@ const bootstrap = async () => {
 
   await app.mount('#app').$nextTick()
   startAgentBridge()
+  void chatReady
 }
 
 void bootstrap()

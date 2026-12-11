@@ -62,18 +62,13 @@ const parsePatch = (value: unknown): SettingsPatch => {
   return patch
 }
 
-/** The one write path the app itself takes: `writeSettings` patches the file and reloads the store. */
-export const applySettingsPatch = writeSettings
-
-export { currentSettings } from './settings-store.js'
-
 export const registerSettings = () => {
   const settings = createFileStore<Settings>(settingsFile(), readSettings, {})
 
   bindSettingsStore(settings)
   ipcMain.handle(ipcChannels.settings.get, settings.get)
   ipcMain.handle(ipcChannels.settings.update, (_event, patch: unknown) =>
-    applySettingsPatch(parsePatch(patch)),
+    writeSettings(parsePatch(patch)),
   )
   ipcMain.handle(ipcChannels.settings.pickFolder, async () => {
     const [picked] = await pickPaths({ properties: ['openDirectory'] })

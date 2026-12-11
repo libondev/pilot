@@ -27,6 +27,8 @@ export const createNestedCalls = (deps: {
 }): NestedCalls => {
   const seen = new Map<string, number>()
   const hooks = new Map<string, string[]>()
+  // Maps any nested call id back to its top-level ChatPart so multi-level nesting stays anchored
+  const rootOf = new Map<string, string>()
 
   const argsPreviewLimit = 200
 
@@ -55,19 +57,20 @@ export const createNestedCalls = (deps: {
 
   const call = async (input: NestedCallInput): Promise<NestedCallOutcome> => {
     const { parentId, parentTool, name, args } = input
+    const rootId = rootOf.get(parentId) ?? parentId
 
     // Numbered before anything can refuse it: a budget denial still gets its own line on the card
-    const n = (seen.get(parentId) ?? 0) + 1
+    const n = (seen.get(rootId) ?? 0) + 1
 
-    seen.set(parentId, n)
+    seen.set(rootId, n)
 
-    const id = `${parentId}/${n}`
+    const id = `${rootId}/${n}`
     const shown: ChatNestedCall = { id, name, args: previewOf(args), status: 'running' }
 
     if (!deps.budget.take()) {
       const output = `This reply has used its budget of ${deps.budget.limit()} tool calls, so "${name}" did not run. Return what you have; the user can extend the budget.`
 
-      deps.show(parentId, { ...shown, status: 'denied' })
+      deps.show(rootId, { ...shown, status: 'denied' })
 
       return { output, isError: true }
     }
@@ -80,13 +83,13 @@ export const createNestedCalls = (deps: {
       arguments: (isRecord(args) ? args : {}) as ToolCall['arguments'],
     }
 
-    deps.show(parentId, shown)
+    deps.show(rootId, shown)
 
     // The user's stop and the script's end both cancel the call; the script's signal also fires when
     // the sandbox closes, so a call it never awaited does not outlive its parent.
     const signal = AbortSignal.any([deps.runSignal, input.signal])
     const cancelled = (): NestedCallOutcome => {
-      deps.show(parentId, { ...shown, status: 'cancelled' })
+      deps.show(rootId, { ...shown, status: 'cancelled' })
 
       return { output: '[aborted before the tool was started]', isError: true }
     }
@@ -100,6 +103,8 @@ export const createNestedCalls = (deps: {
       return cancelled()
     }
 
+    rootOf.set(id, rootId)
+
     try {
       if (signal.aborted) {
         return cancelled()
@@ -107,8 +112,10 @@ export const createNestedCalls = (deps: {
 
       const entry = await deps.gate.clear(toolCall, {
         signal,
-        parent: { id: parentId, tool: parentTool },
+        parent: { id: rootId, tool: parentTool },
         ...(input.forceApproval ? { forceApproval: true } : {}),
+        ...(input.tool ? { tool: input.tool } : {}),
+        ...(input.onApprovalWait ? { onApprovalWait: input.onApprovalWait } : {}),
       })
 
       if (entry.refused !== true) {
@@ -125,14 +132,14 @@ export const createNestedCalls = (deps: {
         status = 'error'
       }
 
-      deps.show(parentId, {
+      deps.show(rootId, {
         ...shown,
         status,
         ...(entry.durationMs === undefined ? {} : { durationMs: entry.durationMs }),
       })
 
       if (entry.hookContext) {
-        hooks.set(parentId, [...(hooks.get(parentId) ?? []), entry.hookContext])
+        hooks.set(rootId, [...(hooks.get(rootId) ?? []), entry.hookContext])
       }
 
       return {
@@ -142,6 +149,7 @@ export const createNestedCalls = (deps: {
         ...(entry.images?.length ? { images: entry.images } : {}),
       }
     } finally {
+      rootOf.delete(id)
       release()
     }
   }

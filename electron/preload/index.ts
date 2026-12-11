@@ -14,6 +14,7 @@ import type {
   ChatLimitDecision,
   ChatModelRef,
   ChatPromptInfo,
+  ChatQueuedPromptContent,
   ChatRollbackOutcome,
   ChatRollbackPreview,
   ChatRollbackRestore,
@@ -45,7 +46,6 @@ import type {
 } from '../../shared/hooks/types.js'
 import type { AgentUiCall, AgentUiReply } from '../../shared/ipc/agent-ui.js'
 import type {
-  BrowserBounds,
   BrowserPanelState,
   ChromeColors,
   ContextMenuText,
@@ -86,19 +86,20 @@ const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
 
 // `api` is annotated with the contract type; the names come from shared/ipc/channels.ts, so both
 // ends agree. The main process's handler return type is not checked by this annotation.
+// Renderer arguments are unwrapped by `src/ipc/electron-api.ts` before crossing `contextBridge`.
 const invoke = <T>(channel: string, ...args: unknown[]) =>
   ipcRenderer.invoke(channel, ...args) as Promise<T>
+
+const send = (channel: string, ...args: unknown[]) => ipcRenderer.send(channel, ...args)
 
 const api: ElectronApi = {
   app: {
     version: () => invoke<string>(ipcChannels.app.version),
     checkUpdate: () => invoke<UpdateCheck>(ipcChannels.app.checkUpdate),
   },
-  setChromeColors: (colors: ChromeColors) =>
-    ipcRenderer.send(ipcChannels.window.setChromeColors, colors),
-  setTrayText: (text: TrayText) => ipcRenderer.send(ipcChannels.window.setTrayText, text),
-  setContextMenuText: (text: ContextMenuText) =>
-    ipcRenderer.send(ipcChannels.window.setContextMenuText, text),
+  setChromeColors: (colors: ChromeColors) => send(ipcChannels.window.setChromeColors, colors),
+  setTrayText: (text: TrayText) => send(ipcChannels.window.setTrayText, text),
+  setContextMenuText: (text: ContextMenuText) => send(ipcChannels.window.setContextMenuText, text),
   // The path has to be read here: the renderer is sandboxed and a `File` carries none it can see
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   browser: {
@@ -112,12 +113,12 @@ const api: ElectronApi = {
     select: (tab: string) => invoke<BrowserPanelState>(ipcChannels.browser.select, tab),
     close: (tab: string) => invoke<BrowserPanelState>(ipcChannels.browser.close, tab),
     share: (tab: string) => invoke<BrowserPanelState>(ipcChannels.browser.share, tab),
-    setBounds: (bounds: BrowserBounds | null) =>
-      ipcRenderer.send(ipcChannels.browser.bounds, bounds),
+    attach: (tab: string, webContentsId: number) =>
+      send(ipcChannels.browser.attach, tab, webContentsId),
+    setVisible: (visible: boolean) => send(ipcChannels.browser.visible, visible),
     onState: (callback: (state: BrowserPanelState) => void) =>
       subscribe(ipcChannels.browser.state, callback),
     onReveal: (callback: (tab: string) => void) => subscribe(ipcChannels.browser.reveal, callback),
-    onConceal: (callback: () => void) => subscribe(ipcChannels.browser.conceal, callback),
   },
   cli: {
     status: () => invoke<boolean>(ipcChannels.cli.status),
@@ -134,8 +135,7 @@ const api: ElectronApi = {
       subscribe(ipcChannels.settings.changed, callback),
   },
   log: {
-    error: (message: string, detail?: string) =>
-      ipcRenderer.send(ipcChannels.log.error, message, detail),
+    error: (message: string, detail?: string) => send(ipcChannels.log.error, message, detail),
     openFolder: () => invoke<void>(ipcChannels.log.openFolder),
   },
   tools: {
@@ -147,7 +147,7 @@ const api: ElectronApi = {
   },
   ui: {
     onCall: (callback: (call: AgentUiCall) => void) => subscribe(ipcChannels.ui.call, callback),
-    reply: (reply: AgentUiReply) => ipcRenderer.send(ipcChannels.ui.reply, reply),
+    reply: (reply: AgentUiReply) => send(ipcChannels.ui.reply, reply),
   },
   mcp: {
     get: () => invoke<McpState>(ipcChannels.mcp.get),
@@ -276,7 +276,7 @@ const api: ElectronApi = {
     cancelImageRegeneration: (messageId: string, partId: string) =>
       invoke<void>(ipcChannels.chat.cancelImageRegeneration, messageId, partId),
     markRead: (id: string) => invoke<void>(ipcChannels.chat.markRead, id),
-    setActive: (id: string | null) => ipcRenderer.send(ipcChannels.chat.setActive, id),
+    setActive: (id: string | null) => send(ipcChannels.chat.setActive, id),
     draft: (id: string) => invoke<ChatDraft | undefined>(ipcChannels.chat.draft, id),
     saveDraft: (
       id: string,
@@ -311,6 +311,16 @@ const api: ElectronApi = {
       ),
     send: (id: string, text: string, images: readonly ChatImage[], display?: string) =>
       invoke<ChatSessionState>(ipcChannels.chat.send, id, text, images, display),
+    enqueue: (id: string, text: string, images: readonly ChatImage[], display?: string) =>
+      invoke<void>(ipcChannels.chat.enqueue, id, text, images, display),
+    interject: (id: string, text: string, images: readonly ChatImage[], display?: string) =>
+      invoke<boolean>(ipcChannels.chat.interject, id, text, images, display),
+    removeQueued: (id: string, promptId: string) =>
+      invoke<void>(ipcChannels.chat.removeQueued, id, promptId),
+    takeQueued: (id: string, promptId: string) =>
+      invoke<ChatQueuedPromptContent | null>(ipcChannels.chat.takeQueued, id, promptId),
+    sendQueuedNow: (id: string, promptId: string) =>
+      invoke<boolean>(ipcChannels.chat.sendQueuedNow, id, promptId),
     regenerate: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.regenerate, id),
     continueReply: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.continueReply, id),
     switchVariant: (id: string, messageId: string, direction: -1 | 1) =>
@@ -330,8 +340,8 @@ const api: ElectronApi = {
       invoke<ChatRollbackOutcome>(ipcChannels.chat.rollback, id, messageId, restore),
     rollbackPreview: (id: string, messageId: string) =>
       invoke<ChatRollbackPreview | null>(ipcChannels.chat.rollbackPreview, id, messageId),
-    turnBefore: (id: string, seq: number, path: string, base?: 'head') =>
-      invoke<TurnFileBefore | null>(ipcChannels.chat.turnBefore, id, seq, path, base),
+    turnBefore: (id: string, seq: number, path: string) =>
+      invoke<TurnFileBefore | null>(ipcChannels.chat.turnBefore, id, seq, path),
     abort: (id: string, mode?: ChatAbortMode) => invoke<boolean>(ipcChannels.chat.abort, id, mode),
     compact: (id: string) => invoke<ChatCompactionOutcome>(ipcChannels.chat.compact, id),
     answerQuestion: (requestId: string, answers: ChatAnswers) =>

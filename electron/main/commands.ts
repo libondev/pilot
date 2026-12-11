@@ -1,5 +1,5 @@
 import { ipcMain } from 'electron'
-import { namedRootsOfPaths } from '../../shared/chat/workspace-roots.js'
+import { namedRootsOfPaths } from '../../shared/chat/workspace-labels.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
 import { allCommandRows, commandRows, inspectCommandSources } from './command-discovery.js'

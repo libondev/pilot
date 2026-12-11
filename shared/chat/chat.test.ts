@@ -1,11 +1,14 @@
 import type { ChatPart } from './chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import {
+  outputRateOf,
   parseChatParts,
   parseChatUsageTotals,
   parseCompactionSegments,
   replyCostOf,
+  replyPredatesCompaction,
   usageCostOf,
+  type ChatMessage,
 } from './chat.js'
 
 /**
@@ -108,7 +111,7 @@ describe('replyCostOf', () => {
 })
 
 describe('parseChatUsageTotals', () => {
-  it('keeps the image split and each call model through a round trip', () => {
+  it('keeps the image split, decode timing and each call model through a round trip', () => {
     const totals = {
       input: 110,
       output: 50,
@@ -116,6 +119,15 @@ describe('parseChatUsageTotals', () => {
       cacheWrite: 0,
       imageOutput: 40,
       requests: [
+        {
+          input: 100,
+          output: 10,
+          cacheRead: 0,
+          cacheWrite: 0,
+          decodeMs: 250,
+          decodeTokens: 10,
+          totalTokens: 110,
+        },
         {
           input: 10,
           output: 40,
@@ -129,6 +141,146 @@ describe('parseChatUsageTotals', () => {
     }
 
     expect(parseChatUsageTotals(JSON.stringify(totals))).toEqual(totals)
+  })
+})
+
+describe('outputRateOf', () => {
+  const reply = (overrides: Partial<ChatMessage>): ChatMessage => ({
+    id: 'm1',
+    role: 'assistant',
+    seq: 2,
+    content: 'ok',
+    createdAt: '2026-12-10T00:00:00.000Z',
+    ...overrides,
+  })
+
+  it('measures true decode speed across multiple rounds without TTFT or side-agent tokens', () => {
+    const rate = outputRateOf(
+      reply({
+        // 7 rounds with ~8s TTFT each would have reported ~25 tok/s end-to-end
+        responseMs: 79_705,
+        usage: {
+          input: 5000,
+          output: 500,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 5500,
+          totals: {
+            input: 25_000,
+            output: 3000,
+            cacheRead: 0,
+            cacheWrite: 0,
+            requests: [
+              {
+                input: 5000,
+                output: 1000,
+                cacheRead: 0,
+                cacheWrite: 0,
+                decodeMs: 10_000,
+                decodeTokens: 1000,
+                totalTokens: 6000,
+              },
+              {
+                input: 10_000,
+                output: 1000,
+                cacheRead: 0,
+                cacheWrite: 0,
+                decodeMs: 10_000,
+                decodeTokens: 1000,
+                totalTokens: 11_000,
+              },
+              {
+                input: 10_000,
+                output: 1000,
+                cacheRead: 0,
+                cacheWrite: 0,
+                totalTokens: 11_000,
+                model: { providerId: 'sub', modelId: 'explore' },
+              },
+            ],
+          },
+        },
+      }),
+    )
+
+    expect(rate).toBeCloseTo(100)
+  })
+
+  it('uses decodeTokens when unstreamed reasoning was excluded from the streamed window', () => {
+    const rate = outputRateOf(
+      reply({
+        responseMs: 12_000,
+        usage: {
+          input: 1000,
+          output: 1400,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 2400,
+          totals: {
+            input: 1000,
+            output: 1400,
+            cacheRead: 0,
+            cacheWrite: 0,
+            requests: [
+              {
+                input: 1000,
+                output: 1400,
+                cacheRead: 0,
+                cacheWrite: 0,
+                decodeMs: 4000,
+                decodeTokens: 400,
+                totalTokens: 2400,
+              },
+            ],
+          },
+        },
+      }),
+    )
+
+    expect(rate).toBeCloseTo(100)
+  })
+
+  it('omits the rate when no measured decode window reaches the threshold', () => {
+    const burst = outputRateOf(
+      reply({
+        responseMs: 5000,
+        usage: {
+          input: 100,
+          output: 40,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 140,
+          totals: {
+            input: 100,
+            output: 40,
+            cacheRead: 0,
+            cacheWrite: 0,
+            requests: [
+              {
+                input: 100,
+                output: 40,
+                cacheRead: 0,
+                cacheWrite: 0,
+                decodeMs: 10,
+                decodeTokens: 40,
+                totalTokens: 140,
+              },
+            ],
+          },
+        },
+      }),
+    )
+
+    expect(burst).toBeUndefined()
+
+    const withoutDecode = outputRateOf(
+      reply({
+        responseMs: 2000,
+        usage: { input: 100, output: 100, cacheRead: 0, cacheWrite: 0, totalTokens: 200 },
+      }),
+    )
+
+    expect(withoutDecode).toBeUndefined()
   })
 })
 
@@ -147,5 +299,27 @@ describe('parseCompactionSegments', () => {
     expect(parseCompactionSegments('[]')).toBeUndefined()
     expect(parseCompactionSegments(JSON.stringify([{ summary: 1 }]))).toBeUndefined()
     expect(parseCompactionSegments('Earliest facts.')).toBeUndefined()
+  })
+})
+
+describe('replyPredatesCompaction', () => {
+  const cut = { compactedSeq: 20, compactedAt: '2026-01-01T10:00:00.000Z' }
+
+  it('counts a kept reply that was stored before the cut', () => {
+    const stored = { seq: 22, createdAt: '2026-01-01T09:59:00.000Z' }
+
+    expect(replyPredatesCompaction(stored, cut)).toBe(true)
+  })
+
+  it('keeps a reply that landed after the cut', () => {
+    const stored = { seq: 23, createdAt: '2026-01-01T10:01:00.000Z' }
+
+    expect(replyPredatesCompaction(stored, cut)).toBe(false)
+  })
+
+  it('counts a folded reply whatever its clock says', () => {
+    const stored = { seq: 8, createdAt: '2026-01-01T10:01:00.000Z' }
+
+    expect(replyPredatesCompaction(stored, cut)).toBe(true)
   })
 })

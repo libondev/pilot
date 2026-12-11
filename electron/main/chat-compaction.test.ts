@@ -3,7 +3,7 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { Api, AssistantMessage, Context, Model, Models } from '@earendil-works/pi-ai'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
-import { compactContext } from './chat-compaction.js'
+import { compactContext, contextMessages } from './chat-compaction.js'
 import { encodeTranscript } from './chat-transcript.js'
 
 const transcripts = new Map<string, string | null>()
@@ -165,5 +165,77 @@ describe('compactContext', () => {
 
     expect(text).toContain('characters omitted to save context')
     expect(text).not.toContain('MIDDLE')
+  })
+})
+
+describe('contextMessages', () => {
+  it('preserves signed reasoning_details blocks on openai-completions transcripts', () => {
+    transcripts.clear()
+    const signature = JSON.stringify([
+      { type: 'reasoning.encrypted', data: 'orsr1_payload', format: 'unknown', index: 0 },
+    ])
+    const openrouter: ModelProvider = {
+      id: 'openrouter',
+      name: 'OpenRouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      protocol: 'openai-completions',
+      auth: 'api-key',
+      models: [{ id: 'stealth/tinsel-alpha', contextWindow: 100_000, maxTokens: 4096 }],
+    }
+
+    transcripts.set(
+      'm2',
+      encodeTranscript([
+        {
+          message: {
+            ...summaryReply('answer'),
+            provider: 'openrouter',
+            model: 'stealth/tinsel-alpha',
+            content: [
+              { type: 'thinking', thinking: '', thinkingSignature: signature },
+              { type: 'text', text: 'answer' },
+            ],
+          },
+        },
+      ]),
+    )
+
+    const session: ChatSession = {
+      id: 'sess-or',
+      title: 'test',
+      titleAuto: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      containerId: 'c1',
+      agentId: null,
+      model: { providerId: 'openrouter', modelId: 'stealth/tinsel-alpha' },
+      effort: 'default',
+      todos: [],
+      messages: [
+        {
+          id: 'm1',
+          seq: 1,
+          role: 'user',
+          content: 'hi',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          id: 'm2',
+          seq: 2,
+          role: 'assistant',
+          content: 'answer',
+          createdAt: '2026-01-01T00:00:01.000Z',
+        },
+      ],
+    }
+
+    const replayed = contextMessages(session, openrouter)
+    const assistant = replayed.find((entry) => entry.role === 'assistant')
+
+    expect(assistant?.role === 'assistant' ? assistant.content[0] : undefined).toEqual({
+      type: 'thinking',
+      thinking: '',
+      thinkingSignature: signature,
+    })
   })
 })

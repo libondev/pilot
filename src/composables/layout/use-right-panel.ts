@@ -13,8 +13,6 @@ export type PanelTarget =
       sessionId: string
       seq: number
       path: string
-      /** The turn started with the file clean, so its "before" is HEAD rather than a snapshot. */
-      base?: 'head'
     }
   /** One conversation's context usage; `title` is what its tab shows. */
   | { kind: 'context'; sessionId: string; title: string }

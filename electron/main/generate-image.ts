@@ -1,5 +1,5 @@
 import type { DrawImageOptions, GeneratedImages } from '../../shared/tools/generate-image.js'
-import type { Models } from '@earendil-works/pi-ai'
+import type { ImagesContext, Models } from '@earendil-works/pi-ai'
 import {
   isChatImageMimeType,
   chatImageBytesOf,
@@ -42,9 +42,18 @@ export const generateImage = async (
     )
   }
 
+  const input: ImagesContext['input'] = [
+    { type: 'text', text: prompt },
+    ...(options.images ?? []).map((image) => ({
+      type: 'image' as const,
+      data: image.data,
+      mimeType: image.mimeType,
+    })),
+  ]
+
   const result = await models.generateImages(
     model,
-    { input: [{ type: 'text', text: prompt }] },
+    { input },
     {
       signal: options.signal,
       fetch: providerFetch,

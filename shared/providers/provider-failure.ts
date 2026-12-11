@@ -1,69 +1,54 @@
-import type { ModelProviderTestFailure } from './model-provider-schema.js'
-
-/** pi puts the HTTP status in the sentence, so the first 4xx/5xx code is the one that ended it. */
-const statusIn = (text: string) => {
-  const match = /[^\d]?([45]\d{2})(?=[\s:)]|$)/.exec(text)
-
-  return match ? Number(match[1]) : undefined
-}
-
-type FailureRule = {
-  reason: ModelProviderTestFailure
-  /** A sentence fragment, tested beside the status when both are present. */
-  pattern?: RegExp
-  /** The status that ends the request this way, when the sentence alone is not enough. */
-  matches?: (status: number | undefined) => boolean
-}
+import { AppError, errorPayload } from '../core/app-error.js'
+import { redactSecrets } from '../core/redact.js'
 
 /**
- * The order is the rule: a sentence can name both a quota and a rate limit, so the narrower cause is
- * checked first. A pattern is matched against the lower-cased sentence.
+ * What a failed request left behind. The status and the provider's own sentence are the two things the
+ * page shows; nothing here guesses at a cause, because providers name causes in too many ways to cover.
  */
-const failureRules: readonly FailureRule[] = [
-  {
-    reason: 'region',
-    pattern: /unsupported_country_region_territory|country, region, or territory not supported/,
-  },
-  {
-    reason: 'quota',
-    pattern: /insufficient_quota|exceeded your current quota|credit balance|billing|out of credits/,
-  },
-  {
-    reason: 'rate',
-    matches: (status) => status === 429,
-    pattern: /rate limit|too many requests/,
-  },
-  {
-    reason: 'model',
-    pattern: /model[_ ]not[_ ]found|no such model|model .*(not found|does not exist|not exist)/,
-  },
-  {
-    reason: 'auth',
-    matches: (status) => status === 401 || status === 403,
-    pattern:
-      /invalid[_ ]api[_ ]key|incorrect api key|unauthorized|authentication|permission denied|not authorized/,
-  },
-  {
-    reason: 'endpoint',
-    matches: (status) => status === 404,
-  },
-  {
-    reason: 'provider',
-    matches: (status) => status !== undefined && status >= 500,
-  },
-  {
-    reason: 'network',
-    pattern:
-      /econnrefused|enotfound|econnreset|etimedout|fetch failed|network error|socket hang up|getaddrinfo|certificate/,
-  },
-]
+export type ProviderFailure = {
+  /** The HTTP status, when a response arrived. */
+  status?: number
+  /** The status's reason phrase, e.g. `Forbidden`, when the provider sent one. */
+  statusText?: string
+  /** The provider's own sentence, from the response body. */
+  detail?: string
+  /** The message the SDK reported, which is not always the same sentence. */
+  message?: string
+  /** The address that failed, kept for the log. */
+  url?: string
+}
 
-/** A probe reports the reason beside the sentence; a failed chat request picks the sentence from it. */
-export const providerFailureOf = (message: string): ModelProviderTestFailure | undefined => {
-  const text = message.toLowerCase()
-  const status = statusIn(text)
+/** The status line the provider answered with, when a response arrived. */
+const statusTextOf = (failure: ProviderFailure) =>
+  failure.status === undefined
+    ? ''
+    : [String(failure.status), failure.statusText].filter(Boolean).join(' ')
 
-  return failureRules.find(
-    (rule) => (rule.matches?.(status) ?? false) || (rule.pattern?.test(text) ?? false),
-  )?.reason
+/**
+ * What the provider said, kept as it said it: the status it answered with and the sentence from its
+ * body. Causes are too many to translate without guessing, so the raw answer is the honest one.
+ */
+export const providerFailureText = (failure: string | ProviderFailure): string => {
+  const input = typeof failure === 'string' ? { message: failure } : failure
+  // Our own failures travel as a coded AppError payload, which the page translates; a provider's
+  // sentence is raw text and passes through untouched.
+  const coded = [input.message, input.detail].find((value): value is string =>
+    Boolean(value && errorPayload(value)),
+  )
+
+  if (coded) {
+    return coded
+  }
+
+  const detail = input.detail?.trim() || input.message?.trim()
+  const status = statusTextOf(input)
+  const repeatsStatus =
+    (status !== '' && (detail?.startsWith(status) ?? false)) ||
+    (input.status !== undefined && (detail?.startsWith(String(input.status)) ?? false))
+
+  if (status) {
+    return redactSecrets(!repeatsStatus && detail ? `${status}: ${detail}` : detail || status)
+  }
+
+  return redactSecrets(detail || new AppError('provider.unknown').message)
 }

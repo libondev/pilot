@@ -1,222 +1,187 @@
+import type { HttpImageStrategy, ImageRequestPlan } from './http-image-api.js'
 import type {
-  AssistantImages,
   ImageApi,
+  ImageContent,
   ImageModel,
   ImagesOutputContent,
   ProviderImages,
-  Usage,
 } from '@earendil-works/pi-ai'
-import { calculateCost } from '@earendil-works/pi-ai'
 import { isRecord } from '../core/guards.js'
 import { imageMimeTypeOf, inlineImageOf } from '../core/image-bytes.js'
-
-const countOf = (value: unknown) =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+import {
+  buildImageUsage,
+  countOf,
+  createHttpImageApi,
+  frameDimensionsOf,
+} from './http-image-api.js'
 
 /** Only a web address is fetched: a provider names a picture, it does not choose a local file. */
 const remoteUrlPattern = /^https?:\/\//i
 
-const errorMessageOf = (body: unknown, status: number) => {
-  if (isRecord(body)) {
-    if (isRecord(body.error) && typeof body.error.message === 'string') {
-      return body.error.message
-    }
-
-    if (typeof body.message === 'string') {
-      return body.message
-    }
-
-    if (typeof body.detail === 'string') {
-      return body.detail
-    }
-  }
-
-  return `The provider answered HTTP ${status}.`
+const mimeExtensions: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
 }
 
-/** An endpoint that only draws the sizes it names refuses a ratio-derived frame; its default still draws. */
-const frameRefused = (body: unknown) => /size|dimension|resolution/i.test(errorMessageOf(body, 400))
+const imageFilenameOf = (mimeType: string, index: number) =>
+  `image-${index + 1}.${mimeExtensions[mimeType] ?? 'png'}`
 
-/**
- * The resolution tier as pixels, because OpenAI Images takes `size` as dimensions and never a tier.
- * The tier names the frame's area (1K is 1024²), so a wider frame keeps the same pixel count.
- */
-const tierPixelsOf = (size: string | undefined): number => {
-  const match = /^(\d+(?:\.\d+)?)\s*[kK]$/.exec(size?.trim() ?? '')
-  const factor = match ? Math.min(8, Math.max(0.25, Number(match[1]))) : 1
-
-  return (1024 * factor) ** 2
-}
-
-/**
- * The requested frame as pixels: `size` picks the tier and `aspectRatio` the edges. Edges snap to 16,
- * which gpt-image-2 and later require, and a ratio past 3:1 is pulled back to the widest they draw.
- * An unreadable ratio is left out unless a tier was named, which then draws a square at that tier.
- */
 const pixelSizeOf = (
   aspectRatio: string | undefined,
   size: string | undefined,
 ): string | undefined => {
-  const match = /^(\d+(?:\.\d+)?)\s*[:x/]\s*(\d+(?:\.\d+)?)$/i.exec(aspectRatio?.trim() ?? '')
-  const ratio = match ? Number(match[1]) / Number(match[2]) : 1
-  const readable = Boolean(match) && Number.isFinite(ratio) && ratio > 0
-  const pixels = tierPixelsOf(size)
-  const edge = (span: number) => Math.max(16, Math.round(Math.sqrt(span) / 16) * 16)
+  const dimensions = frameDimensionsOf(aspectRatio, size, 16)
 
-  // A tier without a frame is a square at that tier; no tier and no readable frame leaves `size` out
-  if (!readable) {
-    return size ? `${edge(pixels)}x${edge(pixels)}` : undefined
-  }
-
-  const clamped = Math.min(3, Math.max(1 / 3, ratio))
-
-  return `${edge(pixels * clamped)}x${edge(pixels / clamped)}`
+  return dimensions ? `${dimensions.width}x${dimensions.height}` : undefined
 }
 
-const usageOf = (raw: Record<string, unknown>, model: ImageModel<ImageApi>): Usage | undefined => {
+type OpenaiPlanInput = {
+  baseUrl: string
+  modelId: string
+  prompt: string
+  images: readonly ImageContent[]
+  headers: Record<string, string>
+  size: string | undefined
+}
+
+const planGeneration = (input: OpenaiPlanInput): ImageRequestPlan => ({
+  url: `${input.baseUrl}/images/generations`,
+  headers: { ...input.headers, 'content-type': 'application/json' },
+  hasFrame: input.size !== undefined,
+  body: (withFrame) => ({
+    model: input.modelId,
+    prompt: input.prompt,
+    n: 1,
+    ...(withFrame && input.size ? { size: input.size } : {}),
+  }),
+})
+
+const planEdit = (input: OpenaiPlanInput): ImageRequestPlan => ({
+  url: `${input.baseUrl}/images/edits`,
+  headers: input.headers,
+  hasFrame: input.size !== undefined,
+  body: (withFrame) => {
+    const form = new FormData()
+
+    form.append('model', input.modelId)
+    form.append('prompt', input.prompt)
+    form.append('n', '1')
+
+    if (withFrame && input.size) {
+      form.append('size', input.size)
+    }
+
+    // OpenAI expects `image` for a single picture and `image[]` for multi-image edits.
+    const field = input.images.length > 1 ? 'image[]' : 'image'
+
+    input.images.forEach((image, index) => {
+      const bytes = Buffer.from(image.data, 'base64')
+      const blob = new Blob([bytes], { type: image.mimeType })
+
+      form.append(field, blob, imageFilenameOf(image.mimeType, index))
+    })
+
+    return form
+  },
+})
+
+const usageOf = (raw: Record<string, unknown>, model: ImageModel<ImageApi>) => {
   const input = countOf(raw.input_tokens) ?? 0
   const output = countOf(raw.output_tokens) ?? 0
-  const total = countOf(raw.total_tokens) ?? input + output
 
-  if (input === 0 && output === 0 && total === 0) {
-    return undefined
-  }
-
-  const usage: Usage = {
+  return buildImageUsage(model, {
     input,
     output,
-    cacheRead: 0,
-    cacheWrite: 0,
+    totalTokens: countOf(raw.total_tokens) ?? input + output,
     // An image model's whole output is the picture, so its own rate prices all of it
     ...(output > 0 ? { imageOutput: output } : {}),
-    totalTokens: total,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  }
-
-  calculateCost(model, usage)
-
-  return usage
+  })
 }
 
-/**
- * OpenAI's image API — `POST {baseUrl}/images/generations` — which most gateways expose for their
- * image models. Either answer shape is read: base64 inline or a URL fetched here.
- */
-export const openaiImagesApi = (): ProviderImages => ({
-  generateImages: async (model, context, options): Promise<AssistantImages> => {
-    const result: AssistantImages = {
-      api: model.api,
-      provider: model.provider,
-      model: model.id,
-      output: [],
-      stopReason: 'stop',
-      timestamp: Date.now(),
-    }
+const openaiImageStrategy: HttpImageStrategy = {
+  plan: (model, context, options) => {
     const prompt = context.input
       .flatMap((block) => (block.type === 'text' ? [block.text] : []))
       .join('\n')
       .trim()
-    const call = options?.fetch ?? fetch
 
     if (!prompt) {
-      return { ...result, stopReason: 'error', errorMessage: 'There is no prompt to draw.' }
+      return { errorMessage: 'There is no prompt to draw.' }
     }
 
-    const size = pixelSizeOf(options?.aspectRatio, options?.size)
-    const url = `${model.baseUrl.replace(/\/+$/, '')}/images/generations`
-    const headers = {
-      ...model.headers,
-      ...options?.headers,
-      'content-type': 'application/json',
-      ...(options?.apiKey ? { authorization: `Bearer ${options.apiKey}` } : {}),
-    }
-    const send = async (withSize: boolean) => {
-      const initial = { model: model.id, prompt, n: 1, ...(withSize && size ? { size } : {}) }
-      const payload = (await options?.onPayload?.(initial, model)) ?? initial
-
-      return call(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-        ...(options?.signal ? { signal: options.signal } : {}),
-      })
+    const images = context.input.flatMap((block) => (block.type === 'image' ? [block] : []))
+    const planInput: OpenaiPlanInput = {
+      baseUrl: model.baseUrl.replace(/\/+$/, ''),
+      modelId: model.id,
+      prompt,
+      images,
+      headers: {
+        ...model.headers,
+        ...options?.headers,
+        ...(options?.apiKey ? { authorization: `Bearer ${options.apiKey}` } : {}),
+      },
+      size: pixelSizeOf(options?.aspectRatio, options?.size),
     }
 
-    try {
-      let response = await send(size !== undefined)
-      let body: unknown = await response.json().catch(() => undefined)
+    return images.length > 0 ? planEdit(planInput) : planGeneration(planInput)
+  },
+  frameRefused: (message) => /size|dimension|resolution/i.test(message),
+  parse: async (body, model, { fetch: call, signal }) => {
+    const output: ImagesOutputContent[] = []
+    const items = isRecord(body) && Array.isArray(body.data) ? body.data : []
 
-      if (
-        !response.ok &&
-        size &&
-        (response.status === 400 || response.status === 422) &&
-        frameRefused(body)
-      ) {
-        response = await send(false)
-        body = await response.json().catch(() => undefined)
+    for (const item of items) {
+      const inline = isRecord(item) ? inlineImageOf(item.b64_json) : undefined
+      const url = isRecord(item) ? item.url : undefined
+
+      if (inline) {
+        output.push({
+          type: 'image',
+          data: inline.data,
+          mimeType: inline.mimeType?.startsWith('image/')
+            ? inline.mimeType
+            : imageMimeTypeOf(inline.data),
+        })
+        continue
       }
 
-      if (!response.ok) {
-        return {
-          ...result,
-          stopReason: 'error',
-          errorMessage: errorMessageOf(body, response.status),
-        }
-      }
+      if (typeof url === 'string' && remoteUrlPattern.test(url)) {
+        const picture = await call(url, signal ? { signal } : {})
 
-      const output: ImagesOutputContent[] = []
-      const items = isRecord(body) && Array.isArray(body.data) ? body.data : []
+        if (picture.ok) {
+          const bytes = Buffer.from(await picture.arrayBuffer()).toString('base64')
+          const declared = picture.headers.get('content-type')?.split(';')[0]?.trim()
 
-      for (const item of items) {
-        const inline = isRecord(item) ? inlineImageOf(item.b64_json) : undefined
-        const url = isRecord(item) ? item.url : undefined
-
-        if (inline) {
           output.push({
             type: 'image',
-            data: inline.data,
-            mimeType: inline.mimeType?.startsWith('image/')
-              ? inline.mimeType
-              : imageMimeTypeOf(inline.data),
+            data: bytes,
+            mimeType: declared?.startsWith('image/') ? declared : imageMimeTypeOf(bytes),
           })
-          continue
         }
-
-        if (typeof url === 'string' && remoteUrlPattern.test(url)) {
-          const picture = await call(url, options?.signal ? { signal: options.signal } : {})
-
-          if (picture.ok) {
-            const bytes = Buffer.from(await picture.arrayBuffer()).toString('base64')
-            const declared = picture.headers.get('content-type')?.split(';')[0]?.trim()
-
-            output.push({
-              type: 'image',
-              data: bytes,
-              mimeType: declared?.startsWith('image/') ? declared : imageMimeTypeOf(bytes),
-            })
-          }
-        }
-      }
-
-      if (output.length === 0) {
-        return { ...result, stopReason: 'error', errorMessage: 'The provider returned no picture.' }
-      }
-
-      const usage = isRecord(body) && isRecord(body.usage) ? usageOf(body.usage, model) : undefined
-      const responseId = isRecord(body) && typeof body.id === 'string' ? body.id : undefined
-
-      return {
-        ...result,
-        output,
-        ...(usage ? { usage } : {}),
-        ...(responseId ? { responseId } : {}),
-      }
-    } catch (error) {
-      return {
-        ...result,
-        stopReason: options?.signal?.aborted ? 'aborted' : 'error',
-        errorMessage: error instanceof Error ? error.message : String(error),
       }
     }
+
+    if (output.length === 0) {
+      return { ok: false, errorMessage: 'The provider returned no picture.' }
+    }
+
+    const usage = isRecord(body) && isRecord(body.usage) ? usageOf(body.usage, model) : undefined
+    const responseId = isRecord(body) && typeof body.id === 'string' ? body.id : undefined
+
+    return {
+      ok: true,
+      output,
+      ...(usage ? { usage } : {}),
+      ...(responseId ? { responseId } : {}),
+    }
   },
-})
+}
+
+/**
+ * OpenAI's image API — `POST {baseUrl}/images/generations` for text-to-image and multipart
+ * `POST {baseUrl}/images/edits` when reference images are supplied. Either answer shape is read:
+ * base64 inline or a URL fetched here.
+ */
+export const openaiImagesApi = (): ProviderImages => createHttpImageApi(openaiImageStrategy)

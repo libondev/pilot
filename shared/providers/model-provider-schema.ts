@@ -21,6 +21,9 @@ export type ModelProviderAuth = (typeof providerAuthValues)[number]
 
 export const defaultProviderAuth: ModelProviderAuth = 'api-key'
 
+/** Placeholder passed to OpenAI-compatible SDKs for `auth: 'none'` local servers; not a real secret. */
+export const keylessApiKeyPlaceholder = 'pilot-keyless'
+
 /** Extra headers sent with every request to a provider; a header here wins over its protocol default. */
 export type ProviderHeaders = Record<string, string>
 
@@ -33,7 +36,7 @@ export type ThinkingParamLevel = ChatThinkingLevel
 export type ProviderThinkingParams = Partial<Record<ThinkingParamLevel, Record<string, unknown>>>
 
 /** A model's own name and wire value for one stop; the level id stays the one the app orders by. */
-export type ThinkingLevelAlias = {
+type ThinkingLevelAlias = {
   /** Label in the effort slider; absent keeps the built-in text. */
   label?: string
   /** Value sent for this stop; absent keeps the protocol's default mapping. */
@@ -55,9 +58,9 @@ export const modelLimitsOf = (model: { contextWindow?: number; maxTokens?: numbe
 })
 
 /** The modalities a request can carry; a catalog entry may name more, but only these reach a request. */
-export const requestModalities = ['text', 'image'] as const
+const requestModalities = ['text', 'image'] as const
 
-export type RequestModality = (typeof requestModalities)[number]
+type RequestModality = (typeof requestModalities)[number]
 
 export const isRequestModality = (value: unknown): value is RequestModality =>
   typeof value === 'string' && (requestModalities as readonly string[]).includes(value)
@@ -66,13 +69,18 @@ export const isRequestModality = (value: unknown): value is RequestModality =>
 export const defaultModelInput: readonly RequestModality[] = requestModalities
 
 /**
- * The image wire protocols implemented: the OpenAI-style `POST <baseUrl>/images/generations`, and
- * OpenRouter's chat completion or `POST <baseUrl>/images`, which serve different model sets.
+ * The image wire protocols implemented: OpenAI's `POST <baseUrl>/images/generations` (and
+ * `/images/edits` with reference images), Gemini's `POST <baseUrl>/models/{model}:generateContent`,
+ * OpenRouter's chat completion or `POST <baseUrl>/images`, pi's `POST <baseUrl>/image`, and
+ * Stable Diffusion WebUI / Forge's `POST <baseUrl>/sdapi/v1/txt2img` (and `img2img`).
  */
 export const modelImageApis = [
   'openai-images',
+  'google-images',
   'openrouter-chat-images',
   'openrouter-images',
+  'pi-image',
+  'sd-webui',
 ] as const
 
 export type ModelImageApi = (typeof modelImageApis)[number]
@@ -80,14 +88,29 @@ export type ModelImageApi = (typeof modelImageApis)[number]
 /** What a provider or model gets when it names none: the OpenAI-style endpoint most gateways copy. */
 export const defaultImageApi: ModelImageApi = 'openai-images'
 
+/** Default image API per wire protocol; adding a protocol requires declaring its fallback here. */
+export const defaultImageApiByProtocol: Record<ModelProviderProtocol, ModelImageApi> = {
+  'openai-completions': 'openai-images',
+  'openai-responses': 'openai-images',
+  'anthropic-messages': 'openai-images',
+  'google-generative-ai': 'google-images',
+}
+
+/** Protocol-aware fallback: Gemini endpoints speak their native `generateContent` image API. */
+export const defaultImageApiFor = (protocol: ModelProviderProtocol): ModelImageApi =>
+  defaultImageApiByProtocol[protocol]
+
 export const isModelImageApi = (value: unknown): value is ModelImageApi =>
   typeof value === 'string' && (modelImageApis as readonly string[]).includes(value)
 
 /** Where each image API posts; the settings row names the wire protocol this way. */
 export const imageApiPaths: Record<ModelImageApi, string> = {
   'openai-images': '/images/generations',
+  'google-images': '/models/{model}:generateContent',
   'openrouter-chat-images': '/chat/completions',
   'openrouter-images': '/images',
+  'pi-image': '/image',
+  'sd-webui': '/sdapi/v1/txt2img',
 }
 
 export type ModelDefinition = {
@@ -113,6 +136,11 @@ export type ModelDefinition = {
   thinkingLevels?: readonly ChatThinkingLevel[]
   /** Per-stop overrides keyed by a declared level: the slider's name and the request's value. */
   thinkingLevelAliases?: ThinkingLevelAliases
+  /**
+   * The stop a request sends when the effort is `default`, as the endpoint's own listing declared it.
+   * Absent means the endpoint named none, and `default` keeps sending no level at all.
+   */
+  defaultThinkingLevel?: ChatThinkingLevel
   /** The catalog's modality object, stored as read; absent keeps the permissive pair. */
   modalities?: ModelModalities
 }
@@ -146,36 +174,29 @@ export type ModelProvidersState = {
   error: string | null
 }
 
-/** Whose problem a failed probe is; `region` leaves the configuration unblamed. */
-export type ModelProviderTestFailure =
-  | 'auth'
-  | 'endpoint'
-  | 'model'
-  | 'quota'
-  | 'rate'
-  | 'region'
-  | 'network'
-  | 'timeout'
-  | 'provider'
-
-/**
- * A failure carries the provider's own sentence, the only text saying what is wrong; `reason`
- * classifies it.
- */
+/** A failure carries the provider's own status and sentence, kept as the provider sent them. */
 export type ModelProviderTestResult =
   | { ok: true; model: string; ms: number }
-  | { ok: false; message: string; reason?: ModelProviderTestFailure }
+  | { ok: false; message: string }
 
 export type RemoteModel = {
   id: string
   name?: string
+  /** Context window in tokens, as the listing declares it; absent admits the catalog's figure. */
+  contextWindow?: number
+  /** Largest reply in tokens, as the listing declares it; absent admits the catalog's figure. */
+  maxTokens?: number
   /** USD per million tokens. */
   cost?: ModelCostRates
+  /** The level the endpoint says it thinks at by default; absent when the listing does not say. */
+  defaultThinkingLevel?: ChatThinkingLevel
+  /** The stops the endpoint declares it accepts; empty or absent when it declared none. */
+  thinkingLevels?: readonly ChatThinkingLevel[]
 }
 
 export type ModelProviderListResult =
   | { ok: true; models: RemoteModel[] }
-  | { ok: false; message: string; reason?: ModelProviderTestFailure }
+  | { ok: false; message: string }
 
 export type ModelListRequest = {
   /** The saved provider whose key signs the request when `apiKey` is blank. */

@@ -1,4 +1,6 @@
+import { isNil } from 'pxd/utils/is'
 import {
+  catalogOf,
   type ModelCatalog,
   type ModelCatalogEntry,
   type ModelCatalogProvider,
@@ -13,7 +15,7 @@ import { modelLimitsOf } from '../../shared/providers/model-provider-schema.js'
  */
 export const fallbackModelLimits: ModelLimits = modelLimitsOf({})
 
-export type ModelLimits = ReturnType<typeof modelLimitsOf>
+type ModelLimits = ReturnType<typeof modelLimitsOf>
 
 export type ModelLimitsHints = {
   /** The provider the form starts from, when the catalog knows it by the same id. */
@@ -143,7 +145,7 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
 
   for (const [id, counts] of votes) {
     const key = leader(counts)
-    const limits = key === undefined ? undefined : published.get(key)
+    const limits = isNil(key) ? undefined : published.get(key)
 
     if (limits) {
       byId.set(id, limits)
@@ -156,7 +158,7 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
   // because "claude-sonnet-4-5" is what most providers send, and a stray dot cannot shadow it.
   for (const [spelling, counts] of spellings) {
     const id = leader(counts)
-    const limits = id === undefined ? undefined : byId.get(id)
+    const limits = isNil(id) ? undefined : byId.get(id)
 
     if (limits) {
       bySpelling.set(spelling, limits)
@@ -167,7 +169,7 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
 
   for (const [id, counts] of costVotes) {
     const key = leader(counts)
-    const cost = key === undefined ? undefined : costPublished.get(key)
+    const cost = isNil(key) ? undefined : costPublished.get(key)
 
     if (cost) {
       costsById.set(id, cost)
@@ -178,7 +180,7 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
 
   for (const [spelling, counts] of spellings) {
     const id = leader(counts)
-    const cost = id === undefined ? undefined : costsById.get(id)
+    const cost = isNil(id) ? undefined : costsById.get(id)
 
     if (cost) {
       costsBySpelling.set(spelling, cost)
@@ -199,7 +201,7 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
 
 const loadIndex = async () => {
   // The projection is a few hundred kilobytes, so it loads on the first lookup instead of at startup.
-  index ??= import('virtual:model-catalog').then((module) => buildIndex(module.default))
+  index ??= import('virtual:model-catalog').then((module) => buildIndex(catalogOf(module.default)))
 
   return index
 }

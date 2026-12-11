@@ -8,7 +8,6 @@ import { promisify } from 'node:util'
 import { AppError } from '../../shared/core/app-error.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { isMac, platformName } from '../../shared/platform.js'
-import { dataDir } from '../../shared/storage/json-file.js'
 
 const run = promisify(execFile)
 
@@ -35,23 +34,20 @@ const binDir = () => path.join(app.getPath('userData'), 'bin')
 const shimFile = () => path.join(binDir(), 'pilot')
 
 // PATH gets the shim, not the app binary: running Electron as plain Node is the only way the command
-// inherits the terminal's stdout and returns its own exit code
+// inherits the terminal's stdout and returns its own exit code. The CLI derives the data directory
+// from the home directory itself, so the shim carries no path of its own.
 const writeShims = () => {
   const exe = process.execPath
   const entry = cliEntry()
-  // Baked in rather than derived by the CLI, so both sides can never end up on different paths
-  const home = dataDir()
 
   mkdirSync(binDir(), { recursive: true })
   // cmd.exe only resolves .cmd, Git Bash only resolves the extension-less one
-  writeFileSync(
-    shimFile(),
-    `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 PILOT_HOME="${home}" "${exe}" "${entry}" "$@"\n`,
-    { mode: 0o755 },
-  )
+  writeFileSync(shimFile(), `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 "${exe}" "${entry}" "$@"\n`, {
+    mode: 0o755,
+  })
   writeFileSync(
     `${shimFile()}.cmd`,
-    `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\nset PILOT_HOME=${home}\r\n"${exe}" "${entry}" %*\r\n`,
+    `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${exe}" "${entry}" %*\r\n`,
   )
 }
 

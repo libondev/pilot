@@ -3,21 +3,17 @@ import type { AgentRow } from '../../../shared/agents/profile.js'
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import { computed, watch } from 'vue'
 import ITablerBotId from '~icons/tabler/bot-id'
-import { modelValueOf, sameModel } from '../../../shared/chat/chat.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
-import { availableModels } from '../../composables/chat/catalog.js'
 import { containerOf, containerRootsOf } from '../../composables/chat/state.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
-import InfoHint from '../common/InfoHint.vue'
-
-/** Locked once the first message goes out: rebuilding the frozen prompt and tool set would drop the
- * prefix the provider cached. */
 
 const { t } = useI18n()
 const { nameOf, descriptionOf: agentDescriptionOf } = useAgentCopy()
 
-const { setAgent, chat: activeChat, draft: isDraft } = useChatSessionContext()
+const chat = useChatSessionContext()
+const activeChat = chat.chat
+const disabled = computed(() => !chat.draft.value || chat.streaming.value)
 
 const agentId = computed(() => activeChat.value?.session.agentId ?? null)
 
@@ -78,17 +74,6 @@ const known = computed(
   () => rows.value.find((row) => row.id === agentId.value && !row.error) ?? null,
 )
 
-/** A file may name a model this computer does not have; applying it would fail at the request. */
-const missingModel = computed(() => {
-  const model = known.value?.model
-
-  if (!model || availableModels.value.some((entry) => sameModel(entry, model))) {
-    return ''
-  }
-
-  return modelValueOf(model)
-})
-
 const options = computed(() => {
   const options: { value: string; label: string; description?: string }[] = [
     {
@@ -121,37 +106,30 @@ const change = (value: unknown) => {
     return
   }
 
-  setAgent(selectable.value.find((row) => row.id === value) ?? null)
+  chat.setAgent(selectable.value.find((row) => row.id === value) ?? null)
 }
 </script>
 
 <template>
-  <span class="flex items-center gap-0.5">
-    <PSelect
-      filterable
-      variant="ghost"
-      position="top-start"
-      :suffix-icon="false"
-      :match-width="false"
-      :max-width="320"
-      class="chat-agent-class w-max"
-      trigger-class="text-[0.8125rem]"
-      :search-placeholder="t('chat.mention.search')"
-      :model-value="agentId ?? ''"
-      :options="options"
-      :disabled="!isDraft"
-      :title="isDraft ? t('chat.agent.hint') : t('chat.agent.locked')"
-      @update:model-value="change"
-    >
-      <template #prefix>
-        <ITablerBotId />
-      </template>
-    </PSelect>
-
-    <InfoHint
-      v-if="missingModel"
-      :label="t('chat.agent.modelUnavailable')"
-      :text="t('chat.agent.modelUnavailableHint', { model: missingModel })"
-    />
-  </span>
+  <PSelect
+    filterable
+    data-press-ok
+    variant="ghost"
+    position="top-start"
+    :suffix-icon="false"
+    :match-width="false"
+    :max-width="320"
+    class="chat-agent-select w-max max-w-48 min-w-0"
+    trigger-class="text-[0.8125rem]"
+    :search-placeholder="t('chat.mention.search')"
+    :model-value="agentId ?? ''"
+    :options="options"
+    :disabled="disabled"
+    :title="t('chat.agent.hint')"
+    @update:model-value="change"
+  >
+    <template #prefix>
+      <ITablerBotId />
+    </template>
+  </PSelect>
 </template>

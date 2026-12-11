@@ -31,8 +31,9 @@ import { chainAfter, summaryMessage, summaryPlanOf } from '../../shared/chat/com
 import { messageOf } from '../../shared/core/guards.js'
 import { defaultModelInput } from '../../shared/providers/model-provider-schema.js'
 import {
-  atEndpointPreset,
+  lowestThinkingRequest,
   modelRetryOptions,
+  protocolTraitsOf,
   providerHeaderOverride,
 } from '../../shared/providers/model-runtime.js'
 import {
@@ -77,8 +78,7 @@ const readOptionsOf = (
 ): TranscriptReadOptions => ({
   images: options.images,
   pruneBefore: options.pruneBefore,
-  // The adapters that strip a thinking block do it on the way out; a stored block would come back
-  stripThinking: provider.protocol === 'openai-completions',
+  stripThinking: !protocolTraitsOf(provider.protocol).replaysSignedThinking,
 })
 
 type Replay = {
@@ -404,7 +404,7 @@ const summaryInstruction = (
   const plan = session.todos.length
     ? [
         'The plan as it stands right now, from the tool that maintains it:',
-        ...session.todos.map((todo) => `- [${todo.status}] ${todo.content}`),
+        ...session.todos.map((todo) => `- [${todo.status}] ${todo.label}`),
       ].join('\n')
     : ''
 
@@ -461,16 +461,17 @@ const requestSummary = async (
   }
   let final: AssistantMessage | undefined
 
+  const { model: requestModel, reasoning } = lowestThinkingRequest(input.model)
+
   try {
-    const stream = input.models.streamSimple(atEndpointPreset(input.model), context, {
+    const stream = input.models.streamSimple(requestModel, context, {
       signal: input.signal,
       sessionId: input.session.id,
       fetch: providerFetch,
       ...modelRetryOptions,
       // Without an explicit cap a long summary is cut at the model default and lands in `length`
       maxTokens: Math.min(input.budget.summaryBudget, input.model.maxTokens),
-      // Folding history into notes is mechanical work; the reasoning tokens would bill as output
-      reasoning: 'low',
+      ...(reasoning ? { reasoning } : {}),
       ...providerHeaderOverride(input.provider.headers),
     })
 

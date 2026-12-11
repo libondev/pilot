@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { CredentialInfo } from '../../../shared/credentials/credentials.js'
 import type {
   ModelProvider,
   ModelProviderListResult,
@@ -11,9 +12,9 @@ import type {
 import type { Diagnostic } from '@codemirror/lint'
 import type { DeepReadonly } from 'vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { isRecord } from '../../../shared/core/guards.js'
+import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import {
-  defaultImageApi,
+  defaultImageApiFor,
   isModelImageApi,
   isModelProviderAuth,
   isModelProviderProtocol,
@@ -23,12 +24,6 @@ import {
 } from '../../../shared/providers/model-provider-schema.js'
 import { presetCatalogProviders } from '../../../shared/providers/preset-catalog.js'
 import { thinkingFormatPresets } from '../../../shared/providers/thinking-params.js'
-import {
-  credentialAvailability,
-  credentialOf,
-  saveModelProvider,
-  useKeyringMessage,
-} from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import {
@@ -52,7 +47,13 @@ import { thinkingFormatIdOf, useThinkingFormatOptions } from '../../settings/thi
 import CodeEditor from '../editor/CodeEditor.vue'
 import ProviderModelRows from './ProviderModelRows.vue'
 
-const props = defineProps<{ provider: DeepReadonly<ModelProvider> | null }>()
+const props = defineProps<{
+  provider: DeepReadonly<ModelProvider> | null
+  credential?: CredentialInfo
+  keyringAvailable: boolean
+  keyringMessage: string
+  save: (draft: ProviderDraft) => Promise<void>
+}>()
 const open = defineModel<boolean>({ required: true })
 
 const { t } = useI18n()
@@ -84,9 +85,7 @@ const clearRemote = () => {
   remoteLoading.value = false
 }
 
-const existingCredential = computed(() =>
-  props.provider ? credentialOf(props.provider) : undefined,
-)
+const existingCredential = computed(() => props.credential)
 const keyLost = computed(
   () =>
     props.provider?.auth === 'api-key' &&
@@ -193,8 +192,6 @@ const presetOptions = computed(() => [
 // catalog provider on, and anything else looks itself up, or by host
 const catalogHint = computed(() => presetCatalogProviders[presetId.value] ?? presetId.value)
 
-const keyringMessage = useKeyringMessage()
-
 const reset = () => {
   draft.value = props.provider ? draftFromProvider(props.provider) : emptyDraft()
   presetId.value = 'custom'
@@ -227,12 +224,7 @@ watch(
 )
 
 const remoteFailureText = (result: Extract<ModelProviderListResult, { ok: false }>) =>
-  t(
-    result.reason
-      ? `settings.providers.test.failedBecause.${result.reason}`
-      : 'settings.providers.test.failed',
-    { message: result.message },
-  )
+  t('settings.providers.test.failed', { message: errorText(result.message) })
 
 const fetchRemoteModels = async () => {
   if (!api || remoteLoading.value) {
@@ -311,7 +303,13 @@ const fetchRemoteModels = async () => {
 
 const changeProtocol = (value: unknown) => {
   if (isModelProviderProtocol(value)) {
+    const previousDefault = defaultImageApiFor(draft.value.protocol)
+
     draft.value.protocol = value
+
+    if (!draft.value.imageApi || draft.value.imageApi === previousDefault) {
+      draft.value.imageApi = defaultImageApiFor(value)
+    }
 
     // Only the OpenAI-compatible protocol takes thinking parameters; stale ones must not persist
     if (value !== 'openai-completions') {
@@ -446,7 +444,7 @@ const headerIssueOf = (raw: string): JsonProblem | undefined => {
   try {
     value = JSON.parse(text)
   } catch (cause) {
-    const message = cause instanceof Error ? cause.message : String(cause)
+    const message = messageOf(cause)
 
     return problemAt(raw, t('settings.providers.form.headersJsonInvalid', { message }))
   }
@@ -497,14 +495,14 @@ const save = async () => {
 
     const headers = headersOfText()
 
-    await saveModelProvider({
+    await props.save({
       ...(props.provider ? { id: props.provider.id } : {}),
       name: draft.value.name,
       baseUrl: draft.value.baseUrl,
       protocol: draft.value.protocol,
       auth: draft.value.auth,
       ...(Object.keys(thinkingParams).length > 0 ? { thinkingParams } : {}),
-      ...(draft.value.imageApi && draft.value.imageApi !== defaultImageApi
+      ...(draft.value.imageApi && draft.value.imageApi !== defaultImageApiFor(draft.value.protocol)
         ? { imageApi: draft.value.imageApi }
         : {}),
       ...(headers ? { headers } : {}),
@@ -624,7 +622,7 @@ const save = async () => {
           <PInput
             v-model.trim="draft.apiKey"
             password
-            :disabled="removeKey || !credentialAvailability.available"
+            :disabled="removeKey || !keyringAvailable"
             :placeholder="apiKeyPlaceholder"
             autocomplete="off"
           />
@@ -705,7 +703,7 @@ const save = async () => {
 
         <PSelect
           class="w-full"
-          :model-value="draft.imageApi ?? defaultImageApi"
+          :model-value="draft.imageApi ?? defaultImageApiFor(draft.protocol)"
           :options="imageApiOptions"
           @update:model-value="changeImageApi"
         />

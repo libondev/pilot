@@ -3,7 +3,7 @@ import type {
   ChatApprovalPause,
   ChatApprovalReason,
 } from '../../shared/chat/chat.js'
-import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
+import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { ApprovalRule } from '../../shared/settings/approvals.js'
 import type { ResolvedPath } from './tools/paths.js'
 import { dirname } from 'node:path'
@@ -122,8 +122,13 @@ const displayOf = (
 
   if (configAction) {
     const target = textOf(args.key) || textOf(args.name)
+    const serialized =
+      configAction === 'settings.set' && args.value !== undefined
+        ? JSON.stringify(args.value)?.slice(0, 120)
+        : undefined
+    const detail = serialized ? ` = ${serialized}` : ''
 
-    return [`${configAction}${target ? ` ${target}` : ''}`]
+    return [`${configAction}${target ? ` ${target}` : ''}${detail}`]
   }
 
   const command = commandOf(tool, args)
@@ -171,9 +176,13 @@ export const reviewToolCall = (input: {
   const isDangerous =
     input.tool === 'bash' && dangerousPatterns.some((pattern) => pattern.test(bashCommand))
 
-  // A dangerous call always asks, and its approval is never stored: no rule may grow past it
+  // Dangerous commands and config writes can never be bypassed or remembered by stored rules.
   if (isDangerous) {
     return { action: 'ask', reason: 'dangerous', scope: null, command }
+  }
+
+  if (isConfigWrite(input.tool, args)) {
+    return { action: 'ask', reason: 'pilot-config', scope: null, command }
   }
 
   const rule = rules.find((entry) => matches(entry, input.tool, scope))
@@ -184,12 +193,6 @@ export const reviewToolCall = (input: {
 
   if (mode === 'ask') {
     return { action: 'ask', reason: 'guarded', scope, command }
-  }
-
-  // It edits Pilot's configuration, which can start a process on the next launch, so it asks even
-  // though it names no path
-  if (isConfigWrite(input.tool, args)) {
-    return { action: 'ask', reason: 'pilot-config', scope, command }
   }
 
   if (!guardedTools.has(input.tool)) {
@@ -213,7 +216,7 @@ export const saveHookPermissions = (value: unknown) => {
   }
 }
 
-export const saveApprovalRule = (rule: ApprovalRule) => {
+const saveApprovalRule = (rule: ApprovalRule) => {
   try {
     writeSettings({
       [settingsKeys.tools.approvals]: withApprovalRule(policyOf().rules, rule),

@@ -1,7 +1,7 @@
 import type { ChatPart, ChatPicture, ChatSource } from '../../../shared/chat/chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import { generateImageName } from '../../../shared/tools/generate-image.js'
-import { groupParts, mediaOf, sourcesOfParts } from './part-rules.js'
+import { groupParts, mediaImagesOf, mediaOf, sourcesOfParts } from './part-rules.js'
 
 const source = (url: string): ChatSource => ({ title: url, url })
 
@@ -23,6 +23,8 @@ const search = (id: string, sources: ChatSource[]): ChatPart => ({
   input: '{}',
   sources,
 })
+
+const output = (id: string): ChatPart => ({ id, type: 'output-image', mimeType: 'image/png' })
 
 describe('sourcesOfParts', () => {
   it('keeps first-seen order across calls and collapses one page seen twice', () => {
@@ -60,15 +62,44 @@ describe('groupParts', () => {
     expect(blocks[1]?.key).toBe('part:picture')
     expect(blocks[2]?.kind === 'part' ? blocks[2].entry.part.id : undefined).toBe('three')
   })
+
+  it('reads consecutive pictures as one set', () => {
+    const blocks = groupParts([output('a'), output('b'), output('c'), tool('one', 'bash')], {
+      liveId: '',
+    })
+
+    expect(blocks.map((block) => block.kind)).toEqual(['gallery', 'part'])
+    expect(blocks[0]?.kind === 'gallery' ? blocks[0].entries.length : 0).toBe(3)
+    expect(blocks[0]?.kind === 'gallery' ? blocks[0].entries.map((e) => e.ordinal) : []).toEqual([
+      1, 2, 3,
+    ])
+  })
+
+  it('keeps every picture set a gallery, split by whatever stands between them', () => {
+    const blocks = groupParts([output('a'), tool('one', 'bash'), output('b'), output('c')], {
+      liveId: '',
+    })
+
+    expect(blocks.map((block) => block.kind)).toEqual(['gallery', 'part', 'gallery'])
+  })
 })
 
 describe('mediaOf', () => {
-  it('draws a step picture in the strip and leaves an answer to its own card', () => {
+  it('leaves a picture answer to its own card', () => {
     const media = mediaOf([
       tool('picture', generateImageName, [picture('a')]),
       tool('screenshot', 'browser', [picture('b')]),
     ])
 
     expect(media.map((group) => group.partId)).toEqual(['screenshot'])
+  })
+
+  it('keeps every picture a call returned, every frame of a live view included', () => {
+    const media = mediaOf([
+      tool('one', 'browser', [picture('a')]),
+      tool('two', 'browser', [picture('b')]),
+    ])
+
+    expect(mediaImagesOf(media).map((image) => image.id)).toEqual(['a', 'b'])
   })
 })

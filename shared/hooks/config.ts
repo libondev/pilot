@@ -19,7 +19,7 @@ export const saveHooks = (config: HookConfig) => {
   patchJsonFile(hooksFile(), changes)
 }
 
-export type HooksSource = { source: HookSource; config: HookConfig }
+type HooksSource = { source: HookSource; config: HookConfig }
 
 const stableKey = (value: unknown): string => {
   if (Array.isArray(value)) {
@@ -77,7 +77,7 @@ export const mergeHookSources = (sources: readonly HooksSource[]): HookConfig =>
   return merged
 }
 
-export type CompiledMatcher =
+type CompiledMatcher =
   | { kind: 'all' }
   | { kind: 'exact'; values: readonly string[] }
   | { kind: 'regex'; regex: RegExp }
@@ -130,10 +130,10 @@ const globToRegExp = (pattern: string) => {
   return new RegExp(`^${body.replace(/\?/g, '[^/]')}$`)
 }
 
-export type IfRule = { tool: string; pattern: string }
+type IfRule = { tool: string; pattern: string }
 
 /** One permission-rule shape: `Tool(pattern)`. Anything else is a no-match, not a parse error. */
-export const parseIfRule = (rule: string): IfRule | null => {
+const parseIfRule = (rule: string): IfRule | null => {
   const matched = /^([A-Za-z_][\w-]*)\((.*)\)$/.exec(rule.trim())
   return matched ? { tool: matched[1], pattern: matched[2] } : null
 }
@@ -190,7 +190,7 @@ export const ifMatches = (
     return pieces.some((piece) => matcher.test(piece))
   }
 
-  const path = args.path ?? args.file_path ?? args.filePath
+  const path = args.path
 
   if (typeof path !== 'string') {
     return true

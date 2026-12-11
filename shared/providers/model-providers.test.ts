@@ -15,6 +15,9 @@ describe('parseProviderDraft', () => {
     expect(parseProviderDraft(draft({ imageApi: 'openrouter-chat-images' })).imageApi).toBe(
       'openrouter-chat-images',
     )
+    expect(parseProviderDraft(draft({ imageApi: 'google-images' })).imageApi).toBe('google-images')
+    expect(parseProviderDraft(draft({ imageApi: 'pi-image' })).imageApi).toBe('pi-image')
+    expect(parseProviderDraft(draft({ imageApi: 'sd-webui' })).imageApi).toBe('sd-webui')
   })
 
   it('leaves the image API absent so the runtime can apply its default', () => {
@@ -22,7 +25,7 @@ describe('parseProviderDraft', () => {
   })
 
   it('refuses an image API it has no implementation for', () => {
-    expect(() => parseProviderDraft(draft({ imageApi: 'google-images' }))).toThrow()
+    expect(() => parseProviderDraft(draft({ imageApi: 'unknown-images' }))).toThrow()
   })
 
   it('takes an image model without token limits, even where the catalog publishes 0', () => {
@@ -39,5 +42,34 @@ describe('parseProviderDraft', () => {
     expect(() =>
       parseProviderDraft(draft({ models: [{ id: 'chat', contextWindow: 0 }] })),
     ).toThrow()
+  })
+})
+
+describe('defaultThinkingLevel', () => {
+  const chatModel = (extra: Record<string, unknown> = {}) => ({
+    models: [{ id: 'chat', thinkingLevels: ['off', 'low', 'high'], ...extra }],
+  })
+
+  it('keeps a default the model declares', () => {
+    const parsed = parseProviderDraft(draft(chatModel({ defaultThinkingLevel: 'high' })))
+
+    expect(parsed.models[0]?.defaultThinkingLevel).toBe('high')
+  })
+
+  it('drops a default the model cannot reach', () => {
+    const parsed = parseProviderDraft(draft(chatModel({ defaultThinkingLevel: 'max' })))
+
+    expect(parsed.models[0]?.defaultThinkingLevel).toBeUndefined()
+  })
+
+  it('drops a default that is not a level of the scale', () => {
+    expect(
+      parseProviderDraft(draft(chatModel({ defaultThinkingLevel: 'default' }))).models[0]
+        ?.defaultThinkingLevel,
+    ).toBeUndefined()
+    expect(
+      parseProviderDraft(draft(chatModel({ defaultThinkingLevel: 7 }))).models[0]
+        ?.defaultThinkingLevel,
+    ).toBeUndefined()
   })
 })

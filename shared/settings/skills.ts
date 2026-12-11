@@ -38,7 +38,7 @@ export type RemoteSkillCatalog = {
 }
 
 /** Where a download lands: the folder every workspace reads, or one workspace's own. */
-export type SkillInstallScope = 'global' | 'workspace'
+type SkillInstallScope = 'global' | 'workspace'
 
 export type SkillInstallRequest = {
   /** Exactly what the user typed in the dialog. */

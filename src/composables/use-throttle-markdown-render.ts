@@ -1,3 +1,4 @@
+import { isNil } from 'pxd/utils/is'
 import { onUnmounted, ref, watch, type Ref } from 'vue'
 
 /** Longest a pending update may wait, however expensive the last render was. */
@@ -19,7 +20,7 @@ export const useThrottleMarkdownRender = (
   let updatableAt = 0
 
   const cancelTimer = () => {
-    if (timer !== undefined) {
+    if (!isNil(timer)) {
       clearTimeout(timer)
       timer = undefined
     }
@@ -57,8 +58,7 @@ export const useThrottleMarkdownRender = (
     }
 
     if (performance.now() < updatableAt) {
-      // Keep the latest value pending; an older timer may still be waiting
-      if (timer === undefined) {
+      if (isNil(timer)) {
         schedule()
       }
 

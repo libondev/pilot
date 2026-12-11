@@ -5,14 +5,13 @@ import {
   isDrivePath,
   isUncPath,
   pathSegmentsOf,
+  stripTrailingSeparators,
   toPosixPath,
 } from '../../../../shared/core/path-text.js'
 
 /** A scheme names something not on this disk; a drive letter looks like one but is a path. */
 const hasScheme = /^[a-z][\w+.-]*:/i
 const isPosixAbsolute = /^\/(?!\/)/
-
-const withoutTrailing = (path: string) => path.replace(/[\\/]+$/, '')
 
 /** The usual normaliser drops an empty first part, and the double slash is the network host. */
 const normaliseNetwork = (path: string) => `//${pathSegmentsOf(path).join('/')}`
@@ -107,7 +106,7 @@ export const linkFilePath = (href: string, roots: readonly WorkspaceRoot[]): str
 
   const path = toPosixPath(value)
   const spelledOut = roots.find((root) =>
-    path.toLowerCase().startsWith(`${withoutTrailing(root.path).toLowerCase()}/`),
+    path.toLowerCase().startsWith(`${stripTrailingSeparators(root.path).toLowerCase()}/`),
   )
 
   if (spelledOut) {
@@ -124,5 +123,7 @@ export const linkFilePath = (href: string, roots: readonly WorkspaceRoot[]): str
     return normalise(path)
   }
 
-  return normalise(`${withoutTrailing(root.path)}/${labelled ? labelled.rest.join('/') : relative}`)
+  return normalise(
+    `${stripTrailingSeparators(root.path)}/${labelled ? labelled.rest.join('/') : relative}`,
+  )
 }

@@ -1,0 +1,126 @@
+import type { ChatImage } from '../../shared/chat/chat.js'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeEach, describe, expect, it } from 'vite-plus/test'
+import { chatDatabase, closeChatDatabase } from '../../shared/chat/chat-db.js'
+import { deleteChatSession, startSession } from '../../shared/chat/chat-store.js'
+import { defaultChatContainerId } from '../../shared/chat/chat.js'
+import { setDataDirForTest } from '../../shared/storage/json-file.js'
+import {
+  enqueuePrompt,
+  enqueuePromptFirst,
+  promoteQueuedPrompt,
+  queuedPromptsOf,
+  removeQueuedPrompt,
+  shiftQueuedPrompt,
+  unshiftQueuedPrompt,
+} from './chat-queue.js'
+
+const home = mkdtempSync(join(tmpdir(), 'pilot-chat-queue-'))
+setDataDirForTest(home)
+
+afterAll(() => {
+  closeChatDatabase()
+  setDataDirForTest(undefined)
+  rmSync(home, { recursive: true, force: true })
+})
+
+const sessionId = '11111111-1111-4111-8111-111111111111'
+
+const image: ChatImage = { data: 'AAAA', mimeType: 'image/png', name: 'shot.png' }
+
+const prompt = (id: string, text = id) => ({ id, text, images: [] })
+
+/** The queue's foreign key needs the session to exist, which is the only reason a run starts here. */
+const seedSession = () =>
+  startSession({
+    id: sessionId,
+    containerId: defaultChatContainerId,
+    model: { providerId: 'test', modelId: 'test' },
+    effort: 'off',
+    prompt: '',
+    runId: randomUUID(),
+    replyId: randomUUID(),
+  })
+
+beforeEach(() => {
+  // Deleting the session is what empties its queue: the rows go with it through the cascade.
+  deleteChatSession(sessionId)
+  seedSession()
+})
+
+describe('chat queue', () => {
+  it('keeps prompts in send order and hands back the front', () => {
+    enqueuePrompt(sessionId, prompt('a'))
+    enqueuePrompt(sessionId, prompt('b'))
+
+    expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['a', 'b'])
+    expect(shiftQueuedPrompt(sessionId)?.id).toBe('a')
+    expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['b'])
+  })
+
+  it('puts an interjection before what is already waiting', () => {
+    enqueuePrompt(sessionId, prompt('a'))
+    enqueuePromptFirst(sessionId, prompt('now'))
+    unshiftQueuedPrompt(sessionId, prompt('retry'))
+
+    expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['retry', 'now', 'a'])
+  })
+
+  it('promotes a prompt without losing the rest of the queue', () => {
+    enqueuePrompt(sessionId, prompt('a'))
+    enqueuePrompt(sessionId, prompt('b'))
+    enqueuePrompt(sessionId, prompt('c'))
+
+    expect(promoteQueuedPrompt(sessionId, 'c')?.id).toBe('c')
+    expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['c', 'a', 'b'])
+  })
+
+  it('answers a removed prompt with its pictures and drops an unknown id', () => {
+    enqueuePrompt(sessionId, { id: 'a', text: 'look', display: '/look', images: [image] })
+
+    expect(removeQueuedPrompt(sessionId, 'a')).toMatchObject({ text: 'look', images: [image] })
+    expect(removeQueuedPrompt(sessionId, 'a')).toBeUndefined()
+    expect(queuedPromptsOf(sessionId)).toEqual([])
+  })
+
+  it('keeps the picture bytes out of the state', () => {
+    enqueuePrompt(sessionId, { id: 'a', text: 'look', images: [image] })
+
+    expect(queuedPromptsOf(sessionId)).toEqual([{ id: 'a', text: 'look', imageCount: 1 }])
+  })
+})
+
+describe('queued prompt persistence', () => {
+  it('reads the queue back after a restart', () => {
+    enqueuePrompt(sessionId, { id: 'a', text: 'look', images: [image] })
+    enqueuePrompt(sessionId, prompt('b'))
+
+    // A restart is the connection closing: the next read opens the same file.
+    closeChatDatabase()
+
+    expect(queuedPromptsOf(sessionId)).toEqual([
+      { id: 'a', text: 'look', imageCount: 1 },
+      { id: 'b', text: 'b', imageCount: 0 },
+    ])
+    expect(shiftQueuedPrompt(sessionId)).toMatchObject({ id: 'a', images: [image] })
+  })
+
+  it('takes the queue and its pictures with a deleted session', () => {
+    enqueuePrompt(sessionId, { id: 'a', text: 'look', images: [image] })
+
+    deleteChatSession(sessionId)
+
+    const count = (table: string) =>
+      (
+        chatDatabase()
+          .prepare(`select count(*) as rows from ${table} where session_id = ?`)
+          .get(sessionId) as { rows: number }
+      ).rows
+
+    expect(count('queued_prompts')).toBe(0)
+    expect(count('queued_prompt_images')).toBe(0)
+  })
+})

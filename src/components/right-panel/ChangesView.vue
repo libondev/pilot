@@ -8,6 +8,8 @@ import type {
 } from '../../../shared/git/changes.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { computed, onMounted, ref, watch } from 'vue'
+import { fileNameOf } from '../../../shared/core/file-name.js'
+import { stripTrailingSeparators } from '../../../shared/core/path-text.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
@@ -61,7 +63,7 @@ let textToken = 0
 const projectValue = (path: string) => `p:${path}`
 const fileValue = (project: string, path: string) => `f:${project}\u0000${path}`
 
-const baseName = (path: string) => path.split('/').pop() ?? path
+
 
 const nodeOf = (node: unknown) => node as ChangesNode
 
@@ -107,11 +109,11 @@ const titleOf = (file?: GitFileChange) =>
   file ? (file.from ? `${file.from} → ${file.path}` : file.path) : ''
 
 const nodeText = (node: ChangesNode) =>
-  node.file ? baseName(node.label) : `${node.label}(${node.project?.files.length ?? 0})`
+  node.file ? fileNameOf(node.label) : `${node.label}(${node.project?.files.length ?? 0})`
 
 /** The project root spelled with one separator, so the panel's file tab can open the path. */
 const absoluteOf = (project: GitProjectChanges, path: string) =>
-  `${project.path.replace(/[\\/]+$/, '')}/${path}`
+  `${stripTrailingSeparators(project.path)}/${path}`
 
 const stateText = (project?: GitProjectChanges) =>
   project && project.state !== 'ok' ? t(`rightPanel.changes.state.${project.state}`) : ''

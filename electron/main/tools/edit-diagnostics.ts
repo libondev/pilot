@@ -1,4 +1,5 @@
 import { isRecord } from '../../../shared/core/guards.js'
+import { normalizeLineEndings } from '../../../shared/core/text-format.js'
 
 /**
  * Argument normalization, fuzzy-match reporting and actionable error diagnostics for `edit`.
@@ -94,12 +95,10 @@ const normalizeForFuzzyMatch = (text: string) =>
     .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, '-')
     .replace(/[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g, ' ')
 
-const normalizeToLf = (text: string) => text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-
 /** 1-based starting line numbers for every occurrence of `oldText` in `content`. */
 export const findOccurrenceLines = (content: string, oldText: string): number[] => {
-  const normalizedContent = normalizeForFuzzyMatch(normalizeToLf(content))
-  const normalizedOld = normalizeForFuzzyMatch(normalizeToLf(oldText))
+  const normalizedContent = normalizeForFuzzyMatch(normalizeLineEndings(content))
+  const normalizedOld = normalizeForFuzzyMatch(normalizeLineEndings(oldText))
 
   if (!normalizedOld) {
     return []
@@ -226,8 +225,8 @@ const lineSimilarity = (left: string, right: string): number => {
  * indentation, or the closest matching block when similarity is high enough to be useful.
  */
 export const diagnoseNotFound = (content: string, oldText: string): string | null => {
-  const fileLines = normalizeToLf(content).split('\n')
-  const oldLines = normalizeToLf(oldText).split('\n')
+  const fileLines = normalizeLineEndings(content).split('\n')
+  const oldLines = normalizeLineEndings(oldText).split('\n')
 
   if (oldLines.every((line) => line.trim() === '')) {
     return null
@@ -328,11 +327,11 @@ const editsOf = (params: unknown): EditItem[] => {
  * 1-based starting line(s) where trailing whitespace or Unicode punctuation differed.
  */
 export const fuzzyMatchNote = (content: string, params: unknown): string | null => {
-  const normalizedContent = normalizeToLf(content)
+  const normalizedContent = normalizeLineEndings(content)
   const lines: number[] = []
 
   for (const edit of editsOf(params)) {
-    if (normalizedContent.includes(normalizeToLf(edit.oldText))) {
+    if (normalizedContent.includes(normalizeLineEndings(edit.oldText))) {
       continue
     }
 

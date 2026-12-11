@@ -4,9 +4,9 @@ import { AppError } from '../core/app-error.js'
 import { describeValue, isRecord } from '../core/guards.js'
 import { fnv1a } from '../core/hash.js'
 
-export const mcpTransports = ['stdio', 'http'] as const
+const mcpTransports = ['stdio', 'http'] as const
 
-export type McpTransport = (typeof mcpTransports)[number]
+type McpTransport = (typeof mcpTransports)[number]
 
 export type McpServerConfig = {
   /** Inferred from the entry when the file leaves it out, which is what the shared shape does. */
@@ -50,7 +50,7 @@ export type McpServerDraft = {
   previousId?: string
 }
 
-export const isMcpTransport = (value: unknown): value is McpTransport =>
+const isMcpTransport = (value: unknown): value is McpTransport =>
   typeof value === 'string' && (mcpTransports as readonly string[]).includes(value)
 
 const nonEmptyString = (value: unknown): string | undefined => {
@@ -242,7 +242,7 @@ export const parseMcpServerDraft = (value: unknown): McpServerDraft => {
 export const mcpOAuthCredentialId = (serverId: string) =>
   `mcp-oauth-${segmentOf(serverId).slice(0, 40) || 'server'}-${hashOf(serverId)}`
 
-export const mcpToolPrefix = 'mcp__'
+const mcpToolPrefix = 'mcp__'
 
 /** Providers cap a tool name at 64 characters and accept only these, so a name is built to fit. */
 const toolNameLimit = 64

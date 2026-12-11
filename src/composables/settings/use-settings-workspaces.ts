@@ -1,6 +1,6 @@
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import { computed } from 'vue'
-import { containers } from '../chat/state.js'
+import { chatContainers } from '../chat/state.js'
 
 /**
  * Every saved workspace: each contributes the `.agents` folder a conversation there reads. The roots
@@ -8,7 +8,7 @@ import { containers } from '../chat/state.js'
  */
 export const useSettingsWorkspaces = () =>
   computed<SettingsWorkspace[]>(() =>
-    containers.value
+    chatContainers.value
       .filter((entry) => entry.kind !== 'default' && entry.roots.length > 0)
       .map((entry) => ({
         id: entry.id,

@@ -1,5 +1,9 @@
 import type { ChatImage } from '../../../shared/chat/chat.js'
-import { isChatImageMimeType, maxChatImageBytes } from '../../../shared/chat/chat.js'
+import {
+  chatImageBytesOf,
+  isChatImageMimeType,
+  maxChatImageBytes,
+} from '../../../shared/chat/chat.js'
 
 /** A paste becomes an attachment in the renderer: the clipboard hands over a `File`, the canvas decodes. */
 
@@ -8,9 +12,6 @@ const maxEdge = 1568
 
 /** Past this a screenshot is re-encoded even when its size is within the edge: bytes are the cost. */
 const keepOriginalBytes = 1.5 * 1024 * 1024
-
-/** Decoded bytes of one image, from its base64 length: four characters carry three bytes. */
-export const imageBytes = (image: ChatImage) => Math.floor((image.data.length * 3) / 4)
 
 export const attachmentSrc = (image: ChatImage) => `data:${image.mimeType};base64,${image.data}`
 
@@ -65,7 +66,7 @@ const reencode = (bitmap: ImageBitmap): ChatImage | undefined => {
   const image = lossless ?? encode(canvas, 'image/jpeg')
 
   // A PNG screenshot can still be too large; a lossy copy always fits where the original would not
-  return imageBytes(image) > maxChatImageBytes ? encode(canvas, 'image/jpeg') : image
+  return chatImageBytesOf(image.data) > maxChatImageBytes ? encode(canvas, 'image/jpeg') : image
 }
 
 const imageOf = async (file: File): Promise<ChatImage | undefined> => {
@@ -97,7 +98,7 @@ export const clipboardImages = (data: DataTransfer | null): File[] =>
   })
 
 /** `dropped` counts the files that could not be decoded. */
-export type ReadImagesResult = { images: ChatImage[]; dropped: number }
+type ReadImagesResult = { images: ChatImage[]; dropped: number }
 
 export const readImages = async (files: readonly File[]): Promise<ReadImagesResult> => {
   const images: ChatImage[] = []

@@ -2,11 +2,11 @@ import type { ChatCompactionOutcome } from '../../shared/chat/chat.js'
 import type { ActionMessage, AppAction } from './types.js'
 import { busyBlocked, editingBlocked } from './guards.js'
 
-/** The same wording the context gauge uses after its own compact button. */
-const outcomeMessage = (outcome: ChatCompactionOutcome | 'failed' | null): ActionMessage => {
+/** A compaction that worked needs no notice: the gauge already drops to the new estimate. */
+const outcomeMessage = (outcome: ChatCompactionOutcome | 'failed' | null): ActionMessage | null => {
   switch (outcome) {
     case 'compacted':
-      return { key: 'chat.context.compacted' }
+      return null
     case 'nothing-to-cut':
       return { key: 'chat.context.compactNoCut' }
     case 'not-worth-cutting':

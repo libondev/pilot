@@ -9,15 +9,20 @@ import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import { expandPlaceholders, hookVarsOf, type HookVars } from '../../../shared/hooks/paths.js'
 import { capOutput, parseStdout } from '../../../shared/hooks/protocol.js'
 import { isWindows } from '../../../shared/platform.js'
-import { atEndpointPreset } from '../../../shared/providers/model-runtime.js'
+import {
+  modelRetryOptions,
+  preferredThinkingRequest,
+  providerHeaderOverride,
+} from '../../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { callHookTool, whenMcpServerReady } from '../mcp/manager.js'
+import { providerFetch } from '../provider-fetch.js'
 import { currentSettings } from '../settings-store.js'
 import { runExplore } from '../subagent.js'
 import { windowsShellConfig } from '../tools/bash-windows.js'
 import { hookModel } from './model.js'
 
-export type RunContext = {
+type RunContext = {
   signal: AbortSignal
   cwd: string
   env?: Record<string, string>
@@ -77,6 +82,37 @@ export const killHookChildren = () => {
   }
 }
 
+const safeTimeoutMs = (seconds: number | undefined, event: HookEvent, type: string) => {
+  const raw = seconds ?? defaultTimeout(event, type)
+  const clamped = Number.isFinite(raw)
+    ? Math.min(Math.max(raw, 1), 3600)
+    : defaultTimeout(event, type)
+
+  return Math.round(clamped * 1000)
+}
+
+const raceSignal = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> => {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new Error('Aborted'))
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error('Aborted'))
+
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 const defaultTimeout = (event: HookEvent, type: string): number => {
   if (type === 'prompt') {
     return 30
@@ -108,10 +144,6 @@ const baseEnv = (extra: Record<string, string> | undefined): NodeJS.ProcessEnv =
     if (value !== undefined) {
       env[key] = value
     }
-  }
-
-  if (process.env.PILOT_HOME) {
-    env.PILOT_HOME = process.env.PILOT_HOME
   }
 
   return { ...env, ...extra } as NodeJS.ProcessEnv
@@ -230,13 +262,14 @@ const runCommand = async (
   const hasArgs = handler.args !== undefined
   const shell = resolveShell(handler.shell)
   const scriptShell = windowsScriptShell(handler.command)
-  const command = expandPlaceholders(
+  const expandedCommand = expandPlaceholders(handler.command, vars)
+  const expandedArgs = (handler.args ?? []).map((arg) => expandPlaceholders(arg, vars))
+  // Expand placeholders before Windows quoting so substituted values cannot break out of cmd.exe quotes.
+  const command =
     scriptShell && hasArgs
-      ? `${handler.command} ${(handler.args ?? []).map(quoteWindowsArg).join(' ')}`
-      : handler.command,
-    vars,
-  )
-  const args = (scriptShell ? [] : (handler.args ?? [])).map((arg) => expandPlaceholders(arg, vars))
+      ? `${expandedCommand} ${expandedArgs.map(quoteWindowsArg).join(' ')}`
+      : expandedCommand
+  const args = scriptShell ? [] : expandedArgs
   // A .cmd/.bat file is only runnable by cmd.exe, whatever shell the handler prefers
   let useShell = shell ?? true
 
@@ -283,7 +316,12 @@ const runCommand = async (
   let timedOut = false
   let aborted = false
   let spawnError: string | undefined
-  const timeoutMs = (handler.timeout ?? defaultTimeout(input.hook_event_name, 'command')) * 1000
+  const timeoutMs = safeTimeoutMs(handler.timeout, input.hook_event_name, 'command')
+  let resolveAbortGrace: ((code: number | null) => void) | undefined
+  let abortGraceTimer: ReturnType<typeof setTimeout> | undefined
+  const abortGracePromise = new Promise<number | null>((resolve) => {
+    resolveAbortGrace = resolve
+  })
   const timer = ctx.background
     ? undefined
     : setTimeout(() => {
@@ -293,6 +331,10 @@ const runCommand = async (
   const onAbort = () => {
     aborted = true
     killChild(child)
+    abortGraceTimer = setTimeout(() => {
+      forceKill(child)
+      resolveAbortGrace?.(null)
+    }, 1500)
   }
 
   // A signal aborted before this point never fires its listener: honour the state as well as the event
@@ -319,9 +361,10 @@ const runCommand = async (
   // A kill that never lands must not hold a tool call open: after a fixed grace the timeout is
   // reported regardless of whether `close` arrives
   const exitCode = ctx.background
-    ? await closePromise
+    ? await Promise.race([closePromise, abortGracePromise])
     : await Promise.race([
         closePromise,
+        abortGracePromise,
         new Promise<number | null>((resolve) => {
           graceTimer = setTimeout(() => {
             timedOut = true
@@ -330,6 +373,10 @@ const runCommand = async (
           }, timeoutMs + 3000)
         }),
       ])
+
+  if (abortGraceTimer) {
+    clearTimeout(abortGraceTimer)
+  }
 
   if (graceTimer) {
     clearTimeout(graceTimer)
@@ -384,12 +431,13 @@ const runHttp = async (
 ): Promise<HookResult> => {
   const id = randomUUID()
   const startedAt = performance.now()
-  const timeoutMs = (handler.timeout ?? defaultTimeout(input.hook_event_name, 'http')) * 1000
-  const signal = ctx.background
-    ? ctx.signal
-    : AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)])
+  const timeoutMs = safeTimeoutMs(handler.timeout, input.hook_event_name, 'http')
+  let signal: AbortSignal = ctx.signal
 
   try {
+    signal = ctx.background
+      ? ctx.signal
+      : AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)])
     const settings = currentSettings()
     const urls = settings[settingsKeys.hooks.allowedHttpHookUrls]
     const allowedUrls = Array.isArray(urls)
@@ -405,16 +453,24 @@ const runHttp = async (
     }
 
     const globals = settings[settingsKeys.hooks.httpHookAllowedEnvVars]
-    const allowedEnv = new Set([
-      ...(Array.isArray(globals)
-        ? globals.filter((name): name is string => typeof name === 'string')
-        : []),
-      ...(handler.allowedEnvVars ?? []),
-    ])
+    const globalAllowed = Array.isArray(globals)
+      ? globals.filter((name): name is string => typeof name === 'string')
+      : []
+    const handlerAllowed = handler.allowedEnvVars ?? []
+    // A handler may narrow the global allowlist, never widen it; non-user hooks obey globals only.
+    const allowedEnv = new Set<string>(
+      globalAllowed.length
+        ? handlerAllowed.length
+          ? handlerAllowed.filter((name) => globalAllowed.includes(name))
+          : globalAllowed
+        : source === 'user'
+          ? handlerAllowed
+          : [],
+    )
     const headers = Object.fromEntries(
       Object.entries(handler.headers ?? {}).map(([name, value]) => [
         name,
-        value.replace(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g, (match, variable: string) => {
+        value.replace(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g, (_match, variable: string) => {
           if (!allowedEnv.has(variable)) {
             return ''
           }
@@ -426,8 +482,16 @@ const runHttp = async (
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(input),
+      redirect: allowedUrls.length ? 'manual' : 'follow',
       signal,
     })
+
+    if (allowedUrls.length && response.status >= 300 && response.status < 400) {
+      return resultOf(id, source, handler, 'blocked', startedAt, {
+        exitCode: response.status,
+        error: new AppError('hooks.http.urlNotAllowed').message,
+      })
+    }
     const text = capOutput(await response.text())
     const parsed = response.ok
       ? parseStdout(text.text, input.hook_event_name)
@@ -447,7 +511,6 @@ const runHttp = async (
       ...('output' in parsed && parsed.output ? { output: parsed.output } : {}),
     })
   } catch (error) {
-    // A timeout is a failure like any other: `onFailure: block` has to see it, not just `continue`
     const timedOut = signal.aborted && !ctx.signal.aborted
 
     return resultOf(
@@ -457,7 +520,7 @@ const runHttp = async (
       statusFor({ timedOut, aborted: ctx.signal.aborted, failure: true }, handler.onFailure),
       startedAt,
       {
-        error: error instanceof Error ? error.message : String(error),
+        error: messageOf(error),
       },
     )
   }
@@ -505,17 +568,21 @@ const runMcpTool = async (
 ): Promise<HookResult> => {
   const id = randomUUID()
   const startedAt = performance.now()
-  const timeoutMs = (handler.timeout ?? defaultTimeout(input.hook_event_name, 'mcp_tool')) * 1000
-  const signal = ctx.background
-    ? ctx.signal
-    : AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)])
+  const timeoutMs = safeTimeoutMs(handler.timeout, input.hook_event_name, 'mcp_tool')
+  let signal: AbortSignal = ctx.signal
 
   try {
+    signal = ctx.background
+      ? ctx.signal
+      : AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)])
     await whenMcpServerReady(handler.server, 15_000, signal)
-    const result = await callHookTool(
-      handler.server,
-      handler.tool,
-      interpolate(handler.input ?? {}, input, hookVarsOf(input, ctx.cwd)),
+    const result = await raceSignal(
+      callHookTool(
+        handler.server,
+        handler.tool,
+        interpolate(handler.input ?? {}, input, hookVarsOf(input, ctx.cwd)),
+      ),
+      signal,
     )
     const text = capOutput(
       result.content
@@ -542,7 +609,6 @@ const runMcpTool = async (
       ...('output' in parsed && parsed.output ? { output: parsed.output } : {}),
     })
   } catch (error) {
-    // A timeout is a failure like any other: `onFailure: block` has to see it, not just `continue`
     const timedOut = signal.aborted && !ctx.signal.aborted
 
     return resultOf(
@@ -552,7 +618,7 @@ const runMcpTool = async (
       statusFor({ timedOut, aborted: ctx.signal.aborted, failure: true }, handler.onFailure),
       startedAt,
       {
-        error: error instanceof Error ? error.message : String(error),
+        error: messageOf(error),
       },
     )
   }
@@ -571,12 +637,11 @@ const collectModelText = async (
   signal: AbortSignal,
   tools: boolean | undefined,
   sessionId: string,
+  cwd: string,
 ): Promise<string> => {
-  const { models, model } = await hookModel()
+  const { models, model, provider, defaultThinkingLevel } = await hookModel()
 
   if (tools) {
-    const cwd = process.cwd()
-
     return (
       await runExplore({
         prompt,
@@ -602,13 +667,21 @@ const collectModelText = async (
     ).text
   }
 
+  const { model: requestModel, reasoning } = preferredThinkingRequest(model, defaultThinkingLevel)
   const stream = models.streamSimple(
-    atEndpointPreset(model),
+    requestModel,
     {
       systemPrompt: 'Return only the decision JSON object, with no prose around it.',
       messages: [{ role: 'user', content: prompt, timestamp: Date.now() }],
     },
-    { signal, sessionId },
+    {
+      signal,
+      sessionId,
+      fetch: providerFetch,
+      ...modelRetryOptions,
+      ...(reasoning ? { reasoning } : {}),
+      ...providerHeaderOverride(provider.headers),
+    },
   )
   let text = ''
 
@@ -631,18 +704,19 @@ const runModelHandler = async (
 ): Promise<HookResult> => {
   const id = randomUUID()
   const startedAt = performance.now()
-  const timeoutMs = (handler.timeout ?? defaultTimeout(input.hook_event_name, handler.type)) * 1000
-  const signal = ctx.background
-    ? ctx.signal
-    : AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)])
+  const timeoutMs = safeTimeoutMs(handler.timeout, input.hook_event_name, handler.type)
+  let signal: AbortSignal = ctx.signal
 
   try {
+    signal = ctx.background
+      ? ctx.signal
+      : AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)])
     const text = await collectModelText(
       promptTextOf(input, handler.prompt),
       signal,
       handler.type === 'agent',
-      // The handler is a one-off side request, so it names itself as its conversation
       id,
+      ctx.cwd,
     )
     const parsed = parseStdout(text, input.hook_event_name)
 
@@ -661,7 +735,6 @@ const runModelHandler = async (
         : { error: parsed.error ?? new AppError('hooks.model.noDecision').message }),
     })
   } catch (error) {
-    // A timeout is a failure like any other: `onFailure: block` has to see it, not just `continue`
     const timedOut = signal.aborted && !ctx.signal.aborted
 
     return resultOf(
@@ -671,7 +744,7 @@ const runModelHandler = async (
       statusFor({ timedOut, aborted: ctx.signal.aborted, failure: true }, handler.onFailure),
       startedAt,
       {
-        error: error instanceof Error ? error.message : String(error),
+        error: messageOf(error),
       },
     )
   }

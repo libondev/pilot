@@ -4,7 +4,6 @@ import type { Ref } from 'vue'
 import { onScopeDispose, ref, watch } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
-import { plain } from '../../ipc/plain.js'
 
 /** The agents a set of workspaces can see: its own `.agents/agents`, then the user's, then the build's. */
 export const useAgents = (workspaces: Ref<SettingsWorkspace[]>) => {
@@ -24,7 +23,7 @@ export const useAgents = (workspaces: Ref<SettingsWorkspace[]>) => {
     const current = (generation += 1)
 
     try {
-      const next = await api.agents.list(plain(workspaces.value))
+      const next = await api.agents.list(workspaces.value)
 
       if (current === generation) {
         rows.value = next

@@ -3,11 +3,9 @@ import type { ChatToolPart } from '../../../shared/chat/chat.js'
 import PImageGenerate from 'pxd/components/image-generate'
 import { computed, ref } from 'vue'
 import { generateImagePromptOf } from '../../../shared/tools/generate-image.js'
-import { openImageViewer } from '../../composables/chat/image-viewer.js'
-import { previewItemsOf } from '../../composables/chat/images.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
-import ChatPicture from './ChatPicture.vue'
+import ChatImageGallery from './ChatImageGallery.vue'
 
 const props = defineProps<{
   part: ChatToolPart
@@ -62,28 +60,20 @@ const cancel = () => {
   }
 }
 
-const open = (at: number) =>
-  void openImageViewer(previewItemsOf(props.messageId, pictures.value), at)
+const altOf = (picture: (typeof pictures.value)[number]) =>
+  t('chat.outputImageAlt', { index: pictures.value.indexOf(picture) + 1 })
 </script>
 
 <template>
   <div class="flex max-w-md flex-col gap-1.5">
-    <div
+    <ChatImageGallery
       v-if="pictures.length"
-      class="flex max-w-full flex-wrap items-start gap-1.5"
+      :message-id="messageId"
+      :pictures="pictures"
+      :alt="altOf"
       :class="busy ? 'opacity-60' : ''"
-    >
-      <ChatPicture
-        v-for="(picture, at) in pictures"
-        :key="picture.id"
-        :message-id="messageId"
-        :image="picture"
-        layout="answer"
-        actions
-        :alt="t('chat.outputImageAlt', { index: at + 1 })"
-        :open-with="() => open(at)"
-      />
-    </div>
+      actions
+    />
 
     <PImageGenerate
       v-else-if="running || busy"

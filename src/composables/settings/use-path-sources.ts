@@ -2,11 +2,10 @@ import type { PathSourceEntry } from '../../../shared/settings/path-source.js'
 import { computed, ref } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
-import { plain } from '../../ipc/plain.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 
 /** A stored list of paths with a switch each, shared by the instruction, skill and command sections. */
-export type PathSourceSetting = 'commandSources' | 'instructionFiles' | 'skillSources'
+type PathSourceSetting = 'commandSources' | 'instructionFiles' | 'skillSources'
 
 export const usePathSources = (
   name: PathSourceSetting,
@@ -40,7 +39,7 @@ export const usePathSources = (
 
       if (added.length) {
         await setSetting(name, [
-          ...plain(entries.value),
+          ...entries.value,
           ...added.map((path) => ({ path, enabled: true })),
         ])
       }
@@ -59,7 +58,10 @@ export const usePathSources = (
         await client.sources.trash(path)
       }
 
-      await setSetting(name, plain(entries.value.filter((entry) => entry.path !== path)))
+      await setSetting(
+        name,
+        entries.value.filter((entry) => entry.path !== path),
+      )
     })
 
     return !failed
@@ -69,11 +71,7 @@ export const usePathSources = (
     if (typeof value === 'boolean') {
       void setSetting(
         name,
-        plain(
-          entries.value.map((entry) =>
-            entry.path === path ? { ...entry, enabled: value } : entry,
-          ),
-        ),
+        entries.value.map((entry) => (entry.path === path ? { ...entry, enabled: value } : entry)),
       )
     }
   }

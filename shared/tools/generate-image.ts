@@ -15,7 +15,9 @@ export const generateImagePromptOf = (input: string): string => {
   }
 }
 
-export type GeneratedImage = { data: string; mimeType: string }
+export type ReferenceImage = { data: string; mimeType: string }
+
+type GeneratedImage = ReferenceImage
 
 /** What one drawing call returned: the pictures, any words beside them, and its billable request. */
 export type GeneratedImages = {
@@ -27,6 +29,8 @@ export type GeneratedImages = {
 
 /** What a drawing call may carry beyond its prompt. */
 export type DrawImageOptions = {
+  /** Reference pictures attached to edit or guide the generated output. */
+  images?: readonly ReferenceImage[]
   aspectRatio?: string
   /** A resolution tier such as `1K`, `2K` or `4K`; adapters that name no tier ignore it. */
   size?: string
@@ -37,7 +41,7 @@ export type DrawImageOptions = {
  * What a tool that answers with pictures needs from the reply: a second picture tool declares itself
  * here, and the fold, the media strip and the redraw action all read the same declaration.
  */
-export type PictureTool = {
+type PictureTool = {
   /** Its pictures are the answer: own card at answer size, outside a fold and out of the media strip. */
   answer: boolean
   /** Its stored arguments can be run again to replace the pictures. */

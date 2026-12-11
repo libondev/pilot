@@ -3,7 +3,7 @@ export const pilotRepoUrl = 'https://github.com/libondev/pilot'
 export const pilotReleasesFeedUrl = `${pilotRepoUrl}/releases.atom`
 
 /** The newest published release, as the feed lists it. */
-export type LatestRelease = { tag: string; url: string }
+type LatestRelease = { tag: string; url: string }
 
 /** What one check against the latest GitHub release found. */
 export type UpdateCheck =

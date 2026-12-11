@@ -7,14 +7,13 @@ import {
   maxChatOutputImages,
 } from '../../shared/chat/chat.js'
 import { isRecord } from '../../shared/core/guards.js'
-import { imageMimeTypeOf, inlineImageOf } from '../../shared/core/image-bytes.js'
+import { imageMimeTypeOf, inlineImageOf, isBase64 } from '../../shared/core/image-bytes.js'
 
 /**
  * Pictures a provider streams beside its text. Pi's `AssistantMessage` has no block for them, so the
  * normalized stream drops them; `onProviderStreamEvent` is the one place the raw chunk still exists.
  */
 
-const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/
 const remoteUrlPattern = /^https?:\/\//
 
 const accepted = (mimeType: string, data: string): ChatImage | undefined => {
@@ -22,26 +21,21 @@ const accepted = (mimeType: string, data: string): ChatImage | undefined => {
 
   return isChatImageMimeType(mimeType) &&
     chatImageBytesOf(clean) <= maxChatImageBytes &&
-    base64Pattern.test(clean)
+    isBase64(clean)
     ? { data: clean, mimeType }
     : undefined
 }
 
-const mimeOfFormat = (format: unknown): string | undefined => {
-  switch (format) {
-    case 'jpeg':
-    case 'jpg':
-      return 'image/jpeg'
-    case 'webp':
-      return 'image/webp'
-    case 'gif':
-      return 'image/gif'
-    case 'png':
-      return 'image/png'
-    default:
-      return undefined
-  }
+const formatMimeTypes: Record<string, string> = {
+  jpeg: 'image/jpeg',
+  jpg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  png: 'image/png',
 }
+
+const mimeOfFormat = (format: unknown): string | undefined =>
+  typeof format === 'string' ? formatMimeTypes[format] : undefined
 
 /** Inline bytes in either shape a provider uses: a data URI, or bare base64 with an optional format. */
 const pictureOf = (value: unknown, format: unknown): ChatImage | undefined => {
@@ -134,6 +128,89 @@ const responsesImages = (chunk: Record<string, unknown>): PictureBatch => {
   return batch
 }
 
+const inlineDataOf = (part: Record<string, unknown>) => {
+  if (isRecord(part.inlineData)) {
+    return part.inlineData
+  }
+
+  if (isRecord(part.inline_data)) {
+    return part.inline_data
+  }
+
+  return undefined
+}
+
+const declaredMimeOf = (raw: Record<string, unknown>) => {
+  if (typeof raw.mimeType === 'string') {
+    return raw.mimeType
+  }
+
+  if (typeof raw.mime_type === 'string') {
+    return raw.mime_type
+  }
+
+  return undefined
+}
+
+/** Gemini streams generated pictures as `inlineData` parts on candidate chunks. */
+const googleImages = (chunk: Record<string, unknown>): PictureBatch => {
+  const batch = emptyBatch()
+  const candidates = chunk.candidates
+
+  if (!Array.isArray(candidates)) {
+    return batch
+  }
+
+  for (const candidate of candidates) {
+    if (
+      !isRecord(candidate) ||
+      !isRecord(candidate.content) ||
+      !Array.isArray(candidate.content.parts)
+    ) {
+      continue
+    }
+
+    for (const part of candidate.content.parts) {
+      if (!isRecord(part) || part.thought === true) {
+        continue
+      }
+
+      const raw = inlineDataOf(part)
+
+      if (!raw) {
+        continue
+      }
+
+      const inline = inlineImageOf(raw.data)
+
+      if (!inline) {
+        continue
+      }
+
+      const declared = declaredMimeOf(raw)
+      const image = accepted(
+        declared ?? inline.mimeType ?? imageMimeTypeOf(inline.data),
+        inline.data,
+      )
+
+      if (image) {
+        batch.images.push(image)
+      }
+    }
+  }
+
+  return batch
+}
+
+type StreamImageExtractor = (chunk: Record<string, unknown>) => PictureBatch
+
+/** One extractor per wire format; adding a provider's stream shape only appends a strategy here. */
+const streamImageExtractors: readonly StreamImageExtractor[] = [
+  completionsImages,
+  responsesImages,
+  googleImages,
+]
+
 /**
  * Whatever the protocol, as accepted pictures and the links still to fetch. The caller dedupes a link
  * itself: a streaming response repeats the same chunk shape for every picture.
@@ -143,13 +220,16 @@ export const outputImagesOf = (chunk: unknown): PictureBatch => {
     return emptyBatch()
   }
 
-  const completions = completionsImages(chunk)
-  const responses = responsesImages(chunk)
+  const batch = emptyBatch()
 
-  return {
-    images: [...completions.images, ...responses.images],
-    urls: [...completions.urls, ...responses.urls],
+  for (const extract of streamImageExtractors) {
+    const found = extract(chunk)
+
+    batch.images.push(...found.images)
+    batch.urls.push(...found.urls)
   }
+
+  return batch
 }
 
 /** A link a provider named instead of bytes; only a web address is fetched. */
@@ -224,7 +304,7 @@ const readCapped = async (response: Response, limit: number): Promise<Buffer | u
 }
 
 /** What the run needs from a reply's pictures: start the reads, then commit them at the round boundary. */
-export type OutputImageCollector = {
+type OutputImageCollector = {
   /** Starts what a raw chunk named; a link downloads in the background. */
   collect: (chunk: unknown) => void
   /** Waits for this round's links, then hands every kept picture over in stream order. */

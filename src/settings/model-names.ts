@@ -83,7 +83,11 @@ export const normalizeNames = (
     return {
       id: model.id,
       ...(name ? { name } : {}),
+      ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow } : {}),
+      ...(model.maxTokens !== undefined ? { maxTokens: model.maxTokens } : {}),
       ...(model.cost ? { cost: model.cost } : {}),
+      ...(model.thinkingLevels?.length ? { thinkingLevels: model.thinkingLevels } : {}),
+      ...(model.defaultThinkingLevel ? { defaultThinkingLevel: model.defaultThinkingLevel } : {}),
     }
   })
 

@@ -20,5 +20,14 @@ export const useProtocolLabel = () => {
   return (protocol: ModelProviderProtocol) => t(protocolKeys[protocol])
 }
 
-/** Named by the endpoint it posts to, which reads the same in every language. */
-export const imageApiLabel = (api: ModelImageApi) => imageApiPaths[api]
+const imageApiNames: Record<ModelImageApi, string> = {
+  'openai-images': 'OpenAI Images',
+  'google-images': 'Google Gemini',
+  'openrouter-chat-images': 'OpenRouter Chat',
+  'openrouter-images': 'OpenRouter Images',
+  'pi-image': 'Pi Image',
+  'sd-webui': 'SD WebUI',
+}
+
+/** Protocol name plus the endpoint it posts to, which stays unambiguous in every language. */
+export const imageApiLabel = (api: ModelImageApi) => `${imageApiNames[api]} (${imageApiPaths[api]})`

@@ -1,0 +1,338 @@
+import type { Api, AssistantMessage, Context, Model, Models } from '@earendil-works/pi-ai'
+import { describe, expect, it } from 'vite-plus/test'
+import { createModelRuntime } from '../../shared/providers/model-runtime.js'
+import { runAdvisor } from './advisor.js'
+
+const reply = (
+  text: string,
+  stopReason: AssistantMessage['stopReason'] = 'stop',
+): AssistantMessage => ({
+  role: 'assistant',
+  content: text ? [{ type: 'text', text }] : [],
+  api: 'openai-completions',
+  provider: 'gemini',
+  model: 'models/gemini-4-neon',
+  usage: {
+    input: 100,
+    output: text ? 20 : 2000,
+    reasoning: text ? 0 : 2000,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: text ? 120 : 2100,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  },
+  stopReason,
+  timestamp: 0,
+})
+
+const streamOf = (message: AssistantMessage) => ({
+  async *[Symbol.asyncIterator]() {
+    yield { type: 'done' as const, message }
+  },
+  result: async () => message,
+})
+
+describe('runAdvisor', () => {
+  it('leaves maxTokens uncapped and omits reasoning when the model declares no thinking levels', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'gemini',
+          name: 'Gemini',
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [{ id: 'models/gemini-4-neon', contextWindow: 1_048_576, maxTokens: 65_536 }],
+        },
+      ],
+      () => 'test-key',
+    )
+    const gemini = runtime.getModel('gemini', 'models/gemini-4-neon')!
+    let sentOptions: { maxTokens?: number; reasoning?: string } | undefined
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (
+        _requestModel: Model<Api>,
+        _context: Context,
+        options?: { maxTokens?: number; reasoning?: string },
+      ) => {
+        sentOptions = options
+
+        return streamOf(reply('Keep the guard on max-width.'))
+      },
+    } as unknown as Models
+
+    const result = await runAdvisor({
+      question: 'Any hidden pitfall?',
+      transcript: [{ role: 'user', content: 'Review this change', timestamp: 1 }],
+      turns: 6,
+      roots: [],
+      models,
+      model: gemini,
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(result.text).toBe('Keep the guard on max-width.')
+    expect(sentOptions?.maxTokens).toBeUndefined()
+    expect(sentOptions?.reasoning).toBeUndefined()
+  })
+
+  it('uses the endpoint preset rather than downgrading to low when no default level is set', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'dashscope',
+          name: 'DashScope',
+          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [
+            {
+              id: 'qwen3-coder',
+              contextWindow: 128_000,
+              maxTokens: 16_384,
+              thinkingLevels: ['off', 'low', 'high', 'max'],
+            },
+          ],
+        },
+      ],
+      () => 'test-key',
+    )
+    const qwen = runtime.getModel('dashscope', 'qwen3-coder')!
+    let sentModel: Model<Api> | undefined
+    let sentReasoning: string | undefined
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (
+        requestModel: Model<Api>,
+        _context: Context,
+        options?: { reasoning?: string },
+      ) => {
+        sentModel = requestModel
+        sentReasoning = options?.reasoning
+
+        return streamOf(reply('Use endpoint preset.'))
+      },
+    } as unknown as Models
+
+    await runAdvisor({
+      question: 'Check?',
+      transcript: [{ role: 'user', content: 'hello', timestamp: 1 }],
+      turns: 0,
+      roots: [],
+      models,
+      model: qwen,
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(sentReasoning).toBeUndefined()
+    expect(sentModel?.samplingParamsByThinkingLevel).toBeUndefined()
+  })
+
+  it('uses the model defaultThinkingLevel and preserves samplingParamsByThinkingLevel', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'dashscope',
+          name: 'DashScope',
+          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [
+            {
+              id: 'qwen3-coder',
+              contextWindow: 128_000,
+              maxTokens: 16_384,
+              thinkingLevels: ['off', 'low', 'high', 'max'],
+              defaultThinkingLevel: 'high',
+            },
+          ],
+        },
+      ],
+      () => 'test-key',
+    )
+    const qwen = runtime.getModel('dashscope', 'qwen3-coder')!
+    let sentModel: Model<Api> | undefined
+    let sentReasoning: string | undefined
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (
+        requestModel: Model<Api>,
+        _context: Context,
+        options?: { reasoning?: string },
+      ) => {
+        sentModel = requestModel
+        sentReasoning = options?.reasoning
+
+        return streamOf(reply('Use high.'))
+      },
+    } as unknown as Models
+
+    await runAdvisor({
+      question: 'Check?',
+      transcript: [{ role: 'user', content: 'hello', timestamp: 1 }],
+      turns: 0,
+      roots: [],
+      models,
+      model: qwen,
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(sentReasoning).toBe('high')
+    expect(sentModel?.samplingParamsByThinkingLevel).toBeDefined()
+  })
+
+  it('prefers an explicit saved effort over defaultThinkingLevel', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'dashscope',
+          name: 'DashScope',
+          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [
+            {
+              id: 'qwen3-coder',
+              contextWindow: 128_000,
+              maxTokens: 16_384,
+              thinkingLevels: ['off', 'low', 'high', 'max'],
+              defaultThinkingLevel: 'high',
+            },
+          ],
+        },
+      ],
+      () => 'test-key',
+    )
+    const qwen = runtime.getModel('dashscope', 'qwen3-coder')!
+    let sentModel: Model<Api> | undefined
+    let sentReasoning: string | undefined
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (
+        requestModel: Model<Api>,
+        _context: Context,
+        options?: { reasoning?: string },
+      ) => {
+        sentModel = requestModel
+        sentReasoning = options?.reasoning
+
+        return streamOf(reply('Use max.'))
+      },
+    } as unknown as Models
+
+    await runAdvisor({
+      question: 'Check?',
+      transcript: [{ role: 'user', content: 'hello', timestamp: 1 }],
+      turns: 0,
+      roots: [],
+      models,
+      model: qwen,
+      effort: 'max',
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(sentReasoning).toBe('max')
+    expect(sentModel?.samplingParamsByThinkingLevel).toBeDefined()
+  })
+
+  it('retries once with a wrap-up reminder when the first reply hits length with no text', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'gemini',
+          name: 'Gemini',
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [{ id: 'models/gemini-4-neon', contextWindow: 1_048_576, maxTokens: 65_536 }],
+        },
+      ],
+      () => 'test-key',
+    )
+    const gemini = runtime.getModel('gemini', 'models/gemini-4-neon')!
+    const seenContexts: Context[] = []
+    let attempt = 0
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (_requestModel: Model<Api>, context: Context) => {
+        seenContexts.push(context)
+        attempt += 1
+
+        return attempt === 1
+          ? streamOf(reply('', 'length'))
+          : streamOf(reply('Clamp width against availableWidth before storing.'))
+      },
+    } as unknown as Models
+
+    const result = await runAdvisor({
+      question: 'Any pitfall?',
+      transcript: [{ role: 'user', content: 'Review this', timestamp: 1 }],
+      turns: 6,
+      roots: [],
+      models,
+      model: gemini,
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(attempt).toBe(2)
+    expect(result.text).toBe('Clamp width against availableWidth before storing.')
+    const retryLast = seenContexts[1]?.messages.at(-1)
+    expect(
+      retryLast?.role === 'user' && typeof retryLast.content === 'string' ? retryLast.content : '',
+    ).toContain('output token limit')
+  })
+
+  it('reports hitting the output token limit if both attempts return no text', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'gemini',
+          name: 'Gemini',
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [{ id: 'models/gemini-4-neon', contextWindow: 1_048_576, maxTokens: 65_536 }],
+        },
+      ],
+      () => 'test-key',
+    )
+    const gemini = runtime.getModel('gemini', 'models/gemini-4-neon')!
+    let attempts = 0
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: () => {
+        attempts += 1
+
+        return streamOf(reply('', 'length'))
+      },
+    } as unknown as Models
+
+    const result = await runAdvisor({
+      question: 'Any pitfall?',
+      transcript: [{ role: 'user', content: 'Review this', timestamp: 1 }],
+      turns: 6,
+      roots: [],
+      models,
+      model: gemini,
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(attempts).toBe(2)
+    expect(result.text).toBe(
+      'The advisor hit the model output token limit before producing guidance.',
+    )
+  })
+})

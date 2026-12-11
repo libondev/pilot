@@ -3,14 +3,14 @@ import { dominantLineEnding } from '../../../shared/core/text-format.js'
 const utf8Strict = new TextDecoder('utf-8', { fatal: true })
 
 /** Byte window inspected during `read` to detect binary or non-UTF-8 files without buffering huge files. */
-export const encodingProbeBytes = 64 * 1024
+const encodingProbeBytes = 64 * 1024
 
-export type InspectedBytes =
+type InspectedBytes =
   | { kind: 'utf8' }
   | { kind: 'binary'; nulOffset: number }
   | { kind: 'non-utf8'; label: string }
 
-export const hasUtf8Bom = (buffer: Uint8Array) =>
+const hasUtf8Bom = (buffer: Uint8Array) =>
   buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf
 
 /**

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import type { ChatFileChange } from '../../../shared/chat/chat.js'
+import { isNil } from 'pxd/utils/is'
 import { computed, ref } from 'vue'
+import { workspaceRootLabel } from '../../../shared/chat/workspace-labels.js'
+import { stripTrailingSeparators, toPosixPath } from '../../../shared/core/path-text.js'
 import { containerRootsOf } from '../../composables/chat/state.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { usePanesContext } from '../../contexts/panes.js'
@@ -18,27 +21,21 @@ const sessionId = computed(() => chat.chat.value?.session.id ?? '')
 
 const roots = computed(() => containerRootsOf(chat.chat.value?.session.containerId))
 
-const slashed = (path: string) => path.replaceAll('\\', '/')
-
-const withoutTrailing = (path: string) => path.replace(/\/+$/, '')
-
 // The root label only earns its place in a workspace that has more than one folder
 const pathOf = (path: string) => {
-  const value = slashed(path)
+  const value = toPosixPath(path)
   const root = roots.value.find((entry) =>
-    value.toLowerCase().startsWith(`${withoutTrailing(slashed(entry.path)).toLowerCase()}/`),
+    value.toLowerCase().startsWith(`${stripTrailingSeparators(toPosixPath(entry.path)).toLowerCase()}/`),
   )
 
   if (!root) {
     return value
   }
 
-  const base = withoutTrailing(slashed(root.path))
+  const base = stripTrailingSeparators(toPosixPath(root.path))
   const relative = value.slice(base.length + 1)
 
-  return roots.value.length > 1
-    ? `${root.name?.trim() || base.split('/').pop() || ''}/${relative}`
-    : relative
+  return roots.value.length > 1 ? `${workspaceRootLabel(root)}/${relative}` : relative
 }
 
 const total = computed(() =>
@@ -52,7 +49,7 @@ const total = computed(() =>
 )
 
 // A file too large to compare carries no counts
-const measured = computed(() => props.files.some((file) => file.added !== undefined))
+const measured = computed(() => props.files.some((file) => !isNil(file.added)))
 
 const mark: Record<ChatFileChange['status'], string> = {
   created: 'A',
@@ -66,11 +63,9 @@ const markClass: Record<ChatFileChange['status'], string> = {
   deleted: 'text-red-700',
 }
 
-// A row opens the file's diff in this turn, not the file: what the turn did is the question
+// A row carrying `fromGit` was stored without a checkpoint: the file itself is all there is to open
 const open = (file: ChatFileChange) => {
-  // Git saw a file that was already dirty before the turn: nothing recorded where the turn started,
-  // so the file itself is the only thing to open
-  if (file.fromGit && !file.fromHead) {
+  if ((file as ChatFileChange & { fromGit?: boolean }).fromGit === true) {
     panel.open({ kind: 'file', path: file.path })
 
     return
@@ -81,14 +76,8 @@ const open = (file: ChatFileChange) => {
     sessionId: sessionId.value,
     seq: props.seq,
     path: file.path,
-    ...(file.fromHead ? { base: 'head' as const } : {}),
   })
 }
-
-const hintOf = (file: ChatFileChange) =>
-  file.fromGit && !file.fromHead
-    ? t('chat.changes.openFile', { path: file.path })
-    : t('chat.changes.open', { path: file.path })
 </script>
 
 <template>
@@ -120,7 +109,7 @@ const hintOf = (file: ChatFileChange) =>
           :key="file.path"
           type="button"
           class="w-full min-w-0 flex items-center gap-1 px-2 py-1.5 text-start text-xs hover:bg-background-hover"
-          :title="hintOf(file)"
+          :title="t('chat.changes.open', { path: file.path })"
           @click="open(file)"
         >
           <span class="w-3 shrink-0 font-medium" :class="markClass[file.status]" aria-hidden="true">
@@ -131,7 +120,7 @@ const hintOf = (file: ChatFileChange) =>
             {{ pathOf(file.path) }}
           </span>
 
-          <template v-if="file.added !== undefined">
+          <template v-if="!isNil(file.added)">
             <span class="text-green-900 text-xs">+{{ file.added }}</span>
             <span class="ms-1 text-red-900 text-xs">−{{ file.removed ?? 0 }}</span>
           </template>

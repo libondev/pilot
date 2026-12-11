@@ -1,7 +1,7 @@
-import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
+import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { Toolset } from './tools/types.js'
 import { describe, expect, it } from 'vite-plus/test'
-import { buildSystemPrompt, promptSkillCount, shellPathHint } from './system-prompt.js'
+import { buildSystemPrompt, promptSkills, shellPathHint } from './system-prompt.js'
 
 const baseToolset: Toolset = {
   tools: [],
@@ -77,11 +77,12 @@ describe('buildSystemPrompt', () => {
     expect(text).toContain('bash starts in the primary folder')
   })
 
-  it('counts the skills a stored prompt advertises', () => {
+  it('reads back the skills a stored prompt advertises', () => {
     const text = [
       '<available_skills>',
       '<skill>',
       '<name>one</name>',
+      '<description>a &amp; b</description>',
       '</skill>',
       '<skill>',
       '<name>two</name>',
@@ -89,9 +90,12 @@ describe('buildSystemPrompt', () => {
       '</available_skills>',
     ].join('\n')
 
-    expect(promptSkillCount(text)).toBe(2)
-    expect(promptSkillCount('no skills here')).toBe(0)
-    expect(promptSkillCount(null)).toBe(0)
+    expect(promptSkills(text)).toEqual([
+      { name: 'one', description: 'a & b' },
+      { name: 'two', description: '' },
+    ])
+    expect(promptSkills('no skills here')).toEqual([])
+    expect(promptSkills(null)).toEqual([])
   })
 
   it('keeps the tool layer for an isolated agent', () => {

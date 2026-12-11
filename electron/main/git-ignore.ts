@@ -18,7 +18,7 @@ type IgnoreRules = {
 }
 
 /** Answers "does this tree hide this path"; a folder is spelled with a trailing slash. */
-export type IgnoreLookup = (absolute: string, dir: boolean) => boolean
+type IgnoreLookup = (absolute: string, dir: boolean) => boolean
 
 /** A parsed `.gitignore`; null for a file that holds nothing but comments and blank lines. */
 const parseIgnoreFile = (content: string, base: string): IgnoreRules | null => {
@@ -60,6 +60,7 @@ const isIgnored = (rules: readonly IgnoreRules[], absolute: string, dir: boolean
  */
 export const createIgnoreLookup = (base: string): IgnoreLookup => {
   const folders = new Map<string, IgnoreRules | null>()
+  const chains = new Map<string, IgnoreRules[]>()
 
   const rulesOf = (folder: string): IgnoreRules | null => {
     const known = folders.get(folder)
@@ -74,7 +75,6 @@ export const createIgnoreLookup = (base: string): IgnoreLookup => {
     try {
       rules = existsSync(file) ? parseIgnoreFile(readFileSync(file, 'utf8'), folder) : null
     } catch {
-      // An unreadable file hides nothing beyond what the rest of the chain says
       rules = null
     }
 
@@ -83,11 +83,18 @@ export const createIgnoreLookup = (base: string): IgnoreLookup => {
     return rules
   }
 
-  /** The chain from `base` down to the folder, in the order git reads those files. */
   const chainTo = (folder: string): IgnoreRules[] => {
+    const cached = chains.get(folder)
+
+    if (cached) {
+      return cached
+    }
+
     const rest = relative(base, folder)
 
     if (isAbsolute(rest) || rest === '..' || rest.startsWith(`..${sep}`)) {
+      chains.set(folder, [])
+
       return []
     }
 
@@ -107,6 +114,8 @@ export const createIgnoreLookup = (base: string): IgnoreLookup => {
         chain.push(local)
       }
     }
+
+    chains.set(folder, chain)
 
     return chain
   }

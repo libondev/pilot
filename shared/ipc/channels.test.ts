@@ -49,7 +49,11 @@ describe('ipc wiring', () => {
   ])
 
   const invoked = channelsIn(preload, genericCallPattern('invoke'))
-  const sent = channelsIn(preload, channelPattern('ipcRenderer\\.send'))
+  // The preload wraps `send`/`invoke` with the `plain()` unwrap; both spellings count.
+  const sent = new Set([
+    ...channelsIn(preload, channelPattern('ipcRenderer\\.send')),
+    ...channelsIn(preload, channelPattern('(?<![\\w.])send')),
+  ])
   const subscribed = channelsIn(preload, genericCallPattern('subscribe'))
   const exposed = new Set([...invoked, ...sent, ...subscribed])
 

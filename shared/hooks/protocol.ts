@@ -6,7 +6,7 @@ import { emptyOutcome, isHookEvent } from './types.js'
 export const outputLimit = 10_000
 export const outputPreview = 2_000
 
-export type ParsedStdout = {
+type ParsedStdout = {
   output?: HookOutput
   plainText?: string
   error?: string
@@ -206,12 +206,6 @@ export const mergeResults = (results: readonly HookResult[]): HookOutcome => {
 
     if (specific?.additionalContext) {
       outcome.additionalContext.push(specific.additionalContext)
-    }
-
-    if (Array.isArray(specific?.watchPaths)) {
-      outcome.watchPaths.push(
-        ...specific.watchPaths.filter((path): path is string => typeof path === 'string'),
-      )
     }
 
     if (specific?.retry === true) {

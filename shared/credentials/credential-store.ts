@@ -7,7 +7,7 @@ import { readJson, writeTextAtomically } from '../storage/json-file.js'
 import { openSecret, sealSecret } from './credential-crypto.js'
 import { assertCredentialId, hintFor, parseSecretsFile, secretScheme } from './credentials.js'
 
-export type CredentialStore = {
+type CredentialStore = {
   list: () => CredentialInfo[]
   /** Whether an entry exists, without decrypting it. */
   has: (credentialId: string) => boolean
@@ -19,7 +19,7 @@ export type CredentialStore = {
   availability: () => Promise<ProtectorAvailability>
 }
 
-export type CredentialStoreDeps = {
+type CredentialStoreDeps = {
   /** Resolved on every call so tests and a future CLI can point at their own home. */
   file: () => string
   machine: () => string
@@ -28,12 +28,7 @@ export type CredentialStoreDeps = {
   availability: () => Promise<ProtectorAvailability>
 }
 
-export type CredentialErrorCode =
-  | 'unavailable'
-  | 'invalid'
-  | 'missing'
-  | 'unsupported'
-  | 'undecryptable'
+type CredentialErrorCode = 'unavailable' | 'invalid' | 'missing' | 'unsupported' | 'undecryptable'
 
 export class CredentialError extends Error {
   readonly code: CredentialErrorCode

@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { messageOf } from '../../../shared/core/guards.js'
 import {
   browserActions,
   captureActions,
@@ -12,7 +13,6 @@ import {
   fill,
   goBack,
   goForward,
-  hideTab,
   navigate,
   newTab,
   openTabs,
@@ -192,7 +192,6 @@ const run = async (
           ...(params.tab ? { tab: params.tab } : {}),
           ref: needed(params.ref, 'click needs a ref from a snapshot, like "e12".'),
           button: params.button ?? 'left',
-          count: 1,
         }),
       )
 
@@ -231,7 +230,6 @@ const run = async (
           ...(params.tab ? { tab: params.tab } : {}),
           ...(params.to ? { to: params.to } : {}),
           deltaY: params.deltaY ?? 700,
-          deltaX: 0,
           ...(params.ref ? { ref: params.ref } : {}),
         }),
       )
@@ -360,9 +358,6 @@ const run = async (
           'The window is in front of the user now. Ask them with ask_user, and go on once they answer.',
       })
 
-    case 'hide':
-      return textOf(hideTab(sessionId, params.tab))
-
     case 'close':
       return textOf(closeTab(sessionId, params.tab))
 
@@ -381,11 +376,11 @@ export const browserModule = defineTool({
     'Drive the browser built into Pilot: the Chromium windows the app already contains, with the pages a person signs into inside this app.',
     'navigate opens a page and returns the tab id; snapshot lists what can be clicked or filled with a ref per control, and click, fill, type, press, scroll, upload, wait_for, back and forward act on that tab.',
     'Pass `tab` to keep working in one of several tabs; action "tabs" lists this conversation\'s tabs, opens a new one, selects one or closes one. A page that opens a window gets a window of its own.',
-    'A tab used in the last ten minutes keeps its page; one left alone closes it and reloads at the same URL when a tool works in it again. A conversation keeps at most four pages, and the fifth closes the one used longest ago.',
+    'A conversation keeps at most four open tabs, and the fifth closes the one used longest ago.',
     'Take a snapshot before acting and again after anything changes the page: a ref belongs to the page as it was, and a navigation discards it.',
     'A file input is filled with action "upload" and a workspace path — never with a click, which would open the system dialog.',
     'action "console" and action "network" record what the page logs or what it requests: nothing is recorded until start, and read returns only what arrived since the sequence number you pass.',
-    "screenshot returns an image of what the page shows now — the viewport, the whole page with fullPage, or one element when you pass a ref; a screenshot needs the page to be on screen, so call show first. show puts the page in Pilot's side panel where the user can watch and take over.",
+    "screenshot returns an image of what the page shows now — the viewport, the whole page with fullPage, or one element when you pass a ref; it works in the background without calling show first. show puts the page in Pilot's side panel where the user can watch and take over.",
     'Use it for a site that needs a real browser — behind a login, or a form that only works with JavaScript. To read a page without acting on it, prefer web_fetch.',
     'When only a person can continue — a sign-in, a 2FA code, a captcha, a payment confirmation — call show, ask the user in your message, and go on once they say it is done. Never try to solve a captcha yourself.',
   ].join(' '),
@@ -441,7 +436,7 @@ export const browserModule = defineTool({
 
       // Everything else — a page that refused, a ref that went stale, a tab that was closed — is an
       // answer the model can act on, not a crash of the run
-      return textResult(error instanceof Error ? error.message : String(error))
+      return textResult(messageOf(error))
     }
   },
 })

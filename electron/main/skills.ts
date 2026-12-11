@@ -1,5 +1,5 @@
 import type { Agent } from '../../shared/agents/profile.js'
-import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
+import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
@@ -121,7 +121,7 @@ export const estimateSkillsTokens = (roots: readonly NamedRoot[], agent?: Agent 
  * Every skill those workspaces offer, one row each: the ones every workspace sees first, then each
  * workspace's own. Read on request only, so no directory is walked before it is needed.
  */
-export const skillRows = (workspaces: readonly SettingsWorkspace[]): SkillRow[] => {
+const skillRows = (workspaces: readonly SettingsWorkspace[]): SkillRow[] => {
   const rows: SkillRow[] = []
   const seen = new Set<string>()
 

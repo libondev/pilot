@@ -1,3 +1,4 @@
+import type { ChatThinkingLevel } from '../../../shared/chat/chat.js'
 import type { Models } from '@earendil-works/pi-ai'
 import { parseModelValue } from '../../../shared/chat/chat.js'
 import { AppError } from '../../../shared/core/app-error.js'
@@ -34,8 +35,20 @@ export const hookModel = async () => {
     throw new AppError('hooks.model.unavailable')
   }
 
-  return { models, model } satisfies {
+  // The stops and the preset this endpoint declared; a listing that named none leaves both absent
+  const declared = provider.models.find((entry) => entry.id === modelId)
+
+  return {
+    models,
+    model,
+    provider,
+    ...(declared?.defaultThinkingLevel
+      ? { defaultThinkingLevel: declared.defaultThinkingLevel }
+      : {}),
+  } satisfies {
     models: Models
     model: NonNullable<ReturnType<Models['getModel']>>
+    provider: (typeof providers)[number]
+    defaultThinkingLevel?: ChatThinkingLevel
   }
 }

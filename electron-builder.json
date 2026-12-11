@@ -9,7 +9,11 @@
   "files": ["dist", "dist-electron", "resources/builtin"],
   "asarUnpack": [
     "**/node_modules/@vscode/ripgrep-*/bin/**",
-    "**/.pnpm/@vscode+ripgrep-*/node_modules/@vscode/ripgrep-*/bin/**"
+    "**/.pnpm/@vscode+ripgrep-*/node_modules/@vscode/ripgrep-*/bin/**",
+    "**/node_modules/@earendil-works/pi-codemode/**",
+    "**/.pnpm/@earendil-works+pi-codemode@*/node_modules/@earendil-works/pi-codemode/**",
+    "**/node_modules/quickjs-wasi/**",
+    "**/.pnpm/quickjs-wasi@*/node_modules/quickjs-wasi/**"
   ],
   "publish": {
     "provider": "github",

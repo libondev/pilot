@@ -1,5 +1,5 @@
 import type { Agent, AgentProfile } from '../../shared/agents/profile.js'
-import { parseFrontmatter } from '@earendil-works/pi-coding-agent'
+import { parseFrontmatter } from './frontmatter.js'
 import {
   agentPromptLimit,
   agentScopes,
@@ -23,7 +23,7 @@ import { markdownStem } from './markdown.js'
 /** The frontmatter keys this module owns. Anything else is carried through a rewrite untouched. */
 const knownKeys = new Set(['id', 'name', 'description', 'model', 'tools', 'skills', 'instructions'])
 
-export type AgentDocument = {
+type AgentDocument = {
   agent: Agent
   /** Frontmatter keys this build does not know, kept so an older file survives a save. */
   extra: Record<string, unknown>

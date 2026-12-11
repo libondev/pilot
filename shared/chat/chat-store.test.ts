@@ -3,14 +3,22 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, expect, it } from 'vite-plus/test'
+import { setDataDirForTest } from '../storage/json-file.js'
 
 const home = mkdtempSync(join(tmpdir(), 'pilot-chat-store-'))
-process.env.PILOT_HOME = home
+setDataDirForTest(home)
 
-const { closeChatDatabase, chatDatabase } = await import('./chat-db.js')
+const { closeChatDatabase } = await import('./chat-db.js')
 const { defaultChatContainerId } = await import('./chat.js')
 const {
   addChatContainer,
+  clearSessionFrozenContext,
+  readSessionAgentTools,
+  readSessionSystemPrompt,
+  readSessionToolNames,
+  updateSessionAgentTools,
+  updateSessionSystemPrompt,
+  updateSessionToolNames,
   addChatContainerRoot,
   addMessageUsage,
   autoTitleChatSession,
@@ -33,6 +41,7 @@ const {
 
 afterAll(() => {
   closeChatDatabase()
+  setDataDirForTest(undefined)
   rmSync(home, { recursive: true, force: true })
 })
 
@@ -256,4 +265,25 @@ it('moves a stored draft to the workspace it was saved under last', () => {
   saveChatDraft(id, '<p>kept</p>', container.id)
 
   expect(readChatDraft(id)).toMatchObject({ containerId: container.id, html: '<p>kept</p>' })
+})
+
+it('clearSessionFrozenContext nulls every frozen column so the next run rebuilds', () => {
+  const id = start()
+
+  updateSessionSystemPrompt(id, 'frozen prompt', 'stamp-1')
+  updateSessionToolNames(id, ['read', 'bash'])
+  updateSessionAgentTools(id, {
+    modes: { bash: 'always' },
+    allow: ['read'],
+  })
+
+  expect(readSessionSystemPrompt(id)).toBe('frozen prompt')
+  expect(readSessionToolNames(id)).toEqual(['read', 'bash'])
+  expect(readSessionAgentTools(id)).not.toBeNull()
+
+  clearSessionFrozenContext(id)
+
+  expect(readSessionSystemPrompt(id)).toBeNull()
+  expect(readSessionToolNames(id)).toBeNull()
+  expect(readSessionAgentTools(id)).toBeNull()
 })

@@ -17,7 +17,6 @@ import {
 } from '../../shared/chat/checkpoints.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { dataDir } from '../../shared/storage/json-file.js'
-import { headBefore } from './git-diff.js'
 import { logError } from './log.js'
 
 /**
@@ -35,13 +34,13 @@ const maxBlobBytes = 256 * 1024
 export const checkpointWindow = 100
 
 /** Retention of a snapshot nobody rewinds to, in days. */
-export const checkpointRetentionDays = 30
+const checkpointRetentionDays = 30
 
 /** Total snapshot bytes across the app; the oldest conversations are evicted above it. */
-export const checkpointMaxBytes = 2 * 1024 ** 3
+const checkpointMaxBytes = 2 * 1024 ** 3
 
 /** Concurrent turns on one conversation do not exist, so every turn owns its own buffer. */
-export type Turn = {
+type Turn = {
   sessionId: string
   seq: number
   files: Map<string, CheckpointFile>
@@ -50,7 +49,7 @@ export type Turn = {
   touched: Map<string, { existed: boolean }>
 }
 
-export type RollbackFilePlan = {
+type RollbackFilePlan = {
   path: string
   action: 'restore' | 'delete'
   /** The blob to write back; null when the file did not exist before the turn. */
@@ -59,14 +58,14 @@ export type RollbackFilePlan = {
   conflict: boolean
 }
 
-export type RollbackPlan = {
+type RollbackPlan = {
   messageId: string
   seq: number
   messages: number
   files: RollbackFilePlan[]
 }
 
-export type RollbackResult = {
+type RollbackResult = {
   restored: number
   deleted: number
   failed: { path: string; reason: string }[]
@@ -78,21 +77,49 @@ const blobPath = (hash: string) => join(snapshotsDir(), hash.slice(0, 2), hash)
 
 const hashOf = (content: Buffer) => createHash('sha256').update(content).digest('hex')
 
-/** Reads a file without following anything surprising: a directory or a vanished path counts as none. */
-const readIfFile = (path: string): Buffer | undefined => {
-  try {
-    if (!statSync(path).isFile()) {
-      return undefined
+/** Blobs pinned by in-flight turns so cross-session GC never unlinks them before commitTurn. */
+const pinnedBlobs = new Map<string, number>()
+
+const pinBlob = (hash: string) => {
+  pinnedBlobs.set(hash, (pinnedBlobs.get(hash) ?? 0) + 1)
+}
+
+const unpinTurn = (turn: Turn) => {
+  for (const file of turn.files.values()) {
+    if (!file.beforeHash) {
+      continue
     }
 
-    return readFileSync(path)
+    const next = (pinnedBlobs.get(file.beforeHash) ?? 0) - 1
+
+    if (next > 0) {
+      pinnedBlobs.set(file.beforeHash, next)
+    } else {
+      pinnedBlobs.delete(file.beforeHash)
+    }
+  }
+}
+
+const readIfFile = (path: string, maxBytes?: number): { existed: boolean; content?: Buffer } => {
+  try {
+    const info = statSync(path)
+
+    if (!info.isFile()) {
+      return { existed: false }
+    }
+
+    if (maxBytes !== undefined && info.size > maxBytes) {
+      return { existed: true }
+    }
+
+    return { existed: true, content: readFileSync(path) }
   } catch {
-    return undefined
+    return { existed: false }
   }
 }
 
 const contentHashOf = (path: string): string | null => {
-  const content = readIfFile(path)
+  const { content } = readIfFile(path)
 
   return content ? hashOf(content) : null
 }
@@ -175,24 +202,26 @@ const rememberBefore = (
     return
   }
 
-  const content = readIfFile(path)
+  // Check stat.size before reading so large files never load into RAM just to be skipped.
+  const { existed, content } = readIfFile(path, maxBlobBytes)
 
-  turn.touched.set(path, { existed: content !== undefined })
+  turn.touched.set(path, { existed })
 
-  if (!content) {
-    // The rollback deletes a file the turn created
+  if (!existed) {
     turn.files.set(path, { path, beforeHash: null, afterHash: null })
 
     return
   }
 
-  if (content.byteLength > maxBlobBytes) {
+  if (!content) {
     return
   }
 
+  const beforeHash = storeBlob(content)
+  pinBlob(beforeHash)
   turn.files.set(path, {
     path,
-    beforeHash: storeBlob(content),
+    beforeHash,
     afterHash: null,
   })
 }
@@ -233,16 +262,18 @@ const lineStats = (before: string, after: string) => {
   return { added: toEnd - start + 1, removed: fromEnd - start + 1 }
 }
 
-const changesOf = (turn: Turn, files: readonly CheckpointFile[]): ChatFileChange[] => {
+const changesOf = (
+  turn: Turn,
+  files: readonly CheckpointFile[],
+  afterByPath: ReadonlyMap<string, Buffer | undefined>,
+): ChatFileChange[] => {
   const captured = new Map(files.map((file) => [file.path, file]))
   const changes: ChatFileChange[] = []
 
   for (const [path, seen] of turn.touched) {
     const file = captured.get(path)
 
-    // Named by a tool but not captured: too large to compare, so the path is all the list can say
     if (!file) {
-      // A write that never produced a file over one that did not exist is not a change
       if (!seen.existed && !stillThere(path)) {
         continue
       }
@@ -253,14 +284,12 @@ const changesOf = (turn: Turn, files: readonly CheckpointFile[]): ChatFileChange
     }
 
     const beforeHash = file.beforeHash
-    const after = readIfFile(path)
+    const after = afterByPath.get(path)
 
-    // A write that left no file behind, over one that never existed, is not a change
     if (beforeHash === null && !after) {
       continue
     }
 
-    // Edited back to what it was: the turn left nothing behind to report
     if (beforeHash !== null && beforeHash === file.afterHash) {
       continue
     }
@@ -280,7 +309,6 @@ const changesOf = (turn: Turn, files: readonly CheckpointFile[]): ChatFileChange
     if (beforeHash === null) {
       changes.push({
         path,
-        // A file that existed but could not be read has no before to compare against
         status: seen.existed ? 'modified' : 'created',
         ...(seen.existed ? {} : { added: linesOf(after.toString('utf8')).length, removed: 0 }),
       })
@@ -300,33 +328,37 @@ const changesOf = (turn: Turn, files: readonly CheckpointFile[]): ChatFileChange
   return changes
 }
 
-/**
- * Closes the turn: each captured file is read back to remember what the turn left behind, and the
- * set is stored as one checkpoint; a turn that changed nothing stores nothing. The summary comes from
- * the same read, so the reply lists what the checkpoint could restore, not what the tools claimed.
- */
 export const commitTurn = (turn: Turn | null, keep: number): ChatFileChange[] => {
   if (!turn) {
     return []
   }
 
-  const files = [...turn.files.values()].map((file) => ({
-    ...file,
-    afterHash: contentHashOf(file.path),
-  }))
-  const changes = changesOf(turn, files)
+  const afterByPath = new Map<string, Buffer | undefined>()
+  const files = [...turn.files.values()].map((file) => {
+    const content = readIfFile(file.path).content
+    afterByPath.set(file.path, content)
 
-  if (files.length > 0) {
-    insertCheckpoint({
-      sessionId: turn.sessionId,
-      seq: turn.seq,
-      files,
-    })
-    pruneSessionCheckpoints(turn.sessionId, keep)
+    return {
+      ...file,
+      afterHash: content ? hashOf(content) : null,
+    }
+  })
+  const changes = changesOf(turn, files, afterByPath)
+
+  try {
+    if (files.length > 0) {
+      insertCheckpoint({
+        sessionId: turn.sessionId,
+        seq: turn.seq,
+        files,
+      })
+      pruneSessionCheckpoints(turn.sessionId, keep)
+    }
+  } finally {
+    unpinTurn(turn)
+    turn.files.clear()
+    turn.touched.clear()
   }
-
-  turn.files.clear()
-  turn.touched.clear()
 
   return changes
 }
@@ -334,14 +366,8 @@ export const commitTurn = (turn: Turn | null, keep: number): ChatFileChange[] =>
 /**
  * The file as the turn that answered prompt `seq` found it, and whether something changed it since.
  * Null when retention dropped that turn: a diff without its "before" would be a fiction.
- *
- * `base` picks the "before": a checkpoint, or HEAD for a file git saw change while it was clean.
  */
-export const turnBefore = async (sessionId: string, seq: number, path: string, base?: 'head') => {
-  if (base === 'head') {
-    return headBefore(path)
-  }
-
+export const turnBefore = async (sessionId: string, seq: number, path: string) => {
   const row = chatDatabase()
     .prepare(
       `select f.before_hash as beforeHash, f.after_hash as afterHash
@@ -477,7 +503,7 @@ export const applyRollback = (plan: RollbackPlan): RollbackResult => {
 
 /** Drops the blobs nothing references any more, so the disk follows the index at once. */
 export const collectSnapshots = () => {
-  for (const blob of releaseStaleBlobs()) {
+  for (const blob of releaseStaleBlobs(pinnedBlobs)) {
     rmSync(blobPath(blob.hash), { force: true })
   }
 }
@@ -499,4 +525,4 @@ export const sweepSnapshots = () => {
   collectSnapshots()
 }
 
-export const readBlob = (hash: string) => readIfFile(blobPath(hash))
+const readBlob = (hash: string) => readIfFile(blobPath(hash)).content

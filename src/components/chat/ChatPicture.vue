@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import type { ChatPicture as ChatPictureData } from '../../../shared/chat/chat.js'
+import { isNil } from 'pxd/utils/is'
 import { computed, ref, watch } from 'vue'
 import ITablerCopy from '~icons/tabler/copy'
 import ITablerDownload from '~icons/tabler/download'
 import ITablerPhotoOff from '~icons/tabler/photo-off'
-import { openImageViewer } from '../../composables/chat/image-viewer.js'
+import { useImageViewer } from '../../composables/chat/image-viewer.js'
 import { imageLoader, thumbLoader } from '../../composables/chat/images.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 
@@ -15,18 +16,23 @@ const props = defineProps<{
   /** A picture already at hand, such as the inline data URL markdown carries. */
   src?: string
   alt?: string
-  /** `thumb` fills the box it is given, `inline` keeps the reply's height cap, `answer` its own size. */
-  layout?: 'thumb' | 'inline' | 'answer'
+  /** `thumb` fills the box it is given, `inline` keeps the reply's height cap, `fill` is the gallery's
+   * main picture, as large as the reply column allows. */
+  layout?: 'thumb' | 'inline' | 'fill'
+  /** In a strip: the one the gallery's main view is showing. */
+  selected?: boolean
   /** Save and copy on hover, for a picture a person keeps. */
   actions?: boolean
   openWith?: () => void
 }>()
 
 const { t } = useI18n()
+const openImageViewer = useImageViewer()
 
 const layer = computed(() => props.layout ?? 'inline')
 const thumb = computed(() => layer.value === 'thumb')
-const stored = computed(() => props.messageId !== undefined && props.image !== undefined)
+const fill = computed(() => layer.value === 'fill')
+const stored = computed(() => !isNil(props.messageId) && !isNil(props.image))
 
 const shown = ref('')
 const failed = ref(false)
@@ -100,26 +106,55 @@ const copy = () =>
     ? api?.chat.copyImage(props.messageId, props.image.id).catch(() => false)
     : undefined
 
-const rootClass = computed(() =>
-  thumb.value
-    ? 'group/image relative block'
-    : 'group/image relative inline-block max-w-full align-bottom',
-)
+const focusClass =
+  'appearance-none overflow-hidden bg-transparent p-0 outline-none self-focus-ring'
 
-const buttonClass = computed(() =>
-  thumb.value
-    ? 'block max-w-48 size-full cursor-zoom-in appearance-none overflow-hidden rounded-md border-0 bg-transparent p-0 outline-none self-focus-ring'
-    : 'block max-w-48 shrink-0 cursor-zoom-in appearance-none overflow-hidden rounded-md border-0 bg-transparent p-0 outline-none self-focus-ring',
-)
+const rootClass = computed(() => {
+  if (thumb.value) {
+    return 'group/image relative block'
+  }
+
+  if (fill.value) {
+    return 'group/image relative flex h-64 max-w-full items-center'
+  }
+
+  return 'group/image relative inline-block max-w-full align-bottom'
+})
+
+const buttonClass = computed(() => {
+  if (thumb.value) {
+    return [
+      'block size-full cursor-pointer rounded-md border-0',
+      focusClass,
+      props.selected ? 'ring-2 ring-blue-500 ring-inset' : '',
+    ]
+  }
+
+  if (fill.value) {
+    return ['flex h-full max-w-full items-center cursor-zoom-in rounded-lg border-0', focusClass]
+  }
+
+  return ['block max-w-48 shrink-0 cursor-zoom-in rounded-md border-0', focusClass]
+})
 
 const imageClass = computed(() => {
   if (thumb.value) {
     return 'block size-full object-cover border rounded-md overflow-hidden'
   }
 
-  return layer.value === 'answer'
-    ? 'block h-auto w-auto max-w-full object-contain'
-    : 'block h-auto max-h-60 w-auto max-w-full object-contain'
+  if (fill.value) {
+    return 'block max-h-full w-auto max-w-full object-contain rounded-lg'
+  }
+
+  return 'block h-auto max-h-64 w-auto max-w-full object-contain'
+})
+
+const placeholderClass = computed(() => {
+  if (thumb.value) {
+    return 'size-full'
+  }
+
+  return fill.value ? 'h-full w-64' : 'size-48'
 })
 </script>
 
@@ -161,7 +196,7 @@ const imageClass = computed(() => {
     <span
       v-else
       class="block animate-pulse rounded-md bg-background-200"
-      :class="thumb ? 'size-20' : 'size-48'"
+      :class="placeholderClass"
     />
 
     <div

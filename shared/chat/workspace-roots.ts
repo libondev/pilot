@@ -3,13 +3,6 @@ import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import { nameWorkspaceRoots, type NamedRoot } from './workspace-labels.js'
 
-export {
-  nameWorkspaceRoots,
-  namedRootsOfPaths,
-  rootNamedBy,
-  type NamedRoot,
-} from './workspace-labels.js'
-
 /** The home folder is always `home`; another folder is named like any other root. */
 const fallbackLabel = (path: string) => (path === homedir() ? 'home' : basename(path) || path)
 

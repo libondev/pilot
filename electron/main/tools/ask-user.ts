@@ -11,10 +11,6 @@ const questionSchema = z.object({
   header: z.string().min(1).describe('Unique key this question and its answer are identified by.'),
   question: z.string().min(1).describe('The question itself, shown above the options.'),
   multiSelect: z.boolean().optional().describe('Let the user pick several options instead of one.'),
-  allowFreeformInput: z
-    .boolean()
-    .optional()
-    .describe('Omit unless the options cannot cover the answer.'),
   options: z
     .array(
       z.object({
@@ -23,7 +19,9 @@ const questionSchema = z.object({
       }),
     )
     .optional()
-    .describe('Choices to pick from; leave empty when only free text makes sense.'),
+    .describe(
+      'Choices to pick from; the UI always adds a custom-answer input, so do not include an "Other" option. Leave empty when only free text makes sense.',
+    ),
 })
 
 const askUserSchema = z.object({
@@ -39,8 +37,8 @@ const toQuestions = (params: z.infer<typeof askUserSchema>): ChatQuestion[] =>
     header: question.header,
     question: question.question,
     multiSelect: question.multiSelect ?? false,
-    // Without choices, free text is the only way to answer, so it is not optional then
-    allowFreeformInput: question.options?.length ? question.allowFreeformInput === true : true,
+    // Always allow custom input so the user is never boxed into the model's choices.
+    allowFreeformInput: true,
     options: (question.options ?? []).map((option) => ({
       label: option.label,
       description: option.description ?? '',
@@ -71,7 +69,7 @@ export const askUserModule = defineTool({
     'Ask the user one or more questions and wait for the answers.',
     'Use it when a decision, a preference or a detail only the user can give changes what you do next,',
     'and ask everything you need in one call rather than several.',
-    'Offer concrete options whenever you can; the free-text field is for answers the options cannot cover, not an addition to every question.',
+    'Offer concrete options whenever you can; the UI always includes a custom-answer input so the user is never limited to your choices.',
     'The run pauses until the user submits or skips.',
   ].join(' '),
   group: 'chat',

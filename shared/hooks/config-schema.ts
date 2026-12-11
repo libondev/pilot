@@ -251,15 +251,10 @@ const withoutBookkeeping = (config: HookConfig): HookConfig => {
   return { version: config.version, hooks }
 }
 
-/** The user file is the only one the GUI writes; project and local files stay read-only. */
 export const parseHooksDraft = (value: unknown): HookConfig => {
   if (!isRecord(value)) {
     throw new AppError('hooks.draft.notObject')
   }
 
-  if (value.source !== undefined && value.source !== 'user') {
-    throw new AppError('hooks.draft.sourceReadOnly', { source: describeValue(value.source) })
-  }
-
-  return withoutBookkeeping(parseHooksFile(value.config ?? value, 'user').config)
+  return withoutBookkeeping(parseHooksFile(value, 'user').config)
 }

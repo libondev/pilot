@@ -1,5 +1,6 @@
 import type { ChatWaitingKind } from '../../shared/chat/chat.js'
 import { randomUUID } from 'node:crypto'
+import { logError } from './log.js'
 
 /**
  * A request a run is parked on: a question, a budget extension or a tool approval. One per session,
@@ -13,9 +14,9 @@ const occupied = new Map<string, ChatWaitingKind>()
 export const pauseKindOf = (sessionId: string) => occupied.get(sessionId)
 
 /** What an aborted run settles with. */
-export type AbortOutcome<A> = { resolve: A } | { reject: Error }
+type AbortOutcome<A> = { resolve: A } | { reject: Error }
 
-export type PauseEntry<P, A, M> = {
+type PauseEntry<P, A, M> = {
   sessionId: string
   pause: P
   /** What acting on the answer needs; never reaches the renderer. */
@@ -23,7 +24,7 @@ export type PauseEntry<P, A, M> = {
   answer: (value: A) => void
 }
 
-export type PauseRegistry<P extends { requestId: string }, A, M = undefined> = {
+type PauseRegistry<P extends { requestId: string }, A, M = undefined> = {
   pauseOf: (sessionId: string) => P | undefined
   /** Publishes the request; `notify` runs as it appears and again as it goes. */
   ask: (input: {
@@ -83,10 +84,25 @@ export const createPauseRegistry = <P extends { requestId: string }, A, M = unde
 
       occupied.set(input.sessionId, kind)
 
+      const settled = { done: false }
+
+      const notifySafely = () => {
+        try {
+          input.notify()
+        } catch (error) {
+          logError('pause', 'failed to broadcast the pause state', error)
+        }
+      }
+
       const settle = () => {
+        if (settled.done) {
+          return
+        }
+
+        settled.done = true
         release(requestId)
         input.signal?.removeEventListener('abort', onAbortListener)
-        input.notify()
+        notifySafely()
       }
 
       const onAbortListener = () => {
@@ -119,7 +135,16 @@ export const createPauseRegistry = <P extends { requestId: string }, A, M = unde
       }
 
       input.signal?.addEventListener('abort', onAbortListener, { once: true })
-      input.notify()
+
+      // Publishing is the ask's first step: if it fails the card never appears, so the ask fails
+      // with it instead of parking a run on a question nobody can see.
+      try {
+        input.notify()
+      } catch (error) {
+        logError('pause', 'failed to broadcast the pause state', error)
+        settle()
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
     })
 
   const answer: PauseRegistry<P, A, M>['answer'] = (requestId, value) => {

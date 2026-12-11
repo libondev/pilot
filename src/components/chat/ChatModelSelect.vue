@@ -92,11 +92,12 @@ watch(
 <template>
   <PSelect
     filterable
+    data-press-ok
     variant="ghost"
     position="top-start"
     :suffix-icon="false"
     :match-width="false"
-    class="chat-model-select w-max"
+    class="chat-model-select w-max me-auto"
     trigger-class="text-[0.8125rem]"
     :search-placeholder="$t('chat.mention.search')"
     :model-value="modelValueOf(modelValue)"

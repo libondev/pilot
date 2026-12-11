@@ -1,29 +1,56 @@
 import type { ChatContainer, ChatSessionSummary } from '../../../shared/chat/chat.js'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { archivedChatSessions, chatContainers, chatSessions, sessions } from '../chat/state.js'
+import {
+  chatContainers,
+  chatSessions,
+  containerById,
+  sessionById,
+  sessions,
+} from '../chat/state.js'
+import { appSettings, setSetting } from '../use-app-settings.js'
 
 type SidebarTreeNode = { value: string; label: string; children?: SidebarTreeNode[] }
 
 export const containerValue = (id: string) => `c:${id}`
 export const sessionValue = (id: string) => `s:${id}`
 
+// Shared with the header's search, which has to reveal a workspace it navigates into.
+const expandedKeys = ref<string[]>([])
+
+export const expandContainers = (keys: readonly string[]) => {
+  if (keys.length) {
+    expandedKeys.value = [...new Set([...expandedKeys.value, ...keys])]
+  }
+}
+
 // Values are prefixed because a container and a session share the id space; the indexes include
 // archived rows, since a node of either list has to resolve.
-const sessionIndex = computed(() => new Map(sessions.value.map((session) => [session.id, session])))
-const containerIndex = computed(
-  () => new Map(chatContainers.value.map((container) => [container.id, container])),
-)
-
 export const sessionOf = (value: unknown) =>
   typeof value === 'string' && value.startsWith('s:')
-    ? sessionIndex.value.get(value.slice(2))
+    ? sessionById.value.get(value.slice(2))
     : undefined
 
 export const containerOf = (value: unknown) =>
   typeof value === 'string' && value.startsWith('c:')
-    ? containerIndex.value.get(value.slice(2))
+    ? containerById.value.get(value.slice(2))
     : undefined
+
+const pinnedRank = (id: string) => {
+  const index = appSettings.value.pinnedWorkspaces.indexOf(id)
+
+  return index === -1 ? Number.MAX_SAFE_INTEGER : index
+}
+
+export const isPinned = (id: string) => pinnedRank(id) !== Number.MAX_SAFE_INTEGER
+
+export const togglePinned = (id: string) =>
+  void setSetting(
+    'pinnedWorkspaces',
+    isPinned(id)
+      ? appSettings.value.pinnedWorkspaces.filter((entry) => entry !== id)
+      : [id, ...appSettings.value.pinnedWorkspaces],
+  )
 
 /**
  * A container's display name; the built-in default shows its localized label instead of a stored name.
@@ -43,7 +70,7 @@ export const useSidebarTree = () => {
   // are in the tree at all.
   const showArchived = ref(false)
   const shownSessions = computed(() =>
-    showArchived.value ? archivedChatSessions.value : chatSessions.value,
+    showArchived.value ? sessions.value.filter((session) => session.archived) : chatSessions.value,
   )
 
   const containerName = useContainerName()
@@ -54,16 +81,28 @@ export const useSidebarTree = () => {
       label: session.title || t('chat.untitled'),
     }))
 
-  const tree = computed<SidebarTreeNode[]>(() =>
-    chatContainers.value.map((container) => ({
-      value: containerValue(container.id),
-      label: containerName(container),
-      children: nodesOf(
-        shownSessions.value.filter((session) => session.containerId === container.id),
-      ),
-      isLeaf: false,
-    })),
-  )
+  const tree = computed<SidebarTreeNode[]>(() => {
+    const byContainer = new Map<string, ChatSessionSummary[]>()
 
-  return { showArchived, tree }
+    for (const session of shownSessions.value) {
+      const bucket = byContainer.get(session.containerId)
+
+      if (bucket) {
+        bucket.push(session)
+      } else {
+        byContainer.set(session.containerId, [session])
+      }
+    }
+
+    return [...chatContainers.value]
+      .sort((left, right) => pinnedRank(left.id) - pinnedRank(right.id))
+      .map((container) => ({
+        value: containerValue(container.id),
+        label: containerName(container),
+        children: nodesOf(byContainer.get(container.id) ?? []),
+        isLeaf: false,
+      }))
+  })
+
+  return { showArchived, tree, expandedKeys, expandContainers }
 }

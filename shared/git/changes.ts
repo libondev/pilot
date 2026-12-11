@@ -22,7 +22,7 @@ export type GitFileRequest = {
 }
 
 /** Why a root shows no files: one broken root must not blank the rest of the workspace. */
-export type GitProjectState = 'ok' | 'missing' | 'notRepository' | 'noGit'
+type GitProjectState = 'ok' | 'missing' | 'notRepository' | 'noGit'
 
 export type GitProjectChanges = {
   /** The workspace's own label for the root, else the folder's name. */

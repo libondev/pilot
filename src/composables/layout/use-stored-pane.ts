@@ -1,3 +1,4 @@
+import { isNil } from 'pxd/utils/is'
 import { onScopeDispose, ref, watch } from 'vue'
 import { settings } from '../../settings/schema.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
@@ -92,7 +93,7 @@ export const useStoredPane = (options: {
         width.value = stored
       }
 
-      if (storedFold !== undefined && storedFold !== collapsed.value) {
+      if (!isNil(storedFold) && storedFold !== collapsed.value) {
         collapsed.value = storedFold
         sizes.value = toSizes(storedFold ? 0 : width.value)
         return
@@ -105,7 +106,7 @@ export const useStoredPane = (options: {
   )
 
   onScopeDispose(() => {
-    if (saveTimer !== undefined) {
+    if (!isNil(saveTimer)) {
       clearTimeout(saveTimer)
       persist()
     }

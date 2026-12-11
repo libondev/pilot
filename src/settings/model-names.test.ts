@@ -46,6 +46,12 @@ describe('normalizeNames', () => {
     ])
   })
 
+  it('keeps the limits the listing declared while it rewrites the name', () => {
+    expect(
+      normalizeNames([{ id: 'test/claude-opus-5-5', contextWindow: 131_072 }], ['Claude Opus 5.5']),
+    ).toEqual([{ id: 'test/claude-opus-5-5', name: 'Claude Opus 5.5', contextWindow: 131_072 }])
+  })
+
   it('ignores a display name that only repeats the id', () => {
     expect(
       normalizeNames([{ id: 'gemini-4-carbon', name: 'gemini-4-carbon' }], [undefined]),

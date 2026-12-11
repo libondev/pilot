@@ -1,5 +1,6 @@
 import type { AgentUiCall } from '../../shared/ipc/agent-ui.js'
 import { createAgent } from 'pxd/agent'
+import { messageOf } from '../../shared/core/guards.js'
 import { stepIsAllowed } from './agent-policy.js'
 import { electronApi as api } from './electron-api.js'
 
@@ -37,7 +38,7 @@ export const startAgentBridge = () => {
       bridge.ui.reply({
         id: call.id,
         ok: false,
-        error: error instanceof Error ? error.message : String(error),
+        error: messageOf(error),
       })
     }
   })

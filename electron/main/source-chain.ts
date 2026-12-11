@@ -1,6 +1,6 @@
-export type SourceLayer = 'workspace' | 'global' | 'imported' | 'builtin'
+type SourceLayer = 'workspace' | 'global' | 'imported' | 'builtin'
 
-export type DiscoverySource = {
+type DiscoverySource = {
   path: string
   layer: SourceLayer
   /** The workspace a folder belongs to; absent for global, imported and built-in folders. */

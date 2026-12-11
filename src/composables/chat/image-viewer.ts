@@ -1,5 +1,5 @@
 import type { ImagePreviewItem } from 'pxd'
-import { nextTick, shallowRef } from 'vue'
+import { inject, nextTick, provide, shallowRef, type InjectionKey, type Ref } from 'vue'
 
 /**
  * One viewer for the conversation on screen: a `PImagePreview` mounts a teleport, overlay and focus
@@ -7,37 +7,36 @@ import { nextTick, shallowRef } from 'vue'
  */
 
 type ImageViewerHandle = { open: (index?: number) => void }
+type OpenImageViewer = (next: readonly ImagePreviewItem[], index?: number) => Promise<void>
 
-const items = shallowRef<ImagePreviewItem[]>([])
-const handles: ImageViewerHandle[] = []
-let latest = 0
+// Symbol.for survives a hot update, so provide and inject still resolve to the same symbol.
+const IMAGE_VIEWER = Symbol.for('fe.chat.imageViewer') as InjectionKey<OpenImageViewer>
 
-export const imageViewerItems = items
+export const provideImageViewer = (viewer: Ref<ImageViewerHandle | undefined>) => {
+  const items = shallowRef<ImagePreviewItem[]>([])
+  let latest = 0
 
-export const bindImageViewer = (handle: ImageViewerHandle) => {
-  handles.push(handle)
+  /**
+   * `data` is a prop, so the host has only seen `next` after the next tick; an overtaken request is
+   * dropped rather than applied to the items that replaced it.
+   */
+  const open: OpenImageViewer = async (next, index = 0) => {
+    const request = (latest += 1)
 
-  return () => {
-    const at = handles.indexOf(handle)
+    items.value = [...next]
 
-    if (at >= 0) {
-      handles.splice(at, 1)
+    await nextTick()
+
+    if (request === latest) {
+      viewer.value?.open(index)
     }
   }
+
+  provide(IMAGE_VIEWER, open)
+
+  return { items, open }
 }
 
-/**
- * `data` is a prop, so the host has only seen `next` after the next tick; an overtaken request is
- * dropped rather than applied to the items that replaced it.
- */
-export const openImageViewer = async (next: readonly ImagePreviewItem[], index = 0) => {
-  const request = (latest += 1)
+const noopOpen: OpenImageViewer = async () => {}
 
-  items.value = [...next]
-
-  await nextTick()
-
-  if (request === latest) {
-    handles.at(-1)?.open(index)
-  }
-}
+export const useImageViewer = (): OpenImageViewer => inject(IMAGE_VIEWER, noopOpen)

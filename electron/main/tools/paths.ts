@@ -1,52 +1,80 @@
-import type { NamedRoot } from '../../../shared/chat/workspace-roots.js'
-import { existsSync } from 'node:fs'
-import { isAbsolute, relative, resolve } from 'node:path'
+import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
+import { existsSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { rootNamedBy } from '../../../shared/chat/workspace-labels.js'
-import { gitBashDrivePath } from '../../../shared/core/path-text.js'
+import { gitBashDrivePath, toPosixPath } from '../../../shared/core/path-text.js'
 import { isWindows } from '../../../shared/platform.js'
 
-/** Where a path the model sent ended up, and what to tell it about that. */
 export type ResolvedPath = {
-  /** The absolute path a tool should read, search or write. */
   path: string
-  /**
-   * The workspace path of it, for the tool result, when the model did not name a folder itself: a
-   * bare `src/index.ts` otherwise lands in one of several folders with nothing in the result saying
-   * which one.
-   */
+  /** Workspace-relative prefix for tool results when a bare path landed in a multi-root folder. */
   note: string | null
 }
 
-/** Whether `path` sits inside `root`, which decides what `note` can say about it. */
-export const isInside = (root: string, path: string) => {
-  const rest = relative(root, path)
+const expandTilde = (value: string) => {
+  if (value === '~') {
+    return homedir()
+  }
 
-  return rest === '' || (!rest.startsWith('..') && !isAbsolute(rest))
+  if (value.startsWith('~/') || value.startsWith('~\\')) {
+    return join(homedir(), value.slice(2))
+  }
+
+  return value
+}
+
+/** Resolves symlinks along the deepest existing prefix so non-existent leaf targets stay anchored. */
+const canonicalPath = (target: string) => {
+  const absolute = resolve(expandTilde(target))
+  const trailing: string[] = []
+  let current = absolute
+
+  while (!existsSync(current)) {
+    const parent = dirname(current)
+
+    if (parent === current) {
+      return absolute
+    }
+
+    trailing.unshift(relative(parent, current))
+    current = parent
+  }
+
+  try {
+    const real = realpathSync.native(current)
+
+    return trailing.length ? join(real, ...trailing) : real
+  } catch {
+    return absolute
+  }
+}
+
+export const isInside = (root: string, path: string) => {
+  const rest = relative(canonicalPath(root), canonicalPath(path))
+
+  return (
+    rest === '' ||
+    (rest !== '..' && !rest.startsWith('../') && !rest.startsWith('..\\') && !isAbsolute(rest))
+  )
 }
 
 /**
- * A path the model sent, resolved to an absolute one against the run's folders.
- *
- * The tools themselves know a single directory, so this is what makes a `.code-workspace` behave like
- * one folder with the projects inside it: `frontend/src/app.ts` reaches the folder labelled
- * `frontend`, and a path with no label is relative to the primary folder first, then to whichever
- * other folder actually holds it. Labels are tried first, so a leading name always means the folder
- * it names and never a directory that happens to share the name.
+ * Resolves a model-supplied path against workspace roots: labels take precedence over bare paths,
+ * and bare paths check the primary root first before falling back to other roots holding the file.
  */
 export const createPathResolver =
   (roots: readonly NamedRoot[]) =>
   (input: string): ResolvedPath => {
     const value = input.trim()
     const primary = roots[0]
-    // Absolute paths, the home shorthand and a labelled path all say where they point
     const known = (path: string): ResolvedPath => ({ path, note: null })
 
     if (!value || value === '.') {
       return known(primary?.path ?? process.cwd())
     }
 
-    // Git Bash writes /e/dir where Windows means E:\dir; a folder really named `e` is the rarer
-    // reading, and the drive check settles it.
+    // Git Bash writes /e/dir where Windows means E:\dir; checking the drive root settles ambiguity.
     if (isWindows) {
       const drive = gitBashDrivePath(value)
 
@@ -55,8 +83,12 @@ export const createPathResolver =
       }
     }
 
-    if (isAbsolute(value) || /^~([\\/]|$)/.test(value)) {
-      return known(input)
+    if (/^~([\\/]|$)/.test(value)) {
+      return known(expandTilde(value))
+    }
+
+    if (isAbsolute(value)) {
+      return known(value)
     }
 
     const named = rootNamedBy(roots, value)
@@ -65,7 +97,6 @@ export const createPathResolver =
       return known(named.rest.length ? resolve(named.root.path, ...named.rest) : named.root.path)
     }
 
-    // A bare path: the primary folder first, then whichever other folder actually holds it
     const candidates = roots.map((root) => resolve(root.path, value))
     const hit = candidates.find((candidate) => existsSync(candidate)) ?? candidates[0] ?? value
 
@@ -73,10 +104,8 @@ export const createPathResolver =
       return known(hit)
     }
 
-    // Several folders: the result has to say which one, so the model can tell a wrong guess from a
-    // right one instead of silently editing the project it did not mean
     const root = roots.find((entry) => isInside(entry.path, hit))
-    const path = root ? relative(root.path, hit).split(/[\\/]/).join('/') : null
+    const path = root ? toPosixPath(relative(root.path, hit)) : null
 
     return {
       path: hit,

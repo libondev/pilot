@@ -3,7 +3,7 @@ import { defineAsyncComponent } from 'vue'
 import AsyncViewError from './AsyncViewError.vue'
 import AsyncViewLoading from './AsyncViewLoading.vue'
 
-export type AsyncViewLoader = () => Promise<Component>
+type AsyncViewLoader = () => Promise<Component>
 
 // Wraps a lazy view with a shared spinner and a retryable error state, so a panel that renders an
 // async component never sits blank while its chunk loads

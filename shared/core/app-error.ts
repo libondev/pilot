@@ -1,9 +1,9 @@
 import { causeTextOf } from './guards.js'
 
 /** Parameters a localized error message can interpolate. */
-export type ErrorParams = Record<string, string | number>
+type ErrorParams = Record<string, string | number>
 
-export type ErrorPayload = {
+type ErrorPayload = {
   code: string
   params?: ErrorParams
 }
@@ -12,7 +12,7 @@ export type ErrorPayload = {
  * `detail` is the diagnostic half: logged and never shown. `params` is what a catalog entry
  * interpolates.
  */
-export type AppErrorOptions = ErrorOptions & {
+type AppErrorOptions = ErrorOptions & {
   detail?: string
 }
 

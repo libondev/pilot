@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { namedRootsOfPaths, rootNamedBy } from './workspace-roots.js'
+import { namedRootsOfPaths, rootNamedBy } from './workspace-labels.js'
 
 describe('namedRootsOfPaths', () => {
   it('labels roots by folder name and keeps repeated names apart', () => {

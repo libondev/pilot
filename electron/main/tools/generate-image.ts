@@ -1,5 +1,8 @@
+import type { ReferenceImage } from '../../../shared/tools/generate-image.js'
+import { messageOf } from '../../../shared/core/guards.js'
 import { generateImageParameters } from '../../../shared/tools/generate-image-params.js'
 import { generateImageName } from '../../../shared/tools/generate-image.js'
+import { readReferenceImages } from '../image-draw.js'
 import { defineTool } from './define.js'
 
 /**
@@ -12,8 +15,8 @@ export const generateImageModule = defineTool({
   group: 'chat',
   defaultMode: 'lazy',
   description: [
-    'Ask the configured image model for a picture. Use it when the user asks for an illustration, a mockup, an icon or any other image to be created.',
-    'It cannot edit an attached picture and cannot read the workspace: the prompt is all the model gets, so describe the subject, the style and the composition in it.',
+    'Ask the configured image model for a picture. Use it when the user asks for an illustration, a mockup, an icon, or an edit of an existing image.',
+    'Describe the subject, the style and the composition in `prompt`. Pass local file paths in `images` to edit or guide the output with reference pictures.',
   ].join(' '),
   guideline:
     'When the user asks for a picture, load `generate_image` and let it draw; never pretend to have made one.',
@@ -29,7 +32,22 @@ export const generateImageModule = defineTool({
       }
     }
 
+    let images: ReferenceImage[] = []
+
+    if (params.images?.length) {
+      try {
+        images = await readReferenceImages(params.images, host.resolvePath)
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: messageOf(error) }],
+          details: {},
+          isError: true,
+        }
+      }
+    }
+
     const result = await host.generateImage(params.prompt, {
+      ...(images.length > 0 ? { images } : {}),
       ...(params.aspectRatio ? { aspectRatio: params.aspectRatio } : {}),
       ...(params.size ? { size: params.size } : {}),
       signal,

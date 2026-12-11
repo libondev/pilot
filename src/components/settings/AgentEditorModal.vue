@@ -3,9 +3,11 @@ import type { Agent, AgentRow } from '../../../shared/agents/profile.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
+import { isNil } from 'pxd/utils/is'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { agentToolModeValues, emptyAgentProfile } from '../../../shared/agents/profile.js'
 import { parseModelValue, modelValueOf, sameModel } from '../../../shared/chat/chat.js'
+import { plain } from '../../../shared/ipc/plain.js'
 import {
   isMcpToolPattern,
   toolModeFor,
@@ -13,9 +15,9 @@ import {
 } from '../../../shared/tools/tool-catalog.js'
 import { availableModels, chatModelOptions } from '../../composables/chat/catalog.js'
 import { lastChat } from '../../composables/chat/state.js'
+import { useToolLabel } from '../../composables/use-tool-label.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
-import { plain } from '../../ipc/plain.js'
 import InfoHint from '../common/InfoHint.vue'
 import SettingRow from './SettingRow.vue'
 
@@ -91,6 +93,7 @@ const blank = (): Agent => ({
 const prepare = async () => {
   const agent = props.agent
   const preset = props.preset
+  // A local deep copy, not an IPC unwrap: the draft must not share references with props.
   const source = plain(agent ?? preset)
 
   draft.value = source
@@ -135,7 +138,7 @@ const prepare = async () => {
   try {
     const [toolRows, skillRows] = await Promise.all([
       api.tools.list(),
-      api.skills.list(plain(props.workspaces)),
+      api.skills.list(props.workspaces),
     ])
 
     tools.value = toolRows
@@ -195,8 +198,8 @@ const commit = async () => {
     const agent = { ...current, name: current.name.trim() || t('settings.agents.defaultName') }
     const target = scope.value === 'workspace' ? targetWorkspace.value : null
     const row = props.agent
-      ? await api.agents.save(props.agent.path, plain(agent))
-      : await api.agents.create(plain(agent), target ? plain(target) : null)
+      ? await api.agents.save(props.agent.path, agent)
+      : await api.agents.create(agent, target)
 
     emits('saved', row)
     open.value = false
@@ -259,7 +262,7 @@ const exactMcpOverrides = computed(() => {
   const tools = draft.value?.profile.tools ?? {}
 
   return Object.keys(tools).filter(
-    (name) => !isMcpToolPattern(name) && mcpPatternFor(tools, name) !== undefined,
+    (name) => !isMcpToolPattern(name) && !isNil(mcpPatternFor(tools, name)),
   )
 })
 
@@ -322,7 +325,7 @@ const setAllTools = (mode: 'inherit' | 'off') => {
   const next = { ...agent.profile.tools }
 
   for (const row of tools.value) {
-    if (row.locked !== true && next[row.name] === undefined && !mcpPatternFor(next, row.name)) {
+    if (row.locked !== true && isNil(next[row.name]) && !mcpPatternFor(next, row.name)) {
       next[row.name] = 'inherit'
     }
   }
@@ -361,7 +364,7 @@ const modeOptions = computed(() =>
 const modeOptionsFor = (tool: ToolInfo) => {
   const tools = draft.value?.profile.tools
 
-  return tools && tools[tool.name] !== undefined && mcpPatternFor(tools, tool.name)
+  return tools && !isNil(tools[tool.name]) && mcpPatternFor(tools, tool.name)
     ? [{ value: 'pattern', label: t('settings.agents.toolModes.pattern') }, ...modeOptions.value]
     : modeOptions.value
 }
@@ -383,14 +386,11 @@ const unknownTools = computed(() => {
   )
 })
 
-const labelKey = (name: string) => `tools.${name}.label`
 const descriptionKey = (name: string) => `tools.${name}.description`
 
-const labelOf = (row: ToolInfo) => {
-  const key = labelKey(row.name)
+const toolLabel = useToolLabel()
 
-  return te(key) ? t(key) : (row.displayName ?? row.name)
-}
+const labelOf = (row: ToolInfo) => toolLabel(row.name, row.displayName)
 
 const descriptionOf = (row: ToolInfo) => {
   const key = descriptionKey(row.name)

@@ -6,37 +6,30 @@ import type {
 } from '../../../shared/chat/chat.js'
 import type { ModelCostRates } from '../../../shared/providers/model-catalog.js'
 import type { MaybeRefOrGetter } from 'vue'
+import { isNil } from 'pxd/utils/is'
 import { computed, ref, toValue } from 'vue'
-import { modelValueOf, promptTokensOf, replyCostOf, sameModel } from '../../../shared/chat/chat.js'
+import {
+  modelValueOf,
+  promptTokensOf,
+  replyCostOf,
+  replyPredatesCompaction,
+  sameModel,
+} from '../../../shared/chat/chat.js'
 import { zeroModelCost } from '../../../shared/providers/model-catalog.js'
 import { lookupModelCost } from '../../settings/model-limits.js'
 
-/** What the composer's popover shows: the newest measured prompt plus its output. */
-export type ChatContextUsage = {
-  limit: number
-  /** The newest request's prompt and output, or the estimate a compaction left behind. */
-  used: number
-  percent: number
-  breakdown: ChatUsageContext
-  output: number
-  /** Share of this reply's prompts the cache served; absent on a first reply that read nothing. */
-  cachePercent?: number
-  /** What every reply in the conversation cost at its own model's prices, in USD. */
-  cost: number
-  /** `used` is the estimate a compaction left behind, not a measured request. */
-  estimated: boolean
-}
-
 /** Only the fields read here, so a state snapshot can be passed as it is. */
-export type ChatContextSource = {
+type ChatContextSource = {
   readonly model: ChatModelRef | null
   readonly messages: readonly {
     readonly seq: number
+    readonly createdAt: string
     readonly usage?: ChatUsage
     readonly model?: ChatModelRef
   }[]
   readonly compaction?: {
     readonly compactedSeq: number
+    readonly compactedAt: string
     readonly estimatedTokens: number
   }
 }
@@ -48,11 +41,14 @@ const emptyContext = (): ChatUsageContext => ({
   messages: 0,
 })
 
+const hasMeasuredPrompt = (usage: ChatUsage | undefined) =>
+  usage !== undefined && promptTokensOf(usage) > 0
+
 const latestUsageOf = (source: ChatContextSource) => {
   for (let index = source.messages.length - 1; index >= 0; index -= 1) {
     const message = source.messages[index]
 
-    if (message.usage) {
+    if (hasMeasuredPrompt(message.usage)) {
       return message
     }
   }
@@ -80,12 +76,13 @@ export const useChatContext = (
 
   const compaction = computed(() => toValue(session)?.compaction)
 
-  // A reply at or below the cut measured a prompt the summary replaced; the estimate stands in
+  // A reply measured before the cut describes a prompt the summary replaced; the estimate stands in
   // until a reply lands after it.
   const summarized = computed(() => {
     const point = compaction.value
+    const last = latest.value
 
-    return point ? !latest.value || latest.value.seq <= point.compactedSeq : false
+    return point ? !last || replyPredatesCompaction(last, point) : false
   })
 
   const usage = computed(() => (summarized.value ? undefined : latest.value?.usage))
@@ -104,9 +101,7 @@ export const useChatContext = (
     limit.value > 0 ? Math.min(100, (used.value / limit.value) * 100) : 0,
   )
 
-  const estimated = computed(
-    () => used.value > 0 && prompt.value === 0 && compaction.value !== undefined,
-  )
+  const estimated = computed(() => used.value > 0 && prompt.value === 0 && !isNil(compaction.value))
 
   const cachePercent = computed(() => {
     const measured = usage.value
@@ -122,7 +117,7 @@ export const useChatContext = (
       return undefined
     }
 
-    const first = toValue(session)?.messages.find((message) => message.usage)
+    const first = toValue(session)?.messages.find((message) => hasMeasuredPrompt(message.usage))
 
     if (totals.cacheRead === 0 && latest.value?.seq === first?.seq) {
       return undefined

@@ -160,6 +160,31 @@ create table if not exists drafts (
 
 create index if not exists drafts_by_updated on drafts (updated_at);
 
+-- Prompts waiting for a run to end. position 0 is the front, which is what the run's end sends; the
+-- cascade is why a queue does not outlive the session it was queued in.
+create table if not exists queued_prompts (
+  session_id text    not null references sessions (id) on delete cascade,
+  id         text    not null,
+  position   integer not null,
+  text       text    not null,
+  display    text,
+  primary key (session_id, id)
+) strict;
+
+create index if not exists queued_prompts_by_position on queued_prompts (session_id, position);
+
+-- Bytes apart from the rows a reorder rewrites whole, the same split message_images makes.
+create table if not exists queued_prompt_images (
+  session_id text    not null,
+  prompt_id  text    not null,
+  position   integer not null,
+  mime_type  text    not null,
+  name       text,
+  bytes      blob    not null,
+  primary key (session_id, prompt_id, position),
+  foreign key (session_id, prompt_id) references queued_prompts (session_id, id) on delete cascade
+) strict;
+
 -- One row per turn that changed files. seq is the prompt's seq, so a rollback finds every checkpoint to
 -- undo and a cut removes them with the messages.
 create table if not exists checkpoints (
@@ -240,10 +265,9 @@ const connect = (file: string) => {
 
   const db = new DatabaseSync(file)
 
-  // WAL lets list reads run while a reply snapshot is being written. `synchronous = full` costs one
-  // fsync per commit and buys the guarantee: a message reported as saved survives a power cut.
+  // WAL + synchronous=normal is crash-safe and avoids main-thread fsync stalls on every commit.
   db.exec('pragma journal_mode = wal')
-  db.exec('pragma synchronous = full')
+  db.exec('pragma synchronous = normal')
   db.exec('pragma foreign_keys = on')
   db.exec('pragma busy_timeout = 5000')
   // Set before the first table, which is the only time SQLite accepts the mode without a rewrite.
@@ -255,7 +279,7 @@ const connect = (file: string) => {
   return db
 }
 
-/** The single connection the main process uses. Re-opened if `PILOT_HOME` points somewhere else. */
+/** The single connection the main process uses. Re-opened if the data directory changes. */
 export const chatDatabase = (): DatabaseSync => {
   const file = databaseFile()
 
@@ -279,17 +303,62 @@ export const closeChatDatabase = () => {
   connectionFile = undefined
 }
 
+let transactionDepth = 0
+let savepointSeq = 0
+
 /**
  * `begin immediate` takes the write lock up front, so the app and the CLI queue on the busy timeout
- * instead of one discovering the conflict halfway through.
+ * instead of one discovering the conflict halfway through. Nested calls join the outer transaction
+ * as savepoints, so an inner failure rolls back only its own work.
+ *
+ * Callbacks must be synchronous: the depth counter is module-global, so an `await` inside one
+ * would let another caller enter as a nested savepoint under the first's transaction. The type
+ * already forbids returning a promise value; a callback that returns one anyway (or awaits and
+ * then writes) is caught here as soon as its result is examined.
  */
 export const transaction = <T>(work: () => T): T => {
   const db = chatDatabase()
 
+  if (transactionDepth === 0 && db.isTransaction) {
+    throw new Error('transaction(): connection is already in a transaction outside transaction()')
+  }
+
+  if (transactionDepth > 0) {
+    const savepoint = `pilot_tx_${++savepointSeq}`
+
+    db.exec(`savepoint ${savepoint}`)
+    transactionDepth += 1
+
+    try {
+      const result = work()
+
+      if (result instanceof Promise) {
+        throw new Error('transaction(): callback returned a promise; callbacks must be synchronous')
+      }
+
+      db.exec(`release ${savepoint}`)
+
+      return result
+    } catch (error) {
+      db.exec(`rollback to ${savepoint}`)
+      db.exec(`release ${savepoint}`)
+
+      throw error
+    } finally {
+      transactionDepth -= 1
+    }
+  }
+
   db.exec('begin immediate')
+  transactionDepth = 1
 
   try {
     const result = work()
+
+    if (result instanceof Promise) {
+      throw new Error('transaction(): callback returned a promise; callbacks must be synchronous')
+    }
+
     db.exec('commit')
 
     return result
@@ -297,5 +366,7 @@ export const transaction = <T>(work: () => T): T => {
     db.exec('rollback')
 
     throw error
+  } finally {
+    transactionDepth = 0
   }
 }

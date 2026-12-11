@@ -4,12 +4,12 @@ import type {
   SettingsPatch,
   SettingsValue,
 } from '../../shared/settings/settings-schema.js'
+import { isNil } from 'pxd/utils/is'
 import { z } from 'zod'
 import { chatEffortLevels, isChatEffortLevel } from '../../shared/chat/chat.js'
 import { approvalModes, defaultApprovalMode } from '../../shared/settings/approval-mode.js'
 import { approvalRulesCodec } from '../../shared/settings/approvals.js'
 import { pathSourceCodec } from '../../shared/settings/path-source.js'
-import { defaultSendMode, sendModes } from '../../shared/settings/send-mode.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { zoomPercents } from '../../shared/settings/zoom.js'
 import {
@@ -144,17 +144,17 @@ export const settings = {
   // A CSS font stack typed by the user; empty keeps the stack global.css falls back to
   uiFont: define(settingsKeys.appearance.uiFont, z.string().max(200), ''),
   codeFont: define(settingsKeys.appearance.codeFont, z.string().max(200), ''),
-  // `providerId/modelId`, the key a model is remembered under; provider ids never contain a slash
   chatModel: define(settingsKeys.chat.defaultModel, z.string(), ''),
   chatAgent: define(settingsKeys.chat.agent, z.string(), ''),
   chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),
-  sendMode: define(settingsKeys.chat.sendMode, z.enum(sendModes), defaultSendMode),
   modelSwitchWarning: define(settingsKeys.chat.modelSwitchWarning, z.boolean(), true),
   followUpSuggestions: define(settingsKeys.chat.followUpSuggestions, z.boolean(), false),
   suggestionModel: define(settingsKeys.chat.suggestionModel, z.string().max(200), ''),
   autoTitles: define(settingsKeys.chat.autoTitles, z.boolean(), true),
   titleModel: define(settingsKeys.chat.titleModel, z.string().max(200), ''),
   draftIds: define(settingsKeys.chat.drafts, z.record(z.string(), z.string()), {}),
+  // Ids of workspaces the user pinned; they sort ahead of the rest, in this order
+  pinnedWorkspaces: define(settingsKeys.chat.pinnedWorkspaces, z.array(z.string()).max(200), []),
   // Only the tools the user changed, so a tool added later keeps its own default
   toolToggles: define(settingsKeys.tools.toggles, toolModesCodec, {}),
   // A run that reaches either limit pauses and asks instead of stopping on its own
@@ -241,7 +241,7 @@ const decodeSetting = <K extends SettingName>(name: K, raw: Settings): SettingVa
   const definition = settings[name] as SettingDefinition<SettingValue<K>>
   const stored = raw[definition.key]
 
-  if (stored === undefined) {
+  if (isNil(stored)) {
     return definition.fallback
   }
 

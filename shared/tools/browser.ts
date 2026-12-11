@@ -20,16 +20,9 @@ export const browserActions = [
   'eval',
   'tabs',
   'show',
-  'hide',
   'close',
 ] as const
 
-export type BrowserAction = (typeof browserActions)[number]
-
 export const tabActions = ['list', 'new', 'select', 'close'] as const
 
-export type TabAction = (typeof tabActions)[number]
-
 export const captureActions = ['start', 'read', 'stop'] as const
-
-export type CaptureAction = (typeof captureActions)[number]

@@ -17,7 +17,7 @@ import SkillDownloadModal from './SkillDownloadModal.vue'
 // Three layers: the imported sources with their switches, then every skill the prompt can hold,
 // grouped by who sees it; a workspace's `.agents/skills` only reaches that workspace.
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 const { entries, paths, error, run, add, remove, toggle } = usePathSources(
   'skillSources',
@@ -33,6 +33,12 @@ const removing = ref('')
 
 const workspaces = useSettingsWorkspaces()
 
+const descriptionOf = (skill: SkillRow) => {
+  const key = `chat.builtin.${skill.name}`
+
+  return skill.readonly && te(key) ? t(key) : skill.description
+}
+
 const filteredRows = computed(() => {
   const q = query.value.trim().toLowerCase()
 
@@ -41,7 +47,7 @@ const filteredRows = computed(() => {
   }
 
   return rows.value.filter((skill) =>
-    `${skill.name} ${skill.description} ${skill.path}`.toLowerCase().includes(q),
+    `${skill.name} ${descriptionOf(skill)} ${skill.path}`.toLowerCase().includes(q),
   )
 })
 
@@ -266,7 +272,7 @@ const preview = (path: string) => panel.open({ kind: 'file', path })
             v-for="skill in group.rows"
             :key="skill.path"
             :label="skill.name"
-            :description="skill.description"
+            :description="descriptionOf(skill)"
           >
             <template #badge>
               <PTag

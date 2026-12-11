@@ -4,13 +4,15 @@ import { existsSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import * as z from 'zod'
+import { toPosixPath } from '../../../shared/core/path-text.js'
 import { parseMcpServerDraft } from '../../../shared/mcp/mcp-schema.js'
 import { readMcpServers } from '../../../shared/mcp/mcp-servers.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { writeTextAtomically } from '../../../shared/storage/json-file.js'
 import { applyMcpServer, removeMcpServer, snapshot as mcpSnapshot } from '../mcp/manager.js'
 import { currentSettings } from '../settings-store.js'
-import { applySettingsPatch, asSettingValue } from '../settings.js'
+import { writeSettings } from '../settings-write.js'
+import { asSettingValue } from '../settings.js'
 import { defineTool, textResult } from './define.js'
 import { pilotConfigActions, pilotConfigName } from './types.js'
 
@@ -43,8 +45,7 @@ const frozenSettingKeys: ReadonlySet<string> = new Set([
 const fileOf = (base: string, rawName: string, suffix: string) => {
   const trimmed = rawName.trim()
   const bare = trimmed.toLowerCase().endsWith(suffix) ? trimmed.slice(0, -suffix.length) : trimmed
-  const segments = bare
-    .replace(/\\/g, '/')
+  const segments = toPosixPath(bare)
     .replace(/:/g, '/')
     .split('/')
     .filter((segment) => segment.length > 0)
@@ -127,9 +128,11 @@ const setSetting = (key: string | undefined, value: unknown) => {
     throw new Error(`The value for "${key}" is ${size} characters; ${valueSizeLimit} is the limit.`)
   }
 
-  applySettingsPatch({ [key]: stored } as SettingsPatch)
+  writeSettings({ [key]: stored } as SettingsPatch)
 
-  return `Set "${key}". ${appliesNote(key)}`
+  return value === null
+    ? `Removed "${key}" from settings.json; it falls back to its default.`
+    : `Set "${key}". ${appliesNote(key)}`
 }
 
 const hidden = '<hidden>'
@@ -167,6 +170,22 @@ const mcpListText = () => {
   )
 }
 
+const unmaskMap = (
+  provided: Record<string, string> | undefined,
+  previous: Record<string, string> | undefined,
+) => {
+  if (!provided) {
+    return previous
+  }
+
+  return Object.fromEntries(
+    Object.entries(provided).map(([key, value]) => [
+      key,
+      value === hidden && previous && key in previous ? previous[key]! : value,
+    ]),
+  )
+}
+
 const saveServer = async (
   name: string | undefined,
   previousName: string | undefined,
@@ -182,14 +201,21 @@ const saveServer = async (
 
   const provided = Object.fromEntries(
     Object.entries(config).filter(([, value]) => value !== undefined && value !== null),
-  )
-  const previous = readMcpServers().find((server) => server.id === name)
-  // A save that names no transport only changes what it does name: `mcp.list` masks env values, so
-  // an echoed entry must not replace a real token with "<hidden>", and a rename must keep its args
-  const merged =
+  ) as Partial<McpServerConfig>
+  const lookupId = previousName ?? name
+  const previous = readMcpServers().find((server) => server.id === lookupId)
+  // Keep masked secrets and omitted fields on partial updates or renames.
+  const base =
     previous && !('command' in provided) && !('url' in provided)
       ? { ...previous, ...provided }
       : provided
+  const env = unmaskMap(base.env, previous?.env)
+  const headers = unmaskMap(base.headers, previous?.headers)
+  const merged = {
+    ...base,
+    ...(env ? { env } : {}),
+    ...(headers ? { headers } : {}),
+  }
 
   await applyMcpServer(
     parseMcpServerDraft({
@@ -291,6 +317,19 @@ const serverSchema = z.object({
     .describe('Parks the server: it stays configured but is not connected and offers no tools.'),
 })
 
+/**
+ * A JSON value a settings key can hold. Written out rather than `z.unknown()`: that converts to `{}`,
+ * which a provider reads as a plain string, so an array or an object arrived as its JSON text.
+ */
+const settingValueSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.null(),
+  z.array(z.unknown()),
+  z.record(z.string(), z.unknown()),
+])
+
 const pilotConfigSchema = z.object({
   action: z
     .enum(pilotConfigActions)
@@ -298,11 +337,10 @@ const pilotConfigSchema = z.object({
       "What to do. settings.get/set: one of Pilot's own settings. command.save/delete: a `/name` command — a message the composer sends on the user's behalf. mcp.list/save/delete: one MCP server.",
     ),
   key: z.string().optional().describe('settings.set: the key to write, e.g. "chat.defaultModel".'),
-  value: z
-    .unknown()
+  value: settingValueSchema
     .optional()
     .describe(
-      'settings.set: the new value. Strings, numbers, booleans, arrays and objects are accepted.',
+      'settings.set: the new value. Strings, numbers, booleans, arrays and objects are accepted; null removes the key from settings.json.',
     ),
   name: z
     .string()

@@ -1,41 +1,47 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { providerFailureOf } from './provider-failure.js'
+import { AppError, errorPayload } from '../core/app-error.js'
+import { providerFailureText } from './provider-failure.js'
 
-describe('providerFailureOf', () => {
-  it('reads a region block before anything else', () => {
+describe('providerFailureText', () => {
+  it('keeps the status and the provider sentence as they are', () => {
     expect(
-      providerFailureOf(
-        'unsupported_country_region_territory: country, region, or territory not supported',
-      ),
-    ).toBe('region')
+      providerFailureText({
+        status: 403,
+        statusText: 'Forbidden',
+        detail: 'model is not available in your region',
+      }),
+    ).toBe('403 Forbidden: model is not available in your region')
   })
 
-  it('prefers quota over a sentence that also mentions a rate limit', () => {
-    expect(providerFailureOf('429 rate limit reached: insufficient_quota')).toBe('quota')
+  it('falls back to the SDK message when the body gave none', () => {
+    expect(providerFailureText({ status: 401, message: 'unauthorized' })).toBe('401: unauthorized')
   })
 
-  it('classifies by status when the sentence says nothing', () => {
-    expect(providerFailureOf('request failed with 429')).toBe('rate')
-    expect(providerFailureOf('HTTP 401')).toBe('auth')
-    expect(providerFailureOf('HTTP 404')).toBe('endpoint')
-    expect(providerFailureOf('HTTP 503')).toBe('provider')
+  it('does not repeat a status the sentence already starts with', () => {
+    expect(
+      providerFailureText({
+        status: 403,
+        statusText: 'Forbidden',
+        message: '403 Forbidden: no access',
+      }),
+    ).toBe('403 Forbidden: no access')
   })
 
-  it('classifies a rate limit by its sentence', () => {
-    expect(providerFailureOf('Too Many Requests')).toBe('rate')
+  it('shows the status alone when nothing explains it', () => {
+    expect(providerFailureText({ status: 502 })).toBe('502')
   })
 
-  it('names a missing model and an invalid key', () => {
-    expect(providerFailureOf('model not found')).toBe('model')
-    expect(providerFailureOf('invalid_api_key')).toBe('auth')
+  it('passes a plain sentence through', () => {
+    expect(providerFailureText('read ECONNRESET')).toBe('read ECONNRESET')
   })
 
-  it('treats a transport failure as network', () => {
-    expect(providerFailureOf('read ECONNRESET')).toBe('network')
-    expect(providerFailureOf('fetch failed')).toBe('network')
+  it('keeps our own coded failures for the page to translate', () => {
+    const coded = new AppError('provider.timeout', { seconds: 60 }).message
+
+    expect(providerFailureText({ detail: coded })).toBe(coded)
   })
 
-  it('leaves an unrecognised sentence unclassified', () => {
-    expect(providerFailureOf('something else went wrong')).toBeUndefined()
+  it('answers a coded sentence when the provider gave nothing', () => {
+    expect(errorPayload(providerFailureText({}))?.code).toBe('provider.unknown')
   })
 })

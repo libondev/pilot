@@ -1,4 +1,5 @@
-import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
+import type { ChatApprovalDecision } from '../../shared/chat/chat.js'
+import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { HookInputLike } from '../../shared/hooks/types.js'
 import type { PlannedCall } from './chat-tools.js'
 import type { DispatchContext } from './hooks/dispatch.js'
@@ -17,7 +18,7 @@ import { logWarn } from './log.js'
  * `pause-registry` allows one pause per conversation.
  */
 
-export type ClearOptions = {
+type ClearOptions = {
   signal: AbortSignal
   /**
    * A call made from inside another tool's script. The approval card belongs to the parent's row,
@@ -26,6 +27,10 @@ export type ClearOptions = {
   parent?: { id: string; tool: string }
   /** A write a side agent may not make without the user seeing it, whatever the approval mode. */
   forceApproval?: boolean
+  /** Pre-resolved tool for a side agent whose fixed tool set is independent of the parent's toggles. */
+  tool?: AgentTool<any>
+  /** Fires around user approval waits so a script deadline does not expire while waiting on the user. */
+  onApprovalWait?: (waiting: boolean) => void
 }
 
 export type CallGate = {
@@ -48,8 +53,6 @@ export type CallGateDeps = {
   review: typeof import('./chat-approval.js').reviewToolCall
   askApproval: typeof import('./chat-approval.js').askApproval
   savePermissions: typeof import('./chat-approval.js').saveHookPermissions
-  /** Taken once before the turn's first tool runs; without it there is no git side of `/rewind`. */
-  ensureGitBaseline: () => Promise<void>
   /** The caller closes over its turn and path resolver; the gate never sees either. */
   captureBefore: (tool: string, args: unknown) => void
 }
@@ -88,12 +91,24 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
 
   const clearOne = async (call: ToolCall, options: ClearOptions): Promise<PlannedCall> => {
     const { signal, parent, forceApproval } = options
+
+    if (signal.aborted) {
+      return {
+        call,
+        parent,
+        output: '[aborted before the tool was started]',
+        isError: true,
+        refused: true,
+      }
+    }
+
     // A frozen conversation keeps a disabled tool declared; refusing it here is what applies it
-    const tool = deps.isDisabled(call.name) ? undefined : deps.lookup(call.name)
+    const tool = options.tool ?? (deps.isDisabled(call.name) ? undefined : deps.lookup(call.name))
 
     if (!tool) {
       return {
         call,
+        parent,
         output: deps.isDisabled(call.name)
           ? `The user disabled the "${call.name}" tool, so it cannot be used in this conversation.`
           : `Unknown tool: ${call.name}`,
@@ -107,6 +122,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
       const refused = (reason?: string, retry?: boolean): PlannedCall => ({
         call,
         tool,
+        parent,
         output: [
           reason ? `${deniedOutput(call.name)} Hook reason: ${reason}` : deniedOutput(call.name),
           ...(retry ? ['The hook says this call may be retried.'] : []),
@@ -202,21 +218,32 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
 
         // The floor holds for the permission hook too: it cannot allow what the policy asks
         if (permission.permissionDecision !== 'allow' || hardAsk) {
-          const decision = await deps.askApproval({
-            sessionId: deps.sessionId,
-            pause: {
-              partId: parent?.id ?? call.id,
-              // The rule an "always" answer stores is keyed by the tool that actually ran
-              tool: call.name,
-              command: review.command,
-              reason: review.reason,
-              rememberable: forceApproval !== true && review.scope !== null,
-              ...(parent ? { via: parent.tool } : {}),
-            },
-            scope: review.scope,
-            signal,
-            notify: deps.notifyPause,
-          })
+          if (signal.aborted) {
+            return refused()
+          }
+
+          options.onApprovalWait?.(true)
+          let decision: ChatApprovalDecision
+
+          try {
+            decision = await deps.askApproval({
+              sessionId: deps.sessionId,
+              pause: {
+                partId: parent?.id ?? call.id,
+                // The rule an "always" answer stores is keyed by the tool that actually ran
+                tool: call.name,
+                command: review.command,
+                reason: review.reason,
+                rememberable: forceApproval !== true && review.scope !== null,
+                ...(parent ? { via: parent.tool } : {}),
+              },
+              scope: review.scope,
+              signal,
+              notify: deps.notifyPause,
+            })
+          } finally {
+            options.onApprovalWait?.(false)
+          }
 
           if (decision === 'rejected') {
             return denied()
@@ -224,9 +251,9 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
         }
       }
 
-      return { call, tool }
+      return { call, tool, parent }
     } catch (error) {
-      return { call, tool, output: messageOf(error), isError: true }
+      return { call, tool, parent, output: messageOf(error), isError: true }
     }
   }
 
@@ -247,9 +274,6 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
     const startedAt = performance.now()
 
     try {
-      // The baseline is taken before the first tool can write, and only once per turn
-      await deps.ensureGitBaseline()
-
       // Before the call, never after: the earlier content is what a rollback restores
       deps.captureBefore(entry.call.name, entry.call.arguments)
 
@@ -274,22 +298,26 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
       entry.call.arguments,
       entry.images ?? [],
     )
-    const post = await deps.dispatch(
-      entry.isError === true ? 'PostToolUseFailure' : 'PostToolUse',
-      toolHookInput(entry.call, deps.cwd, { tool_response: response }),
-      deps.hookCtx(options.signal),
-    )
+    try {
+      const post = await deps.dispatch(
+        entry.isError === true ? 'PostToolUseFailure' : 'PostToolUse',
+        toolHookInput(entry.call, deps.cwd, { tool_response: response }, entry.parent),
+        deps.hookCtx(options.signal),
+      )
 
-    if (post.updatedToolOutput !== undefined && entry.isError !== true) {
-      entry.output = post.updatedToolOutput
-    }
+      if (post.updatedToolOutput !== undefined && entry.isError !== true) {
+        entry.output = post.updatedToolOutput
+      }
 
-    if (post.blockReason) {
-      entry.output = `${entry.output ?? ''}\n\n[hook] ${post.blockReason}`
-    }
+      if (post.blockReason) {
+        entry.output = `${entry.output ?? ''}\n\n[hook] ${post.blockReason}`
+      }
 
-    if (post.additionalContext.length) {
-      entry.hookContext = post.additionalContext.join('\n\n')
+      if (post.additionalContext.length) {
+        entry.hookContext = post.additionalContext.join('\n\n')
+      }
+    } catch (error) {
+      logWarn('hooks', `post-tool hook dispatch failed for ${entry.call.name}: ${messageOf(error)}`)
     }
   }
 

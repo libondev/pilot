@@ -8,7 +8,7 @@ import { parseCommandArgs, substituteArgs } from '../../../shared/commands/comma
 
 type MentionTokens = ReturnType<typeof parseMentionHtml>
 
-export type ComposerTargets = {
+type ComposerTargets = {
   templates: readonly CommandTemplate[]
   skills: readonly SkillRow[]
 }

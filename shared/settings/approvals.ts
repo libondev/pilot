@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export type ApprovalAction = 'allow' | 'deny'
+type ApprovalAction = 'allow' | 'deny'
 
 /**
  * One "always" answer: the tool it named, the scope it covered — a normalized command for `bash`, a

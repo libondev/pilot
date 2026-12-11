@@ -1,5 +1,5 @@
 /** What a code block needs for a tool's output: valid JSON is pretty-printed, anything else is text. */
-export type CodeOutput = {
+type CodeOutput = {
   text: string
   language: string | undefined
 }

@@ -3,15 +3,25 @@ import { enUS, zhCN } from 'pxd/locales'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import AppHeader from './components/layout/AppHeader.vue'
+import AppRightPanel from './components/layout/AppRightPanel.vue'
+import AppSidebar from './components/layout/AppSidebar.vue'
+import SettingsSidebar from './components/settings/SettingsSidebar.vue'
 import { effectiveLocale } from './composables/use-app-settings.js'
+import { useWindowTitle } from './composables/use-window-title.js'
 import { providePanes } from './contexts/panes.js'
 
-providePanes()
+const { sidebar, right, sidebarMinSize, rightMinSize } = providePanes()
+const { sizes: sidebarSizes, collapsed: sidebarCollapsed, defaultSizes: sidebarDefaults } = sidebar
+const { sizes: rightSizes, collapsed: rightCollapsed, defaultSizes: rightDefaults } = right
+
+useWindowTitle()
 
 const route = useRoute()
 
 const pxdLocale = computed(() => (effectiveLocale.value === 'zh-CN' ? zhCN : enUS))
-const hasSidebar = computed(() => route.meta.layout !== false)
+
+// Both sidebars stay mounted, so a page change keeps the list's scroll position and its own switches
+const inSettings = computed(() => route.meta.sidebar === 'settings')
 </script>
 
 <template>
@@ -22,20 +32,47 @@ const hasSidebar = computed(() => route.meta.layout !== false)
     :locale="pxdLocale"
     class="h-full flex flex-col"
   >
-    <AppHeader :title="$t('app.name')" :has-sidebar="hasSidebar" />
+    <AppHeader :in-settings="inSettings" />
 
-    <div class="app-content flex-1 min-h-0 flex flex-col border-t">
-      <RouterView />
+    <div class="app-content flex-1 min-h-0 flex border-t">
+      <PSplitter
+        v-model="sidebarSizes"
+        v-model:collapsed="sidebarCollapsed"
+        :min-size="sidebarMinSize"
+        :default-value="sidebarDefaults"
+        unit="px"
+      >
+        <template #leading>
+          <aside class="flex size-full flex-col bg-background-200">
+            <KeepAlive>
+              <SettingsSidebar v-if="inSettings" />
+              <AppSidebar v-else />
+            </KeepAlive>
+          </aside>
+        </template>
+
+        <template #trailing>
+          <PSplitter
+            v-model="rightSizes"
+            v-model:collapsed="rightCollapsed"
+            reverse
+            unit="px"
+            class="secondary-sidebar"
+            :min-size="rightMinSize"
+            :default-value="rightDefaults"
+          >
+            <template #leading>
+              <main class="h-full overflow-x-clip bg-background-100">
+                <RouterView />
+              </main>
+            </template>
+
+            <template #trailing>
+              <AppRightPanel />
+            </template>
+          </PSplitter>
+        </template>
+      </PSplitter>
     </div>
   </PConfigProvider>
 </template>
-
-<style>
-.app-content {
-  zoom: var(--app-zoom, 1);
-}
-
-body .pxd-message {
-  zoom: var(--app-zoom, 1);
-}
-</style>

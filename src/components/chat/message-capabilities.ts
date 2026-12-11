@@ -2,7 +2,7 @@ import type { ChatMessage } from '../../../shared/chat/chat.js'
 import type { Ref } from 'vue'
 import { computed } from 'vue'
 
-export type ListedMessage = ChatMessage | { id: string; kind: 'streaming' }
+type ListedMessage = ChatMessage | { id: string; kind: 'streaming' }
 
 type CapabilityContext = {
   items: Readonly<Ref<readonly ListedMessage[]>>

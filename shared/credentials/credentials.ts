@@ -20,7 +20,7 @@ export const secretScheme = credentialCipher.scheme
 /** Binds the envelope version into the associated data, so a future format cannot read this one. */
 export const secretPurpose = `pilot/credential/${credentialCipher.version}`
 
-export type CredentialEntry = {
+type CredentialEntry = {
   /** Protector that produced `cipher`; an unknown value is reported instead of guessed. */
   scheme: string
   /** Opaque output of the protector. Never logged and never sent to the renderer. */

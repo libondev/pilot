@@ -1,6 +1,8 @@
 /** A Windows editor may save a text file with a BOM; the parser wants the text that follows it. */
 export const stripBom = (text: string) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
 
+export const normalizeLineEndings = (text: string) => text.replace(/\r\n?/g, '\n')
+
 /**
  * The line ending a file already uses, so an edit does not turn the document into mixed endings.
  * CRLF wins only when it is at least half of all breaks, which keeps a mostly-LF file on LF.

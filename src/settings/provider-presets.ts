@@ -14,6 +14,7 @@ export const providerPresets: ProviderPreset[] = [
     baseUrl: 'https://api.openai.com/v1',
     protocol: 'openai-responses',
     auth: 'api-key',
+    imageApi: 'openai-images',
   },
   {
     id: 'anthropic',
@@ -28,6 +29,7 @@ export const providerPresets: ProviderPreset[] = [
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     protocol: 'google-generative-ai',
     auth: 'api-key',
+    imageApi: 'google-images',
   },
   {
     id: 'deepseek',
@@ -82,6 +84,14 @@ export const providerPresets: ProviderPreset[] = [
     baseUrl: 'http://localhost:1234/v1',
     protocol: 'openai-completions',
     auth: 'none',
+  },
+  {
+    id: 'sd-webui',
+    name: 'SD WebUI / Forge',
+    baseUrl: 'http://127.0.0.1:7860',
+    protocol: 'openai-completions',
+    auth: 'none',
+    imageApi: 'sd-webui',
   },
 ]
 

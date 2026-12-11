@@ -34,6 +34,7 @@ import {
   tooltips,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
+import { isNil } from 'pxd/utils/is'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { languages } from './languages.js'
 import { highlightedLinesEffect, lineHighlight } from './line-highlight.js'
@@ -140,7 +141,7 @@ const onPaste = (event: ClipboardEvent, target: EditorView): boolean => {
 
   const replacement = format(pasted)
 
-  if (replacement === undefined) {
+  if (isNil(replacement)) {
     return false
   }
 

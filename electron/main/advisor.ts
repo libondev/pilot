@@ -1,5 +1,6 @@
 import type { Agent } from '../../shared/agents/profile.js'
-import type { NamedRoot } from '../../shared/chat/workspace-roots.js'
+import type { ChatEffortLevel } from '../../shared/chat/chat.js'
+import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type {
   Api,
   AssistantMessage,
@@ -15,12 +16,13 @@ import { contentText } from '@earendil-works/pi-ai'
 import { estimateContextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { compactionSummaryPrefix } from '../../shared/chat/compaction-chain.js'
 import {
-  atEndpointPreset,
   modelRetryOptions,
+  preferredThinkingRequest,
   providerHeaderOverride,
 } from '../../shared/providers/model-runtime.js'
 import { pruneToolResults } from './chat-prune.js'
 import { instructionFiles } from './instructions.js'
+import { logWarn } from './log.js'
 import { providerFetch } from './provider-fetch.js'
 import { instructionsHint } from './system-prompt.js'
 
@@ -32,8 +34,31 @@ const answerLimit = 4000
 /** Room left for the answer when fitting the transcript to the window. */
 const answerReserve = 4000
 
-/** A guidance note, not a second implementation. */
-const maxAnswerTokens = 2000
+const retryNoteOf = (stopReason: AssistantMessage['stopReason']) =>
+  stopReason === 'length'
+    ? 'Your previous response hit the output token limit before producing guidance. Give a short, direct answer now.'
+    : 'Your previous response contained no answer text. State your guidance directly now.'
+
+const fallbackGuidanceOf = (input: {
+  aborted: boolean
+  stopReason: AssistantMessage['stopReason']
+}) => {
+  if (input.aborted || input.stopReason === 'aborted') {
+    return 'The advisor was stopped before producing guidance.'
+  }
+
+  if (input.stopReason === 'length') {
+    return 'The advisor hit the model output token limit before producing guidance.'
+  }
+
+  return 'The advisor returned no guidance.'
+}
+
+const formatGuidance = (answer: string, stopReason: AssistantMessage['stopReason']) => {
+  const noted = stopReason === 'length' ? `${answer}\n\n[output truncated at token limit]` : answer
+
+  return noted.length > answerLimit ? `${noted.slice(0, answerLimit)}… [truncated]` : noted
+}
 
 /** A text-only advisor would reject an image outright; the words around it carry the judgment. */
 const withoutImages = (content: (TextContent | ImageContent)[]): TextContent[] =>
@@ -113,7 +138,7 @@ const fitToWindow = (
   return { messages: [...head, ...kept], trimmed }
 }
 
-export type AdvisorResult = {
+type AdvisorResult = {
   text: string
   /** The advisor saw less than the whole conversation, and its answer may rest on that gap. */
   trimmed: boolean
@@ -128,6 +153,8 @@ export const runAdvisor = async (input: {
   agent?: Agent | null
   models: Models
   model: Model<Api>
+  /** Saved level from the calling chat when the advisor runs on that same model. */
+  effort?: ChatEffortLevel
   sessionId: string
   signal: AbortSignal
 }): Promise<AdvisorResult> => {
@@ -148,63 +175,101 @@ export const runAdvisor = async (input: {
   }
 
   const fitted = fitToWindow(transcript, input.model.contextWindow, input.turns)
+  const questionText = [
+    fitted.trimmed ? 'The oldest part of this conversation was left out.' : '',
+    input.question,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
   const question: UserMessage = {
     role: 'user',
-    content: [
-      fitted.trimmed ? 'The oldest part of this conversation was left out.' : '',
-      input.question,
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
+    content: questionText,
     timestamp: Date.now(),
   }
 
-  const context: Context = {
-    systemPrompt: systemPromptOf(input.roots, input.agent),
-    messages: [...fitted.messages, question],
-  }
+  const systemPrompt = systemPromptOf(input.roots, input.agent)
+  const { model: requestModel, reasoning } = preferredThinkingRequest(input.model, input.effort)
+  const headers = providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers)
 
-  const stream = input.models.streamSimple(atEndpointPreset(input.model), context, {
-    signal: input.signal,
-    // Scoped apart from the main session so the advisor keeps its own cache affinity without
-    // colliding with the main conversation's provider thread state
-    sessionId: `${input.sessionId}:advisor`,
-    fetch: providerFetch,
-    ...modelRetryOptions,
-    maxTokens: Math.min(maxAnswerTokens, input.model.maxTokens),
-    // Advice is read once by the working model, not by a person: it needs judgment, not deliberation
-    reasoning: 'low',
-    ...providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers),
-  })
-  let text = ''
-  let final: AssistantMessage | undefined
+  const ask = async (messages: Message[]) => {
+    const context: Context = { systemPrompt, messages }
+    const stream = input.models.streamSimple(requestModel, context, {
+      signal: input.signal,
+      // Scoped apart from the main session so the advisor keeps its own cache affinity without
+      // colliding with the main conversation's provider thread state
+      sessionId: `${input.sessionId}:advisor`,
+      fetch: providerFetch,
+      ...modelRetryOptions,
+      ...(reasoning ? { reasoning } : {}),
+      ...headers,
+    })
+    let text = ''
+    let final: AssistantMessage | undefined
 
-  for await (const event of stream) {
-    if (event.type === 'text_delta') {
-      text += event.delta
-    } else if (event.type === 'done') {
-      final = event.message
-    } else if (event.type === 'error') {
-      final = event.error
+    for await (const event of stream) {
+      if (event.type === 'text_delta') {
+        text += event.delta
+      } else if (event.type === 'done') {
+        final = event.message
+      } else if (event.type === 'error') {
+        final = event.error
+      }
+    }
+
+    if (!final) {
+      final = await stream.result()
+    }
+
+    if (final.stopReason === 'error') {
+      throw new Error(final.errorMessage ?? 'The advisor request failed.')
+    }
+
+    return {
+      final,
+      text: text.trim() || contentText(final.content).trim(),
     }
   }
 
-  if (!final) {
-    final = await stream.result()
+  const first = await ask([...fitted.messages, question])
+
+  if (first.text) {
+    return {
+      text: formatGuidance(first.text, first.final.stopReason),
+      trimmed: fitted.trimmed,
+    }
   }
 
-  if (final.stopReason === 'error') {
-    throw new Error(final.errorMessage ?? 'The advisor request failed.')
+  let outcome = first.final
+
+  // One recovery round when the first call spent its output on thinking or returned empty text.
+  if (!input.signal.aborted && outcome.stopReason !== 'aborted') {
+    const retryQuestion: UserMessage = {
+      ...question,
+      content: `${questionText}\n\n<system-reminder>${retryNoteOf(outcome.stopReason)}</system-reminder>`,
+    }
+    const retry = await ask([...fitted.messages, retryQuestion])
+
+    if (retry.text) {
+      return {
+        text: formatGuidance(retry.text, retry.final.stopReason),
+        trimmed: fitted.trimmed,
+      }
+    }
+
+    outcome = retry.final
   }
 
-  const answer = text.trim() || contentText(final.content).trim()
-
-  if (!answer) {
-    return { text: 'The advisor returned no guidance.', trimmed: fitted.trimmed }
+  if (!input.signal.aborted && outcome.stopReason !== 'aborted') {
+    logWarn('advisor', 'advisor finished without guidance', {
+      stopReason: outcome.stopReason,
+      model: `${input.model.provider}/${input.model.id}`,
+      outputTokens: outcome.usage.output,
+      reasoningTokens: outcome.usage.reasoning,
+    })
   }
 
   return {
-    text: answer.length > answerLimit ? `${answer.slice(0, answerLimit)}… [truncated]` : answer,
+    text: fallbackGuidanceOf({ aborted: input.signal.aborted, stopReason: outcome.stopReason }),
     trimmed: fitted.trimmed,
   }
 }

@@ -8,10 +8,17 @@ import type {
 } from '../../../shared/hooks/types.js'
 import type { DeepReadonly } from 'vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { messageOf } from '../../../shared/core/guards.js'
 import { isHookHandlerComplete } from '../../../shared/hooks/fields.js'
 import { chatContainers, containerRootsOf, refreshChatState } from '../../composables/chat/state.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
-import {
+import { useHooks } from '../../composables/use-hooks.js'
+import HookEditorModal from './HookEditorModal.vue'
+import SettingRow from './SettingRow.vue'
+import SettingsSection from './SettingsSection.vue'
+
+const { t } = useI18n()
+const {
   clearHookRecords,
   hookLastNotice,
   hookLastRecord,
@@ -23,12 +30,7 @@ import {
   testHook,
   trustHookRoot,
   untrustHookRoot,
-} from '../../composables/use-hooks.js'
-import HookEditorModal from './HookEditorModal.vue'
-import SettingRow from './SettingRow.vue'
-import SettingsSection from './SettingsSection.vue'
-
-const { t } = useI18n()
+} = useHooks()
 const draft = ref<HookConfig>({ version: 1, hooks: {} })
 const localError = ref('')
 const busy = ref(false)
@@ -107,7 +109,7 @@ const persist = async () => {
       hydrate()
     }
   } catch (cause) {
-    localError.value = cause instanceof Error ? cause.message : String(cause)
+    localError.value = messageOf(cause)
   } finally {
     busy.value = false
 

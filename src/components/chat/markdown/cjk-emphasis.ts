@@ -29,21 +29,19 @@ function scanDelims(this: InlineState, start: number, canSplitWord: boolean) {
     return res
   }
 
+  // Run base scanDelims on a minimal (delim + 2) window instead of copying the full paragraph.
   const src = this.src
-  let patched = src
+  const posMax = this.posMax
+  const before = start > 0 ? (fixPrev ? 'a' : src.charAt(prev)) : ''
+  const after = next < posMax ? (fixNext ? 'a' : src.charAt(next)) : ''
+  const localStart = before.length
+  const windowSrc = before + src.slice(start, next) + after
 
-  if (fixNext) {
-    patched = patched.slice(0, next) + 'a' + patched.slice(next + 1)
-  }
-
-  if (fixPrev) {
-    patched = patched.slice(0, prev) + 'a' + patched.slice(prev + 1)
-  }
-
-  this.src = patched
+  this.src = windowSrc
+  this.posMax = windowSrc.length
 
   try {
-    const retried = original.call(this, start, canSplitWord)
+    const retried = original.call(this, localStart, canSplitWord)
 
     return {
       can_open: retried.can_open || res.can_open,
@@ -52,6 +50,7 @@ function scanDelims(this: InlineState, start: number, canSplitWord: boolean) {
     }
   } finally {
     this.src = src
+    this.posMax = posMax
   }
 }
 

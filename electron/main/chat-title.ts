@@ -2,10 +2,10 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { Api, Model, Models } from '@earendil-works/pi-ai'
 import { contentText } from '@earendil-works/pi-ai'
 import { randomUUID } from 'node:crypto'
-import { titleFromPrompt } from '../../shared/chat/chat-title.js'
+import { clipTitle, titleFromPrompt } from '../../shared/chat/chat-title.js'
 import { messageOf } from '../../shared/core/guards.js'
 import {
-  atEndpointPreset,
+  lowestThinkingRequest,
   modelRetryOptions,
   providerHeaderOverride,
 } from '../../shared/providers/model-runtime.js'
@@ -91,27 +91,7 @@ const retryInputFor = (prompt: string, reply?: string) => {
   return parts.filter(Boolean).join('\n\n')
 }
 
-const capped = (text: string) => {
-  const chars = Array.from(text)
-
-  if (chars.length <= maxTitleChars) {
-    return text
-  }
-
-  const cut = chars.slice(0, maxTitleChars).join('')
-  const partial = /[A-Za-z0-9]+$/.exec(cut)
-
-  // The cap landed inside a Latin word: one word fewer reads better than half a word
-  if (
-    partial &&
-    /[A-Za-z0-9]/.test(chars[maxTitleChars]) &&
-    /\s/.test(cut.slice(0, partial.index))
-  ) {
-    return cut.slice(0, partial.index).trim()
-  }
-
-  return cut.trim()
-}
+const capped = (text: string) => clipTitle(text, maxTitleChars)
 
 const tidy = (line: string) =>
   line
@@ -182,6 +162,8 @@ export const suggestChatTitle = async (input: {
   const limit = input.model.maxTokens
   const tokens = Math.min(input.model.reasoning ? thinkingTitleTokens : titleTokens, limit)
 
+  const { model: requestModel, reasoning } = lowestThinkingRequest(input.model)
+
   const ask = async (systemPrompt: string, content: string, maxTokens: number) => {
     const timeout = new AbortController()
     const timer = setTimeout(() => timeout.abort(), requestTimeoutMs)
@@ -189,7 +171,7 @@ export const suggestChatTitle = async (input: {
 
     try {
       return await input.models.completeSimple(
-        atEndpointPreset(input.model),
+        requestModel,
         {
           systemPrompt,
           messages: [{ role: 'user', content, timestamp: Date.now() }],
@@ -200,9 +182,7 @@ export const suggestChatTitle = async (input: {
           sessionId: randomUUID(),
           signal,
           maxTokens,
-          // A title is not a task: an endpoint that thinks by default would spend the budget
-          // reasoning about a one-line caption, and bill for it
-          reasoning: 'low',
+          ...(reasoning ? { reasoning } : {}),
           fetch: providerFetch,
           ...modelRetryOptions,
           ...providerHeaderOverride(input.provider.headers),

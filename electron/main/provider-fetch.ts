@@ -1,3 +1,6 @@
+import type { ProviderFailure } from '../../shared/providers/provider-failure.js'
+import { AppError } from '../../shared/core/app-error.js'
+import { isRecord } from '../../shared/core/guards.js'
 import { logWarn } from './log.js'
 
 /**
@@ -28,24 +31,108 @@ const expiryNoteOf = (expiry: Expiry) =>
     : `no data for ${idleTimeoutMs / 1000}s`
 
 const expiryMessageOf = (expiry: Expiry) =>
-  expiry === 'connect'
-    ? `The provider did not answer within ${connectTimeoutMs / 1000}s.`
-    : `The provider stopped sending data (nothing for ${idleTimeoutMs / 1000}s).`
+  new AppError(expiry === 'connect' ? 'provider.timeout' : 'provider.stopped', {
+    seconds: (expiry === 'connect' ? connectTimeoutMs : idleTimeoutMs) / 1000,
+  }).message
+
+/** An error body is a sentence, not a document; a gateway answering with a page is not worth reading. */
+const maxErrorBodyBytes = 16 * 1024
+
+/** A stalled error body must not hold the failure back; the SDK would see the same stream. */
+const errorBodyTimeoutMs = 3_000
 
 /**
  * Keyed by abort signal: the run engine hands the same signal to its stream and reads the failure back
  * with it, so a reason is never attributed to another request. Nothing expires — a settled run's signal
  * turns to garbage and takes its entry along.
  */
-const failures = new WeakMap<AbortSignal, { url: string; detail: string }>()
+const failures = new WeakMap<AbortSignal, ProviderFailure>()
 
-const remember = (signal: AbortSignal | null | undefined, url: string, detail: string) => {
+const remember = (signal: AbortSignal | null | undefined, failure: ProviderFailure) => {
   if (signal) {
-    failures.set(signal, { url, detail: detail.replace(/\n/g, ' ← ') })
+    failures.set(signal, {
+      ...failure,
+      ...(failure.detail ? { detail: failure.detail.replace(/\n/g, ' ← ') } : {}),
+    })
   }
 }
 
-export const lastNetworkFailure = (signal: AbortSignal) => failures.get(signal)
+export const lastProviderFailure = (signal: AbortSignal) => failures.get(signal)
+
+/**
+ * A failing response's own sentence, read from a clone so the SDK still gets the body it expects. The
+ * status alone cannot say why; the body is where the provider explains it.
+ */
+const errorDetailOf = async (response: Response): Promise<string | undefined> => {
+  let text: string
+
+  try {
+    text = await readErrorBody(response)
+  } catch {
+    return undefined
+  }
+
+  if (!text.trim()) {
+    return undefined
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(text)
+
+    if (!isRecord(parsed)) {
+      return text.trim()
+    }
+
+    const error = isRecord(parsed.error) ? parsed.error : parsed
+    const message =
+      typeof error.message === 'string'
+        ? error.message
+        : typeof parsed.error === 'string'
+          ? parsed.error
+          : ''
+
+    return message.trim() || undefined
+  } catch {
+    return text.replace(/\s+/g, ' ').trim().slice(0, 300) || undefined
+  }
+}
+
+const readErrorBody = async (response: Response): Promise<string> => {
+  const body = response.clone().body
+
+  if (!body) {
+    return ''
+  }
+
+  const reader = body.getReader()
+  const parts: Uint8Array[] = []
+  let size = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  try {
+    const expired = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), errorBodyTimeoutMs)
+    })
+
+    while (size < maxErrorBodyBytes) {
+      const chunk = await Promise.race([reader.read(), expired])
+
+      if (!chunk || chunk.done) {
+        break
+      }
+
+      parts.push(chunk.value)
+      size += chunk.value.byteLength
+    }
+  } catch {
+    return ''
+  } finally {
+    clearTimeout(timer)
+    await reader.cancel().catch(() => undefined)
+  }
+
+  return Buffer.concat(parts).subarray(0, maxErrorBodyBytes).toString('utf8')
+}
 
 /** One line per link of the cause chain, outermost first, so the log reads top-down. */
 const detailOf = (error: unknown): string => {
@@ -82,7 +169,7 @@ const timedOut = (signal: AbortSignal | undefined, url: string, expiry: Expiry) 
   const note = expiryNoteOf(expiry)
 
   logWarn('provider', `the request to ${url} timed out`, note)
-  remember(signal, url, note)
+  remember(signal, { url, detail: note })
 
   return new Error(expiryMessageOf(expiry))
 }
@@ -166,7 +253,7 @@ const watchStream = (
         if (!isAbort(error)) {
           const detail = detailOf(error)
           logWarn('provider', `the response stream from ${url} broke mid-flight`, detail)
-          remember(signal, url, detail)
+          remember(signal, { url, detail })
         }
 
         controller.error(error)
@@ -223,7 +310,7 @@ export const providerFetch: typeof fetch = async (input, init) => {
     if (!isAbort(error)) {
       const detail = detailOf(error)
       logWarn('provider', `the request to ${url} never connected`, detail)
-      remember(caller, url, detail)
+      remember(caller, { url, detail })
     }
 
     throw error
@@ -240,6 +327,17 @@ export const providerFetch: typeof fetch = async (input, init) => {
       : response.status
 
     logWarn('provider', `the provider answered ${status} for ${url}`)
+
+    // The status says a request failed; the body says why. Reading a clone leaves the original to the
+    // SDK.
+    const detail = await errorDetailOf(response)
+
+    remember(caller, {
+      url,
+      status: response.status,
+      ...(response.statusText ? { statusText: response.statusText } : {}),
+      ...(detail ? { detail } : {}),
+    })
   }
 
   return watchStream(response, url, caller, watchdog)

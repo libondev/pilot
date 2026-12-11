@@ -11,7 +11,8 @@ export type NamedRoot = {
 }
 
 /** The label a workspace file gave the folder, else the folder's own name. */
-const labelOf = (root: WorkspaceRoot) => root.name?.trim() || fileNameOf(root.path) || root.path
+export const workspaceRootLabel = (root: WorkspaceRoot) =>
+  root.name?.trim() || fileNameOf(root.path) || root.path
 
 /**
  * A repeated label gets a number; a prefix matching two folders resolves to neither of them on purpose.
@@ -21,7 +22,7 @@ export const nameWorkspaceRoots = (roots: readonly WorkspaceRoot[]): NamedRoot[]
   const named: NamedRoot[] = []
 
   for (const root of roots) {
-    const label = labelOf(root)
+    const label = workspaceRootLabel(root)
     let unique = label
     let suffix = 2
 

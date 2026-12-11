@@ -31,7 +31,6 @@ export const settingsKeys = {
   chat: {
     defaultModel: 'chat.defaultModel',
     efforts: 'chat.efforts',
-    sendMode: 'chat.sendMode',
     // The agent the last new chat was started in; empty is the built-in behaviour
     agent: 'chat.agent',
     // Warn before a model switch rebuilds the cache on a conversation with history
@@ -45,6 +44,8 @@ export const settingsKeys = {
     titleModel: 'chat.titleModel',
     // The empty conversation each workspace is on its way to, so its URL survives a reload
     drafts: 'chat.drafts',
+    // The workspaces the user pinned, in the order they were pinned in
+    pinnedWorkspaces: 'chat.pinnedWorkspaces',
   },
   tools: {
     // Only the overrides are stored: a tool whose id is absent keeps its own default

@@ -12,6 +12,50 @@ export const usageOf = (message: AssistantMessage): ChatUsage => ({
   totalTokens: message.usage.totalTokens,
 })
 
+const hasTotals = (totals: ChatUsage['totals'] | undefined) =>
+  totals !== undefined &&
+  (totals.input > 0 ||
+    totals.cacheRead > 0 ||
+    totals.cacheWrite > 0 ||
+    totals.output > 0 ||
+    (totals.requests?.length ?? 0) > 0)
+
+/**
+ * Uses the newest measured request rather than a zero-usage aborted tail, while preserving side-call
+ * totals when the reply's own request never reported a prompt.
+ */
+export const replyUsageOf = (input: {
+  measured?: AssistantMessage
+  totals?: ChatUsage['totals']
+  fixed?: PromptSizes
+  requests?: number
+  earlier?: ChatUsage
+}): ChatUsage | undefined => {
+  if (input.measured) {
+    const base: ChatUsage = {
+      ...usageOf(input.measured),
+      ...(input.totals ? { totals: { ...input.totals } } : {}),
+    }
+
+    return withEarlierTotals(withContextBreakdown(base, input.fixed, input.requests), input.earlier)
+  }
+
+  if (hasTotals(input.totals)) {
+    const base: ChatUsage = {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      totals: { ...input.totals! },
+    }
+
+    return withEarlierTotals(base, input.earlier)
+  }
+
+  return input.earlier
+}
+
 /** Only the declarations reach the wire; the tool objects also carry executable code. */
 export const estimateToolsTokens = (tools: readonly Tool[]) =>
   estimateTextTokens(JSON.stringify(tools.map(toToolDeclaration)))
@@ -79,25 +123,18 @@ const sumContext = (a: ChatUsageContext, b: ChatUsageContext): ChatUsageContext 
   messages: a.messages + b.messages,
 })
 
-/**
- * A continued reply's row already holds the rounds of the answer it extends; the totals describe
- * every request the reply made, so the earlier ones are added, while the last-request fields stay
- * those of the request that just finished. A row stored before rounds were summed has no totals, and
- * its own fields are the fallback the reader uses too.
- */
 export const withEarlierTotals = (
   usage: ChatUsage | undefined,
   earlier: ChatUsage | undefined,
 ): ChatUsage | undefined => {
-  const prior = earlier?.totals ?? earlier
-  // From the totals alone: a row from before rounds were summed never split image output out
-  const priorImages = earlier?.totals?.imageOutput
+  const prior = earlier?.totals
+  const priorImages = prior?.imageOutput
 
   if (!usage?.totals || !prior) {
     return usage
   }
 
-  const requests = [...(earlier?.totals?.requests ?? []), ...(usage.totals.requests ?? [])]
+  const requests = [...(prior.requests ?? []), ...(usage.totals.requests ?? [])]
 
   return {
     ...usage,

@@ -9,7 +9,6 @@ import Icons from 'unplugin-icons/vite'
 import Components from 'unplugin-vue-components/vite'
 import { electronSimple } from 'vite-plugin-electron/multi-env'
 import { notBundle } from 'vite-plugin-electron/plugin'
-import Layouts from 'vite-plugin-vue-layouts-next'
 import { defineConfig, lazyPlugins } from 'vite-plus'
 import VueRouter from 'vue-router/vite'
 import { modelCatalog } from './build/model-catalog.js'
@@ -102,12 +101,15 @@ export default defineConfig(({ command }) => {
         caseSensitive: true,
         dts: 'src/types/typed-router.d.ts',
       }),
-      Vue(),
+      Vue({
+        template: {
+          compilerOptions: {
+            isCustomElement: (tag) => tag === 'webview',
+          },
+        },
+      }),
       VueI18n({
         include: ['src/locales/**'],
-      }),
-      Layouts({
-        dts: 'src/types/layouts.d.ts',
       }),
       Tailwindcss(),
       modelCatalog(),
@@ -161,6 +163,15 @@ export default defineConfig(({ command }) => {
         },
       }),
     ]),
+    optimizeDeps: {
+      // The pi-* barrels pull in whole module graphs (pi-coding-agent alone is ~1.7s unbundled);
+      // prebundling them once pays that in dev/test startup instead of on every test file import.
+      include: [
+        '@earendil-works/pi-coding-agent',
+        '@earendil-works/pi-ai',
+        '@earendil-works/pi-agent-core',
+      ],
+    },
     build: {
       rolldownOptions: {
         output: {

@@ -23,13 +23,13 @@ import {
   createModelRuntime,
   providerHeaderOverride,
 } from '../../shared/providers/model-runtime.js'
-import { providerFailureOf } from '../../shared/providers/provider-failure.js'
+import { providerFailureText } from '../../shared/providers/provider-failure.js'
 import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
 import { emitConfigChange } from './hooks/emit.js'
 import { listProviderModels, parseModelListRequest } from './model-provider-list.js'
-import { providerFetch } from './provider-fetch.js'
+import { lastProviderFailure, providerFetch } from './provider-fetch.js'
 
 let store: FileStore<ModelProvider[]> | undefined
 
@@ -227,22 +227,29 @@ const testProviderById = async (id: string): Promise<ModelProviderTestResult> =>
     if (controller.signal.aborted) {
       return {
         ok: false,
-        message: `No answer within ${probeTimeoutMs / 1000}s.`,
-        reason: 'timeout',
+        message: new AppError('provider.timeout', { seconds: probeTimeoutMs / 1000 }).message,
       }
     }
 
     if (final.stopReason === 'error') {
-      const message = final.errorMessage ?? 'The provider rejected the request.'
-
-      return { ok: false, message, reason: providerFailureOf(message) }
+      return {
+        ok: false,
+        message: providerFailureText({
+          ...lastProviderFailure(controller.signal),
+          message: final.errorMessage ?? new AppError('provider.rejected').message,
+        }),
+      }
     }
 
     return { ok: true, model: definition.name || definition.id, ms: Date.now() - started }
   } catch (error) {
-    const message = messageOf(error)
-
-    return { ok: false, message, reason: providerFailureOf(message) }
+    return {
+      ok: false,
+      message: providerFailureText({
+        ...lastProviderFailure(controller.signal),
+        message: messageOf(error),
+      }),
+    }
   } finally {
     clearTimeout(timer)
   }

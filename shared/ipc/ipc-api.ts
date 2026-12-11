@@ -14,6 +14,7 @@ import type {
   ChatLimitDecision,
   ChatModelRef,
   ChatPromptInfo,
+  ChatQueuedPromptContent,
   ChatRollbackOutcome,
   ChatRollbackPreview,
   ChatRollbackRestore,
@@ -77,8 +78,8 @@ export type BrowserPanelState = {
   canShare: boolean
 }
 
-/** Where the panel's page area is, in the window's own coordinates. */
-export type BrowserBounds = { x: number; y: number; width: number; height: number }
+/** Shared by main process (`will-attach-webview` / `session`) and renderer (`<webview partition>`). */
+export const browserPartition = 'persist:pilot-browser'
 
 /** The "before" side of a turn's diff, read from the checkpoint the turn left behind. */
 export type TurnFileBefore = {
@@ -127,11 +128,12 @@ export type ElectronApi = {
     select: (tab: string) => Promise<BrowserPanelState>
     close: (tab: string) => Promise<BrowserPanelState>
     share: (tab: string) => Promise<BrowserPanelState>
-    /** The page area's rectangle, or null when the panel is hidden. */
-    setBounds: (bounds: BrowserBounds | null) => void
+    /** Binds a mounted `<webview>` guest `WebContents` id to its main-process tab. */
+    attach: (tab: string, webContentsId: number) => void
+    /** Whether the browser panel is currently on screen, used to track background guest tabs. */
+    setVisible: (visible: boolean) => void
     onState: (callback: (state: BrowserPanelState) => void) => () => void
     onReveal: (callback: (tab: string) => void) => () => void
-    onConceal: (callback: () => void) => () => void
   }
   cli: {
     status: () => Promise<boolean>
@@ -338,6 +340,26 @@ export type ElectronApi = {
       images: readonly ChatImage[],
       display?: string,
     ) => Promise<ChatSessionState>
+    /** Queues a prompt for the run in flight to end; starts it at once when the conversation is idle. */
+    enqueue: (
+      id: string,
+      text: string,
+      images: readonly ChatImage[],
+      display?: string,
+    ) => Promise<void>
+    /** Stops the run and puts the prompt before anything already queued, then sends it. Answers whether a
+     * run took the stop, so the page can show it waiting for its thought. */
+    interject: (
+      id: string,
+      text: string,
+      images: readonly ChatImage[],
+      display?: string,
+    ) => Promise<boolean>
+    removeQueued: (id: string, promptId: string) => Promise<void>
+    /** Removes a queued prompt and hands it back with its pictures, for the box to edit. */
+    takeQueued: (id: string, promptId: string) => Promise<ChatQueuedPromptContent | null>
+    /** Sends one queued prompt next; answers whether a run took the stop. */
+    sendQueuedNow: (id: string, promptId: string) => Promise<boolean>
     regenerate: (id: string) => Promise<ChatSessionState>
     continueReply: (id: string) => Promise<ChatSessionState>
     /** Moves a reply to the archived answer before (-1) or after (1) it. */
@@ -363,14 +385,9 @@ export type ElectronApi = {
     rollbackPreview: (id: string, messageId: string) => Promise<ChatRollbackPreview | null>
     /**
      * `before` is null for a created file, the result null when retention dropped the snapshot, and
-     * `changedLater` when the file moved on. `base: 'head'` asks for HEAD instead.
+     * `changedLater` when the file moved on.
      */
-    turnBefore: (
-      id: string,
-      seq: number,
-      path: string,
-      base?: 'head',
-    ) => Promise<TurnFileBefore | null>
+    turnBefore: (id: string, seq: number, path: string) => Promise<TurnFileBefore | null>
     /**
      * Stops the run in flight; `false` when no run took it. `afterThinking` lets the thought being
      * written finish, keeping a replayable thinking block.
@@ -404,7 +421,6 @@ export type ElectronApi = {
     unarchive: (id: string) => Promise<void>
     /** Copies a conversation — whole, or up to a message when `untilSeq` is given (a fork). */
     duplicate: (id: string, untilSeq?: number) => Promise<{ id: string }>
-    /** Deletes a conversation and its messages for good. The renderer only offers this once archived. */
     deleteChat: (id: string) => Promise<void>
     onEvent: (callback: (event: ChatEvent) => void) => () => void
   }

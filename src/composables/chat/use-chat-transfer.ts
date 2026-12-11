@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
+import { requestError } from './state.js'
 
 type ChatTransferContext = {
   /** The conversation the header acts on: the route's, or the open draft's once it has one. */
@@ -15,7 +16,6 @@ export const useChatTransfer = ({ sessionId }: ChatTransferContext) => {
   const { t } = useI18n()
   const { copyText } = useCopyClick()
 
-  const menuError = ref('')
   const exporting = ref(false)
   const importing = ref(false)
 
@@ -26,12 +26,12 @@ export const useChatTransfer = ({ sessionId }: ChatTransferContext) => {
       return
     }
 
-    menuError.value = ''
+    requestError.value = ''
 
     try {
       await copyText(id)
     } catch (cause) {
-      menuError.value = errorText(cause)
+      requestError.value = errorText(cause)
     }
   }
 
@@ -42,13 +42,13 @@ export const useChatTransfer = ({ sessionId }: ChatTransferContext) => {
       return
     }
 
-    menuError.value = ''
+    requestError.value = ''
     exporting.value = true
 
     try {
       await electronApi?.chat.exportChat(id)
     } catch (cause) {
-      menuError.value = errorText(cause)
+      requestError.value = errorText(cause)
     } finally {
       exporting.value = false
     }
@@ -59,7 +59,7 @@ export const useChatTransfer = ({ sessionId }: ChatTransferContext) => {
       return
     }
 
-    menuError.value = ''
+    requestError.value = ''
     importing.value = true
 
     try {
@@ -69,11 +69,11 @@ export const useChatTransfer = ({ sessionId }: ChatTransferContext) => {
         await router.push(`/sessions/${id}`)
       }
     } catch (cause) {
-      menuError.value = errorText(cause)
+      requestError.value = errorText(cause)
     } finally {
       importing.value = false
     }
   }
 
-  return { menuError, exporting, importing, copySessionId, exportChat, importChat }
+  return { exporting, importing, copySessionId, exportChat, importChat }
 }

@@ -126,6 +126,66 @@ describe('listProviderModels', () => {
     expect(models).toEqual([{ id: 'limits' }])
   })
 
+  it('reads the limits in each shape a listing declares them', async () => {
+    const { fetch } = fetchThat(() =>
+      Response.json({
+        data: [
+          {
+            id: 'routed',
+            context_length: 200_000,
+            top_provider: { context_length: 131_072, max_completion_tokens: 16_384 },
+          },
+          { id: 'nominal', context_length: 262_144, max_completion_tokens: 32_768 },
+          { id: 'vllm', max_model_len: 65_536 },
+          { id: 'catalog-shape', limit: { context: 100_000, output: 8192 } },
+          { id: 'stringy', context_length: '32768' },
+          { id: 'zeroed', context_length: 0, limit: { context: 0, output: -1 } },
+          { id: 'plain' },
+        ],
+      }),
+    )
+
+    const models = await modelsOf(await listProviderModels(openAiRequest, 'secret', fetch))
+
+    expect(models).toEqual([
+      { id: 'catalog-shape', contextWindow: 100_000, maxTokens: 8192 },
+      { id: 'nominal', contextWindow: 262_144, maxTokens: 32_768 },
+      { id: 'plain' },
+      { id: 'routed', contextWindow: 131_072, maxTokens: 16_384 },
+      { id: 'stringy', contextWindow: 32_768 },
+      { id: 'vllm', contextWindow: 65_536 },
+      { id: 'zeroed' },
+    ])
+  })
+
+  it('reads the Google token limits', async () => {
+    const { fetch } = fetchThat(() =>
+      Response.json({
+        models: [
+          {
+            name: 'models/gemini-a',
+            inputTokenLimit: 1_048_576,
+            outputTokenLimit: 65_536,
+          },
+        ],
+      }),
+    )
+
+    const models = await modelsOf(
+      await listProviderModels(
+        {
+          ...openAiRequest,
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+          protocol: 'google-generative-ai',
+        },
+        'secret',
+        fetch,
+      ),
+    )
+
+    expect(models).toEqual([{ id: 'gemini-a', contextWindow: 1_048_576, maxTokens: 65_536 }])
+  })
+
   it('lets a custom header replace the protocol one without a case clash', async () => {
     const { fetch, calls } = fetchThat(() => Response.json({ data: [] }))
 
@@ -213,7 +273,7 @@ describe('listProviderModels', () => {
 
     const result = await listProviderModels(openAiRequest, 'wrong', fetch)
 
-    expect(result).toMatchObject({ ok: false, reason: 'auth' })
+    expect(result).toMatchObject({ ok: false })
     expect(result.ok === false ? result.message : '').toContain('401 Unauthorized')
   })
 
@@ -250,7 +310,7 @@ describe('listProviderModels', () => {
       fetch,
     )
 
-    expect(result).toMatchObject({ ok: false, reason: 'auth' })
+    expect(result).toMatchObject({ ok: false })
     expect(calls).toHaveLength(1)
   })
 
@@ -262,7 +322,7 @@ describe('listProviderModels', () => {
 
     const result = await listProviderModels(openAiRequest, 'secret', hanging, 5)
 
-    expect(result).toMatchObject({ ok: false, reason: 'timeout' })
+    expect(result).toMatchObject({ ok: false })
   })
 
   it('holds one deadline across pages instead of restarting it', async () => {
@@ -286,7 +346,7 @@ describe('listProviderModels', () => {
       50,
     )
 
-    expect(result).toMatchObject({ ok: false, reason: 'timeout' })
+    expect(result).toMatchObject({ ok: false })
   })
 
   it('refuses a body larger than a listing could be', async () => {
@@ -296,6 +356,144 @@ describe('listProviderModels', () => {
 
     const result = await listProviderModels(openAiRequest, 'secret', fetch)
 
-    expect(result).toMatchObject({ ok: false, reason: 'endpoint' })
+    expect(result).toMatchObject({ ok: false })
+  })
+})
+
+describe('unrecognized thinking shape report', () => {
+  const reportedWhile = async (run: () => Promise<void>) => {
+    const lines: string[] = []
+    const originalWarn = console.info
+    console.info = (line: string) => lines.push(String(line))
+
+    try {
+      await run()
+    } finally {
+      console.info = originalWarn
+    }
+
+    return lines.filter((line) => line.includes('unrecognized thinking shape'))
+  }
+
+  it('says nothing for a listing whose shape is read', async () => {
+    const { fetch } = fetchThat(() =>
+      Response.json({
+        data: [
+          { id: 'a', reasoning: { mandatory: true, default_effort: 'max' } },
+          { id: 'b', capabilities: { reasoning: { default: { type: 'effort', value: 'high' } } } },
+          { id: 'c', effort: { default_level: 'low' } },
+        ],
+      }),
+    )
+
+    const reported = await reportedWhile(async () => {
+      await listProviderModels(openAiRequest, 'secret', fetch)
+    })
+
+    expect(reported).toEqual([])
+  })
+
+  it('says nothing for a listing that names no preset at all', async () => {
+    const { fetch } = fetchThat(() =>
+      Response.json({
+        data: [
+          { id: 'a', reasoning: true },
+          { id: 'b', id2: 'x' },
+        ],
+      }),
+    )
+
+    const reported = await reportedWhile(async () => {
+      await listProviderModels(openAiRequest, 'secret', fetch)
+    })
+
+    expect(reported).toEqual([])
+  })
+
+  it('reports a thinking shape no reader recognizes', async () => {
+    const { fetch } = fetchThat(() =>
+      Response.json({
+        data: [{ id: 'a', thinking_preset: { level: 'ultra', enabled: true } }],
+      }),
+    )
+
+    const reported = await reportedWhile(async () => {
+      await listProviderModels(openAiRequest, 'secret', fetch)
+    })
+
+    expect(reported).toHaveLength(1)
+    expect(reported[0]).toContain('thinking_preset:{level,enabled}')
+    expect(reported[0]).toContain('thinking_preset.level:string=')
+  })
+})
+
+describe('default thinking level', () => {
+  it('keeps the default each gateway declares, and leaves the rest alone', async () => {
+    const { fetch } = fetchThat(() =>
+      Response.json({
+        data: [
+          { id: 'a', reasoning: { default_effort: 'max' } },
+          { id: 'b', capabilities: { reasoning: { default: { type: 'effort', value: 'high' } } } },
+          { id: 'c', effort: { default_level: 'low' } },
+          { id: 'd', reasoning: { mandatory: true } },
+          { id: 'e' },
+        ],
+      }),
+    )
+
+    const models = await modelsOf(await listProviderModels(openAiRequest, 'secret', fetch))
+
+    expect(models).toEqual([
+      { id: 'a', defaultThinkingLevel: 'max' },
+      { id: 'b', defaultThinkingLevel: 'high' },
+      { id: 'c', defaultThinkingLevel: 'low' },
+      { id: 'd' },
+      { id: 'e' },
+    ])
+  })
+})
+
+describe('declared thinking levels', () => {
+  it('carries the stops a listing declares next to the default', async () => {
+    const { fetch } = fetchThat(() =>
+      Response.json({
+        data: [
+          {
+            id: 'a',
+            reasoning: {
+              supported_efforts: ['max', 'high', 'medium', 'none'],
+              default_effort: 'medium',
+            },
+          },
+        ],
+      }),
+    )
+
+    const models = await modelsOf(await listProviderModels(openAiRequest, 'secret', fetch))
+
+    expect(models).toEqual([
+      { id: 'a', thinkingLevels: ['off', 'medium', 'high', 'max'], defaultThinkingLevel: 'medium' },
+    ])
+  })
+
+  it('drops the default of a model that says it does not think by default', async () => {
+    const { fetch } = fetchThat(() =>
+      Response.json({
+        data: [
+          {
+            id: 'opus-4.8',
+            reasoning: {
+              default_enabled: false,
+              default_effort: 'medium',
+              supported_efforts: ['low'],
+            },
+          },
+        ],
+      }),
+    )
+
+    const models = await modelsOf(await listProviderModels(openAiRequest, 'secret', fetch))
+
+    expect(models).toEqual([{ id: 'opus-4.8', thinkingLevels: ['low'] }])
   })
 })

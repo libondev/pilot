@@ -339,6 +339,14 @@ const liveContainerId = (db: DatabaseSync, id: string) =>
     ? id
     : defaultChatContainerId
 
+export const readChatContainer = (id: string): ChatContainer | undefined => {
+  const row = chatDatabase()
+    .prepare(`select ${containerColumns} from containers where id = ?`)
+    .get(assertContainerId(id)) as ContainerRow | undefined
+
+  return row ? containerOf(row) : undefined
+}
+
 export const listChatContainers = (): ChatContainer[] =>
   (
     chatDatabase()
@@ -401,10 +409,9 @@ export const removeChatContainer = (id: string) =>
       return
     }
 
-    db.prepare('update sessions set container_id = ? where container_id = ?').run(
-      defaultChatContainerId,
-      containerId,
-    )
+    db.prepare(
+      'update sessions set container_id = ?, system_prompt = null, prompt_stamp = null where container_id = ?',
+    ).run(defaultChatContainerId, containerId)
     db.prepare('update drafts set container_id = ? where container_id = ?').run(
       defaultChatContainerId,
       containerId,
@@ -452,16 +459,22 @@ const editableContainer = (id: string) => {
   return row
 }
 
-/** The file a workspace was imported from is never rewritten; its roots live here once imported. */
-const writeRoots = (row: ContainerRow, roots: WorkspaceRoot[]): ChatContainer => {
-  const stored = { ...row, roots: JSON.stringify(roots) }
+const writeRoots = (row: ContainerRow, roots: WorkspaceRoot[]): ChatContainer =>
+  transaction(() => {
+    const db = chatDatabase()
+    const stored = { ...row, roots: JSON.stringify(roots) }
 
-  chatDatabase()
-    .prepare('update containers set roots = ?, updated_at = ? where id = ?')
-    .run(stored.roots, new Date().toISOString(), row.id)
+    db.prepare('update containers set roots = ?, updated_at = ? where id = ?').run(
+      stored.roots,
+      new Date().toISOString(),
+      row.id,
+    )
+    db.prepare(
+      'update sessions set system_prompt = null, prompt_stamp = null where container_id = ?',
+    ).run(row.id)
 
-  return containerOf(stored)
-}
+    return containerOf(stored)
+  })
 
 /** A folder joins the workspace; one already listed is left as it is. */
 export const addChatContainerRoot = (id: string, root: WorkspaceRoot): ChatContainer => {
@@ -674,15 +687,6 @@ export const readSessionTitleAuto = (id: string): boolean | undefined => {
     .get(assertSessionId(id)) as { title_auto: number } | undefined
 
   return row ? row.title_auto === 1 : undefined
-}
-
-/** Just the timestamp a transcript export keys its cache on; no message rows are read. */
-export const sessionUpdatedAt = (id: string): string | undefined => {
-  const row = chatDatabase()
-    .prepare('select updated_at from sessions where id = ?')
-    .get(assertSessionId(id)) as { updated_at: string } | undefined
-
-  return row?.updated_at
 }
 
 /** Its parts exist before the run ends, which is what a live window reads. */
@@ -970,7 +974,13 @@ export const readSessionPromptStamp = (id: string): string | null => {
   return row?.prompt_stamp ?? null
 }
 
-/** Only legal while the conversation has no run in flight. */
+/**
+ * Only legal while the conversation has no run in flight. The one invalidation entry for frozen
+ * context: any write that changes what the frozen columns were built from (agent switch, container
+ * move) must call this in the same transaction, or the next run replays a stale prefix silently.
+ * Model/effort swaps deliberately do not call it — they do not change the tool snapshot, and the
+ * prompt stamp already rebuilds a stale system prompt.
+ */
 export const clearSessionFrozenContext = (id: string) => {
   chatDatabase()
     .prepare(
@@ -1998,6 +2008,7 @@ export const beginRegenerateRun = (input: { sessionId: string; runId: string }) 
          where id = ? and session_id = ?`,
     ).run(now, index, count, sessionId, sessionId, last.id, sessionId)
 
+    db.prepare('update messages set finished = 0 where id = ?').run(last.id)
     db.prepare('insert into runs (id, session_id, message_id, started_at) values (?, ?, ?, ?)').run(
       input.runId,
       sessionId,
@@ -2097,6 +2108,7 @@ export const beginContinueRun = (input: { sessionId: string; runId: string }) =>
 
     const now = new Date().toISOString()
 
+    db.prepare('update messages set finished = 0 where id = ?').run(last.id)
     db.prepare('insert into runs (id, session_id, message_id, started_at) values (?, ?, ?, ?)').run(
       input.runId,
       sessionId,
@@ -2106,12 +2118,13 @@ export const beginContinueRun = (input: { sessionId: string; runId: string }) =>
 
     touchSession(db, sessionId)
 
-    // So the reply keeps one set of totals and one rate across both halves of its text
+    // So the reply keeps one set of totals, one rate and one duration across both halves of its text
     return {
       replyId: last.id,
       parts: parseChatParts(last.parts) ?? [],
       usage: usageOf(last),
       ...(typeof last.response_ms === 'number' ? { responseMs: last.response_ms } : {}),
+      ...(typeof last.duration_ms === 'number' ? { durationMs: last.duration_ms } : {}),
     }
   })
 
@@ -2244,21 +2257,22 @@ export const startSession = (input: StartSessionInput) => {
  * A tool output or a thinking block never reaches the transcript, so this is where the text lives and
  * what lets a recovered reply show its steps. Replaced whole.
  */
-export const saveReplyParts = (runId: string, parts: readonly ChatPart[]) => {
-  const db = chatDatabase()
-  const row = db.prepare('select message_id from runs where id = ?').get(runId) as
-    | { message_id: string }
-    | undefined
+export const saveReplyParts = (runId: string, parts: readonly ChatPart[]) =>
+  transaction(() => {
+    const db = chatDatabase()
+    const row = db.prepare('select message_id from runs where id = ?').get(runId) as
+      | { message_id: string }
+      | undefined
 
-  if (!row) {
-    return
-  }
+    if (!row) {
+      return
+    }
 
-  db.prepare('update messages set parts = ? where id = ?').run(
-    storeParts(db, row.message_id, parts, 'merge'),
-    row.message_id,
-  )
-}
+    db.prepare('update messages set parts = ? where id = ?').run(
+      storeParts(db, row.message_id, parts, 'merge'),
+      row.message_id,
+    )
+  })
 
 /**
  * Written at every round boundary: the transcript is the history the next turn replays, never rebuilt
