@@ -80,3 +80,14 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           # Re-running a job after the release went out must replace its asset instead of skipping it.
           EP_GH_IGNORE_TIME: 'true'
+
+      # electron-builder creates the release with an empty body. The squash commit on main is the
+      # release's changelog, so its body is what readers get. Every leg writes it, which keeps the
+      # notes correct when a single platform job is re-run.
+      - name: Publish the release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git log -1 --format=%B | sed '1d' | sed '/./,$!d' > release-notes.md
+          gh release edit "$GITHUB_REF_NAME" --notes-file release-notes.md

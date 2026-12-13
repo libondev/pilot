@@ -72,13 +72,16 @@ EOF
 
 ### Commit message
 
-The squash commit is the release's only changelog entry, so it is written in English — always, whatever language the conversation uses.
+The squash commit is the release's changelog: its body is published verbatim as the GitHub release notes, so it is written as Markdown, in English — always, whatever language the conversation uses.
 
 - Subject: `feat: Pilot <version>`.
-- Body: two sections, `New` and `Changed`, one line each per user-visible feature or area that moved. Group by what a user gets, not by commit, file or branch.
-- Aim for 8-12 lines. Skip `chore: wip` history, internal renames with no user effect, and anything already described by a neighbouring line.
+- First paragraph: one sentence on what the release is.
+- Then `### New` and `### Changed`, one bullet each per user-visible feature or area that moved. Group by what a user gets, not by commit, file or branch.
+- Aim for 8-12 bullets. Skip `chore: wip` history, internal renames with no user effect, and anything already described by a neighbouring bullet.
 - Add a trailing note only for a real exception: a skipped platform, a known limitation, a branch reconciliation done for this release.
 - Keep it accurate against `git diff --stat main dev`: a feature the release does not contain must not appear.
+
+`release.yml` drops the subject line and pushes the rest with `gh release edit --notes-file`, on every platform leg, so a re-run job also restores the notes. Editing the notes on GitHub by hand is lost at the next release.
 
 ## 4. Tag and publish
 
@@ -88,6 +91,8 @@ git push origin main v0.1.0
 ```
 
 Watch the `Release` workflow. Two guards stop it before building: the tag must be `v` plus `package.json.version`, and no dependency may use `link:` or `file:`.
+
+When it finishes, the release page carries the installers and the notes taken from the squash commit. Confirm both before calling the release done.
 
 ## 5. Back to development
 
