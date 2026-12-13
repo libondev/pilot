@@ -33,6 +33,7 @@ export default defineConfig(({ command }) => {
     'release',
     'node_modules',
     '.vscode',
+    '.pxd',
     '*.md',
     'src/types/*.ts',
   ]
