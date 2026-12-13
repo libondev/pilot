@@ -36,6 +36,21 @@ describe('linkFilePath', () => {
     expect(linkFilePath('\\\\server\\share\\report.md', roots)).toBe('//server/share/report.md')
   })
 
+  it('keeps a drive path an answer wrote with a leading slash', () => {
+    expect(linkFilePath('/E:/work/pilot/electron/main.ts', roots)).toBe(
+      'E:/work/pilot/electron/main.ts',
+    )
+  })
+
+  it('drops the location a citation adds', () => {
+    expect(linkFilePath('tool-test/retest-report.md:12:3', roots)).toBe(
+      'E:/work/pilot/tool-test/retest-report.md',
+    )
+    expect(linkFilePath('/E:/work/pilot/electron/main.ts:545', roots)).toBe(
+      'E:/work/pilot/electron/main.ts',
+    )
+  })
+
   it('keeps a posix absolute path only under posix roots', () => {
     const posix: WorkspaceRoot[] = [{ path: '/home/me/project', name: null }]
 

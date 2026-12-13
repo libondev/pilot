@@ -16,6 +16,15 @@ const isPosixAbsolute = /^\/(?!\/)/
 /** The usual normaliser drops an empty first part, and the double slash is the network host. */
 const normaliseNetwork = (path: string) => `//${pathSegmentsOf(path).join('/')}`
 
+/** A location is part of a citation, not of the file: `src/a.ts:42` opens `src/a.ts`. */
+const location = /:\d+(?::\d+)?$/
+
+/** A drive path an answer wrote with a leading slash is still that drive: `/E:/dir` is `E:/dir`, not
+ * a path inside the workspace. */
+const strayLeadingSlash = /^\/([a-z]:[\\/])/i
+
+export const withoutLocation = (value: string) => value.replace(location, '')
+
 /** One spelling for the tab key and its title, so `./src/a.ts` and `src/a.ts` are one file; a leading
  * part is kept, which is how an absolute path survives untouched. */
 const normalise = (path: string) =>
@@ -80,7 +89,7 @@ export const fileUrlOf = (path: string): string => {
  * answer may prefix a path with a root's label (`frontend/src/app.ts`), so the label is tried first
  * and the container's first root is the fallback. */
 export const linkFilePath = (href: string, roots: readonly WorkspaceRoot[]): string => {
-  const value = href.trim()
+  const value = withoutLocation(href.trim()).replace(strayLeadingSlash, '$1')
 
   if (!value || value.startsWith('#') || value.startsWith('//')) {
     return ''

@@ -37,6 +37,22 @@ describe('linkTargetOf', () => {
     })
   })
 
+  it('opens a cited file once, without doubling the workspace root', () => {
+    expect(linkTargetOf('/E:/work/pilot/electron/main.ts:545', roots)).toEqual({
+      kind: 'file',
+      path: 'E:/work/pilot/electron/main.ts',
+      href: 'file:///E:/work/pilot/electron/main.ts',
+    })
+  })
+
+  it('keeps a port on a web address', () => {
+    expect(linkTargetOf('https://example.com:8080/a', roots)).toEqual({
+      kind: 'url',
+      url: 'https://example.com:8080/a',
+      href: 'https://example.com:8080/a',
+    })
+  })
+
   it('opens a web address in the browser', () => {
     expect(linkTargetOf('https://example.com/a?b=c', roots)).toEqual({
       kind: 'url',

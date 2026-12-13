@@ -1,4 +1,10 @@
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
+import {
+  createEditTool,
+  createReadTool,
+  createWriteTool,
+  detectSupportedImageMimeTypeFromFile,
+} from '@earendil-works/pi-coding-agent'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { constants } from 'node:fs'
 import {
@@ -8,12 +14,8 @@ import {
   readFile as fsReadFile,
   writeFile as fsWriteFile,
 } from 'node:fs/promises'
-import {
-  createEditTool,
-  createReadTool,
-  createWriteTool,
-  detectSupportedImageMimeTypeFromFile,
-} from '@earendil-works/pi-coding-agent'
+import { isRecord } from '../../../shared/core/guards.js'
+import { skillFileOf, type SkillFile } from '../skill-file.js'
 import { fuzzyMatchNote, normalizeEditArgs, rewriteEditError } from './edit-diagnostics.js'
 import { ByteSample, inspectTextBytes, preserveExistingFormat } from './file-encoding.js'
 
@@ -31,7 +33,10 @@ import { ByteSample, inspectTextBytes, preserveExistingFormat } from './file-enc
  * Appends a note after a tool's output so `read`'s line numbers never shift, and keeps string
  * `structuredContent` (used by codemode scripts) in sync.
  */
-export const appendToolNote = (result: AgentToolResult<any>, note: string): AgentToolResult<any> => {
+export const appendToolNote = (
+  result: AgentToolResult<any>,
+  note: string,
+): AgentToolResult<any> => {
   const content = [...result.content]
   const last = content.at(-1)
 
@@ -57,16 +62,37 @@ type CallCapture = {
   sample?: ByteSample
   readPath?: string
   readBytes?: number
+  head?: Buffer[]
+  headBytes?: number
   editContent?: string
   writeNote?: string
 }
 
+/** Enough of the file for its frontmatter, so a `SKILL.md` can be named without reading it twice. */
+const HEAD_LIMIT = 64 * 1024
+
+const captureHead = (state: CallCapture | undefined, bytes: Buffer) => {
+  const room = HEAD_LIMIT - (state?.headBytes ?? HEAD_LIMIT)
+
+  if (!state || room <= 0) {
+    return
+  }
+
+  state.head ??= []
+  state.head.push(bytes.subarray(0, room))
+  state.headBytes = (state.headBytes ?? 0) + Math.min(bytes.byteLength, room)
+}
+
+/** The skill a read loaded, read off the file it just opened; `null` when the read took another path. */
+const readSkillOf = (state?: CallCapture): SkillFile | null => {
+  const head = state?.head?.length ? Buffer.concat(state.head).toString('utf-8') : ''
+
+  return state?.readPath && head ? skillFileOf(state.readPath, head) : null
+}
+
 const callCapture = new AsyncLocalStorage<CallCapture>()
 
-async function* readLocalFileChunks(
-  path: string,
-  state?: CallCapture,
-): AsyncIterable<Uint8Array> {
+async function* readLocalFileChunks(path: string, state?: CallCapture): AsyncIterable<Uint8Array> {
   const handle = await fsOpen(path, 'r')
 
   try {
@@ -82,6 +108,7 @@ async function* readLocalFileChunks(
     for await (const chunk of handle.createReadStream({ end, autoClose: false })) {
       const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
       state?.sample?.push(bytes)
+      captureHead(state, bytes)
       yield bytes
     }
   } finally {
@@ -101,6 +128,7 @@ export const createPilotReadTool = (cwd: string): AgentTool<any> => {
           state.readPath = path
           state.readBytes = buffer.byteLength
           state.sample?.push(buffer)
+          captureHead(state, buffer)
         }
 
         return buffer
@@ -115,16 +143,26 @@ export const createPilotReadTool = (cwd: string): AgentTool<any> => {
     execute: (toolCallId, params, signal, onUpdate) =>
       callCapture.run({ sample: new ByteSample() }, async () => {
         const result = await tool.execute(toolCallId, params, signal, onUpdate)
+        const state = callCapture.getStore()
+        const skill = readSkillOf(state)
+
+        // The row a read becomes names the skill it loaded, so the renderer never infers one from a path
+        const finish = (outcome: AgentToolResult<any>) =>
+          skill
+            ? {
+                ...outcome,
+                details: { ...(isRecord(outcome.details) ? outcome.details : {}), skill },
+              }
+            : outcome
 
         if (result.content.some((block) => block.type === 'image')) {
           return result
         }
 
-        const state = callCapture.getStore()
         const inspected = state?.sample?.inspect()
 
         if (!inspected || inspected.kind === 'utf8') {
-          return result
+          return finish(result)
         }
 
         if (inspected.kind === 'binary') {
@@ -132,16 +170,18 @@ export const createPilotReadTool = (cwd: string): AgentTool<any> => {
           const size = state?.readBytes !== undefined ? `${state.readBytes} bytes, ` : ''
           const summary = `[Binary file: ${target} (${size}contains NUL byte at offset ${inspected.nulOffset}). Do not use edit on binary files; inspect with a script or hex tool if needed.]`
 
-          return {
+          return finish({
             content: [{ type: 'text' as const, text: summary }],
             details: undefined,
             structuredContent: summary,
-          }
+          })
         }
 
-        return appendToolNote(
-          result,
-          `[Encoding warning: file is not valid UTF-8 (detected ${inspected.label}). Characters shown as U+FFFD are decoding errors; do not use edit on this file until it is transcoded to UTF-8.]`,
+        return finish(
+          appendToolNote(
+            result,
+            `[Encoding warning: file is not valid UTF-8 (detected ${inspected.label}). Characters shown as U+FFFD are decoding errors; do not use edit on this file until it is transcoded to UTF-8.]`,
+          ),
         )
       }),
   }

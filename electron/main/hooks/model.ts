@@ -12,16 +12,19 @@ import { currentSettings } from '../settings-store.js'
 export const hookModel = async () => {
   const providers = readModelProviders().filter((entry) => entry.disabled !== true)
 
-  if (!providers.length) {
-    throw new AppError('hooks.model.unavailable')
-  }
-
   const models = createModelRuntime(providers, async (entry) =>
     entry.credentialId ? credentialStore.get(entry.credentialId) : undefined,
   )
   const ref = parseModelValue(currentSettings()[settingsKeys.hooks.backgroundModel])
+  // A provider that declares no model answers nothing, so the fallback skips it
   const provider =
-    (ref ? providers.find((entry) => entry.id === ref.providerId) : undefined) ?? providers[0]!
+    providers.find((entry) => entry.id === ref?.providerId && entry.models.length > 0) ??
+    providers.find((entry) => entry.models.length > 0)
+
+  if (!provider) {
+    throw new AppError('hooks.model.unavailable')
+  }
+
   const modelId =
     (ref && ref.providerId === provider.id ? ref.modelId : undefined) ?? provider.models[0]?.id
 

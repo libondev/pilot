@@ -39,10 +39,16 @@ const wrapped = computed({
 </script>
 
 <template>
-  <div class="shrink-0 flex items-center gap-1 border-b px-2 py-1">
-    <span class="min-w-0 flex-1 truncate text-xs text-foreground-secondary" :title="props.title">
+  <div class="shrink-0 flex items-center gap-1 border-b px-2 py-1 select-none">
+    <span
+      v-if="props.title"
+      class="min-w-0 flex-1 truncate text-xs text-foreground-secondary"
+      :title="props.title"
+    >
       {{ props.title }}
     </span>
+
+    <span v-else class="flex-1" />
 
     <PButton
       v-if="!isNil(props.openable)"
@@ -56,6 +62,16 @@ const wrapped = computed({
     >
       <ITablerFile class="text-gray-900" />
     </PButton>
+
+    <PCopyButton
+      v-if="props.revealPath"
+      size="xxs"
+      variant="ghost"
+      class="text-gray-900"
+      :title="t('rightPanel.copyPath')"
+      :aria-label="t('rightPanel.copyPath')"
+      :content="props.revealPath"
+    />
 
     <PButton
       v-if="props.revealPath"

@@ -2,6 +2,7 @@ import type { Agent } from '../../shared/agents/profile.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
+import type { SkillSource } from './skill-sources.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { loadSkills } from '@earendil-works/pi-coding-agent'
 import { ipcMain } from 'electron'
@@ -9,24 +10,20 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
-import { messageOf } from '../../shared/core/guards.js'
+import { AppError } from '../../shared/core/app-error.js'
+import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
 import { builtinSkillsDir } from './builtin-assets.js'
 import { pickMarkdownSources } from './dialogs.js'
 import { enabledPathSources } from './path-sources.js'
+import { skillMessageOf } from './skill-file.js'
 import { installRemoteSkills, remoteSkillCatalog } from './skill-remote.js'
-import { sourceChain } from './source-chain.js'
+import { resolvedSkills } from './skill-sources.js'
+import { sourceChain, workspaceSources } from './source-chain.js'
 
-// Workspace folders first: `loadSkills` keeps the first skill of a name, so the nearer one wins; the
-// app's own skills come last.
-const workspaceSkillDirs = (rootPaths: readonly string[]) =>
-  rootPaths.map((path) => join(path, '.agents', 'skills')).filter((dir) => existsSync(dir))
-
-/** What every workspace reads from, whatever folders it holds: the user's own, then the build's. */
-const globalSkillDirs = () =>
-  [join(homedir(), '.agents', 'skills'), builtinSkillsDir()].filter((dir) => existsSync(dir))
+const globalSkillsDir = () => join(homedir(), '.agents', 'skills')
 
 const enabledSkillPaths = () => enabledPathSources(settingsKeys.skills.files)
 
@@ -37,6 +34,26 @@ const loadFor = (rootPaths: readonly string[], skillPaths: readonly string[]) =>
     skillPaths: [...skillPaths],
     includeDefaults: false,
   })
+
+/**
+ * Every folder skills come from, nearest first: each workspace's own, the user's, the imported
+ * sources, the build's. One name resolves to one file here, which is what the model's catalog and
+ * `/name` both read.
+ */
+const skillSources = (
+  locals: readonly { path: string; workspace?: { id: string; name: string } }[],
+) =>
+  sourceChain({
+    winner: 'first',
+    local: locals,
+    globalDir: globalSkillsDir(),
+    builtinDir: builtinSkillsDir(),
+    imported: enabledSkillPaths(),
+  }).map((source): SkillSource => ({
+    path: source.path,
+    ...(source.workspace ? { workspace: source.workspace } : {}),
+    ...(source.layer === 'imported' ? { imported: true } : {}),
+  }))
 
 /** The skills the build ships sit inside the app bundle: listed, but never rewritten. */
 const readonlySkill = (path: string) => {
@@ -65,7 +82,7 @@ const skillSummary = (description: string) => {
     : text
 }
 
-const skillsPrompt = (skills: readonly { name: string; description: string; filePath: string }[]) =>
+const skillsPrompt = (skills: readonly { name: string; description: string; path: string }[]) =>
   [
     "Use the read tool to load a skill's file when the task matches its description.",
     'When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.',
@@ -75,7 +92,7 @@ const skillsPrompt = (skills: readonly { name: string; description: string; file
       '<skill>',
       `<name>${escapeXml(skill.name)}</name>`,
       `<description>${escapeXml(skillSummary(skill.description))}</description>`,
-      `<location>${escapeXml(skill.filePath)}</location>`,
+      `<location>${escapeXml(skill.path)}</location>`,
       '</skill>',
     ]),
     '</available_skills>',
@@ -87,19 +104,15 @@ const skillsPrompt = (skills: readonly { name: string; description: string; file
  * Manual-only skills stay out: `/name` calls one directly, without the model choosing it.
  */
 export const skillsHint = (roots: readonly NamedRoot[], agent?: Agent | null): string => {
-  const rootPaths = roots.map((root) => root.path)
-  const dirs = sourceChain({
-    winner: 'first',
-    local: rootPaths.map((path) => ({ path: join(path, '.agents', 'skills') })),
-    globalDir: join(homedir(), '.agents', 'skills'),
-    builtinDir: builtinSkillsDir(),
-  })
-    .map((source) => source.path)
-    .filter((dir) => existsSync(dir))
-  const { skills } = loadFor(rootPaths, [...dirs, ...enabledSkillPaths()])
+  const sources = skillSources(
+    roots.map((root) => ({ path: join(root.path, '.agents', 'skills') })),
+  )
   const chosen = agent?.profile.skillScope === 'isolated' ? new Set(agent.profile.skillNames) : null
-  const list = skills.filter(
-    (skill) => !skill.disableModelInvocation && (!chosen || chosen.has(skill.name)),
+  const list = resolvedSkills(sources).filter(
+    (skill) =>
+      skill.shadowedBy === undefined &&
+      !skill.disableModelInvocation &&
+      (!chosen || chosen.has(skill.name)),
   )
 
   return list.length ? skillsPrompt(list) : ''
@@ -118,66 +131,24 @@ export const estimateSkillsTokens = (roots: readonly NamedRoot[], agent?: Agent 
 }
 
 /**
- * Every skill those workspaces offer, one row each: the ones every workspace sees first, then each
- * workspace's own. Read on request only, so no directory is walked before it is needed.
+ * Every skill those workspaces offer, one row each, nearest first: a name another folder already
+ * claims stays listed but carries `shadowedBy`, so the page can say which file `/name` really reads.
+ * Read on request only, so no directory is walked before it is needed.
  */
-const skillRows = (workspaces: readonly SettingsWorkspace[]): SkillRow[] => {
-  const rows: SkillRow[] = []
-  const seen = new Set<string>()
-
-  const push = (
-    skills: readonly {
-      name: string
-      description: string
-      filePath: string
-      disableModelInvocation: boolean
-    }[],
-    owner: SettingsWorkspace | null,
-    auto: boolean,
-  ) => {
+const skillRows = (workspaces: readonly SettingsWorkspace[]): SkillRow[] =>
+  resolvedSkills(
+    skillSources(workspaceSources(workspaces, (root) => join(root, '.agents', 'skills'))),
+  ).map((skill) => ({
+    name: skill.name,
+    description: skill.description,
+    path: skill.path,
+    auto: !skill.imported,
+    disableModelInvocation: skill.disableModelInvocation,
+    readonly: readonlySkill(skill.path),
     // An unnamed workspace is the composer asking about the conversation it is in: no attribution
-    const workspace = owner?.id ? { id: owner.id, name: owner.name } : null
-
-    for (const skill of skills) {
-      const path = canonicalPath(skill.filePath)
-
-      if (seen.has(path)) {
-        continue
-      }
-
-      seen.add(path)
-      rows.push({
-        name: skill.name,
-        description: skill.description,
-        path,
-        auto,
-        workspace,
-        disableModelInvocation: skill.disableModelInvocation,
-        readonly: readonlySkill(path),
-      })
-    }
-  }
-
-  push(loadFor([], globalSkillDirs()).skills, null, true)
-
-  for (const path of enabledSkillPaths()) {
-    try {
-      push(loadFor([], [path]).skills, null, false)
-    } catch {
-      // A broken source still shows its other rows; the source row itself carries the error
-    }
-  }
-
-  for (const workspace of workspaces) {
-    try {
-      push(loadFor(workspace.roots, workspaceSkillDirs(workspace.roots)).skills, workspace, true)
-    } catch {
-      // A workspace whose folder is gone still lets the others through
-    }
-  }
-
-  return rows
-}
+    workspace: skill.workspace?.id ? skill.workspace : null,
+    ...(skill.shadowedBy === undefined ? {} : { shadowedBy: skill.shadowedBy }),
+  }))
 
 /** What the settings page shows per imported source: defaults must not leak into one row. */
 const inspectSkillSources = (paths: readonly string[]): SkillSourceInfo[] =>
@@ -253,6 +224,35 @@ const setSkillDiscoverable = (path: string, discoverable: boolean) => {
   }
 }
 
+const expandSkill = (request: unknown) => {
+  if (
+    !isRecord(request) ||
+    typeof request.name !== 'string' ||
+    typeof request.path !== 'string' ||
+    typeof request.args !== 'string'
+  ) {
+    throw new AppError('skills.requestInvalid')
+  }
+
+  const target = canonicalPath(request.path)
+  let text: string
+
+  try {
+    text = readFileSync(target, 'utf8')
+  } catch (error) {
+    throw new AppError('skills.unreadable', { name: request.name }, { cause: error })
+  }
+
+  const message = skillMessageOf(request.name, target, text, request.args)
+
+  // A file with nothing below its frontmatter carries no instructions; sending it would say nothing
+  if (!message) {
+    throw new AppError('skills.empty', { name: request.name })
+  }
+
+  return { text: message }
+}
+
 export const registerSkills = () => {
   ipcMain.handle(ipcChannels.skills.pick, () => pickMarkdownSources())
   ipcMain.handle(ipcChannels.skills.inspect, (_event, paths: unknown) =>
@@ -300,6 +300,7 @@ export const registerSkills = () => {
       }
     },
   )
+  ipcMain.handle(ipcChannels.skills.expand, (_event, request: unknown) => expandSkill(request))
   ipcMain.handle(ipcChannels.skills.preview, (_event, source: unknown) =>
     remoteSkillCatalog(source),
   )

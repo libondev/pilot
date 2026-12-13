@@ -7,7 +7,6 @@ import type {
 } from '../../shared/providers/model-provider-schema.js'
 import type { ProviderPreset } from './provider-presets.js'
 import type { DeepReadonly } from 'vue'
-import { defaultModelThinkingLevels } from '../../shared/chat/chat.js'
 import {
   defaultImageApi,
   defaultImageApiFor,
@@ -40,20 +39,14 @@ const cloneModel = (model: DeepReadonly<ModelDefinition>): ModelDefinition => ({
     : {}),
 })
 
-/** Every draft the UI can show starts here, so a new field is added once rather than in three places. */
-const emptyModel = (): ModelDefinition => ({
-  id: '',
-  name: '',
-  thinkingLevels: [...defaultModelThinkingLevels],
-})
-
+// A draft may carry no model at all: the editor fetches the listing on the first added row.
 export const emptyDraft = (): ProviderDraft => ({
   name: '',
   baseUrl: '',
   protocol: defaultProviderProtocol,
   auth: defaultProviderAuth,
   imageApi: defaultImageApi,
-  models: [emptyModel()],
+  models: [],
   apiKey: '',
 })
 
@@ -78,7 +71,7 @@ export const draftFromPreset = (preset: ProviderPreset): ProviderDraft => ({
   auth: preset.auth,
   ...(preset.thinkingParams ? { thinkingParams: preset.thinkingParams } : {}),
   imageApi: preset.imageApi ?? defaultImageApiFor(preset.protocol),
-  models: [emptyModel()],
+  models: [],
   apiKey: '',
 })
 

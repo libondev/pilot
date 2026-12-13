@@ -20,8 +20,7 @@ const contentRef = shallowRef<HTMLElement>()
 
 const { isOpen, detailsOpen, onDetailsToggle } = useDetailsCollapse(contentRef, () => props.open)
 
-// A fold undone at once reopens for free while the content is still mounted after it closes.
-const { render, show, hide } = useDelayDestroy(isOpen, { delay: 5000 })
+const { render, show, hide } = useDelayDestroy(isOpen, { delay: 3000 })
 
 watch(isOpen, (value) => void (value ? show() : hide()))
 

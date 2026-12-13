@@ -20,6 +20,7 @@ import type {
   ChatModelCatalog,
   ModelChoice,
 } from '../../shared/chat/chat.js'
+import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type {
   ModelDefinition,
   ModelProvider,
@@ -60,6 +61,7 @@ import {
   startSession,
   updateSessionEffort,
   updateSessionModel,
+  updateSessionTodos,
   beginEditRun,
   beginContinueRun,
   beginRegenerateRun,
@@ -81,7 +83,6 @@ import {
 } from '../../shared/chat/chat.js'
 import { readDraftImages, writeDraftImages } from '../../shared/chat/draft-images.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
-import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
@@ -1746,6 +1747,21 @@ export const registerChatSessions = () => {
     broadcastSessions()
     // The window that has the renamed conversation on screen reads the title from its state, not
     // from the list
+    emitSession(session)
+  })
+
+  ipcMain.handle(ipcChannels.chat.clearTodos, (_event, value: unknown) => {
+    const id = asId(value)
+    let session: ChatSession
+
+    try {
+      session = load(id)
+      updateSessionTodos(id, [])
+    } catch (error) {
+      throw failedFrom(error)
+    }
+
+    session.todos = []
     emitSession(session)
   })
 

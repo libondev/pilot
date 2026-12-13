@@ -15,6 +15,8 @@ const { t } = useI18n()
 
 const path = computed(() => (props.target.kind === 'file' ? props.target.path : ''))
 
+const internal = computed(() => props.target.kind === 'file' && props.target.internal === true)
+
 const content = ref('')
 const file = ref<FilePreview>()
 const failure = ref('')
@@ -54,8 +56,8 @@ watch(() => path.value, load, { immediate: true })
 <template>
   <div class="size-full flex flex-col">
     <PanelToolbar
-      :title="path"
-      :reveal-path="path"
+      :title="internal ? '' : path"
+      :reveal-path="internal ? '' : path"
       :busy="loading"
       :wrap="!file?.pdfUrl"
       @refresh="load"

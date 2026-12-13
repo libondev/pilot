@@ -87,12 +87,10 @@ const addModel = () => {
 }
 
 const removeModel = (index: number) => {
-  if (models.value.length > 1) {
-    const [removed] = models.value.splice(index, 1)
+  const [removed] = models.value.splice(index, 1)
 
-    if (removed) {
-      expanded.delete(removed)
-    }
+  if (removed) {
+    expanded.delete(removed)
   }
 }
 
@@ -478,7 +476,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
             :options="optionsFor(model)"
             filterable
             allow-create
-            virtual
+            position="bottom-start"
             :placeholder="$t('settings.providers.form.modelId')"
             :search-placeholder="$t('settings.providers.form.searchModels')"
             :aria-label="$t('settings.providers.form.modelId')"
@@ -496,7 +494,6 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
           icon-only
           variant="ghost"
           class="text-red-900"
-          :disabled="models.length === 1"
           :aria-label="$t('settings.providers.form.removeModel')"
           :title="$t('settings.providers.form.removeModel')"
           @click="removeModel(index)"

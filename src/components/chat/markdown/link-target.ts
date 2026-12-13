@@ -1,5 +1,5 @@
 import type { WorkspaceRoot } from '../../../../shared/chat/chat.js'
-import { filePathOfUrl, fileUrlOf, linkFilePath } from './file-link.js'
+import { filePathOfUrl, fileUrlOf, linkFilePath, withoutLocation } from './file-link.js'
 
 /** What a markdown link opens: a file in the panel, or a page in Pilot's browser. */
 type LinkTarget =
@@ -24,7 +24,8 @@ const pageUrlOf = (href: string): string => {
 /** A link's target, null for an anchor, a mail address or any other scheme. A file comes before a
  * page, because a drive letter looks like a scheme. */
 export const linkTargetOf = (href: string, roots: readonly WorkspaceRoot[]): LinkTarget | null => {
-  const path = filePathOfUrl(href) || linkFilePath(href, roots)
+  const address = filePathOfUrl(href)
+  const path = address ? withoutLocation(address) : linkFilePath(href, roots)
 
   if (path) {
     const fileHref = fileUrlOf(path)

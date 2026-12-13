@@ -13,6 +13,7 @@ import { codemodeName } from '../../../shared/tools/codemode.js'
 import { workerName } from '../../../shared/tools/worker.js'
 import { maxToolResultChars } from '../chat-prune.js'
 import { askUserName } from './ask-user.js'
+import { createDiscovery } from './codemode-discovery.js'
 import { defineTool } from './define.js'
 import { pilotUiName } from './pilot-ui.js'
 import { toolSearchName } from './tool-search.js'
@@ -40,6 +41,7 @@ const notCallable: ReadonlySet<string> = new Set([
 /** A script that allocates past this fails inside the VM instead of taking the app down. */
 const memoryLimitBytes = 256 * 1024 * 1024
 
+const defaultTimeoutMs = 300_000
 const defaultMaxOutputTokens = 10_000
 /** The same rough ratio the coding agent uses; exact token counts are not the point of a budget. */
 const charsPerToken = 4
@@ -194,6 +196,16 @@ export const createScriptDeadline = (limitMs: number, parent: AbortSignal) => {
   }
 }
 
+// QuickJS serializes the return value before the host sees it. Error.message is non-enumerable,
+// so a returned allSettled rejection would otherwise arrive as an empty object.
+const scriptBody = (code: string) => `return (async () => {${code}
+})().then(value => {
+  if (value === null || typeof value !== 'object') return value
+  return JSON.stringify(value, (_, item) =>
+    item instanceof Error ? { ...item, name: item.name, message: item.message } : item
+  )
+})`
+
 /** A returned value joins the output the same way `text()` does. */
 const valueTextOf = (value: unknown) =>
   typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))
@@ -301,6 +313,7 @@ const errorHeadOf = (error: Extract<CodemodeResult, { ok: false }>['error']) => 
 }
 
 type FormattedCodemode = {
+  isError: boolean
   text: string
   images: { type: 'image'; data: string; mimeType: string }[]
 }
@@ -308,6 +321,7 @@ type FormattedCodemode = {
 /** Pure on purpose: the boundaries worth testing are decided here, without starting a worker. */
 const formatCodemodeResult = (input: {
   result: CodemodeResult
+  hint: string
   wallMs: number
   maxOutputTokens: number
 }): FormattedCodemode => {
@@ -320,14 +334,26 @@ const formatCodemodeResult = (input: {
 
   const { text, images } = layoutOutput(items)
   const seconds = (wallMs / 1000).toFixed(1)
-  const header = `${result.ok ? 'Script completed' : 'Script failed'}\nWall time ${seconds} seconds\nOutput:\n`
+  const cancelled = result.calls.filter((call) => call.status === 'cancelled')
+  const incomplete = result.ok && cancelled.length > 0
+  const isError = !result.ok || incomplete
+  const status = isError ? 'Script failed' : 'Script completed'
+  const warning = incomplete
+    ? `Unfinished calls cancelled: ${[...new Set(cancelled.map((call) => call.name))].join(', ')}. Await every call and check for side effects before retrying.\n`
+    : ''
+  const summary =
+    isError || result.calls.some((call) => call.status === 'error')
+      ? `${callSummaryOf(result.calls)}\n`
+      : ''
+  const header = `${status}\nWall time ${seconds} seconds\n${summary}${warning}Output:\n`
   const body = result.ok
     ? text
-    : [text, `Script error:\n${errorHeadOf(result.error)}\n\n${callSummaryOf(result.calls)}`]
+    : [text, `Script error:\n${errorHeadOf(result.error)}${input.hint}`]
         .filter(Boolean)
         .join('\n\n')
 
   return {
+    isError,
     text: `${header}${clampText(body, maxOutputTokens * charsPerToken)}`,
     images,
   }
@@ -409,112 +435,56 @@ export const scriptValueOf = (
   return outcome.output
 }
 
+const textOutput = { type: 'string' }
+const textOrImages = {
+  anyOf: [
+    textOutput,
+    {
+      type: 'object',
+      required: ['text', 'images'],
+      properties: {
+        text: textOutput,
+        images: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['type', 'data', 'mimeType'],
+            properties: { type: { const: 'image' }, data: textOutput, mimeType: textOutput },
+          },
+        },
+      },
+    },
+  ],
+}
+const textTools = new Set(['bash', 'edit', 'write', 'find', 'grep', 'ls'])
+
 const typesOf = (declaration: ToolDeclaration) => {
   const inputSchema = declaration.parameters as Record<string, unknown> | undefined
   const outputSchema = declaration.outputSchema as Record<string, unknown> | undefined
 
-  return { inputSchema, outputSchema }
-}
-
-type CachedSample = {
-  description: string
-  outputSchema: unknown
-  sample: string
-}
-
-/**
- * Rendering a declaration is not free, and a run repeats it on every codemode call. Keyed by
- * parameters identity plus name/description/outputSchema so shared empty schemas never collide.
- */
-const samples = new WeakMap<object, Map<string, CachedSample>>()
-
-export const sampleOf = (
-  declaration: ToolDeclaration,
-  render: (tool: {
-    name: string
-    description: string
-    inputSchema?: Record<string, unknown>
-    outputSchema?: Record<string, unknown>
-  }) => string,
-) => {
-  const key = declaration.parameters as unknown as object | undefined
-  const byName = key ? samples.get(key) : undefined
-  const cached = byName?.get(declaration.name)
-
-  if (
-    cached &&
-    cached.description === declaration.description &&
-    cached.outputSchema === declaration.outputSchema
-  ) {
-    return cached.sample
-  }
-
-  const { inputSchema, outputSchema } = typesOf(declaration)
-  const sample = render({
-    name: declaration.name,
-    description: declaration.description,
+  return {
     inputSchema,
-    outputSchema,
-  })
-
-  if (key) {
-    const bucket = byName ?? new Map<string, CachedSample>()
-    bucket.set(declaration.name, {
-      description: declaration.description,
-      outputSchema: declaration.outputSchema,
-      sample,
-    })
-
-    if (!byName) {
-      samples.set(key, bucket)
-    }
+    outputSchema: outputSchema ?? (textTools.has(declaration.name) ? textOutput : textOrImages),
   }
-
-  return sample
 }
 
 const formatSeconds = (ms: number) => (ms % 1000 === 0 ? String(ms / 1000) : (ms / 1000).toFixed(1))
-
-/** Pure search over the tools already callable inside this sandbox, backing pi-codemode's error hint. */
-const searchToolsGlobal = (tools: readonly CodemodeTool[]): CodemodeTool => ({
-  name: 'searchTools',
-  description: 'Search the tools callable in this script by keyword.',
-  signature: '(query: string): Promise<Array<{ name: string; description: string }>>',
-  execute: async (query: unknown) => {
-    const needle = typeof query === 'string' ? query.trim().toLowerCase() : ''
-    const terms = needle ? needle.split(/\s+/) : []
-
-    return tools
-      .filter((tool) => {
-        if (terms.length === 0) {
-          return true
-        }
-
-        const haystack = `${tool.name} ${tool.description ?? ''}`.toLowerCase()
-
-        return terms.every((term) => haystack.includes(term))
-      })
-      .map((tool) => ({ name: tool.name, description: tool.description ?? '' }))
-  },
-})
 
 export const codemodeModule = defineTool({
   name: codemodeName,
   label: 'Code mode',
   group: 'chat',
   defaultMode: 'off',
+  guideline:
+    'Use codemode to chain dependent calls or filter large results. Prefer direct tools for single operations and dedicated file tools over shell commands.',
   description: [
-    'Use codemode when a step needs several tool calls whose results feed later calls, or when you need only part of a large result. Run JavaScript that calls other tools and returns only what the script prints or returns. It can run independent calls together (Promise.all / Promise.allSettled), chain calls whose arguments come from earlier results, or cut a large result down before it reaches you.',
-    "Do not use it to run explore or advisor in bulk: those spend model tokens that this reply's tool budget does not count.",
-    '',
-    'The code is the body of an async function: top-level await and return work.',
-    '- `await tools.<name>(args)` calls any tool declared in this request or listed under <deferred-tools>, with the arguments that tool takes. A name that is not a valid identifier is written with `_` (`my-tool` → `tools.my_tool`) or as `tools["my-tool"]`.',
-    "- A call resolves to the tool's text output, to an object for a tool whose signature names a result type, or to `{ text, images }` when the tool returned pictures. A failed, refused or denied call rejects with an Error that carries the reason. Show a picture with `image(result.images[0])`.",
-    "- `ALL_TOOLS` lists every callable tool as { name, description }; the description ends with the tool's TypeScript signature. `await searchTools(query)` filters that list by keyword.",
-    '- `text(value)` and `console.log(...)` add to the output; a returned value is added as JSON. Only the output reaches you, not the results of the calls.',
-    '- Not callable from a script: ask_user, tool_search, pilot_ui, worker and codemode. There is no fetch, require, process, timer or file system; reach everything through tools.',
-    "- Every call passes the same permission checks as a direct call and counts against this reply's tool-call budget; a call over the budget rejects. At most two scripts run at once in the whole app, so a third one waits for a worker.",
-    `- An optional first line \`// @options: {"timeout_ms": 60000, "max_output_tokens": 4000}\` sets a deadline and an output budget. There is no deadline by default (and user approval waits do not count against \`timeout_ms\`); output defaults to ${defaultMaxOutputTokens} tokens and is capped at ${maxAllowedOutputTokens} tokens (about ${maxAllowedOutputTokens * charsPerToken} characters), keeping its start and end.`,
+    'Run an async JavaScript body to chain tools or filter results. No direct filesystem, network, imports or timers.',
+    '- Call known tools directly: `await tools[name](args)`. Deferred tools work too. Each call uses normal permissions and budget; failures reject with Error.',
+    '- For unfamiliar tools, await `searchTools(query)` (top 5), `describeTool(name)` or `describeTool([names])` (full schemas). `await listTools()` lists summaries.',
+    '- Await every call. Use Promise.allSettled for independent reads; serialize dependent calls and overlapping writes. Never batch explore or advisor.',
+    '- Return or print only relevant results with return, text(value) or console.log. For pictures use image(result.images[0]).',
+    `- Unavailable: ${[...notCallable].join(', ')}.`,
+    `- Optional first line: \`// @options: {"timeout_ms": 60000, "max_output_tokens": 4000}\`. Default deadline: ${defaultTimeoutMs} ms excluding approval waits. Output defaults to ${defaultMaxOutputTokens} tokens, capped at ${maxAllowedOutputTokens}, keeping its start and end.`,
   ].join('\n'),
   schema: z.strictObject({ code: z.string().min(1) }),
   execute: async ({ code }, host: ToolHost, { signal, toolCallId }) => {
@@ -534,7 +504,7 @@ export const codemodeModule = defineTool({
     }
 
     const abort = signal ?? new AbortController().signal
-    const deadlineMs = parsed.options.timeoutMs ?? Number.POSITIVE_INFINITY
+    const deadlineMs = parsed.options.timeoutMs ?? defaultTimeoutMs
     const maxOutputTokens = Math.min(
       parsed.options.maxOutputTokens ?? defaultMaxOutputTokens,
       maxAllowedOutputTokens,
@@ -552,48 +522,6 @@ export const codemodeModule = defineTool({
       )
     }
 
-    const waitedMs = performance.now() - startedAt
-    const scriptDeadline = createScriptDeadline(
-      Number.isFinite(deadlineMs) ? Math.max(1, deadlineMs - waitedMs) : Number.POSITIVE_INFINITY,
-      abort,
-    )
-
-    const declarations = host.callable().filter((declaration) => !notCallable.has(declaration.name))
-    const tools: CodemodeTool[] = declarations.map((declaration) => {
-      const { inputSchema, outputSchema } = typesOf(declaration)
-
-      return {
-        name: declaration.name,
-        description: sampleOf(declaration, codemode.renderToolSample),
-        inputSchema,
-        outputSchema,
-        execute: async (args, context) => {
-          const outcome = await host.callTool?.({
-            parentId: toolCallId,
-            parentTool: codemodeName,
-            name: declaration.name,
-            args,
-            signal: context.signal,
-            onApprovalWait: (waiting) => {
-              if (waiting) {
-                scriptDeadline.pause()
-              } else {
-                scriptDeadline.resume()
-              }
-            },
-          })
-
-          if (!outcome) {
-            throw new Error('codemode runs only inside a conversation')
-          }
-
-          return scriptValueOf(declaration, outcome)
-        },
-      }
-    })
-
-    // The slot is released by the worker's exit once the sandbox takes this callback over; until
-    // then this flag says the reservation is still ours to give back.
     let reserved = true
     let released = false
     const releaseOnce = () => {
@@ -607,11 +535,59 @@ export const codemodeModule = defineTool({
 
     let sandbox: InstanceType<typeof codemode.CodemodeSandbox> | undefined
     let workerExited: Promise<void> | undefined
+    let deadline: ReturnType<typeof createScriptDeadline> | undefined
 
     try {
+      const waitedMs = performance.now() - startedAt
+      const scriptDeadline = createScriptDeadline(Math.max(1, deadlineMs - waitedMs), abort)
+      deadline = scriptDeadline
+
+      const declarations = host
+        .callable()
+        .filter((declaration) => !notCallable.has(declaration.name))
+      const tools: CodemodeTool[] = declarations.map((declaration) => {
+        const { inputSchema, outputSchema } = typesOf(declaration)
+
+        return {
+          name: declaration.name,
+          description: declaration.description,
+          inputSchema,
+          outputSchema,
+          execute: async (args, context) => {
+            const outcome = await host.callTool?.({
+              parentId: toolCallId,
+              parentTool: codemodeName,
+              name: declaration.name,
+              args,
+              signal: context.signal,
+              onApprovalWait: (waiting) => {
+                if (waiting) {
+                  scriptDeadline.pause()
+                } else {
+                  scriptDeadline.resume()
+                }
+              },
+            })
+
+            if (!outcome) {
+              throw new Error('codemode runs only inside a conversation')
+            }
+
+            if (outcome.isError && outcome.output.startsWith('Invalid arguments for tool ')) {
+              throw new Error(
+                `${outcome.output}\nSignature: ${codemode.renderToolSignature({ name: declaration.name, inputSchema })}`,
+              )
+            }
+
+            return scriptValueOf(declaration, outcome)
+          },
+        }
+      })
+
+      const discovery = createDiscovery(tools, codemode)
       sandbox = new codemode.CodemodeSandbox({
         tools,
-        globals: [searchToolsGlobal(tools)],
+        globals: discovery.globals,
         // Deadline is enforced by `scriptDeadline` so approval waits do not count against `timeout_ms`
         timeoutMs: Number.POSITIVE_INFINITY,
         memoryLimitBytes,
@@ -630,7 +606,7 @@ export const codemodeModule = defineTool({
         },
       })
 
-      const raw = await sandbox.execute(parsed.code, { signal: scriptDeadline.signal })
+      const raw = await sandbox.execute(scriptBody(parsed.code), { signal: scriptDeadline.signal })
       const result: CodemodeResult =
         !raw.ok && raw.error.kind === 'aborted' && scriptDeadline.timedOut
           ? {
@@ -643,6 +619,7 @@ export const codemodeModule = defineTool({
           : raw
       const formatted = formatCodemodeResult({
         result,
+        hint: result.ok ? '' : discovery.hint(result.error.message),
         wallMs: performance.now() - startedAt,
         maxOutputTokens,
       })
@@ -657,10 +634,12 @@ export const codemodeModule = defineTool({
           })),
         ],
         details: {},
-        ...(result.ok ? {} : { isError: true }),
+        ...(formatted.isError ? { isError: true } : {}),
       }
+    } catch (error) {
+      return failedResult(messageOf(error), startedAt)
     } finally {
-      scriptDeadline.dispose()
+      deadline?.dispose()
       await closeWithin(sandbox, workerExited, closeTimeoutMs)
       releaseOnce()
     }

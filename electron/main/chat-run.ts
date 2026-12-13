@@ -2224,6 +2224,7 @@ const executeRun = async (
             ...(typeof entry.durationMs === 'number' ? { durationMs: entry.durationMs } : {}),
             ...(sources ? { sources } : {}),
             ...(images.length ? { images } : {}),
+            ...(entry.skill ? { skill: entry.skill } : {}),
           }),
         )
 

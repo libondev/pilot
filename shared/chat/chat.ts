@@ -308,6 +308,8 @@ export type ChatPart =
       images?: ChatPicture[]
       /** Display only: the model reads `output`, and the transcript never replays these. */
       sources?: ChatSource[]
+      /** The skill this call loaded, when a `read` landed on a `SKILL.md`; display only. */
+      skill?: string
       /** Calls this tool's script made; display only, like `sources`. */
       calls?: ChatNestedCall[]
     }
@@ -553,7 +555,7 @@ const chatTodoStatuses = ['pending', 'in_progress', 'completed', 'canceled'] as 
 export type ChatTodoStatus = (typeof chatTodoStatuses)[number]
 
 export type ChatTodo = {
-  content: string
+  label: string
   description: string
   status: ChatTodoStatus
 }
@@ -1021,12 +1023,12 @@ const isChatTodoStatus = (value: unknown): value is ChatTodoStatus =>
 
 /** A value written by a newer build may carry more fields. */
 const parseChatTodo = (value: unknown): ChatTodo | undefined => {
-  if (!isRecord(value) || typeof value.content !== 'string' || !isChatTodoStatus(value.status)) {
+  if (!isRecord(value) || typeof value.label !== 'string' || !isChatTodoStatus(value.status)) {
     return undefined
   }
 
   return {
-    content: value.content,
+    label: value.label,
     description: typeof value.description === 'string' ? value.description : '',
     status: value.status,
   }

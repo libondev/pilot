@@ -1147,6 +1147,23 @@ export const createChatSession = () => {
     }
   }
 
+  /** Drops the plan a finished run left behind; only that run's own todo call writes one again. */
+  const clearTodos = async () => {
+    const current = state.value
+
+    if (!api || !current || draft.value || current.streaming) {
+      return
+    }
+
+    error.value = ''
+
+    try {
+      await api.chat.clearTodos(current.session.id)
+    } catch (cause) {
+      fail(cause)
+    }
+  }
+
   // One switch at a time: two overlapping writes could leave the older model in place
   let modelSwitch: Promise<void> = Promise.resolve()
 
@@ -1488,6 +1505,7 @@ export const createChatSession = () => {
     answerApproval,
     abort,
     compact,
+    clearTodos,
     setEffort,
     setModel,
     setAgent,

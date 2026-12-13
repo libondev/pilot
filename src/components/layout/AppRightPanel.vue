@@ -25,8 +25,13 @@ const browserTabId = computed(() =>
 
 // A file or a patch is named by its path; the changes list and the browser name themselves
 const titleOf = (tab: PanelTab) => tab.title || t(`rightPanel.view.${tab.kind}`)
-const pathOf = (tab: PanelTab) =>
-  tab.target.kind === 'file' || tab.target.kind === 'turn-diff' ? tab.target.path : ''
+const pathOf = (tab: PanelTab) => {
+  if (tab.target.kind === 'file') {
+    return tab.target.internal ? '' : tab.target.path
+  }
+
+  return tab.target.kind === 'turn-diff' ? tab.target.path : ''
+}
 
 // The agent asked to be seen: open the panel on its tab
 const browser = electronApi?.browser

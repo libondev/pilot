@@ -4,7 +4,8 @@ import { electronApi } from '../../ipc/electron-api.js'
 
 /** What the panel shows. A new view adds a kind here and one entry to the registry. */
 export type PanelTarget =
-  | { kind: 'file'; path: string }
+  /** `internal` marks a file inside the app bundle: no path to show, copy or open. */
+  | { kind: 'file'; path: string; internal?: boolean }
   | { kind: 'changes'; containerId: string }
   | { kind: 'browser'; tab: string }
   /** One file's change in one turn: the checkpoint's "before" against the file as it is. */

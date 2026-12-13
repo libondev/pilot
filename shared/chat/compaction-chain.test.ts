@@ -31,8 +31,12 @@ describe('summaryMessage', () => {
   it('keeps every segment, oldest first, in one history message', () => {
     const text = summaryMessage(chainOf(segmentOf('first', 10), segmentOf('second', 20))).content
 
-    expect(String(text).startsWith('The conversation history before this point')).toBe(true)
-    expect(String(text).indexOf('first')).toBeLessThan(String(text).indexOf('second'))
+    expect(typeof text).toBe('string')
+
+    const history = text as string
+
+    expect(history.startsWith('The conversation history before this point')).toBe(true)
+    expect(history.indexOf('first')).toBeLessThan(history.indexOf('second'))
   })
 
   it('is a function of the stored chain, so a turn resends the same bytes', () => {

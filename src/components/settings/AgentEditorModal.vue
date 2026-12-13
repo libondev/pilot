@@ -142,7 +142,8 @@ const prepare = async () => {
     ])
 
     tools.value = toolRows
-    skills.value = skillRows
+    // A name another folder already claims is one choice, and it is the file that name resolves to
+    skills.value = skillRows.filter((row) => !row.shadowedBy)
   } catch {
     // The pickers stay empty; the fields the file already holds are untouched
   }

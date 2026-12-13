@@ -43,6 +43,10 @@ describe('parseProviderDraft', () => {
       parseProviderDraft(draft({ models: [{ id: 'chat', contextWindow: 0 }] })),
     ).toThrow()
   })
+
+  it('accepts a provider that declares no model yet', () => {
+    expect(parseProviderDraft(draft({ models: [] })).models).toEqual([])
+  })
 })
 
 describe('defaultThinkingLevel', () => {

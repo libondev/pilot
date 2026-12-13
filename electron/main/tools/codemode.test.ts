@@ -2,13 +2,7 @@ import type { NestedCallInput, NestedCallOutcome, ToolDeclaration, ToolHost } fr
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { maxToolResultChars } from '../chat-prune.js'
-import {
-  codemodeModule,
-  createScriptDeadline,
-  sampleOf,
-  scriptValueOf,
-  unpackedAsarUrl,
-} from './codemode.js'
+import { codemodeModule, createScriptDeadline, scriptValueOf, unpackedAsarUrl } from './codemode.js'
 
 const makeDeclaration = (overrides: Partial<ToolDeclaration> = {}): ToolDeclaration => ({
   name: 'demo',
@@ -65,33 +59,6 @@ describe('codemode helpers', () => {
     ).toEqual({ ok: true })
   })
 
-  it('does not collide cached samples when tools share a parameters schema or update metadata', () => {
-    const sharedParams = {
-      type: 'object',
-      properties: {},
-    } as unknown as ToolDeclaration['parameters']
-    const render = vi.fn(
-      (tool: { name: string; description: string; outputSchema?: Record<string, unknown> }) =>
-        `${tool.name}:${tool.description}:${Boolean(tool.outputSchema)}`,
-    )
-
-    const a = makeDeclaration({ name: 'tool_a', description: 'first', parameters: sharedParams })
-    const b = makeDeclaration({ name: 'tool_b', description: 'second', parameters: sharedParams })
-
-    expect(sampleOf(a, render)).toBe('tool_a:first:false')
-    expect(sampleOf(b, render)).toBe('tool_b:second:false')
-    expect(sampleOf(a, render)).toBe('tool_a:first:false')
-    expect(render).toHaveBeenCalledTimes(2)
-
-    const aUpdated = makeDeclaration({
-      name: 'tool_a',
-      description: 'first v2',
-      parameters: sharedParams,
-    })
-    expect(sampleOf(aUpdated, render)).toBe('tool_a:first v2:false')
-    expect(render).toHaveBeenCalledTimes(3)
-  })
-
   it('pauses the script deadline during approval waits and forwards parent aborts', async () => {
     vi.useFakeTimers()
 
@@ -143,7 +110,77 @@ describe('codemode execution', () => {
     callTool,
   })
 
-  it('omits non-callable tools from ALL_TOOLS and exposes working searchTools()', async () => {
+  it('ranks and limits search without shipping the full descriptions', async () => {
+    const declarations = [
+      'other',
+      'bread',
+      'read_more',
+      'read',
+      'reader',
+      'read_all',
+      'read_one',
+    ].map((name) => makeDeclaration({ name, description: 'Read files. Long instructions.' }))
+    const tool = codemodeModule.create(makeHost(declarations, vi.fn()))
+    const result = await tool.execute(
+      'search',
+      {
+        code: `
+      const hits = await searchTools('READ')
+      return [hits.length, hits[0].name, hits[1].name.startsWith('read'), hits[0].description, hits[0].signature]
+    `,
+      },
+      new AbortController().signal,
+    )
+    const text = result.content[0]?.type === 'text' ? result.content[0].text : ''
+    expect(text).toContain('[5,"read",true,"Read files.","read(')
+    expect(text).not.toContain('Long instructions')
+  })
+
+  it('lists and describes only callable tools with original names and JS aliases', async () => {
+    const call = vi.fn()
+    const tool = codemodeModule.create(
+      makeHost(
+        ['remote-find', 'worker', 'read'].map((name) => makeDeclaration({ name })),
+        call,
+      ),
+    )
+    const result = await tool.execute(
+      'details',
+      {
+        code: `
+      const entries = await listTools()
+      const one = await describeTool('remote_find')
+      const batch = await describeTool(['read','remote-find','worker'])
+      return [entries.map(t=>t.name), one.parameters.type, one.signature, batch.map(t=>t.name), batch[2].error]
+    `,
+      },
+      new AbortController().signal,
+    )
+    const text = result.content[0]?.type === 'text' ? result.content[0].text : ''
+    expect(text).toContain('["remote-find","read"],"object","remote_find(')
+    expect(text).toContain('["read","remote-find","worker"],"Unknown tool')
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('shows a corrective signature on unknown names and invalid arguments', async () => {
+    const call = vi.fn(async () => ({
+      isError: true,
+      output: 'Invalid arguments for tool "read": path required',
+    }))
+    const tool = codemodeModule.create(makeHost([makeDeclaration({ name: 'read' })], call))
+    for (const name of ['readFile', 'read']) {
+      const result = await tool.execute(
+        name,
+        { code: `await tools.${name}({})` },
+        new AbortController().signal,
+      )
+      expect(result.isError).toBe(true)
+      expect(result.content[0]).toMatchObject({ text: expect.stringContaining('read(args:') })
+    }
+    expect(call).toHaveBeenCalledTimes(1)
+  })
+
+  it('omits non-callable tools from listings and search results', async () => {
     const declarations = [
       makeDeclaration({ name: 'read', description: 'Read a file from disk' }),
       makeDeclaration({ name: 'worker', description: 'Run a sub-agent' }),
@@ -159,7 +196,7 @@ describe('codemode execution', () => {
       'cm-1',
       {
         code: `
-          const names = ALL_TOOLS.map((t) => t.name);
+          const names = (await listTools()).map((t) => t.name);
           const found = await searchTools('file');
           return { names, found: found.map((t) => t.name), hasWorker: 'worker' in tools };
         `,
@@ -200,5 +237,108 @@ describe('codemode execution', () => {
     expect(result.isError, text).toBeUndefined()
     expect(text).toContain('Script completed')
     expect(text.length).toBeLessThanOrEqual(maxToolResultChars)
+  })
+
+  it('reports unfinished calls even when the script returned normally', async () => {
+    const host = makeHost(
+      [makeDeclaration()],
+      ({ signal }) =>
+        new Promise((resolve) => {
+          signal.addEventListener('abort', () => resolve({ output: '', isError: true }))
+        }),
+    )
+    const result = await codemodeModule.create(host).execute(
+      'unfinished',
+      {
+        code: 'tools.demo({}); return "done"',
+      },
+      new AbortController().signal,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]).toMatchObject({ text: expect.stringMatching(/cancelled.*demo/i) })
+  })
+
+  it('keeps handled failures visible after JSON serialization', async () => {
+    const host = makeHost([makeDeclaration()], async () => ({
+      output: 'probe failed',
+      isError: true,
+    }))
+    const result = await codemodeModule.create(host).execute(
+      'batch',
+      {
+        code: 'return Promise.allSettled([tools.demo({})])',
+      },
+      new AbortController().signal,
+    )
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('1 error') })
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('probe failed') })
+  })
+
+  it('exposes text and image return types to scripts', async () => {
+    const host = makeHost(
+      ['bash', 'read'].map((name) => makeDeclaration({ name })),
+      async () => ({ output: '', isError: false }),
+    )
+    const result = await codemodeModule.create(host).execute(
+      'types',
+      {
+        code: 'return (await describeTool(["bash", "read"])).map(t => t.signature)',
+      },
+      new AbortController().signal,
+    )
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('Promise<string>') })
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('images:') })
+  })
+
+  it('does not disclose caught errors that the script discarded', async () => {
+    const host = makeHost([makeDeclaration()], async () => ({
+      output: 'private details',
+      isError: true,
+    }))
+    const result = await codemodeModule.create(host).execute(
+      'caught',
+      {
+        code: 'try { await tools.demo({}) } catch { return { fallback: true } }',
+      },
+      new AbortController().signal,
+    )
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('{"fallback":true}') })
+    expect(result.content[0]).toMatchObject({
+      text: expect.not.stringContaining('private details'),
+    })
+  })
+
+  it('interrupts a running script at its explicit deadline', async () => {
+    const tool = codemodeModule.create(makeHost([], async () => ({ output: '', isError: false })))
+    const result = await tool.execute(
+      'timeout',
+      {
+        code: '// @options: {"timeout_ms": 200}\nwhile (true) {}',
+      },
+      AbortSignal.timeout(3000),
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('timed out') })
+  })
+
+  it('returns worker slots when preparing declarations throws', async () => {
+    const host = makeHost([], async () => ({ output: '', isError: false }))
+    const broken = codemodeModule.create({
+      ...host,
+      callable: () => {
+        throw new Error('bad schema')
+      },
+    })
+    const args = { code: 'return 42' }
+    for (let i = 0; i < 2; i++) {
+      const failure = await broken.execute(`broken-${i}`, args, AbortSignal.timeout(2000))
+      expect(failure.content[0]).toMatchObject({ text: expect.stringContaining('bad schema') })
+    }
+    const result = await codemodeModule
+      .create(host)
+      .execute('healthy', args, AbortSignal.timeout(2000))
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('42') })
   })
 })

@@ -66,6 +66,7 @@ import type { InstructionChain, InstructionFileInfo } from '../../shared/setting
 import type { FileState, Settings, SettingsPatch } from '../../shared/settings/settings-schema.js'
 import type {
   RemoteSkillCatalog,
+  SkillExpandRequest,
   SkillInstallRequest,
   SkillRow,
   SkillSourceInfo,
@@ -193,6 +194,9 @@ const api: ElectronApi = {
       invoke<void>(ipcChannels.skills.discoverable, path, discoverable),
     discoverableAll: (paths: string[], discoverable: boolean) =>
       invoke<void>(ipcChannels.skills.discoverableAll, paths, discoverable),
+    /** The message `/name` sends, read whole in the app: a skill that cannot be read never reaches a run. */
+    expand: (request: SkillExpandRequest) =>
+      invoke<{ text: string }>(ipcChannels.skills.expand, request),
     preview: (source: string) => invoke<RemoteSkillCatalog>(ipcChannels.skills.preview, source),
     install: (request: SkillInstallRequest) => invoke<void>(ipcChannels.skills.install, request),
   },
@@ -357,6 +361,7 @@ const api: ElectronApi = {
     refreshContext: (id: string) => invoke<void>(ipcChannels.chat.refreshContext, id),
     renameSession: (id: string, title: string) =>
       invoke<void>(ipcChannels.chat.renameSession, id, title),
+    clearTodos: (id: string) => invoke<void>(ipcChannels.chat.clearTodos, id),
     regenerateTitle: (id: string) => invoke<void>(ipcChannels.chat.regenerateTitle, id),
     archive: (id: string) => invoke<void>(ipcChannels.chat.archive, id),
     duplicate: (id: string, untilSeq?: number) =>

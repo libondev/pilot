@@ -28,6 +28,23 @@ describe('sourceChain', () => {
     ])
   })
 
+  it("places imported folders below the user's own and above the build", () => {
+    const sources = sourceChain({
+      winner: 'first',
+      local: [{ path: '/one/.agents/skills' }],
+      globalDir: '/home/user/.agents/skills',
+      imported: ['/imports/a'],
+      builtinDir: '/app/resources/skills',
+    })
+
+    expect(sources.map((source) => [source.layer, source.path])).toEqual([
+      ['workspace', '/one/.agents/skills'],
+      ['global', '/home/user/.agents/skills'],
+      ['imported', '/imports/a'],
+      ['builtin', '/app/resources/skills'],
+    ])
+  })
+
   it('lists the weakest first when the last entry wins', () => {
     const sources = sourceChain({
       winner: 'last',

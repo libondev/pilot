@@ -24,4 +24,16 @@ describe('markdownPlugins', () => {
       ],
     ])
   })
+
+  it('parses emphasis opened after CJK punctuation', async () => {
+    const tree = await parseMarkdown('是**“引号”**啊', { plugins: markdownPlugins })
+
+    expect(tree.nodes).toEqual([['p', {}, '是', ['strong', {}, '“引号”'], '啊']])
+  })
+
+  it('relaxes the run a GFM strikethrough closes on', async () => {
+    const tree = await parseMarkdown('~~删除。~~后面', { plugins: markdownPlugins })
+
+    expect(tree.nodes).toEqual([['p', {}, ['del', {}, '删除。'], '后面']])
+  })
 })

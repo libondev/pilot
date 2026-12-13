@@ -30,8 +30,10 @@ describe('builtin commands', () => {
         readFileSync(join(commandsDir, `${file}.md`), 'utf8'),
       )
 
+      const description = parsed.frontmatter.description
+
       expect(parsed.frontmatter.name).toBe(file)
-      expect(String(parsed.frontmatter.description ?? '').trim()).not.toBe('')
+      expect(typeof description === 'string' && description.trim() !== '').toBe(true)
       expect(parsed.body.trim()).not.toBe('')
     }
   })

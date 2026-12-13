@@ -16,8 +16,10 @@
     "pickModel": "选择一个模型开始对话",
     "send": "发送",
     "sendConfirm": "会发送输入框里的内容，或中止正在生成的回复",
+    "sendNowConfirm": "会中止正在生成的回复，并优先发送这段内容",
     "thinking": "思考中",
     "thought": "已思考",
+    "skillCall": "技能：{name}",
     "thoughtRedacted": "思考过程已隐藏",
     "waiting": "等待模型响应…",
     "effort": {
@@ -436,7 +438,6 @@
         "idInvalid": "服务商 ID 无效",
         "keyConflict": "不能同时替换和移除密钥",
         "keyForbidden": "无需密钥的服务商不能保存 API 密钥",
-        "modelsRequired": "一个服务商至少需要一个模型",
         "notObject": "服务商表单没有提交对象"
       },
       "file": {
@@ -477,6 +478,7 @@
     },
     "skills": {
       "exists": "这些技能已存在：{names}。再次点击安装即可覆盖",
+      "empty": "技能 {name} 没有正文，消息没有发送",
       "fetchFailed": "无法读取该技能来源。请检查地址、网络或代理设置后重试",
       "globalDirUnsupported": "当前版本的 skills 无法安装到 ~/.agents/skills",
       "indexRateLimited": "技能索引暂时被限流。请稍等片刻再试",
@@ -491,6 +493,7 @@
       "sourceInaccessible": "无法访问该来源。可能是仓库名或路径写错，也可能是私有仓库需要凭据。请先确认地址；若确实是私有仓库，请配置 git 凭据（或 SSH 密钥）后重试",
       "sourceNotFound": "没有从该地址找到技能。请检查仓库名、链接或本地路径",
       "ssoBlocked": "该来源所在组织启用了 SAML SSO，HTTPS 访问被拒绝。请重新授权 GitHub 凭据，或改用 SSH 地址",
+      "unreadable": "无法读取 {name} 的文件，消息没有发送",
       "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入技能"
     },
     "unknown": "出了点问题。请重试；如果反复出现，请从设置里打开日志",
@@ -560,6 +563,7 @@
     "wrap": "自动换行",
     "refresh": "刷新",
     "reveal": "在文件夹中显示",
+    "copyPath": "复制文件路径",
     "openCurrent": "打开当前文件",
     "binary": "这看起来是二进制文件，无法预览",
     "truncated": "文件较大，仅显示前 {size}",
@@ -827,6 +831,8 @@
     },
     "skills": {
       "add": "添加技能",
+      "builtin": "内置",
+      "builtinLocked": "随 Pilot 一起安装，模型始终可用，无法关闭",
       "discoverAll": {
         "hint": "会写入每个技能文件：开启后模型可自动加载，关闭后只能通过 /name 调用",
         "label": "全部技能可自动发现"
@@ -853,6 +859,7 @@
       "empty": "暂无技能。添加技能文件夹或文件即可开始。",
       "global": "全局",
       "manualOnly": "只能手动调用（/name）",
+      "shadowedBy": "更近的技能已使用这个名字，这个文件不生效。",
       "none": "未找到有效技能——来源需要包含 SKILL.md，或带 name 与 description frontmatter 的 .md 文件",
       "remove": "移除来源",
       "removeConfirm": "移除",

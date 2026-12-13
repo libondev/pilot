@@ -16,8 +16,10 @@
     "pickModel": "Pick a model to start the chat.",
     "send": "Send",
     "sendConfirm": "Sends what is typed, or stops the reply that is streaming.",
+    "sendNowConfirm": "Stops the reply that is streaming and sends this message first.",
     "thinking": "Thinking…",
     "thought": "Thought",
+    "skillCall": "Skill: {name}",
     "thoughtRedacted": "Thought redacted",
     "waiting": "Waiting for the model…",
     "effort": {
@@ -436,7 +438,6 @@
         "idInvalid": "The provider id is not valid.",
         "keyConflict": "A key cannot be replaced and removed at the same time.",
         "keyForbidden": "A keyless provider cannot store an API key.",
-        "modelsRequired": "A provider needs at least one model.",
         "notObject": "The provider form did not send an object."
       },
       "file": {
@@ -476,6 +477,7 @@
       }
     },
     "skills": {
+      "empty": "The skill {name} has no body, so nothing was sent.",
       "exists": "These skills are already installed: {names}. Install again to replace them.",
       "fetchFailed": "That skill source could not be read. Check the address, the network or the proxy settings, then try again.",
       "globalDirUnsupported": "This version of skills cannot install into ~/.agents/skills.",
@@ -491,6 +493,7 @@
       "sourceInaccessible": "That source cannot be accessed. The name or path may be wrong, or the repository may be private. Check the address first; for a private repository, set up git credentials or an SSH key and try again.",
       "sourceNotFound": "No skill was found at that address. Check the repository name, the link or the local path.",
       "ssoBlocked": "HTTPS access to that source is blocked by the organization's SAML SSO. Re-authorize your GitHub credentials, or use its SSH address.",
+      "unreadable": "The file for {name} could not be read, so nothing was sent.",
       "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the skill."
     },
     "unknown": "Something went wrong. Try again; if it keeps happening, open the log from Settings.",
@@ -560,6 +563,7 @@
     "wrap": "Wrap long lines",
     "refresh": "Refresh",
     "reveal": "Show in folder",
+    "copyPath": "Copy file path",
     "openCurrent": "Open the current file",
     "binary": "This looks like a binary file, so there is nothing to preview.",
     "truncated": "Large file: showing the first {size}.",
@@ -827,6 +831,8 @@
     },
     "skills": {
       "add": "Add skills",
+      "builtin": "Built-in",
+      "builtinLocked": "Ships with Pilot, so the model always has it — it cannot be turned off",
       "discoverAll": {
         "hint": "Writes this into every skill file: on lets the model load them on its own, off leaves them to /name.",
         "label": "All skills discoverable"
@@ -853,6 +859,7 @@
       "empty": "No skills yet. Add a skill folder or file to get started.",
       "global": "Global",
       "manualOnly": "Manual only — call it as /name",
+      "shadowedBy": "A nearer skill already has this name, so this file is not used.",
       "none": "No valid skills found — a source needs a SKILL.md or .md files with name and description frontmatter.",
       "remove": "Remove source",
       "removeConfirm": "Remove",

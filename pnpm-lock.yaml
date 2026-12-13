@@ -124,8 +124,8 @@ catalogs:
       specifier: ^11.5.4
       version: 11.5.4
     pxd:
-      specifier: ^0.4.0
-      version: 0.4.0
+      specifier: ^0.5.0
+      version: 0.5.0
     skills:
       specifier: 1.10.0
       version: 1.10.0
@@ -280,7 +280,7 @@ importers:
         version: 11.5.4
       pxd:
         specifier: 'catalog:'
-        version: 0.4.0(vue@3.5.47(typescript@6.0.3))
+        version: 0.5.0(vue@3.5.47(typescript@6.0.3))
       skills:
         specifier: 'catalog:'
         version: 1.10.0
@@ -804,11 +804,6 @@ packages:
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
 
-  '@gdsicon/vue@1.0.9':
-    resolution: {integrity: sha512-Zq6chKOUv3QTJYjhpiYzxaboXDcOGUcjD6Hkhlzo+eFLfMrosHztp8EQt1dpo2zgeGPtewOA2XJgio6QNsXM2w==}
-    peerDependencies:
-      vue: '*'
-
   '@google/genai@3.6.1':
     resolution: {integrity: sha512-DQIkZkl+VoZc+RUSaJ41vRuywjQDpP0t/oUf5/ddQhNW6JsPjVULW2EgHmuJ1mrr6ACtrmUdPlqtNXF1yfKySg==}
     engines: {node: '>=22.0.0'}
@@ -1330,6 +1325,14 @@ packages:
   '@szmarczak/http-timer@4.0.6':
     resolution: {integrity: sha512-4BAffykYOgO+5nzBWYwE3W90sBgLJoUPRWWcL8wlyiM8IB8ipJz3UMJ9KXQd1RKQXpKp8Tutn80HZtWsu2u76w==}
     engines: {node: '>=10'}
+
+  '@tabler/icons-vue@3.58.0':
+    resolution: {integrity: sha512-gRIY59ekV7xcPdyJi3TolHV1BL51GaxqFLrB1WCNEHhUZQgA0jTO3TMkZwJ1/0iCUmNaDGioT9/iq1BcRd+Iwg==}
+    peerDependencies:
+      vue: '>=3.0.1'
+
+  '@tabler/icons@3.58.0':
+    resolution: {integrity: sha512-EWiT6i4Z5sowYbH843Utt7y3iu0MAwS/KCc0oD5GDh9febJ70BEIEd6SmVrW0GivTT/Zqwa7W2feXy9JDM5FLQ==}
 
   '@tailwindcss/node@4.3.5':
     resolution: {integrity: sha512-yT53FzV4ke0cr/BguDxhWMpm5MJu1O2muzk+tKw6lKHjODAsYArBbWwFbJiaksfzFv1tpkO9QHGzmfs1hJT66g==}
@@ -3214,8 +3217,8 @@ packages:
     resolution: {integrity: sha512-BbubeCEyTuQjVMakvJQ/Sxbc93F2pwmbsxONT/ZRrwU7Ua38d8unYTwXpTVLAKJ4BDuH9IGztCjQcd/N/39Dvg==}
     engines: {node: '>=16.0.0'}
 
-  pxd@0.4.0:
-    resolution: {integrity: sha512-v081saiJKT9cU6ISLXqmBJ6LFsgBZzKev7QbNXu+RNJ9LF5igXUvIi0wmPY3psPPLODWzaxiAxzR7kt5S/Q5kg==}
+  pxd@0.5.0:
+    resolution: {integrity: sha512-CRApxZ5b3ABYfPfcsSiqNrj2QmivLroN5fWFkoCveqGJvCR1mhB2fvVMhMnp2yVcyIG90pS/eFykJxb1MO3v5A==}
     peerDependencies:
       vue: '>=3.3.0'
 
@@ -4547,10 +4550,6 @@ snapshots:
 
   '@floating-ui/utils@0.2.12': {}
 
-  '@gdsicon/vue@1.0.9(vue@3.5.47(typescript@6.0.3))':
-    dependencies:
-      vue: 3.5.47(typescript@6.0.3)
-
   '@google/genai@3.6.1':
     dependencies:
       google-auth-library: 10.9.1
@@ -4947,6 +4946,13 @@ snapshots:
   '@szmarczak/http-timer@4.0.6':
     dependencies:
       defer-to-connect: 2.0.1
+
+  '@tabler/icons-vue@3.58.0(vue@3.5.47(typescript@6.0.3))':
+    dependencies:
+      '@tabler/icons': 3.58.0
+      vue: 3.5.47(typescript@6.0.3)
+
+  '@tabler/icons@3.58.0': {}
 
   '@tailwindcss/node@4.3.5':
     dependencies:
@@ -6848,11 +6854,11 @@ snapshots:
 
   pvutils@1.2.0: {}
 
-  pxd@0.4.0(vue@3.5.47(typescript@6.0.3)):
+  pxd@0.5.0(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       '@chenglou/pretext': 0.0.9
       '@floating-ui/dom': 1.8.0
-      '@gdsicon/vue': 1.0.9(vue@3.5.47(typescript@6.0.3))
+      '@tabler/icons-vue': 3.58.0(vue@3.5.47(typescript@6.0.3))
       '@tanstack/virtual-core': 3.20.0
       cn: 0.5.2
       dayjs: 1.11.23

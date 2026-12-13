@@ -23,6 +23,8 @@ export type PlannedCall = {
   hookContext?: string
   /** Machine-readable result, when the tool declared an `outputSchema`. */
   structured?: unknown
+  /** The skill this call loaded, when the read landed on a `SKILL.md`. */
+  skill?: string
   /** Images the call returned; the words of the result are in `output`. */
   images?: ChatImage[]
 }

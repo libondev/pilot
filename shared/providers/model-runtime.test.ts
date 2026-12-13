@@ -58,6 +58,12 @@ describe('createModelRuntime', () => {
     ])
   })
 
+  it('registers nothing for a provider that declares no model yet', () => {
+    const models = createModelRuntime([provider([])], () => 'key')
+
+    expect(models.getModels('openrouter')).toEqual([])
+  })
+
   it('resolves the image API from the model, then the provider, then the default', () => {
     const models = createModelRuntime(
       [
@@ -129,7 +135,7 @@ describe('createModelRuntime', () => {
     const data = Buffer.from('picture').toString('base64')
     const urls: string[] = []
     const fetch = async (url: string | URL | Request) => {
-      urls.push(String(url))
+      urls.push(url instanceof Request ? url.url : url.toString())
 
       return new Response(JSON.stringify({ data: [{ b64_json: data, media_type: 'image/png' }] }), {
         status: 200,

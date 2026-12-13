@@ -20,7 +20,7 @@ import { pilotConfigActions, pilotConfigName } from './types.js'
  * The one tool that changes Pilot from inside Pilot. The tool exists because a config write has
  * requirements a plain `write` cannot meet: settings go through the key whitelist and the atomic patch
  * writer, an MCP save reconnects and clears a renamed id's toggles, and a command is a frontmatter
- * file whose parse failure is otherwise silent. How a `/` command expands belongs to the `pilot` skill.
+ * file whose parse failure is otherwise silent. How a `/` command expands belongs to the `customizations` skill.
  */
 
 const commandsDir = () => join(homedir(), '.agents', 'commands')

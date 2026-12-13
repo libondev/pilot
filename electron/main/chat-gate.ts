@@ -10,6 +10,7 @@ import { messageOf } from '../../shared/core/guards.js'
 import { toolInputOf, toolResponseOf } from '../../shared/hooks/tool-names.js'
 import { cappedToolImages, deniedOutput, toolImagesOf, toolOutputOf } from './chat-tools.js'
 import { logWarn } from './log.js'
+import { skillNameOfDetails } from './skill-file.js'
 
 /**
  * The gate every tool call passes: the batch the model asked for and the calls a script makes. Both are
@@ -283,6 +284,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
       entry.images = cappedToolImages(toolImagesOf(result))
       entry.isError = result.isError === true
       entry.structured = result.structuredContent
+      entry.skill = skillNameOfDetails(result.details)
     } catch (error) {
       // A throwing tool still gets its time recorded, and its message is what the model reads
       entry.output = messageOf(error)

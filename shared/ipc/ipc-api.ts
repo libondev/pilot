@@ -47,6 +47,7 @@ import type { InstructionChain, InstructionFileInfo } from '../settings/instruct
 import type { FileState, Settings, SettingsPatch } from '../settings/settings-schema.js'
 import type {
   RemoteSkillCatalog,
+  SkillExpandRequest,
   SkillInstallRequest,
   SkillRow,
   SkillSourceInfo,
@@ -208,6 +209,8 @@ export type ElectronApi = {
     discoverable: (path: string, discoverable: boolean) => Promise<void>
     /** The same write for every listed file; one that cannot be rewritten is skipped. */
     discoverableAll: (paths: string[], discoverable: boolean) => Promise<void>
+    /** The message `/name` sends: the body read here, so a failed read is a message the user sees. */
+    expand: (request: SkillExpandRequest) => Promise<{ text: string }>
     /** The skills a source offers, without writing anything; several is a list, not an error. */
     preview: (source: string) => Promise<RemoteSkillCatalog>
     /** Installs the chosen skills into `~/.agents/skills` or one workspace's `.agents/skills`. */
@@ -414,6 +417,8 @@ export type ElectronApi = {
     /** Drops the frozen prompt and tool list; the next run rebuilds both from current settings. */
     refreshContext: (id: string) => Promise<void>
     renameSession: (id: string, title: string) => Promise<void>
+    /** Drops the plan a finished conversation kept; the next run's own list replaces it. */
+    clearTodos: (id: string) => Promise<void>
     /** Asks the model for a new short title, even when automatic titles are off. */
     regenerateTitle: (id: string) => Promise<void>
     /** Hides a conversation without deleting it; its messages stay stored. */

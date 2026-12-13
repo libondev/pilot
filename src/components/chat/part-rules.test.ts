@@ -1,7 +1,7 @@
 import type { ChatPart, ChatPicture, ChatSource } from '../../../shared/chat/chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import { generateImageName } from '../../../shared/tools/generate-image.js'
-import { groupParts, mediaImagesOf, mediaOf, sourcesOfParts } from './part-rules.js'
+import { groupParts, mediaImagesOf, mediaOf, skillNameOf, sourcesOfParts } from './part-rules.js'
 
 const source = (url: string): ChatSource => ({ title: url, url })
 
@@ -101,5 +101,24 @@ describe('mediaOf', () => {
     ])
 
     expect(mediaImagesOf(media).map((image) => image.id)).toEqual(['a', 'b'])
+  })
+})
+
+describe('skillNameOf', () => {
+  const read = (skill?: string): ChatPart => ({
+    id: 'call-1',
+    type: 'tool',
+    name: 'read',
+    input: JSON.stringify({ limit: 120, path: '/home/me/.agents/skills/a/SKILL.md' }),
+    ...(skill ? { skill } : {}),
+  })
+
+  it('names the skill the main process read the file as', () => {
+    expect(skillNameOf(read('pilot-release'))).toBe('pilot-release')
+  })
+
+  it('names nothing for a plain read, whatever its path looks like', () => {
+    expect(skillNameOf(read())).toBe('')
+    expect(skillNameOf({ id: 'p', type: 'text', text: 'answer' })).toBe('')
   })
 })

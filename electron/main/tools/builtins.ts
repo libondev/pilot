@@ -32,7 +32,7 @@ const definitions: BuiltinDefinition[] = [
     name: 'bash',
     create: createBashTool,
     guideline:
-      'Prefer the file tools for changes: a file written by shell redirection, sed, tee or a script is only caught when git sees it, and it cannot be rolled back with the turn. A network command keeps its errors visible (`curl -S`) and retries a reset link (`--retry 3 --retry-all-errors`).',
+      'Prefer the file tools for changes: a file written by shell redirection, sed, tee or a script is only caught when git sees it, and it cannot be rolled back with the turn. A network command keeps its errors visible (`curl -S`) and retries a reset link (`--retry 3 --retry-all-errors`). A chain joined with `;` fails when its last command fails, so end an exploratory chain with `:`; and a read that may miss must keep its stderr, or the call reports a bare exit code with no reason.',
   },
   { name: 'edit', create: createPilotEditTool },
   { name: 'write', create: createPilotWriteTool },

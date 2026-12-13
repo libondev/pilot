@@ -20,6 +20,11 @@ export const toolStatus = (part: ChatToolPart, streaming?: boolean): ToolStatus 
   return part.isError === true ? 'error' : 'completed'
 }
 
+/** The skill a call loaded, empty for any other call; the main process read it off the file, so a
+ * plain file that happens to be called `SKILL.md` is not announced as one. */
+export const skillNameOf = (part: ChatPart): string =>
+  part.type === 'tool' ? (part.skill ?? '') : ''
+
 /** An approval card takes the row's place, so its call must not be folded into a batch. */
 export const heldForApproval = (
   part: ChatPart,

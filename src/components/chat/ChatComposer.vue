@@ -13,6 +13,7 @@ import { mentionHtmlToText } from 'pxd/utils/mention-html'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import ITablerBolt from '~icons/tabler/bolt'
 import ITablerBook from '~icons/tabler/book'
+import ITablerCornerDownLeft from '~icons/tabler/corner-down-left'
 import ITablerFile from '~icons/tabler/file'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerHourglass from '~icons/tabler/hourglass'
@@ -45,6 +46,7 @@ import { useChatSkills } from '../../composables/chat/skills.js'
 import { containerRootsOf } from '../../composables/chat/state.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+import { errorText } from '../../i18n/errors.js'
 import { hasModKey, modKey } from '../../i18n/shortcut.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { lookupModelVision } from '../../settings/model-limits.js'
@@ -57,7 +59,10 @@ import ChatWorkspaceSelect from './ChatWorkspaceSelect.vue'
 import { filterCommandGroups } from './composer-completion.js'
 
 /** Sending is emitted, not navigated: the URL already names the conversation. */
-const emit = defineEmits<{ send: [text: string, html: string, immediate: boolean]; cancelEdit: [] }>()
+const emit = defineEmits<{
+  send: [text: string, html: string, immediate: boolean]
+  cancelEdit: []
+}>()
 
 const { t, te } = useI18n()
 
@@ -581,8 +586,10 @@ const commandGroups = computed<ListOptions>(() => {
       description: template.description,
       icon: ITablerTerminal2,
     }))
-  // A template beats a skill of the same name, so the skill is hidden rather than offered twice
+  // A template beats a skill of the same name, so the skill is hidden rather than offered twice;
+  // a skill another folder already claims is listed once, as the file it resolves to
   const skills = chatSkills.value
+    .filter((skill) => !skill.shadowedBy)
     .filter((skill) => !actionNames.has(skill.name))
     .filter((skill) => !chatCommands.value.some((template) => template.name === skill.name))
     .map<ListOption>((skill) => ({
@@ -715,7 +722,9 @@ const segmentsOf = (text: string) => {
   return segments
 }
 
-const hasContent = computed(() => Boolean(chatComposer.value.trim() || chatAttachments.value.length))
+const hasContent = computed(() =>
+  Boolean(chatComposer.value.trim() || chatAttachments.value.length),
+)
 
 const sendBtnDisabled = computed(() => {
   if (!currentModel.value || chatCompacting.value) {
@@ -728,6 +737,10 @@ const sendBtnDisabled = computed(() => {
 const mainIsStop = computed(
   () => chatCompacting.value || (chatStreaming.value && !hasContent.value),
 )
+
+// While a run streams the main button queues; this one cuts ahead of the queue, so a run has to be live
+// and the box has to hold something worth cutting in with.
+const canSendNow = computed(() => chatStreaming.value && hasContent.value)
 
 const actionIcon = computed(() =>
   chatStreaming.value && hasContent.value ? ITablerHourglass : ITablerSend,
@@ -749,13 +762,22 @@ const mainButtonTitle = computed(() => {
   return t('chat.send')
 })
 
+/** Expanding a skill and asking the hooks both await; a second Enter during them sends nothing twice. */
+let submitting = false
+
 const submit = async (immediate = false) => {
+  if (submitting) {
+    return
+  }
+
   hookNotice.value = ''
   commandNotice.value = null
 
   // An action runs here, with no model: the box only holds the command itself
   const targets = { templates: expandableTemplates.value, skills: chatSkills.value }
-  const action = composerActionOf(composerHtml.value, availableActions.value)
+  // The box is read once: the awaits below let the reader type, and this send carries what was there
+  const html = composerHtml.value
+  const action = composerActionOf(html, availableActions.value)
 
   if (action) {
     await runAction(action)
@@ -767,31 +789,41 @@ const submit = async (immediate = false) => {
     return
   }
 
-  // A built-in and a file the user wrote are the same here: a template, expanded as it is sent
-  const expanded = expandComposerText(composerHtml.value, targets).trim()
-  const hook = (await api?.hooks.expandPrompt(expanded)) ?? { text: expanded }
+  submitting = true
 
-  if (hook.blockReason) {
-    hookNotice.value = hook.blockReason
-    return
+  try {
+    // A built-in and a file the user wrote are the same here: a template, expanded as it is sent.
+    // A skill is read whole in the main process, so the model gets it in this message.
+    const expanded = (await expandComposerText(html, targets)).trim()
+    const hook = (await api?.hooks.expandPrompt(expanded)) ?? { text: expanded }
+
+    if (hook.blockReason) {
+      hookNotice.value = hook.blockReason
+      return
+    }
+
+    const text = hook.text.trim()
+
+    if (!text && !chatAttachments.value.length) {
+      return
+    }
+
+    dismissAttachNotice()
+
+    // Recorded before the session clears the box: a failed send puts the same text back, which
+    // `remember` then skips as a duplicate
+    remember(html)
+    historyStep = 0
+    draftBeforeRecall = ''
+
+    // The markup rides along so a failed send can put the chips back rather than their expansion
+    emit('send', text, html, immediate)
+  } catch (error) {
+    // Nothing left the box: a skill that could not be read names itself and the reader retries
+    commandNotice.value = { text: errorText(error), error: true }
+  } finally {
+    submitting = false
   }
-
-  const text = hook.text.trim()
-
-  if (!text && !chatAttachments.value.length) {
-    return
-  }
-
-  dismissAttachNotice()
-
-  // Recorded before the session clears the box: a failed send puts the same text back, which
-  // `remember` then skips as a duplicate
-  remember(composerHtml.value)
-  historyStep = 0
-  draftBeforeRecall = ''
-
-  // The markup rides along so a failed send can put the chips back rather than their expansion
-  emit('send', text, composerHtml.value, immediate)
 }
 
 const onEditorSubmit = () => {
@@ -975,6 +1007,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         :filter-debounce="false"
         :close-on-invisible="false"
         :remote-filter="filterOptions"
+        content-class="min-h-40"
         :search-placeholder="t('chat.mention.search')"
         :editor-attrs="{ onKeydown: onEditorKeydown }"
         @update:model-value="onInput"
@@ -1024,17 +1057,37 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
         <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
 
+        <PButton
+          v-if="canSendNow"
+          variant="ghost"
+          class="chat-send-now shrink-0 whitespace-nowrap"
+          :title="t('chat.sendNowConfirm')"
+          :data-agent-confirm="t('chat.sendNowConfirm')"
+          @click="submit(true)"
+        >
+          <template #prefix>
+            <ITablerBolt />
+          </template>
+
+          {{ t('chat.queueSendNow') }}
+
+          <template #suffix>
+            <span class="text-xs inline-flex items-center gap-0.5 text-foreground-secondary">
+              {{ modKey }}
+              <ITablerCornerDownLeft />
+            </span>
+          </template>
+        </PButton>
+
         <ChatContextUsage />
 
         <PButton
           icon-only
           variant="primary"
           class="rounded-br-lg"
-          :class="
-            mainIsStop
-              ? 'text-red-900 bg-red-200 active:bg-red-500 border-red-300 hover:bg-red-400'
-              : ''
-          "
+          :class="{
+            'text-red-900 bg-red-200 active:bg-red-500 border-red-300 hover:bg-red-400': mainIsStop,
+          }"
           :title="mainButtonTitle"
           :disabled="mainIsStop ? false : sendBtnDisabled"
           :data-agent-confirm="t('chat.sendConfirm')"
@@ -1069,7 +1122,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
 .pxd-mention--editor,
 .pxd-mention--editor-placeholder {
-  padding: 0.75rem 0.25rem 0.75rem 0.75rem;
+  padding: 0.65rem 0.25rem 0.75rem 0.75rem;
 }
 
 .pxd-mention--editor.pxd-mention--editor.pxd-input--border {
@@ -1079,6 +1132,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 }
 
 @container (max-width: 580px) {
+  .chat-send-now .min-w-0.flex,
   .chat-composer-toolbar .pxd-select .min-w-0.flex {
     display: none;
   }

@@ -442,11 +442,6 @@ export const parseProviderDraft = (value: unknown): ProviderDraft => {
   }
 
   const config = parseProvider(value)
-
-  if (config.models.length === 0) {
-    throw new AppError('models.draft.modelsRequired')
-  }
-
   let id: string | undefined
 
   if (value.id !== undefined && value.id !== null && value.id !== '') {

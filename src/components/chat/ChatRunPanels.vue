@@ -4,7 +4,7 @@ import { computed, ref } from 'vue'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 
 const chat = useChatSessionContext()
-const { todos, questionnaire, pause } = chat
+const { todos, questionnaire, pause, streaming } = chat
 
 const planFinished = computed(() =>
   todos.value.every((todo) => todo.status === 'completed' || todo.status === 'canceled'),
@@ -67,7 +67,13 @@ const answerLimit = async (decision: ChatLimitDecision) => {
     role="region"
     :aria-label="$t('chat.todos.title')"
   >
-    <PTodoList readonly :data="todos" :heading="$t('chat.todos.title')" />
+    <PTodoList
+      readonly
+      :data="todos"
+      :heading="$t('chat.todos.title')"
+      :clearable="!streaming"
+      @clear="chat.clearTodos()"
+    />
   </section>
 
   <PModal

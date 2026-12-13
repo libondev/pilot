@@ -12,7 +12,7 @@ import { prettyJson } from '../../utils/code-output.js'
 import ChatGeneratedImage from './ChatGeneratedImage.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 import ChatNestedCalls from './ChatNestedCalls.vue'
-import { heldForApproval, toolStatus } from './part-rules.js'
+import { heldForApproval, skillNameOf, toolStatus } from './part-rules.js'
 
 const props = defineProps<{
   part: ChatPart
@@ -31,6 +31,19 @@ const chat = useChatSessionContext()
 const toolLabel = useToolLabel()
 
 const thinkingTitle = computed(() => (props.live ? t('chat.thinking') : t('chat.thought')))
+
+/** A skill is named by what it is, not by the file the read tool happened to open. */
+const headingOf = (part: ChatPart) => {
+  if (part.type !== 'tool') {
+    return ''
+  }
+
+  const skill = skillNameOf(part)
+
+  return skill ? t('chat.skillCall', { name: skill }) : toolLabel(part.name)
+}
+
+const toolHeading = computed(() => headingOf(props.part))
 
 /** The ask the run is holding; the card renders in the tool part it names. */
 const approval = computed(() => chat.approval.value)
@@ -139,7 +152,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
     <PToolCall
       v-else
       variant="simple"
-      :heading="toolLabel(part.name)"
+      :heading="toolHeading"
       :status="toolStatus(part, streaming)"
       :input="part.input"
       :output="part.output"
