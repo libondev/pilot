@@ -119,9 +119,9 @@ export const dropSessionCheckpoints = (sessionId: string) => {
  * Returns the blobs nothing references any more so the caller can unlink the files. `refs = 0` is
  * normal: a crash between writing a blob and its checkpoint leaves one.
  */
-export const releaseStaleBlobs = (
-  keepHashes?: { has: (hash: string) => boolean },
-): { hash: string; size: number }[] =>
+export const releaseStaleBlobs = (keepHashes?: {
+  has: (hash: string) => boolean
+}): { hash: string; size: number }[] =>
   transaction(() => {
     const db = chatDatabase()
     const rows = (

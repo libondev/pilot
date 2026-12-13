@@ -106,8 +106,7 @@ const copy = () =>
     ? api?.chat.copyImage(props.messageId, props.image.id).catch(() => false)
     : undefined
 
-const focusClass =
-  'appearance-none overflow-hidden bg-transparent p-0 outline-none self-focus-ring'
+const focusClass = 'appearance-none overflow-hidden bg-transparent p-0 outline-none self-focus-ring'
 
 const rootClass = computed(() => {
   if (thumb.value) {

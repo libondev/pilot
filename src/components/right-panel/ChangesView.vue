@@ -63,8 +63,6 @@ let textToken = 0
 const projectValue = (path: string) => `p:${path}`
 const fileValue = (project: string, path: string) => `f:${project}\u0000${path}`
 
-
-
 const nodeOf = (node: unknown) => node as ChangesNode
 
 const tree = computed<ChangesNode[]>(() =>

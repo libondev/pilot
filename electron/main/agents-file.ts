@@ -1,5 +1,4 @@
 import type { Agent, AgentProfile } from '../../shared/agents/profile.js'
-import { parseFrontmatter } from './frontmatter.js'
 import {
   agentPromptLimit,
   agentScopes,
@@ -12,6 +11,7 @@ import {
 } from '../../shared/agents/profile.js'
 import { parseModelValue } from '../../shared/chat/chat.js'
 import { isRecord } from '../../shared/core/guards.js'
+import { parseFrontmatter } from './frontmatter.js'
 import { markdownStem } from './markdown.js'
 
 /**

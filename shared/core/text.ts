@@ -6,7 +6,11 @@ export const codePointLength = (value: string): number => {
   let count = 0
 
   for (let i = 0; i < value.length; i += 1) {
-    if (isHighSurrogate(value.charCodeAt(i)) && i + 1 < value.length && isLowSurrogate(value.charCodeAt(i + 1))) {
+    if (
+      isHighSurrogate(value.charCodeAt(i)) &&
+      i + 1 < value.length &&
+      isLowSurrogate(value.charCodeAt(i + 1))
+    ) {
       i += 1
     }
 
@@ -26,7 +30,11 @@ export const sliceCodePointsHead = (value: string, max: number): string => {
   let i = 0
 
   while (i < value.length && count < max) {
-    if (isHighSurrogate(value.charCodeAt(i)) && i + 1 < value.length && isLowSurrogate(value.charCodeAt(i + 1))) {
+    if (
+      isHighSurrogate(value.charCodeAt(i)) &&
+      i + 1 < value.length &&
+      isLowSurrogate(value.charCodeAt(i + 1))
+    ) {
       i += 2
     } else {
       i += 1
@@ -48,7 +56,11 @@ export const sliceCodePointsTail = (value: string, max: number): string => {
   let i = value.length
 
   while (i > 0 && count < max) {
-    if (i >= 2 && isLowSurrogate(value.charCodeAt(i - 1)) && isHighSurrogate(value.charCodeAt(i - 2))) {
+    if (
+      i >= 2 &&
+      isLowSurrogate(value.charCodeAt(i - 1)) &&
+      isHighSurrogate(value.charCodeAt(i - 2))
+    ) {
       i -= 2
     } else {
       i -= 1

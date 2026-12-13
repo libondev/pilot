@@ -25,7 +25,9 @@ const roots = computed(() => containerRootsOf(chat.chat.value?.session.container
 const pathOf = (path: string) => {
   const value = toPosixPath(path)
   const root = roots.value.find((entry) =>
-    value.toLowerCase().startsWith(`${stripTrailingSeparators(toPosixPath(entry.path)).toLowerCase()}/`),
+    value
+      .toLowerCase()
+      .startsWith(`${stripTrailingSeparators(toPosixPath(entry.path)).toLowerCase()}/`),
   )
 
   if (!root) {

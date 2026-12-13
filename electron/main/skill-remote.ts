@@ -275,7 +275,9 @@ type InstallTarget = {
 
 const targetsOf = (request: SkillInstallRequest, sdk: SkillsSdk): InstallTarget[] => {
   if (request.scope === 'global') {
-    return [{ cwd: homedir(), scope: 'global', agents: [globalAgentId(sdk)], dir: globalSkillsDir() }]
+    return [
+      { cwd: homedir(), scope: 'global', agents: [globalAgentId(sdk)], dir: globalSkillsDir() },
+    ]
   }
 
   const targets: InstallTarget[] = []

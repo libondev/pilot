@@ -5,7 +5,6 @@ import type {
   CommandTemplate,
 } from '../../shared/commands/commands.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
-import { parseFrontmatter } from './frontmatter.js'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +13,7 @@ import { namedRootsOfPaths, type NamedRoot } from '../../shared/chat/workspace-l
 import { messageOf } from '../../shared/core/guards.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { builtinCommandsDir } from './builtin-assets.js'
+import { parseFrontmatter } from './frontmatter.js'
 import { markdownStem } from './markdown.js'
 import { enabledPathSources } from './path-sources.js'
 import { sourceChain } from './source-chain.js'

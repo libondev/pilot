@@ -41,9 +41,7 @@ export const attached = (contents: WebContents) => {
   try {
     contents.debugger.attach('1.3')
   } catch (error) {
-    throw new Error(
-      `The page could not be attached to: ${messageOf(error)}`,
-    )
+    throw new Error(`The page could not be attached to: ${messageOf(error)}`)
   }
 }
 
