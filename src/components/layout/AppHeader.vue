@@ -112,7 +112,7 @@ onMounted(syncChromeColors)
       <ITablerLayoutSidebarRight v-else />
     </PButton>
 
-    <PThemeSwitcher variant="ghost" data-press-ok @change="syncChromeColors" />
+    <PThemeSwitcher variant="ghost" data-press-ok @toggle="syncChromeColors" />
 
     <PLinkButton v-if="inSettings" icon-only :href="newChatPath" variant="ghost" data-press-ok>
       <ITablerHome />
