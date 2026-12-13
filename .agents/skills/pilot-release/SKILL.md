@@ -59,12 +59,26 @@ git switch main
 git pull --ff-only
 git merge --squash dev
 git diff --cached --quiet dev && echo "tree matches dev"
-git commit -m "feat: Pilot 0.1.0"
+git commit -F - <<'EOF'
+feat: Pilot 0.1.0
+
+<what this release adds, in English>
+EOF
 ```
 
 - `Already up to date` means `dev` has nothing new since the last release; stop.
 - If the tree check prints nothing, the squash picked up something `dev` does not have. Compare with `git diff --cached dev` before committing.
-- Use the repo's `feat:` / `fix:` / `chore:` prefix and put the version in the subject.
+- Subject is always `feat: Pilot <version>`; the released tree is the whole app, not a fix.
+
+### Commit message
+
+The squash commit is the release's only changelog entry, so it is written in English — always, whatever language the conversation uses.
+
+- Subject: `feat: Pilot <version>`.
+- Body: two sections, `New` and `Changed`, one line each per user-visible feature or area that moved. Group by what a user gets, not by commit, file or branch.
+- Aim for 8-12 lines. Skip `chore: wip` history, internal renames with no user effect, and anything already described by a neighbouring line.
+- Add a trailing note only for a real exception: a skipped platform, a known limitation, a branch reconciliation done for this release.
+- Keep it accurate against `git diff --stat main dev`: a feature the release does not contain must not appear.
 
 ## 4. Tag and publish
 
