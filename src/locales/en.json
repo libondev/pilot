@@ -967,7 +967,7 @@
         "removeKeyPending": "The saved key will be deleted when you save.",
         "models": "Models",
         "addModel": "Add model",
-        "fetchModels": "Fetch models",
+        "fetchModels": "Fetch upstream models",
         "noModelsFetched": "The endpoint returned no models.",
         "searchModels": "Search or type a model ID",
         "modelId": "Model ID",

@@ -376,7 +376,9 @@ async function createWindow() {
   }
 
   // macOS keeps traffic lights under 'hidden'; Windows/Linux need the overlay for any controls
-  if (!isMac) {
+  if (isMac) {
+    options.trafficLightPosition = { x: 16, y: (titleBarHeight - 12) / 2 - 2 }
+  } else {
     options.titleBarOverlay = titleBarOverlay(chrome.symbolColor)
   }
 

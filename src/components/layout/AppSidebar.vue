@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import type { ChatContainer, WorkspaceRoot } from '../../../shared/chat/chat.js'
+import type { ChatContainer } from '../../../shared/chat/chat.js'
 import type { ListOptionEntry } from 'pxd'
 import PPopover from 'pxd/components/popover'
 import { computed, markRaw, ref, shallowRef, watch } from 'vue'

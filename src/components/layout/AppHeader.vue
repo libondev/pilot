@@ -88,7 +88,7 @@ onMounted(syncChromeColors)
       :aria-label="$t('chat.newChat')"
       :title="$t('chat.newChatShortcut', { mod: modKey })"
     >
-      <ITablerMessageCirclePlus />
+      <ITablerPlusFilled />
     </PLinkButton>
 
     <ChatSearch />
@@ -134,11 +134,11 @@ onMounted(syncChromeColors)
 
 <style>
 .app-header {
-  --app-header-start: calc(env(titlebar-area-x, 5rem) + 0.25rem);
+  --app-header-start: calc(env(titlebar-area-x, 4.75rem) + 0.25rem);
   -webkit-app-region: drag;
   padding-inline-start: var(--app-header-start);
   padding-inline-end: calc(
-    100% - env(titlebar-area-x, 5rem) - env(titlebar-area-width, calc(100% - 5rem)) + 0.25rem
+    100% - env(titlebar-area-x, 4.75rem) - env(titlebar-area-width, calc(100% - 4.75rem)) + 0.25rem
   );
   block-size: env(titlebar-area-height, var(--app-titlebar-height, 2.5rem));
 }

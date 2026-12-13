@@ -967,7 +967,7 @@
         "removeKeyPending": "保存后将删除已保存的密钥",
         "models": "模型",
         "addModel": "添加模型",
-        "fetchModels": "获取模型",
+        "fetchModels": "获取上游模型",
         "noModelsFetched": "接口没有返回任何模型。",
         "searchModels": "搜索或输入模型 ID",
         "modelId": "模型 ID",
