@@ -1,7 +1,15 @@
 import type { ChatFileChange } from '../../shared/chat/chat.js'
 import type { CheckpointFile, CheckpointEntry } from '../../shared/chat/checkpoints.js'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { chatDatabase } from '../../shared/chat/chat-db.js'
 import {
@@ -458,7 +466,11 @@ export const planRollback = (sessionId: string, messageId: string): RollbackPlan
 const writeBytes = (path: string, content: Buffer) => {
   mkdirSync(dirname(path), { recursive: true })
   const pending = `${path}.${process.pid}.tmp`
-  writeFileSync(pending, content)
+  const existing = statSync(path, { throwIfNoEntry: false })
+  writeFileSync(pending, content, { mode: existing?.mode })
+  if (existing && process.platform !== 'win32') {
+    chmodSync(pending, existing.mode & 0o777)
+  }
   renameSync(pending, path)
 }
 
