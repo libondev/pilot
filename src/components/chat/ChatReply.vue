@@ -7,13 +7,7 @@ import ChatPartRow from './ChatPartRow.vue'
 import ChatSources from './ChatSources.vue'
 import ChatStepBatch from './ChatStepBatch.vue'
 import ChatToolMedia from './ChatToolMedia.vue'
-import {
-  groupParts,
-  mediaOf,
-  partsOf,
-  sourcesOfParts,
-  type PartEntry,
-} from './part-rules.js'
+import { groupParts, mediaOf, partsOf, sourcesOfParts, type PartEntry } from './part-rules.js'
 
 const props = defineProps<{
   parts?: readonly ChatPart[]
