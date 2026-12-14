@@ -344,13 +344,14 @@ export const commitTurn = (turn: Turn | null, keep: number): ChatFileChange[] =>
     }
   })
   const changes = changesOf(turn, files, afterByPath)
+  const changedFiles = files.filter((file) => file.beforeHash !== file.afterHash)
 
   try {
-    if (files.length > 0) {
+    if (changedFiles.length > 0) {
       insertCheckpoint({
         sessionId: turn.sessionId,
         seq: turn.seq,
-        files,
+        files: changedFiles,
       })
       pruneSessionCheckpoints(turn.sessionId, keep)
     }
