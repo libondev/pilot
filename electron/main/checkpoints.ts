@@ -23,6 +23,7 @@ import {
   sessionSnapshots,
   totalSnapshotBytes,
 } from '../../shared/chat/checkpoints.js'
+import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { dataDir } from '../../shared/storage/json-file.js'
 import { logError } from './log.js'
@@ -70,6 +71,7 @@ type RollbackPlan = {
   messageId: string
   seq: number
   messages: number
+  confirmation?: string
   files: RollbackFilePlan[]
 }
 
@@ -409,7 +411,7 @@ export const turnBefore = async (sessionId: string, seq: number, path: string) =
 }
 
 /** The earliest `before` per path, plus what the last turn that touched it left there. */
-const planOf = (entries: readonly CheckpointEntry[]): RollbackFilePlan[] => {
+const planOf = (entries: readonly CheckpointEntry[]) => {
   const earliest = new Map<string, CheckpointEntry>()
   const latest = new Map<string, CheckpointEntry>()
 
@@ -421,23 +423,29 @@ const planOf = (entries: readonly CheckpointEntry[]): RollbackFilePlan[] => {
     latest.set(entry.path, entry)
   }
 
-  return [...earliest.values()].map((entry) => {
+  const conflicts = createHash('sha256')
+  const files = [...earliest.values()].map<RollbackFilePlan>((entry) => {
     const current = contentHashOf(entry.path)
     const left = latest.get(entry.path)?.afterHash ?? null
+
+    const conflict = current !== left && current !== entry.beforeHash
+    if (conflict) {
+      conflicts.update(JSON.stringify([entry.path, current, entry.beforeHash]))
+    }
 
     return {
       path: entry.path,
       // A null `before` is the file the turn created, so the rollback deletes it again
       action: entry.beforeHash ? 'restore' : 'delete',
       beforeHash: entry.beforeHash,
-      // A file already at `before` needs no warning: it was never touched, or already rewound by hand
-      conflict:
-        entry.beforeHash !== null &&
-        left !== null &&
-        current !== left &&
-        current !== entry.beforeHash,
+      conflict,
     }
   })
+
+  return {
+    files,
+    confirmation: files.some((file) => file.conflict) ? conflicts.digest('hex') : undefined,
+  }
 }
 
 /** What a rollback would do, without touching anything: the dialog shows these numbers. */
@@ -459,7 +467,7 @@ export const planRollback = (sessionId: string, messageId: string): RollbackPlan
     messageId,
     seq: row.seq,
     messages: messages.count,
-    files: planOf(checkpointsFrom(sessionId, row.seq)),
+    ...planOf(checkpointsFrom(sessionId, row.seq)),
   }
 }
 
@@ -478,7 +486,11 @@ const writeBytes = (path: string, content: Buffer) => {
  * Files are restored first: a message cut that succeeded while a file failed would leave the
  * conversation claiming work that is still on disk.
  */
-export const applyRollback = (plan: RollbackPlan): RollbackResult => {
+export const applyRollback = (plan: RollbackPlan, confirmation?: string): RollbackResult => {
+  if (plan.confirmation !== confirmation) {
+    throw new AppError('chat.rollbackChanged')
+  }
+
   let restored = 0
   let deleted = 0
   const failed: { path: string; reason: string }[] = []

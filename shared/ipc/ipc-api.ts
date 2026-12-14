@@ -383,6 +383,7 @@ export type ElectronApi = {
       id: string,
       messageId: string,
       restore: ChatRollbackRestore,
+      confirmation?: string,
     ) => Promise<ChatRollbackOutcome>
     /** What that rollback would do, for the confirmation dialog; null when the prompt is gone. */
     rollbackPreview: (id: string, messageId: string) => Promise<ChatRollbackPreview | null>

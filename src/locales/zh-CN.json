@@ -125,6 +125,10 @@
     "fork": "从此处分叉",
     "rollback": "回滚到此消息",
     "rollbackConfirm": {
+      "conflicts": "以下文件在助手操作后又有改动",
+      "delete": "删除",
+      "overwrite": "覆盖",
+      "confirm": "放弃这些文件的后续改动",
       "title": "回滚到此消息",
       "description": "从这里截断消息；之后几轮改动过的文件也可以一并还原",
       "summary": "{messages} 条消息 · {files} 个文件",
@@ -375,6 +379,7 @@
       "continueMissingReply": "最后一条不是已完成的回复，无法继续写作",
       "importInvalid": "这个文件不是 Pilot 对话",
       "importTooLarge": "文件过大，无法导入",
+      "rollbackChanged": "预览后文件又有改动，请重新核对后再回滚",
       "rollbackMissingPrompt": "这条消息不是提问，无法回滚到它",
       "replyNotSaved": "这条回复没能保存，已经丢失。请检查磁盘剩余空间后重新发送",
       "sessionIdInvalid": "对话 ID 无效",

@@ -1146,7 +1146,12 @@ const editResend = async (
  * The two halves are independent: files back while reading on, or messages cut with the disk untouched.
  * Files are restored first, so a failed restore cannot lose messages while the broken work stays.
  */
-const rollback = (id: string, messageId: string, restore: unknown): ChatRollbackOutcome => {
+const rollback = (
+  id: string,
+  messageId: string,
+  restore: unknown,
+  confirmation?: string,
+): ChatRollbackOutcome => {
   if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
@@ -1160,7 +1165,9 @@ const rollback = (id: string, messageId: string, restore: unknown): ChatRollback
   }
 
   const applied =
-    mode === 'conversation' ? { restored: 0, deleted: 0, failed: [] } : applyRollback(plan)
+    mode === 'conversation'
+      ? { restored: 0, deleted: 0, failed: [] }
+      : applyRollback(plan, confirmation)
 
   if (mode !== 'code' && applied.failed.length === 0) {
     try {
@@ -1188,6 +1195,7 @@ const rollbackPreview = (id: string, messageId: string): ChatRollbackPreview | n
   return plan
     ? {
         messageId: plan.messageId,
+        confirmation: plan.confirmation,
         messages: plan.messages,
         files: plan.files.map((file) => ({
           path: file.path,
@@ -1674,8 +1682,13 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(
     ipcChannels.chat.rollback,
-    (_event, value: unknown, messageId: unknown, restore: unknown) =>
-      rollback(asId(value), asId(messageId, 'message id'), restore),
+    (_event, value: unknown, messageId: unknown, restore: unknown, confirmation: unknown) =>
+      rollback(
+        asId(value),
+        asId(messageId, 'message id'),
+        restore,
+        typeof confirmation === 'string' ? confirmation : undefined,
+      ),
   )
 
   ipcMain.handle(ipcChannels.chat.setEffort, (_event, value: unknown, effort: unknown) =>

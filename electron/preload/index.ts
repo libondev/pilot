@@ -348,8 +348,13 @@ const api: ElectronApi = {
       display?: string,
     ) =>
       invoke<ChatSessionState>(ipcChannels.chat.editResend, id, messageId, text, images, display),
-    rollback: (id: string, messageId: string, restore: ChatRollbackRestore) =>
-      invoke<ChatRollbackOutcome>(ipcChannels.chat.rollback, id, messageId, restore),
+    rollback: (
+      id: string,
+      messageId: string,
+      restore: ChatRollbackRestore,
+      confirmation?: string,
+    ) =>
+      invoke<ChatRollbackOutcome>(ipcChannels.chat.rollback, id, messageId, restore, confirmation),
     rollbackPreview: (id: string, messageId: string) =>
       invoke<ChatRollbackPreview | null>(ipcChannels.chat.rollbackPreview, id, messageId),
     turnBefore: (id: string, seq: number, path: string) =>

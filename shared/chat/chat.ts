@@ -841,6 +841,8 @@ export type ChatRollbackFile = {
 }
 
 export type ChatRollbackPreview = {
+  /** Identifies the exact conflicting versions the user can confirm overwriting. */
+  confirmation?: string
   messageId: string
   /** Messages from this prompt onwards, what "restore conversation" removes. */
   messages: number

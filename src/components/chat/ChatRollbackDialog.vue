@@ -23,6 +23,9 @@ const chat = useChatSessionContext()
 
 const preview = shallowRef<ChatRollbackPreview | null>(null)
 const rollingBack = shallowRef(false)
+const confirmed = shallowRef(false)
+const conflicts = computed(() => preview.value?.files.filter((file) => file.conflict) ?? [])
+const needsConfirmation = computed(() => conflicts.value.length > 0 && !confirmed.value)
 
 /** No checkpoint means no file options: the dialog then only offers the message cut. */
 const canRestoreFiles = computed(() => (preview.value?.files.length ?? 0) > 0)
@@ -42,6 +45,7 @@ watch(
   async (id) => {
     const token = (previewToken += 1)
     preview.value = null
+    confirmed.value = false
 
     if (!id) {
       return
@@ -67,10 +71,17 @@ const apply = async (restore: ChatRollbackRestore) => {
   rollingBack.value = true
 
   try {
-    const outcome = await chat.rollback(target.id, restore)
+    const confirmation = confirmed.value ? preview.value?.confirmation : undefined
+    const outcome = await chat.rollback(target.id, restore, confirmation)
 
     if (outcome) {
       emit('applied', outcome, restore)
+    } else if (props.target === target) {
+      confirmed.value = false
+      const next = await chat.previewRollback(target.id)
+      if (props.target === target) {
+        preview.value = next
+      }
     }
   } finally {
     rollingBack.value = false
@@ -88,13 +99,35 @@ const apply = async (restore: ChatRollbackRestore) => {
   >
     <p class="min-h-4 text-xs text-foreground-secondary">{{ preview && summary }}</p>
 
+    <div v-if="conflicts.length" class="mt-3 space-y-2 text-sm">
+      <p>{{ t('chat.rollbackConfirm.conflicts') }}</p>
+      <ul class="max-h-40 overflow-auto text-xs">
+        <li v-for="file in conflicts" :key="file.path" class="break-all">
+          {{
+            file.action === 'delete'
+              ? t('chat.rollbackConfirm.delete')
+              : t('chat.rollbackConfirm.overwrite')
+          }}
+          <code>{{ file.path }}</code>
+        </li>
+      </ul>
+      <label class="flex items-center gap-2">
+        <input v-model="confirmed" type="checkbox" :disabled="rollingBack" />
+        {{ t('chat.rollbackConfirm.confirm') }}
+      </label>
+    </div>
+
     <template #footer>
       <PButton :disabled="rollingBack" @click="emit('close')">
         {{ t('chat.rollbackConfirm.cancel') }}
       </PButton>
 
       <div class="flex items-center gap-2">
-        <PButton v-if="canRestoreFiles" :disabled="rollingBack" @click="apply('code')">
+        <PButton
+          v-if="canRestoreFiles"
+          :disabled="rollingBack || needsConfirmation"
+          @click="apply('code')"
+        >
           {{ t('chat.rollbackConfirm.code') }}
         </PButton>
 
@@ -109,7 +142,7 @@ const apply = async (restore: ChatRollbackRestore) => {
         <PButton
           v-if="canRestoreFiles"
           variant="primary"
-          :disabled="rollingBack"
+          :disabled="rollingBack || needsConfirmation"
           @click="apply('both')"
         >
           {{ t('chat.rollbackConfirm.both') }}

@@ -125,6 +125,10 @@
     "fork": "Fork from here",
     "rollback": "Roll back to here",
     "rollbackConfirm": {
+      "conflicts": "These files changed after the agent edited them.",
+      "delete": "Delete",
+      "overwrite": "Overwrite",
+      "confirm": "Discard my changes to these files",
       "title": "Roll back to this message",
       "description": "Messages are cut here; files changed by later turns can be restored too.",
       "summary": "{messages} messages · {files} files",
@@ -375,6 +379,7 @@
       "continueMissingReply": "The last message is not a finished reply, so there is nothing to continue.",
       "importInvalid": "That file is not a Pilot conversation.",
       "importTooLarge": "That file is too large to import.",
+      "rollbackChanged": "Files changed since the preview. Review the changes and try again.",
       "rollbackMissingPrompt": "That message is not a prompt, so it cannot be rolled back to.",
       "replyNotSaved": "The reply could not be saved, so it was lost. Check that the disk has free space, then send the prompt again.",
       "sessionIdInvalid": "That chat id is not valid.",

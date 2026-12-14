@@ -1028,7 +1028,11 @@ export const createChatSession = () => {
    * Rewinds to a prompt: the conversation, the files the later turns changed, or both. The prompt
    * returns to the composer only when the messages are cut.
    */
-  const rollback = async (messageId: string, restore: ChatRollbackRestore) => {
+  const rollback = async (
+    messageId: string,
+    restore: ChatRollbackRestore,
+    confirmation?: string,
+  ) => {
     const current = state.value
 
     if (!api || !current) {
@@ -1036,7 +1040,7 @@ export const createChatSession = () => {
     }
 
     try {
-      const outcome = await api.chat.rollback(current.session.id, messageId, restore)
+      const outcome = await api.chat.rollback(current.session.id, messageId, restore, confirmation)
       state.value = outcome.state
       error.value = ''
 
