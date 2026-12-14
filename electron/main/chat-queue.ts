@@ -111,13 +111,23 @@ const write = (sessionId: string, queue: readonly QueuedPrompt[]) => {
 }
 
 /** The state half: text and a picture count, never the bytes. */
-export const queuedPromptsOf = (sessionId: string): readonly ChatQueuedPrompt[] =>
-  queueOf(sessionId).map((prompt) => ({
+export const queuedPromptsOf = (sessionId: string): readonly ChatQueuedPrompt[] => {
+  const rows = chatDatabase()
+    .prepare(
+      `select id, text, display,
+              (select count(*) from queued_prompt_images i
+               where i.session_id = p.session_id and i.prompt_id = p.id) as imageCount
+         from queued_prompts p where session_id = ? order by position`,
+    )
+    .all(sessionId) as (PromptRow & { imageCount: number })[]
+
+  return rows.map((prompt) => ({
     id: prompt.id,
     text: prompt.text,
     ...(prompt.display ? { display: prompt.display } : {}),
-    imageCount: prompt.images.length,
+    imageCount: prompt.imageCount,
   }))
+}
 
 export const enqueuePrompt = (sessionId: string, prompt: QueuedPrompt) => {
   write(sessionId, [...queueOf(sessionId), prompt])

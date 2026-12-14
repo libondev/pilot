@@ -86,10 +86,14 @@ describe('chat queue', () => {
     expect(queuedPromptsOf(sessionId)).toEqual([])
   })
 
-  it('keeps the picture bytes out of the state', () => {
-    enqueuePrompt(sessionId, { id: 'a', text: 'look', images: [image] })
+  it('counts pictures per prompt without including bytes in the state', () => {
+    enqueuePrompt(sessionId, { id: 'a', text: 'look', display: '/look', images: [image, image] })
+    enqueuePrompt(sessionId, prompt('b'))
 
-    expect(queuedPromptsOf(sessionId)).toEqual([{ id: 'a', text: 'look', imageCount: 1 }])
+    expect(queuedPromptsOf(sessionId)).toEqual([
+      { id: 'a', text: 'look', display: '/look', imageCount: 2 },
+      { id: 'b', text: 'b', imageCount: 0 },
+    ])
   })
 })
 
