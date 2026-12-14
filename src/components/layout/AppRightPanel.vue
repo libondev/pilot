@@ -3,10 +3,10 @@ import type { PanelTab } from '../../composables/layout/use-right-panel.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import BrowserPanelView from '../right-panel/BrowserPanelView.vue'
-import { panelViews } from '../right-panel/views.js'
+import { panelIcons, panelViews } from '../right-panel/views.js'
 
-const { panel, right, toggleRight } = usePanesContext()
-const { tabs, activeId, activate, close, openFromPicker } = panel
+const { panel, right } = usePanesContext()
+const { tabs, activeId, activate, close, openStart } = panel
 
 const { t } = useI18n()
 
@@ -37,18 +37,6 @@ const pathOf = (tab: PanelTab) => {
 const browser = electronApi?.browser
 let stopReveal: (() => void) | undefined
 
-const openBrowser = () => {
-  const open = tabs.value.find((entry) => entry.kind === 'browser')
-
-  if (open) {
-    activate(open.id)
-
-    return
-  }
-
-  panel.open({ kind: 'browser', tab: '' })
-}
-
 onMounted(() => {
   stopReveal = browser?.onReveal((tab) => {
     panel.open({ kind: 'browser', tab })
@@ -63,6 +51,17 @@ onBeforeUnmount(() => {
 <template>
   <aside class="size-full flex flex-col bg-background-100">
     <div class="h-9 shrink-0 flex items-center gap-1 border-b p-1 bg-background-200">
+      <PButton
+        icon-only
+        size="xs"
+        variant="ghost"
+        :aria-label="$t('rightPanel.openStart')"
+        :title="$t('rightPanel.openStart')"
+        @click="openStart()"
+      >
+        <ITablerPlus />
+      </PButton>
+
       <div
         v-if="tabs.length"
         class="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto scrollbar-none"
@@ -85,16 +84,9 @@ onBeforeUnmount(() => {
             @click="activate(tab.id)"
             @click.middle.prevent="close(tab.id)"
           >
-            <ITablerGitCompare
-              v-if="tab.kind === 'changes'"
-              class="size-3 shrink-0 text-foreground-secondary"
-            />
-            <ITablerFileDiff
-              v-else-if="tab.kind === 'turn-diff'"
-              class="size-3 shrink-0 text-foreground-secondary"
-            />
-            <ITablerChartPie
-              v-else-if="tab.kind === 'context'"
+            <component
+              :is="panelIcons[tab.kind]"
+              v-if="panelIcons[tab.kind]"
               class="size-3 shrink-0 text-foreground-secondary"
             />
             <span class="min-w-0 truncate">{{ titleOf(tab) }}</span>
@@ -110,19 +102,6 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
-
-      <PButton
-        icon-only
-        data-press-ok
-        size="xs"
-        variant="ghost"
-        class="ms-auto"
-        :aria-label="$t('rightPanel.hide')"
-        :title="$t('rightPanel.hide')"
-        @click="toggleRight()"
-      >
-        <ITablerX />
-      </PButton>
     </div>
 
     <div v-show="tabs.length && !browserActive" class="min-h-0 flex-1">
@@ -134,29 +113,6 @@ onBeforeUnmount(() => {
         :target="tab.target"
         class="size-full"
       />
-    </div>
-
-    <div
-      v-if="tabs.length === 0"
-      class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
-    >
-      <ITablerFileSearch class="text-2xl text-foreground-secondary" />
-
-      <PText variant="secondary" class="text-xs">{{ $t('rightPanel.empty') }}</PText>
-
-      <PButton size="xs" class="px-2" variant="ghost" @click="openFromPicker()">
-        <template #prefix>
-          <ITablerFolderOpen />
-        </template>
-        {{ $t('rightPanel.openFile') }}
-      </PButton>
-
-      <PButton size="xs" class="px-2" variant="ghost" @click="openBrowser()">
-        <template #prefix>
-          <ITablerWorld />
-        </template>
-        {{ $t('rightPanel.openBrowser') }}
-      </PButton>
     </div>
 
     <!-- Kept mounted across tab switches and panel collapses so <webview> guests stay alive for background agent tabs. -->

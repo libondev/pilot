@@ -20,6 +20,7 @@ import type {
   ChatRollbackRestore,
   ChatSessionState,
   ChatSessionSummary,
+  ChatUsageOverview,
   ChatModelCatalog,
   WorkspaceRoot,
 } from '../chat/chat.js'
@@ -274,6 +275,8 @@ export type ElectronApi = {
   }
   chat: {
     list: () => Promise<ChatSessionSummary[]>
+    /** Token and cost totals over every conversation, archived ones included. */
+    usageOverview: () => Promise<ChatUsageOverview>
     containers: () => Promise<ChatContainer[]>
     /** Opens the native picker. Null when the user cancels; an already-open path reuses its container. */
     addContainer: (kind: 'folder' | 'workspace') => Promise<ChatContainer | null>

@@ -37,13 +37,7 @@ export const usePanes = () => {
     fitAll()
   }
 
-  const toggleRight = () => {
-    right.collapsed.value = !right.collapsed.value
-    fitAll()
-  }
-
   useHotkey('Mod+B', toggleSidebar)
-  useHotkey('Mod+Alt+B', toggleRight)
 
   // A folded third column keeps no floor, or a narrow window squeezes the sidebar for nothing
   const sidebarMinSize = computed(() => [
@@ -61,6 +55,24 @@ export const usePanes = () => {
       fitAll()
     },
   })
+
+  // Showing the panel always lands on the start page: the tabs are kept, the empty state is the start tab.
+  const showRight = () => {
+    right.collapsed.value = false
+    fitAll()
+    panel.openStart()
+  }
+
+  const toggleRight = () => {
+    if (right.collapsed.value) {
+      showRight()
+    } else {
+      right.collapsed.value = true
+      fitAll()
+    }
+  }
+
+  useHotkey('Mod+Alt+B', toggleRight)
 
   return {
     sidebar,

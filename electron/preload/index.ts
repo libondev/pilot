@@ -20,6 +20,7 @@ import type {
   ChatRollbackRestore,
   ChatSessionState,
   ChatSessionSummary,
+  ChatUsageOverview,
   ChatModelCatalog,
   WorkspaceRoot,
 } from '../../shared/chat/chat.js'
@@ -260,6 +261,7 @@ const api: ElectronApi = {
   },
   chat: {
     list: () => invoke<ChatSessionSummary[]>(ipcChannels.chat.list),
+    usageOverview: () => invoke<ChatUsageOverview>(ipcChannels.chat.usageOverview),
     containers: () => invoke<ChatContainer[]>(ipcChannels.chat.containers),
     addContainer: (kind: 'folder' | 'workspace') =>
       invoke<ChatContainer | null>(ipcChannels.chat.addContainer, kind),

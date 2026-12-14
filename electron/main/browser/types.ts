@@ -11,6 +11,9 @@ export const screenshotMaxHeight = 4_000
 export const keyboardHandoverMs = 250
 export const popupViewport = { width: 1024, height: 760 }
 export const maxTabsPerSession = 4
+// A background tab no tool or user touches for this long gives its renderer back.
+export const idleTabMs = 15 * 60 * 1000
+export const idleSweepMs = 5 * 60 * 1000
 
 export const partition = browserPartition
 // Tabs the user opened from the panel; no conversation owns them, so no agent may act on them.

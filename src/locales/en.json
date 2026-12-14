@@ -8,6 +8,7 @@
   },
   "chat": {
     "newChat": "New chat",
+    "usage": "Usage stats",
     "newChatShortcut": "New chat ({mod}+N)",
     "searchChats": "Search chats",
     "searchChatsShortcut": "Search chats ({mod}+K)",
@@ -565,6 +566,7 @@
     "empty": "Files you open appear here.",
     "openFile": "Open a file",
     "openBrowser": "Open the browser",
+    "openStart": "Open a file or the browser",
     "hide": "Hide right panel",
     "closeTab": "Close tab",
     "wrap": "Wrap long lines",
@@ -579,7 +581,9 @@
       "changes": "Changes",
       "browser": "Browser",
       "turn-diff": "Change",
-      "context": "Context"
+      "context": "Context",
+      "usage": "Usage stats",
+      "start": "Start"
     },
     "changes": {
       "search": "Filter files",
@@ -612,6 +616,21 @@
       "binary": "Binary file: there is no diff to show.",
       "noDiff": "No difference: the file ends up as it started."
     },
+    "usage": {
+      "range": {
+        "7d": "Last 7 days",
+        "30d": "Last 30 days",
+        "90d": "Last 90 days",
+        "all": "All time"
+      },
+      "totalCost": "Total cost",
+      "totalTokens": "Total tokens",
+      "sessions": "Chats",
+      "activity": "Activity by day",
+      "leaderboard": "Most expensive chats",
+      "clearDay": "Clear filter",
+      "archived": "Archived"
+    },
     "context": {
       "session": "Chat",
       "workspace": "Workspace",
@@ -624,10 +643,10 @@
       "limit": "Context limit",
       "used": "Tokens in context",
       "percent": "Used",
-      "input": "Input tokens",
-      "output": "Output tokens",
-      "cache": "Cache tokens (read / write)",
-      "cacheHit": "Cache hit",
+      "input": "Input (cache miss)",
+      "output": "Output (cache miss)",
+      "cache": "Cache read / write",
+      "cacheHit": "Cache hit rate",
       "cost": "Estimated cost",
       "userMessages": "User messages",
       "assistantMessages": "Assistant messages",

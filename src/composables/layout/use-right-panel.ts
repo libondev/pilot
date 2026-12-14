@@ -17,6 +17,10 @@ export type PanelTarget =
     }
   /** One conversation's context usage; `title` is what its tab shows. */
   | { kind: 'context'; sessionId: string; title: string }
+  /** The usage overview over every conversation, archived ones included. */
+  | { kind: 'usage' }
+  /** The entry page with the open-file and open-browser actions. */
+  | { kind: 'start' }
 
 export type PanelKind = PanelTarget['kind']
 
@@ -36,6 +40,14 @@ const keyOf = (target: PanelTarget) => {
 
   if (target.kind === 'browser') {
     return 'browser'
+  }
+
+  if (target.kind === 'usage') {
+    return 'usage'
+  }
+
+  if (target.kind === 'start') {
+    return 'start'
   }
 
   if (target.kind === 'context') {
@@ -118,6 +130,8 @@ export const useRightPanel = (options: { reveal: () => void; conceal: () => void
     }
   }
 
+  const openStart = () => open({ kind: 'start' })
+
   const openFromPicker = async () => {
     const path = await electronApi?.files.pick()
 
@@ -126,5 +140,5 @@ export const useRightPanel = (options: { reveal: () => void; conceal: () => void
     }
   }
 
-  return { tabs, activeId, open, close, activate, openFromPicker }
+  return { tabs, activeId, open, close, activate, openStart, openFromPicker }
 }

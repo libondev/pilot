@@ -15,6 +15,8 @@ import type {
   ChatRollbackRestore,
   ChatSession,
   ChatSessionState,
+  ChatUsageOverview,
+  ChatUsageOverviewSession,
   ChatThinkingLabels,
   ChatThinkingLevel,
   ChatModelCatalog,
@@ -40,6 +42,7 @@ import {
   deleteChatSession,
   duplicateSession,
   listChatContainers,
+  listChatUsageRows,
   markSessionRead,
   pruneChatDrafts,
   readChatDraft,
@@ -74,6 +77,8 @@ import {
 import {
   chatImageBytesOf,
   chatSessionIdPattern,
+  replyCostOf,
+  sameModel,
   isChatEffortLevel,
   isChatImageMimeType,
   isWorkspaceFile,
@@ -90,6 +95,7 @@ import { isBase64 } from '../../shared/core/image-bytes.js'
 import { redactSecrets } from '../../shared/core/redact.js'
 import { CredentialError } from '../../shared/credentials/credential-store.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
+import { zeroModelCost, type ModelCostRates } from '../../shared/providers/model-catalog.js'
 import { modelLimitsOf } from '../../shared/providers/model-provider-schema.js'
 import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
@@ -571,6 +577,58 @@ const thinkingLabelsOf = (model: ModelDefinition): ChatThinkingLabels => {
   }
 
   return labels
+}
+
+const usageOverview = (): ChatUsageOverview => {
+  const providers = readModelProviders()
+  const catalogModels = catalog().models
+  const ratesOf = (model: ChatModelRef): ModelCostRates => {
+    const choice = catalogModels.find((entry) => sameModel(entry, model))
+
+    if (choice?.cost) {
+      return choice.cost
+    }
+
+    const found = findProviderModel(providers, model)
+
+    return found?.model.cost ?? zeroModelCost
+  }
+
+  const sessions = new Map<string, ChatUsageOverviewSession>()
+
+  for (const row of listChatUsageRows()) {
+    const entry = sessions.get(row.id) ?? {
+      id: row.id,
+      title: row.title,
+      model: row.model,
+      archived: row.archived,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: 0,
+    }
+
+    entry.input += row.values.input
+    entry.output += row.values.output
+    entry.cacheRead += row.values.cacheRead
+    entry.cacheWrite += row.values.cacheWrite
+    entry.cost += replyCostOf(row.values, ratesOf(row.model), ratesOf)
+    sessions.set(row.id, entry)
+  }
+
+  const list = [...sessions.values()]
+
+  return {
+    sessions: list,
+    totalCost: list.reduce((sum, entry) => sum + entry.cost, 0),
+    totalTokens: list.reduce(
+      (sum, entry) => sum + entry.input + entry.output + entry.cacheRead + entry.cacheWrite,
+      0,
+    ),
+  }
 }
 
 const catalog = (): ChatModelCatalog => {
@@ -1429,6 +1487,7 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.catalog, catalog)
   ipcMain.handle(ipcChannels.chat.list, () => listSummaries())
+  ipcMain.handle(ipcChannels.chat.usageOverview, () => usageOverview())
   ipcMain.handle(ipcChannels.chat.containers, () => listChatContainers())
 
   ipcMain.handle(ipcChannels.chat.addContainer, (_event, kind: unknown) => pickContainer(kind))
@@ -1823,6 +1882,7 @@ export const registerChatSessions = () => {
     }
 
     forgetInstructionAnnouncements(id)
+    closeTabsOfSession(id)
     emitHookEvent(
       'SessionEnd',
       { hook_event_name: 'SessionEnd', reason: 'other' },
@@ -1859,6 +1919,7 @@ export const registerChatSessions = () => {
     reclaimSpace()
     clearSessionHooks(id)
     forgetInstructionAnnouncements(id)
+    closeTabsOfSession(id)
 
     try {
       cleanupSessionResources(id)

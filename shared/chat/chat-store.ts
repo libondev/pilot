@@ -916,6 +916,71 @@ export const listChatSessions = (): ChatSessionRecord[] => {
   return rows.map(summaryOf)
 }
 
+export type ChatUsageRow = {
+  id: string
+  archived: boolean
+  createdAt: string
+  updatedAt: string
+  title: string
+  model: ChatModelRef
+  /** The reply's own usage: its requests at the model that answered it. */
+  values: Pick<ChatUsageTotals, 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'requests'>
+}
+
+/**
+ * Every finished message that reported usage, with the conversation and model it belongs to. A
+ * conversation that a cut folded away keeps only the rows it still has, so totals are a floor.
+ */
+export const listChatUsageRows = (): ChatUsageRow[] => {
+  const rows = chatDatabase()
+    .prepare(
+      `select m.session_id, m.usage_totals, m.provider_id, m.model_id, s.title, s.archived_at,
+              s.created_at, s.updated_at
+         from messages m
+         join sessions s on s.id = m.session_id
+        where m.role = 'assistant' and m.finished = 1 and m.usage_totals is not null
+        order by m.session_id, m.seq`,
+    )
+    .all() as {
+    session_id: string
+    usage_totals: string | null
+    provider_id: string | null
+    model_id: string | null
+    title: string
+    archived_at: string | null
+    created_at: string
+    updated_at: string
+  }[]
+
+  const out: ChatUsageRow[] = []
+
+  for (const row of rows) {
+    const totals = parseChatUsageTotals(row.usage_totals)
+
+    if (!totals) {
+      continue
+    }
+
+    out.push({
+      id: row.session_id,
+      archived: row.archived_at !== null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      title: row.title,
+      model: { providerId: row.provider_id ?? '', modelId: row.model_id ?? '' },
+      values: {
+        input: totals.input,
+        output: totals.output,
+        cacheRead: totals.cacheRead,
+        cacheWrite: totals.cacheWrite,
+        ...(totals.requests ? { requests: totals.requests } : {}),
+      },
+    })
+  }
+
+  return out
+}
+
 /** The guard keeps opening an already-read conversation from committing, which is the common case. */
 export const markSessionRead = (id: string) =>
   chatDatabase()

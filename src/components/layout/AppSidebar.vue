@@ -5,6 +5,7 @@ import PPopover from 'pxd/components/popover'
 import { computed, markRaw, ref, shallowRef, watch } from 'vue'
 import ITablerArchive from '~icons/tabler/archive'
 import ITablerArchiveOff from '~icons/tabler/archive-off'
+import ITablerChartBar from '~icons/tabler/chart-bar'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerFolderPlus from '~icons/tabler/folder-plus'
 import ITablerPencil from '~icons/tabler/pencil'
@@ -39,6 +40,7 @@ import {
   togglePinned,
   useSidebarTree,
 } from '../../composables/layout/use-sidebar-tree.js'
+import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import SidebarNodeSuffix from './SidebarNodeSuffix.vue'
 
@@ -46,6 +48,8 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const newChatPath = useNewChatPath()
+const { panel } = usePanesContext()
+const openUsage = () => panel.open({ kind: 'usage' })
 
 const { showArchived, tree, expandedKeys, expandContainers } = useSidebarTree()
 
@@ -433,7 +437,7 @@ const confirmMenu = () => {
     @dragleave="onDragLeave"
     @drop="onDrop"
   >
-    <div class="border-b p-2">
+    <div class="border-b p-2 flex flex-col gap-1">
       <PLinkButton
         full-width
         variant="ghost"
@@ -445,6 +449,20 @@ const confirmMenu = () => {
           <ITablerPlusFilled />
         </template>
       </PLinkButton>
+
+      <PButton
+        full-width
+        variant="ghost"
+        data-press-ok
+        class="justify-start"
+        :aria-label="t('chat.usage')"
+        @click="openUsage()"
+      >
+        <template #prefix>
+          <ITablerChartBar />
+        </template>
+        {{ t('chat.usage') }}
+      </PButton>
     </div>
 
     <div class="flex items-center gap-0.5 px-2 pbs-2">

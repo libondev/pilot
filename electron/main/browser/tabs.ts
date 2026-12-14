@@ -17,6 +17,8 @@ import { absoluteUrl, attached, detachDebugger, isHttpUrl, loaded, send } from '
 import {
   attachTimeoutMs,
   browserPreferences,
+  idleSweepMs,
+  idleTabMs,
   keyboardHandoverMs,
   maxTabsPerSession,
   panelSession,
@@ -28,8 +30,11 @@ import {
 export const tabs = new Map<string, Tab>()
 const activeBySession = new Map<string, string>()
 const watchedHosts = new Set<number>()
+// Reset on every reveal: the shown tab is not idle while the user is looking at it.
+let panelShownAt = 0
 
 let counter = 0
+let idleTimer: ReturnType<typeof setInterval> | null = null
 let appWindowOf: (() => BrowserWindowType | null) | null = null
 let host: BrowserWindowType | null = null
 let hostBlurredAt = 0
@@ -379,7 +384,6 @@ const enforceLimit = (sessionId: string) => {
   const mine = [...tabs.values()].filter((tab) => tab.sessionId === sessionId && !tab.window)
 
   for (const tab of mine
-    .filter((entry) => selected !== entry.id)
     .sort((a, b) => a.touchedAt - b.touchedAt)
     .slice(0, Math.max(0, mine.length - maxTabsPerSession))) {
     destroyTab(tab)
@@ -593,6 +597,7 @@ export const showTab = (sessionId: string, id?: string) => {
   }
 
   selected = tab.id
+  panelShownAt = Date.now()
 
   const target = resolveHost()
 
@@ -603,6 +608,44 @@ export const showTab = (sessionId: string, id?: string) => {
   pushState()
 
   return { ...tabState(tab), visible: Boolean(target) }
+}
+
+/** Marks the shown tab as used; called when the panel comes back into view. */
+export const touchShownTab = () => {
+  panelShownAt = Date.now()
+
+  const shown = selected ? tabs.get(selected) : undefined
+
+  if (shown) {
+    shown.touchedAt = panelShownAt
+  }
+}
+
+const shownActive = (tab: Tab) =>
+  !tab.window && panelVisible && selected === tab.id && Date.now() - panelShownAt < idleTabMs
+
+/** Closes background tabs nobody has touched for idleTabMs, releasing their renderers. */
+export const sweepIdleTabs = (now = Date.now()) => {
+  let closed = false
+
+  for (const tab of Array.from(tabs.values())) {
+    if (shownActive(tab) || now - tab.touchedAt < idleTabMs) {
+      continue
+    }
+
+    // A page mid-attach has a pending promise its caller still awaits; the next sweep gets it.
+    if (tab.attaching) {
+      continue
+    }
+
+    destroyTab(tab)
+    forgetTab(tab)
+    closed = true
+  }
+
+  if (closed) {
+    pushState()
+  }
 }
 
 export const closeTab = (sessionId: string, id?: string) => {
@@ -887,11 +930,24 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
   ipcMain.on(ipcChannels.browser.visible, (event, value: unknown) => {
     adoptHost(event.sender)
     panelVisible = value === true
+
+    if (panelVisible) {
+      touchShownTab()
+    }
+
     pushState()
   })
+
+  idleTimer = setInterval(() => sweepIdleTabs(), idleSweepMs)
+  idleTimer.unref()
 }
 
 export const disposeBrowser = () => {
+  if (idleTimer) {
+    clearInterval(idleTimer)
+    idleTimer = null
+  }
+
   const open = [...tabs.values()]
 
   tabs.clear()

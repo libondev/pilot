@@ -186,6 +186,7 @@ export const ipcChannels = {
     clearTodos: 'chat:clearTodos',
     regenerateTitle: 'chat:regenerateTitle',
     archive: 'chat:archive',
+    usageOverview: 'chat:usageOverview',
     duplicate: 'chat:duplicate',
     unarchive: 'chat:unarchive',
     deleteChat: 'chat:delete',

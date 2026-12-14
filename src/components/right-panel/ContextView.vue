@@ -247,7 +247,7 @@ const compactionStats = computed<Stat[]>(() => {
 const formatRate = (value: number) => n(value, 'tokens')
 
 const rateSeries = computed(() => [
-  { label: t('rightPanel.context.tokenSpeedUnit'), color: 'var(--color-blue-900)', area: true },
+  { label: t('rightPanel.context.tokenSpeedUnit'), color: 'var(--color-primary)', area: true },
   {
     label: t('rightPanel.context.tokenSpeedAverage'),
     color: 'var(--color-gray-500)',

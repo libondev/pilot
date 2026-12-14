@@ -890,6 +890,28 @@ export type ChatModelCatalog = {
   error: string | null
 }
 
+/** One conversation's token and cost totals, for the usage overview. */
+export type ChatUsageOverviewSession = {
+  id: string
+  title: string
+  model: ChatModelRef
+  archived: boolean
+  createdAt: string
+  updatedAt: string
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  cost: number
+}
+
+export type ChatUsageOverview = {
+  sessions: ChatUsageOverviewSession[]
+  /** Total cost of every conversation in this overview, in USD. */
+  totalCost: number
+  totalTokens: number
+}
+
 export type ChatEvent =
   | { type: 'session'; sessionId: string; revision: number; session: ChatSessionMeta }
   | { type: 'messages'; sessionId: string; revision: number; ops: ChatMessageOp[] }

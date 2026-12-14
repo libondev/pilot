@@ -8,6 +8,7 @@
   },
   "chat": {
     "newChat": "新建对话",
+    "usage": "用量统计",
     "newChatShortcut": "新建对话（{mod}+N）",
     "searchChats": "搜索对话",
     "searchChatsShortcut": "搜索对话（{mod}+K）",
@@ -565,6 +566,7 @@
     "empty": "打开的文件会显示在这里",
     "openFile": "打开文件",
     "openBrowser": "打开浏览器",
+    "openStart": "打开文件或浏览器",
     "hide": "隐藏右栏",
     "closeTab": "关闭标签",
     "wrap": "自动换行",
@@ -579,7 +581,9 @@
       "changes": "工作区变更",
       "browser": "浏览器",
       "turn-diff": "本轮改动",
-      "context": "上下文"
+      "context": "上下文",
+      "usage": "用量统计",
+      "start": "开始"
     },
     "changes": {
       "search": "筛选文件",
@@ -612,6 +616,21 @@
       "binary": "二进制文件，没有可显示的 diff",
       "noDiff": "没有差异：文件最后的内容与开始时相同"
     },
+    "usage": {
+      "range": {
+        "7d": "最近 7 天",
+        "30d": "最近 30 天",
+        "90d": "最近 90 天",
+        "all": "全部时间"
+      },
+      "totalCost": "总费用",
+      "totalTokens": "总 Token",
+      "sessions": "会话数",
+      "activity": "每日活跃",
+      "leaderboard": "费用排行",
+      "clearDay": "清除筛选",
+      "archived": "已归档"
+    },
     "context": {
       "session": "会话",
       "workspace": "工作区",
@@ -624,10 +643,10 @@
       "limit": "上下文限制",
       "used": "总数",
       "percent": "使用率",
-      "input": "输入",
-      "output": "输出",
-      "cache": "缓存（读/写）",
-      "cacheHit": "缓存命中",
+      "input": "输入（缓存未命中）",
+      "output": "输出（缓存未命中）",
+      "cache": "缓存读/写",
+      "cacheHit": "缓存命中率",
       "cost": "预估费用",
       "userMessages": "用户消息",
       "assistantMessages": "助手消息",
