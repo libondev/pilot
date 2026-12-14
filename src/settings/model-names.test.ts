@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { afterEach, describe, expect, it } from 'vite-plus/test'
+import { compileCatalog } from '../../shared/providers/model-catalog.js'
+import { setModelCatalogForTest } from './model-limits.js'
 import { humanizeModelId, normalizeNames, normalizeRemoteModels } from './model-names.js'
 
 describe('humanizeModelId', () => {
@@ -66,15 +68,23 @@ describe('normalizeNames', () => {
 })
 
 describe('normalizeRemoteModels', () => {
+  afterEach(() => {
+    setModelCatalogForTest(undefined)
+  })
+
   it('names a catalog id and humanizes one the catalog does not know', async () => {
+    setModelCatalogForTest(
+      compileCatalog({
+        anthropic: { models: { 'claude-opus-5-5': { name: 'Claude Opus 5.5' } } },
+      }),
+    )
+
     const models = await normalizeRemoteModels([
       { id: 'test/claude-opus-5-5' },
       { id: 'test/pilot-fixture-model-9' },
     ])
 
-    // The catalog's own wording changes between snapshots, so only the shape is asserted.
-    expect(models[0]?.name).toBeTruthy()
-    expect(models[0]?.name).not.toBe('test/claude-opus-5-5')
+    expect(models[0]?.name).toBe('Claude Opus 5.5')
     expect(models[1]?.name).toBe('Pilot Fixture Model 9')
   })
 })

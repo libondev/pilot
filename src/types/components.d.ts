@@ -174,6 +174,7 @@ declare module 'vue' {
     SidebarNodeSuffix: typeof import('./../components/layout/SidebarNodeSuffix.vue')['default']
     SkillDownloadModal: typeof import('./../components/settings/SkillDownloadModal.vue')['default']
     SkillsSection: typeof import('./../components/settings/SkillsSection.vue')['default']
+    TimeSeriesChart: typeof import('./../components/common/TimeSeriesChart.vue')['default']
     ToolsSection: typeof import('./../components/settings/ToolsSection.vue')['default']
     TurnDiffView: typeof import('./../components/right-panel/TurnDiffView.vue')['default']
     WebProviderSettings: typeof import('./../components/settings/WebProviderSettings.vue')['default']

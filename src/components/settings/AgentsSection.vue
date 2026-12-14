@@ -10,6 +10,7 @@ import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
+import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import AgentEditorModal from './AgentEditorModal.vue'
 import SettingRow from './SettingRow.vue'
@@ -68,6 +69,30 @@ const openFile = (path: string) => {
   void api?.agents.open(path)
 }
 
+// A builtin lives in the app bundle and a workspace agent belongs to the repository, so only the
+// user's own file is the window's to remove
+const canRemove = (row: AgentRow) => row.source === 'global' && row.writable
+
+const removing = ref<AgentRow | null>(null)
+
+const removeDescription = () =>
+  t('settings.agents.removeDescription', { name: removing.value ? nameOf(removing.value) : '' })
+
+const confirmRemove = async () => {
+  const row = removing.value
+
+  if (!row || !api) {
+    return
+  }
+
+  try {
+    await api.agents.delete(row.path)
+    await refresh()
+  } catch (cause) {
+    error.value = errorText(cause)
+  }
+}
+
 const summaryOf = (row: AgentRow) =>
   row.error || agentDescriptionOf(row) || row.prompt.trim().split('\n')[0] || ''
 
@@ -95,10 +120,18 @@ const groups = computed<AgentGroup[]>(() => {
 
   const list = [...grouped.values()]
 
-  return [
-    ...list.filter((group) => group.key === ''),
-    ...list.filter((group) => group.key !== ''),
-  ].map((group) => ({ ...group, title: headingOf(group.title, group.rows.length) }))
+  // Built-in, then the user's own, then each workspace: the order reads from the bundle outwards
+  const rank = (group: AgentGroup) => {
+    if (group.key === 'builtin') {
+      return 0
+    }
+
+    return group.key === '' ? 1 : 2
+  }
+
+  return list
+    .sort((a, b) => rank(a) - rank(b))
+    .map((group) => ({ ...group, title: headingOf(group.title, group.rows.length) }))
 })
 </script>
 
@@ -130,86 +163,118 @@ const groups = computed<AgentGroup[]>(() => {
       <PInputSearch
         v-if="rows.length > 1"
         v-model="query"
+        class="mbe-4"
         :placeholder="t('settings.agents.search')"
         :aria-label="t('settings.agents.search')"
       />
 
-      <div v-for="group in groups" :key="group.key" class="flex flex-col gap-2">
-        <h3 class="text-xs font-medium text-foreground-secondary">
-          {{ group.title }}
-        </h3>
+      <PPopconfirm
+        trigger-selector="[data-remove-agent]"
+        class="w-full"
+        :heading="t('settings.agents.removeTitle')"
+        :description="removeDescription()"
+        :confirm-text="t('settings.agents.removeConfirm')"
+        :cancel-text="t('settings.agents.cancel')"
+        confirm-variant="error"
+        position="bottom-end"
+        @confirm="confirmRemove"
+      >
+        <div class="flex flex-col gap-2 w-full">
+          <div v-for="group in groups" :key="group.key" class="flex flex-col gap-2">
+            <h3 class="text-xs text-foreground-secondary">
+              {{ group.title }}
+            </h3>
 
-        <div class="divide-y rounded-lg border bg-background-100">
-          <SettingRow
-            v-for="row in group.rows"
-            :key="row.path"
-            :label="nameOf(row)"
-            :description="summaryOf(row)"
-          >
-            <template #badge>
-              <PTag v-if="row.error" variant="red-subtle">
-                {{ t('settings.agents.invalid') }}
-              </PTag>
-              <PTag v-else-if="row.shadowedBy" variant="gray-subtle">
-                {{ t('settings.agents.shadowed') }}
-              </PTag>
-            </template>
-
-            <template #default>
-              <PButton
-                v-if="!row.error"
-                icon-only
-                size="xs"
-                variant="ghost"
-                :title="t('settings.agents.fork')"
-                :aria-label="t('settings.agents.fork')"
-                @click="fork(row)"
+            <div class="divide-y rounded-lg border bg-background-100">
+              <SettingRow
+                v-for="row in group.rows"
+                :key="row.path"
+                :label="nameOf(row)"
+                :description="summaryOf(row)"
               >
-                <ITablerGitFork />
-              </PButton>
+                <template #badge>
+                  <PTag v-if="row.error" variant="red-subtle">
+                    {{ t('settings.agents.invalid') }}
+                  </PTag>
+                  <PTag v-else-if="row.shadowedBy" variant="gray-subtle">
+                    {{ t('settings.agents.shadowed') }}
+                  </PTag>
+                </template>
 
-              <PButton
-                v-if="!row.error"
-                icon-only
-                size="xs"
-                variant="ghost"
-                :title="
-                  row.source === 'builtin'
-                    ? t('settings.agents.viewTitle')
-                    : t('settings.agents.edit')
-                "
-                :aria-label="
-                  row.source === 'builtin'
-                    ? t('settings.agents.viewTitle')
-                    : t('settings.agents.edit')
-                "
-                @click="edit(row)"
-              >
-                <ITablerEye v-if="row.source === 'builtin'" />
-                <ITablerPencil v-else />
-              </PButton>
+                <template #default>
+                  <PButton
+                    v-if="canRemove(row)"
+                    icon-only
+                    size="xs"
+                    variant="ghost"
+                    class="text-red-900"
+                    data-remove-agent
+                    :title="t('settings.agents.remove')"
+                    :aria-label="t('settings.agents.remove')"
+                    :data-agent-confirm="
+                      t('settings.agents.removeDescription', { name: nameOf(row) })
+                    "
+                    @click="removing = row"
+                  >
+                    <ITablerTrash />
+                  </PButton>
 
-              <PButton
-                v-if="row.source !== 'builtin'"
-                icon-only
-                size="xs"
-                variant="ghost"
-                :title="t('settings.agents.openFile')"
-                :aria-label="t('settings.agents.openFile')"
-                @click="openFile(row.path)"
-              >
-                <ITablerFolderOpen />
-              </PButton>
-            </template>
+                  <PButton
+                    v-if="!row.error"
+                    icon-only
+                    size="xs"
+                    variant="ghost"
+                    :title="t('settings.agents.fork')"
+                    :aria-label="t('settings.agents.fork')"
+                    @click="fork(row)"
+                  >
+                    <ITablerGitFork />
+                  </PButton>
 
-            <template v-if="row.shadowedBy" #note>
-              <p class="text-xs text-foreground-secondary">
-                {{ t('settings.agents.shadowedBy') }}
-              </p>
-            </template>
-          </SettingRow>
+                  <PButton
+                    v-if="!row.error"
+                    icon-only
+                    size="xs"
+                    variant="ghost"
+                    :title="
+                      row.source === 'builtin'
+                        ? t('settings.agents.viewTitle')
+                        : t('settings.agents.edit')
+                    "
+                    :aria-label="
+                      row.source === 'builtin'
+                        ? t('settings.agents.viewTitle')
+                        : t('settings.agents.edit')
+                    "
+                    @click="edit(row)"
+                  >
+                    <ITablerEye v-if="row.source === 'builtin'" />
+                    <ITablerPencil v-else />
+                  </PButton>
+
+                  <PButton
+                    v-if="row.source !== 'builtin'"
+                    icon-only
+                    size="xs"
+                    variant="ghost"
+                    :title="t('settings.agents.openFile')"
+                    :aria-label="t('settings.agents.openFile')"
+                    @click="openFile(row.path)"
+                  >
+                    <ITablerFolderOpen />
+                  </PButton>
+                </template>
+
+                <template v-if="row.shadowedBy" #note>
+                  <p class="text-xs text-foreground-secondary">
+                    {{ t('settings.agents.shadowedBy') }}
+                  </p>
+                </template>
+              </SettingRow>
+            </div>
+          </div>
         </div>
-      </div>
+      </PPopconfirm>
 
       <PAlert v-if="!filtered.length" :text="t('settings.agents.noMatch')" />
     </div>

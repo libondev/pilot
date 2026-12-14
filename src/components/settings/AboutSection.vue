@@ -85,7 +85,7 @@ const checkUpdate = async () => {
       <SettingRow :label="$t('settings.about.repository.label')">
         <PButton as="a" variant="ghost" :href="pilotRepoUrl" target="_blank" rel="noreferrer">
           <template #prefix>
-            <ITablerBrandGithub />
+            <ITablerBrandGithub class="mt-0.5" />
           </template>
 
           github.com/libondev/pilot

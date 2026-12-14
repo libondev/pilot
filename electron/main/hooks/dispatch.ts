@@ -158,14 +158,14 @@ export const dispatch = async (
     logWarn('hooks', `project hooks in ${root} are ignored until the workspace is trusted`)
   }
 
-  // The cheapest test comes first: with no configured handler the settings file is not even read
-  const groups = [...groupsFor(event, ctx.roots), ...sessionGroupsFor(event, ctx.sessionId)]
-
-  if (!groups.length) {
+  // Cheap tests first: switched off reads no hook file, and no matching handler reads no payload
+  if (!currentSettings()[settingsKeys.hooks.enabled]) {
     return mergeResults([])
   }
 
-  if (currentSettings()[settingsKeys.hooks.disableAll] === true) {
+  const groups = [...groupsFor(event, ctx.roots), ...sessionGroupsFor(event, ctx.sessionId)]
+
+  if (!groups.length) {
     return mergeResults([])
   }
 

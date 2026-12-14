@@ -639,7 +639,7 @@ const collectModelText = async (
   sessionId: string,
   cwd: string,
 ): Promise<string> => {
-  const { models, model, provider, defaultThinkingLevel } = await hookModel()
+  const { models, model, provider } = await hookModel()
 
   if (tools) {
     return (
@@ -667,7 +667,7 @@ const collectModelText = async (
     ).text
   }
 
-  const { model: requestModel, reasoning } = preferredThinkingRequest(model, defaultThinkingLevel)
+  const { model: requestModel, reasoning } = preferredThinkingRequest(model)
   const stream = models.streamSimple(
     requestModel,
     {

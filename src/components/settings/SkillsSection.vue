@@ -40,17 +40,31 @@ const descriptionOf = (skill: SkillRow) => {
 const switchHintOf = (skill: SkillRow) =>
   skill.readonly ? t('settings.skills.builtinLocked') : t('settings.skills.discoverable')
 
-const filteredRows = computed(() => {
-  const q = query.value.trim().toLowerCase()
+const term = computed(() => query.value.trim().toLowerCase())
 
-  if (!q) {
-    return rows.value
-  }
+const filteredRows = computed(() =>
+  term.value
+    ? rows.value.filter((skill) =>
+        `${skill.name} ${descriptionOf(skill)} ${skill.path}`.toLowerCase().includes(term.value),
+      )
+    : rows.value,
+)
 
-  return rows.value.filter((skill) =>
-    `${skill.name} ${descriptionOf(skill)} ${skill.path}`.toLowerCase().includes(q),
-  )
-})
+// A source answers for its own text: the folder it points at and the skills it holds. The names come
+// from `inspect`, which reads every listed path, so a source the switch turned off still matches.
+const entryMatches = computed(() =>
+  term.value
+    ? entries.value.filter((entry) =>
+        `${entry.path} ${(info.value[entry.path]?.names ?? []).join(' ')}`
+          .toLowerCase()
+          .includes(term.value),
+      )
+    : entries.value,
+)
+
+const noMatch = computed(
+  () => Boolean(term.value) && !entryMatches.value.length && !filteredRows.value.length,
+)
 
 // The build's own skills sit inside the app bundle, so the master switch cannot rewrite them
 const writableRows = computed(() => rows.value.filter((row) => !row.readonly))
@@ -65,35 +79,44 @@ type SkillGroup = { key: string; title: string; rows: SkillRow[] }
 
 const headingOf = useGroupTitle()
 
+const sourcesTitle = computed(() =>
+  headingOf(t('settings.skills.sources'), entryMatches.value.length),
+)
+
+// Built-in, then global, then each workspace by name: the order reads from the bundle outwards
 const groups = computed<SkillGroup[]>(() => {
-  const builtin: SkillGroup = { key: 'builtin', title: '', rows: [] }
-  const grouped = new Map<string, SkillGroup>()
+  const builtin: SkillRow[] = []
+  const global: SkillRow[] = []
+  const byWorkspace = new Map<string, { name: string; rows: SkillRow[] }>()
 
   for (const row of filteredRows.value) {
     if (row.readonly) {
-      builtin.rows.push(row)
+      builtin.push(row)
       continue
     }
 
-    const key = row.workspace?.id ?? ''
-    let group = grouped.get(key)
+    if (row.workspace) {
+      const group = byWorkspace.get(row.workspace.id) ?? { name: row.workspace.name, rows: [] }
 
-    if (!group) {
-      group = { key, title: row.workspace?.name ?? t('settings.skills.global'), rows: [] }
-      grouped.set(key, group)
+      group.rows.push(row)
+      byWorkspace.set(row.workspace.id, group)
+      continue
     }
 
-    group.rows.push(row)
+    global.push(row)
   }
 
-  const rest = [...grouped.values()].map((group) => ({
-    ...group,
-    title: headingOf(group.title, group.rows.length),
-  }))
+  const ordered: SkillGroup[] = [
+    { key: 'builtin', title: t('settings.skills.builtin'), rows: builtin },
+    { key: 'global', title: t('settings.skills.global'), rows: global },
+    ...[...byWorkspace.entries()]
+      .sort(([, a], [, b]) => a.name.localeCompare(b.name))
+      .map(([id, group]) => ({ key: id, title: group.name, rows: group.rows })),
+  ]
 
-  return builtin.rows.length
-    ? [{ ...builtin, title: headingOf(t('settings.skills.builtin'), builtin.rows.length) }, ...rest]
-    : rest
+  return ordered
+    .filter((group) => group.rows.length > 0)
+    .map((group) => ({ ...group, title: headingOf(group.title, group.rows.length) }))
 })
 
 // A source's switch changes which files are read, so the key includes it beside the rows and workspaces.
@@ -216,67 +239,71 @@ const preview = (skill: SkillRow) =>
     <div v-if="entries.length || rows.length" class="flex flex-col gap-2">
       <PInputSearch
         v-model="query"
+        class="mbe-4"
         :placeholder="t('settings.skills.search')"
         :aria-label="t('settings.skills.search')"
       />
 
-      <PPopconfirm
-        v-if="entries.length"
-        trigger-selector="[data-remove-source]"
-        class="w-full"
-        :heading="t('settings.skills.removeTitle')"
-        :description="t('settings.skills.removeDescription', { name: removing })"
-        :confirm-text="t('settings.skills.removeConfirm')"
-        :cancel-text="t('settings.sources.cancel')"
-        confirm-variant="error"
-        position="bottom-end"
-        :before-confirm="() => remove(removing)"
-      >
-        <div class="divide-y w-full rounded-lg border bg-background-100">
-          <SettingRow
-            v-for="entry in entries"
-            :key="entry.path"
-            :label="fileNameOf(entry.path)"
-            :description="sourceMetaOf(entry.path)"
-          >
-            <template #default>
-              <PSwitch :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
+      <div v-if="entryMatches.length" class="flex flex-col gap-2">
+        <h3 class="text-xs text-foreground-secondary">{{ sourcesTitle }}</h3>
 
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                :title="t('settings.skills.reveal')"
-                :aria-label="t('settings.skills.reveal')"
-                @click="reveal(entry.path)"
-              >
-                <ITablerFolderOpen />
-              </PButton>
+        <PPopconfirm
+          trigger-selector="[data-remove-source]"
+          class="w-full"
+          :heading="t('settings.skills.removeTitle')"
+          :description="t('settings.skills.removeDescription', { name: removing })"
+          :confirm-text="t('settings.skills.removeConfirm')"
+          :cancel-text="t('settings.sources.cancel')"
+          confirm-variant="error"
+          position="bottom-end"
+          :before-confirm="() => remove(removing)"
+        >
+          <div class="divide-y w-full rounded-lg border bg-background-100">
+            <SettingRow
+              v-for="entry in entryMatches"
+              :key="entry.path"
+              :label="fileNameOf(entry.path)"
+              :description="sourceMetaOf(entry.path)"
+            >
+              <template #default>
+                <PButton
+                  icon-only
+                  size="xs"
+                  variant="ghost"
+                  class="text-red-900"
+                  data-remove-source
+                  :title="t('settings.skills.remove')"
+                  :aria-label="t('settings.skills.remove')"
+                  :data-agent-confirm="t('settings.skills.removeDescription', { name: entry.path })"
+                  @click="removing = entry.path"
+                >
+                  <ITablerTrash />
+                </PButton>
 
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                class="text-red-900"
-                data-remove-source
-                :title="t('settings.skills.remove')"
-                :aria-label="t('settings.skills.remove')"
-                :data-agent-confirm="t('settings.skills.removeDescription', { name: entry.path })"
-                @click="removing = entry.path"
-              >
-                <ITablerTrash />
-              </PButton>
-            </template>
+                <PButton
+                  icon-only
+                  size="xs"
+                  variant="ghost"
+                  :title="t('settings.skills.reveal')"
+                  :aria-label="t('settings.skills.reveal')"
+                  @click="reveal(entry.path)"
+                >
+                  <ITablerFolderOpen />
+                </PButton>
 
-            <template #note>
-              <p class="text-xs break-all text-foreground-secondary">{{ entry.path }}</p>
-            </template>
-          </SettingRow>
-        </div>
-      </PPopconfirm>
+                <PSwitch :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
+              </template>
+
+              <template #note>
+                <p class="text-xs break-all text-foreground-secondary">{{ entry.path }}</p>
+              </template>
+            </SettingRow>
+          </div>
+        </PPopconfirm>
+      </div>
 
       <div v-for="group in groups" :key="group.key" class="flex flex-col gap-2">
-        <h3 class="text-xs font-medium text-foreground-secondary">{{ group.title }}</h3>
+        <h3 class="text-xs text-foreground-secondary">{{ group.title }}</h3>
 
         <div class="divide-y rounded-lg border bg-background-100">
           <SettingRow
@@ -296,13 +323,16 @@ const preview = (skill: SkillRow) =>
             </template>
 
             <template #default>
-              <PSwitch
-                :model-value="!skill.disableModelInvocation"
-                :disabled="skill.readonly"
-                :title="switchHintOf(skill)"
-                :aria-label="switchHintOf(skill)"
-                @change="setDiscoverable(skill.path, $event)"
-              />
+              <PButton
+                icon-only
+                size="xs"
+                variant="ghost"
+                :title="t('settings.preview')"
+                :aria-label="t('settings.preview')"
+                @click="preview(skill)"
+              >
+                <ITablerEye />
+              </PButton>
 
               <PButton
                 v-if="!skill.readonly"
@@ -316,16 +346,13 @@ const preview = (skill: SkillRow) =>
                 <ITablerFolderOpen />
               </PButton>
 
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                :title="t('settings.preview')"
-                :aria-label="t('settings.preview')"
-                @click="preview(skill)"
-              >
-                <ITablerEye />
-              </PButton>
+              <PSwitch
+                :model-value="!skill.disableModelInvocation"
+                :disabled="skill.readonly"
+                :title="switchHintOf(skill)"
+                :aria-label="switchHintOf(skill)"
+                @change="setDiscoverable(skill.path, $event)"
+              />
             </template>
 
             <template #note>
@@ -340,7 +367,7 @@ const preview = (skill: SkillRow) =>
         </div>
       </div>
 
-      <PAlert v-if="!filteredRows.length" :text="t('settings.skills.noMatch')" />
+      <PAlert v-if="noMatch" :text="t('settings.skills.noMatch')" />
     </div>
   </SettingsSection>
 

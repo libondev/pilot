@@ -43,5 +43,5 @@ const open = async (event: MouseEvent) => {
 </script>
 
 <template>
-  <a :href="target?.href" @click="open"><slot /></a>
+  <a class="outline-none self-focus-ring rounded-sm" :href="target?.href" @click="open"><slot /></a>
 </template>

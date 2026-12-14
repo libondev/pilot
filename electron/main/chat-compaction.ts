@@ -33,7 +33,6 @@ import { defaultModelInput } from '../../shared/providers/model-provider-schema.
 import {
   lowestThinkingRequest,
   modelRetryOptions,
-  protocolTraitsOf,
   providerHeaderOverride,
 } from '../../shared/providers/model-runtime.js'
 import {
@@ -73,12 +72,12 @@ const zeroUsage = (): Usage => ({
  */
 
 const readOptionsOf = (
-  provider: ModelProvider,
+  _provider: ModelProvider,
   options: { images: boolean; pruneBefore: number },
 ): TranscriptReadOptions => ({
   images: options.images,
   pruneBefore: options.pruneBefore,
-  stripThinking: !protocolTraitsOf(provider.protocol).replaysSignedThinking,
+  stripThinking: false,
 })
 
 type Replay = {

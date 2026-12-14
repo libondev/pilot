@@ -35,22 +35,17 @@ import { appActions } from '../../actions/index.js'
 import { attachmentSrc, clipboardImages, readImages } from '../../composables/chat/attachments.js'
 import { isActionEnabled } from '../../composables/chat/builtin-actions.js'
 import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
-import { useChatCommands } from '../../composables/chat/command-catalog.js'
+import { modelVisionOf } from '../../composables/chat/catalog.js'
 import { expandComposerText, composerActionOf } from '../../composables/chat/commands.js'
-import {
-  mentionChatFiles,
-  pickChatFiles,
-  searchChatFiles,
-  useChatFiles,
-} from '../../composables/chat/files.js'
-import { useChatSkills } from '../../composables/chat/skills.js'
+import { createScopedList } from '../../composables/chat/scoped-list.js'
 import { containerRootsOf } from '../../composables/chat/state.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { errorText } from '../../i18n/errors.js'
 import { hasModKey, modKey } from '../../i18n/shortcut.js'
+import { withApi } from '../../ipc/action.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
-import { lookupModelVision } from '../../settings/model-limits.js'
+import { lookupModelMeta } from '../../settings/model-limits.js'
 import ChatAgentSelect from './ChatAgentSelect.vue'
 import ChatApprovalSelect from './ChatApprovalSelect.vue'
 import ChatContextUsage from './ChatContextUsage.vue'
@@ -139,9 +134,17 @@ watch(
       return
     }
 
-    const vision = await lookupModelVision(model.modelId, {
-      providerId: model.providerId,
-    }).catch(() => undefined)
+    const savedVision = modelVisionOf(model)
+
+    if (savedVision !== undefined) {
+      modelSeesImages.value = savedVision
+      return
+    }
+
+    const input = (
+      await lookupModelMeta(model.modelId, { providerId: model.providerId }).catch(() => undefined)
+    )?.modalities?.input
+    const vision = input?.length ? input.includes('image') : undefined
 
     // The model may have been switched again while the catalog was still parsing
     if (lookup === visionLookup) {
@@ -351,9 +354,12 @@ const onComposerKeydown = (event: KeyboardEvent) => {
   }
 }
 
-const { rows: chatCommands, read: loadChatCommands } = useChatCommands()
-const { rows: chatSkills, read: loadChatSkills } = useChatSkills()
-const { rows: chatFiles, read: loadChatFiles } = useChatFiles()
+const { rows: chatCommands, read: loadChatCommands } = createScopedList<CommandTemplate>(
+  (roots) => api?.commands.list([...roots]) ?? Promise.resolve([]),
+)
+const { rows: chatSkills, read: loadChatSkills } = createScopedList<SkillRow>(
+  (roots) => api?.skills.list([{ id: '', name: '', roots: [...roots] }]) ?? Promise.resolve([]),
+)
 
 const containerRoots = computed(() => containerRootsOf(activeChat.value?.session.containerId))
 
@@ -398,7 +404,13 @@ const addDroppedPaths = async (paths: readonly string[]) => {
     return
   }
 
-  appendMentions(await mentionChatFiles(paths))
+  const resolved = await withApi(
+    (client) => client.files.mention([...paths]),
+    [],
+    (cause) => api?.log.error('files:mention failed', String(cause)),
+  )
+
+  appendMentions(resolved)
 }
 
 const attachImages = async (files: readonly File[]) => {
@@ -652,7 +664,12 @@ const fileOption = (file: MentionFile, range = ''): ListOption => {
   }
 }
 
-const fileOptions = computed<ListOptions>(() => chatFiles.value.map((file) => fileOption(file)))
+const searchFiles = (query: string, range = ''): Promise<ListOptions> =>
+  withApi(
+    (client) => client.files.search([...containerRoots.value], query),
+    [],
+    () => undefined,
+  ).then((rows) => rows.map((row) => fileOption(row, range)))
 
 const composerHint = computed(() =>
   currentModel.value ? t('chat.hint.placeholder') : t('chat.pickModel'),
@@ -661,13 +678,11 @@ const composerHint = computed(() =>
 const mentionQuery = ref('')
 
 // One popover, two subjects: `/` offers what the user can invoke, `@` what can be pointed at
-const optionsFor = (trigger: string): ListOptions => {
+const optionsFor = (trigger: string): ListOptions | Promise<ListOptions> => {
   mentionQuery.value = ''
 
   if (trigger === '@') {
-    void loadChatFiles(containerRoots.value)
-
-    return fileOptions.value
+    return searchFiles('')
   }
 
   return commandGroups.value
@@ -681,9 +696,7 @@ const filterOptions = (query: string, trigger: string): ListOptions | Promise<Li
     const range = RANGE.exec(query)?.[0] ?? ''
     const search = range ? query.slice(0, query.length - range.length) : query
 
-    return searchChatFiles(containerRoots.value, search).then((rows) =>
-      rows.map((row) => fileOption(row, range)),
-    )
+    return searchFiles(search, range)
   }
 
   return filterCommandGroups(commandGroups.value, query)
@@ -692,7 +705,13 @@ const filterOptions = (query: string, trigger: string): ListOptions | Promise<Li
 const mentionRef = shallowRef<InstanceType<typeof PMention>>()
 
 const pickFiles = async () => {
-  await addDroppedPaths(await pickChatFiles())
+  const paths = await withApi(
+    (client) => client.files.pickMany(),
+    [],
+    (cause) => api?.log.error('files:pickMany failed', String(cause)),
+  )
+
+  await addDroppedPaths(paths)
 }
 
 const insertEntries = computed(() => [
@@ -949,7 +968,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
             :src="attachmentSrc(image)"
             alt=""
             :title="image.name"
-            class="size-16 object-cover rounded-inherit"
+            class="size-12 object-cover rounded-inherit"
           />
         </button>
 

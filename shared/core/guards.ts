@@ -19,3 +19,7 @@ export const causeTextOf = (cause: unknown): string => {
 
   return typeof cause === 'string' ? cause : ''
 }
+
+/** Drops `undefined` entries so serialized configs and `Object.keys` checks stay free of empty keys. */
+export const omitUndefined = <T extends Record<string, unknown>>(obj: T): T =>
+  Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined)) as T

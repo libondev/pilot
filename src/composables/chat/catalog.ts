@@ -31,6 +31,9 @@ export const modelEffortLevelsOf = (model: ChatModelRef | null | undefined) => [
 export const modelEffortLabelsOf = (model: ChatModelRef | null | undefined) =>
   modelChoiceOf(model)?.thinkingLevelLabels ?? {}
 
+export const modelVisionOf = (model: ChatModelRef | null | undefined) =>
+  modelChoiceOf(model)?.vision
+
 export const refreshChatCatalog = async () => {
   catalogLoading.value = true
 

@@ -2,7 +2,7 @@ import type { Agent, AgentRow } from '../../shared/agents/profile.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import { ipcMain, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { emptyAgentProfile, fallbackAgentId, isAgentId } from '../../shared/agents/profile.js'
@@ -226,7 +226,7 @@ const createAgent = (value: unknown, target: unknown): AgentRow => {
   return rowForPath(path, owner ? 'workspace' : 'global', owner)
 }
 
-const deleteAgent = (path: string) => {
+const deleteAgent = async (path: string) => {
   const target = canonicalPath(path)
   const base = canonicalPath(globalAgentsDir())
 
@@ -236,7 +236,7 @@ const deleteAgent = (path: string) => {
   }
 
   if (existsSync(path) && statSync(path).isFile()) {
-    rmSync(path, { force: true })
+    await shell.trashItem(path)
   }
 }
 
@@ -267,12 +267,12 @@ export const registerAgents = () => {
     return row
   })
 
-  ipcMain.handle(ipcChannels.agents.delete, (_event, path: unknown) => {
+  ipcMain.handle(ipcChannels.agents.delete, async (_event, path: unknown) => {
     if (typeof path !== 'string' || !path) {
       throw new Error('An agent file path is required.')
     }
 
-    deleteAgent(resolve(path))
+    await deleteAgent(resolve(path))
     announce()
   })
 

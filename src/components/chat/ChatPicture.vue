@@ -13,13 +13,9 @@ const props = defineProps<{
   /** A stored picture: the bytes are read by part id and retried while the run is still writing the row. */
   messageId?: string
   image?: ChatPictureData
-  /** A picture already at hand, such as the inline data URL markdown carries. */
   src?: string
   alt?: string
-  /** `thumb` fills the box it is given, `inline` keeps the reply's height cap, `fill` is the gallery's
-   * main picture, as large as the reply column allows. */
   layout?: 'thumb' | 'inline' | 'fill'
-  /** In a strip: the one the gallery's main view is showing. */
   selected?: boolean
   /** Save and copy on hover, for a picture a person keeps. */
   actions?: boolean
@@ -121,14 +117,6 @@ const rootClass = computed(() => {
 })
 
 const buttonClass = computed(() => {
-  if (thumb.value) {
-    return [
-      'block size-full cursor-pointer rounded-md border-0',
-      focusClass,
-      props.selected ? 'ring-2 ring-blue-500 ring-inset' : '',
-    ]
-  }
-
   if (fill.value) {
     return ['flex h-full max-w-full items-center cursor-zoom-in rounded-lg border-0', focusClass]
   }
@@ -148,19 +136,14 @@ const imageClass = computed(() => {
   return 'block h-auto max-h-64 w-auto max-w-full object-contain'
 })
 
-const placeholderClass = computed(() => {
-  if (thumb.value) {
-    return 'size-full'
-  }
-
-  return fill.value ? 'h-full w-64' : 'size-48'
-})
+const placeholderClass = computed(() => (fill.value ? 'h-full w-64' : 'size-48'))
 </script>
 
 <template>
   <div :class="rootClass">
-    <button v-if="shown && !failed" type="button" :class="buttonClass" @click="open">
+    <template v-if="thumb">
       <img
+        v-if="shown && !failed"
         :src="shown"
         :alt="alt ?? ''"
         loading="lazy"
@@ -168,47 +151,58 @@ const placeholderClass = computed(() => {
         :class="imageClass"
         @error="failed = true"
       />
-    </button>
 
-    <button
-      v-else-if="failed && thumb"
-      type="button"
-      class="flex size-full cursor-pointer items-center justify-center rounded-md border-0 bg-background-200 p-0 text-foreground-secondary"
-      :title="t('chat.retryImage')"
-      @click="retry"
-    >
-      <ITablerPhotoOff class="size-4" />
-    </button>
-
-    <span v-else-if="failed" class="flex items-center gap-2 text-sm text-foreground-secondary">
-      {{ t('chat.imageUnavailable') }}
-
-      <button
-        type="button"
-        class="cursor-pointer underline decoration-dotted hover:text-foreground"
-        @click="retry"
+      <span
+        v-else
+        class="flex size-full items-center justify-center rounded-md bg-background-200 text-foreground-secondary"
+        :class="{ 'animate-pulse': !failed }"
       >
-        {{ t('chat.retryImage') }}
+        <ITablerPhotoOff v-if="failed" class="size-4" />
+      </span>
+    </template>
+
+    <template v-else>
+      <button v-if="shown && !failed" type="button" :class="buttonClass" @click="open">
+        <img
+          :src="shown"
+          :alt="alt ?? ''"
+          loading="lazy"
+          referrerpolicy="no-referrer"
+          :class="imageClass"
+          @error="failed = true"
+        />
       </button>
-    </span>
 
-    <span
-      v-else
-      class="block animate-pulse rounded-md bg-background-200"
-      :class="placeholderClass"
-    />
+      <span v-else-if="failed" class="flex items-center gap-2 text-sm text-foreground-secondary">
+        {{ t('chat.imageUnavailable') }}
 
-    <div
-      v-if="actions && stored && shown"
-      class="end-2 top-2 absolute flex gap-1 opacity-0 transition-opacity group-hover/image:opacity-100 focus-within:opacity-100"
-    >
-      <PButton icon-only size="xxs" shape="rounded" :title="t('chat.saveImage')" @click="save">
-        <ITablerDownload />
-      </PButton>
+        <button
+          type="button"
+          class="cursor-pointer underline decoration-dotted hover:text-foreground"
+          @click="retry"
+        >
+          {{ t('chat.retryImage') }}
+        </button>
+      </span>
 
-      <PButton icon-only size="xxs" shape="rounded" :title="t('chat.copyImage')" @click="copy">
-        <ITablerCopy />
-      </PButton>
-    </div>
+      <span
+        v-else
+        class="block animate-pulse rounded-md bg-background-200"
+        :class="placeholderClass"
+      />
+
+      <div
+        v-if="actions && stored && shown"
+        class="end-2 top-2 absolute flex gap-1 opacity-0 transition-opacity group-hover/image:opacity-100 focus-within:opacity-100"
+      >
+        <PButton icon-only size="xxs" shape="rounded" :title="t('chat.saveImage')" @click="save">
+          <ITablerDownload />
+        </PButton>
+
+        <PButton icon-only size="xxs" shape="rounded" :title="t('chat.copyImage')" @click="copy">
+          <ITablerCopy />
+        </PButton>
+      </div>
+    </template>
   </div>
 </template>

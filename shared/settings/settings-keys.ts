@@ -87,8 +87,8 @@ export const settingsKeys = {
     toggles: 'actions.toggles',
   },
   hooks: {
-    // A temporary master switch that leaves every configured handler in place
-    disableAll: 'hooks.disableAllHooks',
+    // A master switch that leaves every configured handler in place
+    enabled: 'hooks.enabled',
     // Workspace roots allowed to contribute .agents/hooks*.json
     trustedWorkspaces: 'hooks.trustedWorkspaces',
     // "provider/model" for prompt and agent hooks; empty means the chat model

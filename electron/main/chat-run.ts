@@ -75,7 +75,6 @@ import {
   createModelRuntime,
   modelRetryOptions,
   preferredThinkingRequest,
-  protocolTraitsOf,
   providerHeaderOverride,
   type ProviderKeyResolver,
 } from '../../shared/providers/model-runtime.js'
@@ -1254,11 +1253,9 @@ const executeRun = async (
   // An overflow replays the same prompt, so its pictures arrive again with the new stream
   const dropPendingOutputImages = outputImages.dropPending
 
-  /** A block goes back to the provider only when the protocol accepts it and it was signed. */
+  /** A thinking block goes back to the provider only when it carries a signature. */
   const keepThinking = (block: AssistantMessage['content'][number]) =>
-    protocolTraitsOf(provider.protocol).replaysSignedThinking &&
-    block.type === 'thinking' &&
-    Boolean(block.thinkingSignature)
+    block.type === 'thinking' && Boolean(block.thinkingSignature)
 
   const forModel = (message: AssistantMessage): AssistantMessage =>
     message.content.some((block) => block.type === 'thinking' && !keepThinking(block))

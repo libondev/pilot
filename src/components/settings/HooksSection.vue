@@ -242,7 +242,7 @@ const setTrusted = async (path: string, value: unknown) => {
 
 const toggleDisabled = async (value: unknown) => {
   if (typeof value === 'boolean') {
-    await setSetting('hooksDisableAll', !value)
+    await setSetting('hooksEnabled', !value)
   }
 }
 
@@ -303,12 +303,12 @@ onMounted(() => {
     <div class="space-y-3">
       <SettingRow
         class="p-0!"
-        :label="t('settings.hooks.disableAll.label')"
-        :description="t('settings.hooks.disableAll.hint')"
+        :label="t('settings.hooks.enabled.label')"
+        :description="t('settings.hooks.enabled.hint')"
       >
         <PSwitch
-          :model-value="!appSettings.hooksDisableAll"
-          :aria-label="t('settings.hooks.disableAll.label')"
+          :model-value="appSettings.hooksEnabled"
+          :aria-label="t('settings.hooks.enabled.label')"
           @change="toggleDisabled"
         />
       </SettingRow>

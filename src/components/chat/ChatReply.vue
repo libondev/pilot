@@ -11,7 +11,6 @@ import {
   groupParts,
   mediaOf,
   partsOf,
-  shownParts,
   sourcesOfParts,
   type PartEntry,
 } from './part-rules.js'
@@ -26,7 +25,12 @@ const { t } = useI18n()
 
 const chat = useChatSessionContext()
 
-const shown = computed(() => shownParts(props.parts ?? []))
+const hiddenTypes = new Set<ChatPart['type']>(['tools', 'suggestions', 'changes'])
+
+const isShown = (part: ChatPart) =>
+  part.type === 'text' ? part.text.trim().length > 0 : !hiddenTypes.has(part.type)
+
+const shown = computed(() => (props.parts ?? []).filter(isShown))
 
 // Only the trailing part can still be growing, and only while the run is in flight
 const liveId = computed(() => (props.streaming ? (shown.value.at(-1)?.id ?? '') : ''))

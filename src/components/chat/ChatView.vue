@@ -682,8 +682,10 @@ onMounted(() => {
   width: 100%;
 }
 
-[data-role='assistant'] .pxd-bubble--footer {
+.pxd-bubble--footer {
   flex-wrap: wrap;
+  padding-block-end: 0.25rem;
+  padding-inline-end: 0.25rem;
 }
 
 .pxd-mention--editor,

@@ -507,7 +507,9 @@ describe('subagent prompt stability and execution', () => {
     })
 
     expect(sentReasoning).toBe('low')
-    expect(sentModel?.samplingParamsByThinkingLevel).toBeDefined()
+    expect((sentModel as { compat?: { thinkingFormat?: string } })?.compat?.thinkingFormat).toBe(
+      'qwen',
+    )
   })
 
   it('executes a batch concurrently and preserves call order in tool results', async () => {

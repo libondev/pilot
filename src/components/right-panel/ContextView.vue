@@ -5,7 +5,7 @@ import type { ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { isNil } from 'pxd/utils/is'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { sameModel } from '../../../shared/chat/chat.js'
+import { outputRateOf, sameModel } from '../../../shared/chat/chat.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { chatCatalog } from '../../composables/chat/catalog.js'
@@ -244,6 +244,49 @@ const compactionStats = computed<Stat[]>(() => {
   ]
 })
 
+const formatRate = (value: number) => n(value, 'tokens')
+
+const rateSeries = computed(() => [
+  { label: t('rightPanel.context.tokenSpeedUnit'), color: 'var(--color-blue-900)', area: true },
+  {
+    label: t('rightPanel.context.tokenSpeedAverage'),
+    color: 'var(--color-gray-500)',
+    dashed: true,
+  },
+])
+
+/** One point per second: two replies can land in the same second, and uPlot needs distinct x values. */
+const rateChart = computed(() => {
+  const buckets = new Map<number, { total: number; count: number }>()
+
+  for (const message of messages.value) {
+    const rate = outputRateOf(message)
+    const second = Math.floor(Date.parse(message.createdAt) / 1000)
+
+    if (rate === undefined || Number.isNaN(second)) {
+      continue
+    }
+
+    const bucket = buckets.get(second) ?? { total: 0, count: 0 }
+    bucket.total += rate
+    bucket.count += 1
+    buckets.set(second, bucket)
+  }
+
+  const times = [...buckets.keys()].sort((left, right) => left - right)
+  const rates = times.map((time) => {
+    const bucket = buckets.get(time)
+
+    return bucket ? bucket.total / bucket.count : 0
+  })
+
+  // Each reply counts the same, however long it streamed for, so this is a mean of speeds rather
+  // than a speed of the whole session.
+  const average = rates.length ? rates.reduce((sum, rate) => sum + rate, 0) / rates.length : 0
+
+  return [times, rates, times.map(() => average)] as [number[], number[], number[]]
+})
+
 let generation = 0
 
 /** Read once per tab: a tool's copy does not change within a conversation. */
@@ -359,10 +402,10 @@ onBeforeUnmount(() => {
     <PScrollArea
       v-else-if="session"
       class="flex-1 min-h-0"
-      content-class="p-4"
+      content-class="p-4 pbe-12"
       fader-direction="vertical"
     >
-      <dl class="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
+      <dl class="grid grid-cols-2 gap-4 text-xs">
         <div v-for="stat in overview" :key="stat.label" :class="stat.wide ? 'col-span-2' : ''">
           <dt class="text-foreground-secondary">{{ stat.label }}</dt>
           <dd class="break-words text-sm tabular-nums text-foreground" :title="stat.title">
@@ -376,11 +419,11 @@ onBeforeUnmount(() => {
       </p>
 
       <template v-if="compactionStats.length">
-        <h2 class="mbs-5 mbe-2 text-xs text-foreground">
+        <h2 class="mbs-4 mbe-1 text-xs text-foreground">
           {{ t('rightPanel.context.compaction') }}
         </h2>
 
-        <dl class="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
+        <dl class="grid grid-cols-2 gap-4 text-xs">
           <div v-for="stat in compactionStats" :key="stat.label">
             <dt class="text-foreground-secondary">{{ stat.label }}</dt>
             <dd class="break-words text-sm tabular-nums text-foreground">
@@ -391,9 +434,9 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-if="promptInfo">
-        <div v-if="promptBuilt" class="mbs-4 flex flex-col gap-3">
-          <div v-for="group in promptGroups" :key="group.key">
-            <h2 class="mbe-1.5 text-xs text-foreground-secondary">{{ group.heading }}</h2>
+        <template v-if="promptBuilt">
+          <div v-for="group in promptGroups" :key="group.key" class="mbs-4">
+            <h2 class="mbe-1 text-xs text-foreground-secondary">{{ group.heading }}</h2>
 
             <div v-if="group.rows.length" class="flex flex-wrap gap-1">
               <template v-for="row in group.rows" :key="row.name">
@@ -409,10 +452,10 @@ onBeforeUnmount(() => {
 
             <p v-else class="text-xs text-foreground-secondary">—</p>
           </div>
-        </div>
+        </template>
 
-        <div>
-          <h2 class="mbs-3 mbe-1 text-xs text-foreground-secondary">
+        <div class="mbs-4">
+          <h2 class="mbe-1 text-xs text-foreground-secondary">
             {{ t('rightPanel.context.systemPrompt') }}
           </h2>
 
@@ -420,12 +463,30 @@ onBeforeUnmount(() => {
             readonly
             :rows="12"
             :value="promptInfo.systemPrompt"
-            class="font-mono w-full p-2 bg-background-200 outline-none self-focus-ring text-[0.8125rem] border rounded-lg"
+            class="font-mono w-full min-h-12 p-2 bg-background-200 outline-none self-focus-ring text-[0.8125rem] border rounded-lg"
             :aria-label="t('rightPanel.context.systemPrompt')"
             :placeholder="t('rightPanel.context.systemPromptEmpty')"
           />
         </div>
       </template>
+
+      <div class="mbs-4">
+        <h2 class="mbe-1 text-xs text-foreground-secondary">
+          {{ t('rightPanel.context.tokenSpeed') }}
+        </h2>
+
+        <TimeSeriesChart
+          v-if="rateChart[0].length"
+          :data="rateChart"
+          :series="rateSeries"
+          :format-value="formatRate"
+          :height="180"
+        />
+
+        <p v-else class="text-xs text-foreground-secondary">
+          {{ t('rightPanel.context.tokenEmpty') }}
+        </p>
+      </div>
     </PScrollArea>
   </div>
 </template>

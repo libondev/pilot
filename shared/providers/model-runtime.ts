@@ -4,15 +4,12 @@ import type {
   ModelImageApi,
   ModelProvider,
   ModelProviderProtocol,
-  ProviderThinkingParams,
 } from './model-provider-schema.js'
 import type {
   Api,
   ImageModel,
   Model,
-  ModelCost,
   Models,
-  ProviderAuth,
   ProviderHeaders,
   ProviderStreams,
   ThinkingLevel,
@@ -24,6 +21,7 @@ import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generati
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models'
+import { omitUndefined } from '../core/guards.js'
 import { createImageApiProviders } from './image-apis.js'
 import { zeroModelCost } from './model-catalog.js'
 import {
@@ -34,138 +32,69 @@ import {
   modelLimitsOf,
 } from './model-provider-schema.js'
 import { mergeProviderHeaders } from './provider-headers.js'
-import { detectThinkingParams } from './thinking-params.js'
 
-// Decryption is async (safeStorage offers only async calls), so a resolver may be too
 export type ProviderKeyResolver = (
   provider: ModelProvider,
 ) => string | undefined | Promise<string | undefined>
 
-/**
- * What differs between the wire protocols. Each capability is read by a different layer, so this
- * table is the one place a new protocol has to be described.
- */
-type ProtocolTraits = {
+type ProtocolConfig = {
   streams: () => ProviderStreams
-  /** The wire value Max maps to; `undefined` means pi clamps `max` to `high`. */
-  maxThinkingLevel: 'high' | 'max' | 'xhigh' | undefined
-  /** Whether the protocol accepts a signed thinking block back in the request. */
-  replaysSignedThinking: boolean
-  /** Anthropic rejects an explicit `thinking: disabled` on models that require adaptive thinking. */
-  hidesExplicitOff: boolean
-  /** Only this protocol takes per-level sampling parameters from `thinkingParams`. */
-  takesSamplingParams: boolean
+  maxThinkingLevel?: 'high' | 'max' | 'xhigh'
+  hidesExplicitOff?: boolean
 }
 
-const protocolTraits: Record<ModelProviderProtocol, ProtocolTraits> = {
+const protocolConfig: Record<ModelProviderProtocol, ProtocolConfig> = {
   'anthropic-messages': {
     streams: anthropicMessagesApi,
     maxThinkingLevel: 'max',
-    replaysSignedThinking: true,
     hidesExplicitOff: true,
-    takesSamplingParams: false,
   },
-  'google-generative-ai': {
-    streams: googleGenerativeAIApi,
-    maxThinkingLevel: undefined,
-    replaysSignedThinking: true,
-    hidesExplicitOff: false,
-    takesSamplingParams: false,
-  },
-  'openai-completions': {
-    streams: openAICompletionsApi,
-    maxThinkingLevel: 'high',
-    replaysSignedThinking: true,
-    hidesExplicitOff: false,
-    takesSamplingParams: true,
-  },
-  'openai-responses': {
-    streams: openAIResponsesApi,
-    maxThinkingLevel: 'xhigh',
-    replaysSignedThinking: true,
-    hidesExplicitOff: false,
-    takesSamplingParams: false,
-  },
+  'google-generative-ai': { streams: googleGenerativeAIApi },
+  'openai-completions': { streams: openAICompletionsApi, maxThinkingLevel: 'high' },
+  'openai-responses': { streams: openAIResponsesApi, maxThinkingLevel: 'xhigh' },
 }
 
-export const protocolTraitsOf = (protocol: ModelProviderProtocol) => protocolTraits[protocol]
-
-/** pi's `Api` is a wider string; an id this app did not create has no traits. */
-const traitsFor = (api: Api) => (protocolTraits as Record<string, ProtocolTraits | undefined>)[api]
-
-// pi's Model type requires a cost; a model the user never priced is free
-const noCost: ModelCost = zeroModelCost
-
-/**
- * The request shape is the adapter's business, so it comes from the table shipped with the adapter:
- * upgrading pi-ai is what moves these answers.
- */
-const anthropicCatalogModel = (id: string) =>
-  (ANTHROPIC_MODELS as Record<string, Model<'anthropic-messages'>>)[id]
-
-/**
- * Hosts whose OpenAI-compatible endpoint accepts Anthropic `cache_control` on Anthropic models.
- * Keyed by hostname, so a path or a lookalike domain cannot opt in by accident.
- */
-const anthropicCacheHosts = new Set(['openrouter.ai'])
-
-/**
- * Only OpenAI's own host expects `store: false`; pi's denylist otherwise sends it to unlisted
- * strict OpenAI-compatible endpoints (such as Gemini's) that reject unknown fields with 400.
- */
-const openaiStoreHosts = new Set(['api.openai.com'])
-
-const hostnameOf = (baseUrl: string) => {
+const anthropicCatalog = ANTHROPIC_MODELS as Record<string, Model<'anthropic-messages'> | undefined>
+const hostnameOf = (url: string) => {
   try {
-    return new URL(baseUrl).hostname.toLowerCase()
+    return new URL(url).hostname.toLowerCase()
   } catch {
     return ''
   }
 }
 
-/**
- * pi enables Anthropic cache_control only when the provider id is exactly `openrouter`. A custom id
- * pointed at the same host is the one case the app settles itself.
- */
-const cacheControlFormatOf = (provider: ModelProvider, model: ModelDefinition) =>
-  provider.protocol === 'openai-completions' &&
-  anthropicCacheHosts.has(hostnameOf(provider.baseUrl)) &&
-  model.id.startsWith('anthropic/')
-    ? ('anthropic' as const)
-    : undefined
+const compatThinkingFormatOf = (host: string) => {
+  if (host.includes('xiaomimimo.com')) {
+    return 'deepseek' as const
+  }
 
-const omitsStore = (provider: ModelProvider) =>
-  provider.protocol === 'openai-completions' && !openaiStoreHosts.has(hostnameOf(provider.baseUrl))
+  return host.includes('dashscope.aliyuncs.com') ? ('qwen' as const) : undefined
+}
 
-/** `reasoning` must mirror the declared capability: pi's disable flag needs it. */
-const toPiModel = (
-  provider: ModelProvider,
-  model: ModelDefinition,
-  thinkingParams: ProviderThinkingParams | undefined,
-): Model<Api> => {
-  const thinkingLevels = model.thinkingLevels ?? []
-  const reasoning = thinkingLevels.length > 0
-  // The catalog's list for this id, projected onto the two modalities a request can carry
+/** Carries declared stops and default level because pi's `thinkingLevelMap` only stores wire overrides. */
+const thinkingMeta = new WeakMap<
+  Model<Api>,
+  { levels: readonly ChatThinkingLevel[]; defaultLevel?: ChatThinkingLevel }
+>()
+
+const toPiModel = (provider: ModelProvider, model: ModelDefinition): Model<Api> => {
+  const levels = model.thinkingLevels ?? []
+  const reasoning = levels.length > 0
   const input = (model.modalities?.input ?? []).filter(isRequestModality)
   const catalog =
-    provider.protocol === 'anthropic-messages' ? anthropicCatalogModel(model.id) : undefined
+    provider.protocol === 'anthropic-messages' ? anthropicCatalog[model.id] : undefined
+  const host = provider.protocol === 'openai-completions' ? hostnameOf(provider.baseUrl) : ''
 
-  const wireMax = thinkingLevels.includes('max')
-    ? protocolTraits[provider.protocol].maxThinkingLevel
-    : undefined
-
-  // `null` is pi's "this level is unsupported". A model without `off` in its declaration is
-  // registered with `off: null`, as is one the adapter's table marks that way.
-  const offUnsupported = catalog?.thinkingLevelMap?.off === null
   const thinkingLevelMap: ThinkingLevelMap = {}
+  const wireMax = levels.includes('max')
+    ? protocolConfig[provider.protocol].maxThinkingLevel
+    : undefined
 
   if (wireMax) {
     thinkingLevelMap.max = wireMax
   }
 
-  // A model's own wire value wins over the protocol default above: this is how `max` reaches an
-  // endpoint that names the tier "ultra". Levels outside the declaration never get here.
-  for (const level of thinkingLevels) {
+  for (const level of levels) {
     const wire = model.thinkingLevelAliases?.[level]?.wire
 
     if (wire) {
@@ -173,18 +102,24 @@ const toPiModel = (
     }
   }
 
-  // Written last, so a declared alias cannot send an off the adapter's own table says is refused
-  if ((reasoning && !thinkingLevels.includes('off')) || offUnsupported) {
+  // Applied last so a declared alias cannot send `off` to an Anthropic model that refuses it.
+  if ((reasoning && !levels.includes('off')) || catalog?.thinkingLevelMap?.off === null) {
     thinkingLevelMap.off = null
   }
 
-  const cacheControlFormat = cacheControlFormatOf(provider, model)
-  const compat = {
-    // Without this the request carries the legacy token budget newer Claude releases reject.
-    ...(catalog?.compat?.forceAdaptiveThinking ? { forceAdaptiveThinking: true } : {}),
-    ...(cacheControlFormat ? { cacheControlFormat } : {}),
-    ...(omitsStore(provider) ? { supportsStore: false } : {}),
-  }
+  const compat = omitUndefined({
+    forceAdaptiveThinking: catalog?.compat?.forceAdaptiveThinking || undefined,
+    // pi enables Anthropic cache_control only when provider id is literally `openrouter`.
+    cacheControlFormat:
+      host === 'openrouter.ai' && model.id.startsWith('anthropic/')
+        ? ('anthropic' as const)
+        : undefined,
+    // Only OpenAI's own host expects `store: false`; strict compatible servers reject unknown fields.
+    supportsStore:
+      provider.protocol === 'openai-completions' && host !== 'api.openai.com' ? false : undefined,
+    thinkingFormat:
+      provider.protocol === 'openai-completions' ? compatThinkingFormatOf(host) : undefined,
+  })
 
   const runtimeModel: Model<Api> = {
     id: model.id,
@@ -192,69 +127,36 @@ const toPiModel = (
     api: provider.protocol,
     provider: provider.id,
     baseUrl: provider.baseUrl,
-    // A model the catalog never described keeps both: pi swaps an image for "(image omitted)", and
-    // a text-only endpoint naming the problem beats a screenshot that vanished without a word
     input: input.length > 0 ? input : [...defaultModelInput],
-    cost: model.cost ? { ...model.cost } : noCost,
+    cost: model.cost ? { ...model.cost } : zeroModelCost,
     reasoning,
     ...modelLimitsOf(model),
-    ...(Object.keys(compat).length > 0 ? { compat } : {}),
-    // pi merges the level's object into the body only when that level is requested.
-    ...(thinkingParams ? { samplingParamsByThinkingLevel: thinkingParams } : {}),
-    ...(Object.keys(thinkingLevelMap).length > 0 ? { thinkingLevelMap } : {}),
+    compat: Object.keys(compat).length > 0 ? compat : undefined,
+    thinkingLevelMap: Object.keys(thinkingLevelMap).length > 0 ? thinkingLevelMap : undefined,
   }
 
-  declaredLevels.set(runtimeModel, thinkingLevels)
-
-  if (model.defaultThinkingLevel) {
-    declaredDefaults.set(runtimeModel, model.defaultThinkingLevel)
-  }
+  thinkingMeta.set(runtimeModel, { levels, defaultLevel: model.defaultThinkingLevel })
 
   return runtimeModel
 }
 
-/**
- * The model as the endpoint's own preset sees it: no per-level parameters and, on Anthropic, no
- * explicit off. Without `off: null` pi writes `thinking.type.disabled`, which models that require
- * adaptive thinking reject; other protocols keep their off field, which they accept.
- */
+/** Hides explicit `off` on Anthropic when no level is requested so adaptive-thinking models accept it. */
 export const atEndpointPreset = (model: Model<Api>): Model<Api> => {
-  const { samplingParamsByThinkingLevel: _params, ...rest } = model
+  const config = (protocolConfig as Record<string, ProtocolConfig | undefined>)[model.api]
 
-  return traitsFor(model.api)?.hidesExplicitOff
-    ? { ...rest, thinkingLevelMap: { ...model.thinkingLevelMap, off: null } }
-    : rest
+  return config?.hidesExplicitOff
+    ? { ...model, thinkingLevelMap: { ...model.thinkingLevelMap, off: null } }
+    : model
 }
 
-/**
- * The stops a model declared, carried on the runtime model because pi's own `thinkingLevelMap` only
- * holds the levels whose wire value was rewritten, not the list the endpoint offered.
- */
-const declaredLevels = new WeakMap<Model<Api>, readonly ChatThinkingLevel[]>()
-
-const declaredDefaults = new WeakMap<Model<Api>, ChatThinkingLevel>()
-
-/** The thinking stop the model declared as its default, when its config or listing named one. */
-export const declaredDefaultThinkingLevel = (model: Model<Api>): ChatThinkingLevel | undefined =>
-  declaredDefaults.get(model)
-
-/**
- * The cheapest stop a model accepts beyond thinking off. A model that declared none answers
- * `undefined`, which leaves the request without a level: guessing `low` is what a mandatory-thinking
- * endpoint rejects.
- */
+export const declaredDefaultThinkingLevel = (model: Model<Api>) =>
+  thinkingMeta.get(model)?.defaultLevel
 export const lowestThinkingLevel = (model: Model<Api>): ThinkingLevel | undefined =>
-  declaredLevels.get(model)?.find((level) => level !== 'off')
+  thinkingMeta.get(model)?.levels.find((level) => level !== 'off')
 
-export type ThinkingRequest = {
-  model: Model<Api>
-  reasoning?: ThinkingLevel
-}
+export type ThinkingRequest = { model: Model<Api>; reasoning?: ThinkingLevel }
 
-/**
- * Heavy/decision strategy: explicit effort, then the model's declared default, then the endpoint
- * preset. Keeps `samplingParamsByThinkingLevel` whenever a concrete level (including `off`) wins.
- */
+/** Heavy/decision strategy: explicit effort -> model's declared default -> endpoint preset. */
 export const preferredThinkingRequest = (
   model: Model<Api>,
   effort?: ChatEffortLevel,
@@ -266,17 +168,10 @@ export const preferredThinkingRequest = (
     return { model: atEndpointPreset(model) }
   }
 
-  if (resolved === 'off') {
-    return { model }
-  }
-
-  return { model, reasoning: resolved }
+  return resolved === 'off' ? { model } : { model, reasoning: resolved }
 }
 
-/**
- * Lightweight strategy: explicit override, then the cheapest non-off stop the model declared, then
- * the endpoint preset.
- */
+/** Lightweight strategy: explicit override -> cheapest declared non-off stop -> endpoint preset. */
 export const lowestThinkingRequest = (
   model: Model<Api>,
   override?: ThinkingLevel,
@@ -286,78 +181,36 @@ export const lowestThinkingRequest = (
   return reasoning ? { model, reasoning } : { model: atEndpointPreset(model) }
 }
 
-/** An image model's wire protocol: its own choice, then the provider's, then the protocol default. */
-const imageApiOf = (provider: ModelProvider, model: ModelDefinition): ModelImageApi =>
-  model.imageApi ?? provider.imageApi ?? defaultImageApiFor(provider.protocol)
-
 const toImageModel = (
   provider: ModelProvider,
   model: ModelDefinition,
 ): ImageModel<ModelImageApi> => {
   const input = (model.modalities?.input ?? []).filter(isRequestModality)
   const output = (model.modalities?.output ?? []).filter(
-    (modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image',
+    (m): m is 'text' | 'image' => m === 'text' || m === 'image',
   )
 
   return {
     id: model.id,
     name: model.name ?? model.id,
     type: 'image',
-    api: imageApiOf(provider, model),
+    api: model.imageApi ?? provider.imageApi ?? defaultImageApiFor(provider.protocol),
     provider: provider.id,
     baseUrl: provider.baseUrl,
-    // Keep both modalities when none were recorded so adapters like pi-image accept reference images.
     input: input.length > 0 ? input : [...defaultModelInput],
     output: output.length > 0 ? output : ['image'],
-    cost: model.cost ? { ...model.cost } : noCost,
+    cost: model.cost ? { ...model.cost } : zeroModelCost,
   }
 }
 
-/** Explicit settings win; otherwise a known endpoint is detected, otherwise pi guesses alone. */
-const thinkingParamsOf = (provider: ModelProvider): ProviderThinkingParams | undefined =>
-  protocolTraits[provider.protocol].takesSamplingParams
-    ? (provider.thinkingParams ?? detectThinkingParams(provider.baseUrl))
-    : undefined
-
-const providerAuth = (provider: ModelProvider, resolveKey: ProviderKeyResolver): ProviderAuth => ({
-  apiKey: {
-    name: `${provider.name} API key`,
-    resolve: async () => {
-      if (provider.auth === 'none') {
-        // OpenAI-compatible SDKs still demand a non-empty key even when the server ignores it.
-        // This placeholder only reaches a local endpoint and is not a user secret.
-        return { auth: { apiKey: keylessApiKeyPlaceholder } }
-      }
-
-      const key = await resolveKey(provider)
-
-      return key ? { auth: { apiKey: key } } : undefined
-    },
-  },
-})
-
-/**
- * pi retries the SDK call itself on 408/409/429/5xx and a `retry-after`, before a stream starts; a
- * break after the first token is not retried here. Its gaps start at half a second and double from
- * there, and its 60s cap fails fast when the server asks longer.
- */
 export const modelRetryOptions = { maxRetries: 5 } as const
-
-/** The attempt count the run reports while it waits: pi's retries plus the first try. */
 export const providerMaxAttempts = modelRetryOptions.maxRetries + 1
 
-/** Last hook before dispatch; its headers win over the adapter's, but not `content-type`. */
+/** Last hook before dispatch; user headers win over adapter defaults except `content-type`. */
 export const providerHeaderOverride = (
   headers: ProviderHeaders | undefined,
-): { transformHeaders?: (assembled: ProviderHeaders) => ProviderHeaders } => {
-  if (!headers) {
-    return {}
-  }
-
-  return {
-    transformHeaders: (assembled) => mergeProviderHeaders(assembled, headers),
-  }
-}
+): { transformHeaders?: (assembled: ProviderHeaders) => ProviderHeaders } =>
+  headers ? { transformHeaders: (assembled) => mergeProviderHeaders(assembled, headers) } : {}
 
 export const createModelRuntime = (
   providers: ModelProvider[],
@@ -366,27 +219,38 @@ export const createModelRuntime = (
   const models = createModels()
 
   for (const provider of providers) {
-    // A switched-off provider is not registered at all, so nothing can reach its endpoint
     if (provider.disabled === true || provider.models.length === 0) {
       continue
     }
 
     const chatModels = provider.models.filter((model) => model.type !== 'image')
     const imageModels = provider.models.filter((model) => model.type === 'image')
-    const thinkingParams = thinkingParamsOf(provider)
+    const config = protocolConfig[provider.protocol]
 
     models.setProvider(
       createProvider({
         id: provider.id,
         name: provider.name,
         baseUrl: provider.baseUrl,
-        ...(provider.headers ? { headers: provider.headers } : {}),
-        auth: providerAuth(provider, resolveKey),
-        // Both halves share the endpoint and key: a provider may serve chat and image models at once
-        ...(chatModels.length > 0 ? { api: protocolTraits[provider.protocol].streams() } : {}),
-        ...(imageModels.length > 0 ? { images: createImageApiProviders() } : {}),
+        headers: provider.headers,
+        auth: {
+          apiKey: {
+            name: `${provider.name} API key`,
+            resolve: async () => {
+              if (provider.auth === 'none') {
+                return { auth: { apiKey: keylessApiKeyPlaceholder } }
+              }
+
+              const key = await resolveKey(provider)
+
+              return key ? { auth: { apiKey: key } } : undefined
+            },
+          },
+        },
+        api: chatModels.length > 0 ? config.streams() : undefined,
+        images: imageModels.length > 0 ? createImageApiProviders() : undefined,
         models: [
-          ...chatModels.map((model) => toPiModel(provider, model, thinkingParams)),
+          ...chatModels.map((model) => toPiModel(provider, model)),
           ...imageModels.map((model) => toImageModel(provider, model)),
         ],
       }),

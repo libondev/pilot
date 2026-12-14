@@ -475,8 +475,7 @@
         "nameRequired": "每个服务商都需要一个名称",
         "notFound": "没有配置 ID 为 \"{id}\" 的服务商",
         "notObject": "每个服务商必须是一个 JSON 对象",
-        "protocolUnknown": "未知的服务商接口格式：{protocol}",
-        "thinkingParamsInvalid": "思考参数必须把 \"off\"、\"minimal\"、\"low\"、\"medium\"、\"high\"、\"xhigh\" 或 \"max\" 映射到 JSON 对象"
+        "protocolUnknown": "未知的服务商接口格式：{protocol}"
       }
     },
     "skills": {
@@ -637,6 +636,10 @@
       "inContext": "当前上下文消息",
       "systemPrompt": "系统提示词",
       "systemPromptEmpty": "首次发送消息时生成。",
+      "tokenSpeed": "输出速度（tok/s）",
+      "tokenSpeedUnit": "tok/s",
+      "tokenSpeedAverage": "平均",
+      "tokenEmpty": "这个对话还没有可测量的输出速度。",
       "gone": "这个对话已不存在"
     }
   },
@@ -728,7 +731,10 @@
         "placeholder": "例如：你只阅读代码并汇报发现，永远不要修改文件"
       },
       "remove": "删除智能体",
-      "removeHint": "删除这个智能体的文件。已开始的对话仍使用开始时冻结的指令和工具",
+      "removeConfirm": "移到回收站",
+      "removeDescription": "「{name}」的智能体文件会被移到系统回收站；已开始的对话仍使用开始时冻结的指令和工具",
+      "removeHint": "把这个智能体的文件移到系统回收站。已开始的对话仍使用开始时冻结的指令和工具",
+      "removeTitle": "移到回收站？",
       "save": "保存文件",
       "search": "按名称、说明或指令筛选智能体",
       "shadowed": "被覆盖",
@@ -752,7 +758,7 @@
       },
       "source": {
         "builtin": "内置",
-        "global": "全局",
+        "global": "自定义",
         "workspace": "工作区：{name}"
       },
       "instructions": {
@@ -871,7 +877,8 @@
       "reveal": "在文件夹中显示",
       "search": "按名称、描述或路径筛选技能",
       "noMatch": "没有匹配的技能",
-      "sourceNames": "1 个技能 | {count} 个技能"
+      "sourceNames": "1 个技能 | {count} 个技能",
+      "sources": "来源"
     },
     "language": {
       "label": "语言",
@@ -964,9 +971,6 @@
         "headersJsonInvalid": "请求头不是有效的 JSON：{message}",
         "headersShapeInvalid": "请求头必须是「名称到字符串值」的 JSON 对象",
         "protocol": "接口格式",
-        "thinkingFormat": "思考参数格式",
-        "thinkingFormatHint": "把每个思考档位映射到端点要求的参数。自动识别覆盖已知端点；自定义 JSON 按档位逐个填写",
-        "thinkingParamsInvalid": "思考参数 {level} 不是有效的 JSON 对象",
         "thinkingAlias": "自定义档位名称与发送值",
         "thinkingLabel": "显示名",
         "thinkingWire": "发送值",
@@ -999,14 +1003,6 @@
         "openaiResponses": "OpenAI Responses",
         "anthropic": "Anthropic",
         "google": "Google Gemini"
-      },
-      "thinkingFormats": {
-        "auto": "自动识别",
-        "custom": "自定义 JSON",
-        "thinkingType": "thinking.type（DeepSeek / MiMo / GLM）",
-        "enableThinking": "enable_thinking（Qwen / 百炼）",
-        "qwenChatTemplate": "chat_template_kwargs（vLLM / SGLang Qwen）",
-        "reasoningEffort": "reasoning_effort"
       }
     },
     "preview": "预览文件",
@@ -1180,8 +1176,8 @@
       "label": "界面缩放"
     },
     "hooks": {
-      "disableAll": {
-        "hint": "临时关闭全部已配置 hook，不删除任何配置",
+      "enabled": {
+        "hint": "关闭后所有已配置的 hook 停止执行，配置不删除",
         "label": "启用 hooks"
       },
       "guide": {

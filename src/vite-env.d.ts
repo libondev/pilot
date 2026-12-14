@@ -8,13 +8,6 @@ declare module '*.vue' {
   export default component
 }
 
-// The model catalog is generated at build time from @opencode-ai/models (build/model-catalog.ts),
-// so no file on disk carries its shape: this says what the renderer receives.
-declare module 'virtual:model-catalog' {
-  const payload: import('../shared/providers/model-catalog.js').ModelCatalogPayload
-  export default payload
-}
-
 // The shape of the bridge is declared once, in shared/ipc/ipc-api.ts, and the preload annotates its
 // object with that same type. This file only says "the preload puts one on window, when there is a
 // preload": the browser dev server has none, so the property is optional. It stays free of top-level

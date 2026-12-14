@@ -13,12 +13,7 @@ import {
   modelThinkingLevels,
 } from '../../../shared/chat/chat.js'
 import { zeroModelCost, type ModelCostRates } from '../../../shared/providers/model-catalog.js'
-import {
-  fallbackModelLimits,
-  lookupModelCost,
-  lookupModelLimits,
-  lookupModelModalities,
-} from '../../settings/model-limits.js'
+import { fallbackModelLimits, lookupModelMeta } from '../../settings/model-limits.js'
 import { humanizeModelId } from '../../settings/model-names.js'
 
 const props = defineProps<{
@@ -110,12 +105,11 @@ const fillFromCatalog = async (model: ModelDefinition) => {
     return
   }
 
-  const hints = { providerId: props.providerId, baseUrl: props.baseUrl }
-  const [limits, cost, modalities] = await Promise.all([
-    lookupModelLimits(id, hints),
-    lookupModelCost(id, hints),
-    lookupModelModalities(id, hints),
-  ])
+  const meta = await lookupModelMeta(
+    id,
+    { providerId: props.providerId, baseUrl: props.baseUrl },
+    { refreshOnMiss: true },
+  )
 
   // The id may have moved on — or the user may have typed a value — while the catalog loaded.
   if (model.id.trim() !== id) {
@@ -123,29 +117,36 @@ const fillFromCatalog = async (model: ModelDefinition) => {
   }
 
   if (isNil(model.modalities)) {
-    model.modalities = modalities
+    model.modalities = meta?.modalities
   }
 
-  if (modalities?.output.includes('image') && !isImageModel(model)) {
+  if (meta?.modalities?.output.includes('image') && !isImageModel(model)) {
     setImageModel(model, true)
   }
 
-  // A figure the listing left absent falls to the catalog's, each on its own: the two are limits
-  // of different things, and one declared figure must not strand the other on the default.
   if (!isImageModel(model)) {
-    const filled = limits ?? fallbackModelLimits
-
     if (isNil(model.contextWindow)) {
-      model.contextWindow = filled.contextWindow
+      model.contextWindow = meta?.context ?? fallbackModelLimits.contextWindow
     }
 
     if (isNil(model.maxTokens)) {
-      model.maxTokens = filled.maxTokens
+      model.maxTokens = meta?.output ?? fallbackModelLimits.maxTokens
+    }
+
+    // Remote `/models` wins when present; otherwise use models.dev thinking options, else defaults.
+    if (isNil(model.thinkingLevels)) {
+      const levels = meta?.thinkingLevels ?? defaultModelThinkingLevels
+
+      model.thinkingLevels = levels.length > 0 ? [...levels] : undefined
+
+      if (model.defaultThinkingLevel && !levels.includes(model.defaultThinkingLevel)) {
+        model.defaultThinkingLevel = undefined
+      }
     }
   }
 
   if (isNil(model.cost)) {
-    model.cost = cost ?? { ...zeroModelCost }
+    model.cost = meta?.cost ? { ...meta.cost } : { ...zeroModelCost }
   }
 }
 
@@ -199,16 +200,15 @@ const applyRemoteLimits = (model: ModelDefinition) => {
   }
 }
 
-/**
- * The two fields a listing decides. Assigning rather than merging means a model whose endpoint stopped
- * declaring thinking cannot keep a level this row could no longer justify.
- */
+/** Applies gateway-declared thinking stops when present; keeps the row's defaults otherwise. */
 const applyRemoteThinking = (model: ModelDefinition) => {
   const remote = remoteById.value.get(model.id.trim())
-  const levels = remote?.thinkingLevels ?? []
 
-  model.thinkingLevels = levels.length > 0 ? [...levels] : undefined
-  model.thinkingLevelAliases = keptAliases(model.thinkingLevelAliases, levels)
+  if (remote?.thinkingLevels?.length) {
+    model.thinkingLevels = [...remote.thinkingLevels]
+    model.thinkingLevelAliases = keptAliases(model.thinkingLevelAliases, remote.thinkingLevels)
+  }
+
   model.defaultThinkingLevel = remote?.defaultThinkingLevel
 }
 
@@ -240,7 +240,7 @@ const setModelId = (model: ModelDefinition, value: unknown) => {
   delete model.maxTokens
   delete model.modalities
   delete model.type
-  model.thinkingLevels = [...defaultModelThinkingLevels]
+  delete model.thinkingLevels
   model.thinkingLevelAliases = undefined
   model.defaultThinkingLevel = undefined
 
@@ -250,6 +250,8 @@ const setModelId = (model: ModelDefinition, value: unknown) => {
 
   if (model.id.trim()) {
     prefillModel(model)
+  } else {
+    model.thinkingLevels = [...defaultModelThinkingLevels]
   }
 }
 
@@ -264,7 +266,7 @@ const fillCost = async (model: ModelDefinition) => {
     return
   }
 
-  const cost = await lookupModelCost(id, {
+  const meta = await lookupModelMeta(id, {
     providerId: props.providerId,
     baseUrl: props.baseUrl,
   })
@@ -273,7 +275,7 @@ const fillCost = async (model: ModelDefinition) => {
     return
   }
 
-  model.cost = cost ?? { ...zeroModelCost }
+  model.cost = meta?.cost ? { ...meta.cost } : { ...zeroModelCost }
 }
 
 const prefillCosts = () => {
@@ -422,6 +424,9 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
     model.type = 'image'
     delete model.contextWindow
     delete model.maxTokens
+    delete model.thinkingLevels
+    delete model.thinkingLevelAliases
+    delete model.defaultThinkingLevel
   } else {
     delete model.type
   }

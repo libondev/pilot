@@ -475,8 +475,7 @@
         "nameRequired": "Every provider needs a name.",
         "notFound": "No provider with id \"{id}\" is configured.",
         "notObject": "Each provider must be a JSON object.",
-        "protocolUnknown": "Unknown provider protocol: {protocol}.",
-        "thinkingParamsInvalid": "Thinking parameters must map \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\" to a JSON object."
+        "protocolUnknown": "Unknown provider protocol: {protocol}."
       }
     },
     "skills": {
@@ -637,6 +636,10 @@
       "inContext": "Messages in context",
       "systemPrompt": "System prompt",
       "systemPromptEmpty": "Built on the first message.",
+      "tokenSpeed": "Output speed (tok/s)",
+      "tokenSpeedUnit": "tok/s",
+      "tokenSpeedAverage": "Average",
+      "tokenEmpty": "No decode speed recorded in this chat yet.",
       "gone": "This chat no longer exists."
     }
   },
@@ -728,7 +731,10 @@
         "placeholder": "For example: you only read code and report findings; never edit a file."
       },
       "remove": "Delete agent",
-      "removeHint": "Deletes this agent's file. Conversations already started keep the instructions and tools they froze.",
+      "removeConfirm": "Move to trash",
+      "removeDescription": "“{name}”'s agent file goes to the system trash. Conversations already started keep the instructions and tools they froze.",
+      "removeHint": "Moves this agent's file to the system trash. Conversations already started keep the instructions and tools they froze.",
+      "removeTitle": "Move to trash?",
       "save": "Save file",
       "search": "Filter agents by name, description or instructions",
       "shadowed": "Shadowed",
@@ -752,7 +758,7 @@
       },
       "source": {
         "builtin": "Built-in",
-        "global": "Global",
+        "global": "Custom",
         "workspace": "Workspace: {name}"
       },
       "instructions": {
@@ -871,7 +877,8 @@
       "reveal": "Show in folder",
       "search": "Filter skills by name, description or path",
       "noMatch": "No skills match the search.",
-      "sourceNames": "1 skill | {count} skills"
+      "sourceNames": "1 skill | {count} skills",
+      "sources": "Sources"
     },
     "language": {
       "label": "Language",
@@ -964,9 +971,6 @@
         "headersJsonInvalid": "The headers are not valid JSON: {message}",
         "headersShapeInvalid": "Headers must be a JSON object of names to string values.",
         "protocol": "API format",
-        "thinkingFormat": "Thinking parameter format",
-        "thinkingFormatHint": "Maps each thinking level to the parameters the endpoint expects. Auto-detect covers known endpoints; custom JSON exposes one field per level.",
-        "thinkingParamsInvalid": "The {level} thinking parameter is not a valid JSON object.",
         "thinkingAlias": "Custom names and sent values",
         "thinkingLabel": "Label",
         "thinkingWire": "Sent value",
@@ -999,14 +1003,6 @@
         "openaiResponses": "OpenAI Responses",
         "anthropic": "Anthropic",
         "google": "Google Gemini"
-      },
-      "thinkingFormats": {
-        "auto": "Auto-detect",
-        "custom": "Custom JSON",
-        "thinkingType": "thinking.type (DeepSeek / MiMo / GLM)",
-        "enableThinking": "enable_thinking (Qwen / DashScope)",
-        "qwenChatTemplate": "chat_template_kwargs (vLLM / SGLang Qwen)",
-        "reasoningEffort": "reasoning_effort"
       }
     },
     "preview": "Preview the file",
@@ -1180,8 +1176,8 @@
       "label": "Interface zoom"
     },
     "hooks": {
-      "disableAll": {
-        "hint": "Temporarily turn every configured hook off without deleting anything.",
+      "enabled": {
+        "hint": "Turning it off stops every configured hook; no configuration is deleted.",
         "label": "Hooks enabled"
       },
       "guide": {

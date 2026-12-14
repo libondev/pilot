@@ -182,7 +182,7 @@ const headingOf = useGroupTitle()
 
     <div v-if="loading || entries.length || chains.length" class="flex flex-col gap-4">
       <div v-if="entries.length" class="flex flex-col gap-2">
-        <h3 class="text-xs font-medium text-foreground-secondary">
+        <h3 class="text-xs text-foreground-secondary">
           {{ headingOf(t('settings.instructions.shared'), entries.length) }}
         </h3>
 
@@ -212,22 +212,20 @@ const headingOf = useGroupTitle()
               </template>
 
               <template #default="{ labelId }">
-                <PSwitch
-                  class="me-1"
-                  :model-value="entry.enabled"
-                  :aria-labelledby="labelId"
-                  @change="toggle(entry.path, $event)"
-                />
-
                 <PButton
                   icon-only
                   size="xs"
                   variant="ghost"
-                  :title="t('settings.instructions.reveal')"
-                  :aria-label="t('settings.instructions.reveal')"
-                  @click="reveal(entry.path)"
+                  class="text-red-900"
+                  data-remove-source
+                  :title="t('settings.instructions.remove')"
+                  :aria-label="t('settings.instructions.remove')"
+                  :data-agent-confirm="
+                    t('settings.sources.removeDescription', { name: entry.path })
+                  "
+                  @click="removing = entry.path"
                 >
-                  <ITablerFolderOpen />
+                  <ITablerTrash />
                 </PButton>
 
                 <PButton
@@ -245,17 +243,19 @@ const headingOf = useGroupTitle()
                   icon-only
                   size="xs"
                   variant="ghost"
-                  class="text-red-900"
-                  data-remove-source
-                  :title="t('settings.instructions.remove')"
-                  :aria-label="t('settings.instructions.remove')"
-                  :data-agent-confirm="
-                    t('settings.sources.removeDescription', { name: entry.path })
-                  "
-                  @click="removing = entry.path"
+                  :title="t('settings.instructions.reveal')"
+                  :aria-label="t('settings.instructions.reveal')"
+                  @click="reveal(entry.path)"
                 >
-                  <ITablerTrash />
+                  <ITablerFolderOpen />
                 </PButton>
+
+                <PSwitch
+                  class="ms-1"
+                  :model-value="entry.enabled"
+                  :aria-labelledby="labelId"
+                  @change="toggle(entry.path, $event)"
+                />
               </template>
 
               <template #note>
@@ -272,7 +272,7 @@ const headingOf = useGroupTitle()
       </div>
 
       <div v-for="chain in chains" :key="chain.workspace.id" class="flex flex-col gap-2">
-        <h3 class="text-xs font-medium text-foreground-secondary">
+        <h3 class="text-xs text-foreground-secondary">
           {{ headingOf(chain.workspace.name, chain.files.length) }}
         </h3>
 

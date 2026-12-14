@@ -16,7 +16,7 @@ import {
   sameModel,
 } from '../../../shared/chat/chat.js'
 import { zeroModelCost } from '../../../shared/providers/model-catalog.js'
-import { lookupModelCost } from '../../settings/model-limits.js'
+import { lookupModelMeta } from '../../settings/model-limits.js'
 
 /** Only the fields read here, so a state snapshot can be passed as it is. */
 type ChatContextSource = {
@@ -200,10 +200,9 @@ export const useChatContext = (
         lookedUp.add(key)
 
         try {
-          return [
-            key,
-            await lookupModelCost(model.modelId, { providerId: model.providerId }),
-          ] as const
+          const meta = await lookupModelMeta(model.modelId, { providerId: model.providerId })
+
+          return [key, meta?.cost] as const
         } catch {
           return [key, undefined] as const
         }

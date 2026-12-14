@@ -5,13 +5,11 @@ import type {
   ModelProviderListResult,
   ProviderDraft,
   ProviderHeaders,
-  ProviderThinkingParams,
   RemoteModel,
-  ThinkingParamLevel,
 } from '../../../shared/providers/model-provider-schema.js'
 import type { Diagnostic } from '@codemirror/lint'
 import type { DeepReadonly } from 'vue'
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import {
   defaultImageApiFor,
@@ -20,10 +18,8 @@ import {
   isModelProviderProtocol,
   modelImageApis,
   providerProtocols,
-  thinkingParamLevels,
 } from '../../../shared/providers/model-provider-schema.js'
 import { presetCatalogProviders } from '../../../shared/providers/preset-catalog.js'
-import { thinkingFormatPresets } from '../../../shared/providers/thinking-params.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import {
@@ -43,7 +39,6 @@ import {
   emptyDraft,
 } from '../../settings/provider-drafts.js'
 import { providerPresetOf, providerPresets } from '../../settings/provider-presets.js'
-import { thinkingFormatIdOf, useThinkingFormatOptions } from '../../settings/thinking-params.js'
 import CodeEditor from '../editor/CodeEditor.vue'
 import ProviderModelRows from './ProviderModelRows.vue'
 
@@ -59,7 +54,6 @@ const open = defineModel<boolean>({ required: true })
 const { t } = useI18n()
 
 const protocolLabel = useProtocolLabel()
-const thinkingFormatOptions = useThinkingFormatOptions()
 
 const draft = ref<ProviderDraft>(emptyDraft())
 const presetId = ref('custom')
@@ -118,20 +112,6 @@ const imageApiOptions = computed(() =>
 /** Only an image model reads the image API, so the field stays out of a provider that has none. */
 const hasImageModel = computed(() => draft.value.models.some((model) => model.type === 'image'))
 
-// Locale-independent: vue-i18n reads raw braces as placeholder syntax, so this JSON cannot live in a catalog
-const thinkingParamsPlaceholder = '{"thinking":{"type":"disabled"}}'
-
-// JSON strings while editing; they are parsed into `thinkingParams` only when the draft is saved
-const thinkingParamsText = reactive<Record<ThinkingParamLevel, string>>({
-  off: '',
-  minimal: '',
-  low: '',
-  medium: '',
-  high: '',
-  xhigh: '',
-  max: '',
-})
-
 const headersText = ref('')
 
 // Locale-independent on purpose, same reason as the thinking placeholder
@@ -139,44 +119,6 @@ const headersPlaceholder = '{"X-Api-Version": "2024-06-01"}'
 
 const syncHeadersText = () => {
   headersText.value = draft.value.headers ? JSON.stringify(draft.value.headers, null, 2) : ''
-}
-
-// Picking "custom" keeps the grid open even while the fields still equal a preset, so the selection
-// is the derived match unless the user edits the JSON by hand.
-const customEditing = ref(false)
-
-const thinkingFormatSelection = computed(() => {
-  if (customEditing.value) {
-    return 'custom'
-  }
-
-  const params: ProviderThinkingParams = {}
-
-  for (const level of thinkingParamLevels) {
-    const text = thinkingParamsText[level].trim()
-
-    if (!text) {
-      continue
-    }
-
-    try {
-      const parsed: unknown = JSON.parse(text)
-
-      if (isRecord(parsed)) {
-        params[level] = parsed
-      }
-    } catch {
-      // A half-typed value cannot match a preset; the JSON error surfaces again on save
-    }
-  }
-
-  return thinkingFormatIdOf(params)
-})
-
-const syncThinkingParamsText = (params: ProviderThinkingParams | undefined) => {
-  for (const level of thinkingParamLevels) {
-    thinkingParamsText[level] = params?.[level] ? JSON.stringify(params[level]) : ''
-  }
 }
 
 const authOptions = computed(() =>
@@ -197,9 +139,7 @@ const reset = () => {
   presetId.value = 'custom'
   removeKey.value = false
   error.value = ''
-  customEditing.value = false
   clearRemote()
-  syncThinkingParamsText(draft.value.thinkingParams)
   syncHeadersText()
 }
 
@@ -213,7 +153,20 @@ watch(
 
     reset()
 
-    void nextTick(() => modelRows.value?.prefillCosts())
+    const providerId = props.provider?.id
+
+    // Runs after the endpoint watcher flushes for the reset draft so it does not cancel the cache load.
+    void nextTick(() => {
+      if (!open.value) {
+        return
+      }
+
+      modelRows.value?.prefillCosts()
+
+      if (providerId) {
+        void loadCachedModels(providerId)
+      }
+    })
   },
   { immediate: true },
 )
@@ -225,6 +178,52 @@ watch(
 
 const remoteFailureText = (result: Extract<ModelProviderListResult, { ok: false }>) =>
   t('settings.providers.test.failed', { message: errorText(result.message) })
+
+const resolveRemoteModels = async (raw: RemoteModel[]): Promise<RemoteModel[]> => {
+  if (raw.length === 0) {
+    return []
+  }
+
+  // A listing that already names every model needs no catalog pass at all.
+  const named = raw.every((model) => {
+    const name = model.name?.trim()
+
+    return Boolean(name) && name !== model.id
+  })
+
+  if (named) {
+    return raw
+  }
+
+  return normalizeRemoteModels(raw, {
+    providerId: catalogHint.value,
+    baseUrl: draft.value.baseUrl.trim(),
+  }).catch(() => raw)
+}
+
+const loadCachedModels = async (providerId: string) => {
+  if (!api) {
+    return
+  }
+
+  const request = ++remoteRequest
+
+  try {
+    const cached = await api.models.cached(providerId)
+
+    if (request !== remoteRequest || cached.length === 0) {
+      return
+    }
+
+    const models = await resolveRemoteModels(cached)
+
+    if (request === remoteRequest) {
+      remoteModels.value = models
+    }
+  } catch {
+    // Cache read failures are silent; the user can still fetch manually.
+  }
+}
 
 const fetchRemoteModels = async () => {
   if (!api || remoteLoading.value) {
@@ -246,13 +245,13 @@ const fetchRemoteModels = async () => {
 
   try {
     const result = await api.models.list({
-      ...(draft.value.id ? { providerId: draft.value.id } : {}),
+      providerId: draft.value.id,
       baseUrl: draft.value.baseUrl.trim(),
       protocol: draft.value.protocol,
       auth: draft.value.auth,
-      ...(headers ? { headers } : {}),
-      ...(draft.value.apiKey ? { apiKey: draft.value.apiKey } : {}),
-      ...(removeKey.value ? { removeApiKey: true } : {}),
+      headers,
+      apiKey: draft.value.apiKey || undefined,
+      removeApiKey: removeKey.value,
     })
 
     if (request !== remoteRequest) {
@@ -260,23 +259,7 @@ const fetchRemoteModels = async () => {
     }
 
     if (result.ok) {
-      let models: RemoteModel[] = []
-
-      // A listing that already names every model needs no catalog pass at all.
-      if (result.models.length > 0) {
-        const named = result.models.every((model) => {
-          const name = model.name?.trim()
-
-          return Boolean(name) && name !== model.id
-        })
-
-        models = named
-          ? result.models
-          : await normalizeRemoteModels(result.models, {
-              providerId: catalogHint.value,
-              baseUrl: draft.value.baseUrl.trim(),
-            }).catch(() => result.models)
-      }
+      const models = await resolveRemoteModels(result.models)
 
       if (request !== remoteRequest) {
         return
@@ -310,13 +293,6 @@ const changeProtocol = (value: unknown) => {
     if (!draft.value.imageApi || draft.value.imageApi === previousDefault) {
       draft.value.imageApi = defaultImageApiFor(value)
     }
-
-    // Only the OpenAI-compatible protocol takes thinking parameters; stale ones must not persist
-    if (value !== 'openai-completions') {
-      draft.value.thinkingParams = undefined
-      customEditing.value = false
-      syncThinkingParamsText(undefined)
-    }
   }
 }
 
@@ -324,32 +300,6 @@ const changeImageApi = (value: unknown) => {
   if (isModelImageApi(value)) {
     draft.value.imageApi = value
   }
-}
-
-const changeThinkingFormat = (value: unknown) => {
-  if (typeof value !== 'string') {
-    return
-  }
-
-  if (value === 'auto') {
-    customEditing.value = false
-    syncThinkingParamsText(undefined)
-    return
-  }
-
-  if (value === 'custom') {
-    customEditing.value = true
-    return
-  }
-
-  const preset = thinkingFormatPresets.find((entry) => entry.id === value)
-
-  if (!preset) {
-    return
-  }
-
-  customEditing.value = false
-  syncThinkingParamsText(preset.params)
 }
 
 const changeAuth = (value: unknown) => {
@@ -374,8 +324,6 @@ const applyPreset = (value: unknown) => {
     presetId.value = value
     draft.value = emptyDraft()
     removeKey.value = false
-    customEditing.value = false
-    syncThinkingParamsText(undefined)
     syncHeadersText()
     return
   }
@@ -389,8 +337,6 @@ const applyPreset = (value: unknown) => {
   presetId.value = value
   draft.value = draftFromPreset(preset)
   removeKey.value = false
-  customEditing.value = false
-  syncThinkingParamsText(draft.value.thinkingParams)
   syncHeadersText()
 }
 
@@ -400,36 +346,6 @@ const toggleSavedKey = () => {
   if (removeKey.value) {
     draft.value.apiKey = ''
   }
-}
-
-// Null means a field does not parse; the caller already put the message in `error`
-const thinkingParamsOfForm = (): ProviderThinkingParams | null => {
-  const params: ProviderThinkingParams = {}
-
-  for (const level of thinkingParamLevels) {
-    const text = thinkingParamsText[level].trim()
-
-    if (!text) {
-      continue
-    }
-
-    let parsed: unknown
-
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      parsed = undefined
-    }
-
-    if (!isRecord(parsed) || Object.keys(parsed).length === 0) {
-      error.value = t('settings.providers.form.thinkingParamsInvalid', { level })
-      return null
-    }
-
-    params[level] = parsed
-  }
-
-  return params
 }
 
 const headerIssueOf = (raw: string): JsonProblem | undefined => {
@@ -482,12 +398,6 @@ const save = async () => {
   try {
     await modelRows.value?.flushPrefill()
 
-    const thinkingParams = thinkingParamsOfForm()
-
-    if (thinkingParams === null) {
-      return
-    }
-
     // The note sits inside the editor, so the save waits for the JSON to parse
     if (headerIssue.value) {
       return
@@ -496,22 +406,23 @@ const save = async () => {
     const headers = headersOfText()
 
     await props.save({
-      ...(props.provider ? { id: props.provider.id } : {}),
+      id: props.provider?.id,
       name: draft.value.name,
       baseUrl: draft.value.baseUrl,
       protocol: draft.value.protocol,
       auth: draft.value.auth,
-      ...(Object.keys(thinkingParams).length > 0 ? { thinkingParams } : {}),
-      ...(draft.value.imageApi && draft.value.imageApi !== defaultImageApiFor(draft.value.protocol)
-        ? { imageApi: draft.value.imageApi }
-        : {}),
-      ...(headers ? { headers } : {}),
-      ...(draft.value.disabled === true ? { disabled: true } : {}),
+      imageApi:
+        draft.value.imageApi && draft.value.imageApi !== defaultImageApiFor(draft.value.protocol)
+          ? draft.value.imageApi
+          : undefined,
+      headers,
+      disabled: draft.value.disabled,
       models: draft.value.models,
-      ...(draft.value.auth === 'api-key' && !removeKey.value && draft.value.apiKey
-        ? { apiKey: draft.value.apiKey }
-        : {}),
-      ...(draft.value.auth === 'api-key' && removeKey.value ? { removeApiKey: true } : {}),
+      apiKey:
+        draft.value.auth === 'api-key' && !removeKey.value && draft.value.apiKey
+          ? draft.value.apiKey
+          : undefined,
+      removeApiKey: draft.value.auth === 'api-key' && removeKey.value,
     })
 
     open.value = false
@@ -651,43 +562,6 @@ const save = async () => {
         :remote-error="remoteError"
         @fetch-models="fetchRemoteModels"
       />
-
-      <PFormItem v-if="draft.protocol === 'openai-completions'">
-        <template #label>
-          <span class="flex items-center gap-1 text-xs font-medium text-foreground">
-            {{ t('settings.providers.form.thinkingFormat') }}
-
-            <InfoHint
-              :label="t('settings.providers.form.thinkingFormat')"
-              :text="t('settings.providers.form.thinkingFormatHint')"
-            />
-          </span>
-        </template>
-
-        <PSelect
-          class="w-full"
-          :model-value="thinkingFormatSelection"
-          :options="thinkingFormatOptions"
-          @update:model-value="changeThinkingFormat"
-        />
-
-        <div
-          v-if="thinkingFormatSelection === 'custom'"
-          class="mbs-1 grid grid-cols-[auto_1fr] items-center gap-2"
-        >
-          <template v-for="level in thinkingParamLevels" :key="level">
-            <span class="text-xs capitalize text-foreground-secondary">
-              {{ level }}
-            </span>
-
-            <PInput
-              v-model.trim="thinkingParamsText[level]"
-              :placeholder="level === 'off' ? thinkingParamsPlaceholder : ''"
-              autocomplete="off"
-            />
-          </template>
-        </div>
-      </PFormItem>
 
       <PFormItem v-if="hasImageModel">
         <template #label>

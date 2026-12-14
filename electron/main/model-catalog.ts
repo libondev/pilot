@@ -1,76 +1,66 @@
-import type { ModelCatalogPayload } from '../../shared/providers/model-catalog.js'
-import { messageOf } from '../../shared/core/guards.js'
-import { isPublishedCatalog, projectCatalog } from '../../shared/providers/model-catalog.js'
+import type {
+  ModelCatalogEntry,
+  ModelCatalogLookupRequest,
+  ModelCatalogPayload,
+  ModelLookupHints,
+} from '../../shared/providers/model-catalog.js'
+import { isRecord, messageOf } from '../../shared/core/guards.js'
+import {
+  compileCatalog,
+  isCatalogPayload,
+  lookupCatalogEntry,
+} from '../../shared/providers/model-catalog.js'
 import { dataPath, readJson, writeTextAtomically } from '../../shared/storage/json-file.js'
 import { logInfo, logWarn } from './log.js'
 
-/**
- * A fresher copy of the catalog `virtual:model-catalog` froze at build time, kept beside the settings
- * and pulled when the form lists models — nothing here runs on a timer.
- */
-
 const catalogUrl = 'https://models.dev/api.json'
-
-/** Under a megabyte compressed: the transfer is what takes the time here, not the connection. */
 const requestTimeoutMs = 120_000
+/** Prevents repeated requests when users enter local/custom models absent from models.dev. */
+const refreshCooldownMs = 15 * 60 * 1000
+/** Caps how long a cache-miss lookup waits for a refresh before returning fallback data. */
+const missWaitMs = 3_000
 
-const defaultUserAgent = 'Pilot (+https://github.com/libondev/pilot)'
+const catalogFile = () => dataPath('cache/model-catalog.json')
 
-const catalogFile = () => dataPath('model-catalog.json')
-
-type CatalogCache = {
-  /** What the server answered with last time, so an unchanged file costs one 304. */
-  etag?: string
-  payload: ModelCatalogPayload
-}
-
+type CatalogCache = { etag?: string; payload: ModelCatalogPayload }
 export type RefreshOutcome = 'updated' | 'unchanged' | 'failed'
 
 let cache: CatalogCache | undefined
-let loaded = false
-let userAgent = defaultUserAgent
+let cacheLoaded = false
+let builtin: Promise<ModelCatalogPayload> | undefined
+let userAgent = 'Pilot (+https://github.com/libondev/pilot)'
 let inFlight: Promise<RefreshOutcome> | undefined
-let updated: (() => void) | undefined
+let lastRefreshAttempt = 0
 
-/** The copy on disk, read once and then kept; a file that does not parse is a miss, not a dead end. */
 const readCache = () => {
-  if (!loaded) {
-    loaded = true
-
+  if (!cacheLoaded) {
+    cacheLoaded = true
     try {
-      cache = readJson<CatalogCache>(catalogFile())
+      const stored = readJson<CatalogCache>(catalogFile())
+      // Ignore stale pre-index cache files from older builds so the next fetch replaces them.
+      if (stored && isCatalogPayload(stored.payload)) {
+        cache = stored
+      }
     } catch (error) {
-      // The file is this app's own cache, so a broken one is refetched and replaced by the next write
       logWarn('models', 'the cached model catalog could not be read', messageOf(error))
     }
   }
-
   return cache
 }
 
-/** The copy the form reads; absent until a check has ever succeeded on this machine. */
+const loadBuiltin = (): Promise<ModelCatalogPayload> => {
+  builtin ??= import('virtual:model-catalog').then((mod) => mod.default)
+  return builtin
+}
+
 export const modelCatalogPayload = () => readCache()?.payload
 
-/** Told once per refresh that replaced the copy, however many callers were waiting on that request. */
-export const setModelCatalogListener = (listener: () => void) => {
-  updated = listener
-}
-
-/** Written before it is remembered: a failed write must not leave a copy only this process can see. */
-const save = (next: CatalogCache) => {
-  writeTextAtomically(catalogFile(), JSON.stringify(next))
-  cache = next
-  loaded = true
-}
-
-/** An unnamed `node` client is what a gateway cannot tell apart, campaign for or contact. */
 export const setModelCatalogClient = (version: string) => {
   userAgent = `Pilot/${version} (+https://github.com/libondev/pilot)`
 }
 
 const check = async (): Promise<RefreshOutcome> => {
   const current = readCache()
-
   try {
     const response = await fetch(catalogUrl, {
       headers: {
@@ -79,50 +69,127 @@ const check = async (): Promise<RefreshOutcome> => {
       },
       signal: AbortSignal.timeout(requestTimeoutMs),
     })
-
     if (response.status === 304) {
       return 'unchanged'
     }
-
-    // A rate limit and a shielding challenge are both the server asking for less traffic: the next
-    // click on the list asks again, so nothing is retried here
     if (!response.ok) {
       logWarn('models', 'the model catalog server refused the check', { status: response.status })
-
       return 'failed'
     }
-
-    const published: unknown = await response.json()
-
-    // The copy the form reads is replaced only by a body it can actually read
-    if (!isPublishedCatalog(published)) {
+    const payload = compileCatalog(await response.json())
+    if (!payload) {
       logWarn('models', 'the model catalog server answered with a shape this app cannot read')
-
       return 'failed'
     }
-
     const etag = response.headers.get('etag')
-
-    // Projected before it is written, so a truncated download never becomes the catalog the form reads
-    save({ ...(etag ? { etag } : {}), payload: projectCatalog(published) })
+    const next: CatalogCache = { ...(etag ? { etag } : {}), payload }
+    writeTextAtomically(catalogFile(), JSON.stringify(next))
+    cache = next
+    cacheLoaded = true
     logInfo('models', 'the model catalog was refreshed', {
-      providers: Object.keys(published).length,
+      models: Object.keys(payload.models).length,
     })
-    updated?.()
-
     return 'updated'
   } catch (error) {
     logWarn('models', 'the model catalog could not be refreshed', messageOf(error))
-
     return 'failed'
   }
 }
 
-/** Two clicks while one check is out share its answer instead of sending a second request. */
 export const refreshModelCatalog = () => {
   inFlight ??= check().finally(() => {
+    lastRefreshAttempt = Date.now()
     inFlight = undefined
   })
-
   return inFlight
+}
+
+const waitAtMost = (work: Promise<RefreshOutcome>, ms: number) =>
+  new Promise<RefreshOutcome | 'timeout'>((resolve) => {
+    const timer = setTimeout(() => resolve('timeout'), ms)
+    void work.then((outcome) => {
+      clearTimeout(timer)
+      resolve(outcome)
+    })
+  })
+
+const lookupLocal = async (
+  ids: readonly string[],
+  hints: ModelLookupHints | undefined,
+): Promise<(ModelCatalogEntry | null)[]> => {
+  const disk = readCache()?.payload
+  let builtinPayload: ModelCatalogPayload | undefined
+  const results: (ModelCatalogEntry | null)[] = []
+
+  for (const id of ids) {
+    const trimmed = id.trim()
+    if (!trimmed) {
+      results.push(null)
+      continue
+    }
+    let entry = disk ? lookupCatalogEntry(disk, trimmed, hints) : undefined
+    if (!entry) {
+      builtinPayload ??= await loadBuiltin()
+      entry = lookupCatalogEntry(builtinPayload, trimmed, hints)
+    }
+    results.push(entry ?? null)
+  }
+
+  return results
+}
+
+/**
+ * Looks up model metadata from the disk cache and built-in snapshot.
+ * Only fetches models.dev on a local miss when `refreshOnMiss` is set and outside cooldown.
+ */
+export const lookupCatalogModels = async (
+  request: ModelCatalogLookupRequest,
+  options: { cooldownMs?: number; waitMs?: number } = {},
+): Promise<(ModelCatalogEntry | null)[]> => {
+  const results = await lookupLocal(request.ids, request.hints)
+  const hasMiss = request.ids.some((id, index) => id.trim().length > 0 && results[index] === null)
+
+  if (!request.refreshOnMiss || !hasMiss) {
+    return results
+  }
+
+  const cooldownMs = options.cooldownMs ?? refreshCooldownMs
+  if (!inFlight && lastRefreshAttempt > 0 && Date.now() - lastRefreshAttempt < cooldownMs) {
+    return results
+  }
+
+  const outcome = await waitAtMost(refreshModelCatalog(), options.waitMs ?? missWaitMs)
+  if (outcome !== 'updated') {
+    return results
+  }
+
+  const refreshed = readCache()?.payload
+  if (!refreshed) {
+    return results
+  }
+
+  return results.map((existing, index) => {
+    if (existing) {
+      return existing
+    }
+    const id = request.ids[index]?.trim() ?? ''
+    return id ? (lookupCatalogEntry(refreshed, id, request.hints) ?? null) : null
+  })
+}
+
+export const parseCatalogLookupRequest = (value: unknown): ModelCatalogLookupRequest => {
+  if (!isRecord(value) || !Array.isArray(value.ids)) {
+    return { ids: [] }
+  }
+
+  const ids = value.ids.filter((item): item is string => typeof item === 'string')
+  const rawHints = isRecord(value.hints) ? value.hints : undefined
+  const providerId = typeof rawHints?.providerId === 'string' ? rawHints.providerId : undefined
+  const baseUrl = typeof rawHints?.baseUrl === 'string' ? rawHints.baseUrl : undefined
+
+  return {
+    ids,
+    hints: providerId || baseUrl ? { providerId, baseUrl } : undefined,
+    refreshOnMiss: value.refreshOnMiss === true,
+  }
 }

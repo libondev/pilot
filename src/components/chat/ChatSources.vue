@@ -62,7 +62,7 @@ const previewLabel = computed(() => {
 
 <template>
   <div class="flex @container flex-col gap-1.5 w-full min-w-0 mbs-1">
-    <div class="flex items-center gap-1.5 text-xs font-medium text-foreground-secondary">
+    <div class="flex items-center gap-1.5 text-xs text-foreground-secondary">
       <span>{{ t('chat.sources.title') }}</span>
       <span class="font-normal tabular-nums">{{ sources.length }}</span>
     </div>

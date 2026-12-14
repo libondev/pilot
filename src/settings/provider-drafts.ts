@@ -19,24 +19,16 @@ import {
 // spreading the row alone would leave the aliases shared with the saved provider.
 const cloneModel = (model: DeepReadonly<ModelDefinition>): ModelDefinition => ({
   ...model,
-  ...(model.cost ? { cost: { ...model.cost } } : {}),
-  ...(model.modalities
-    ? {
-        modalities: {
-          input: [...model.modalities.input],
-          output: [...model.modalities.output],
-        },
-      }
-    : {}),
-  ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}),
-  ...(model.defaultThinkingLevel ? { defaultThinkingLevel: model.defaultThinkingLevel } : {}),
-  ...(model.thinkingLevelAliases
-    ? {
-        thinkingLevelAliases: Object.fromEntries(
-          Object.entries(model.thinkingLevelAliases).map(([level, alias]) => [level, { ...alias }]),
-        ) as ThinkingLevelAliases,
-      }
-    : {}),
+  cost: model.cost ? { ...model.cost } : undefined,
+  modalities: model.modalities
+    ? { input: [...model.modalities.input], output: [...model.modalities.output] }
+    : undefined,
+  thinkingLevels: model.thinkingLevels ? [...model.thinkingLevels] : undefined,
+  thinkingLevelAliases: model.thinkingLevelAliases
+    ? (Object.fromEntries(
+        Object.entries(model.thinkingLevelAliases).map(([level, alias]) => [level, { ...alias }]),
+      ) as ThinkingLevelAliases)
+    : undefined,
 })
 
 // A draft may carry no model at all: the editor fetches the listing on the first added row.
@@ -56,10 +48,9 @@ export const draftFromProvider = (provider: DeepReadonly<ModelProvider>): Provid
   baseUrl: provider.baseUrl,
   protocol: provider.protocol,
   auth: provider.auth,
-  ...(provider.thinkingParams ? { thinkingParams: provider.thinkingParams } : {}),
   imageApi: provider.imageApi ?? defaultImageApiFor(provider.protocol),
-  ...(provider.headers ? { headers: { ...provider.headers } } : {}),
-  ...(provider.disabled === true ? { disabled: true } : {}),
+  headers: provider.headers ? { ...provider.headers } : undefined,
+  disabled: provider.disabled,
   models: provider.models.map(cloneModel),
   apiKey: '',
 })
@@ -69,7 +60,6 @@ export const draftFromPreset = (preset: ProviderPreset): ProviderDraft => ({
   baseUrl: preset.baseUrl,
   protocol: preset.protocol,
   auth: preset.auth,
-  ...(preset.thinkingParams ? { thinkingParams: preset.thinkingParams } : {}),
   imageApi: preset.imageApi ?? defaultImageApiFor(preset.protocol),
   models: [],
   apiKey: '',

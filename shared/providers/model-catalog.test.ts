@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vite-plus/test'
 import {
-  catalogOf,
-  isPublishedCatalog,
-  noCatalogRef,
-  projectCatalog,
+  compileCatalog,
+  isCatalogPayload,
+  lookupCatalogEntry,
   type PublishedCatalog,
 } from './model-catalog.js'
 
@@ -16,71 +15,239 @@ const published: PublishedCatalog = {
   },
   second: {
     models: {
-      'shared-rate': { limit: { context: 2000, output: 0 }, cost: { input: 1 } },
+      'shared-rate': { limit: { context: 4000, output: 512 }, cost: { input: 2 } },
     },
   },
 }
 
-describe('isPublishedCatalog', () => {
-  it('accepts what the server serves, figures and endpoints included', () => {
-    expect(isPublishedCatalog(published)).toBe(true)
-    // An endpoint the catalog omits and a model it publishes no figure for are both normal
-    expect(isPublishedCatalog({ lone: { models: { m: {} } } })).toBe(true)
-  })
+describe('compileCatalog', () => {
+  it('compiles valid catalogs into an O(1) lookup payload', () => {
+    const payload = compileCatalog(published)
 
-  it('rejects a body whose fields are not the types the form reads them as', () => {
-    expect(isPublishedCatalog({ p: { models: { m: { name: 42 } } } })).toBe(false)
-    expect(isPublishedCatalog({ p: { models: { m: { limit: { context: '1000' } } } } })).toBe(false)
-    expect(isPublishedCatalog({ p: { models: { m: { limit: '' } } } })).toBe(false)
-    expect(isPublishedCatalog({ p: { models: { m: { cost: { input: '1' } } } } })).toBe(false)
-    expect(isPublishedCatalog({ p: { models: { m: { modalities: { input: ['text'] } } } } })).toBe(
-      false,
-    )
-    expect(isPublishedCatalog({ p: {} })).toBe(false)
-    expect(isPublishedCatalog([])).toBe(false)
-    expect(isPublishedCatalog(null)).toBe(false)
-  })
-})
-
-describe('projectCatalog', () => {
-  it('holds a figure two providers agree on once', () => {
-    const payload = projectCatalog(published)
-
-    expect(payload.p).toHaveLength(2)
-    // One listing per provider, both pointing at the same pooled limits and price
-    expect(payload.p[0]?.[2].slice(2)).toEqual(payload.p[1]?.[2].slice(2))
-    expect(payload.l).toHaveLength(1)
-    expect(payload.c).toHaveLength(1)
-  })
-
-  it('reads a published zero as no figure at all', () => {
-    const [entry] = Object.values(catalogOf(projectCatalog(published)).providers.second!.models)
-
-    expect(entry?.context).toBe(2000)
-    expect(entry?.output).toBeUndefined()
-  })
-
-  it('leaves the endpoint empty for a provider that publishes none', () => {
-    const catalog = catalogOf(projectCatalog(published))
-
-    expect(catalog.providers.first?.api).toBe('https://first.test/v1')
-    expect(catalog.providers.second).toEqual({
-      models: {
-        'shared-rate': {
-          context: 2000,
-          cost: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
-        },
-      },
+    expect(payload).toBeDefined()
+    expect(isCatalogPayload(payload)).toBe(true)
+    expect(payload?.hosts['first.test']).toBe('first')
+    expect(lookupCatalogEntry(payload!, 'shared-rate')).toEqual({
+      context: 2000,
+      cost: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
     })
   })
 
-  it('marks a missing price and modalities as absent rather than zero', () => {
-    const payload = projectCatalog({ lone: { models: { m: {} } } })
-    const [entry] = Object.values(catalogOf(payload).providers.lone!.models)
+  it('applies provider-specific overrides by providerId or baseUrl host', () => {
+    const payload = compileCatalog(published)!
 
-    expect(entry).toEqual({})
-    expect(payload.c).toHaveLength(0)
+    expect(lookupCatalogEntry(payload, 'shared-rate', { providerId: 'second' })).toEqual({
+      context: 4000,
+      output: 512,
+      cost: { input: 2, output: 0, cacheRead: 0, cacheWrite: 0 },
+    })
+    expect(
+      lookupCatalogEntry(payload, 'shared-rate', { baseUrl: 'https://first.test/v1' }),
+    ).toEqual({
+      context: 2000,
+      cost: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
+    })
+  })
+
+  it('skips malformed entries individually instead of discarding the whole catalog', () => {
+    const payload = compileCatalog({
+      broken: { models: { bad: { name: 42 }, good: { name: 'Good', limit: { context: 8192 } } } },
+    })!
+
+    expect(lookupCatalogEntry(payload, 'bad')).toBeUndefined()
+    expect(lookupCatalogEntry(payload, 'good')).toEqual({ name: 'Good', context: 8192 })
+  })
+
+  it('returns undefined when no valid models can be compiled', () => {
+    expect(compileCatalog({ p: { models: { m: { name: 42 } } } })).toBeUndefined()
+    expect(compileCatalog({ p: { models: { m: { limit: { context: '1000' } } } } })).toBeUndefined()
+    expect(compileCatalog({ p: { models: { m: { cost: { input: '1' } } } } })).toBeUndefined()
+    expect(
+      compileCatalog({ p: { models: { m: { modalities: { input: ['text'] } } } } }),
+    ).toBeUndefined()
+    expect(compileCatalog({ p: {} })).toBeUndefined()
+    expect(compileCatalog([])).toBeUndefined()
+    expect(compileCatalog(null)).toBeUndefined()
+  })
+
+  it('treats zero limits as absent and resolves unprefixed or loosely spelled ids', () => {
+    const payload = compileCatalog({
+      anthropic: {
+        models: {
+          'claude-sonnet-4-5': {
+            name: 'Claude Sonnet 4.5',
+            limit: { context: 200_000, output: 0 },
+            modalities: { input: ['text', 'image'], output: ['text'] },
+          },
+        },
+      },
+    })!
+
+    expect(lookupCatalogEntry(payload, 'proxy/claude-sonnet-4-5')).toEqual({
+      name: 'Claude Sonnet 4.5',
+      context: 200_000,
+      modalities: { input: ['text', 'image'], output: ['text'] },
+    })
+    expect(lookupCatalogEntry(payload, 'claude-sonnet-4.5')).toEqual({
+      name: 'Claude Sonnet 4.5',
+      context: 200_000,
+      modalities: { input: ['text', 'image'], output: ['text'] },
+    })
+  })
+
+  it('keeps an empty model entry without inventing price or modalities', () => {
+    const payload = compileCatalog({ lone: { models: { m: {} } } })!
+
+    expect(lookupCatalogEntry(payload, 'm')).toEqual({})
     expect(payload.m).toHaveLength(0)
-    expect(payload.p[0]?.[2][3]).toBe(noCatalogRef)
+  })
+
+  it('extracts thinking levels from reasoning and reasoning_options', () => {
+    const payload = compileCatalog({
+      anthropic: {
+        models: {
+          'claude-opus-4-6': {
+            reasoning: true,
+            reasoning_options: [
+              { type: 'toggle' },
+              { type: 'effort', values: ['low', 'medium', 'high', 'max'] },
+              { type: 'budget_tokens' },
+            ],
+          },
+          'claude-fable-5': {
+            reasoning: true,
+            reasoning_options: [
+              { type: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] },
+            ],
+          },
+          'claude-haiku-4-5': {
+            reasoning: true,
+            reasoning_options: [{ type: 'toggle' }, { type: 'budget_tokens' }],
+          },
+        },
+      },
+      openai: {
+        models: {
+          'gpt-4o': { reasoning: false },
+          'gpt-5.2': {
+            reasoning: true,
+            reasoning_options: [
+              { type: 'effort', values: ['none', 'low', 'medium', 'high', 'xhigh'] },
+            ],
+          },
+        },
+      },
+      google: {
+        models: {
+          'gemini-2.5-pro': {
+            reasoning: true,
+            reasoning_options: [{ type: 'budget_tokens' }],
+          },
+          'deep-research': {
+            reasoning: true,
+            reasoning_options: [],
+          },
+        },
+      },
+      zai: {
+        models: {
+          'glm-5': {
+            reasoning: true,
+            reasoning_options: [{ type: 'toggle' }],
+          },
+        },
+      },
+    })!
+
+    expect(lookupCatalogEntry(payload, 'claude-opus-4-6')?.thinkingLevels).toEqual([
+      'off',
+      'low',
+      'medium',
+      'high',
+      'max',
+    ])
+    expect(lookupCatalogEntry(payload, 'claude-fable-5')?.thinkingLevels).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ])
+    expect(lookupCatalogEntry(payload, 'claude-haiku-4-5')?.thinkingLevels).toEqual([
+      'off',
+      'minimal',
+      'low',
+      'medium',
+      'high',
+    ])
+    expect(lookupCatalogEntry(payload, 'gpt-4o')?.thinkingLevels).toEqual([])
+    expect(lookupCatalogEntry(payload, 'gpt-5.2')?.thinkingLevels).toEqual([
+      'off',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+    ])
+    expect(lookupCatalogEntry(payload, 'gemini-2.5-pro')?.thinkingLevels).toEqual([
+      'minimal',
+      'low',
+      'medium',
+      'high',
+    ])
+    expect(lookupCatalogEntry(payload, 'deep-research')?.thinkingLevels).toEqual([])
+    expect(lookupCatalogEntry(payload, 'glm-5')?.thinkingLevels).toEqual(['off', 'high'])
+  })
+
+  it('matches bare model ids against vendor-prefixed catalog entries', () => {
+    const payload = compileCatalog({
+      google: {
+        api: 'https://generativelanguage.googleapis.com/v1beta',
+        models: {
+          'gemini-2.5-pro': {
+            name: 'Gemini 2.5 Pro',
+            limit: { context: 1_000_000, output: 65_536 },
+          },
+        },
+      },
+      gateway: {
+        models: {
+          'other/gemini-nano-banana-3': {
+            name: 'Other Banana',
+            modalities: { input: ['text'], output: ['text'] },
+          },
+          'google/gemini-nano-banana-3': {
+            name: 'Nano Banana 3',
+            limit: { context: 131_072, output: 65_536 },
+            modalities: { input: ['image', 'text'], output: ['text', 'image'] },
+          },
+          'vendor/only-prefixed': {
+            name: 'Only Prefixed',
+            modalities: { input: ['text'], output: ['image'] },
+          },
+          'vendor/gemini-2.5-pro': {
+            name: 'Gateway Copy',
+            limit: { context: 64_000, output: 4_096 },
+          },
+        },
+      },
+    })!
+
+    // Hint resolves the vendor prefix before falling back to the tail index.
+    expect(
+      lookupCatalogEntry(payload, 'gemini-nano-banana-3', {
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      }),
+    ).toEqual({
+      name: 'Nano Banana 3',
+      context: 131_072,
+      output: 65_536,
+      modalities: { input: ['image', 'text'], output: ['text', 'image'] },
+    })
+
+    // Without hints (custom proxy), tail lookup still finds a prefixed-only entry.
+    expect(lookupCatalogEntry(payload, 'only-prefixed')?.modalities?.output).toEqual(['image'])
+
+    // An existing bare entry keeps precedence over a prefixed copy.
+    expect(lookupCatalogEntry(payload, 'gemini-2.5-pro')?.name).toBe('Gemini 2.5 Pro')
   })
 })

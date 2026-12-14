@@ -588,6 +588,7 @@ const catalog = (): ChatModelCatalog => {
       ...(model.defaultThinkingLevel ? { defaultThinkingLevel: model.defaultThinkingLevel } : {}),
       ...modelLimitsOf(model),
       ...(model.cost ? { cost: model.cost } : {}),
+      ...(model.modalities ? { vision: model.modalities.input.includes('image') } : {}),
       available:
         provider.auth === 'none' ||
         (provider.credentialId !== undefined && credentialIds.has(provider.credentialId)),

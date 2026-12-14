@@ -876,6 +876,8 @@ export type ModelChoice = {
   maxTokens: number
   /** USD per million tokens. Absent means the user never priced it: the catalog price is used. */
   cost?: ModelCostRates
+  /** Whether the saved model accepts image inputs; absent means modalities were not recorded. */
+  vision?: boolean
 }
 
 /** Distinct from `shared/providers/model-catalog.ts`, which describes model *limits*, not choices. */

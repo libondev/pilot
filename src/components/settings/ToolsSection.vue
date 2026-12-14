@@ -511,7 +511,7 @@ const revoke = (rule: ApprovalRule) => {
     </div>
 
     <div class="space-y-2">
-      <h3 class="text-xs font-medium text-foreground-secondary">
+      <h3 class="text-xs text-foreground-secondary">
         {{ t('settings.tools.web.title') }}
       </h3>
 
@@ -556,7 +556,7 @@ const revoke = (rule: ApprovalRule) => {
     </div>
 
     <div class="space-y-2">
-      <h3 class="text-xs font-medium text-foreground-secondary">
+      <h3 class="text-xs text-foreground-secondary">
         {{ t('settings.tools.approvals.title') }}
       </h3>
 
@@ -638,7 +638,7 @@ const revoke = (rule: ApprovalRule) => {
     />
 
     <div v-for="entry in grouped" :key="entry.group" class="space-y-2">
-      <h3 class="text-xs font-medium text-foreground-secondary">
+      <h3 class="text-xs text-foreground-secondary">
         {{ headingOf(t(`settings.tools.groups.${entry.group}`), entry.tools.length) }}
       </h3>
 
@@ -679,12 +679,12 @@ const revoke = (rule: ApprovalRule) => {
     </div>
 
     <div v-if="mcpServers.length" class="space-y-2">
-      <h3 class="text-xs font-medium text-foreground-secondary">
+      <h3 class="text-xs text-foreground-secondary">
         {{ t('settings.tools.groups.mcp') }}
       </h3>
 
       <div v-for="entry in mcpServers" :key="entry.serverId" class="space-y-2">
-        <h4 class="text-xs font-medium text-foreground-secondary">{{ entry.serverId }}</h4>
+        <h4 class="text-xs text-foreground-secondary">{{ entry.serverId }}</h4>
 
         <div class="divide-y rounded-lg border bg-background-100">
           <SettingRow

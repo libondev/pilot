@@ -68,6 +68,7 @@
     "pxd": "catalog:",
     "skills": "catalog:",
     "turndown": "catalog:",
+    "uplot": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

@@ -4,7 +4,7 @@ import type {
   ChatRollbackPreview,
   ChatRollbackRestore,
 } from '../../../shared/chat/chat.js'
-import { computed, ref, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 
 /** Reads its own preview; the page only learns the outcome. */
@@ -21,8 +21,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const chat = useChatSessionContext()
 
-const preview = ref<ChatRollbackPreview | null>(null)
-const rollingBack = ref(false)
+const preview = shallowRef<ChatRollbackPreview | null>(null)
+const rollingBack = shallowRef(false)
 
 /** No checkpoint means no file options: the dialog then only offers the message cut. */
 const canRestoreFiles = computed(() => (preview.value?.files.length ?? 0) > 0)
@@ -86,7 +86,7 @@ const apply = async (restore: ChatRollbackRestore) => {
     :subtitle="t('chat.rollbackConfirm.description')"
     @update:model-value="emit('close')"
   >
-    <p v-if="preview" class="text-xs text-foreground-secondary">{{ summary }}</p>
+    <p class="min-h-4 text-xs text-foreground-secondary">{{ preview && summary }}</p>
 
     <template #footer>
       <PButton :disabled="rollingBack" @click="emit('close')">

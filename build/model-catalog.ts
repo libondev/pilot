@@ -1,25 +1,11 @@
 import type { Plugin } from 'vite-plus'
-import { type ModelCatalogPayload, projectCatalog } from '../shared/providers/model-catalog.js'
+import { compileCatalog } from '../shared/providers/model-catalog.js'
 
-/** The renderer imports this id; the plugin below is its only producer. */
 const modelCatalogModule = 'virtual:model-catalog'
 
 /**
- * Reads the catalog out of `@opencode-ai/models`, which ships it as one 7 MB module of every
- * provider, price and benchmark. The app later refreshes the same catalog from the network at
- * runtime; this copy is what a machine that has never been online fills the form from.
- */
-const project = async (): Promise<ModelCatalogPayload> => {
-  const { providers } = await import('@opencode-ai/models/snapshot')
-
-  return projectCatalog(providers)
-}
-
-const render = (payload: ModelCatalogPayload) => `export default ${JSON.stringify(payload)}`
-
-/**
- * Serves that projection as a module the form looks models up in. The snapshot is read here, at
- * build time, so the renderer neither carries nor parses it.
+ * Compiles `@opencode-ai/models` into a pre-indexed lookup module at build time so the renderer
+ * loads ready-to-query data with zero unpacking or re-indexing.
  */
 export const modelCatalog = (): Plugin => {
   let generated: string | undefined
@@ -32,7 +18,17 @@ export const modelCatalog = (): Plugin => {
         return undefined
       }
 
-      generated ??= render(await project())
+      if (!generated) {
+        const { providers } = await import('@opencode-ai/models/snapshot')
+        const compiled = compileCatalog(providers)
+
+        if (!compiled) {
+          throw new Error('failed to compile @opencode-ai/models snapshot')
+        }
+
+        // JSON.parse of a single string literal parses faster in V8 than a large JS object literal.
+        generated = `export default JSON.parse(${JSON.stringify(JSON.stringify(compiled))})`
+      }
 
       return generated
     },

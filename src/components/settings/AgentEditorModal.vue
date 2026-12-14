@@ -636,7 +636,7 @@ const setInstructionScope = (value: unknown) => {
 
           <div class="divide-y rounded-lg border bg-background-100">
             <div v-for="group in groupedTools" :key="group.group" class="p-1.5">
-              <h4 class="py-1 px-1 text-xs font-medium text-foreground-secondary">
+              <h4 class="py-1 px-1 text-xs text-foreground-secondary">
                 {{ t(`settings.tools.groups.${group.group}`) }}
               </h4>
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ChatPicture as ChatPictureData } from '../../../shared/chat/chat.js'
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { useImageViewer } from '../../composables/chat/image-viewer.js'
 import { previewItemsOf } from '../../composables/chat/images.js'
 import ChatPicture from './ChatPicture.vue'
@@ -16,19 +16,28 @@ const props = defineProps<{
 
 // Held by id: a redraw replaces the whole set and falls back to the first, while a set that only
 // grows keeps the picture the person picked
-const selectedId = ref('')
+const pickedId = ref('')
+
+// One name makes the strip one radio group: the browser keeps a single tab stop, moves the pick
+// with the arrow keys and announces the position, so no key handling belongs here
+const stripName = useId()
 
 const at = computed(() => {
-  const found = props.pictures.findIndex((picture) => picture.id === selectedId.value)
+  const found = props.pictures.findIndex((picture) => picture.id === pickedId.value)
 
   return found >= 0 ? found : 0
 })
 
 const current = computed(() => props.pictures[at.value])
 
-const select = (index: number) => {
-  selectedId.value = props.pictures[index]?.id ?? ''
-}
+// Read back from the picture shown, so the group always holds a checked radio even when the held
+// id is gone and the strip has fallen back to the first
+const picked = computed({
+  get: () => current.value?.id ?? '',
+  set: (id: string) => {
+    pickedId.value = id
+  },
+})
 
 const items = computed(() =>
   previewItemsOf(props.messageId, props.pictures).map((item, index) => {
@@ -49,17 +58,31 @@ const open = () => void openImageViewer(items.value, at.value)
       v-if="pictures.length > 1"
       class="-m-1 flex max-h-66 shrink-0 flex-col gap-1 overflow-y-auto p-1"
     >
-      <ChatPicture
+      <label
         v-for="(picture, index) in pictures"
         :key="picture.id"
-        :message-id="messageId"
-        :image="picture"
-        layout="thumb"
-        :selected="index === at"
-        class="size-12 shrink-0"
-        :alt="alt(picture)"
-        :open-with="() => select(index)"
-      />
+        class="relative block size-12 shrink-0 cursor-pointer rounded-md"
+      >
+        <input
+          v-model="picked"
+          type="radio"
+          :name="stripName"
+          :value="picture.id"
+          :aria-label="alt(picture)"
+          class="peer visually-hidden"
+        />
+
+        <ChatPicture
+          :message-id="messageId"
+          :image="picture"
+          layout="thumb"
+          :selected="index === at"
+          class="size-full"
+          :alt="alt(picture)"
+        />
+
+        <span class="pointer-events-none peer-focus-ring absolute inset-0 rounded-md" />
+      </label>
     </div>
 
     <div class="flex min-w-0">

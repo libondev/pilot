@@ -215,8 +215,8 @@ export const settings = {
   commandToggles: define(settingsKeys.commands.toggles, z.record(z.string(), z.boolean()), {}),
   // Only the actions the user switched off, so one added later stays available
   actionToggles: define(settingsKeys.actions.toggles, z.record(z.string(), z.boolean()), {}),
-  // A temporary master switch; configured hooks stay in place while it is on
-  hooksDisableAll: define(settingsKeys.hooks.disableAll, z.boolean(), false),
+  // Off until the user opts in; configured hooks stay in place either way
+  hooksEnabled: define(settingsKeys.hooks.enabled, z.boolean(), false),
   hooksTrustedWorkspaces: define(settingsKeys.hooks.trustedWorkspaces, z.array(z.string()), []),
   // "provider/model" for prompt and agent hooks; empty follows the chat model
   hooksBackgroundModel: define(settingsKeys.hooks.backgroundModel, z.string().max(200), ''),

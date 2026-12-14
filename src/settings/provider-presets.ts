@@ -1,5 +1,4 @@
 import type { ProviderDraft } from '../../shared/providers/model-provider-schema.js'
-import { thinkingFormatParams } from '../../shared/providers/thinking-params.js'
 
 /**
  * Starting points for the add form: a provider without the key and models the user supplies. The model
@@ -67,9 +66,6 @@ export const providerPresets: ProviderPreset[] = [
     baseUrl: 'https://token-plan-cn.xiaomimimo.com/v1',
     protocol: 'openai-completions',
     auth: 'api-key',
-    // The endpoint is not one pi recognizes; its thinking.type switch is filled in per level, by the
-    // same preset the endpoint detection would choose.
-    thinkingParams: thinkingFormatParams('thinking'),
   },
   {
     id: 'ollama',

@@ -221,12 +221,21 @@ onMounted(() => {
             </template>
 
             <template #default>
-              <PSwitch
-                class="me-1"
-                :model-value="!isDisabled(provider)"
-                :aria-label="t('settings.providers.enable')"
-                @change="toggle(provider, $event)"
-              />
+              <PButton
+                icon-only
+                size="xs"
+                variant="ghost"
+                class="text-red-900"
+                data-remove-provider
+                :title="t('settings.providers.delete')"
+                :aria-label="t('settings.providers.delete')"
+                :data-agent-confirm="
+                  t('settings.providers.deleteDescription', { name: provider.name })
+                "
+                @click="removing = { id: provider.id, name: provider.name }"
+              >
+                <ITablerTrash />
+              </PButton>
 
               <PTooltip
                 :content="testTitle(provider)"
@@ -261,21 +270,12 @@ onMounted(() => {
                 <ITablerPencil />
               </PButton>
 
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                class="text-red-900"
-                data-remove-provider
-                :title="t('settings.providers.delete')"
-                :aria-label="t('settings.providers.delete')"
-                :data-agent-confirm="
-                  t('settings.providers.deleteDescription', { name: provider.name })
-                "
-                @click="removing = { id: provider.id, name: provider.name }"
-              >
-                <ITablerTrash />
-              </PButton>
+              <PSwitch
+                class="ms-1"
+                :model-value="!isDisabled(provider)"
+                :aria-label="t('settings.providers.enable')"
+                @change="toggle(provider, $event)"
+              />
             </template>
 
             <template #note>

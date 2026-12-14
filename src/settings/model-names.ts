@@ -21,54 +21,35 @@ const brandNames: Record<string, string> = {
   openai: 'OpenAI',
   qwen: 'Qwen',
 }
-
 const acronyms = new Set(['ai', 'api', 'llm', 'moe', 'ocr', 'oss', 'tts', 'vl'])
-
-const isCount = (token: string) => /^\d{1,2}$/.test(token)
-
-const isVersion = (token: string) => /^v?\d+(?:\.\d+)*$/i.test(token)
 
 const wordOf = (token: string) => {
   const lower = token.toLowerCase()
-  const brand = brandNames[lower]
-
-  if (brand) {
-    return brand
+  if (brandNames[lower]) {
+    return brandNames[lower]
   }
-
   if (acronyms.has(lower)) {
     return lower.toUpperCase()
   }
-
-  if (/^\d/.test(token)) {
-    return token
-  }
-
-  return lower.charAt(0).toUpperCase() + lower.slice(1)
+  return /^\d/.test(token) ? token : lower.charAt(0).toUpperCase() + lower.slice(1)
 }
 
-/** `ce/claude-opus-5-5` → `Claude Opus 5.5`; a fallback for a listing with no display name. */
+/** `ce/claude-opus-5-5` -> `Claude Opus 5.5`; a fallback for a listing with no display name. */
 export const humanizeModelId = (id: string) => {
   const base = id.trim().split('/').pop() ?? ''
-  const tokens = base.split(/[-_\s:]+/).filter(Boolean)
   const merged: string[] = []
-
-  for (const token of tokens) {
+  for (const token of base.split(/[-_\s:]+/).filter(Boolean)) {
     const last = merged[merged.length - 1]
-
-    // `5-5` and `v4-1` are one version; an 8-digit checkpoint stays its own token.
-    if (last && isCount(token) && isVersion(last)) {
+    // `5-5` and `v4-1` join into one version; an 8-digit checkpoint stays separate.
+    if (last && /^\d{1,2}$/.test(token) && /^v?\d+(?:\.\d+)*$/i.test(last)) {
       merged[merged.length - 1] = `${last}.${token}`
       continue
     }
-
     merged.push(token)
   }
-
   return merged.map(wordOf).join(' ')
 }
 
-/** The name rule in one place: a real vendor name, then the catalog, then a readable id. */
 export const normalizeNames = (
   models: readonly RemoteModel[],
   catalogNames: readonly (string | undefined)[],
@@ -79,26 +60,17 @@ export const normalizeNames = (
       provided && provided !== model.id
         ? provided
         : (catalogNames[index]?.trim() ?? '') || humanizeModelId(model.id)
-
-    return {
-      id: model.id,
-      ...(name ? { name } : {}),
-      ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow } : {}),
-      ...(model.maxTokens !== undefined ? { maxTokens: model.maxTokens } : {}),
-      ...(model.cost ? { cost: model.cost } : {}),
-      ...(model.thinkingLevels?.length ? { thinkingLevels: model.thinkingLevels } : {}),
-      ...(model.defaultThinkingLevel ? { defaultThinkingLevel: model.defaultThinkingLevel } : {}),
-    }
+    return name ? { ...model, name } : { ...model }
   })
 
 export const normalizeRemoteModels = async (
   models: readonly RemoteModel[],
   hints: ModelLimitsHints = {},
-): Promise<RemoteModel[]> => {
-  const catalogNames = await lookupModelNames(
-    models.map((model) => model.id),
-    hints,
+): Promise<RemoteModel[]> =>
+  normalizeNames(
+    models,
+    await lookupModelNames(
+      models.map((model) => model.id),
+      hints,
+    ),
   )
-
-  return normalizeNames(models, catalogNames)
-}

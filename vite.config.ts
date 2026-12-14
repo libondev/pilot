@@ -21,10 +21,10 @@ if (!appId) {
   throw new Error('electron-builder.json has no appId')
 }
 
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, mode }) => {
   const isServe = command === 'serve'
   const isBuild = command === 'build'
-  const sourcemap = isServe
+  const isTest = mode === 'test'
 
   const ignorePatterns = [
     'dist',
@@ -33,7 +33,6 @@ export default defineConfig(({ command }) => {
     'release',
     'node_modules',
     '.vscode',
-    '.pxd',
     '*.md',
     'src/types/*.ts',
   ]
@@ -98,6 +97,7 @@ export default defineConfig(({ command }) => {
       options: { typeAware: true, typeCheck: true },
     },
     plugins: lazyPlugins(() => [
+      ...(isTest ? [modelCatalog()] : []),
       VueRouter({
         caseSensitive: true,
         dts: 'src/types/typed-router.d.ts',
@@ -113,7 +113,6 @@ export default defineConfig(({ command }) => {
         include: ['src/locales/**'],
       }),
       Tailwindcss(),
-      modelCatalog(),
       AutoImport({
         imports: ['vue', 'vue-i18n', 'vue-router'],
         dts: 'src/types/auto-imports.d.ts',
@@ -136,11 +135,11 @@ export default defineConfig(({ command }) => {
       electronSimple({
         main: {
           input: 'electron/main/index.ts',
-          plugins: [notBundle()],
+          plugins: [modelCatalog(), notBundle()],
           options: {
             define: { __APP_ID__: JSON.stringify(appId) },
             build: {
-              sourcemap,
+              sourcemap: isServe,
               minify: isBuild,
               outDir: 'dist-electron/main',
               // Empty per build instead of a config-time rmSync: vp lint/fmt load this config too
@@ -153,9 +152,7 @@ export default defineConfig(({ command }) => {
           plugins: [notBundle()],
           options: {
             build: {
-              // A sandboxed preload has no filesystem access to read a sibling .map, so the
-              // sourcemap has to be inlined for DevTools to show the original source
-              sourcemap: sourcemap ? 'inline' : undefined,
+              sourcemap: isServe ? 'inline' : undefined,
               minify: isBuild,
               outDir: 'dist-electron/preload',
               emptyOutDir: true,

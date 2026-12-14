@@ -8,7 +8,6 @@ import {
   lowestThinkingLevel,
   lowestThinkingRequest,
   preferredThinkingRequest,
-  protocolTraitsOf,
 } from './model-runtime.js'
 
 const model = (api: Api, thinkingLevelMap?: Model<Api>['thinkingLevelMap']) =>
@@ -25,14 +24,12 @@ describe('atEndpointPreset', () => {
 
     expect(preset.thinkingLevelMap?.off).toBeNull()
     expect(preset.thinkingLevelMap?.low).toBe('low')
-    expect(preset.samplingParamsByThinkingLevel).toBeUndefined()
   })
 
   it('keeps the off field on other protocols, which accept it', () => {
     const preset = atEndpointPreset(model('openai-completions', { off: 'none' }))
 
     expect(preset.thinkingLevelMap?.off).toBe('none')
-    expect(preset.samplingParamsByThinkingLevel).toBeUndefined()
   })
 })
 
@@ -445,8 +442,6 @@ describe('createModelRuntime', () => {
   })
 
   it('replays OpenRouter encrypted reasoning_details across rounds on openai-completions', async () => {
-    expect(protocolTraitsOf('openai-completions').replaysSignedThinking).toBe(true)
-
     const encrypted = {
       type: 'reasoning.encrypted',
       data: 'orsr1_ciphertext',
@@ -699,21 +694,21 @@ describe('thinking request strategies', () => {
     const withDefault = models.getModel('dashscope', 'with-default')!
     const noDefault = models.getModel('dashscope', 'no-default')!
 
+    expect((withDefault as { compat?: { thinkingFormat?: string } }).compat?.thinkingFormat).toBe(
+      'qwen',
+    )
+
     const explicit = preferredThinkingRequest(withDefault, 'max')
     expect(explicit.reasoning).toBe('max')
-    expect(explicit.model.samplingParamsByThinkingLevel).toBeDefined()
 
     const explicitOff = preferredThinkingRequest(withDefault, 'off')
     expect(explicitOff.reasoning).toBeUndefined()
-    expect(explicitOff.model.samplingParamsByThinkingLevel).toBeDefined()
 
     const fromDefault = preferredThinkingRequest(withDefault, 'default')
     expect(fromDefault.reasoning).toBe('high')
-    expect(fromDefault.model.samplingParamsByThinkingLevel).toBeDefined()
 
     const preset = preferredThinkingRequest(noDefault)
     expect(preset.reasoning).toBeUndefined()
-    expect(preset.model.samplingParamsByThinkingLevel).toBeUndefined()
   })
 
   it('lowestThinkingRequest resolves override, then lowest non-off stop, then endpoint preset', () => {
@@ -726,14 +721,11 @@ describe('thinking request strategies', () => {
 
     const overridden = lowestThinkingRequest(tiered, 'max')
     expect(overridden.reasoning).toBe('max')
-    expect(overridden.model.samplingParamsByThinkingLevel).toBeDefined()
 
     const cheapest = lowestThinkingRequest(tiered)
     expect(cheapest.reasoning).toBe('high')
-    expect(cheapest.model.samplingParamsByThinkingLevel).toBeDefined()
 
     const preset = lowestThinkingRequest(plain)
     expect(preset.reasoning).toBeUndefined()
-    expect(preset.model.samplingParamsByThinkingLevel).toBeUndefined()
   })
 })

@@ -224,6 +224,7 @@ const reveal = (path: string) => {
     <PInputSearch
       v-if="rows.length || entries.length || appActions.length"
       v-model="query"
+      class="mbe-4"
       :placeholder="t('settings.commands.search')"
       :aria-label="t('settings.commands.search')"
     />

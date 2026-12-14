@@ -36,11 +36,6 @@ export const heldForApproval = (
 /** `ordinal` numbers the reply's pictures from 1, and only for an output image. */
 export type PartEntry = { part: ChatPart; ordinal?: number }
 
-export const shownParts = (parts: readonly ChatPart[]) =>
-  parts.filter(
-    (part) => part.type !== 'tools' && part.type !== 'suggestions' && part.type !== 'changes',
-  )
-
 /** Hash and a trailing slash do not make a page a second source. */
 const sourceKey = (url: string) => {
   try {

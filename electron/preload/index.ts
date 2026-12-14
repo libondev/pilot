@@ -55,13 +55,17 @@ import type {
   TurnFileBefore,
 } from '../../shared/ipc/ipc-api.js'
 import type { McpServerDraft, McpState } from '../../shared/mcp/mcp-schema.js'
-import type { ModelCatalogPayload } from '../../shared/providers/model-catalog.js'
+import type {
+  ModelCatalogEntry,
+  ModelCatalogLookupRequest,
+} from '../../shared/providers/model-catalog.js'
 import type {
   ModelListRequest,
   ModelProviderListResult,
   ModelProvidersState,
   ModelProviderTestResult,
   ProviderDraft,
+  RemoteModel,
 } from '../../shared/providers/model-provider-schema.js'
 import type { InstructionChain, InstructionFileInfo } from '../../shared/settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../../shared/settings/settings-schema.js'
@@ -248,9 +252,9 @@ const api: ElectronApi = {
     test: (id: string) => invoke<ModelProviderTestResult>(ipcChannels.models.test, id),
     list: (request: ModelListRequest) =>
       invoke<ModelProviderListResult>(ipcChannels.models.list, request),
-    catalog: () => invoke<ModelCatalogPayload | null>(ipcChannels.models.catalog),
-    onCatalogChange: (callback: () => void) =>
-      subscribe<null>(ipcChannels.models.catalogChanged, () => callback()),
+    cached: (providerId: string) => invoke<RemoteModel[]>(ipcChannels.models.cached, providerId),
+    lookup: (request: ModelCatalogLookupRequest) =>
+      invoke<(ModelCatalogEntry | null)[]>(ipcChannels.models.lookup, request),
     onChange: (callback: (state: ModelProvidersState) => void) =>
       subscribe(ipcChannels.models.changed, callback),
   },

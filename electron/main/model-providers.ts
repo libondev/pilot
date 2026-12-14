@@ -7,7 +7,7 @@ import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { AppError } from '../../shared/core/app-error.js'
-import { messageOf } from '../../shared/core/guards.js'
+import { messageOf, omitUndefined } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import {
   createProviderId,
@@ -28,13 +28,18 @@ import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
 import { emitConfigChange } from './hooks/emit.js'
-import {
-  modelCatalogPayload,
-  refreshModelCatalog,
-  setModelCatalogListener,
-} from './model-catalog.js'
+import { lookupCatalogModels, parseCatalogLookupRequest } from './model-catalog.js'
 import { listProviderModels, parseModelListRequest } from './model-provider-list.js'
-import { lastProviderFailure, providerFetch } from './provider-fetch.js'
+import { providerFetch, lastProviderFailure } from './provider-fetch.js'
+import {
+  deleteCachedProviderModels,
+  providerModelsFingerprint,
+  pruneStaleProviderModelsCache,
+  readCachedProviderModels,
+  recentListedModels,
+  rememberListedModels,
+  writeCachedProviderModels,
+} from './provider-models-cache.js'
 
 let store: FileStore<ModelProvider[]> | undefined
 
@@ -111,19 +116,20 @@ const saveProviderDraft = async (
     }
 
     try {
-      saveModelProvider({
-        id,
-        name: draft.name,
-        baseUrl: draft.baseUrl,
-        protocol: draft.protocol,
-        auth: draft.auth,
-        models: draft.models,
-        ...(draft.thinkingParams ? { thinkingParams: draft.thinkingParams } : {}),
-        ...(draft.imageApi ? { imageApi: draft.imageApi } : {}),
-        ...(draft.headers ? { headers: draft.headers } : {}),
-        ...(storedCredentialId ? { credentialId: storedCredentialId } : {}),
-        ...(draft.disabled === true ? { disabled: true } : {}),
-      })
+      saveModelProvider(
+        omitUndefined({
+          id,
+          name: draft.name,
+          baseUrl: draft.baseUrl,
+          protocol: draft.protocol,
+          auth: draft.auth,
+          models: draft.models,
+          imageApi: draft.imageApi,
+          headers: draft.headers,
+          credentialId: storedCredentialId,
+          disabled: draft.disabled === true ? true : undefined,
+        }),
+      )
     } catch (error) {
       // Only roll back a key this call introduced; an existing key may already be a replacement.
       if (createdKey) {
@@ -131,6 +137,20 @@ const saveProviderDraft = async (
       }
 
       throw error
+    }
+
+    const fingerprint = providerModelsFingerprint({
+      baseUrl: draft.baseUrl,
+      protocol: draft.protocol,
+      auth: draft.auth,
+      headers: draft.headers,
+    })
+    const listed = recentListedModels(fingerprint)
+
+    if (listed) {
+      writeCachedProviderModels(id, fingerprint, listed)
+    } else {
+      pruneStaleProviderModelsCache(id, fingerprint)
     }
 
     requireStore().reload()
@@ -155,6 +175,7 @@ const deleteProviderById = async (id: string): Promise<ModelProvidersState> =>
     }
 
     deleteModelProvider(id)
+    deleteCachedProviderModels(id)
     requireStore().reload()
 
     return snapshot()
@@ -165,20 +186,6 @@ const probeTokens = 16
 
 /** A person is watching this one, so it gives up long before the chat's own connection timeout. */
 const probeTimeoutMs = 10_000
-
-/** Long enough for a catalog download; a slower one must not hold the endpoint's own list back. */
-const catalogWaitMs = 3_000
-
-/** Resolves when `work` settles or `ms` passes, whichever comes first; the work itself keeps going. */
-const waitAtMost = (work: Promise<unknown>, ms: number) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms)
-
-    void work.finally(() => {
-      clearTimeout(timer)
-      resolve()
-    })
-  })
 
 const probePrompt = 'ping'
 
@@ -278,11 +285,6 @@ export const registerModelProviders = () => {
   const models = createFileStore(modelProvidersFile(), readModelProviders, [])
   store = models
 
-  // The refresh is started by the list below, so this is where its one announcement goes
-  setModelCatalogListener(() => {
-    broadcastToWindows(ipcChannels.models.catalogChanged, null)
-  })
-
   ipcMain.handle(ipcChannels.models.get, snapshot)
 
   models.subscribe((state) => {
@@ -330,32 +332,52 @@ export const registerModelProviders = () => {
   // key wins when the user has typed a replacement.
   ipcMain.handle(ipcChannels.models.list, async (_event, value: unknown) => {
     const request = parseModelListRequest(value)
+    const saved = request.providerId
+      ? readModelProviders().find((entry) => entry.id === request.providerId)
+      : undefined
     let key: string | undefined
 
     if (request.auth === 'api-key' && !request.removeApiKey) {
       key = request.apiKey
 
-      if (!key && request.providerId) {
-        const provider = readModelProviders().find((entry) => entry.id === request.providerId)
-        const credentialId = provider?.credentialId
-
-        if (credentialId) {
-          key = await withCredentialErrorAsync(() => credentialStore.get(credentialId))
-        }
+      if (!key && saved?.credentialId) {
+        key = await withCredentialErrorAsync(() => credentialStore.get(saved.credentialId!))
       }
     }
 
-    const listing = listProviderModels(request, key, providerFetch)
-    const refresh = refreshModelCatalog()
+    const result = await listProviderModels(request, key, providerFetch)
 
-    // Only a machine holding no copy waits: with one, the rows are prefilled from it now and the
-    // fresher listings arrive as a change notice instead of holding this answer back
-    if (!modelCatalogPayload()) {
-      await waitAtMost(refresh, catalogWaitMs)
+    if (result.ok) {
+      const fingerprint = providerModelsFingerprint(request)
+
+      rememberListedModels(fingerprint, result.models)
+
+      // Persist immediately when the form still points at the saved endpoint, even if the user closes without saving.
+      if (saved && providerModelsFingerprint(saved) === fingerprint) {
+        writeCachedProviderModels(saved.id, fingerprint, result.models)
+      }
     }
 
-    return listing
+    return result
   })
 
-  ipcMain.handle(ipcChannels.models.catalog, () => modelCatalogPayload() ?? null)
+  ipcMain.handle(ipcChannels.models.cached, (_event, value: unknown) => {
+    const providerId = typeof value === 'string' ? value.trim() : ''
+
+    if (!providerId) {
+      return []
+    }
+
+    const provider = readModelProviders().find((entry) => entry.id === providerId)
+
+    if (!provider) {
+      return []
+    }
+
+    return readCachedProviderModels(provider.id, providerModelsFingerprint(provider))
+  })
+
+  ipcMain.handle(ipcChannels.models.lookup, (_event, value: unknown) =>
+    lookupCatalogModels(parseCatalogLookupRequest(value)),
+  )
 }

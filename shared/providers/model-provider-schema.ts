@@ -2,7 +2,6 @@
 // imports: the renderer bundles it, and it has no Node runtime to resolve them against.
 import type { ChatThinkingLevel } from '../chat/chat.js'
 import type { ModelCostRates, ModelModalities } from './model-catalog.js'
-import { chatThinkingLevels } from '../chat/chat.js'
 
 export const providerProtocols = [
   'openai-completions',
@@ -26,14 +25,6 @@ export const keylessApiKeyPlaceholder = 'pilot-keyless'
 
 /** Extra headers sent with every request to a provider; a header here wins over its protocol default. */
 export type ProviderHeaders = Record<string, string>
-
-/** One scale app-wide; the levels are declared in shared/chat/chat.ts. */
-export const thinkingParamLevels = chatThinkingLevels
-
-export type ThinkingParamLevel = ChatThinkingLevel
-
-/** Body parameters per level on `openai-completions`; pi merges them last, so they win. */
-export type ProviderThinkingParams = Partial<Record<ThinkingParamLevel, Record<string, unknown>>>
 
 /** A model's own name and wire value for one stop; the level id stays the one the app orders by. */
 type ThinkingLevelAlias = {
@@ -153,11 +144,6 @@ export type ModelProviderConfig = {
   auth: ModelProviderAuth
   /** Written to providers.json as given; tenant or version headers live here. */
   headers?: ProviderHeaders
-  /**
-   * Request-body parameters per thinking level; only read for `openai-completions`, falling back to
-   * endpoint detection in thinking-params.ts.
-   */
-  thinkingParams?: ProviderThinkingParams
   /** The image API its image models speak unless a model overrides it; absent means `openai-images`. */
   imageApi?: ModelImageApi
   /** Name of the entry in secrets.json, not the key itself; never inferred from `id`. */
@@ -218,7 +204,6 @@ export type ProviderDraft = {
   baseUrl: string
   protocol: ModelProviderProtocol
   auth: ModelProviderAuth
-  thinkingParams?: ProviderThinkingParams
   /** The image API this provider's image models speak; the editor always writes one. */
   imageApi?: ModelImageApi
   headers?: ProviderHeaders
@@ -235,6 +220,3 @@ export const isModelProviderProtocol = (value: unknown): value is ModelProviderP
 
 export const isModelProviderAuth = (value: unknown): value is ModelProviderAuth =>
   typeof value === 'string' && (providerAuthValues as readonly string[]).includes(value)
-
-/** Valid levels as a string list, for validating parsed `thinkingParams` objects. */
-export const thinkingParamLevelValues = thinkingParamLevels as readonly string[]

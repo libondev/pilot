@@ -214,24 +214,18 @@ onMounted(() => {
                 {{ t('settings.mcp.authorize') }}
               </PButton>
 
-              <PSwitch
-                class="me-1"
-                :model-value="!isDisabled(server)"
-                :disabled="busy[server.id]"
-                :aria-label="t('settings.mcp.enable')"
-                @change="toggle(server, $event)"
-              />
-
               <PButton
                 icon-only
                 size="xs"
                 variant="ghost"
-                :disabled="busy[server.id] || isDisabled(server)"
-                :title="t('settings.mcp.restart')"
-                :aria-label="t('settings.mcp.restart')"
-                @click="restart(server)"
+                class="text-red-900"
+                data-remove-server
+                :title="t('settings.mcp.delete')"
+                :aria-label="t('settings.mcp.delete')"
+                :data-agent-confirm="t('settings.mcp.deleteDescription', { name: server.id })"
+                @click="removing = server.id"
               >
-                <ITablerRefresh />
+                <ITablerTrash />
               </PButton>
 
               <PButton
@@ -249,15 +243,21 @@ onMounted(() => {
                 icon-only
                 size="xs"
                 variant="ghost"
-                class="text-red-900"
-                data-remove-server
-                :title="t('settings.mcp.delete')"
-                :aria-label="t('settings.mcp.delete')"
-                :data-agent-confirm="t('settings.mcp.deleteDescription', { name: server.id })"
-                @click="removing = server.id"
+                :disabled="busy[server.id] || isDisabled(server)"
+                :title="t('settings.mcp.restart')"
+                :aria-label="t('settings.mcp.restart')"
+                @click="restart(server)"
               >
-                <ITablerTrash />
+                <ITablerRefresh />
               </PButton>
+
+              <PSwitch
+                class="ms-1"
+                :model-value="!isDisabled(server)"
+                :disabled="busy[server.id]"
+                :aria-label="t('settings.mcp.enable')"
+                @change="toggle(server, $event)"
+              />
             </template>
 
             <template #note>

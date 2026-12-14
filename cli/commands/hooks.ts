@@ -61,12 +61,12 @@ export const registerHooksCommands = (program: Command) => {
   hooks
     .command('enable')
     .description('Turn all hooks on')
-    .action(() => updateSettings({ [settingsKeys.hooks.disableAll]: false }))
+    .action(() => updateSettings({ [settingsKeys.hooks.enabled]: true }))
 
   hooks
     .command('disable')
     .description('Turn all hooks off without deleting them')
-    .action(() => updateSettings({ [settingsKeys.hooks.disableAll]: true }))
+    .action(() => updateSettings({ [settingsKeys.hooks.enabled]: false }))
 
   hooks
     .command('trust')

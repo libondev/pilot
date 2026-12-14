@@ -36,13 +36,14 @@ import type {
 } from '../git/changes.js'
 import type { HookConfig, HookInput, HookNotice, HookRunRecord, HookState } from '../hooks/types.js'
 import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
-import type { ModelCatalogPayload } from '../providers/model-catalog.js'
+import type { ModelCatalogEntry, ModelCatalogLookupRequest } from '../providers/model-catalog.js'
 import type {
   ModelListRequest,
   ModelProviderListResult,
   ModelProvidersState,
   ModelProviderTestResult,
   ProviderDraft,
+  RemoteModel,
 } from '../providers/model-provider-schema.js'
 import type { InstructionChain, InstructionFileInfo } from '../settings/instructions.js'
 import type { FileState, Settings, SettingsPatch } from '../settings/settings-schema.js'
@@ -218,21 +219,15 @@ export type ElectronApi = {
     install: (request: SkillInstallRequest) => Promise<void>
   }
   agents: {
-    /** Each workspace's `.agents/agents` first, then `~/.agents/agents`, then the builtin ones. */
     list: (workspaces: SettingsWorkspace[]) => Promise<AgentRow[]>
-    /** Writes a user's own agent file or one in a workspace's `.agents/agents`; a builtin file is refused. */
     save: (path: string, agent: Agent) => Promise<AgentRow>
-    /** Creates the file under `~/.agents/agents`, or the given workspace's. */
     create: (agent: Agent, workspace: SettingsWorkspace | null) => Promise<AgentRow>
-    /** Deletes a user's own agent file. Workspace and builtin files are refused. */
     delete: (path: string) => Promise<void>
     open: (path: string) => Promise<void>
     onChange: (callback: () => void) => () => void
   }
   commands: {
-    /** Every `/` command the workspace chain offers, imported sources included. */
     list: (roots: string[]) => Promise<CommandTemplate[]>
-    /** The ones all of them get first (`workspace: null`), then what each workspace adds or overrides. */
     all: (workspaces: SettingsWorkspace[]) => Promise<CommandRow[]>
     pick: () => Promise<string[]>
     inspect: (paths: string[]) => Promise<CommandSourceInfo[]>
@@ -271,12 +266,10 @@ export type ElectronApi = {
     test: (id: string) => Promise<ModelProviderTestResult>
     /** What the endpoint says it serves, asked before the provider may be saved. */
     list: (request: ModelListRequest) => Promise<ModelProviderListResult>
-    /**
-     * The model catalog main keeps refreshed from models.dev; null until one check ever succeeded on
-     * this machine, which leaves the table built into the app to answer.
-     */
-    catalog: () => Promise<ModelCatalogPayload | null>
-    onCatalogChange: (callback: () => void) => () => void
+    /** Last manually fetched upstream listing for a saved provider, empty when absent or stale. */
+    cached: (providerId: string) => Promise<RemoteModel[]>
+    /** Looks up model metadata from the main-process catalog; misses may trigger a cooled-down refresh. */
+    lookup: (request: ModelCatalogLookupRequest) => Promise<(ModelCatalogEntry | null)[]>
     onChange: (callback: (state: ModelProvidersState) => void) => () => void
   }
   chat: {
