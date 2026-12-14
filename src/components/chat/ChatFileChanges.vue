@@ -105,12 +105,12 @@ const open = (file: ChatFileChange) => {
     </template>
 
     <template #content>
-      <div class="rounded-lg border bg-background-100 overflow-hidden">
+      <div class="rounded-lg border bg-background-100 overflow-hidden p-1">
         <button
           v-for="file in files"
           :key="file.path"
           type="button"
-          class="w-full min-w-0 flex items-center gap-1 px-2 py-1.5 text-start text-xs hover:bg-background-hover"
+          class="w-full min-w-0 flex rounded-md items-center gap-1 px-2 py-1.5 text-start text-xs hover:bg-background-hover"
           :title="t('chat.changes.open', { path: file.path })"
           @click="open(file)"
         >
@@ -128,7 +128,7 @@ const open = (file: ChatFileChange) => {
           </template>
         </button>
 
-        <div class="border-t px-2 py-1 text-[11px] text-foreground-secondary">
+        <div class="border-t mbs-1 -mx-1 px-2 py-1 text-[11px] text-foreground-secondary">
           {{ t('chat.changes.scope') }}
         </div>
       </div>

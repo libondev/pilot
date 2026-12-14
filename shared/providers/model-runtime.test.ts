@@ -375,11 +375,13 @@ describe('createModelRuntime', () => {
     ).toBeUndefined()
   })
 
-  it('takes adaptive thinking from the Anthropic catalog', () => {
-    const models = createModelRuntime(
+  const anthropicRuntime = (
+    model: Pick<ModelDefinition, 'id' | 'thinkingLevels' | 'thinkingLevelAliases'>,
+  ) =>
+    createModelRuntime(
       [
         {
-          ...provider([{ id: 'claude-sonnet-4-6' }]),
+          ...provider([model]),
           id: 'anthropic',
           name: 'Anthropic',
           baseUrl: 'https://api.anthropic.com',
@@ -389,13 +391,57 @@ describe('createModelRuntime', () => {
       () => 'key',
     )
 
+  const compatOf = (models: ReturnType<typeof anthropicRuntime>, id: string) =>
+    (models.getModel('anthropic', id) as { compat?: { forceAdaptiveThinking?: boolean } })?.compat
+
+  const offOf = (models: ReturnType<typeof anthropicRuntime>, id: string) =>
+    (models.getModel('anthropic', id) as { thinkingLevelMap?: { off?: unknown } })?.thinkingLevelMap
+      ?.off
+
+  it('takes the thinking shape from the adapter’s own table', () => {
+    // 4.6 and later take adaptive thinking; 4.5 still takes a token budget
+    expect(
+      compatOf(anthropicRuntime({ id: 'claude-sonnet-4-6' }), 'claude-sonnet-4-6'),
+    ).toMatchObject({ forceAdaptiveThinking: true })
+    expect(
+      compatOf(anthropicRuntime({ id: 'claude-opus-4-5' }), 'claude-opus-4-5')
+        ?.forceAdaptiveThinking,
+    ).toBeUndefined()
+  })
+
+  it('refuses off for a release the table says refuses it', () => {
+    const declared = { thinkingLevels: ['off', 'high'] as const }
+
+    // opus-5-5 refuses to be switched off, so the declaration is overruled
+    expect(
+      offOf(anthropicRuntime({ id: 'claude-opus-5-5', ...declared }), 'claude-opus-5-5'),
+    ).toBeNull()
+    // opus-4-6 accepts it, so the declaration stands
+    expect(
+      offOf(anthropicRuntime({ id: 'claude-opus-4-6', ...declared }), 'claude-opus-4-6'),
+    ).toBeUndefined()
+  })
+
+  it('keeps the table’s refusal even when the row names a wire value for off', () => {
+    const aliased = {
+      thinkingLevels: ['off', 'high'] as const,
+      thinkingLevelAliases: { off: { wire: 'none' } },
+    }
+
+    expect(
+      offOf(anthropicRuntime({ id: 'claude-opus-5-5', ...aliased }), 'claude-opus-5-5'),
+    ).toBeNull()
+    // A release the table allows keeps the row's own wire value
     expect(
       (
-        models.getModel('anthropic', 'claude-sonnet-4-6') as {
-          compat?: { forceAdaptiveThinking?: boolean }
+        anthropicRuntime({ id: 'claude-opus-4-6', ...aliased }).getModel(
+          'anthropic',
+          'claude-opus-4-6',
+        ) as {
+          thinkingLevelMap?: { off?: unknown }
         }
-      )?.compat?.forceAdaptiveThinking,
-    ).toBe(true)
+      ).thinkingLevelMap?.off,
+    ).toBe('none')
   })
 
   it('replays OpenRouter encrypted reasoning_details across rounds on openai-completions', async () => {

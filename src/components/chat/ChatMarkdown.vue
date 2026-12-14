@@ -168,6 +168,9 @@ const shown = useThrottleMarkdownRender(
     th,
     td {
       padding: 0.5rem 0.625rem;
+      /* The reply's `break-word` never enters a column's min-content width, so one long URL widens
+       * its column past the container and the last column is clipped instead of wrapped. */
+      overflow-wrap: anywhere;
     }
 
     th,

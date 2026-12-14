@@ -22,6 +22,7 @@
     "skillCall": "Skill: {name}",
     "thoughtRedacted": "Thought redacted",
     "waiting": "Waiting for the model…",
+    "retrying": "Retrying (attempt {attempt} of {attempts})…",
     "effort": {
       "label": "Thinking effort"
     },
@@ -291,7 +292,9 @@
       "calls": "This reply has run {used} tool calls — the limit in settings.",
       "extensions": "Continuations left: {left}.",
       "continue": "Keep going",
-      "stop": "Stop"
+      "stop": "Stop",
+      "unlimited": "No limit",
+      "unlimitedHint": "Later replies stop pausing too; the limit comes back on in Settings › Tools."
     },
     "approval": {
       "title": "Run this?",
@@ -1123,6 +1126,10 @@
       },
       "upFrontNote": "{count} tools are always loaded. Past about {limit} schemas a model starts to pick worse, so moving the ones you rarely use to delayed usually helps.",
       "locked": "Required by Pilot itself, so it is always available and cannot be turned off.",
+      "limitsEnabled": {
+        "hint": "Off, the three numbers below stop applying and a run never pauses to ask whether to continue.",
+        "label": "Limit the tool budget"
+      },
       "maxCalls": {
         "hint": "Tool calls one reply may run; reaching it pauses and asks whether to continue.",
         "label": "Tool calls per reply"

@@ -419,7 +419,7 @@ const asAnswers = (value: unknown): ChatAnswers => {
 }
 
 const asLimitDecision = (value: unknown): ChatLimitDecision => {
-  if (value !== 'continue' && value !== 'stop') {
+  if (value !== 'continue' && value !== 'stop' && value !== 'unlimited') {
     throw invalidRequest('limit decision')
   }
 

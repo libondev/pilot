@@ -1,6 +1,8 @@
+import type { ChatRetryNotice } from '../../shared/chat/chat.js'
 import type { ProviderFailure } from '../../shared/providers/provider-failure.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord } from '../../shared/core/guards.js'
+import { providerMaxAttempts } from '../../shared/providers/model-runtime.js'
 import { logWarn } from './log.js'
 
 /**
@@ -58,6 +60,51 @@ const remember = (signal: AbortSignal | null | undefined, failure: ProviderFailu
 }
 
 export const lastProviderFailure = (signal: AbortSignal) => failures.get(signal)
+
+/** Every try crosses this wrapper, so a second try on the signal is the SDK sending again. */
+const attemptCounts = new WeakMap<AbortSignal, number>()
+const attemptListeners = new WeakMap<AbortSignal, (retrying: ChatRetryNotice | undefined) => void>()
+
+/** `undefined` reports that the request got an answer, so nothing is being retried any more. */
+export const watchProviderAttempts = (
+  signal: AbortSignal,
+  listener: (retrying: ChatRetryNotice | undefined) => void,
+) => {
+  attemptListeners.set(signal, listener)
+}
+
+/** Counts this try, and names it to the page once it is no longer the first. */
+const reportAttempt = (signal: AbortSignal | undefined) => {
+  if (!signal) {
+    return 1
+  }
+
+  const attempt = (attemptCounts.get(signal) ?? 0) + 1
+
+  attemptCounts.set(signal, attempt)
+
+  if (attempt > 1) {
+    attemptListeners.get(signal)?.({ attempt, attempts: providerMaxAttempts })
+  }
+
+  return attempt
+}
+
+/** An answer arrived, so the count starts over and the page stops showing a retry. */
+const settleAttempt = (signal: AbortSignal | undefined) => {
+  const attempt = signal ? attemptCounts.get(signal) : undefined
+
+  if (!signal || attempt === undefined) {
+    return
+  }
+
+  attemptCounts.delete(signal)
+
+  // A first try that answered was never a retry, so the page has nothing to clear
+  if (attempt > 1) {
+    attemptListeners.get(signal)?.(undefined)
+  }
+}
 
 /**
  * A failing response's own sentence, read from a clone so the SDK still gets the body it expects. The
@@ -286,6 +333,7 @@ const watchStream = (
 export const providerFetch: typeof fetch = async (input, init) => {
   const url = urlOf(input)
   const caller = init?.signal ?? undefined
+  const attempt = reportAttempt(caller)
   const stop = new AbortController()
   const watchdog = createWatchdog(() => stop.abort())
   // The caller's stop and the watchdog's, whichever comes first. Keeping them apart is what lets a
@@ -313,10 +361,21 @@ export const providerFetch: typeof fetch = async (input, init) => {
       remember(caller, { url, detail })
     }
 
+    // The count stays as it is: a failed try is what makes the next one a retry, and the page hears
+    // nothing more until that retry starts
     throw error
   }
 
   watchdog.beat()
+
+  // Headers are an answer, whatever the status: a retry, when one comes, is the SDK's next call
+  if (response.ok) {
+    settleAttempt(caller)
+
+    if (attempt > 1) {
+      logWarn('provider', `the request to ${url} was answered on attempt ${attempt}`)
+    }
+  }
 
   // The SDK keeps the sentence but not the address that answered it, and the address is what tells a
   // 404 from a wrong base URL or a route the gateway does not serve. The run's own log line names

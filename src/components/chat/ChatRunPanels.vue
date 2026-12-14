@@ -94,9 +94,17 @@ const answerLimit = async (decision: ChatLimitDecision) => {
       }}
     </div>
 
+    <p v-if="pause" class="mbs-1.5 text-xs text-foreground-secondary">
+      {{ $t('chat.pause.unlimitedHint') }}
+    </p>
+
     <template #footer>
       <PButton class="text-red-900" :disabled="limitAnswering" @click="answerLimit('stop')">
         {{ $t('chat.pause.stop') }}
+      </PButton>
+
+      <PButton :disabled="limitAnswering" @click="answerLimit('unlimited')">
+        {{ $t('chat.pause.unlimited') }}
       </PButton>
 
       <PButton variant="primary" :disabled="limitAnswering" @click="answerLimit('continue')">

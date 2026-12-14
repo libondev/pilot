@@ -4,10 +4,12 @@ import {
   type ModelCatalog,
   type ModelCatalogEntry,
   type ModelCatalogProvider,
+  type ModelCatalogPayload,
   type ModelCostRates,
   type ModelModalities,
 } from '../../shared/providers/model-catalog.js'
 import { modelLimitsOf } from '../../shared/providers/model-provider-schema.js'
+import { electronApi } from '../ipc/electron-api.js'
 
 /**
  * What the form offers when the catalog has never heard of the id: the same pair a saved model without
@@ -24,16 +26,25 @@ export type ModelLimitsHints = {
   baseUrl?: string
 }
 
+/**
+ * What an elected listing is trusted for. Each figure is voted on and stored apart: a key built from
+ * one model's limits never answers with another model's modalities or price.
+ */
+type PublishedLimits = Pick<ModelCatalogEntry, 'context' | 'output'>
+
 type ModelLimitsIndex = {
   providers: ModelCatalog['providers']
   /** The catalog provider whose API lives on a host, so a typed endpoint resolves without a scan. */
   byHost: Map<string, ModelCatalogProvider>
   /** Most commonly published limits per model id, so one optimistic listing cannot set the preset. */
-  byId: Map<string, ModelCatalogEntry>
-  bySpelling: Map<string, ModelCatalogEntry>
+  byId: Map<string, PublishedLimits>
+  bySpelling: Map<string, PublishedLimits>
   /** Most commonly published prices per model id, voted on separately from the limits. */
   costsById: Map<string, ModelCostRates>
   costsBySpelling: Map<string, ModelCostRates>
+  /** Output modalities per model id, voted on separately again: limits do not identify a model. */
+  modalitiesById: Map<string, ModelModalities>
+  modalitiesBySpelling: Map<string, ModelModalities>
   /** Input modalities per model id (and spelling), unioned across listings: one saying image is enough. */
   inputs: Map<string, readonly string[]>
   names: Map<string, string>
@@ -41,10 +52,13 @@ type ModelLimitsIndex = {
 
 let index: Promise<ModelLimitsIndex> | undefined
 
-const limitsKey = (limits: ModelCatalogEntry) => `${limits.context ?? ''}|${limits.output ?? ''}`
+const limitsKey = (limits: PublishedLimits) => `${limits.context ?? ''}|${limits.output ?? ''}`
 
 const costKey = (cost: ModelCostRates) =>
   `${cost.input}|${cost.output}|${cost.cacheRead}|${cost.cacheWrite}`
+
+const modalitiesKey = (modalities: ModelModalities) =>
+  `${modalities.input.join(',')}|${modalities.output.join(',')}`
 
 const takesImages = (inputs: readonly string[]) => inputs.includes('image')
 
@@ -69,6 +83,26 @@ const leader = (counts: Map<string, number>) => {
   return winner
 }
 
+/**
+ * The same election keyed by the forgiving spelling: only the best-attested spelling of a model is
+ * reachable this way, so "claude-sonnet-4.5" resolves through "claude-sonnet-4-5" while a stray dot
+ * cannot shadow it.
+ */
+const bySpellingOf = <T>(spellings: Map<string, Map<string, number>>, byId: Map<string, T>) => {
+  const bySpelling = new Map<string, T>()
+
+  for (const [spelling, counts] of spellings) {
+    const id = leader(counts)
+    const value = isNil(id) ? undefined : byId.get(id)
+
+    if (value) {
+      bySpelling.set(spelling, value)
+    }
+  }
+
+  return bySpelling
+}
+
 /** Separators and case do not survive a copy and paste reliably, so they are dropped before comparing. */
 const spellingOf = (id: string) =>
   id
@@ -91,9 +125,11 @@ const hostOf = (url: string | undefined) => {
 const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
   const votes = new Map<string, Map<string, number>>()
   const costVotes = new Map<string, Map<string, number>>()
+  const modalityVotes = new Map<string, Map<string, number>>()
   const spellings = new Map<string, Map<string, number>>()
-  const published = new Map<string, ModelCatalogEntry>()
+  const published = new Map<string, PublishedLimits>()
   const costPublished = new Map<string, ModelCostRates>()
+  const modalityPublished = new Map<string, ModelModalities>()
   const inputs = new Map<string, readonly string[]>()
   const names = new Map<string, string>()
   const byHost = new Map<string, ModelCatalogProvider>()
@@ -119,8 +155,11 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
   for (const provider of Object.values(catalog.providers)) {
     for (const [id, entry] of Object.entries(provider.models)) {
       const key = limitsKey(entry)
+      const limits: PublishedLimits = { context: entry.context, output: entry.output }
 
-      published.set(key, entry)
+      // Only the two figures are stored under the limits key: whatever else the listing said belongs to
+      // that model alone and is voted on in its own book
+      published.set(key, published.get(key) ?? limits)
       tally(votes, id, key)
       tally(spellings, spellingOf(id), id)
       noteInputs(id, entry.modalities?.input)
@@ -138,10 +177,17 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
         costPublished.set(cost, entry.cost)
         tally(costVotes, id, cost)
       }
+
+      if (entry.modalities) {
+        const modalities = modalitiesKey(entry.modalities)
+
+        modalityPublished.set(modalities, entry.modalities)
+        tally(modalityVotes, id, modalities)
+      }
     }
   }
 
-  const byId = new Map<string, ModelCatalogEntry>()
+  const byId = new Map<string, PublishedLimits>()
 
   for (const [id, counts] of votes) {
     const key = leader(counts)
@@ -149,19 +195,6 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
 
     if (limits) {
       byId.set(id, limits)
-    }
-  }
-
-  const bySpelling = new Map<string, ModelCatalogEntry>()
-
-  // Only the best-attested spelling of a model is reachable this way: "claude-sonnet-4.5" resolves
-  // because "claude-sonnet-4-5" is what most providers send, and a stray dot cannot shadow it.
-  for (const [spelling, counts] of spellings) {
-    const id = leader(counts)
-    const limits = isNil(id) ? undefined : byId.get(id)
-
-    if (limits) {
-      bySpelling.set(spelling, limits)
     }
   }
 
@@ -176,14 +209,14 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
     }
   }
 
-  const costsBySpelling = new Map<string, ModelCostRates>()
+  const modalitiesById = new Map<string, ModelModalities>()
 
-  for (const [spelling, counts] of spellings) {
-    const id = leader(counts)
-    const cost = isNil(id) ? undefined : costsById.get(id)
+  for (const [id, counts] of modalityVotes) {
+    const key = leader(counts)
+    const modalities = isNil(key) ? undefined : modalityPublished.get(key)
 
-    if (cost) {
-      costsBySpelling.set(spelling, cost)
+    if (modalities) {
+      modalitiesById.set(id, modalities)
     }
   }
 
@@ -191,17 +224,42 @@ const buildIndex = (catalog: ModelCatalog): ModelLimitsIndex => {
     providers: catalog.providers,
     byHost,
     byId,
-    bySpelling,
+    bySpelling: bySpellingOf(spellings, byId),
     costsById,
-    costsBySpelling,
+    costsBySpelling: bySpellingOf(spellings, costsById),
+    modalitiesById,
+    modalitiesBySpelling: bySpellingOf(spellings, modalitiesById),
     inputs,
     names,
   }
 }
 
+let testPayload: ModelCatalogPayload | undefined
+
+/** Test-only: answer lookups from this payload instead of the copy main keeps or the one built in. */
+export const setModelCatalogForTest = (payload: ModelCatalogPayload | undefined) => {
+  testPayload = payload
+  index = undefined
+}
+
+/**
+ * Main keeps a copy of the catalog refreshed from models.dev; the table built into the app answers
+ * for a machine that has never fetched one, which is also what a plain browser against the dev
+ * server has to use.
+ */
+const catalogPayload = async (): Promise<ModelCatalogPayload> =>
+  testPayload ??
+  (await electronApi?.models.catalog().catch(() => null)) ??
+  (await import('virtual:model-catalog')).default
+
+// A refresh in the background replaces the listings, so the next lookup rebuilds from the new copy
+electronApi?.models.onCatalogChange(() => {
+  index = undefined
+})
+
 const loadIndex = async () => {
   // The projection is a few hundred kilobytes, so it loads on the first lookup instead of at startup.
-  index ??= import('virtual:model-catalog').then((module) => buildIndex(catalogOf(module.default)))
+  index ??= catalogPayload().then((payload) => buildIndex(catalogOf(payload)))
 
   return index
 }
@@ -227,8 +285,9 @@ const candidates = (id: string) => {
 }
 
 /**
- * The lookup both limits and prices take: the provider the form points at first, then the most
- * commonly published entry for the id, then its forgiving spelling. `pick` differs between them.
+ * The lookup limits, prices and modalities all take: the provider the form points at first, then the
+ * most commonly published entry for the id, then its forgiving spelling. `pick` and the two maps
+ * differ per caller, so no caller reads a figure its own vote never elected.
  */
 const resolveWith = <T>(
   state: ModelLimitsIndex,
@@ -259,7 +318,7 @@ const resolveWith = <T>(
 }
 
 const resolve = (state: ModelLimitsIndex, id: string, hints: ModelLimitsHints) =>
-  resolveWith(state, id, hints, (entry) => entry, state.byId, state.bySpelling)
+  resolveWith(state, id, hints, (entry): PublishedLimits => entry, state.byId, state.bySpelling)
 
 /** Prices resolve like limits, except that an entry with no price does not hide another listing's. */
 const resolveCost = (
@@ -268,6 +327,21 @@ const resolveCost = (
   hints: ModelLimitsHints,
 ): ModelCostRates | undefined =>
   resolveWith(state, id, hints, (entry) => entry.cost, state.costsById, state.costsBySpelling)
+
+/** Modalities resolve like prices: what one listing failed to publish does not hide another's. */
+const resolveModalities = (
+  state: ModelLimitsIndex,
+  id: string,
+  hints: ModelLimitsHints,
+): ModelModalities | undefined =>
+  resolveWith(
+    state,
+    id,
+    hints,
+    (entry) => entry.modalities,
+    state.modalitiesById,
+    state.modalitiesBySpelling,
+  )
 
 /**
  * Whether the catalog lists `id` as taking image input. Undefined means it has never heard of the
@@ -312,7 +386,7 @@ export const lookupModelModalities = async (
     return undefined
   }
 
-  const published = resolve(await loadIndex(), id, hints)?.modalities
+  const published = resolveModalities(await loadIndex(), id, hints)
 
   return published ? { input: [...published.input], output: [...published.output] } : undefined
 }

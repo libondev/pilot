@@ -53,6 +53,7 @@ import { clearAllSessionHooks } from './hooks/session-hooks.js'
 import { registerInstructions } from './instructions.js'
 import { logError, logInfo, registerLogs } from './log.js'
 import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
+import { setModelCatalogClient } from './model-catalog.js'
 import { registerModelProviders } from './model-providers.js'
 import { currentSettings } from './settings-store.js'
 import { registerSettings } from './settings.js'
@@ -535,6 +536,9 @@ void app.whenReady().then(async () => {
   // days cannot grow the snapshots past the cap
   setTimeout(sweepSnapshots, 5000)
   setInterval(sweepSnapshots, 6 * 60 * 60 * 1000).unref()
+
+  // Names this app to models.dev; the catalog itself is pulled only when the provider form lists models
+  setModelCatalogClient(app.getVersion())
 })
 
 // Electron does not await an async listener; the wait is bounded so a hung close cannot block quit.

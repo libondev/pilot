@@ -703,7 +703,8 @@ export type ChatDraft = {
 
 export type ChatLimitReason = 'rounds' | 'calls'
 
-export type ChatLimitDecision = 'continue' | 'stop'
+/** `unlimited` carries on and turns the budget off in settings, so no later reply pauses either. */
+export type ChatLimitDecision = 'continue' | 'stop' | 'unlimited'
 
 export type ChatLimitPause = {
   requestId: string
@@ -779,9 +780,19 @@ export type ChatRunState = {
   durationMs?: number
   parts: ChatPart[]
   error?: string
+  /** While a failed request is being sent again; memory only, never stored. */
+  retrying?: ChatRetryNotice
   questionnaire?: ChatQuestionnaire
   pause?: ChatLimitPause
   approval?: ChatApprovalPause
+}
+
+/** How far a request that failed has got through its retries. */
+export type ChatRetryNotice = {
+  /** 1-based: `1` is the try that has not been retried yet. */
+  attempt: number
+  /** The last attempt the provider allows before the run fails. */
+  attempts: number
 }
 
 /**

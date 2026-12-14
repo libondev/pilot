@@ -24,6 +24,9 @@ export const clampToolLimit = (value: number, limit: ToolLimit) => {
   return Math.min(max, Math.max(min, Math.round(value)))
 }
 
+/** Off only for an explicit false: a settings file that says nothing keeps the budget on. */
+export const readToolLimitsEnabled = (value: unknown) => value !== false
+
 /** Reads a stored limit the way the form does, falling back when the file has no usable number. */
 export const readToolLimit = (value: unknown, limit: ToolLimit) =>
   typeof value === 'number' && Number.isFinite(value)

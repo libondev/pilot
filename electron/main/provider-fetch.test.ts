@@ -1,11 +1,19 @@
+import type { ChatRetryNotice } from '../../shared/chat/chat.js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import { lastProviderFailure, providerFetch } from './provider-fetch.js'
+import { providerMaxAttempts } from '../../shared/providers/model-runtime.js'
+import { lastProviderFailure, providerFetch, watchProviderAttempts } from './provider-fetch.js'
 
 const jsonResponse = (body: unknown, status: number, statusText: string) =>
   new Response(JSON.stringify(body), {
     status,
     statusText,
     headers: { 'content-type': 'application/json' },
+  })
+
+/** What undici throws when the name never resolved: the reason only exists under `cause`. */
+const notFound = () =>
+  Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('getaddrinfo ENOTFOUND provider.test'), { code: 'ENOTFOUND' }),
   })
 
 afterEach(() => {
@@ -57,5 +65,37 @@ describe('providerFetch', () => {
       status: 502,
       detail: 'bad gateway',
     })
+  })
+
+  it('counts the tries of one request and clears them once one answers', async () => {
+    let tries = 0
+
+    vi.stubGlobal('fetch', async () => {
+      tries += 1
+
+      if (tries === 1) {
+        throw notFound()
+      }
+
+      return new Response('{}', { status: 200 })
+    })
+
+    const controller = new AbortController()
+    const seen: (ChatRetryNotice | undefined)[] = []
+
+    watchProviderAttempts(controller.signal, (retrying) => seen.push(retrying))
+
+    // What the SDK does with a failed try: send the same request again on the run's signal
+    await expect(
+      providerFetch('https://provider.test/chat', { signal: controller.signal }),
+    ).rejects.toThrow('fetch failed')
+    await providerFetch('https://provider.test/chat', { signal: controller.signal })
+
+    expect(seen).toEqual([{ attempt: 2, attempts: providerMaxAttempts }, undefined])
+
+    // A later round of the same run starts at one again, so it never reads as a retry
+    await providerFetch('https://provider.test/chat', { signal: controller.signal })
+
+    expect(seen).toHaveLength(2)
   })
 })

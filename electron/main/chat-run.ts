@@ -7,6 +7,7 @@ import type {
   ChatMessageOp,
   ChatNestedCall,
   ChatPart,
+  ChatRetryNotice,
   ChatRunState,
   ChatSession,
   ChatSessionMeta,
@@ -144,7 +145,7 @@ import { instructionFiles } from './instructions.js'
 import { logError, logInfo, logWarn } from './log.js'
 import { whenMcpReady } from './mcp/manager.js'
 import { pauseKindOf } from './pause-registry.js'
-import { lastProviderFailure, providerFetch } from './provider-fetch.js'
+import { lastProviderFailure, providerFetch, watchProviderAttempts } from './provider-fetch.js'
 import { currentSettings } from './settings-store.js'
 import { estimateSkillsTokens, skillsHint } from './skills.js'
 import { runExplore, runWorker, configuredModelOf } from './subagent.js'
@@ -213,6 +214,7 @@ type Claim = { kind: 'run'; run: ChatRun } | { kind: 'compaction'; controller: A
 
 const claims = new Map<string, Claim>()
 const runErrors = new Map<string, string>()
+const runRetries = new Map<string, ChatRetryNotice>()
 const suggesting = new Map<string, AbortController>()
 const titling = new Map<string, AbortController>()
 const titleTried = new Set<string>()
@@ -382,6 +384,7 @@ export const dropRun = (id: string) => {
   titling.delete(id)
   titleTried.delete(id)
   runErrors.delete(id)
+  runRetries.delete(id)
   forgetLoadedTools(id)
 }
 
@@ -450,6 +453,7 @@ const runStateOf = (sessionId: string): ChatRunState => {
     durationMs: run?.durationMs,
     parts: (run?.parts ?? []).map(partRefOf),
     error: runErrors.get(sessionId),
+    retrying: runRetries.get(sessionId),
     questionnaire: questionnaireOf(sessionId),
     pause: limitPauseOf(sessionId),
     approval: approvalPauseOf(sessionId),
@@ -558,6 +562,8 @@ const settle = (session: ChatSession, run: ChatRun, error: string | undefined) =
 
   settledRuns.add(run)
   partFlushers.delete(session.id)
+  // A settled run is not retrying: the count belongs to the request that just ended
+  runRetries.delete(session.id)
 
   // If dropRun already removed this claim (session deleted), stay silent and leak no map entries.
   const active = isClaimedBy(session.id, run)
@@ -1797,8 +1803,22 @@ const executeRun = async (
       ...providerHeaderOverride(provider.headers),
     }
 
+    // A retry is silence: the SDK sends the request again without telling anyone, so the empty reply
+    // would look like a model taking its time. The wrapper counts the tries; this puts the count where
+    // the reply is.
+    watchProviderAttempts(controller.signal, (retrying) => {
+      if (retrying) {
+        runRetries.set(session.id, retrying)
+      } else {
+        runRetries.delete(session.id)
+      }
+
+      emitRun(session)
+    })
+
     // Read here rather than with the prompt: these are run guards, not part of what the model sees
     const limits = toolLimits()
+    let limited = limits.limitsEnabled
     let maxRounds = limits.maxRounds
     let maxCalls = limits.maxCalls
     let callsUsed = 0
@@ -1815,7 +1835,7 @@ const executeRun = async (
       runSignal: controller.signal,
       budget: {
         take: () => {
-          if (callsUsed >= maxCalls) {
+          if (limited && callsUsed >= maxCalls) {
             return false
           }
 
@@ -1850,6 +1870,12 @@ const executeRun = async (
         notify: notifyPause,
       })
 
+      if (decision === 'unlimited') {
+        limited = false
+
+        return true
+      }
+
       if (decision === 'stop') {
         controller.abort()
 
@@ -1872,7 +1898,7 @@ const executeRun = async (
       // `text` spans the whole reply, but a Stop hook asks about the turn that just ended
       const roundStartAt = text.length
 
-      if (rounds > 0 && (rounds >= maxRounds || callsUsed >= maxCalls)) {
+      if (limited && rounds > 0 && (rounds >= maxRounds || callsUsed >= maxCalls)) {
         const overCalls = callsUsed >= maxCalls
         const canGo = await askBudget(
           overCalls ? 'calls' : 'rounds',
@@ -2172,7 +2198,7 @@ const executeRun = async (
       record(forModel(current))
 
       // A batch goes in whole or not at all: half a batch is not a valid transcript
-      if (callsUsed + calls.length > maxCalls) {
+      if (limited && callsUsed + calls.length > maxCalls) {
         const canGo = await askBudget('calls', callsUsed, maxCalls)
 
         if (!canGo) {

@@ -58,7 +58,6 @@
     "@lezer/highlight": "catalog:",
     "@lezer/markdown": "catalog:",
     "@mozilla/readability": "catalog:",
-    "@opencode-ai/models": "catalog:",
     "@tanstack/vue-hotkeys": "catalog:",
     "@vscode/ripgrep": "catalog:",
     "commander": "catalog:",
@@ -73,6 +72,7 @@
   },
   "devDependencies": {
     "@intlify/unplugin-vue-i18n": "catalog:",
+    "@opencode-ai/models": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",
     "@types/turndown": "catalog:",

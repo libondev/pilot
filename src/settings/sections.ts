@@ -40,6 +40,7 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
   ],
   tools: [
     'settings.tools.bulk.label',
+    'settings.tools.limitsEnabled.label',
     'settings.tools.maxRounds.label',
     'settings.tools.maxCalls.label',
     'settings.tools.maxExtensions.label',

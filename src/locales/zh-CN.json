@@ -22,6 +22,7 @@
     "skillCall": "技能：{name}",
     "thoughtRedacted": "思考过程已隐藏",
     "waiting": "等待模型响应…",
+    "retrying": "正在重试（第 {attempt} 次，共 {attempts} 次）…",
     "effort": {
       "label": "思考强度"
     },
@@ -291,7 +292,9 @@
       "calls": "本次回复已经执行 {used} 次工具调用，达到设置中的上限",
       "extensions": "还可继续 {left} 次",
       "continue": "继续",
-      "stop": "停止"
+      "stop": "停止",
+      "unlimited": "不再限制",
+      "unlimitedHint": "之后的回复也不再暂停，在设置 › 工具中可重新开启限制"
     },
     "approval": {
       "title": "执行此操作？",
@@ -1123,6 +1126,10 @@
       },
       "upFrontNote": "{count} 个工具总是加载。声明超过 {limit} 个时模型更容易选错，把不常用的改成延迟通常更好",
       "locked": "Pilot 运行所必需，始终可用，不能关闭",
+      "limitsEnabled": {
+        "hint": "关闭后下面三个数值都不再生效，运行不会暂停询问是否继续",
+        "label": "限制工具预算"
+      },
       "maxCalls": {
         "hint": "一次回复中最多执行多少次工具调用；达到上限会暂停并询问是否继续",
         "label": "单次回复工具调用数"

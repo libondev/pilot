@@ -28,6 +28,11 @@ import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
 import { emitConfigChange } from './hooks/emit.js'
+import {
+  modelCatalogPayload,
+  refreshModelCatalog,
+  setModelCatalogListener,
+} from './model-catalog.js'
 import { listProviderModels, parseModelListRequest } from './model-provider-list.js'
 import { lastProviderFailure, providerFetch } from './provider-fetch.js'
 
@@ -161,6 +166,20 @@ const probeTokens = 16
 /** A person is watching this one, so it gives up long before the chat's own connection timeout. */
 const probeTimeoutMs = 10_000
 
+/** Long enough for a catalog download; a slower one must not hold the endpoint's own list back. */
+const catalogWaitMs = 3_000
+
+/** Resolves when `work` settles or `ms` passes, whichever comes first; the work itself keeps going. */
+const waitAtMost = (work: Promise<unknown>, ms: number) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms)
+
+    void work.finally(() => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
+
 const probePrompt = 'ping'
 
 /**
@@ -259,6 +278,11 @@ export const registerModelProviders = () => {
   const models = createFileStore(modelProvidersFile(), readModelProviders, [])
   store = models
 
+  // The refresh is started by the list below, so this is where its one announcement goes
+  setModelCatalogListener(() => {
+    broadcastToWindows(ipcChannels.models.catalogChanged, null)
+  })
+
   ipcMain.handle(ipcChannels.models.get, snapshot)
 
   models.subscribe((state) => {
@@ -321,6 +345,17 @@ export const registerModelProviders = () => {
       }
     }
 
-    return listProviderModels(request, key, providerFetch)
+    const listing = listProviderModels(request, key, providerFetch)
+    const refresh = refreshModelCatalog()
+
+    // Only a machine holding no copy waits: with one, the rows are prefilled from it now and the
+    // fresher listings arrive as a change notice instead of holding this answer back
+    if (!modelCatalogPayload()) {
+      await waitAtMost(refresh, catalogWaitMs)
+    }
+
+    return listing
   })
+
+  ipcMain.handle(ipcChannels.models.catalog, () => modelCatalogPayload() ?? null)
 }

@@ -55,6 +55,7 @@ import type {
   TurnFileBefore,
 } from '../../shared/ipc/ipc-api.js'
 import type { McpServerDraft, McpState } from '../../shared/mcp/mcp-schema.js'
+import type { ModelCatalogPayload } from '../../shared/providers/model-catalog.js'
 import type {
   ModelListRequest,
   ModelProviderListResult,
@@ -247,6 +248,9 @@ const api: ElectronApi = {
     test: (id: string) => invoke<ModelProviderTestResult>(ipcChannels.models.test, id),
     list: (request: ModelListRequest) =>
       invoke<ModelProviderListResult>(ipcChannels.models.list, request),
+    catalog: () => invoke<ModelCatalogPayload | null>(ipcChannels.models.catalog),
+    onCatalogChange: (callback: () => void) =>
+      subscribe<null>(ipcChannels.models.catalogChanged, () => callback()),
     onChange: (callback: (state: ModelProvidersState) => void) =>
       subscribe(ipcChannels.models.changed, callback),
   },

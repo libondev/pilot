@@ -96,7 +96,10 @@ const traitsFor = (api: Api) => (protocolTraits as Record<string, ProtocolTraits
 // pi's Model type requires a cost; a model the user never priced is free
 const noCost: ModelCost = zeroModelCost
 
-/** pi's catalog is the only record of which Claude releases refuse to be switched off thinking. */
+/**
+ * The request shape is the adapter's business, so it comes from the table shipped with the adapter:
+ * upgrading pi-ai is what moves these answers.
+ */
 const anthropicCatalogModel = (id: string) =>
   (ANTHROPIC_MODELS as Record<string, Model<'anthropic-messages'>>)[id]
 
@@ -152,11 +155,12 @@ const toPiModel = (
     : undefined
 
   // `null` is pi's "this level is unsupported". A model without `off` in its declaration is
-  // registered with `off: null`, as is one the catalog marks that way.
+  // registered with `off: null`, as is one the adapter's table marks that way.
   const offUnsupported = catalog?.thinkingLevelMap?.off === null
-  const thinkingLevelMap: ThinkingLevelMap = {
-    ...(wireMax ? { max: wireMax } : {}),
-    ...((reasoning && !thinkingLevels.includes('off')) || offUnsupported ? { off: null } : {}),
+  const thinkingLevelMap: ThinkingLevelMap = {}
+
+  if (wireMax) {
+    thinkingLevelMap.max = wireMax
   }
 
   // A model's own wire value wins over the protocol default above: this is how `max` reaches an
@@ -167,6 +171,11 @@ const toPiModel = (
     if (wire) {
       thinkingLevelMap[level] = wire
     }
+  }
+
+  // Written last, so a declared alias cannot send an off the adapter's own table says is refused
+  if ((reasoning && !thinkingLevels.includes('off')) || offUnsupported) {
+    thinkingLevelMap.off = null
   }
 
   const cacheControlFormat = cacheControlFormatOf(provider, model)
@@ -329,9 +338,13 @@ const providerAuth = (provider: ModelProvider, resolveKey: ProviderKeyResolver):
 
 /**
  * pi retries the SDK call itself on 408/409/429/5xx and a `retry-after`, before a stream starts; a
- * break after the first token is not retried here. Its 60s cap fails fast when the server asks longer.
+ * break after the first token is not retried here. Its gaps start at half a second and double from
+ * there, and its 60s cap fails fast when the server asks longer.
  */
-export const modelRetryOptions = { maxRetries: 2 } as const
+export const modelRetryOptions = { maxRetries: 5 } as const
+
+/** The attempt count the run reports while it waits: pi's retries plus the first try. */
+export const providerMaxAttempts = modelRetryOptions.maxRetries + 1
 
 /** Last hook before dispatch; its headers win over the adapter's, but not `content-type`. */
 export const providerHeaderOverride = (

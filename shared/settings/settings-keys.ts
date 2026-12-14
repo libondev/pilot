@@ -50,6 +50,8 @@ export const settingsKeys = {
   tools: {
     // Only the overrides are stored: a tool whose id is absent keeps its own default
     toggles: 'tools.toggles',
+    // False turns the budget off: a run never pauses on rounds or calls
+    limitsEnabled: 'tools.limitsEnabled',
     maxRounds: 'tools.maxRounds',
     maxCalls: 'tools.maxCalls',
     // How many times that question may be answered with "keep going"; 0 never asks

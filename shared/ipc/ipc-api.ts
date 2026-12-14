@@ -36,6 +36,7 @@ import type {
 } from '../git/changes.js'
 import type { HookConfig, HookInput, HookNotice, HookRunRecord, HookState } from '../hooks/types.js'
 import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
+import type { ModelCatalogPayload } from '../providers/model-catalog.js'
 import type {
   ModelListRequest,
   ModelProviderListResult,
@@ -270,6 +271,12 @@ export type ElectronApi = {
     test: (id: string) => Promise<ModelProviderTestResult>
     /** What the endpoint says it serves, asked before the provider may be saved. */
     list: (request: ModelListRequest) => Promise<ModelProviderListResult>
+    /**
+     * The model catalog main keeps refreshed from models.dev; null until one check ever succeeded on
+     * this machine, which leaves the table built into the app to answer.
+     */
+    catalog: () => Promise<ModelCatalogPayload | null>
+    onCatalogChange: (callback: () => void) => () => void
     onChange: (callback: (state: ModelProvidersState) => void) => () => void
   }
   chat: {

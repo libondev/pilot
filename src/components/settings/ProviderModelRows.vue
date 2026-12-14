@@ -126,6 +126,10 @@ const fillFromCatalog = async (model: ModelDefinition) => {
     model.modalities = modalities
   }
 
+  if (modalities?.output.includes('image') && !isImageModel(model)) {
+    setImageModel(model, true)
+  }
+
   // A figure the listing left absent falls to the catalog's, each on its own: the two are limits
   // of different things, and one declared figure must not strand the other on the default.
   if (!isImageModel(model)) {

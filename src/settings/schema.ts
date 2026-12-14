@@ -157,6 +157,7 @@ export const settings = {
   pinnedWorkspaces: define(settingsKeys.chat.pinnedWorkspaces, z.array(z.string()).max(200), []),
   // Only the tools the user changed, so a tool added later keeps its own default
   toolToggles: define(settingsKeys.tools.toggles, toolModesCodec, {}),
+  toolLimitsEnabled: define(settingsKeys.tools.limitsEnabled, z.boolean(), true),
   // A run that reaches either limit pauses and asks instead of stopping on its own
   toolMaxRounds: define(
     settingsKeys.tools.maxRounds,

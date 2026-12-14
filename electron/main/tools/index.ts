@@ -14,7 +14,7 @@ import {
   toolAllowed,
   toolModeFor,
 } from '../../../shared/tools/tool-catalog.js'
-import { readToolLimit } from '../../../shared/tools/tool-limits.js'
+import { readToolLimit, readToolLimitsEnabled } from '../../../shared/tools/tool-limits.js'
 import { currentSettings } from '../settings-store.js'
 import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
@@ -30,6 +30,8 @@ type ToolToggles = Record<string, ToolMode>
 
 type ToolSettings = {
   toggles: ToolToggles
+  /** False when the user turned the budget off, which leaves the three numbers below unused. */
+  limitsEnabled: boolean
   /** How far one run may go before it pauses and asks the user whether to keep calling tools. */
   maxRounds: number
   maxCalls: number
@@ -43,6 +45,7 @@ const readToolSettings = (): ToolSettings => {
 
   return {
     toggles: parseToolModes(raw[settingsKeys.tools.toggles]),
+    limitsEnabled: readToolLimitsEnabled(raw[settingsKeys.tools.limitsEnabled]),
     maxRounds: readToolLimit(raw[settingsKeys.tools.maxRounds], 'maxRounds'),
     maxCalls: readToolLimit(raw[settingsKeys.tools.maxCalls], 'maxCalls'),
     maxExtensions: readToolLimit(raw[settingsKeys.tools.maxExtensions], 'maxExtensions'),
@@ -51,9 +54,9 @@ const readToolSettings = (): ToolSettings => {
 
 /** Read per run rather than frozen with the prompt: a change applies to the next message. */
 export const toolLimits = () => {
-  const { maxRounds, maxCalls, maxExtensions } = readToolSettings()
+  const { limitsEnabled, maxRounds, maxCalls, maxExtensions } = readToolSettings()
 
-  return { maxRounds, maxCalls, maxExtensions }
+  return { limitsEnabled, maxRounds, maxCalls, maxExtensions }
 }
 
 /**

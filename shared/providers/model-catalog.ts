@@ -4,6 +4,8 @@
  * `ModelCatalogPayload`, which `catalogOf` expands into the shapes below.
  */
 
+import { isRecord } from '../core/guards.js'
+
 /**
  * Modalities exactly as the catalog publishes them ("text", "image", "pdf"…); a new one needs no
  * change here.
@@ -49,6 +51,142 @@ export type ModelCatalog = { readonly providers: Record<string, ModelCatalogProv
 
 /** A pool is skipped rather than an index into it; a published figure is never negative. */
 export const noCatalogRef = -1
+
+/**
+ * A model as models.dev publishes it, and all this app reads of one. `@opencode-ai/models` ships the
+ * same shape inside a module; `https://models.dev/api.json` serves it over the network.
+ */
+export type PublishedModel = {
+  name?: string
+  limit?: { context?: number; output?: number }
+  cost?: { input?: number; output?: number; cache_read?: number; cache_write?: number }
+  modalities?: { input: readonly string[]; output: readonly string[] }
+}
+
+export type PublishedProvider = { api?: string; models: Record<string, PublishedModel> }
+
+export type PublishedCatalog = Record<string, PublishedProvider>
+
+const isRecordOrAbsent = (value: unknown): value is Record<string, unknown> | undefined =>
+  value === undefined || isRecord(value)
+
+const isNumberOrAbsent = (value: unknown) => value === undefined || Number.isFinite(value)
+
+const isTextList = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string')
+
+/**
+ * The parts of a listing the form reads: `name` is trimmed, the figures are arithmetic, the modality
+ * lists are spread. A body that parses but says something else is not a catalog to replace a working
+ * copy with.
+ */
+const isPublishedModel = (value: unknown) => {
+  if (!isRecord(value) || !isRecordOrAbsent(value.limit) || !isRecordOrAbsent(value.cost)) {
+    return false
+  }
+
+  return (
+    (value.name === undefined || typeof value.name === 'string') &&
+    isNumberOrAbsent(value.limit?.context) &&
+    isNumberOrAbsent(value.limit?.output) &&
+    isNumberOrAbsent(value.cost?.input) &&
+    isNumberOrAbsent(value.cost?.output) &&
+    isNumberOrAbsent(value.cost?.cache_read) &&
+    isNumberOrAbsent(value.cost?.cache_write) &&
+    (value.modalities === undefined ||
+      (isRecord(value.modalities) &&
+        isTextList(value.modalities.input) &&
+        isTextList(value.modalities.output)))
+  )
+}
+
+const isPublishedProvider = (value: unknown) =>
+  isRecord(value) &&
+  (value.api === undefined || typeof value.api === 'string') &&
+  isRecord(value.models) &&
+  Object.values(value.models).every(isPublishedModel)
+
+/** Whether a served body is a catalog this app can read, in the types it reads it as. */
+export const isPublishedCatalog = (value: unknown): value is PublishedCatalog =>
+  isRecord(value) && Object.values(value).every(isPublishedProvider)
+
+/**
+ * models.dev writes `0` where a figure does not apply — a picture request has no window, a decision
+ * model no output budget. Taken literally it reaches the form as a limit the save rejects as
+ * non-positive, so it is read as the absence it means.
+ */
+const publishedLimit = (value: number | undefined) =>
+  value !== undefined && value > 0 ? value : noCatalogRef
+
+/** Hands out an offset per distinct value, so a figure published by 900 providers is stored once. */
+const poolOf = <T>() => {
+  const offsets = new Map<string, number>()
+  const values: T[] = []
+
+  return {
+    values,
+    ref(value: T) {
+      const key = JSON.stringify(value)
+      const known = offsets.get(key)
+
+      if (known !== undefined) {
+        return known
+      }
+
+      offsets.set(key, values.length)
+      values.push(value)
+
+      return values.length - 1
+    },
+  }
+}
+
+/**
+ * The published catalog reduced to what the form reads: limits, price and modalities per model, and
+ * each distinct value held once. The same model listed by forty gateways costs one listing.
+ */
+export const projectCatalog = (providers: PublishedCatalog): ModelCatalogPayload => {
+  const names = poolOf<string>()
+  const ids = poolOf<string>()
+  const limits = poolOf<number[]>()
+  const costs = poolOf<number[]>()
+  const modalities = poolOf<string[][]>()
+  const shipped: [string, string, number[]][] = []
+
+  for (const [providerId, provider] of Object.entries(providers)) {
+    const rows: number[] = []
+
+    for (const [modelId, model] of Object.entries(provider.models)) {
+      rows.push(
+        ids.ref(modelId),
+        model.name === undefined ? noCatalogRef : names.ref(model.name),
+        limits.ref([publishedLimit(model.limit?.context), publishedLimit(model.limit?.output)]),
+        model.cost
+          ? costs.ref([
+              model.cost.input ?? 0,
+              model.cost.output ?? 0,
+              model.cost.cache_read ?? 0,
+              model.cost.cache_write ?? 0,
+            ])
+          : noCatalogRef,
+        model.modalities === undefined
+          ? noCatalogRef
+          : modalities.ref([[...model.modalities.input], [...model.modalities.output]]),
+      )
+    }
+
+    shipped.push([providerId, provider.api ?? '', rows])
+  }
+
+  return {
+    n: names.values,
+    i: ids.values,
+    l: limits.values,
+    c: costs.values,
+    m: modalities.values,
+    p: shipped,
+  }
+}
 
 /**
  * The catalog as it ships: the same listings, but each repeated string, price and modality list is

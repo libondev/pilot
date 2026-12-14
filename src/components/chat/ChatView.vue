@@ -126,6 +126,15 @@ const { items: imageViewerItems } = provideImageViewer(imageViewer)
 // The reply being written has no finished row yet, so it rides as a synthetic last item.
 const streamingItem = { id: '__streaming__', kind: 'streaming' as const }
 
+/** The reply is still empty, so this is what says the request is alive — and when it is being repeated. */
+const waitingText = computed(() => {
+  const retrying = activeChat.value?.retrying
+
+  return retrying
+    ? t('chat.retrying', { attempt: retrying.attempt, attempts: retrying.attempts })
+    : t('chat.waiting')
+})
+
 const chatItems = computed(() => {
   const messages = activeChat.value?.session.messages ?? []
 
@@ -416,7 +425,7 @@ onMounted(() => {
             <PShimmerText
               v-else
               variant="tonic"
-              :text="t('chat.waiting')"
+              :text="waitingText"
               class="text-foreground-secondary text-sm flex!"
             />
 
@@ -454,17 +463,24 @@ onMounted(() => {
               />
             </div>
 
-            <PAlert v-if="item.stopped" variant="default" class="not-first:mbs-2">
-              {{ t('chat.stopped') }}
-            </PAlert>
-
-            <PAlert v-else-if="item.interrupted" variant="warning" class="not-first:mbs-2">
-              {{ t('chat.interrupted') }}
-            </PAlert>
-
-            <PAlert v-else-if="item.error" variant="error" class="not-first:mbs-2">
-              {{ errorText(item.error) }}
-            </PAlert>
+            <PAlert
+              v-if="item.stopped"
+              variant="default"
+              class="not-first:mbs-2"
+              :text="t('chat.stopped')"
+            />
+            <PAlert
+              v-else-if="item.error"
+              variant="error"
+              class="not-first:mbs-2"
+              :text="errorText(item.error)"
+            />
+            <PAlert
+              v-else-if="item.interrupted"
+              variant="warning"
+              class="not-first:mbs-2"
+              :text="t('chat.interrupted')"
+            />
 
             <template v-if="item.role === 'assistant'" #footer>
               <ChatFileChanges

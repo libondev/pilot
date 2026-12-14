@@ -110,14 +110,14 @@ const focusClass = 'appearance-none overflow-hidden bg-transparent p-0 outline-n
 
 const rootClass = computed(() => {
   if (thumb.value) {
-    return 'group/image relative block'
+    return 'group/image relative'
   }
 
   if (fill.value) {
     return 'group/image relative flex h-64 max-w-full items-center'
   }
 
-  return 'group/image relative inline-block max-w-full align-bottom'
+  return 'group/image relative inline-flex max-w-full align-bottom'
 })
 
 const buttonClass = computed(() => {
@@ -142,7 +142,7 @@ const imageClass = computed(() => {
   }
 
   if (fill.value) {
-    return 'block max-h-full w-auto max-w-full object-contain rounded-lg'
+    return 'block max-h-full w-auto max-w-full object-contain rounded-lg border'
   }
 
   return 'block h-auto max-h-64 w-auto max-w-full object-contain'
@@ -158,7 +158,7 @@ const placeholderClass = computed(() => {
 </script>
 
 <template>
-  <span :class="rootClass">
+  <div :class="rootClass">
     <button v-if="shown && !failed" type="button" :class="buttonClass" @click="open">
       <img
         :src="shown"
@@ -210,5 +210,5 @@ const placeholderClass = computed(() => {
         <ITablerCopy />
       </PButton>
     </div>
-  </span>
+  </div>
 </template>
