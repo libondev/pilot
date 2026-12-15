@@ -849,6 +849,19 @@ export const replaceToolImages = (
     return { ...found, images: pictures }
   })
 
+type UsageColumns = Pick<
+  MessageRow,
+  'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_write_tokens' | 'usage_totals'
+>
+
+const totalsOf = (row: UsageColumns): ChatUsageTotals =>
+  parseChatUsageTotals(row.usage_totals) ?? {
+    input: row.input_tokens ?? 0,
+    cacheRead: row.cache_read_tokens ?? 0,
+    cacheWrite: row.cache_write_tokens ?? 0,
+    output: row.output_tokens ?? 0,
+  }
+
 /**
  * Adds one billed call to a reply. The columns keep describing the conversation's last request; the
  * call lands in the totals, which is what a cost is computed from.
@@ -861,26 +874,13 @@ export const addMessageUsage = (messageId: string, call: ChatUsageRequest): bool
         `select input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, usage_totals
            from messages where id = ?`,
       )
-      .get(messageId) as
-      | {
-          input_tokens: number | null
-          output_tokens: number | null
-          cache_read_tokens: number | null
-          cache_write_tokens: number | null
-          usage_totals: string | null
-        }
-      | undefined
+      .get(messageId) as UsageColumns | undefined
 
     if (!row) {
       return false
     }
 
-    const base: ChatUsageTotals = parseChatUsageTotals(row.usage_totals) ?? {
-      input: row.input_tokens ?? 0,
-      cacheRead: row.cache_read_tokens ?? 0,
-      cacheWrite: row.cache_write_tokens ?? 0,
-      output: row.output_tokens ?? 0,
-    }
+    const base = totalsOf(row)
     const totals: ChatUsageTotals = {
       ...base,
       input: base.input + call.input,
@@ -935,32 +935,26 @@ export const listChatUsageRows = (): ChatUsageRow[] => {
   const rows = chatDatabase()
     .prepare(
       `select m.session_id, m.usage_totals, m.provider_id, m.model_id, s.title, s.archived_at,
-              s.created_at, s.updated_at
+              s.created_at, s.updated_at, m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_write_tokens
          from messages m
          join sessions s on s.id = m.session_id
-        where m.role = 'assistant' and m.finished = 1 and m.usage_totals is not null
+        where m.role = 'assistant' and m.finished = 1
+          and coalesce(m.usage_totals, m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_write_tokens) is not null
         order by m.session_id, m.seq`,
     )
-    .all() as {
+    .all() as (UsageColumns & {
     session_id: string
-    usage_totals: string | null
     provider_id: string | null
     model_id: string | null
     title: string
     archived_at: string | null
     created_at: string
     updated_at: string
-  }[]
+  })[]
 
   const out: ChatUsageRow[] = []
 
   for (const row of rows) {
-    const totals = parseChatUsageTotals(row.usage_totals)
-
-    if (!totals) {
-      continue
-    }
-
     out.push({
       id: row.session_id,
       archived: row.archived_at !== null,
@@ -968,13 +962,7 @@ export const listChatUsageRows = (): ChatUsageRow[] => {
       updatedAt: row.updated_at,
       title: row.title,
       model: { providerId: row.provider_id ?? '', modelId: row.model_id ?? '' },
-      values: {
-        input: totals.input,
-        output: totals.output,
-        cacheRead: totals.cacheRead,
-        cacheWrite: totals.cacheWrite,
-        ...(totals.requests ? { requests: totals.requests } : {}),
-      },
+      values: totalsOf(row),
     })
   }
 
