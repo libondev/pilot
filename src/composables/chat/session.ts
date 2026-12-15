@@ -1184,6 +1184,7 @@ export const createChatSession = () => {
       const nextEffort = rememberedChatEffort(model)
 
       if (draft.value) {
+        takePendingSave()
         // A draft stores no session; the draft row is kept in sync so leaving keeps the chosen model
         state.value = { ...current, session: { ...current.session, model, effort: nextEffort } }
         void api.chat
@@ -1247,6 +1248,7 @@ export const createChatSession = () => {
       },
     }
 
+    takePendingSave()
     void setSetting('chatAgent', next ?? '')
     // Written now rather than with the next keystroke: a pick is all this draft may ever hold
     void api?.chat
