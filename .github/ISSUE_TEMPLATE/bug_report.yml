@@ -1,0 +1,38 @@
+name: Bug report
+description: Report something that went wrong in Pilot.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Pilot version
+      description: For a local build, include the commit if you know it.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and version
+      placeholder: Windows 11, macOS 15 (Apple silicon), or Ubuntu 24.04
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the provider and model if the problem depends on them. Leave out API keys and private content.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: If you include logs or screenshots, remove secrets and private workspace details first.
+    validations:
+      required: true
