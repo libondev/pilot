@@ -124,6 +124,18 @@ create table if not exists reply_variants (
   primary key (session_id, prompt_id, variant_index)
 ) strict;
 
+-- The same reply id survives a version switch. Each inherited version can accrue new requests.
+create table if not exists copied_usage (
+  message_id    text not null references messages (id) on delete cascade,
+  variant_index integer not null,
+  input         integer not null,
+  output        integer not null,
+  cache_read    integer not null,
+  cache_write   integer not null,
+  request_count integer not null,
+  primary key (message_id, variant_index)
+) strict;
+
 -- Picture bytes, keyed by the part that names them: the parts JSON is rewritten whole on every snapshot.
 -- A copy keeps the part ids.
 create table if not exists message_images (

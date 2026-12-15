@@ -24,6 +24,10 @@ const {
   addChatContainerRoot,
   addMessageUsage,
   autoTitleChatSession,
+  beginRegenerateRun,
+  beginContinueRun,
+  duplicateSession,
+  switchReplyVariant,
   finishRun,
   pruneChatDrafts,
   readChatDraft,
@@ -100,6 +104,73 @@ it('includes legacy token columns and prefers complete totals when present', () 
     cacheWrite: 2,
   })
   expect(rows.find((row) => row.id === current.id)?.values.input).toBe(30)
+})
+
+const usageFor = (id: string) => listChatUsageRows().filter((row) => row.id === id)
+
+it('counts every generated answer once across switches and excludes inherited versions in a fork', () => {
+  const first = { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 120 }
+  const second = { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12 }
+  const { id, replyId } = usageSession(first)
+  const regenerate = (sessionId: string) => {
+    const runId = randomUUID()
+    beginRegenerateRun({ sessionId, runId })
+    finishRun({
+      runId,
+      outcome: 'done',
+      usage: { ...second, totals: second },
+      parts: [{ type: 'text', text: 'Again', id: randomUUID() }],
+    })
+  }
+
+  regenerate(id)
+  const inputs = () =>
+    usageFor(id)
+      .map((row) => row.values.input)
+      .sort((a, b) => a - b)
+  expect(inputs()).toEqual([10, 100])
+  switchReplyVariant({ sessionId: id, messageId: replyId, direction: -1 })
+  expect(inputs()).toEqual([10, 100])
+  const fork = duplicateSession({ sourceId: id, newId: randomUUID() })
+  expect(usageFor(fork)).toEqual([])
+  const copied = readChatSession(fork)!.messages.at(-1)!
+  expect(copied.usage?.input).toBe(100)
+  switchReplyVariant({ sessionId: fork, messageId: copied.id, direction: 1 })
+  expect(usageFor(fork)).toEqual([])
+  regenerate(fork)
+  expect(usageFor(fork).map((row) => row.values.input)).toEqual([10])
+  expect(inputs()).toEqual([10, 100])
+})
+
+it('bills only new requests when continuing or redrawing a copied reply', () => {
+  const first = { input: 100, output: 20, cacheRead: 4, cacheWrite: 3, totalTokens: 127 }
+  const { id } = usageSession({ ...first, totals: { ...first, requests: [first] } })
+  const fork = duplicateSession({ sourceId: id, newId: randomUUID() })
+  const runId = randomUUID()
+  const { replyId } = beginContinueRun({ sessionId: fork, runId })
+  const next = { input: 12, output: 5, cacheRead: 3, cacheWrite: 1, totalTokens: 21 }
+  finishRun({
+    runId,
+    outcome: 'done',
+    parts: [{ type: 'text', text: 'Continued', id: randomUUID() }],
+    usage: {
+      ...next,
+      totals: { input: 112, output: 25, cacheRead: 7, cacheWrite: 4, requests: [first, next] },
+    },
+  })
+  const redraw = { ...next, model: { providerId: 'image', modelId: 'paint' } }
+  addMessageUsage(replyId, redraw)
+  expect(usageFor(fork).map((row) => row.values)).toEqual([
+    {
+      input: 24,
+      output: 10,
+      cacheRead: 6,
+      cacheWrite: 2,
+      requests: [next, redraw],
+    },
+  ])
+  const nested = duplicateSession({ sourceId: fork, newId: randomUUID() })
+  expect(usageFor(nested)).toEqual([])
 })
 
 it('replaces a generated picture everywhere it is referenced', () => {

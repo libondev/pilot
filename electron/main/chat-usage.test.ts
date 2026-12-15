@@ -23,6 +23,15 @@ const messageWith = (usage: Partial<AssistantMessage['usage']>): AssistantMessag
 
 const fixed = { systemPrompt: 1000, skills: 200, tools: 500 }
 
+it('carries legacy counters into a continuation before subtracting inherited usage', () => {
+  const usage = replyUsageOf({
+    earlier: { input: 100, output: 20, cacheRead: 3, cacheWrite: 4, totalTokens: 127 },
+    totals: { input: 10, output: 2, cacheRead: 0, cacheWrite: 1 },
+    requests: 1,
+  })
+  expect(usage?.totals).toEqual({ input: 110, output: 22, cacheRead: 3, cacheWrite: 5 })
+})
+
 describe('replyUsageOf', () => {
   it('keeps the last measured request when a later aborted round reported zero usage', () => {
     const measured = messageWith({
