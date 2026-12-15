@@ -23,9 +23,16 @@ const messageWith = (usage: Partial<AssistantMessage['usage']>): AssistantMessag
 
 const fixed = { systemPrompt: 1000, skills: 200, tools: 500 }
 
-it('carries legacy counters into a continuation before subtracting inherited usage', () => {
+it("adds a continuation's earlier totals to the new turn's totals", () => {
   const usage = replyUsageOf({
-    earlier: { input: 100, output: 20, cacheRead: 3, cacheWrite: 4, totalTokens: 127 },
+    earlier: {
+      input: 100,
+      output: 20,
+      cacheRead: 3,
+      cacheWrite: 4,
+      totalTokens: 127,
+      totals: { input: 100, output: 20, cacheRead: 3, cacheWrite: 4 },
+    },
     totals: { input: 10, output: 2, cacheRead: 0, cacheWrite: 1 },
     requests: 1,
   })

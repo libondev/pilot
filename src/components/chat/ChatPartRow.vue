@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ChatApprovalDecision, ChatPart } from '../../../shared/chat/chat.js'
 import PCodeBlock from 'pxd/components/code-block'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import ITablerBrain from '~icons/tabler/brain'
 import { codemodeName } from '../../../shared/tools/codemode.js'
 import { pictureToolOf } from '../../../shared/tools/generate-image.js'
@@ -75,7 +75,7 @@ const noticeText = (part: NoticePart) => {
 }
 
 // A second click is dropped here instead of racing the answer the first one is still sending
-const answering = ref(false)
+const answering = shallowRef(false)
 
 const answer = (decision: ChatApprovalDecision, remember: boolean) => {
   const pending = approval.value

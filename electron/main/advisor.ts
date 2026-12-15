@@ -68,7 +68,7 @@ const systemPromptOf = (roots: readonly NamedRoot[], agent?: Agent | null) => {
   const instructions = agent?.prompt.trim()
 
   return [
-    'You are an advisor consulted by another model that is working in the conversation below. You see the whole conversation as it stands, including every tool call and its result. You have no tools and cannot act: the working model applies whatever you answer.',
+    'You are an advisor consulted by another model that is working in the conversation below. You see the recent turns of that conversation, including every tool call and its result. You have no tools and cannot act: the working model applies whatever you answer.',
     'Answer with a decision rather than a survey — what to do next, what the working model is missing, which assumption is wrong. Cite paths and line numbers when they matter. If the work is sound, say so in a sentence and name the one thing most likely to break it.',
     'Be brief: your answer is pasted back into that conversation as a tool result, not read as an essay.',
     instructions

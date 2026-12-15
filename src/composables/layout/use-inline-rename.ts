@@ -1,4 +1,4 @@
-import { nextTick, ref, shallowRef, watch } from 'vue'
+import { nextTick, shallowRef, watch } from 'vue'
 
 /** The state behind renaming a row in place; what a rename commits is the caller's knowledge. */
 export const useInlineRename = (options: {
@@ -7,8 +7,8 @@ export const useInlineRename = (options: {
   /** Applies the new name. Only called with a non-empty, changed one. */
   commit: (value: string, next: string) => void
 }) => {
-  const renaming = ref('')
-  const renameText = ref('')
+  const renaming = shallowRef('')
+  const renameText = shallowRef('')
   const renameInput = shallowRef<HTMLInputElement | null>(null)
 
   const beginRename = (value: string) => {

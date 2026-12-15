@@ -1,4 +1,5 @@
 import type { WorkspaceRoot } from './chat.js'
+import { parse, type ParseError } from 'jsonc-parser'
 import { realpathSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { isRecord } from '../core/guards.js'
@@ -52,7 +53,14 @@ export const parseWorkspaceRoots = (value: unknown): WorkspaceRoot[] => {
  */
 export const readWorkspaceRoots = (file: string): WorkspaceRoot[] | null => {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    const errors: ParseError[] = []
+    // VS Code writes .code-workspace as JSONC: comments and trailing commas are part of the format
+    const parsed: unknown = parse(readFileSync(file, 'utf8'), errors, { allowTrailingComma: true })
+
+    if (errors.length) {
+      return null
+    }
+
     const folders = isRecord(parsed) && Array.isArray(parsed.folders) ? parsed.folders : []
 
     return parseWorkspaceRoots(folders).map((root) => ({

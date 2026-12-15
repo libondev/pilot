@@ -4,7 +4,7 @@ import type {
   ModelProviderTestResult,
 } from '../../../shared/providers/model-provider-schema.js'
 import type { DeepReadonly } from 'vue'
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, shallowRef } from 'vue'
 import ITablerLoader from '~icons/tabler/loader'
 import ITablerPlugConnected from '~icons/tabler/plug-connected'
 import ITablerPlugConnectedX from '~icons/tabler/plug-connected-x'
@@ -32,8 +32,8 @@ const {
   setProviderDisabled,
 } = useModelProviders()
 
-const editorOpen = ref(false)
-const editing = ref<ProviderView | null>(null)
+const editorOpen = shallowRef(false)
+const editing = shallowRef<ProviderView | null>(null)
 
 const keyLost = (provider: ProviderView) =>
   provider.auth === 'api-key' && Boolean(provider.credentialId) && !credentialOf(provider)
@@ -62,7 +62,7 @@ const openEdit = (provider: ProviderView) => {
 /** Absent means enabled; flipping the flag goes through its own channel. */
 const isDisabled = (provider: ProviderView) => provider.disabled === true
 
-const actionError = ref('')
+const actionError = shallowRef('')
 
 const toggle = async (provider: ProviderView, value: unknown) => {
   if (typeof value !== 'boolean') {
@@ -83,7 +83,7 @@ const toggle = async (provider: ProviderView, value: unknown) => {
 // target. Kept past close for the leave transition; only the fields the copy needs.
 type RemovingProvider = { id: string; name: string }
 
-const removing = ref<RemovingProvider | null>(null)
+const removing = shallowRef<RemovingProvider | null>(null)
 
 const confirmRemove = async () => {
   const provider = removing.value

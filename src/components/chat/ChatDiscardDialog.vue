@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { GitUnstaged } from '../../../shared/git/changes.js'
 import type { ActionContext } from '../../actions/types.js'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, shallowRef } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
@@ -16,10 +16,10 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-const preview = ref<GitUnstaged | null>(null)
-const loading = ref(false)
-const discarding = ref(false)
-const failure = ref('')
+const preview = shallowRef<GitUnstaged | null>(null)
+const loading = shallowRef(false)
+const discarding = shallowRef(false)
+const failure = shallowRef('')
 
 const total = computed(() => preview.value?.files ?? 0)
 

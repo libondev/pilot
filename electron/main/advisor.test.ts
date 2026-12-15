@@ -130,10 +130,12 @@ describe('runAdvisor', () => {
     })
 
     expect(sentReasoning).toBeUndefined()
-    expect(sentModel?.samplingParamsByThinkingLevel).toBeUndefined()
+    expect((sentModel as { compat?: { thinkingFormat?: string } })?.compat?.thinkingFormat).toBe(
+      'qwen',
+    )
   })
 
-  it('uses the model defaultThinkingLevel and preserves samplingParamsByThinkingLevel', async () => {
+  it('uses the model defaultThinkingLevel and keeps the model compat', async () => {
     const runtime = createModelRuntime(
       [
         {
@@ -185,7 +187,9 @@ describe('runAdvisor', () => {
     })
 
     expect(sentReasoning).toBe('high')
-    expect(sentModel?.samplingParamsByThinkingLevel).toBeDefined()
+    expect((sentModel as { compat?: { thinkingFormat?: string } })?.compat?.thinkingFormat).toBe(
+      'qwen',
+    )
   })
 
   it('prefers an explicit saved effort over defaultThinkingLevel', async () => {
@@ -241,7 +245,9 @@ describe('runAdvisor', () => {
     })
 
     expect(sentReasoning).toBe('max')
-    expect(sentModel?.samplingParamsByThinkingLevel).toBeDefined()
+    expect((sentModel as { compat?: { thinkingFormat?: string } })?.compat?.thinkingFormat).toBe(
+      'qwen',
+    )
   })
 
   it('retries once with a wrap-up reminder when the first reply hits length with no text', async () => {

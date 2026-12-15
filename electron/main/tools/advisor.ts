@@ -2,9 +2,9 @@ import { object, string } from 'zod'
 import { defineTool } from './define.js'
 
 /**
- * The escalation tool: a stronger model reads this conversation and answers one question. It is off
- * by default because every call pays for the whole transcript again, and the timing is the model's
- * to judge — nothing here can force or limit how often it asks.
+ * The escalation tool: a stronger model reads the recent turns of this conversation and answers one
+ * question. It is off by default because every call pays for the transcript again, and the timing is
+ * the model's to judge — nothing here can force or limit how often it asks.
  */
 
 const advisorName = 'advisor'
@@ -15,13 +15,13 @@ export const advisorModule = defineTool({
   group: 'chat',
   defaultMode: 'off',
   description: [
-    'Use `advisor` when a decision is expensive to get wrong: before committing to a plan on a multi-step task, when an error keeps repeating, or before saying the work is finished.',
-    'It reads the recent turns of this conversation, tool calls and results included, and answers with advice only — it cannot run tools, edit files or reach the user. Ask one concrete question.',
-    'Skip it for small or routine steps: each call sends the whole transcript again.',
+    'Use `advisor` proactively when a decision is expensive to get wrong: before committing to a plan on a multi-step task, after two failed attempts at the same problem, when you are guessing about requirements or design, or before saying a multi-step task is finished.',
+    'It reads the recent turns of this conversation, tool calls and results included, and answers with advice only — it cannot run tools, edit files or reach the user. Ask one concrete, self-contained question; it may not see turns older than what it was given.',
+    'Use it at most a couple of times per task, and skip it for small or routine steps.',
   ].join(' '),
   schema: object({
     question: string().describe(
-      'What you want reviewed or decided, and why it is not obvious. The advisor already sees this conversation, so do not repeat it.',
+      'What you want reviewed or decided, and why it is not obvious. The advisor already sees the recent turns of this conversation, so do not repeat them; include any older facts the question relies on.',
     ),
   }),
   execute: async (params, host, { signal }) => {

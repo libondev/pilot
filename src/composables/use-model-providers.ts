@@ -4,7 +4,7 @@ import type {
   ModelProvidersState,
   ProviderDraft,
 } from '../../shared/providers/model-provider-schema.js'
-import { computed, onScopeDispose, readonly, ref } from 'vue'
+import { computed, onScopeDispose, readonly, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorText } from '../i18n/errors.js'
 import { whenApi, withApi } from '../ipc/action.js'
@@ -15,11 +15,11 @@ import { electronApi as api } from '../ipc/electron-api.js'
 export const useModelProviders = () => {
   const { t } = useI18n()
 
-  const providers = ref<ModelProvider[]>([])
-  const credentials = ref<Record<string, CredentialInfo>>({})
-  const availability = ref<ProtectorAvailability>({ available: true })
-  const error = ref('')
-  const loading = ref(false)
+  const providers = shallowRef<ModelProvider[]>([])
+  const credentials = shallowRef<Record<string, CredentialInfo>>({})
+  const availability = shallowRef<ProtectorAvailability>({ available: true })
+  const error = shallowRef('')
+  const loading = shallowRef(false)
 
   /**
    * The saved key metadata for a provider; `credentialId` names the entry, and a provider without one has

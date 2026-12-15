@@ -7,7 +7,7 @@ import type {
 import type { ModelCostRates } from '../../../shared/providers/model-catalog.js'
 import type { MaybeRefOrGetter } from 'vue'
 import { isNil } from 'pxd/utils/is'
-import { computed, ref, toValue } from 'vue'
+import { computed, shallowRef, toValue } from 'vue'
 import {
   modelValueOf,
   promptTokensOf,
@@ -110,7 +110,12 @@ export const useChatContext = (
       return undefined
     }
 
-    const totals = measured.totals ?? measured
+    const totals = measured.totals
+
+    if (!totals) {
+      return undefined
+    }
+
     const prompt = promptTokensOf(totals)
 
     if (prompt <= 0) {
@@ -127,8 +132,8 @@ export const useChatContext = (
   })
 
   // Each reply remembers the model that wrote it, so a conversation that switched models is priced
-  // per reply. A saved price wins, else the catalog. A row from before the model was stored is free.
-  const catalogCosts = ref(new Map<string, ModelCostRates>())
+  // per reply. A saved price wins, else the catalog.
+  const catalogCosts = shallowRef(new Map<string, ModelCostRates>())
   const lookedUp = new Set<string>()
 
   const costKey = (model: ChatModelRef) => modelValueOf(model)
@@ -148,7 +153,7 @@ export const useChatContext = (
     }
 
     return source.messages.reduce((total, message) => {
-      const totals = message.usage?.totals ?? message.usage
+      const totals = message.usage?.totals
       const model = message.model
 
       if (!totals || !model) {

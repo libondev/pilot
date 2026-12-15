@@ -19,7 +19,7 @@ import type {
 } from '../../../shared/chat/chat.js'
 import { isNil } from 'pxd/utils/is'
 import { escapePlainTextAsHtml, mentionHtmlToText } from 'pxd/utils/mention-html'
-import { computed, readonly, ref, shallowRef, watch } from 'vue'
+import { computed, readonly, shallowRef, watch } from 'vue'
 import {
   clampEffortLevel,
   defaultChatEffort,
@@ -158,22 +158,22 @@ export const createChatSession = () => {
     { flush: 'sync' },
   )
   /** The open conversation has no stored session yet; its first message creates one. */
-  const draft = ref(false)
-  const loading = ref(false)
+  const draft = shallowRef(false)
+  const loading = shallowRef(false)
   /** A draft is being moved to another workspace, so its id must not be sent yet. */
-  const switching = ref(false)
+  const switching = shallowRef(false)
   /** A stop was sent and its end has not reached this page yet. */
-  const stopping = ref(false)
-  const stopMode = ref<ChatAbortMode>('now')
+  const stopping = shallowRef(false)
+  const stopMode = shallowRef<ChatAbortMode>('now')
   // A failure of the call itself (transport, IPC), not of the run: the run reports inside `state`.
-  const error = ref('')
-  const composerText = ref('')
+  const error = shallowRef('')
+  const composerText = shallowRef('')
   /** The box's mention HTML, chips included; `composerText` is what it converts to. */
-  const composerHtml = ref('')
-  const composerImages = ref<readonly ChatAttachment[]>([])
-  const composerEdit = ref<{ messageId: string } | undefined>()
+  const composerHtml = shallowRef('')
+  const composerImages = shallowRef<readonly ChatAttachment[]>([])
+  const composerEdit = shallowRef<{ messageId: string } | undefined>()
   /** The conversation reported to the main process as on screen; `state` outlives navigation. */
-  const focusedId = ref<string | null>(null)
+  const focusedId = shallowRef<string | null>(null)
 
   // The newest open wins: a slow reply must not replace the conversation the user switched to.
   let openGeneration = 0

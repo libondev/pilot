@@ -111,6 +111,7 @@ const api: ElectronApi = {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   browser: {
     current: () => invoke<BrowserPanelState>(ipcChannels.browser.current),
+    open: () => invoke<BrowserPanelState>(ipcChannels.browser.open),
     go: (url: string, options?: { own?: boolean }) =>
       invoke<BrowserPanelState>(ipcChannels.browser.go, url, options),
     back: () => invoke<BrowserPanelState>(ipcChannels.browser.back),

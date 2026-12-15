@@ -1,10 +1,10 @@
-import { readonly, ref } from 'vue'
+import { readonly, shallowRef } from 'vue'
 
 /** A list produced per scope, where a read for a scope already left may land after its replacement. */
 export const createScopedList = <T, K = readonly string[]>(
   load: (key: K) => Promise<readonly T[]>,
 ) => {
-  const rows = ref<readonly T[]>([])
+  const rows = shallowRef<readonly T[]>([])
   let generation = 0
 
   const read = async (key: K) => {

@@ -9,7 +9,7 @@ import type {
 } from '../../../shared/providers/model-provider-schema.js'
 import type { Diagnostic } from '@codemirror/lint'
 import type { DeepReadonly } from 'vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import {
   defaultImageApiFor,
@@ -56,17 +56,17 @@ const { t } = useI18n()
 const protocolLabel = useProtocolLabel()
 
 const draft = ref<ProviderDraft>(emptyDraft())
-const presetId = ref('custom')
-const removeKey = ref(false)
-const saving = ref(false)
-const error = ref('')
+const presetId = shallowRef('custom')
+const removeKey = shallowRef(false)
+const saving = shallowRef(false)
+const error = shallowRef('')
 
-const modelRows = ref<InstanceType<typeof ProviderModelRows> | null>(null)
+const modelRows = shallowRef<InstanceType<typeof ProviderModelRows> | null>(null)
 
-const remoteModels = ref<RemoteModel[]>([])
-const remoteLoading = ref(false)
-const remoteWarning = ref('')
-const remoteError = ref('')
+const remoteModels = shallowRef<RemoteModel[]>([])
+const remoteLoading = shallowRef(false)
+const remoteWarning = shallowRef('')
+const remoteError = shallowRef('')
 
 // A reset or a changed endpoint invalidates whatever request is still in flight.
 let remoteRequest = 0
@@ -112,7 +112,7 @@ const imageApiOptions = computed(() =>
 /** Only an image model reads the image API, so the field stays out of a provider that has none. */
 const hasImageModel = computed(() => draft.value.models.some((model) => model.type === 'image'))
 
-const headersText = ref('')
+const headersText = shallowRef('')
 
 // Locale-independent on purpose, same reason as the thinking placeholder
 const headersPlaceholder = '{"X-Api-Version": "2024-06-01"}'

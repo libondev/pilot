@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { electronApi } from '../../ipc/electron-api.js'
 import { isAttachableImage } from './attachments.js'
 
@@ -14,7 +14,7 @@ const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes('Fil
 /** A picture drops in as itself, anything else as a mention: the same split a paste makes. */
 export const useChatDrop = ({ disabled, addImages, addPaths }: ChatDropContext) => {
   // Drops are counted rather than flagged: every child the pointer crosses sends its own enter/leave
-  const dragDepth = ref(0)
+  const dragDepth = shallowRef(0)
   const dragActive = computed(() => dragDepth.value > 0)
 
   const onDragEnter = (event: DragEvent) => {

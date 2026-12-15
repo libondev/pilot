@@ -28,10 +28,10 @@ const toggle = () => emit('update:open', !props.open)
 </script>
 
 <template>
-  <details class="w-full" :open="detailsOpen" @toggle="onDetailsToggle">
+  <details class="w-full chat-fold" :open="detailsOpen" @toggle="onDetailsToggle">
     <summary
-      class="gap-2 flex w-max cursor-pointer touch-manipulation list-none appearance-none items-center self-focus-ring bg-background-100 text-foreground-secondary outline-none select-none hover:text-foreground motion-safe:transition-colors"
-      :class="[summaryClass, sticky && 'sticky top-2 z-1']"
+      class="gap-2 flex min-h-5 cursor-pointer touch-manipulation list-none appearance-none items-center self-focus-ring bg-background-100 text-foreground-secondary outline-none select-none hover:text-foreground motion-safe:transition-colors"
+      :class="[summaryClass, sticky && 'sticky top-4 z-1']"
       @click.prevent="toggle"
     >
       <slot name="icon" />
@@ -41,7 +41,7 @@ const toggle = () => emit('update:open', !props.open)
       <slot name="meta" />
 
       <ITablerChevronRight
-        class="ms-auto size-em shrink-0 opacity-60 motion-safe:transition-transform"
+        class="size-em shrink-0 opacity-60 motion-safe:transition-transform -mbs-px"
         :class="{ 'rotate-90': isOpen }"
       />
     </summary>
@@ -57,3 +57,17 @@ const toggle = () => emit('update:open', !props.open)
     </div>
   </details>
 </template>
+
+<style>
+.chat-fold[open] .sticky::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -0.5rem;
+  width: 60rem;
+  height: 200%;
+  z-index: -1;
+  transform: translateY(-65%);
+  background-color: var(--color-background-100);
+}
+</style>

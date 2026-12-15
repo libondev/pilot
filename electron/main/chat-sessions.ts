@@ -97,7 +97,7 @@ import { findProviderModel } from '../../shared/providers/model-runtime.js'
 import { generateImageParamsOf } from '../../shared/tools/generate-image-params.js'
 import { pictureToolOf } from '../../shared/tools/generate-image.js'
 import { agentFor } from './agents.js'
-import { closeTabsOfSession } from './browser/index.js'
+import { closeTabsOfSession, pushState } from './browser/index.js'
 import { answerApproval } from './chat-approval.js'
 import { answerLimit } from './chat-limits.js'
 import { answerQuestion } from './chat-questions.js'
@@ -1542,6 +1542,7 @@ export const registerChatSessions = () => {
   // Reported on navigation only, and a lost report is corrected by the next one, so it needs no reply
   ipcMain.on(ipcChannels.chat.setActive, (event, value: unknown) => {
     setActiveSession(event.sender.id, typeof value === 'string' ? value : null)
+    pushState()
   })
 
   ipcMain.handle(ipcChannels.chat.draft, (_event, value: unknown) => {

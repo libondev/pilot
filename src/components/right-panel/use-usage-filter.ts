@@ -1,40 +1,47 @@
 import type { ChatUsageOverviewSession } from '../../../shared/chat/chat.js'
 import type { Ref } from 'vue'
-import { computed, ref, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 
 /** The graph matches its cells by local `YYYY-MM-DD`, so timestamps must be bucketed the same way. */
-export const dayOf = (value: string) => {
-  const date = new Date(value)
-
-  if (Number.isNaN(date.getTime())) {
-    return value.slice(0, 10)
-  }
-
+const dayKeyOf = (date: Date) => {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
 
   return `${date.getFullYear()}-${month}-${day}`
 }
 
-const rangeDays = { '7d': 7, '30d': 30, '90d': 90 } as const
+export const dayOf = (value: string) => {
+  const date = new Date(value)
+
+  return Number.isNaN(date.getTime()) ? value.slice(0, 10) : dayKeyOf(date)
+}
+
+const rangeDays = { '7d': 7, '30d': 30, '90d': 90, '180d': 180 } as const
+
+export const dayWindow = (days: number) => {
+  const end = new Date()
+  end.setHours(0, 0, 0, 0)
+  const start = new Date(end)
+  start.setDate(start.getDate() - (days - 1))
+
+  return { start: dayKeyOf(start), end: dayKeyOf(end) }
+}
 
 export const useUsageFilter = (sessions: Ref<ChatUsageOverviewSession[]>) => {
-  const range = ref<keyof typeof rangeDays | 'all'>('all')
-  const selectedDay = ref('')
-  const graphKey = ref(0)
+  const range = shallowRef<keyof typeof rangeDays>('180d')
+  const selectedDay = shallowRef('')
+  const graphKey = shallowRef(0)
+
+  const bounds = computed(() => dayWindow(rangeDays[range.value]))
 
   const visible = computed(() => {
-    const current = range.value
+    const { start, end } = bounds.value
 
-    if (current === 'all') {
-      return sessions.value
-    }
+    return sessions.value.filter((entry) => {
+      const day = dayOf(entry.createdAt)
 
-    const limit = new Date()
-    limit.setDate(limit.getDate() - rangeDays[current] + 1)
-    const since = dayOf(limit.toISOString())
-
-    return sessions.value.filter((entry) => dayOf(entry.createdAt) >= since)
+      return day >= start && day <= end
+    })
   })
 
   const toggleDay = (date: string) => {

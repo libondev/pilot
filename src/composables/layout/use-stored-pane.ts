@@ -1,5 +1,5 @@
 import { isNil } from 'pxd/utils/is'
-import { onScopeDispose, ref, watch } from 'vue'
+import { onScopeDispose, shallowRef, watch } from 'vue'
 import { settings } from '../../settings/schema.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 
@@ -25,9 +25,9 @@ export const useStoredPane = (options: {
   const foldKey = options.foldKey
 
   // Kept apart from `sizes`: a fold zeroes the group size, and unfolding restores this width
-  const width = ref(storedWidth > 0 ? storedWidth : fallback)
-  const collapsed = ref(foldKey ? appSettings.value[foldKey] : true)
-  const sizes = ref(toSizes(width.value))
+  const width = shallowRef(storedWidth > 0 ? storedWidth : fallback)
+  const collapsed = shallowRef(foldKey ? appSettings.value[foldKey] : true)
+  const sizes = shallowRef(toSizes(width.value))
 
   // The width is the reader's: only the pane's own floor is enforced. A narrow window squeezes the
   // middle column instead, because clamping here would undo the width just dragged and saved.

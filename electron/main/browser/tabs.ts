@@ -161,7 +161,7 @@ export const tabState = (tab: Tab) => {
   }
 }
 
-const stateOf = (tab: Tab): BrowserTabState => {
+const stateOf = (tab: Tab, activeSessionId: string | null): BrowserTabState => {
   const contents = liveContents(tab)
 
   return {
@@ -172,15 +172,30 @@ const stateOf = (tab: Tab): BrowserTabState => {
     loading: contents ? contents.isLoading() : Boolean(tab.attaching),
     canGoBack: contents ? contents.navigationHistory.canGoBack() : false,
     canGoForward: contents ? contents.navigationHistory.canGoForward() : false,
-    shared: tab.sessionId !== panelSession,
+    listed: tab.listed,
+    shared: tab.sessionId !== panelSession && tab.sessionId === activeSessionId,
   }
 }
 
-const panelState = (): BrowserPanelState => ({
-  active: selected,
-  canShare: Boolean(host && !host.isDestroyed() && activeSessionOf(host.webContents.id)),
-  tabs: [...tabs.values()].filter((tab) => !tab.window).map((tab) => stateOf(tab)),
-})
+const activeSessionOfHost = () => {
+  if (!host || host.isDestroyed() || host.webContents.isDestroyed()) {
+    return null
+  }
+
+  return activeSessionOf(host.webContents.id)
+}
+
+const panelState = (): BrowserPanelState => {
+  const activeSessionId = activeSessionOfHost()
+
+  return {
+    active: selected,
+    canShare: Boolean(activeSessionId),
+    tabs: [...tabs.values()]
+      .filter((tab) => !tab.window)
+      .map((tab) => stateOf(tab, activeSessionId)),
+  }
+}
 
 export const pushState = () => {
   if (host && !host.isDestroyed() && !host.webContents.isDestroyed()) {
@@ -357,7 +372,7 @@ const forgetTab = (tab: Tab) => {
   }
 
   if (selected === tab.id) {
-    selected = [...tabs.values()].find((entry) => !entry.window)?.id ?? null
+    selected = [...tabs.values()].find((entry) => !entry.window && entry.listed)?.id ?? null
     pushState()
   }
 }
@@ -379,14 +394,53 @@ const destroyTab = (tab: Tab) => {
 
 // Keep at most maxTabsPerSession active panel tabs per conversation, evicting the oldest unused one.
 const enforceLimit = (sessionId: string) => {
-  const mine = [...tabs.values()].filter((tab) => tab.sessionId === sessionId && !tab.window)
+  if (sessionId === panelSession) {
+    return
+  }
 
-  for (const tab of mine
+  const mine = [...tabs.values()].filter((tab) => tab.sessionId === sessionId && !tab.window)
+  const evicted = mine
     .sort((a, b) => a.touchedAt - b.touchedAt)
-    .slice(0, Math.max(0, mine.length - maxTabsPerSession))) {
+    .slice(0, Math.max(0, mine.length - maxTabsPerSession))
+
+  for (const tab of evicted) {
     destroyTab(tab)
     forgetTab(tab)
   }
+
+  if (evicted.length > 0) {
+    pushState()
+  }
+}
+
+const reassignTab = (tab: Tab, sessionId: string) => {
+  const previous = tab.sessionId
+
+  if (previous === sessionId) {
+    return
+  }
+
+  tab.sessionId = sessionId
+
+  if (activeBySession.get(previous) === tab.id) {
+    const next = [...tabs.values()].find((entry) => entry !== tab && entry.sessionId === previous)
+
+    if (next) {
+      activeBySession.set(previous, next.id)
+    } else {
+      activeBySession.delete(previous)
+    }
+  }
+
+  if (sessionId === panelSession) {
+    return
+  }
+
+  if (!activeBySession.has(sessionId)) {
+    activeBySession.set(sessionId, tab.id)
+  }
+
+  enforceLimit(sessionId)
 }
 
 const guardContents = (tab: Tab) => {
@@ -484,12 +538,13 @@ const wire = (tab: Tab) => {
 
 const adopt = (
   sessionId: string,
-  options: { id?: string; active: boolean; window?: BrowserWindowType },
+  options: { id?: string; active: boolean; listed?: boolean; window?: BrowserWindowType },
 ) => {
   const id = options.id?.trim() || `t${++counter}`
   const tab: Tab = {
     id,
     sessionId,
+    listed: options.listed ?? false,
     ...(options.window ? { window: options.window } : {}),
     popups: [],
     refused: '',
@@ -520,7 +575,7 @@ const adopt = (
   return tab
 }
 
-const createTab = async (options: { sessionId: string; id?: string }) => {
+const createTab = async (options: { sessionId: string; id?: string; listed?: boolean }) => {
   const wanted = options.id?.trim()
 
   if (wanted && tabs.has(wanted)) {
@@ -529,7 +584,11 @@ const createTab = async (options: { sessionId: string; id?: string }) => {
     )
   }
 
-  const tab = adopt(options.sessionId, { id: wanted, active: true })
+  const tab = adopt(options.sessionId, {
+    id: wanted,
+    active: true,
+    ...(options.listed ? { listed: true } : {}),
+  })
 
   try {
     await waitForGuest(tab)
@@ -595,6 +654,8 @@ export const showTab = (sessionId: string, id?: string) => {
   }
 
   selectPanelTab(tab.id)
+
+  tab.listed = true
 
   const target = resolveHost()
 
@@ -687,14 +748,9 @@ export const newTab = async (input: { sessionId: string; id?: string; url?: stri
 }
 
 export const selectTab = (sessionId: string, id: string) => {
-  const tab = targetOf(sessionId, id)
+  targetOf(sessionId, id)
 
   activeBySession.set(sessionId, id)
-
-  if (!tab.window) {
-    selectPanelTab(id)
-    pushState()
-  }
 
   return openTabs(sessionId)
 }
@@ -724,6 +780,7 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
     if (current && !current.window && current.sessionId === panelSession) {
       current.touchedAt = Date.now()
       await waitForGuest(current)
+      current.listed = true
 
       return current
     }
@@ -736,19 +793,35 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
     if (reusable) {
       reusable.touchedAt = Date.now()
       await waitForGuest(reusable)
+      reusable.listed = true
 
       return reusable
     }
 
-    return createTab({ sessionId: panelSession })
+    return createTab({ sessionId: panelSession, listed: true })
   }
 
   ipcMain.handle(ipcChannels.browser.current, (event) => {
     adoptHost(event.sender)
 
     if (!selected) {
-      selected = [...tabs.values()].find((tab) => !tab.window)?.id ?? null
+      selected = [...tabs.values()].find((tab) => !tab.window && tab.listed)?.id ?? null
     }
+
+    return panelState()
+  })
+
+  ipcMain.handle(ipcChannels.browser.open, async (event) => {
+    adoptHost(event.sender)
+
+    try {
+      const tab = await createTab({ sessionId: panelSession, listed: true })
+      selectPanelTab(tab.id)
+    } catch (error) {
+      logError('browser', 'the panel could not open a tab', error)
+    }
+
+    pushState()
 
     return panelState()
   })
@@ -771,7 +844,7 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
         await waitForGuest(current)
         tab = current
       } else {
-        tab = await createTab({ sessionId: panelSession })
+        tab = await createTab({ sessionId: panelSession, listed: true })
       }
 
       selectPanelTab(tab.id)
@@ -868,13 +941,10 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
     const window = BrowserWindow.fromWebContents(event.sender)
 
     if (tab && !tab.window && window) {
-      tab.sessionId =
-        tab.sessionId === panelSession
-          ? (activeSessionOf(window.webContents.id) ?? panelSession)
-          : panelSession
+      const active = activeSessionOf(window.webContents.id)
 
-      if (tab.sessionId !== panelSession && !activeBySession.has(tab.sessionId)) {
-        activeBySession.set(tab.sessionId, tab.id)
+      if (active) {
+        reassignTab(tab, tab.sessionId === active ? panelSession : active)
       }
     }
 

@@ -1,5 +1,5 @@
 import type { McpServerDraft, McpServerInfo, McpState } from '../../shared/mcp/mcp-schema.js'
-import { onScopeDispose, readonly, ref } from 'vue'
+import { onScopeDispose, readonly, shallowRef } from 'vue'
 import { errorText } from '../i18n/errors.js'
 import { whenApi } from '../ipc/action.js'
 import { electronApi as api } from '../ipc/electron-api.js'
@@ -7,9 +7,9 @@ import { electronApi as api } from '../ipc/electron-api.js'
 // The main process owns the connection, so this state is a mirror of what it reports; a change
 // pushed by it (a server finishing its handshake) arrives through `onChange`.
 export const useMcpServers = () => {
-  const servers = ref<McpServerInfo[]>([])
-  const error = ref('')
-  const loading = ref(false)
+  const servers = shallowRef<McpServerInfo[]>([])
+  const error = shallowRef('')
+  const loading = shallowRef(false)
 
   const apply = (state: McpState) => {
     servers.value = state.servers

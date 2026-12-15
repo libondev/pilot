@@ -4,7 +4,7 @@ import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { isNil } from 'pxd/utils/is'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { outputRateOf, sameModel } from '../../../shared/chat/chat.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
@@ -30,12 +30,12 @@ const { nameOf: agentNameOf } = useAgentCopy()
 
 const sessionId = computed(() => (props.target.kind === 'context' ? props.target.sessionId : ''))
 
-const state = ref<ChatSessionState | null>(null)
-const promptInfo = ref<ChatPromptInfo | null>(null)
+const state = shallowRef<ChatSessionState | null>(null)
+const promptInfo = shallowRef<ChatPromptInfo | null>(null)
 /** The live catalog, only for the copy a frozen tool name no longer carries. */
-const catalogTools = ref<ToolInfo[]>([])
-const loading = ref(false)
-const failure = ref('')
+const catalogTools = shallowRef<ToolInfo[]>([])
+const loading = shallowRef(false)
+const failure = shallowRef('')
 
 const session = computed(() => state.value?.session)
 const messages = computed(() => session.value?.messages ?? [])
@@ -402,7 +402,7 @@ onBeforeUnmount(() => {
     <PScrollArea
       v-else-if="session"
       class="flex-1 min-h-0"
-      content-class="p-4 pbe-12"
+      content-class="p-4 pbe-16"
       fader-direction="vertical"
     >
       <dl class="grid grid-cols-2 gap-4 text-xs">
@@ -445,7 +445,10 @@ onBeforeUnmount(() => {
                   :title="row.description"
                   class="font-normal cursor-default"
                 >
-                  {{ row.label }}
+                  {{ row.label
+                  }}<span v-if="row.label !== row.name" class="text-foreground-secondary"
+                    >({{ row.name }})</span
+                  >
                 </PTag>
               </template>
             </div>
@@ -461,7 +464,7 @@ onBeforeUnmount(() => {
 
           <textarea
             readonly
-            :rows="12"
+            :rows="8"
             :value="promptInfo.systemPrompt"
             class="font-mono w-full min-h-12 p-2 bg-background-200 outline-none self-focus-ring text-[0.8125rem] border rounded-lg"
             :aria-label="t('rightPanel.context.systemPrompt')"

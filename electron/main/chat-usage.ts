@@ -137,7 +137,7 @@ export const withEarlierTotals = (
   usage: ChatUsage | undefined,
   earlier: ChatUsage | undefined,
 ): ChatUsage | undefined => {
-  const prior: ChatUsage['totals'] = earlier?.totals ?? earlier
+  const prior = earlier?.totals
   const priorImages = prior?.imageOutput
 
   if (!usage?.totals || !prior) {

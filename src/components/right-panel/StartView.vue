@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { usePanesContext } from '../../contexts/panes.js'
+import { electronApi } from '../../ipc/electron-api.js'
 
 defineProps<{ target: PanelTarget }>()
 
 const { t } = useI18n()
 const { panel } = usePanesContext()
 
-const openBrowser = () => {
-  panel.open({ kind: 'browser', tab: '' })
+const openBrowser = async () => {
+  const state = await electronApi?.browser?.open()
+
+  if (state?.active) {
+    panel.open({ kind: 'browser', tab: state.active })
+  }
 }
 </script>
 

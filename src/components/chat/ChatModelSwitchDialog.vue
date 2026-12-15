@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ChatModelRef } from '../../../shared/chat/chat.js'
-import { computed, ref, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { modelValueOf } from '../../../shared/chat/chat.js'
 
 const props = defineProps<{
@@ -15,7 +15,7 @@ const emit = defineEmits<{ close: []; confirm: [dontAsk: boolean] }>()
 const open = computed(() => props.target !== null)
 const modelLabel = computed(() => modelValueOf(props.target))
 
-const dontAsk = ref(false)
+const dontAsk = shallowRef(false)
 
 watch(
   () => props.target,

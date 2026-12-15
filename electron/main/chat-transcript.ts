@@ -301,8 +301,7 @@ export const leadingReplyOf = (
 }
 
 /**
- * A reply row from before its transcript was stored, or one whose run died before it wrote any: its
- * words are all that can be known.
+ * A reply whose run died before it wrote a transcript: its words are all that can be known.
  */
 export const replyFallbackOf = (
   message: ChatMessage,

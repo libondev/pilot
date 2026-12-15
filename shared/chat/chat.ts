@@ -146,7 +146,7 @@ export type ChatUsageTotals = {
   imageOutput?: number
   /** The same split as `ChatUsage.context`, summed the same way: one fixed part per request. */
   context?: ChatUsageContext
-  /** Each request on its own, oldest first; absent on rows stored before the split was kept. */
+  /** Each request on its own, oldest first. */
   requests?: readonly ChatUsageRequest[]
 }
 
@@ -173,9 +173,8 @@ export type ChatUsage = {
   cacheRead: number
   cacheWrite: number
   totalTokens: number
-  /** Absent on replies that measured no prompt, and on rows stored before the split was tracked. */
+  /** Absent on replies that measured no prompt. */
   context?: ChatUsageContext
-  /** Absent on replies stored before the rounds were summed; read `input` and the cache fields then. */
   totals?: ChatUsageTotals
 }
 
@@ -425,18 +424,18 @@ export type ChatMessage = {
   role: ChatRole
   /** The model context is every message above it while the UI keeps reading all of them. */
   seq: number
-  /** The only content of a reply stored before parts existed. */
+  /** Plain text of the message's text parts. */
   content: string
   /** A `/` command keeps `/name args` on screen while `content` carries its expansion. */
   display?: string
   createdAt: string
-  /** An assistant turn's steps, or a prompt's images; absent on rows from before parts. */
+  /** An assistant turn's steps, or a prompt's images. */
   parts?: ChatPart[]
   /** Coded, for the renderer's translator. */
   error?: string
   usage?: ChatUsage
   model?: ChatModelRef
-  /** Wall time of the whole turn, a continue's halves included; rows from before this clock hold the last request alone. */
+  /** Wall time of the whole turn, a continue's halves included. */
   durationMs?: number
   /** The endpoint's own time for the requests behind `usage.totals.output`; tool runs excluded. */
   responseMs?: number
@@ -481,7 +480,7 @@ export const usageCostOf = (
 
 /**
  * What a reply cost: its own requests at the model that answered it, and every call a tool made at
- * the model that call named. Rows from before calls carried a model are priced with the reply's.
+ * the model that call named.
  */
 export const replyCostOf = (
   usage:

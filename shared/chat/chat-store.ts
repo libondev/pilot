@@ -378,6 +378,11 @@ export const addChatContainer = (input: NewChatContainer): ChatContainer => {
   }
 
   if (existing) {
+    // A workspace file stored with no roots could not be read then; re-importing fills them in
+    if (input.kind === 'workspace' && rootsOf(existing.roots).length === 0 && input.roots.length) {
+      return writeRoots(existing, input.roots)
+    }
+
     return containerOf(existing)
   }
 
@@ -849,18 +854,10 @@ export const replaceToolImages = (
     return { ...found, images: pictures }
   })
 
-type UsageColumns = Pick<
-  MessageRow,
-  'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_write_tokens' | 'usage_totals'
->
+type UsageColumns = Pick<MessageRow, 'usage_totals'>
 
 const totalsOf = (row: UsageColumns): ChatUsageTotals =>
-  parseChatUsageTotals(row.usage_totals) ?? {
-    input: row.input_tokens ?? 0,
-    cacheRead: row.cache_read_tokens ?? 0,
-    cacheWrite: row.cache_write_tokens ?? 0,
-    output: row.output_tokens ?? 0,
-  }
+  parseChatUsageTotals(row.usage_totals) ?? { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
 
 /**
  * Adds one billed call to a reply. The columns keep describing the conversation's last request; the
@@ -869,12 +866,9 @@ const totalsOf = (row: UsageColumns): ChatUsageTotals =>
 export const addMessageUsage = (messageId: string, call: ChatUsageRequest): boolean =>
   transaction(() => {
     const db = chatDatabase()
-    const row = db
-      .prepare(
-        `select input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, usage_totals
-           from messages where id = ?`,
-      )
-      .get(messageId) as UsageColumns | undefined
+    const row = db.prepare(`select usage_totals from messages where id = ?`).get(messageId) as
+      | UsageColumns
+      | undefined
 
     if (!row) {
       return false
@@ -901,15 +895,15 @@ export const addMessageUsage = (messageId: string, call: ChatUsageRequest): bool
     return true
   })
 
-// Ordered by creation, not activity: a conversation keeps its place when it is answered. Archived ones
-// stay listed so the renderer can offer a way back; drafts are not listed.
+// Most recent activity first. Archived ones stay listed so the renderer can offer a way back; drafts
+// are not listed.
 export const listChatSessions = (): ChatSessionRecord[] => {
   const rows = chatDatabase()
     .prepare(
       `select id, container_id, title, created_at, updated_at, archived_at, provider_id, model_id,
               run_status, unread
          from sessions
-       order by created_at desc`,
+       order by updated_at desc, created_at desc, id`,
     )
     .all() as SummaryRow[]
 
@@ -933,20 +927,19 @@ const usageRecords = (db: DatabaseSync, sessionId?: string) => {
   const query = db.prepare(
     `with replies as (
        select m.id, m.session_id, m.seq, m.variant_index, m.provider_id, m.model_id,
-              m.usage_totals, m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_write_tokens
+              m.usage_totals
          from messages m
         where m.role = 'assistant' and m.finished = 1 ${scope}
-          and coalesce(m.usage_totals, m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_write_tokens) is not null
+          and m.usage_totals is not null
        union all
        select m.id, m.session_id, m.seq, v.variant_index,
               json_extract(v.snapshot, '$.providerId'), json_extract(v.snapshot, '$.modelId'),
-              coalesce(json_extract(v.snapshot, '$.usage.totals'), json_extract(v.snapshot, '$.usage')),
-              null, null, null, null
+              json_extract(v.snapshot, '$.usage.totals')
          from reply_variants v
          join messages p on p.id = v.prompt_id
          join messages m on m.session_id = p.session_id and m.seq = p.seq + 1
         where m.role = 'assistant' and json_valid(v.snapshot)
-          and json_type(v.snapshot, '$.usage') = 'object' ${scope}
+          and json_type(v.snapshot, '$.usage.totals') = 'object' ${scope}
      )
      select r.*, s.title, s.archived_at, s.created_at, s.updated_at,
             c.input, c.output, c.cache_read, c.cache_write, c.request_count

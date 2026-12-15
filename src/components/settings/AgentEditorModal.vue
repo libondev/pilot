@@ -4,7 +4,7 @@ import type { SkillRow } from '../../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import { isNil } from 'pxd/utils/is'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { agentToolModeValues, emptyAgentProfile } from '../../../shared/agents/profile.js'
 import { parseModelValue, modelValueOf, sameModel } from '../../../shared/chat/chat.js'
 import { plain } from '../../../shared/ipc/plain.js'
@@ -38,14 +38,14 @@ const { t, te } = useI18n()
 
 // Every edit replaces the draft; shallow keeps what PForm clones free of nested proxies
 const draft = shallowRef<Agent | null>(null)
-const saving = ref(false)
-const error = ref('')
+const saving = shallowRef(false)
+const error = shallowRef('')
 
-const scope = ref<'global' | 'workspace'>('global')
-const workspaceId = ref('')
+const scope = shallowRef<'global' | 'workspace'>('global')
+const workspaceId = shallowRef('')
 
-const tools = ref<ToolInfo[]>([])
-const skills = ref<SkillRow[]>([])
+const tools = shallowRef<ToolInfo[]>([])
+const skills = shallowRef<SkillRow[]>([])
 
 const isNew = computed(() => !props.agent)
 const writable = computed(() => props.agent?.writable !== false)

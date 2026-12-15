@@ -2,20 +2,20 @@
 import type { ChatUsageOverview } from '../../../shared/chat/chat.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import PActiveGraph from 'pxd/components/active-graph'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, shallowRef } from 'vue'
 import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import PanelToolbar from './PanelToolbar.vue'
-import { dayOf, useUsageFilter } from './use-usage-filter.js'
+import { dayOf, dayWindow, useUsageFilter } from './use-usage-filter.js'
 
 defineProps<{ target: PanelTarget }>()
 
 const { t, n } = useI18n()
 const { panel } = usePanesContext()
 
-const loading = ref(false)
-const failure = ref('')
-const data = ref<ChatUsageOverview | null>(null)
+const loading = shallowRef(false)
+const failure = shallowRef('')
+const data = shallowRef<ChatUsageOverview | null>(null)
 const sessions = computed(() => data.value?.sessions ?? [])
 const { range, visible, selectedDay, toggleDay, clearDay, graphKey } = useUsageFilter(sessions)
 
@@ -23,7 +23,7 @@ const rangeOptions = computed(() => [
   { label: t('rightPanel.usage.range.7d'), value: '7d' },
   { label: t('rightPanel.usage.range.30d'), value: '30d' },
   { label: t('rightPanel.usage.range.90d'), value: '90d' },
-  { label: t('rightPanel.usage.range.all'), value: 'all' },
+  { label: t('rightPanel.usage.range.180d'), value: '180d' },
 ])
 
 const load = async () => {
@@ -43,7 +43,7 @@ const load = async () => {
   }
 }
 
-onMounted(load)
+const graphBounds = dayWindow(180)
 
 const totalCost = computed(() => visible.value.reduce((sum, entry) => sum + entry.cost, 0))
 
@@ -57,8 +57,12 @@ const totalTokens = computed(() =>
 const graphData = computed(() => {
   const counts = new Map<string, number>()
 
-  for (const entry of visible.value) {
+  for (const entry of sessions.value) {
     const day = dayOf(entry.createdAt)
+
+    if (day < graphBounds.start || day > graphBounds.end) {
+      continue
+    }
 
     counts.set(day, (counts.get(day) ?? 0) + 1)
   }
@@ -91,7 +95,7 @@ const graphColors = computed(() => {
 
 const dayFiltered = computed(() =>
   selectedDay.value
-    ? visible.value.filter((entry) => dayOf(entry.createdAt) === selectedDay.value)
+    ? sessions.value.filter((entry) => dayOf(entry.createdAt) === selectedDay.value)
     : visible.value,
 )
 
@@ -102,6 +106,8 @@ const leaderboard = computed(() =>
 const openSession = (id: string, title: string) => {
   panel.open({ kind: 'context', sessionId: id, title: title || t('chat.untitled') })
 }
+
+onMounted(load)
 </script>
 
 <template>
@@ -125,12 +131,12 @@ const openSession = (id: string, title: string) => {
       content-class="p-4 pbe-12"
       fader-direction="vertical"
     >
-      <div class="space-y-5">
-        <div class="max-w-[800px]">
+      <div class="max-w-[480px] space-y-5">
+        <div>
           <PSegmented v-model="range" full-width size="sm" :options="rangeOptions" />
         </div>
 
-        <dl class="max-w-[800px] grid grid-cols-2 gap-4 text-xs">
+        <dl class="grid grid-cols-3 gap-4 text-xs">
           <div>
             <dt class="text-foreground-secondary">{{ t('rightPanel.usage.totalCost') }}</dt>
             <dd class="tabular-nums text-sm text-foreground">{{ n(totalCost, 'cost') }}</dd>
@@ -158,6 +164,8 @@ const openSession = (id: string, title: string) => {
               :colors="graphColors"
               :legend="true"
               :transpose="false"
+              :start-date="graphBounds.start"
+              :end-date="graphBounds.end"
               @change="toggleDay"
             />
           </div>
@@ -179,7 +187,7 @@ const openSession = (id: string, title: string) => {
             </button>
           </h2>
 
-          <ol class="max-w-[800px] flex flex-col gap-1">
+          <ol class="flex flex-col gap-1">
             <li
               v-for="(entry, index) in leaderboard"
               :key="entry.id"
@@ -191,7 +199,7 @@ const openSession = (id: string, title: string) => {
               </span>
               <button
                 type="button"
-                class="min-w-0 flex-1 truncate text-left outline-none self-focus-ring cursor-pointer"
+                class="min-w-0 text-sm flex-1 truncate text-left outline-none self-focus-ring cursor-pointer"
                 :title="entry.title"
               >
                 {{ entry.title || t('chat.untitled') }}

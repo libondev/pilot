@@ -97,6 +97,8 @@ export type CaptureRead = {
 export type Tab = {
   id: string
   sessionId: string
+  /** Shows as a tab in the right panel; pages an agent opens stay out of the strip. */
+  listed: boolean
   guest?: WebContents
   window?: BrowserWindowType
   attaching?: PendingGuest

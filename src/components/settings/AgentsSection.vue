@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AgentRow } from '../../../shared/agents/profile.js'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import ITablerEye from '~icons/tabler/eye'
 import ITablerFolderOpen from '~icons/tabler/folder-open'
 import ITablerGitFork from '~icons/tabler/git-fork'
@@ -28,10 +28,10 @@ const { rows, error, refresh } = useAgents(workspaces)
 
 const headingOf = useGroupTitle()
 
-const query = ref('')
-const open = ref(false)
-const editing = ref<AgentRow | null>(null)
-const forking = ref<AgentRow | null>(null)
+const query = shallowRef('')
+const open = shallowRef(false)
+const editing = shallowRef<AgentRow | null>(null)
+const forking = shallowRef<AgentRow | null>(null)
 
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -73,7 +73,7 @@ const openFile = (path: string) => {
 // user's own file is the window's to remove
 const canRemove = (row: AgentRow) => row.source === 'global' && row.writable
 
-const removing = ref<AgentRow | null>(null)
+const removing = shallowRef<AgentRow | null>(null)
 
 const removeDescription = () =>
   t('settings.agents.removeDescription', { name: removing.value ? nameOf(removing.value) : '' })
@@ -153,6 +153,15 @@ const groups = computed<AgentGroup[]>(() => {
       <PButton variant="primary" @click="add">{{ t('settings.agents.add') }}</PButton>
     </template>
 
+    <template #search>
+      <PInputSearch
+        v-if="rows.length > 1"
+        v-model="query"
+        :placeholder="t('settings.agents.search')"
+        :aria-label="t('settings.agents.search')"
+      />
+    </template>
+
     <PAlert v-if="error" variant="error" :text="error" />
 
     <div class="divide-y rounded-lg border bg-background-100">
@@ -160,14 +169,6 @@ const groups = computed<AgentGroup[]>(() => {
     </div>
 
     <div v-if="rows.length" class="flex flex-col gap-2">
-      <PInputSearch
-        v-if="rows.length > 1"
-        v-model="query"
-        class="mbe-4"
-        :placeholder="t('settings.agents.search')"
-        :aria-label="t('settings.agents.search')"
-      />
-
       <PPopconfirm
         trigger-selector="[data-remove-agent]"
         class="w-full"

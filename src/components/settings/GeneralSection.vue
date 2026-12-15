@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { modelValueOf } from '../../../shared/chat/chat.js'
 import { availableModels } from '../../composables/chat/catalog.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
@@ -19,7 +19,7 @@ const {
 
 const { t } = useI18n()
 
-const defaultDirError = ref('')
+const defaultDirError = shallowRef('')
 
 const chooseDefaultDir = async () => {
   try {

@@ -37,7 +37,6 @@ const readCache = () => {
     cacheLoaded = true
     try {
       const stored = readJson<CatalogCache>(catalogFile())
-      // Ignore stale pre-index cache files from older builds so the next fetch replaces them.
       if (stored && isCatalogPayload(stored.payload)) {
         cache = stored
       }

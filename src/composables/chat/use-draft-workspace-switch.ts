@@ -1,5 +1,5 @@
 import type { ChatSession } from './session.js'
-import { readonly, ref } from 'vue'
+import { readonly, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -11,7 +11,7 @@ import { requestError } from './state.js'
 export const useDraftWorkspaceSwitch = (session: () => ChatSession | undefined) => {
   const router = useRouter()
   /** Covers the target-content read too, before `chat.setContainer` starts its own lock. */
-  const switching = ref(false)
+  const switching = shallowRef(false)
 
   const draftHasContent = async (id: string) => {
     if (!api) {

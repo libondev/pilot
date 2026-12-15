@@ -3,7 +3,7 @@ import type { ZoomPercent } from '../../shared/settings/zoom.js'
 import type { AppLocale } from '../i18n/locales.js'
 import type { Router } from 'vue-router'
 import { isNil } from 'pxd/utils/is'
-import { computed, readonly, ref } from 'vue'
+import { computed, readonly, shallowRef } from 'vue'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { errorText } from '../i18n/errors.js'
 import { applyLocale, i18n } from '../i18n/index.js'
@@ -23,13 +23,13 @@ import {
 // demand. Keys are flat "module.name" strings, so the CLI can set them too.
 const ROUTE_SAVE_DELAY = 300
 
-const state = ref<SettingsValues>(defaultSettings())
-const error = ref('')
+const state = shallowRef<SettingsValues>(defaultSettings())
+const error = shallowRef('')
 
 // The OS preference is an accessibility floor rather than a default: when it is on, the app must not
 // animate even if the stored setting says otherwise, so the switch shows it as on and locked.
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
-const systemReduced = ref(motionPreference.matches)
+const systemReduced = shallowRef(motionPreference.matches)
 
 export const systemReduceMotion = readonly(systemReduced)
 export const effectiveReduceMotion = computed(() => systemReduced.value || state.value.reduceMotion)

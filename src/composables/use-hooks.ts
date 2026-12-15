@@ -5,7 +5,7 @@ import type {
   HookRunRecord,
   HookState,
 } from '../../shared/hooks/types.js'
-import { onScopeDispose, readonly, ref } from 'vue'
+import { onScopeDispose, readonly, shallowRef } from 'vue'
 import { errorText } from '../i18n/errors.js'
 import { whenApi } from '../ipc/action.js'
 import { electronApi as api } from '../ipc/electron-api.js'
@@ -13,11 +13,11 @@ import { electronApi as api } from '../ipc/electron-api.js'
 const emptyState = (): HookState => ({ hooks: [], warnings: [], trustedRoots: [], records: [] })
 
 export const useHooks = () => {
-  const state = ref<HookState>(emptyState())
-  const error = ref('')
-  const loading = ref(false)
-  const lastRecord = ref<HookRunRecord | null>(null)
-  const lastNotice = ref<HookNotice | null>(null)
+  const state = shallowRef<HookState>(emptyState())
+  const error = shallowRef('')
+  const loading = shallowRef(false)
+  const lastRecord = shallowRef<HookRunRecord | null>(null)
+  const lastNotice = shallowRef<HookNotice | null>(null)
 
   const apply = (next: Awaited<ReturnType<NonNullable<typeof api>['hooks']['get']>>) => {
     state.value = next.value

@@ -17,10 +17,10 @@ const path = computed(() => (props.target.kind === 'file' ? props.target.path : 
 
 const internal = computed(() => props.target.kind === 'file' && props.target.internal === true)
 
-const content = ref('')
-const file = ref<FilePreview>()
-const failure = ref('')
-const loading = ref(false)
+const content = shallowRef('')
+const file = shallowRef<FilePreview>()
+const failure = shallowRef('')
+const loading = shallowRef(false)
 
 const language = computed(() => languageOfPath(path.value))
 

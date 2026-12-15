@@ -6,7 +6,7 @@ import type {
 } from '../../../shared/mcp/mcp-schema.js'
 import type { Diagnostic } from '@codemirror/lint'
 import type { DeepReadonly } from 'vue'
-import { onUnmounted, ref, watch } from 'vue'
+import { onUnmounted, shallowRef, watch } from 'vue'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import { parseMcpServerConfig } from '../../../shared/mcp/mcp-schema.js'
 import { errorText } from '../../i18n/errors.js'
@@ -37,9 +37,9 @@ const TEMPLATE = `{
   }
 }`
 
-const text = ref('')
-const saving = ref(false)
-const error = ref('')
+const text = shallowRef('')
+const saving = shallowRef(false)
+const error = shallowRef('')
 
 watch(open, (visible) => {
   if (!visible) {

@@ -731,9 +731,6 @@ const composePrompt = (
  * byte. Providers cache a request prefix, so rebuilding per turn — because an instruction file was
  * edited, say — throws that cache away and re-bills the whole conversation. An edit reaches the next
  * new conversation; `chat:refreshContext` is how a user asks for it in the open one.
- *
- * A prompt stored by an older build is the one exception: its rebuild costs one cache miss the
- * restart has already paid for.
  */
 const promptFor = (
   session: ChatSession,

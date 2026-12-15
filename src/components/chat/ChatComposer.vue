@@ -11,7 +11,7 @@ import PImagePreview from 'pxd/components/image-preview'
 import PMention from 'pxd/components/mention'
 import { isNil } from 'pxd/utils/is'
 import { mentionHtmlToText } from 'pxd/utils/mention-html'
-import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, shallowRef, watch } from 'vue'
 import ITablerBolt from '~icons/tabler/bolt'
 import ITablerBook from '~icons/tabler/book'
 import ITablerCornerDownLeft from '~icons/tabler/corner-down-left'
@@ -70,7 +70,6 @@ const {
   stopping: chatStopping,
   waitingForThought: chatWaitingForThought,
   compacting: chatCompacting,
-  queue: chatQueue,
   composer: chatComposer,
   composerHtml: sessionHtml,
   attachments: chatAttachments,
@@ -79,7 +78,7 @@ const {
 
 const currentModel = computed(() => activeChat.value?.session.model)
 
-const pendingModel = ref<ChatModelRef | null>(null)
+const pendingModel = shallowRef<ChatModelRef | null>(null)
 
 // Switching a conversation with history starts a new cache prefix: warn before paying for it.
 const onModelChange = (value: ChatModelRef) => {
@@ -120,7 +119,7 @@ const confirmModelSwitch = (dontAsk: boolean) => {
 }
 
 // Advisory only, and looked up lazily so the catalog stays unparsed until an image is attached.
-const modelSeesImages = ref<boolean | undefined>(undefined)
+const modelSeesImages = shallowRef<boolean | undefined>(undefined)
 let visionLookup = 0
 
 watch(
@@ -160,7 +159,7 @@ const composerHtml = sessionHtml
 const MAX_HISTORY = 50
 
 // The box's markup, chips included: recalling the stored message would put the expanded prompt back.
-const sentHistory = ref<string[]>([])
+const sentHistory = shallowRef<string[]>([])
 
 // 0 is the live draft, n is n steps back into the history
 let historyStep = 0
@@ -446,12 +445,12 @@ const attachImages = async (files: readonly File[]) => {
   }
 }
 
-const attachNotice = ref({ unreadable: 0, over: 0, total: false, duplicate: 0 })
-const hookNotice = ref('')
+const attachNotice = shallowRef({ unreadable: 0, over: 0, total: false, duplicate: 0 })
+const hookNotice = shallowRef('')
 
 // An action the composer runs without a model; its dialog, when it has one, is owned by the action.
 const activeAction = shallowRef<AppAction | null>(null)
-const commandNotice = ref<{ text: string; error?: boolean } | null>(null)
+const commandNotice = shallowRef<{ text: string; error?: boolean } | null>(null)
 const containerId = computed(() => chat.chat.value?.session.containerId ?? '')
 
 const showMessage = (message: ActionMessage | null) => {
@@ -675,7 +674,7 @@ const composerHint = computed(() =>
   currentModel.value ? t('chat.hint.placeholder') : t('chat.pickModel'),
 )
 
-const mentionQuery = ref('')
+const mentionQuery = shallowRef('')
 
 // One popover, two subjects: `/` offers what the user can invoke, `@` what can be pointed at
 const optionsFor = (trigger: string): ListOptions | Promise<ListOptions> => {
@@ -897,10 +896,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 </script>
 
 <template>
-  <div
-    v-show="chatDraft"
-    class="absolute -top-1 inset-x-2 -translate-y-full flex items-center gap-1"
-  >
+  <div v-show="chatDraft" class="absolute top-1.5 inset-x-2 flex items-center gap-1">
     <ChatWorkspaceSelect />
 
     <ChatAgentSelect />
@@ -912,50 +908,6 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
     @keydown="onComposerKeydown"
     @paste.capture="onPaste"
   >
-    <div v-if="chatQueue.length" class="flex flex-col gap-1 max-w-full px-1 first:pbs-1">
-      <div
-        v-for="item in chatQueue"
-        :key="item.id"
-        class="flex items-center gap-1.5 rounded-lg border bg-background-100 ps-2 pe-1 py-1 text-xs"
-      >
-        <ITablerMessage2Pause class="shrink-0 text-foreground-secondary" />
-
-        <span class="flex-1 truncate">
-          {{ item.display || item.text || t('chat.imageCount', { count: item.imageCount }) }}
-        </span>
-
-        <PButton
-          icon-only
-          size="xxs"
-          variant="ghost"
-          :title="t('chat.queueSendNow')"
-          @click="chat.sendQueuedNow(item.id)"
-        >
-          <ITablerSend />
-        </PButton>
-
-        <PButton
-          icon-only
-          size="xxs"
-          variant="ghost"
-          :title="t('chat.queueEdit')"
-          @click="chat.editQueued(item.id)"
-        >
-          <ITablerPencil />
-        </PButton>
-
-        <PButton
-          icon-only
-          size="xxs"
-          variant="ghost"
-          :title="t('chat.queueRemove')"
-          @click="chat.removeQueued(item.id)"
-        >
-          <ITablerX />
-        </PButton>
-      </div>
-    </div>
-
     <div v-if="chatAttachments.length" class="flex flex-wrap gap-2 px-1 first:pbs-1">
       <div v-for="(image, index) in chatAttachments" :key="image.id" class="relative">
         <button

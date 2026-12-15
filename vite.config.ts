@@ -8,7 +8,6 @@ import IconsResolver from 'unplugin-icons/resolver'
 import Icons from 'unplugin-icons/vite'
 import Components from 'unplugin-vue-components/vite'
 import { electronSimple } from 'vite-plugin-electron/multi-env'
-import { notBundle } from 'vite-plugin-electron/plugin'
 import { defineConfig, lazyPlugins } from 'vite-plus'
 import VueRouter from 'vue-router/vite'
 import { modelCatalog } from './build/model-catalog.js'
@@ -49,9 +48,12 @@ export default defineConfig(({ command, mode }) => {
       // cli-dist has no package.json marking it as ESM, so the extension carries it
       outExtensions: () => ({ js: '.mjs' }),
       // No node_modules ships beside the CLI outside the asar, so nothing may stay external
-      deps: { alwaysBundle: [/.*/] },
+      deps: { alwaysBundle: [/.*/], onlyBundle: false },
       // jsonc-parser otherwise resolves to a UMD build whose internal requires the bundler cannot follow
       alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' },
+      // The CLI reaches electron/main/model-catalog.ts through the hook runner, so the
+      // compiled catalog virtual module needs the same plugin the main build registers.
+      plugins: [modelCatalog()],
       minify: isBuild,
     },
     fmt: {
@@ -135,7 +137,7 @@ export default defineConfig(({ command, mode }) => {
       electronSimple({
         main: {
           input: 'electron/main/index.ts',
-          plugins: [modelCatalog(), notBundle()],
+          plugins: [modelCatalog()],
           options: {
             define: { __APP_ID__: JSON.stringify(appId) },
             build: {
@@ -149,7 +151,6 @@ export default defineConfig(({ command, mode }) => {
         },
         preload: {
           input: 'electron/preload/index.ts',
-          plugins: [notBundle()],
           options: {
             build: {
               sourcemap: isServe ? 'inline' : undefined,
@@ -171,6 +172,7 @@ export default defineConfig(({ command, mode }) => {
       ],
     },
     build: {
+      reportCompressedSize: false,
       rolldownOptions: {
         output: {
           codeSplitting: {

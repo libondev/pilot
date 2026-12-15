@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { RemoteSkillCatalog, SkillInstallRequest } from '../../../shared/settings/skills.js'
-import { computed, ref, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { errorPayload } from '../../../shared/core/app-error.js'
 import { lastChat } from '../../composables/chat/state.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
@@ -18,16 +18,16 @@ const { t } = useI18n()
 
 const workspaces = useSettingsWorkspaces()
 
-const source = ref('')
-const scope = ref<'global' | 'workspace'>('global')
-const workspaceId = ref('')
-const catalog = ref<RemoteSkillCatalog | null>(null)
-const picked = ref<string[]>([])
-const scanning = ref(false)
-const installing = ref(false)
-const error = ref('')
+const source = shallowRef('')
+const scope = shallowRef<'global' | 'workspace'>('global')
+const workspaceId = shallowRef('')
+const catalog = shallowRef<RemoteSkillCatalog | null>(null)
+const picked = shallowRef<string[]>([])
+const scanning = shallowRef(false)
+const installing = shallowRef(false)
+const error = shallowRef('')
 // The exact request the user was warned about; only a repeat of it may replace installed skills
-const overwriteFor = ref('')
+const overwriteFor = shallowRef('')
 
 const foundParams = computed(() => ({
   count: catalog.value?.skills.length ?? 0,

@@ -15,6 +15,7 @@ export const ipcChannels = {
   // The right panel's browser: its toolbar is ours, the page lives in a sandboxed <webview> guest
   browser: {
     current: 'browser:current',
+    open: 'browser:open',
     go: 'browser:go',
     back: 'browser:back',
     forward: 'browser:forward',

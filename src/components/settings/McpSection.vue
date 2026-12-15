@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { McpServerConfig, McpServerInfo } from '../../../shared/mcp/mcp-schema.js'
 import type { DeepReadonly } from 'vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, shallowRef } from 'vue'
 import { useMcpServers } from '../../composables/use-mcp-servers.js'
 import { errorText } from '../../i18n/errors.js'
 import McpServerEditorModal from './McpServerEditorModal.vue'
@@ -22,11 +22,11 @@ const {
   saveMcpServer,
 } = useMcpServers()
 
-const editorOpen = ref(false)
-const editing = ref<ServerView | null>(null)
+const editorOpen = shallowRef(false)
+const editing = shallowRef<ServerView | null>(null)
 
 // The section's own failures: the connection errors belong to the server row that produced them
-const actionError = ref('')
+const actionError = shallowRef('')
 const busy = ref<Record<string, boolean>>({})
 
 const isDisabled = (server: ServerView) => server.config.disabled === true
@@ -126,7 +126,7 @@ const authorize = (server: ServerView) => {
 
 // One popover covers every row, so the row under it is tracked here; the id is kept past close
 // because the popover still renders the description through its leave transition.
-const removing = ref<string | null>(null)
+const removing = shallowRef<string | null>(null)
 
 const confirmRemove = async () => {
   const id = removing.value

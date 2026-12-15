@@ -1,6 +1,14 @@
 @import 'tailwindcss';
 @import 'pxd/tw.css';
 
+@utility peer-checked-ring {
+  outline-offset: 2px;
+
+  .peer:checked ~ & {
+    outline: 2px solid hsl(var(--ring));
+  }
+}
+
 @font-face {
   font-family: 'Mono CJK';
   src:

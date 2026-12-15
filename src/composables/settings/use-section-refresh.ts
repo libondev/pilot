@@ -1,4 +1,4 @@
-import { onMounted, ref, watch } from 'vue'
+import { onMounted, shallowRef, watch } from 'vue'
 
 type Run = (action: () => Promise<void>) => Promise<boolean>
 
@@ -12,7 +12,7 @@ export const useSectionRefresh = (
   load: () => Promise<void>,
 ) => {
   // The empty state waits for the first answer: a list that has not been read yet is not empty
-  const loading = ref(true)
+  const loading = shallowRef(true)
 
   const refresh = async () => {
     await run(load)

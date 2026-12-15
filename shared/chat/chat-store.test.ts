@@ -10,7 +10,7 @@ const home = mkdtempSync(join(tmpdir(), 'pilot-chat-store-'))
 setDataDirForTest(home)
 
 const { readDraftImages, writeDraftImages } = await import('./draft-images.js')
-const { closeChatDatabase } = await import('./chat-db.js')
+const { chatDatabase, closeChatDatabase } = await import('./chat-db.js')
 const { defaultChatContainerId } = await import('./chat.js')
 const {
   addChatContainer,
@@ -30,6 +30,7 @@ const {
   switchReplyVariant,
   finishRun,
   pruneChatDrafts,
+  listChatSessions,
   readChatDraft,
   readChatSession,
   listChatUsageRows,
@@ -91,25 +92,30 @@ const usageSession = (usage: ChatUsage) => {
   return { id, replyId }
 }
 
-it('includes legacy token columns and prefers complete totals when present', () => {
+it('prices replies from their complete totals', () => {
   const usage = { input: 10, output: 5, cacheRead: 3, cacheWrite: 2, totalTokens: 20 }
-  const legacy = usageSession(usage)
   const current = usageSession({ ...usage, totals: { ...usage, input: 30 } })
   const rows = listChatUsageRows()
 
-  expect(rows.find((row) => row.id === legacy.id)?.values).toEqual({
-    input: 10,
+  expect(rows.find((row) => row.id === current.id)?.values).toEqual({
+    input: 30,
     output: 5,
     cacheRead: 3,
     cacheWrite: 2,
   })
-  expect(rows.find((row) => row.id === current.id)?.values.input).toBe(30)
 })
 
 const usageFor = (id: string) => listChatUsageRows().filter((row) => row.id === id)
 
 it('counts every generated answer once across switches and excludes inherited versions in a fork', () => {
-  const first = { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 120 }
+  const first = {
+    input: 100,
+    output: 20,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 120,
+    totals: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0 },
+  }
   const second = { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12 }
   const { id, replyId } = usageSession(first)
   const regenerate = (sessionId: string) => {
@@ -364,6 +370,23 @@ it('keeps workspace roots in the database and refuses to drop the last one', () 
   expect(() => removeChatContainerRoot(container.id, 0)).toThrow()
 })
 
+it('refills the roots of a workspace file stored with none when it is imported again', () => {
+  const file = join(home, 'reimport.code-workspace')
+  const empty = addChatContainer({ kind: 'workspace', name: 'Reimport', roots: [], file })
+
+  expect(empty.available).toBe(false)
+
+  const filled = addChatContainer({
+    kind: 'workspace',
+    name: 'Reimport',
+    roots: [{ path: join(home, 'one'), name: null }],
+    file,
+  })
+
+  expect(filled.id).toBe(empty.id)
+  expect(filled.roots.map((root) => root.path)).toEqual([join(home, 'one')])
+})
+
 it('moves a stored draft to the workspace it was saved under last', () => {
   const id = randomUUID()
   const container = addChatContainer({
@@ -377,6 +400,26 @@ it('moves a stored draft to the workspace it was saved under last', () => {
   saveChatDraft(id, '<p>kept</p>', container.id)
 
   expect(readChatDraft(id)).toMatchObject({ containerId: container.id, html: '<p>kept</p>' })
+})
+
+it('lists the conversation with the latest activity first', () => {
+  const active = start()
+  const older = start()
+  const newer = start()
+  const stamp = (id: string, createdAt: string, updatedAt: string) => {
+    chatDatabase()
+      .prepare('update sessions set created_at = ?, updated_at = ? where id = ?')
+      .run(createdAt, updatedAt, id)
+  }
+
+  stamp(active, '2020-01-01T00:00:00.000Z', '2020-01-03T00:00:00.000Z')
+  stamp(older, '2020-01-02T00:00:00.000Z', '2020-01-02T00:00:00.000Z')
+  stamp(newer, '2020-01-03T00:00:00.000Z', '2020-01-02T00:00:00.000Z')
+
+  const ids = new Set<string>([active, older, newer])
+  const ordered = listChatSessions().filter((session) => ids.has(session.id))
+
+  expect(ordered.map((session) => session.id)).toEqual([active, newer, older])
 })
 
 it('clearSessionFrozenContext nulls every frozen column so the next run rebuilds', () => {

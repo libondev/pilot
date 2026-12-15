@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { SkillRow, SkillSourceInfo } from '../../../shared/settings/skills.js'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import ITablerHandFinger from '~icons/tabler/hand-finger'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { fileNameOf } from '../../../shared/core/file-name.js'
@@ -22,11 +22,11 @@ const { entries, paths, error, run, add, remove, toggle } = usePathSources(
   { trash: false },
 )
 
-const info = ref<Record<string, SkillSourceInfo>>({})
-const rows = ref<SkillRow[]>([])
-const query = ref('')
-const downloading = ref(false)
-const removing = ref('')
+const info = shallowRef<Record<string, SkillSourceInfo>>({})
+const rows = shallowRef<SkillRow[]>([])
+const query = shallowRef('')
+const downloading = shallowRef(false)
+const removing = shallowRef('')
 
 const workspaces = useSettingsWorkspaces()
 
@@ -219,6 +219,15 @@ const preview = (skill: SkillRow) =>
       </PButton>
     </template>
 
+    <template #search>
+      <PInputSearch
+        v-if="entries.length || rows.length"
+        v-model="query"
+        :placeholder="t('settings.skills.search')"
+        :aria-label="t('settings.skills.search')"
+      />
+    </template>
+
     <PAlert v-if="error" variant="error" :text="error" />
 
     <SettingRow
@@ -237,13 +246,6 @@ const preview = (skill: SkillRow) =>
     <PAlert v-if="!loading && !entries.length && !rows.length" :text="t('settings.skills.empty')" />
 
     <div v-if="entries.length || rows.length" class="flex flex-col gap-2">
-      <PInputSearch
-        v-model="query"
-        class="mbe-4"
-        :placeholder="t('settings.skills.search')"
-        :aria-label="t('settings.skills.search')"
-      />
-
       <div v-if="entryMatches.length" class="flex flex-col gap-2">
         <h3 class="text-xs text-foreground-secondary">{{ sourcesTitle }}</h3>
 
