@@ -1,8 +1,18 @@
-import type { ChatUsage, ChatUsageContext } from '../../shared/chat/chat.js'
+import type { ChatUsageRow } from '../../shared/chat/chat-store.js'
+import type {
+  ChatModelRef,
+  ChatUsageOverview,
+  ChatUsageOverviewSession,
+  ChatUsage,
+  ChatUsageContext,
+} from '../../shared/chat/chat.js'
+import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { AssistantMessage, Tool } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
-import { promptTokensOf } from '../../shared/chat/chat.js'
+import { modelValueOf, replyCostOf, promptTokensOf } from '../../shared/chat/chat.js'
+import { zeroModelCost, type ModelCostRates } from '../../shared/providers/model-catalog.js'
+import { lookupCatalogModels } from './model-catalog.js'
 
 export const usageOf = (message: AssistantMessage): ChatUsage => ({
   input: message.usage.input,
@@ -151,5 +161,85 @@ export const withEarlierTotals = (
         : {}),
       ...(requests.length ? { requests } : {}),
     },
+  }
+}
+
+export const usageOverview = async (
+  rows: ChatUsageRow[],
+  providers: ModelProvider[],
+): Promise<ChatUsageOverview> => {
+  const rates = new Map<string, ModelCostRates>()
+  for (const provider of providers) {
+    for (const model of provider.models) {
+      if (model.cost) {
+        rates.set(modelValueOf({ providerId: provider.id, modelId: model.id }), model.cost)
+      }
+    }
+  }
+
+  const missing = new Map<string, ChatModelRef>()
+  const include = (model: ChatModelRef) => {
+    const key = modelValueOf(model)
+    if (model.modelId && !rates.has(key)) {
+      missing.set(key, model)
+    }
+  }
+
+  for (const row of rows) {
+    include(row.model)
+    for (const request of row.values.requests ?? []) {
+      if (request.model) {
+        include(request.model)
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from(missing, async ([key, model]) => {
+      const [entry] = await lookupCatalogModels({
+        ids: [model.modelId],
+        hints: { providerId: model.providerId },
+      })
+      if (entry?.cost) {
+        rates.set(key, entry.cost)
+      }
+    }),
+  )
+
+  const ratesOf = (model: ChatModelRef) => rates.get(modelValueOf(model)) ?? zeroModelCost
+  const sessions = new Map<string, ChatUsageOverviewSession>()
+
+  for (const row of rows) {
+    const entry = sessions.get(row.id) ?? {
+      id: row.id,
+      title: row.title,
+      model: row.model,
+      archived: row.archived,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: 0,
+    }
+
+    entry.input += row.values.input
+    entry.output += row.values.output
+    entry.cacheRead += row.values.cacheRead
+    entry.cacheWrite += row.values.cacheWrite
+    entry.cost += replyCostOf(row.values, ratesOf(row.model), ratesOf)
+    sessions.set(row.id, entry)
+  }
+
+  const list = [...sessions.values()]
+
+  return {
+    sessions: list,
+    totalCost: list.reduce((sum, entry) => sum + entry.cost, 0),
+    totalTokens: list.reduce(
+      (sum, entry) => sum + entry.input + entry.output + entry.cacheRead + entry.cacheWrite,
+      0,
+    ),
   }
 }

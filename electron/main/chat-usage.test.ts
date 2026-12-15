@@ -1,6 +1,6 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { describe, expect, it } from 'vite-plus/test'
-import { replyUsageOf } from './chat-usage.js'
+import { replyUsageOf, usageOverview } from './chat-usage.js'
 
 const messageWith = (usage: Partial<AssistantMessage['usage']>): AssistantMessage => ({
   role: 'assistant',
@@ -134,4 +134,45 @@ describe('replyUsageOf', () => {
     expect(usage?.context).toBeUndefined()
     expect(usage?.totals?.input).toBe(500)
   })
+})
+
+it('uses local catalog prices for past replies and tool calls while respecting saved prices', async () => {
+  const model = { providerId: 'anthropic', modelId: 'claude-sonnet-4-6' }
+  const tool = { providerId: 'old', modelId: 'missing' }
+  const row = {
+    id: 'session',
+    archived: true,
+    title: 'Chat',
+    createdAt: '',
+    updatedAt: '',
+    model: tool,
+    values: {
+      input: 20000,
+      output: 4000,
+      cacheRead: 0,
+      cacheWrite: 0,
+      requests: [
+        { model, input: 10000, output: 2000, cacheRead: 0, cacheWrite: 0, totalTokens: 12000 },
+      ],
+    },
+  }
+  const historical = await usageOverview([row], [])
+  expect(historical.totalCost).toBeGreaterThan(0)
+  const both = await usageOverview([{ ...row, model }], [])
+  expect(both.totalCost).toBeCloseTo(2 * historical.totalCost)
+
+  const custom = await usageOverview(
+    [row],
+    [
+      {
+        id: 'anthropic',
+        name: 'Custom',
+        protocol: 'anthropic-messages',
+        auth: 'none',
+        baseUrl: 'https://example.com',
+        models: [{ id: model.modelId, cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }],
+      },
+    ],
+  )
+  expect(custom.totalCost).toBeCloseTo(0.014, 6)
 })
