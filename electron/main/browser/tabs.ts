@@ -30,8 +30,6 @@ import {
 export const tabs = new Map<string, Tab>()
 const activeBySession = new Map<string, string>()
 const watchedHosts = new Set<number>()
-// Reset on every reveal: the shown tab is not idle while the user is looking at it.
-let panelShownAt = 0
 
 let counter = 0
 let idleTimer: ReturnType<typeof setInterval> | null = null
@@ -596,8 +594,7 @@ export const showTab = (sessionId: string, id?: string) => {
     return tabState(tab)
   }
 
-  selected = tab.id
-  panelShownAt = Date.now()
+  selectPanelTab(tab.id)
 
   const target = resolveHost()
 
@@ -610,26 +607,28 @@ export const showTab = (sessionId: string, id?: string) => {
   return { ...tabState(tab), visible: Boolean(target) }
 }
 
-/** Marks the shown tab as used; called when the panel comes back into view. */
-export const touchShownTab = () => {
-  panelShownAt = Date.now()
-
+const touchShownTab = () => {
   const shown = selected ? tabs.get(selected) : undefined
 
   if (shown) {
-    shown.touchedAt = panelShownAt
+    shown.touchedAt = Date.now()
   }
 }
 
-const shownActive = (tab: Tab) =>
-  !tab.window && panelVisible && selected === tab.id && Date.now() - panelShownAt < idleTabMs
+const selectPanelTab = (id: string) => {
+  if (panelVisible) {
+    touchShownTab()
+  }
+
+  selected = id
+}
 
 /** Closes background tabs nobody has touched for idleTabMs, releasing their renderers. */
 export const sweepIdleTabs = (now = Date.now()) => {
   let closed = false
 
   for (const tab of Array.from(tabs.values())) {
-    if (shownActive(tab) || now - tab.touchedAt < idleTabMs) {
+    if (!isPanelBackground(tab) || now - tab.touchedAt < idleTabMs) {
       continue
     }
 
@@ -693,7 +692,7 @@ export const selectTab = (sessionId: string, id: string) => {
   activeBySession.set(sessionId, id)
 
   if (!tab.window) {
-    selected = id
+    selectPanelTab(id)
     pushState()
   }
 
@@ -775,7 +774,7 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
         tab = await createTab({ sessionId: panelSession })
       }
 
-      selected = tab.id
+      selectPanelTab(tab.id)
       startNavigation(tab, value)
     } catch (error) {
       logError('browser', 'the panel could not open an address', error)
@@ -842,7 +841,7 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
     const tab = typeof value === 'string' ? tabs.get(value) : undefined
 
     if (tab && !tab.window) {
-      selected = tab.id
+      selectPanelTab(tab.id)
     }
 
     pushState()
@@ -929,12 +928,11 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
 
   ipcMain.on(ipcChannels.browser.visible, (event, value: unknown) => {
     adoptHost(event.sender)
-    panelVisible = value === true
-
-    if (panelVisible) {
+    if (panelVisible || value === true) {
       touchShownTab()
     }
 
+    panelVisible = value === true
     pushState()
   })
 
