@@ -131,7 +131,7 @@ const chatEffortsCodec = z.codec(
 export const settings = {
   locale: define(settingsKeys.language.locale, z.enum(localeValues), 'system'),
   reduceMotion: define(settingsKeys.appearance.reduceMotion, z.boolean(), false),
-  restoreRoute: define(settingsKeys.startup.restoreRoute, z.enum(restoreRouteValues), 'home'),
+  restoreRoute: define(settingsKeys.startup.restoreRoute, z.enum(restoreRouteValues), 'last'),
   keepInTray: define(settingsKeys.window.keepInTray, z.boolean(), true),
   settingsSection: define(settingsKeys.settings.section, z.enum(settingsSections), 'appearance'),
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
