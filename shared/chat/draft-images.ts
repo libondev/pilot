@@ -133,10 +133,9 @@ export const forgetDraftImages = (draftId: string) => {
   rmSync(dirOf(draftId), { recursive: true, force: true })
 }
 
-/** A directory nothing has touched in `maxAgeMs` belongs to a draft that will never be sent. */
-export const pruneDraftImages = (maxAgeMs: number) => {
+/** Editing text updates the draft row without touching the image directory. */
+export const pruneDraftImages = (cutoff: number, active: ReadonlySet<string>) => {
   const root = path.join(dataDir(), 'drafts')
-  const cutoff = Date.now() - maxAgeMs
   let entries: string[] = []
 
   try {
@@ -147,7 +146,7 @@ export const pruneDraftImages = (maxAgeMs: number) => {
 
   for (const entry of entries) {
     try {
-      if (statSync(path.join(root, entry)).mtimeMs < cutoff) {
+      if (!active.has(entry) && statSync(path.join(root, entry)).mtimeMs < cutoff) {
         rmSync(path.join(root, entry), { recursive: true, force: true })
       }
     } catch {

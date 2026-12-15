@@ -1244,10 +1244,12 @@ export const saveChatDraft = (
 
 /** Nothing else cleans these up: a conversation deletes its draft on its first message. */
 export const pruneChatDrafts = () => {
-  chatDatabase()
-    .prepare('delete from drafts where updated_at < ?')
-    .run(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
-  pruneDraftImages(30 * 24 * 60 * 60 * 1000)
+  const db = chatDatabase()
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000
+  db.prepare('delete from drafts where updated_at < ?').run(new Date(cutoff).toISOString())
+
+  const active = db.prepare('select id from drafts').all() as { id: string }[]
+  pruneDraftImages(cutoff, new Set(active.map((row) => row.id)))
 }
 
 type BeginRunInput = {

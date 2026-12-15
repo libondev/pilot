@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, expect, it } from 'vite-plus/test'
@@ -8,6 +8,7 @@ import { setDataDirForTest } from '../storage/json-file.js'
 const home = mkdtempSync(join(tmpdir(), 'pilot-chat-store-'))
 setDataDirForTest(home)
 
+const { readDraftImages, writeDraftImages } = await import('./draft-images.js')
 const { closeChatDatabase } = await import('./chat-db.js')
 const { defaultChatContainerId } = await import('./chat.js')
 const {
@@ -23,6 +24,7 @@ const {
   addMessageUsage,
   autoTitleChatSession,
   finishRun,
+  pruneChatDrafts,
   readChatDraft,
   readChatSession,
   readMessageImage,
@@ -286,4 +288,22 @@ it('clearSessionFrozenContext nulls every frozen column so the next run rebuilds
   expect(readSessionSystemPrompt(id)).toBeNull()
   expect(readSessionToolNames(id)).toBeNull()
   expect(readSessionAgentTools(id)).toBeNull()
+})
+
+it('keeps old attachments while a draft is active and prunes abandoned images', async () => {
+  const active = randomUUID()
+  const abandoned = randomUUID()
+  const image = { id: randomUUID(), mimeType: 'image/png' as const, data: 'YQ==' }
+  const old = new Date(Date.now() - 31 * 86400000)
+
+  for (const id of [active, abandoned]) {
+    writeDraftImages(id, [image])
+    utimesSync(join(home, 'drafts', id), old, old)
+  }
+
+  saveChatDraft(active, 'Still editing', defaultChatContainerId)
+  pruneChatDrafts()
+
+  expect(await readDraftImages(active)).toEqual([image])
+  expect(await readDraftImages(abandoned)).toEqual([])
 })
