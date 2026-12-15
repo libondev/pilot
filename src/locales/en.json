@@ -1012,6 +1012,8 @@
         "costCacheWrite": "Cache write",
         "imageModel": "Image model",
         "thinking": "Supports thinking",
+        "modelParams": "Model parameters",
+        "thinkingLevel": "Thinking level",
         "thinkingLevels": "Thinking levels",
         "toggleLimits": "Limits and pricing",
         "removeModel": "Remove model"

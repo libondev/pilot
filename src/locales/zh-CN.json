@@ -1012,6 +1012,8 @@
         "costCacheWrite": "缓存写入",
         "imageModel": "图片模型",
         "thinking": "支持思考",
+        "modelParams": "模型参数",
+        "thinkingLevel": "思考等级",
         "thinkingLevels": "思考档位",
         "toggleLimits": "限制与费用",
         "removeModel": "移除模型"

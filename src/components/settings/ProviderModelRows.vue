@@ -17,7 +17,6 @@ import { fallbackModelLimits, lookupModelMeta } from '../../settings/model-limit
 import { humanizeModelId } from '../../settings/model-names.js'
 
 const props = defineProps<{
-  /** Catalog lookup hint: the id as typed, not necessarily a saved provider. */
   providerId: string
   baseUrl: string
   remoteModels: RemoteModel[]
@@ -450,7 +449,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
           {{ $t('settings.providers.form.fetchModels') }}
         </PButton>
 
-        <PButton variant="ghost" @click="addModel">
+        <PButton :variant="models.length ? 'ghost' : 'primary'" @click="addModel">
           {{ $t('settings.providers.form.addModel') }}
         </PButton>
       </div>
@@ -512,13 +511,10 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
       </div>
 
       <div v-if="expanded.has(model)" class="grid gap-2 pt-1 sm:grid-cols-2 sm:ps-10 sm:pe-10">
-        <PFormItem>
-          <template #label>
-            <span class="text-xs text-foreground-secondary">
-              {{ $t('settings.providers.form.contextWindow') }}
-            </span>
-          </template>
-
+        <PFormItem
+          :label="$t('settings.providers.form.contextWindow')"
+          label-class="text-xs! text-foreground-secondary!"
+        >
           <PInputNumber
             :model-value="isImageModel(model) ? undefined : model.contextWindow"
             :min="1"
@@ -530,13 +526,10 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
           />
         </PFormItem>
 
-        <PFormItem>
-          <template #label>
-            <span class="text-xs text-foreground-secondary">
-              {{ $t('settings.providers.form.maxTokens') }}
-            </span>
-          </template>
-
+        <PFormItem
+          :label="$t('settings.providers.form.maxTokens')"
+          label-class="text-xs! text-foreground-secondary!"
+        >
           <PInputNumber
             :model-value="isImageModel(model) ? undefined : model.maxTokens"
             :min="1"
@@ -548,13 +541,12 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
           />
         </PFormItem>
 
-        <PFormItem v-for="field in costFields" :key="field.key">
-          <template #label>
-            <span class="text-xs text-foreground-secondary">
-              {{ $t(field.label) }}
-            </span>
-          </template>
-
+        <PFormItem
+          v-for="field in costFields"
+          :key="field.key"
+          :label="$t(field.label)"
+          label-class="text-xs! text-foreground-secondary!"
+        >
           <PInputNumber
             :model-value="costOf(model)[field.key]"
             :min="0"
@@ -565,46 +557,57 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
           />
         </PFormItem>
 
-        <div class="flex flex-wrap items-center min-h-8 gap-x-4 gap-y-2">
-          <PSwitch
-            :model-value="isImageModel(model)"
-            :aria-label="$t('settings.providers.form.imageModel')"
-            :active-label="$t('settings.providers.form.imageModel')"
-            @change="setImageModel(model, $event)"
-          />
+        <PFormItem
+          :label="$t('settings.providers.form.modelParams')"
+          label-class="text-xs! text-foreground-secondary!"
+        >
+          <div class="flex flex-wrap items-center min-h-8 gap-x-4 gap-y-2">
+            <PSwitch
+              :model-value="isImageModel(model)"
+              :aria-label="$t('settings.providers.form.imageModel')"
+              :active-label="$t('settings.providers.form.imageModel')"
+              @change="setImageModel(model, $event)"
+            />
 
-          <PSwitch
-            v-if="!isImageModel(model)"
-            :model-value="thinks(model)"
-            :aria-label="$t('settings.providers.form.thinking')"
-            :active-label="$t('settings.providers.form.thinking')"
-            @change="setThinks(model, $event)"
-          />
-        </div>
+            <PSwitch
+              v-if="!isImageModel(model)"
+              :model-value="thinks(model)"
+              :aria-label="$t('settings.providers.form.thinking')"
+              :active-label="$t('settings.providers.form.thinking')"
+              @change="setThinks(model, $event)"
+            />
+          </div>
+        </PFormItem>
 
-        <div v-if="!isImageModel(model)" class="flex min-w-0 items-center gap-2">
-          <PSelect
-            class="min-w-0 flex-1"
-            multiple
-            :disabled="!thinks(model)"
-            :model-value="checkedLevels(model)"
-            :options="thinkingLevelOptions"
-            :placeholder="$t('settings.providers.form.thinkingLevels')"
-            :aria-label="$t('settings.providers.form.thinkingLevels')"
-            @update:model-value="setThinkingLevels(model, $event)"
-          />
+        <PFormItem
+          v-if="!isImageModel(model)"
+          :label="$t('settings.providers.form.thinkingLevel')"
+          label-class="text-xs! text-foreground-secondary!"
+        >
+          <div class="flex min-w-0 items-center gap-2">
+            <PSelect
+              class="min-w-0 flex-1"
+              multiple
+              :disabled="!thinks(model)"
+              :model-value="checkedLevels(model)"
+              :options="thinkingLevelOptions"
+              :placeholder="$t('settings.providers.form.thinkingLevels')"
+              :aria-label="$t('settings.providers.form.thinkingLevels')"
+              @update:model-value="setThinkingLevels(model, $event)"
+            />
 
-          <PToggleButton
-            icon-only
-            :disabled="!thinks(model)"
-            :model-value="aliasOpen.has(model)"
-            :aria-label="$t('settings.providers.form.thinkingAlias')"
-            :title="$t('settings.providers.form.thinkingAlias')"
-            @update:model-value="toggleAliases(model)"
-          >
-            <ITablerSettings />
-          </PToggleButton>
-        </div>
+            <PToggleButton
+              icon-only
+              :disabled="!thinks(model)"
+              :model-value="aliasOpen.has(model)"
+              :aria-label="$t('settings.providers.form.thinkingAlias')"
+              :title="$t('settings.providers.form.thinkingAlias')"
+              @update:model-value="toggleAliases(model)"
+            >
+              <ITablerSettings />
+            </PToggleButton>
+          </div>
+        </PFormItem>
 
         <div
           v-if="thinks(model) && aliasOpen.has(model)"
@@ -637,5 +640,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
         </div>
       </div>
     </div>
+
+    <div v-if="!models.length" class="provider-model-placeholder h-10" aria-hidden="true" />
   </div>
 </template>
