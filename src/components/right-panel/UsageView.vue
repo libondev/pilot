@@ -6,6 +6,7 @@ import { computed, onMounted, ref } from 'vue'
 import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import PanelToolbar from './PanelToolbar.vue'
+import { dayOf, useUsageFilter } from './use-usage-filter.js'
 
 defineProps<{ target: PanelTarget }>()
 
@@ -15,7 +16,8 @@ const { panel } = usePanesContext()
 const loading = ref(false)
 const failure = ref('')
 const data = ref<ChatUsageOverview | null>(null)
-const range = ref<'7d' | '30d' | '90d' | 'all'>('all')
+const sessions = computed(() => data.value?.sessions ?? [])
+const { range, visible, selectedDay, toggleDay, clearDay, graphKey } = useUsageFilter(sessions)
 
 const rangeOptions = computed(() => [
   { label: t('rightPanel.usage.range.7d'), value: '7d' },
@@ -42,43 +44,6 @@ const load = async () => {
 }
 
 onMounted(load)
-
-/** The graph matches its cells by local `YYYY-MM-DD`, so timestamps must be bucketed the same way. */
-const dayOf = (value: string) => {
-  const date = new Date(value)
-
-  if (Number.isNaN(date.getTime())) {
-    return value.slice(0, 10)
-  }
-
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-
-  return `${date.getFullYear()}-${month}-${day}`
-}
-
-const sessions = computed(() => data.value?.sessions ?? [])
-
-const rangeDays = { '7d': 7, '30d': 30, '90d': 90 } as const
-
-const sinceDate = computed(() => {
-  const current = range.value
-
-  if (current === 'all') {
-    return ''
-  }
-
-  const limit = new Date()
-
-  limit.setHours(0, 0, 0, 0)
-  limit.setDate(limit.getDate() - rangeDays[current])
-
-  return dayOf(limit.toISOString())
-})
-
-const inRange = (createdAt: string) => !sinceDate.value || dayOf(createdAt) >= sinceDate.value
-
-const visible = computed(() => sessions.value.filter((entry) => inRange(entry.createdAt)))
 
 const totalCost = computed(() => visible.value.reduce((sum, entry) => sum + entry.cost, 0))
 
@@ -123,8 +88,6 @@ const graphColors = computed(() => {
 
   return colors
 })
-
-const selectedDay = ref('')
 
 const dayFiltered = computed(() =>
   selectedDay.value
@@ -190,16 +153,17 @@ const openSession = (id: string, title: string) => {
                box, so the padding keeps a tooltip on the first row or the last column inside it. -->
           <div class="overflow-x-auto scrollbar-none p-4 -m-4">
             <PActiveGraph
-              v-model="selectedDay"
+              :key="graphKey"
               :data="graphData"
               :colors="graphColors"
               :legend="true"
               :transpose="false"
+              @change="toggleDay"
             />
           </div>
         </section>
 
-        <section v-if="leaderboard.length">
+        <section v-if="selectedDay || leaderboard.length">
           <h2 class="mbe-2 flex items-center gap-2 text-sm text-foreground-secondary">
             <span>{{ t('rightPanel.usage.leaderboard') }}</span>
             <span v-if="selectedDay" class="tabular-nums text-foreground">
@@ -209,7 +173,7 @@ const openSession = (id: string, title: string) => {
               v-if="selectedDay"
               type="button"
               class="cursor-pointer outline-none self-focus-ring underline decoration-dotted"
-              @click="selectedDay = ''"
+              @click="clearDay"
             >
               {{ t('rightPanel.usage.clearDay') }}
             </button>
