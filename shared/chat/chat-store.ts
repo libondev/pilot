@@ -927,22 +927,37 @@ export type ChatUsageRow = {
   values: Pick<ChatUsageTotals, 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'requests'>
 }
 
-/**
- * Every finished message that reported usage, with the conversation and model it belongs to. A
- * conversation that a cut folded away keeps only the rows it still has, so totals are a floor.
- */
-export const listChatUsageRows = (): ChatUsageRow[] => {
-  const rows = chatDatabase()
-    .prepare(
-      `select m.session_id, m.usage_totals, m.provider_id, m.model_id, s.title, s.archived_at,
-              s.created_at, s.updated_at, m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_write_tokens
+// Archived versions share the live reply's id. Select only usage metadata from their snapshots.
+const usageRecords = (db: DatabaseSync, sessionId?: string) => {
+  const scope = sessionId ? 'and m.session_id = $session' : ''
+  const query = db.prepare(
+    `with replies as (
+       select m.id, m.session_id, m.seq, m.variant_index, m.provider_id, m.model_id,
+              m.usage_totals, m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_write_tokens
          from messages m
-         join sessions s on s.id = m.session_id
-        where m.role = 'assistant' and m.finished = 1
+        where m.role = 'assistant' and m.finished = 1 ${scope}
           and coalesce(m.usage_totals, m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_write_tokens) is not null
-        order by m.session_id, m.seq`,
-    )
-    .all() as (UsageColumns & {
+       union all
+       select m.id, m.session_id, m.seq, v.variant_index,
+              json_extract(v.snapshot, '$.providerId'), json_extract(v.snapshot, '$.modelId'),
+              coalesce(json_extract(v.snapshot, '$.usage.totals'), json_extract(v.snapshot, '$.usage')),
+              null, null, null, null
+         from reply_variants v
+         join messages p on p.id = v.prompt_id
+         join messages m on m.session_id = p.session_id and m.seq = p.seq + 1
+        where m.role = 'assistant' and json_valid(v.snapshot)
+          and json_type(v.snapshot, '$.usage') = 'object' ${scope}
+     )
+     select r.*, s.title, s.archived_at, s.created_at, s.updated_at,
+            c.input, c.output, c.cache_read, c.cache_write, c.request_count
+       from replies r
+       join sessions s on s.id = r.session_id
+       left join copied_usage c on c.message_id = r.id and c.variant_index = r.variant_index
+      order by r.session_id, r.seq, r.variant_index`,
+  )
+  return query.all(sessionId ? { $session: sessionId } : {}) as (UsageColumns & {
+    id: string
+    variant_index: number
     session_id: string
     provider_id: string | null
     model_id: string | null
@@ -950,11 +965,37 @@ export const listChatUsageRows = (): ChatUsageRow[] => {
     archived_at: string | null
     created_at: string
     updated_at: string
+    input: number | null
+    output: number | null
+    cache_read: number | null
+    cache_write: number | null
+    request_count: number | null
   })[]
+}
 
+export const listChatUsageRows = (): ChatUsageRow[] => {
   const out: ChatUsageRow[] = []
 
-  for (const row of rows) {
+  for (const row of usageRecords(chatDatabase())) {
+    const totals = totalsOf(row)
+    const values = {
+      input: totals.input - (row.input ?? 0),
+      output: totals.output - (row.output ?? 0),
+      cacheRead: totals.cacheRead - (row.cache_read ?? 0),
+      cacheWrite: totals.cacheWrite - (row.cache_write ?? 0),
+      requests: totals.requests?.slice(row.request_count ?? 0),
+    }
+
+    if (
+      row.request_count !== null &&
+      !values.input &&
+      !values.output &&
+      !values.cacheRead &&
+      !values.cacheWrite
+    ) {
+      continue
+    }
+
     out.push({
       id: row.session_id,
       archived: row.archived_at !== null,
@@ -962,7 +1003,7 @@ export const listChatUsageRows = (): ChatUsageRow[] => {
       updatedAt: row.updated_at,
       title: row.title,
       model: { providerId: row.provider_id ?? '', modelId: row.model_id ?? '' },
-      values: totalsOf(row),
+      values,
     })
   }
 
@@ -1542,6 +1583,24 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
           variant.snapshot,
         )
       }
+    }
+
+    const inherit = db.prepare(
+      `insert into copied_usage
+         (message_id, variant_index, input, output, cache_read, cache_write, request_count)
+       values (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    for (const row of usageRecords(db, input.newId)) {
+      const totals = totalsOf(row)
+      inherit.run(
+        row.id,
+        row.variant_index,
+        totals.input,
+        totals.output,
+        totals.cacheRead,
+        totals.cacheWrite,
+        totals.requests?.length ?? 0,
+      )
     }
 
     return input.newId
