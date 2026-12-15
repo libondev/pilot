@@ -131,3 +131,26 @@ describe('recentListedModels', () => {
     expect(recentListedModels(fp)).toEqual(sampleModels)
   })
 })
+
+it('isolates accounts, replacement keys and saved credential revisions at one endpoint', () => {
+  const account = { id: 'a', updatedAt: '2026-01-01' }
+  const original = providerModelsFingerprint(endpoint, account)
+  const replacement = providerModelsFingerprint(endpoint, 'draft-key')
+  rememberListedModels(original, sampleModels)
+  rememberListedModels(replacement, [{ id: 'other' }])
+  expect(recentListedModels(original)).toEqual(sampleModels)
+  expect(recentListedModels(providerModelsFingerprint(endpoint, 'second-key'))).toBeUndefined()
+  expect(replacement).not.toContain('draft-key')
+
+  writeCachedProviderModels('provider', original, sampleModels)
+  for (const next of [
+    { ...account, id: 'b' },
+    { ...account, updatedAt: '2026-01-02' },
+  ]) {
+    expect(readCachedProviderModels('provider', providerModelsFingerprint(endpoint, next))).toEqual(
+      [],
+    )
+  }
+  expect(readCachedProviderModels('provider', replacement)).toEqual([])
+  expect(readCachedProviderModels('provider', providerModelsFingerprint(endpoint))).toEqual([])
+})

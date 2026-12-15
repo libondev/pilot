@@ -66,6 +66,9 @@ const reservedIds = () => {
   }
 }
 
+const savedAccount = (id?: string) =>
+  id ? credentialStore.list().find((entry) => entry.id === id) : undefined
+
 // Two providers may name the same secret on purpose: only the last user removes it.
 const sharedByOthers = (providers: ModelProvider[], key: string | undefined, exceptId: string) =>
   key !== undefined &&
@@ -99,6 +102,7 @@ const saveProviderDraft = async (
     // A first key gets its own entry, named after the provider.
     const credentialId = previous?.credentialId ?? id
     let storedCredentialId = previous?.credentialId
+    let account = savedAccount(storedCredentialId)
     let createdKey = false
 
     if (draft.auth === 'none' || draft.removeApiKey) {
@@ -109,9 +113,10 @@ const saveProviderDraft = async (
       }
 
       storedCredentialId = undefined
+      account = undefined
     } else if (draft.apiKey) {
       createdKey = !credentialStore.has(credentialId)
-      await credentialStore.set(credentialId, draft.apiKey)
+      account = await credentialStore.set(credentialId, draft.apiKey)
       storedCredentialId = credentialId
     }
 
@@ -139,13 +144,9 @@ const saveProviderDraft = async (
       throw error
     }
 
-    const fingerprint = providerModelsFingerprint({
-      baseUrl: draft.baseUrl,
-      protocol: draft.protocol,
-      auth: draft.auth,
-      headers: draft.headers,
-    })
-    const listed = recentListedModels(fingerprint)
+    const fingerprint = providerModelsFingerprint(draft, account)
+    const listing = draft.apiKey ? providerModelsFingerprint(draft, draft.apiKey) : fingerprint
+    const listed = recentListedModels(listing)
 
     if (listed) {
       writeCachedProviderModels(id, fingerprint, listed)
@@ -335,6 +336,7 @@ export const registerModelProviders = () => {
     const saved = request.providerId
       ? readModelProviders().find((entry) => entry.id === request.providerId)
       : undefined
+    const account = savedAccount(saved?.credentialId)
     let key: string | undefined
 
     if (request.auth === 'api-key' && !request.removeApiKey) {
@@ -348,12 +350,13 @@ export const registerModelProviders = () => {
     const result = await listProviderModels(request, key, providerFetch)
 
     if (result.ok) {
-      const fingerprint = providerModelsFingerprint(request)
+      const identity = key ? (request.apiKey ?? account) : undefined
+      const fingerprint = providerModelsFingerprint(request, identity)
 
       rememberListedModels(fingerprint, result.models)
 
       // Persist immediately when the form still points at the saved endpoint, even if the user closes without saving.
-      if (saved && providerModelsFingerprint(saved) === fingerprint) {
+      if (saved && providerModelsFingerprint(saved, account) === fingerprint) {
         writeCachedProviderModels(saved.id, fingerprint, result.models)
       }
     }
@@ -374,7 +377,10 @@ export const registerModelProviders = () => {
       return []
     }
 
-    return readCachedProviderModels(provider.id, providerModelsFingerprint(provider))
+    return readCachedProviderModels(
+      provider.id,
+      providerModelsFingerprint(provider, savedAccount(provider.credentialId)),
+    )
   })
 
   ipcMain.handle(ipcChannels.models.lookup, (_event, value: unknown) =>

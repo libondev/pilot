@@ -4,6 +4,7 @@ import type {
   ProviderHeaders,
   RemoteModel,
 } from '../../shared/providers/model-provider-schema.js'
+import { createHash } from 'node:crypto'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { dataPath, readJson, writeTextAtomically } from '../../shared/storage/json-file.js'
 import { logWarn } from './log.js'
@@ -40,11 +41,18 @@ const compareHeaderKeys = ([a]: [string, string], [b]: [string, string]) => {
   return a < b ? -1 : 1
 }
 
-export const providerModelsFingerprint = (endpoint: ProviderModelsEndpoint): string => {
+export const providerModelsFingerprint = (
+  endpoint: ProviderModelsEndpoint,
+  account?: { id: string; updatedAt: string } | string,
+): string => {
   const baseUrl = endpoint.baseUrl.trim().replace(/\/+$/, '')
   const headers = endpoint.headers ? Object.entries(endpoint.headers).sort(compareHeaderKeys) : []
 
-  return JSON.stringify([baseUrl, endpoint.protocol, endpoint.auth, headers])
+  // Typed keys identify unsaved listings only. On disk a saved key is identified by its revision.
+  const identity = typeof account === 'object' ? [account.id, account.updatedAt] : account
+  return createHash('sha256')
+    .update(JSON.stringify([baseUrl, endpoint.protocol, endpoint.auth, headers, identity]))
+    .digest('hex')
 }
 
 let loadedPath: string | undefined

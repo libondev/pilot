@@ -172,7 +172,15 @@ watch(
 )
 
 watch(
-  () => [draft.value.baseUrl, draft.value.protocol, draft.value.auth] as const,
+  () =>
+    [
+      draft.value.baseUrl,
+      draft.value.protocol,
+      draft.value.auth,
+      draft.value.apiKey,
+      removeKey.value,
+      headersText.value,
+    ] as const,
   () => clearRemote(),
 )
 
