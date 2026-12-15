@@ -7,7 +7,7 @@ import type {
   GitWorkspaceChanges,
 } from '../../../shared/git/changes.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, shallowRef, watch } from 'vue'
 import { fileNameOf } from '../../../shared/core/file-name.js'
 import { stripTrailingSeparators } from '../../../shared/core/path-text.js'
 import { usePanesContext } from '../../contexts/panes.js'
@@ -46,17 +46,17 @@ const statusClass: Record<GitChangeStatus, string> = {
   renamed: 'text-blue-700',
 }
 
-const changes = ref<GitWorkspaceChanges>({ projects: [], truncated: false })
-const loading = ref(false)
-const failure = ref('')
+const changes = shallowRef<GitWorkspaceChanges>({ projects: [], truncated: false })
+const loading = shallowRef(false)
+const failure = shallowRef('')
 
-const selectedKey = ref('')
-const expandedKeys = ref<string[]>([])
+const selectedKey = shallowRef('')
+const expandedKeys = shallowRef<string[]>([])
 
-const text = ref<Extract<GitFileText, { ok: true }> | null>(null)
-const textFailure = ref('')
-const textLoading = ref(false)
-const textRevision = ref(0)
+const text = shallowRef<Extract<GitFileText, { ok: true }> | null>(null)
+const textFailure = shallowRef('')
+const textLoading = shallowRef(false)
+const textRevision = shallowRef(0)
 
 let textToken = 0
 

@@ -2,7 +2,7 @@
 import type { ChatContainer } from '../../../shared/chat/chat.js'
 import type { ListOptionEntry } from 'pxd'
 import PPopover from 'pxd/components/popover'
-import { computed, markRaw, ref, shallowRef, watch } from 'vue'
+import { computed, markRaw, shallowRef, watch } from 'vue'
 import ITablerArchive from '~icons/tabler/archive'
 import ITablerArchiveOff from '~icons/tabler/archive-off'
 import ITablerChartBar from '~icons/tabler/chart-bar'
@@ -51,7 +51,8 @@ const newChatPath = useNewChatPath()
 const { panel } = usePanesContext()
 const openUsage = () => panel.open({ kind: 'usage' })
 
-const { showArchived, tree, expandedKeys, expandContainers } = useSidebarTree()
+const { showArchived, tree, expandedKeys, expandContainers, holdOrder, releaseOrder } =
+  useSidebarTree()
 
 const { markOf, labelOf } = useSessionStatus()
 
@@ -120,7 +121,7 @@ const addContainer = async (kind: 'folder' | 'workspace') => {
 }
 
 // A depth rather than a flag: every child the pointer crosses sends its own enter and leave.
-const dragDepth = ref(0)
+const dragDepth = shallowRef(0)
 const dragActive = computed(() => dragDepth.value > 0)
 
 const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes('Files') === true
@@ -222,10 +223,10 @@ const { renaming, renameText, renameInput, beginRename, commitRename } = useInli
 
 // A row menu opens at the pointer, so it is a manual popover rather than one trigger per row.
 const menu = shallowRef<InstanceType<typeof PPopover>>()
-const menuTarget = ref('')
-const menuStep = ref<'actions' | 'confirm'>('actions')
-const menuRemoval = ref<RemovingTarget | null>(null)
-const menuRoot = ref<{ containerId: string; index: number; name: string } | null>(null)
+const menuTarget = shallowRef('')
+const menuStep = shallowRef<'actions' | 'confirm'>('actions')
+const menuRemoval = shallowRef<RemovingTarget | null>(null)
+const menuRoot = shallowRef<{ containerId: string; index: number; name: string } | null>(null)
 
 const menuSession = computed(() => sessionOf(menuTarget.value))
 const menuContainer = computed(() => containerOf(menuTarget.value))
@@ -512,6 +513,8 @@ const confirmMenu = () => {
       content-class="p-2"
       fader-direction="vertical"
       @scroll="menu?.hide()"
+      @pointerenter="holdOrder"
+      @pointerleave="releaseOrder"
     >
       <PTree
         v-model:expanded-keys="expandedKeys"

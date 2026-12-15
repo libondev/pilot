@@ -38,7 +38,9 @@ const open = async (event: MouseEvent) => {
   // The page belongs to the panel, not to the conversation: a page the agent is on keeps its place
   const state = await electronApi.browser.go(value.url, { own: true })
 
-  panel.open({ kind: 'browser', tab: state.active ?? '' })
+  if (state.active) {
+    panel.open({ kind: 'browser', tab: state.active })
+  }
 }
 </script>
 

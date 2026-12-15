@@ -3,7 +3,7 @@ import type {
   CredentialInfo,
   ProtectorAvailability,
 } from '../../../shared/credentials/credentials.js'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import SettingRow from './SettingRow.vue'
 
@@ -34,9 +34,9 @@ const emit = defineEmits<{ 'update:provider': [string] }>()
 
 const { t } = useI18n()
 
-const draft = ref('')
-const saving = ref(false)
-const error = ref('')
+const draft = shallowRef('')
+const saving = shallowRef(false)
+const error = shallowRef('')
 
 const placeholder = computed(() => props.credential?.hint ?? props.keyPlaceholder)
 

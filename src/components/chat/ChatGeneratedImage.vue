@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ChatToolPart } from '../../../shared/chat/chat.js'
 import PImageGenerate from 'pxd/components/image-generate'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { generateImagePromptOf } from '../../../shared/tools/generate-image.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -17,8 +17,8 @@ const { t } = useI18n()
 
 const pictures = computed(() => props.part.images ?? [])
 
-const busy = ref(false)
-const failed = ref<string | null>(null)
+const busy = shallowRef(false)
+const failed = shallowRef<string | null>(null)
 
 /** A run still writing owns this reply: redrawing mid-stream would race its own usage write. */
 const running = computed(() => props.streaming === true)
@@ -29,7 +29,7 @@ const actionLabel = computed(() => {
     return t('chat.cancelRegenerate')
   }
 
-  return pictures.value.length > 0 ? t('chat.regenerate') : t('chat.retryImage')
+  return pictures.value.length > 0 || running.value ? t('chat.regenerate') : t('chat.retryImage')
 })
 
 /** The prompt the call was made with, which is also the working frame's label. */
@@ -77,7 +77,7 @@ const altOf = (picture: (typeof pictures.value)[number]) =>
 
     <PImageGenerate
       v-else-if="running || busy"
-      class="w-full max-w-72"
+      class="h-66 w-full max-w-72"
       status="generating"
       :aria-label="prompt || undefined"
       disabled
@@ -91,15 +91,21 @@ const altOf = (picture: (typeof pictures.value)[number]) =>
 
     <div
       v-else
-      class="flex aspect-[3/4] w-full max-w-72 flex-col items-center justify-center rounded-xl border bg-background-200 p-4 text-center text-sm text-foreground-secondary"
+      class="flex h-66 w-full max-w-72 flex-col items-center justify-center rounded-xl border bg-background-200 p-4 text-center text-sm text-foreground-secondary"
     >
       {{ failed ?? part.output ?? t('chat.imageUnavailable') }}
     </div>
 
     <p v-if="failed && pictures.length" class="text-sm text-foreground-secondary">{{ failed }}</p>
 
-    <div v-if="!running">
-      <PButton size="xs" shape="rounded" class="px-2.5" @click="busy ? cancel() : regenerate()">
+    <div>
+      <PButton
+        size="xs"
+        shape="rounded"
+        class="px-2.5"
+        :disabled="running"
+        @click="busy ? cancel() : regenerate()"
+      >
         {{ actionLabel }}
       </PButton>
     </div>

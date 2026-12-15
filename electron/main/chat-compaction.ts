@@ -67,8 +67,8 @@ const zeroUsage = (): Usage => ({
 /**
  * What a conversation sends, read back from the messages each row stored. Nothing turns parts into
  * messages: rounds, continue turns and tool batches are written to `messages.transcript` when sent, so
- * a replay cannot reconstruct them differently. A row from before that column existed falls back to
- * its plain text.
+ * a replay cannot reconstruct them differently. A reply whose run died before writing one falls back
+ * to its plain text.
  */
 
 const readOptionsOf = (

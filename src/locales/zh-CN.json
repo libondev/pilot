@@ -97,7 +97,7 @@
       "messages": "对话消息",
       "output": "输出",
       "estimated": "这是上次压缩后的估算值，收到下一条回复后会换成实测值",
-      "details": "上下文详情",
+      "details": "查看上下文详情",
       "compacting": "正在压缩…",
       "compactNoCut": "暂时无需压缩：至少要有两轮完整对话才能折叠出新的一层",
       "compactNotWorth": "暂时无需压缩：此刻生成摘要的开销比省下的更多",
@@ -109,13 +109,7 @@
     "durationHours": "{hours} 小时 {minutes} 分 {seconds} 秒",
     "streamingElapsed": "已用时 {duration}",
     "steps": {
-      "count": "含 {count} 个步骤",
-      "tools": "含 {count} 次工具调用",
-      "countWithCalls": "含 {count} 个步骤 · {calls} 次嵌套调用",
-      "toolsWithCalls": "含 {count} 次工具调用 · {calls} 次嵌套",
-      "thoughts": "含 {count} 段思考",
-      "failed": "含 {count} 个失败",
-      "images": "含 {count} 张图片"
+      "count": "含 {count} 个步骤"
     },
     "media": {
       "title": "工具返回的图片",
@@ -621,7 +615,7 @@
         "7d": "最近 7 天",
         "30d": "最近 30 天",
         "90d": "最近 90 天",
-        "all": "全部时间"
+        "180d": "最近 180 天"
       },
       "totalCost": "总费用",
       "totalTokens": "总 Token",
@@ -1332,7 +1326,7 @@
       "label": "探索"
     },
     "advisor": {
-      "description": "在关键决策点咨询更强的模型；它读取整个对话，只返回建议",
+      "description": "在关键决策点咨询更强的模型；它读取最近几轮对话，只返回建议",
       "label": "顾问"
     },
     "generate_image": {

@@ -1,20 +1,20 @@
 import type { ChatContainer, ChatSessionSummary, WorkspaceRoot } from '../../../shared/chat/chat.js'
-import { computed, ref, shallowReadonly } from 'vue'
+import { computed, shallowRef, shallowReadonly } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { withApi } from '../../ipc/action.js'
 import { defaultWorkspaceDir } from '../use-default-workspace.js'
 
 /** Application-wide chat data; the conversation on screen belongs to its page (`session.ts`). */
 
-export const sessions = ref<ChatSessionSummary[]>([])
+export const sessions = shallowRef<ChatSessionSummary[]>([])
 
-const containers = ref<ChatContainer[]>([])
+const containers = shallowRef<ChatContainer[]>([])
 
 /** Where the conversation last opened lives, for the pages that outlive it (header, settings). */
-export const lastChat = ref<{ sessionId: string; containerId: string } | null>(null)
+export const lastChat = shallowRef<{ sessionId: string; containerId: string } | null>(null)
 
 /** Failures of the list-level actions: containers, rename, archive and delete. */
-export const requestError = ref('')
+export const requestError = shallowRef('')
 
 export const chatSessions = computed(() => sessions.value.filter((session) => !session.archived))
 export const chatContainers = shallowReadonly(containers)

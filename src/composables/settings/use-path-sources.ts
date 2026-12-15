@@ -1,5 +1,5 @@
 import type { PathSourceEntry } from '../../../shared/settings/path-source.js'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
@@ -15,7 +15,7 @@ export const usePathSources = (
   const entries = computed<readonly PathSourceEntry[]>(() => appSettings.value[name])
   const paths = computed(() => entries.value.map((entry) => entry.path))
 
-  const error = ref('')
+  const error = shallowRef('')
 
   /** Runs a call and writes its reason into `error`; true when it failed. */
   const run = async (action: () => Promise<void>): Promise<boolean> => {

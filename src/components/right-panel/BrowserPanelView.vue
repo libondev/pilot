@@ -17,15 +17,15 @@ type WebviewNode = HTMLElement & { getWebContentsId: () => number }
 const { t } = useI18n()
 const api = electronApi?.browser
 
-const state = ref<BrowserPanelState>({ active: null, tabs: [], canShare: false })
-const address = ref('')
-const typing = ref(false)
+const state = shallowRef<BrowserPanelState>({ active: null, tabs: [], canShare: false })
+const address = shallowRef('')
+const typing = shallowRef(false)
 
 let stopWatching: (() => void) | undefined
 const attached = new WeakMap<WebviewNode, string>()
 
 const current = computed<BrowserTabState | undefined>(() =>
-  state.value.tabs.find((tab) => tab.tab === state.value.active),
+  state.value.tabs.find((tab) => tab.tab === props.tab),
 )
 
 const apply = (next: BrowserPanelState | undefined) => {
@@ -75,10 +75,9 @@ const stop = async () => {
   await api?.stop()
 }
 const select = async (tab: string) => apply(await api?.select(tab))
-const close = async (tab: string) => apply(await api?.close(tab))
 const share = async (tab: string) => apply(await api?.share(tab))
 
-const isShown = (tabId: string) => props.visible && tabId === state.value.active
+const isShown = (tabId: string) => props.visible && tabId === props.tab
 
 const shareLabel = computed(() => {
   if (current.value?.shared) {
@@ -209,43 +208,6 @@ onBeforeUnmount(() => {
         <ITablerShareOff v-if="current?.shared" />
         <ITablerShare v-else />
       </PToggleButton>
-    </div>
-
-    <div
-      v-if="state.tabs.length"
-      v-show="active"
-      class="h-8 shrink-0 flex items-center gap-1 px-2 border-b overflow-x-auto scrollbar-none"
-    >
-      <div
-        v-for="tab in state.tabs"
-        :key="tab.tab"
-        class="shrink-0 h-6 rounded-md border flex items-center text-xs max-w-48"
-        :class="
-          tab.tab === state.active
-            ? 'bg-background-100 text-foreground'
-            : 'border-transparent text-foreground-secondary hover:bg-background-200'
-        "
-      >
-        <button
-          type="button"
-          class="min-w-0 h-full ps-2 flex items-center gap-1 truncate"
-          :title="tab.title || tab.url"
-          @click="select(tab.tab)"
-        >
-          <ITablerUsers v-if="tab.shared" class="size-3 shrink-0" />
-          <span class="truncate">{{ tab.title || tab.url || tab.tab }}</span>
-        </button>
-
-        <button
-          type="button"
-          class="h-full px-1 ms-1 rounded-e-md outline-none self-focus-ring hover:bg-background-hover"
-          :aria-label="$t('rightPanel.closeTab')"
-          :title="$t('rightPanel.closeTab')"
-          @click.stop="close(tab.tab)"
-        >
-          <ITablerX class="size-3" />
-        </button>
-      </div>
     </div>
 
     <div class="relative flex-1 min-h-0">

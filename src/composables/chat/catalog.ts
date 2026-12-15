@@ -1,13 +1,13 @@
 import type { ChatModelCatalog, ChatModelRef } from '../../../shared/chat/chat.js'
-import { computed, readonly, ref } from 'vue'
+import { computed, readonly, shallowRef } from 'vue'
 import { modelValueOf, sameModel } from '../../../shared/chat/chat.js'
 import { errorText } from '../../i18n/errors.js'
 import { withApi } from '../../ipc/action.js'
 
 /** The model catalog and what is derived from it: the select's options and the effort stops of a model. */
 
-const catalog = ref<ChatModelCatalog>({ models: [], imageModels: [], error: null })
-const catalogLoading = ref(false)
+const catalog = shallowRef<ChatModelCatalog>({ models: [], imageModels: [], error: null })
+const catalogLoading = shallowRef(false)
 
 export const chatCatalog = readonly(catalog)
 export const chatCatalogLoading = readonly(catalogLoading)

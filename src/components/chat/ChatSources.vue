@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ChatSource } from '../../../shared/chat/chat.js'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 
 const props = defineProps<{
   sources: readonly ChatSource[]
@@ -10,7 +10,7 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-const expanded = ref(false)
+const expanded = shallowRef(false)
 
 const limit = computed(() => Math.max(2, props.limit ?? 4))
 

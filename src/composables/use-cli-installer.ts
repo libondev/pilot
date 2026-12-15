@@ -1,12 +1,12 @@
-import { onMounted, readonly, ref } from 'vue'
+import { onMounted, readonly, shallowRef } from 'vue'
 import { errorText } from '../i18n/errors.js'
 import { withApi } from '../ipc/action.js'
 
 /** Install state for the CLI; the page owns the row layout. */
 export const useCliInstaller = () => {
-  const installed = ref(false)
-  const busy = ref(false)
-  const error = ref('')
+  const installed = shallowRef(false)
+  const busy = shallowRef(false)
+  const error = shallowRef('')
 
   const report = (cause: unknown) => {
     error.value = errorText(cause)

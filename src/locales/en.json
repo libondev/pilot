@@ -97,7 +97,7 @@
       "messages": "Messages",
       "output": "Output",
       "estimated": "Estimated from the last compaction; the next reply replaces it.",
-      "details": "Context details",
+      "details": "View context details",
       "compacting": "Compacting…",
       "compactNoCut": "Nothing to compact yet: a cut needs two complete exchanges to fold away.",
       "compactNotWorth": "Nothing to compact: a summary would cost more than it saves right now.",
@@ -109,13 +109,7 @@
     "durationHours": "{hours}h {minutes}m {seconds}s",
     "streamingElapsed": "{duration} elapsed",
     "steps": {
-      "count": "{count} steps",
-      "tools": "{count} tool calls",
-      "countWithCalls": "{count} steps · {calls} nested calls",
-      "toolsWithCalls": "{count} tool calls · {calls} nested",
-      "thoughts": "{count} thoughts",
-      "failed": "{count} failed",
-      "images": "{count} images"
+      "count": "{count} steps"
     },
     "media": {
       "title": "Images returned by tools",
@@ -621,7 +615,7 @@
         "7d": "Last 7 days",
         "30d": "Last 30 days",
         "90d": "Last 90 days",
-        "all": "All time"
+        "180d": "Last 180 days"
       },
       "totalCost": "Total cost",
       "totalTokens": "Total tokens",
@@ -1332,7 +1326,7 @@
       "label": "Explore"
     },
     "advisor": {
-      "description": "Consult a stronger model at a decision point; it reads the whole conversation and answers with guidance.",
+      "description": "Consult a stronger model at a decision point; it reads the recent turns of the conversation and answers with guidance only.",
       "label": "Advisor"
     },
     "generate_image": {

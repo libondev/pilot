@@ -1,6 +1,6 @@
 import type { ChatSession } from '../../composables/chat/session.js'
 import type { Ref } from 'vue'
-import { nextTick, ref } from 'vue'
+import { nextTick, shallowRef } from 'vue'
 
 type ReplyActionContext = {
   chat: ChatSession
@@ -34,7 +34,7 @@ export const useReplyActions = ({
   streaming,
   stickToBottom,
 }: ReplyActionContext) => {
-  const regenerating = ref(false)
+  const regenerating = shallowRef(false)
 
   const regenerate = (messageId: string) => {
     const id = sessionId()
@@ -50,7 +50,7 @@ export const useReplyActions = ({
     })
   }
 
-  const continuing = ref(false)
+  const continuing = shallowRef(false)
 
   const continueReply = (messageId: string) => {
     if (continuing.value || messageId !== lastReplyId.value) {
@@ -64,7 +64,7 @@ export const useReplyActions = ({
     })
   }
 
-  const switchingVariant = ref(false)
+  const switchingVariant = shallowRef(false)
 
   const switchVariant = async (messageId: string, direction: -1 | 1, event?: MouseEvent) => {
     if (switchingVariant.value || streaming.value) {

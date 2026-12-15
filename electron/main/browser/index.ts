@@ -28,6 +28,7 @@ export {
   newTab,
   openTabs,
   ownsBrowserContents,
+  pushState,
   registerBrowser,
   selectTab,
   showTab,

@@ -71,6 +71,7 @@ const fromGit = (listed: readonly string[], prefix: string, search: string, limi
 export const findModule = defineTool({
   name: 'find',
   label: 'Find files',
+  defaultMode: 'always',
   description: [
     "Find files by name or glob pattern, at any depth in the workspace — '*.ts', '**/*.json', 'src/**/*.test.ts'.",
     'Returns paths relative to the searched folder, one per line, shallowest first, at most 300 — pass a larger limit or a narrower path when you need more.',

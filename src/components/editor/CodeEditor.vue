@@ -35,7 +35,7 @@ import {
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { isNil } from 'pxd/utils/is'
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { languages } from './languages.js'
 import { highlightedLinesEffect, lineHighlight } from './line-highlight.js'
 
@@ -111,7 +111,7 @@ const highlightStyle = HighlightStyle.define([
   { tag: tags.invalid, color: 'var(--color-red-900)' },
 ])
 
-const host = ref<HTMLElement>()
+const host = shallowRef<HTMLElement>()
 const editable = new Compartment()
 const presentation = new Compartment()
 const languageCompartment = new Compartment()

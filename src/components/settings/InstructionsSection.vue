@@ -4,7 +4,7 @@ import type {
   InstructionFileInfo,
 } from '../../../shared/settings/instructions.js'
 import type { PathSourceEntry } from '../../../shared/settings/path-source.js'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { fileNameOf } from '../../../shared/core/file-name.js'
 import { formatByteSize } from '../../../shared/core/text.js'
@@ -27,12 +27,12 @@ const { entries, paths, error, run, add, remove, toggle } = usePathSources(
   (client) => client.instructions.pick(),
 )
 
-const info = ref<Record<string, InstructionFileInfo>>({})
+const info = shallowRef<Record<string, InstructionFileInfo>>({})
 
 // The typed text lives here until it is committed; `committed` is what the settings file holds, so a
 // change made elsewhere (another window, the CLI) replaces the draft without discarding half-typed
 // text on every unrelated update.
-const customDraft = ref(appSettings.value.customPrompt)
+const customDraft = shallowRef(appSettings.value.customPrompt)
 let committed = appSettings.value.customPrompt
 
 watch(
@@ -59,9 +59,9 @@ const commitCustomPrompt = (value: unknown) => {
 
 const workspaces = useSettingsWorkspaces()
 
-const removing = ref('')
+const removing = shallowRef('')
 
-const chains = ref<InstructionChain[]>([])
+const chains = shallowRef<InstructionChain[]>([])
 
 // Only the rows and the workspace list change what has to be measured; a toggle does not.
 const { loading, refresh } = useSectionRefresh(

@@ -71,6 +71,8 @@ export type BrowserTabState = {
   loading: boolean
   canGoBack: boolean
   canGoForward: boolean
+  /** Shows as a tab in the right panel. */
+  listed: boolean
   /** True when the conversation on screen may act on this page. */
   shared: boolean
 }
@@ -123,6 +125,8 @@ export type ElectronApi = {
   /** The browser panel; `null` from a window that is not showing it. */
   browser: {
     current: () => Promise<BrowserPanelState>
+    /** Opens an empty tab of the user's own and selects it. */
+    open: () => Promise<BrowserPanelState>
     /** `own` opens a page of the user's own: a chat link must not replace the conversation's page. */
     go: (url: string, options?: { own?: boolean }) => Promise<BrowserPanelState>
     back: () => Promise<BrowserPanelState>

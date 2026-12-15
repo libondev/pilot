@@ -1,5 +1,5 @@
 import { useCopyClick } from 'pxd/composables/use-copy-click'
-import { ref } from 'vue'
+import { shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
@@ -16,8 +16,8 @@ export const useChatTransfer = ({ sessionId }: ChatTransferContext) => {
   const { t } = useI18n()
   const { copyText } = useCopyClick()
 
-  const exporting = ref(false)
-  const importing = ref(false)
+  const exporting = shallowRef(false)
+  const importing = shallowRef(false)
 
   const copySessionId = async () => {
     const id = sessionId()

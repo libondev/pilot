@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ListOptionEntry } from 'pxd'
-import { computed, markRaw, ref } from 'vue'
+import { computed, markRaw, shallowRef } from 'vue'
 import ITablerCopy from '~icons/tabler/copy'
 import ITablerDots from '~icons/tabler/dots'
 import ITablerDownload from '~icons/tabler/download'
@@ -68,7 +68,7 @@ const { exporting, importing, copySessionId, exportChat, importChat } = useChatT
   sessionId: () => open.value?.id ?? sessionId.value,
 })
 
-const retitling = ref(false)
+const retitling = shallowRef(false)
 
 const regenerateTitle = async () => {
   const id = open.value?.id ?? sessionId.value
@@ -132,7 +132,7 @@ const headerActions = computed<ListOptionEntry[]>(() => {
   return entries
 })
 
-const refreshConfirm = ref(false)
+const refreshConfirm = shallowRef(false)
 
 const runHeaderAction = (value: unknown) => {
   if (value === 'regenerate-title') {

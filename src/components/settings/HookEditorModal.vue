@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { HookEvent, HookMatcherGroup } from '../../../shared/hooks/types.js'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { isHookHandlerComplete } from '../../../shared/hooks/fields.js'
 import HooksForm from './HooksForm.vue'
 
@@ -14,7 +14,7 @@ const emit = defineEmits<{ save: [draft: Draft] }>()
 const { t } = useI18n()
 
 const draft = ref<Draft>(cloneDraft(props.value))
-const error = ref('')
+const error = shallowRef('')
 
 const invalid = computed(
   () =>

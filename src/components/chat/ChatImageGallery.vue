@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ChatPicture as ChatPictureData } from '../../../shared/chat/chat.js'
-import { computed, ref, useId } from 'vue'
+import { computed, shallowRef, useId } from 'vue'
 import { useImageViewer } from '../../composables/chat/image-viewer.js'
 import { previewItemsOf } from '../../composables/chat/images.js'
 import ChatPicture from './ChatPicture.vue'
@@ -16,7 +16,7 @@ const props = defineProps<{
 
 // Held by id: a redraw replaces the whole set and falls back to the first, while a set that only
 // grows keeps the picture the person picked
-const pickedId = ref('')
+const pickedId = shallowRef('')
 
 // One name makes the strip one radio group: the browser keeps a single tab stop, moves the pick
 // with the arrow keys and announces the position, so no key handling belongs here
@@ -54,12 +54,24 @@ const open = () => void openImageViewer(items.value, at.value)
 
 <template>
   <div class="flex w-fit max-w-full items-start gap-1.5 p-1">
+    <div class="flex min-w-0">
+      <ChatPicture
+        v-if="current"
+        :message-id="messageId"
+        :image="current"
+        layout="fill"
+        :actions="actions"
+        :alt="alt(current)"
+        :open-with="open"
+      />
+    </div>
+
     <div
       v-if="pictures.length > 1"
-      class="-m-1 flex max-h-66 shrink-0 flex-col gap-1 overflow-y-auto p-1"
+      class="-my-1 -me-1 flex max-h-66 shrink-0 flex-col gap-1 overflow-y-auto p-1"
     >
       <label
-        v-for="(picture, index) in pictures"
+        v-for="picture in pictures"
         :key="picture.id"
         class="relative block size-12 shrink-0 cursor-pointer rounded-md"
       >
@@ -76,25 +88,14 @@ const open = () => void openImageViewer(items.value, at.value)
           :message-id="messageId"
           :image="picture"
           layout="thumb"
-          :selected="index === at"
           class="size-full"
           :alt="alt(picture)"
         />
 
-        <span class="pointer-events-none peer-focus-ring absolute inset-0 rounded-md" />
+        <span
+          class="pointer-events-none peer-focus-ring peer-checked-ring absolute inset-0 rounded-md"
+        />
       </label>
-    </div>
-
-    <div class="flex min-w-0">
-      <ChatPicture
-        v-if="current"
-        :message-id="messageId"
-        :image="current"
-        layout="fill"
-        :actions="actions"
-        :alt="alt(current)"
-        :open-with="open"
-      />
     </div>
   </div>
 </template>

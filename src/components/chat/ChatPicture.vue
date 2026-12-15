@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ChatPicture as ChatPictureData } from '../../../shared/chat/chat.js'
 import { isNil } from 'pxd/utils/is'
-import { computed, ref, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import ITablerCopy from '~icons/tabler/copy'
 import ITablerDownload from '~icons/tabler/download'
 import ITablerPhotoOff from '~icons/tabler/photo-off'
@@ -16,7 +16,6 @@ const props = defineProps<{
   src?: string
   alt?: string
   layout?: 'thumb' | 'inline' | 'fill'
-  selected?: boolean
   /** Save and copy on hover, for a picture a person keeps. */
   actions?: boolean
   openWith?: () => void
@@ -30,24 +29,32 @@ const thumb = computed(() => layer.value === 'thumb')
 const fill = computed(() => layer.value === 'fill')
 const stored = computed(() => !isNil(props.messageId) && !isNil(props.image))
 
-const shown = ref('')
-const failed = ref(false)
+const shown = shallowRef('')
+const failed = shallowRef(false)
 
 // One counter, not a cleanup: a retry cancels the read it replaces even when nothing else changed
 let generation = 0
+let shownKey = ''
 
 const read = () => {
   failed.value = false
 
   if (!props.messageId || !props.image) {
+    shownKey = ''
     shown.value = props.src ?? ''
 
     return
   }
 
   const current = (generation += 1)
+  const key = `${props.messageId}:${props.image.id}:${props.layout ?? 'inline'}`
 
-  shown.value = ''
+  // The stored part drops its bytes while the picture stays the same: keep the picture on screen
+  // until the cached read resolves instead of flashing the placeholder.
+  if (key !== shownKey) {
+    shownKey = key
+    shown.value = ''
+  }
 
   const load = thumb.value ? thumbLoader : imageLoader
 
@@ -78,7 +85,11 @@ watch(
   { immediate: true },
 )
 
-const retry = () => read()
+const retry = () => {
+  shownKey = ''
+  shown.value = ''
+  read()
+}
 
 const open = () => {
   if (props.openWith) {

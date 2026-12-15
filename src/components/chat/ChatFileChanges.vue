@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ChatFileChange } from '../../../shared/chat/chat.js'
 import { isNil } from 'pxd/utils/is'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { workspaceRootLabel } from '../../../shared/chat/workspace-labels.js'
 import { stripTrailingSeparators, toPosixPath } from '../../../shared/core/path-text.js'
 import { containerRootsOf } from '../../composables/chat/state.js'
@@ -15,7 +15,7 @@ const chat = useChatSessionContext()
 const { panel } = usePanesContext()
 const { t } = useI18n()
 
-const expanded = ref(false)
+const expanded = shallowRef(false)
 
 const sessionId = computed(() => chat.chat.value?.session.id ?? '')
 
@@ -65,14 +65,7 @@ const markClass: Record<ChatFileChange['status'], string> = {
   deleted: 'text-red-700',
 }
 
-// A row carrying `fromGit` was stored without a checkpoint: the file itself is all there is to open
 const open = (file: ChatFileChange) => {
-  if ((file as ChatFileChange & { fromGit?: boolean }).fromGit === true) {
-    panel.open({ kind: 'file', path: file.path })
-
-    return
-  }
-
   panel.open({
     kind: 'turn-diff',
     sessionId: sessionId.value,
@@ -85,17 +78,15 @@ const open = (file: ChatFileChange) => {
 <template>
   <ChatFold
     :open="expanded"
-    summary-class="w-full text-xs"
+    summary-class="w-max"
     content-class="pbs-1"
     @update:open="expanded = $event"
   >
     <template #icon>
-      <ITablerFileDiff class="size-3.5 shrink-0 -mbs-0.5 ms-0.5" />
+      <ITablerFileDiff class="size-3.5 shrink-0" />
     </template>
 
-    <span class="font-medium -ms-1 me-1">{{
-      t('chat.changes.title', { count: files.length })
-    }}</span>
+    <span class="me-1 text-sm">{{ t('chat.changes.title', { count: files.length }) }}</span>
 
     <template #meta>
       <span v-if="measured" class="shrink-0 text-xs">
@@ -105,12 +96,12 @@ const open = (file: ChatFileChange) => {
     </template>
 
     <template #content>
-      <div class="rounded-lg border bg-background-100 overflow-hidden p-1">
+      <div class="rounded-lg border bg-background-100 overflow-hidden px-1 pbs-1">
         <button
           v-for="file in files"
           :key="file.path"
           type="button"
-          class="w-full min-w-0 flex rounded-md items-center gap-1 px-2 py-1.5 text-start text-xs hover:bg-background-hover"
+          class="w-full min-w-0 flex cursor-pointer outline-none self-focus-ring rounded-sm items-center gap-1 px-2 py-1.5 text-start text-xs hover:bg-background-hover"
           :title="t('chat.changes.open', { path: file.path })"
           @click="open(file)"
         >

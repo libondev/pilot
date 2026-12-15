@@ -1,8 +1,8 @@
 import { isNil } from 'pxd/utils/is'
-import { onUnmounted, ref, watch, type Ref } from 'vue'
+import { onUnmounted, shallowRef, watch, type Ref } from 'vue'
 
 /** Longest a pending update may wait, however expensive the last render was. */
-const maxWait = 2000
+const maxWait = 500
 /** A render is given this multiple of its own cost before the next one may start. */
 const costRate = 2
 
@@ -14,7 +14,7 @@ export const useThrottleMarkdownRender = (
   value: () => string,
   streaming: () => boolean,
 ): Ref<string> => {
-  const shown = ref(value())
+  const shown = shallowRef(value())
   let timer: ReturnType<typeof setTimeout> | undefined
   let frame = 0
   let updatableAt = 0

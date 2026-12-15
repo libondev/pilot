@@ -42,11 +42,8 @@ export type CompactModelTuple = readonly [
   (number | null)?,
 ]
 
-const catalogVersion = 2
-
 /** Pre-indexed catalog queried directly in O(1) without runtime unpacking or re-indexing. */
 export type ModelCatalogPayload = {
-  readonly v: typeof catalogVersion
   readonly m: readonly (readonly string[])[]
   readonly models: Readonly<Record<string, CompactModelTuple>>
   readonly hosts: Readonly<Record<string, string>>
@@ -262,10 +259,8 @@ const parseEntry = (
   ])
 }
 
-/** Guard for disk cache payloads so stale formats from older builds are cleanly refetched. */
 export const isCatalogPayload = (value: unknown): value is ModelCatalogPayload =>
   isRecord(value) &&
-  value.v === catalogVersion &&
   Array.isArray(value.m) &&
   isRecord(value.models) &&
   isRecord(value.hosts) &&
@@ -356,7 +351,7 @@ export const compileCatalog = (raw: unknown): ModelCatalogPayload | undefined =>
       overrides[providerId] = diffMap
     }
   }
-  return { v: catalogVersion, m: modalities, models, hosts, overrides }
+  return { m: modalities, models, hosts, overrides }
 }
 
 // Built lazily on the first inexact spelling miss so exact lookups pay zero index-build cost.

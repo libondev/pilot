@@ -1,5 +1,5 @@
 import type { ChatContainer, ChatSessionSummary } from '../../../shared/chat/chat.js'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   chatContainers,
@@ -16,7 +16,7 @@ export const containerValue = (id: string) => `c:${id}`
 export const sessionValue = (id: string) => `s:${id}`
 
 // Shared with the header's search, which has to reveal a workspace it navigates into.
-const expandedKeys = ref<string[]>([])
+const expandedKeys = shallowRef<string[]>([])
 
 export const expandContainers = (keys: readonly string[]) => {
   if (keys.length) {
@@ -68,10 +68,22 @@ export const useSidebarTree = () => {
 
   // Archived conversations keep their place under their own workspace; this only decides whether they
   // are in the tree at all.
-  const showArchived = ref(false)
+  const showArchived = shallowRef(false)
   const shownSessions = computed(() =>
     showArchived.value ? sessions.value.filter((session) => session.archived) : chatSessions.value,
   )
+
+  // A reorder under the pointer would move the row about to be clicked; the list keeps the order it
+  // had when the pointer entered until it leaves.
+  const frozenOrder = shallowRef<Map<string, number> | null>(null)
+
+  const holdOrder = () => {
+    frozenOrder.value ??= new Map(shownSessions.value.map((session, index) => [session.id, index]))
+  }
+
+  const releaseOrder = () => {
+    frozenOrder.value = null
+  }
 
   const containerName = useContainerName()
 
@@ -83,8 +95,15 @@ export const useSidebarTree = () => {
 
   const tree = computed<SidebarTreeNode[]>(() => {
     const byContainer = new Map<string, ChatSessionSummary[]>()
+    const rank = frozenOrder.value
+    // A session that appeared while held has no rank and opens at the top, where it would have been
+    const ordered = rank
+      ? [...shownSessions.value].sort(
+          (left, right) => (rank.get(left.id) ?? -1) - (rank.get(right.id) ?? -1),
+        )
+      : shownSessions.value
 
-    for (const session of shownSessions.value) {
+    for (const session of ordered) {
       const bucket = byContainer.get(session.containerId)
 
       if (bucket) {
@@ -104,5 +123,5 @@ export const useSidebarTree = () => {
       }))
   })
 
-  return { showArchived, tree, expandedKeys, expandContainers }
+  return { showArchived, tree, expandedKeys, expandContainers, holdOrder, releaseOrder }
 }

@@ -7,7 +7,7 @@ import type {
   HookView,
 } from '../../../shared/hooks/types.js'
 import type { DeepReadonly } from 'vue'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { messageOf } from '../../../shared/core/guards.js'
 import { isHookHandlerComplete } from '../../../shared/hooks/fields.js'
 import { chatContainers, containerRootsOf, refreshChatState } from '../../composables/chat/state.js'
@@ -32,12 +32,12 @@ const {
   untrustHookRoot,
 } = useHooks()
 const draft = ref<HookConfig>({ version: 1, hooks: {} })
-const localError = ref('')
-const busy = ref(false)
-const editorOpen = ref(false)
-const editorIsNew = ref(false)
-const editorOrigin = ref<HookEvent | null>(null)
-const editorDraft = ref<{ event: HookEvent; group: HookMatcherGroup }>({
+const localError = shallowRef('')
+const busy = shallowRef(false)
+const editorOpen = shallowRef(false)
+const editorIsNew = shallowRef(false)
+const editorOrigin = shallowRef<HookEvent | null>(null)
+const editorDraft = shallowRef<{ event: HookEvent; group: HookMatcherGroup }>({
   event: 'PreToolUse',
   group: { id: '', source: 'user', hooks: [] },
 })

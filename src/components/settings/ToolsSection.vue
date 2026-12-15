@@ -8,7 +8,7 @@ import type { ToolGroup, ToolInfo, ToolMode } from '../../../shared/tools/tool-c
 import type { WebFetchProviderId } from '../../../shared/tools/web-fetch.js'
 import type { WebKeyProviderId } from '../../../shared/tools/web-keys.js'
 import type { WebSearchProviderId } from '../../../shared/tools/web-search.js'
-import { computed, markRaw, onMounted, ref } from 'vue'
+import { computed, markRaw, onMounted, shallowRef } from 'vue'
 import ITablerBan from '~icons/tabler/ban'
 import ITablerBolt from '~icons/tabler/bolt'
 import ITablerPackage from '~icons/tabler/package'
@@ -50,11 +50,11 @@ const { t, te } = useI18n()
 // Fixed order, so the page does not reshuffle when a tool is added
 const groups: ToolGroup[] = ['workspace', 'web', 'app', 'chat']
 
-const rows = ref<ToolInfo[]>([])
-const error = ref('')
+const rows = shallowRef<ToolInfo[]>([])
+const error = shallowRef('')
 
-const credentialEntries = ref<Record<string, CredentialInfo>>({})
-const credentialAvailability = ref<ProtectorAvailability>({ available: true })
+const credentialEntries = shallowRef<Record<string, CredentialInfo>>({})
+const credentialAvailability = shallowRef<ProtectorAvailability>({ available: true })
 
 const searchProvider = computed<WebSearchProviderId>(() =>
   isWebSearchProvider(appSettings.value.webSearchProvider)

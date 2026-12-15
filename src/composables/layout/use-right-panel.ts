@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 import { fileNameOf } from '../../../shared/core/file-name.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
@@ -39,7 +39,7 @@ const keyOf = (target: PanelTarget) => {
   }
 
   if (target.kind === 'browser') {
-    return 'browser'
+    return `browser:${target.tab}`
   }
 
   if (target.kind === 'usage') {
@@ -74,14 +74,14 @@ let nextId = 0
 
 export const useRightPanel = (options: { reveal: () => void; conceal: () => void }) => {
   const tabs = ref<PanelTab[]>([])
-  const activeId = ref('')
+  const activeId = shallowRef('')
 
   const activate = (id: string) => {
     activeId.value = id
     options.reveal()
   }
 
-  const open = (target: PanelTarget) => {
+  const ensure = (target: PanelTarget) => {
     const key = keyOf(target)
     const existing = tabs.value.find((tab) => tab.key === key)
 
@@ -90,7 +90,6 @@ export const useRightPanel = (options: { reveal: () => void; conceal: () => void
       existing.target = target
       // A conversation can be renamed while its tab stays open
       existing.title = titleOf(target)
-      activate(existing.id)
 
       return existing
     }
@@ -104,9 +103,24 @@ export const useRightPanel = (options: { reveal: () => void; conceal: () => void
     }
 
     tabs.value = [...tabs.value, tab]
+
+    return tab
+  }
+
+  const open = (target: PanelTarget) => {
+    const tab = ensure(target)
+
     activate(tab.id)
 
     return tab
+  }
+
+  const setTitle = (id: string, title: string) => {
+    const tab = tabs.value.find((entry) => entry.id === id)
+
+    if (tab && tab.title !== title) {
+      tab.title = title
+    }
   }
 
   // Closing the last tab hides the column rather than leaving an empty one paying for its width
@@ -140,5 +154,5 @@ export const useRightPanel = (options: { reveal: () => void; conceal: () => void
     }
   }
 
-  return { tabs, activeId, open, close, activate, openStart, openFromPicker }
+  return { tabs, activeId, open, ensure, setTitle, close, activate, openStart, openFromPicker }
 }

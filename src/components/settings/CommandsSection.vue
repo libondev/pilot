@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { CommandRow, CommandSourceInfo } from '../../../shared/commands/commands.js'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { fileNameOf } from '../../../shared/core/file-name.js'
 import { appActions } from '../../actions/index.js'
@@ -27,10 +27,10 @@ const { entries, paths, error, run, add, remove, toggle } = usePathSources(
   (client) => client.commands.pick(),
 )
 
-const info = ref<Record<string, CommandSourceInfo>>({})
-const rows = ref<CommandRow[]>([])
-const query = ref('')
-const removing = ref('')
+const info = shallowRef<Record<string, CommandSourceInfo>>({})
+const rows = shallowRef<CommandRow[]>([])
+const query = shallowRef('')
+const removing = shallowRef('')
 
 const workspaces = useSettingsWorkspaces()
 
@@ -219,15 +219,16 @@ const reveal = (path: string) => {
       </PButton>
     </template>
 
-    <PAlert v-if="error" variant="error" :text="error" />
+    <template #search>
+      <PInputSearch
+        v-if="rows.length || entries.length || appActions.length"
+        v-model="query"
+        :placeholder="t('settings.commands.search')"
+        :aria-label="t('settings.commands.search')"
+      />
+    </template>
 
-    <PInputSearch
-      v-if="rows.length || entries.length || appActions.length"
-      v-model="query"
-      class="mbe-4"
-      :placeholder="t('settings.commands.search')"
-      :aria-label="t('settings.commands.search')"
-    />
+    <PAlert v-if="error" variant="error" :text="error" />
 
     <div v-if="actionMatches.length" class="flex flex-col gap-1">
       <p class="text-xs text-foreground-secondary">{{ t('settings.commands.actions') }}</p>

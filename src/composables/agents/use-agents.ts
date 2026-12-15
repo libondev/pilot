@@ -1,15 +1,15 @@
 import type { AgentRow } from '../../../shared/agents/profile.js'
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { Ref } from 'vue'
-import { onScopeDispose, ref, watch } from 'vue'
+import { onScopeDispose, shallowRef, watch } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 
 /** The agents a set of workspaces can see: its own `.agents/agents`, then the user's, then the build's. */
 export const useAgents = (workspaces: Ref<SettingsWorkspace[]>) => {
-  const rows = ref<AgentRow[]>([])
-  const loading = ref(true)
-  const error = ref('')
+  const rows = shallowRef<AgentRow[]>([])
+  const loading = shallowRef(true)
+  const error = shallowRef('')
 
   // A slow answer must not overwrite the list a newer request already produced
   let generation = 0

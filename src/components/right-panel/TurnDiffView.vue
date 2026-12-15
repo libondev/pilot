@@ -18,14 +18,14 @@ const path = computed(() => (props.target.kind === 'turn-diff' ? props.target.pa
 const seq = computed(() => (props.target.kind === 'turn-diff' ? props.target.seq : 0))
 const sessionId = computed(() => (props.target.kind === 'turn-diff' ? props.target.sessionId : ''))
 
-const before = ref('')
-const current = ref('')
-const changedLater = ref(false)
-const truncated = ref(false)
-const binary = ref(false)
-const exists = ref(false)
-const failure = ref('')
-const loading = ref(false)
+const before = shallowRef('')
+const current = shallowRef('')
+const changedLater = shallowRef(false)
+const truncated = shallowRef(false)
+const binary = shallowRef(false)
+const exists = shallowRef(false)
+const failure = shallowRef('')
+const loading = shallowRef(false)
 
 const load = async () => {
   loading.value = true

@@ -1,8 +1,10 @@
 # Agents
 
+This is a brand-new project in rapid iteration: do not write any compatibility code for historical behavior or data, and breaking changes are allowed.
+
 ## PXD docs
 
-Index: <https://pxd.libondev.cn/llms.txt>. Any page is also raw Markdown: append `.md` to its URL. Before using a PXD component, read its page — `/components/<name>.md`, for example <https://pxd.libondev.cn/components/button.md> — and take its props, slots, events and methods from the tables; do not guess prop names. `/guide/components` is the rendered overview and has no Markdown source.
+Index: <https://pxd.libondev.cn/llms.txt>. Any page is also raw Markdown: append `.md` to its URL. Before using a PXD component, read its page — `/components/<name>.md`, for example <https://pxd.libondev.cn/components/button.md> — and take its props, slots, events and methods from the tables; do not guess prop names.
 
 ## i18n
 
@@ -13,21 +15,23 @@ Hint text (`InfoHint`, `*.hint`, section hints) follows the Comments rule: it ea
 - Keep: "Editing an agent reaches new chats only."
 - Drop: "Agents are markdown files in ~/.agents/agents ...; the frontmatter carries the name, description, model, tools and skills."
 
-One sentence, a second only for a real exception.
-
 ## IPC payloads
 
-`window.electronAPI` arguments are structure-cloned, and a clone cannot copy a Proxy. State read from `ref`/`reactive`/props is always a Proxy, so unwrap object payloads with `plain()` from `src/ipc/plain.ts` at the call site; an object literal built in the same expression is already plain. A missed unwrap throws "An object could not be cloned." in the renderer before the main process sees the call, so a missing main-process log is the symptom.
+`window.electronAPI` arguments are structure-cloned, and a clone cannot copy a Proxy. State read from a deep `ref`, `reactive`, or props holding one is a Proxy, so unwrap object payloads with `plain()` from `src/ipc/plain.ts` at the call site; an object literal built in the same expression is already plain, and a value from `shallowRef` is too. A missed unwrap throws "An object could not be cloned." in the renderer before the main process sees the call, so a missing main-process log is the symptom.
 
 ## Agent bridge (`pilot_ui`)
 
-`createAgent` runs in the renderer (`src/ipc/agent-bridge.ts`); the model reaches it through `pilot_ui` in `electron/main/tools/pilot-ui.ts`. The gate is `stepIsAllowed` in `src/ipc/agent-policy.ts`. Press gating needs pxd's `AgentAllowedStep.els` (dev commits `a4f1bba0`, `eb224327`); without it every press is refused.
+`createAgent` runs in the renderer (`src/ipc/agent-bridge.ts`); the model reaches it through `pilot_ui` in `electron/main/tools/pilot-ui.ts`. The gate is `stepIsAllowed` in `src/ipc/agent-policy.ts`.
 
-- `setValue` writes only while `location.hash` starts with `#/settings`. A config write that does not need the UI belongs in `pilot_config`.
+- `setValue` writes on the settings page, or on an element marked `data-press-ok`. A config write that does not need the UI belongs in `pilot_config`.
 - `press` runs only on a button inside `data-press-ok`; a button inside `data-agent-hidden` stays out of reach even if marked.
 - `data-agent-confirm` wins over everything: the step is refused and the mark's sentence goes back to the model. There is no confirmation UI yet, so never approve a marked step silently.
 - `data-agent-secret`, or a password / one-time-code field, keeps a value out of `snapshot`, `query` and `act` results.
 - Do not register `registerTools` / WebMCP: that would hand the window's controls to any browser agent.
+
+## Reactivity
+
+Use `shallowRef` as the default for reactive state. Use `ref` only when deep reactivity is genuinely required — a nested field is mutated in place and read by a render, computed or deep watcher. Prefer replacing values over mutating them so `ref` stays the exception, and mark the place that needs the deep behavior.
 
 ## Conditions
 
@@ -47,4 +51,4 @@ Do not keep or write:
 - a design essay: a reason that needs a paragraph belongs in the commit message or a doc;
 - the same fact twice, or once per branch.
 
-JSDoc follows the same rule: one line per unit or null-vs-absent contract, nothing for a name that says it. One sentence; a second only for a real exception. The hint copy in `src/locales` follows the same test with the screen as its subject. Section banners are fine in a file long enough to need them.
+JSDoc follows the same rule: one line per unit or null-vs-absent contract, nothing for a name that says it. One sentence; a second only for a real exception. The hint copy in `src/locales` follows the same test with the screen as its subject.

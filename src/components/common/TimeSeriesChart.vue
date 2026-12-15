@@ -188,7 +188,7 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
         size: 9,
         width: 2,
         stroke: 'var(--color-blue-900)',
-        fill: 'var(--color-primary)',
+        fill: '#fff',
       },
     },
     scales: {

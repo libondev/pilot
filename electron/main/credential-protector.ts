@@ -33,12 +33,11 @@ export const protectorAvailability = async (): Promise<ProtectorAvailability> =>
  * The OS half of the envelope. Only the main process ever holds an instance.
  *
  * Both directions use the async safeStorage API, because the synchronous `encryptString` and
- * `decryptString` are deprecated. Existing secrets still read here: Electron guarantees that data
- * written by `encryptString` decrypts with `decryptStringAsync`.
+ * `decryptString` are deprecated.
  *
  * `shouldReEncrypt` is dropped deliberately: acting on it means writing the value back into
  * secrets.json, a file only the store may write, and a rewrite this layer cannot make atomic with the
- * caller's read. A secret therefore stays under the older key after a rotation.
+ * caller's read.
  */
 export const osProtector: SecretProtector = {
   protect: async (plaintext) =>

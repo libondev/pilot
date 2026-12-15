@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { BrowserPanelState } from '../../../shared/ipc/ipc-api.js'
 import type { PanelTab } from '../../composables/layout/use-right-panel.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi } from '../../ipc/electron-api.js'
@@ -6,7 +7,7 @@ import BrowserPanelView from '../right-panel/BrowserPanelView.vue'
 import { panelIcons, panelViews } from '../right-panel/views.js'
 
 const { panel, right } = usePanesContext()
-const { tabs, activeId, activate, close, openStart } = panel
+const { tabs, activeId, activate, close, ensure, setTitle, openStart } = panel
 
 const { t } = useI18n()
 
@@ -16,12 +17,14 @@ const nonBrowserTabs = computed(() =>
       tab.kind !== 'browser',
   ),
 )
-const browserPanelTab = computed(() => tabs.value.find((tab) => tab.kind === 'browser'))
-const browserActive = computed(() => browserPanelTab.value?.id === activeId.value)
+const activeTab = computed(() => tabs.value.find((tab) => tab.id === activeId.value))
+const browserActive = computed(() => activeTab.value?.kind === 'browser')
 const browserVisible = computed(() => browserActive.value && !right.collapsed.value)
-const browserTabId = computed(() =>
-  browserPanelTab.value?.target.kind === 'browser' ? browserPanelTab.value.target.tab : '',
-)
+const browserTabId = computed(() => {
+  const target = activeTab.value?.target
+
+  return target?.kind === 'browser' ? target.tab : ''
+})
 
 // A file or a patch is named by its path; the changes list and the browser name themselves
 const titleOf = (tab: PanelTab) => tab.title || t(`rightPanel.view.${tab.kind}`)
@@ -33,18 +36,51 @@ const pathOf = (tab: PanelTab) => {
   return tab.target.kind === 'turn-diff' ? tab.target.path : ''
 }
 
-// The agent asked to be seen: open the panel on its tab
+const closeTab = (tab: PanelTab) => {
+  close(tab.id)
+
+  if (tab.target.kind === 'browser') {
+    void electronApi?.browser?.close(tab.target.tab)
+  }
+}
+
+// The main process owns browser tabs; the strip mirrors the ones marked listed
+const syncBrowserTabs = (state: BrowserPanelState) => {
+  const listed = new Map(
+    state.tabs.filter((entry) => entry.listed).map((entry) => [entry.tab, entry]),
+  )
+
+  for (const tab of tabs.value) {
+    if (tab.target.kind === 'browser' && !listed.has(tab.target.tab)) {
+      close(tab.id)
+    }
+  }
+
+  for (const [id, entry] of listed) {
+    const panelTab = ensure({ kind: 'browser', tab: id })
+
+    setTitle(panelTab.id, entry.title || entry.url)
+  }
+}
+
 const browser = electronApi?.browser
 let stopReveal: (() => void) | undefined
+let stopState: (() => void) | undefined
 
-onMounted(() => {
+onMounted(async () => {
   stopReveal = browser?.onReveal((tab) => {
     panel.open({ kind: 'browser', tab })
   })
+  stopState = browser?.onState(syncBrowserTabs)
+
+  if (browser) {
+    syncBrowserTabs(await browser.current())
+  }
 })
 
 onBeforeUnmount(() => {
   stopReveal?.()
+  stopState?.()
 })
 </script>
 
@@ -82,7 +118,7 @@ onBeforeUnmount(() => {
             class="min-w-0 h-7 px-2 flex items-center font-medium outline-none self-focus-ring gap-1 text-xs truncate max-w-44 motion-safe:transition-colors"
             :class="tab.id === activeId ? 'text-foreground' : 'text-foreground-secondary'"
             @click="activate(tab.id)"
-            @click.middle.prevent="close(tab.id)"
+            @click.middle.prevent="closeTab(tab)"
           >
             <component
               :is="panelIcons[tab.kind]"
@@ -95,7 +131,7 @@ onBeforeUnmount(() => {
               :aria-label="$t('rightPanel.closeTab')"
               :title="$t('rightPanel.closeTab')"
               tabindex="0"
-              @click.stop="close(tab.id)"
+              @click.stop="closeTab(tab)"
             >
               <ITablerX />
             </span>

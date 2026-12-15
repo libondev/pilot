@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import type { ChatSession } from '../../composables/chat/session.js'
-import { ref } from 'vue'
+import { shallowRef } from 'vue'
 
 /** The rebuild happens on the next send, which is why the caller guards against a reply in flight. */
 const props = defineProps<{ open: boolean; session: ChatSession }>()
 
 const emit = defineEmits<{ close: [] }>()
 
-const refreshing = ref(false)
+const refreshing = shallowRef(false)
 
 const apply = async () => {
   if (refreshing.value) {

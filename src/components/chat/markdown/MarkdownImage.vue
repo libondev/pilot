@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import type { MarkdownNode } from './node.js'
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import { useMarkdownStreaming } from '../../../contexts/markdown.js'
 import ChatPicture from '../ChatPicture.vue'
 
 const props = defineProps<{ __node?: MarkdownNode }>()
 
 const streaming = useMarkdownStreaming()
-const shown = ref('')
+const shown = shallowRef('')
 
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -54,7 +54,7 @@ watch(
 // A link is not a request to fetch anything: loading it would tell that host the user is reading
 // this conversation, so a remote picture waits for a click. Inline data never leaves.
 const remote = computed(() => /^https?:\/\//i.test(shown.value))
-const allowedSrc = ref('')
+const allowedSrc = shallowRef('')
 const blocked = computed(() => remote.value && allowedSrc.value !== shown.value)
 
 onUnmounted(() => clearTimeout(timer))

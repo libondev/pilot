@@ -32,14 +32,13 @@ const definitions: BuiltinDefinition[] = [
     name: 'bash',
     create: createBashTool,
     guideline:
-      'Prefer the file tools for changes: a file written by shell redirection, sed, tee or a script is only caught when git sees it, and it cannot be rolled back with the turn. A network command keeps its errors visible (`curl -S`) and retries a reset link (`--retry 3 --retry-all-errors`). A chain joined with `;` fails when its last command fails, so end an exploratory chain with `:`; and a read that may miss must keep its stderr, or the call reports a bare exit code with no reason.',
+      'Reserve `bash` for running commands (builds, tests, git, scripts, package managers) — use `grep` for content search, `find` for finding files, `ls` for listing a directory, `read` for reading files, and `edit`/`write` for file changes instead of shell `grep`/`rg`/`find`/`ls`/`cat`/`sed`/redirection. `grep` and `find` respect `.gitignore`; relative paths resolve against the workspace folders without Windows shell path translation, and file edits stay roll-backable with the turn. A network command keeps its errors visible (`curl -S`) and retries a reset link (`--retry 3 --retry-all-errors`). A chain joined with `;` fails when its last command fails, so end an exploratory chain with `:`; and a read that may miss must keep its stderr, or the call reports a bare exit code with no reason.',
   },
   { name: 'edit', create: createPilotEditTool },
   { name: 'write', create: createPilotWriteTool },
   { name: 'grep', create: createGrepTool },
   // `find` is ours (tools/find.ts): pi's shells out to `fd`, which it has to download
-  // On demand: a single folder listing is one search away, and `find` covers the rest
-  { name: 'ls', create: createLsTool, defaultMode: 'lazy' },
+  { name: 'ls', create: createLsTool },
 ]
 
 /**

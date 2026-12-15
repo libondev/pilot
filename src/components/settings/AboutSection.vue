@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, shallowRef } from 'vue'
 import { pilotRepoUrl } from '../../../shared/app/updates.js'
 import { errorText } from '../../i18n/errors.js'
 import { withApi } from '../../ipc/action.js'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
-const version = ref('')
-const checking = ref(false)
-const status = ref<'idle' | 'failed' | 'current' | 'newer'>('idle')
-const latestVersion = ref('')
-const releaseUrl = ref('')
-const error = ref('')
+const version = shallowRef('')
+const checking = shallowRef(false)
+const status = shallowRef<'idle' | 'failed' | 'current' | 'newer'>('idle')
+const latestVersion = shallowRef('')
+const releaseUrl = shallowRef('')
+const error = shallowRef('')
 
 onMounted(async () => {
   version.value = await withApi((api) => api.app.version(), '', errorText)

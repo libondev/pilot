@@ -2,7 +2,7 @@
 import type { ListOptionEntry, ListOptionSelected } from 'pxd'
 import { useHotkey } from '@tanstack/vue-hotkeys'
 import PCommand from 'pxd/components/command'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import ITablerSearch from '~icons/tabler/search'
 import { sessions } from '../../composables/chat/state.js'
@@ -22,7 +22,7 @@ const router = useRouter()
 const containerName = useContainerName()
 const { markOf: statusMarkOf, labelOf: statusLabelOf } = useSessionStatus()
 
-const open = ref(false)
+const open = shallowRef(false)
 
 const containerLabel = (containerId: string) => {
   const container = containerOf(containerValue(containerId))
@@ -35,19 +35,17 @@ const options = computed<ListOptionEntry[]>(() => {
     return []
   }
 
-  return [...sessions.value]
-    .sort((a, b) => (b.updatedAt < a.updatedAt ? -1 : b.updatedAt > a.updatedAt ? 1 : 0))
-    .map((session) => ({
-      label: session.title || t('chat.untitled'),
-      value: sessionValue(session.id),
-      description: [
-        containerLabel(session.containerId),
-        session.archived ? t('chat.archived') : '',
-        statusLabelOf(session),
-      ]
-        .filter(Boolean)
-        .join(' · '),
-    }))
+  return sessions.value.map((session) => ({
+    label: session.title || t('chat.untitled'),
+    value: sessionValue(session.id),
+    description: [
+      containerLabel(session.containerId),
+      session.archived ? t('chat.archived') : '',
+      statusLabelOf(session),
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  }))
 })
 
 const onSelect = (item: ListOptionSelected) => {
