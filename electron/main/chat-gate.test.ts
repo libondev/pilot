@@ -171,6 +171,27 @@ describe('call gate', () => {
     expect(post?.pilot_parent_tool_use_id).toBe('parent-42')
   })
 
+  it('marks a running call aborted when its tool ignores the stop signal', async () => {
+    const stuckTool = {
+      name: 'edit',
+      description: '',
+      parameters: {},
+      execute: () => new Promise(() => {}),
+    } as unknown as AgentTool<any>
+    const { gate } = makeGate({ lookup: () => stuckTool })
+    const controller = new AbortController()
+    const entry = await gate.clear(editCall, { signal: controller.signal })
+    const started = performance.now()
+    const running = gate.run(entry, { signal: controller.signal })
+
+    controller.abort()
+    await running
+
+    expect(performance.now() - started).toBeLessThan(1000)
+    expect(entry.output).toBe('[aborted before the tool returned a result]')
+    expect(entry.isError).toBe(true)
+  })
+
   it('notifies onApprovalWait around user approval and anchors multi-level nested calls to the root part', async () => {
     const events: boolean[] = []
     const shown: { parentId: string; call: ChatNestedCall }[] = []

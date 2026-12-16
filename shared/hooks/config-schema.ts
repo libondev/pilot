@@ -2,12 +2,12 @@ import type {
   CommonHookHandler,
   HookConfig,
   HookEvent,
-  HookHandler,
   HookMatcherGroup,
   HookSource,
 } from './types.js'
+import { z } from 'zod'
 import { AppError } from '../core/app-error.js'
-import { describeValue, isRecord } from '../core/guards.js'
+import { describeValue, omitUndefined } from '../core/guards.js'
 import { isHookEvent } from './types.js'
 
 export type ParsedHooks = {
@@ -17,122 +17,103 @@ export type ParsedHooks = {
 
 export const emptyHooksConfig = (): HookConfig => ({ version: 1, hooks: {} })
 
-const stringField = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.length > 0 ? value : undefined
+/**
+ * A condition decides when the hook runs: dropped, it would fire on the events the user excluded.
+ */
+const conditionFields = { if: z.string().optional() }
 
-const stringArray = (value: unknown): string[] | undefined =>
-  Array.isArray(value) && value.every((entry) => typeof entry === 'string')
-    ? (value as string[])
-    : undefined
+/**
+ * A field that decides what runs. When one of these cannot be read the handler is rejected: running
+ * without the arguments or headers the user wrote is doing the wrong thing quietly, which is worse
+ * than not running at all.
+ */
+const runSchema = z.discriminatedUnion('type', [
+  z.object({
+    ...conditionFields,
+    type: z.literal('command'),
+    command: z.string().min(1),
+    // Optional, but one that is written has to be readable: a command run with half its arguments
+    // is the failure this schema exists to prevent
+    args: z.array(z.string()).optional(),
+  }),
+  z.object({
+    ...conditionFields,
+    type: z.literal('http'),
+    url: z.string().min(1),
+    headers: z.record(z.string(), z.string()).optional(),
+    allowedEnvVars: z.array(z.string()).optional(),
+  }),
+  z.object({
+    ...conditionFields,
+    type: z.literal('mcp_tool'),
+    server: z.string().min(1),
+    tool: z.string().min(1),
+    input: z.record(z.string(), z.unknown()).optional(),
+  }),
+  z.object({
+    ...conditionFields,
+    type: z.enum(['prompt', 'agent']),
+    prompt: z.string().min(1),
+  }),
+])
 
-const stringMap = (value: unknown): Record<string, string> | undefined => {
-  if (!isRecord(value) || !Object.values(value).every((entry) => typeof entry === 'string')) {
-    return undefined
-  }
-
-  return value as Record<string, string>
+/**
+ * A field that only modifies the run. One that cannot be read is reported and left out: a hook that
+ * still knows what to run is worth more than the timeout beside it.
+ */
+const modifierSchemas = {
+  shell: z.enum(['bash', 'powershell', 'cmd']),
+  async: z.literal(true),
+  asyncRewake: z.literal(true),
+  model: z.string().min(1),
+  // Seconds; a negative or unreadable one would leave the hook unbounded
+  timeout: z.number().nonnegative(),
+  statusMessage: z.string().min(1),
+  once: z.literal(true),
+  onFailure: z.enum(['block', 'continue']),
 }
 
-const recordMap = (value: unknown): Record<string, unknown> | undefined =>
-  isRecord(value) ? value : undefined
+type Modifier = keyof typeof modifierSchemas
 
-const parseHandler = (value: unknown): HookHandler | null => {
-  if (!isRecord(value)) {
+const isRecordValue = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const readHandler = (
+  value: unknown,
+  where: (field: string) => string,
+  warnings: string[],
+): CommonHookHandler | null => {
+  const run = runSchema.safeParse(value)
+
+  if (!run.success) {
     return null
   }
 
-  switch (value.type) {
-    case 'command': {
-      const command = stringField(value.command)
+  const raw = value as Record<string, unknown>
+  const modifiers: Partial<Record<Modifier, unknown>> = {}
 
-      if (!command) {
-        return null
-      }
-
-      return {
-        type: 'command',
-        command,
-        ...(stringArray(value.args) ? { args: stringArray(value.args) } : {}),
-        ...(value.shell === 'bash' || value.shell === 'powershell' || value.shell === 'cmd'
-          ? { shell: value.shell }
-          : {}),
-        ...(value.async === true ? { async: true } : {}),
-        ...(value.asyncRewake === true ? { asyncRewake: true } : {}),
-      }
+  for (const [field, schema] of Object.entries(modifierSchemas) as [Modifier, z.ZodType][]) {
+    if (raw[field] === undefined) {
+      continue
     }
-    case 'http': {
-      const url = stringField(value.url)
 
-      if (!url) {
-        return null
-      }
+    const parsed = schema.safeParse(raw[field])
 
-      return {
-        type: 'http',
-        url,
-        ...(stringMap(value.headers) ? { headers: stringMap(value.headers) } : {}),
-        ...(stringArray(value.allowedEnvVars)
-          ? { allowedEnvVars: stringArray(value.allowedEnvVars) }
-          : {}),
-      }
+    if (parsed.success) {
+      modifiers[field] = parsed.data
+    } else {
+      warnings.push(`${where(field)}: unreadable value ignored`)
     }
-    case 'mcp_tool': {
-      const server = stringField(value.server)
-      const tool = stringField(value.tool)
-
-      if (!server || !tool) {
-        return null
-      }
-
-      return {
-        type: 'mcp_tool',
-        server,
-        tool,
-        ...(recordMap(value.input) ? { input: recordMap(value.input) } : {}),
-      }
-    }
-    case 'prompt':
-    case 'agent': {
-      const prompt = stringField(value.prompt)
-
-      if (!prompt) {
-        return null
-      }
-
-      return {
-        type: value.type,
-        prompt,
-        ...(stringField(value.model) ? { model: stringField(value.model) } : {}),
-      }
-    }
-    default:
-      return null
   }
+
+  return { ...omitUndefined(run.data), ...omitUndefined(modifiers) } as CommonHookHandler
 }
 
-const parseCommonHandler = (value: unknown): CommonHookHandler | null => {
-  const handler = parseHandler(value)
-
-  if (!handler || !isRecord(value)) {
-    return null
-  }
-
-  const timeout =
-    typeof value.timeout === 'number' && Number.isFinite(value.timeout) ? value.timeout : undefined
-
-  return {
-    ...handler,
-    ...(typeof value.if === 'string' ? { if: value.if } : {}),
-    ...(timeout !== undefined && timeout >= 0 ? { timeout } : {}),
-    ...(stringField(value.statusMessage)
-      ? { statusMessage: stringField(value.statusMessage) }
-      : {}),
-    ...(value.once === true ? { once: true } : {}),
-    ...(value.onFailure === 'block' || value.onFailure === 'continue'
-      ? { onFailure: value.onFailure }
-      : {}),
-  }
-}
+const groupSchema = z.object({
+  id: z.string().optional(),
+  matcher: z.string().optional(),
+  hooks: z.array(z.unknown()),
+})
 
 const parseGroups = (
   value: unknown,
@@ -152,47 +133,52 @@ const parseGroups = (
   const groups: HookMatcherGroup[] = []
 
   for (const [groupIndex, groupValue] of value.entries()) {
-    if (!isRecord(groupValue)) {
-      warnings.push(`${event}[${groupIndex}]: group is not an object`)
+    const group = groupSchema.safeParse(groupValue)
+
+    if (!group.success) {
+      warnings.push(
+        isRecordValue(groupValue)
+          ? `${event}[${groupIndex}]: hooks must be an array`
+          : `${event}[${groupIndex}]: group is not an object`,
+      )
       continue
     }
 
-    const handlerValues = groupValue.hooks
+    const handlers = group.data.hooks.flatMap((entry, handlerIndex) => {
+      const where = (field: string) =>
+        `${event}[${groupIndex}][${handlerIndex}].${field}`
+      const handler = readHandler(entry, where, warnings)
 
-    if (!Array.isArray(handlerValues)) {
-      warnings.push(`${event}[${groupIndex}]: hooks must be an array`)
-      continue
-    }
-
-    const handlers: CommonHookHandler[] = []
-
-    for (const [handlerIndex, handlerValue] of handlerValues.entries()) {
-      const handler = parseCommonHandler(handlerValue)
-
-      if (handler) {
-        handlers.push(handler)
-      } else {
+      if (!handler) {
         warnings.push(`${event}[${groupIndex}][${handlerIndex}]: unsupported handler`)
+
+        return []
       }
-    }
+
+      return [handler]
+    })
 
     if (handlers.length === 0) {
       continue
     }
 
+    const id = group.data.id?.trim() ? group.data.id : `${source}:${event}:${groupIndex}`
+
     groups.push({
-      id:
-        typeof groupValue.id === 'string' && groupValue.id.trim()
-          ? groupValue.id
-          : `${source}:${event}:${groupIndex}`,
+      id,
       source,
       hooks: handlers,
-      ...(typeof groupValue.matcher === 'string' ? { matcher: groupValue.matcher } : {}),
+      ...(group.data.matcher === undefined ? {} : { matcher: group.data.matcher }),
     })
   }
 
   return groups
 }
+
+const hooksFileSchema = z.looseObject({
+  version: z.literal(1).optional(),
+  hooks: z.record(z.string(), z.unknown()).optional(),
+})
 
 /** A bad entry is dropped with a warning; a bad file shape is an error the UI can explain. */
 export const parseHooksFile = (value: unknown, source: HookSource = 'user'): ParsedHooks => {
@@ -200,33 +186,35 @@ export const parseHooksFile = (value: unknown, source: HookSource = 'user'): Par
     return { config: emptyHooksConfig(), warnings: [] }
   }
 
-  if (!isRecord(value)) {
-    throw new AppError('hooks.config.notObject', { source })
-  }
+  const file = hooksFileSchema.safeParse(value)
 
-  if (value.version !== undefined && value.version !== 1) {
-    throw new AppError('hooks.config.version', { version: describeValue(value.version) })
+  if (!file.success) {
+    if (!isRecordValue(value)) {
+      throw new AppError('hooks.config.notObject', { source })
+    }
+
+    const version = value.version
+
+    if (version !== undefined && version !== 1) {
+      throw new AppError('hooks.config.version', { version: describeValue(version) })
+    }
+
+    throw new AppError('hooks.config.hooksInvalid')
   }
 
   const hooks: HookConfig['hooks'] = {}
   const warnings: string[] = []
 
-  if (value.hooks !== undefined) {
-    if (!isRecord(value.hooks)) {
-      throw new AppError('hooks.config.hooksInvalid')
+  for (const [event, groups] of Object.entries(file.data.hooks ?? {})) {
+    if (!isHookEvent(event)) {
+      warnings.push(`unknown event ${event}`)
+      continue
     }
 
-    for (const [event, groups] of Object.entries(value.hooks)) {
-      if (!isHookEvent(event)) {
-        warnings.push(`unknown event ${event}`)
-        continue
-      }
+    const parsed = parseGroups(groups, event, source, warnings)
 
-      const parsed = parseGroups(groups, event, source, warnings)
-
-      if (parsed.length) {
-        hooks[event] = parsed
-      }
+    if (parsed.length) {
+      hooks[event] = parsed
     }
   }
 
@@ -252,7 +240,7 @@ const withoutBookkeeping = (config: HookConfig): HookConfig => {
 }
 
 export const parseHooksDraft = (value: unknown): HookConfig => {
-  if (!isRecord(value)) {
+  if (!isRecordValue(value)) {
     throw new AppError('hooks.draft.notObject')
   }
 

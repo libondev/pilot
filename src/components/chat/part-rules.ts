@@ -7,6 +7,7 @@ import type {
 } from '../../../shared/chat/chat.js'
 import { isNil } from 'pxd/utils/is'
 import { sourcesOf } from '../../../shared/chat/tool-sources.js'
+import { splitFrontmatter } from '../../../shared/core/text-format.js'
 import { pictureToolOf } from '../../../shared/tools/generate-image.js'
 
 /** Read alike by a call's own row and by the batch that folds it. */
@@ -20,10 +21,44 @@ export const toolStatus = (part: ChatToolPart, streaming?: boolean): ToolStatus 
   return part.isError === true ? 'error' : 'completed'
 }
 
-/** The skill a call loaded, empty for any other call; the main process read it off the file, so a
- * plain file that happens to be called `SKILL.md` is not announced as one. */
-export const skillNameOf = (part: ChatPart): string =>
-  part.type === 'tool' ? (part.skill ?? '') : ''
+const pathOf = (input: string): string => {
+  try {
+    const parsed = JSON.parse(input) as { path?: unknown }
+
+    return typeof parsed.path === 'string' ? parsed.path : ''
+  } catch {
+    return ''
+  }
+}
+
+const fieldOf = (head: string, key: string): string => {
+  const raw = new RegExp(`^\\s*${key}:[ \\t]*(.*)$`, 'm').exec(head)?.[1] ?? ''
+
+  return raw.trim().replace(/^(['"])(.*)\1$/, '$2')
+}
+
+/** The skill a `read` loaded: a `SKILL.md` with the description frontmatter a skill requires. */
+export const skillNameOf = (part: ChatPart): string => {
+  if (part.type !== 'tool' || part.name !== 'read' || !part.output) {
+    return ''
+  }
+
+  const segments = pathOf(part.input)
+    .replace(/[\\/]+$/, '')
+    .split(/[\\/]/)
+
+  if (segments.pop()?.toLowerCase() !== 'skill.md') {
+    return ''
+  }
+
+  const head = splitFrontmatter(part.output).head
+
+  if (!fieldOf(head, 'description')) {
+    return ''
+  }
+
+  return fieldOf(head, 'name') || (segments.pop() ?? '')
+}
 
 /** An approval card takes the row's place, so its call must not be folded into a batch. */
 export const heldForApproval = (

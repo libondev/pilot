@@ -1,34 +1,51 @@
 <script setup lang="ts">
-import type { SkillRow, SkillSourceInfo } from '../../../shared/settings/skills.js'
+import type { SkillRow } from '../../../shared/settings/skills.js'
 import { computed, shallowRef } from 'vue'
 import ITablerHandFinger from '~icons/tabler/hand-finger'
 import ITablerRefresh from '~icons/tabler/refresh'
-import { fileNameOf } from '../../../shared/core/file-name.js'
+import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
 import { useSectionRefresh } from '../../composables/settings/use-section-refresh.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
+import RemoveButton from './RemoveButton.vue'
+import RemoveConfirm from './RemoveConfirm.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 import SkillDownloadModal from './SkillDownloadModal.vue'
 
 const { t, te } = useI18n()
 
-const { entries, paths, error, run, add, remove, toggle } = usePathSources(
+const { error, run } = useActionError()
+
+// Each added entry is one skill's own folder, so the list stays the skills themselves: there is no
+// folder of skills to keep as a second thing to maintain.
+const { entries, add, unlist, refused } = usePathSources(
   'skillSources',
-  (client) => client.skills.pick(),
-  { trash: false },
+  (client) =>
+    client.skills.pick().then((answer) => ({ paths: answer.picked, refused: answer.refused })),
+  { trash: false, run },
 )
 
-const info = shallowRef<Record<string, SkillSourceInfo>>({})
+const refusedNames = computed(() =>
+  refused.value.map((path) => path.split(/[\\/]/).pop()).join(', '),
+)
+
 const rows = shallowRef<SkillRow[]>([])
 const query = shallowRef('')
 const downloading = shallowRef(false)
-const removing = shallowRef('')
+const removingSkill = shallowRef<SkillRow | null>(null)
 
 const workspaces = useSettingsWorkspaces()
+
+// An added folder whose skill the app did not list: the folder is gone, or holds no SKILL.md
+const orphanFolders = computed(() => {
+  const listed = new Set(rows.value.map((row) => row.added).filter(Boolean))
+
+  return entries.value.filter((entry) => !listed.has(entry.path))
+})
 
 const descriptionOf = (skill: SkillRow) => {
   const key = `chat.builtin.${skill.name}`
@@ -45,25 +62,21 @@ const term = computed(() => query.value.trim().toLowerCase())
 const filteredRows = computed(() =>
   term.value
     ? rows.value.filter((skill) =>
-        `${skill.name} ${descriptionOf(skill)} ${skill.path}`.toLowerCase().includes(term.value),
+        `${skill.name} ${descriptionOf(skill)} ${skill.path} ${skill.added ?? ''}`
+          .toLowerCase()
+          .includes(term.value),
       )
     : rows.value,
 )
 
-// A source answers for its own text: the folder it points at and the skills it holds. The names come
-// from `inspect`, which reads every listed path, so a source the switch turned off still matches.
-const entryMatches = computed(() =>
+const orphanMatches = computed(() =>
   term.value
-    ? entries.value.filter((entry) =>
-        `${entry.path} ${(info.value[entry.path]?.names ?? []).join(' ')}`
-          .toLowerCase()
-          .includes(term.value),
-      )
-    : entries.value,
+    ? orphanFolders.value.filter((entry) => entry.path.toLowerCase().includes(term.value))
+    : orphanFolders.value,
 )
 
 const noMatch = computed(
-  () => Boolean(term.value) && !entryMatches.value.length && !filteredRows.value.length,
+  () => Boolean(term.value) && !orphanMatches.value.length && !filteredRows.value.length,
 )
 
 // The build's own skills sit inside the app bundle, so the master switch cannot rewrite them
@@ -79,11 +92,8 @@ type SkillGroup = { key: string; title: string; rows: SkillRow[] }
 
 const headingOf = useGroupTitle()
 
-const sourcesTitle = computed(() =>
-  headingOf(t('settings.skills.sources'), entryMatches.value.length),
-)
-
-// Built-in, then global, then each workspace by name: the order reads from the bundle outwards
+// Built-in, then global, then each workspace by name: the order reads from the bundle outwards.
+// An added skill is a skill like any other, so it sits in the group it belongs to.
 const groups = computed<SkillGroup[]>(() => {
   const builtin: SkillRow[] = []
   const global: SkillRow[] = []
@@ -119,11 +129,10 @@ const groups = computed<SkillGroup[]>(() => {
     .map((group) => ({ ...group, title: headingOf(group.title, group.rows.length) }))
 })
 
-// A source's switch changes which files are read, so the key includes it beside the rows and workspaces.
+// A folder's switch changes which files are read, so the key includes it beside the rows.
 const { loading, refresh } = useSectionRefresh(
   run,
   () => [
-    paths.value,
     entries.value.map((entry) => `${entry.path}:${entry.enabled}`),
     workspaces.value.map((entry) => `${entry.id}:${entry.roots.join(',')}`),
   ],
@@ -132,13 +141,7 @@ const { loading, refresh } = useSectionRefresh(
       return
     }
 
-    const [sourceRows, skillRows] = await Promise.all([
-      api.skills.inspect(paths.value),
-      api.skills.list(workspaces.value),
-    ])
-
-    info.value = Object.fromEntries(sourceRows.map((row) => [row.path, row]))
-    rows.value = skillRows
+    rows.value = await api.skills.list(workspaces.value)
   },
 )
 
@@ -173,19 +176,29 @@ const setAllDiscoverable = async (value: unknown) => {
   }
 }
 
-const sourceMetaOf = (path: string) => {
-  const row = info.value[path]
+const { panel } = usePanesContext()
 
-  if (row?.error) {
-    return row.error
+const confirmRemoveSkill = async () => {
+  const skill = removingSkill.value
+
+  if (!skill || !api) {
+    return
   }
 
-  const count = row?.names.length ?? 0
+  const client = api
+  const failed = await run(() => client.skills.delete(skill.path, workspaces.value))
 
-  return count > 0 ? t('settings.skills.sourceNames', count) : t('settings.skills.none')
+  if (failed) {
+    return
+  }
+
+  // An added folder is the skill, so the row that referred to it goes with the file
+  if (skill.added) {
+    await unlist(skill.added)
+  }
+
+  await refresh()
 }
-
-const { panel } = usePanesContext()
 
 const reveal = (path: string) => {
   void api?.files.reveal(path)
@@ -221,7 +234,6 @@ const preview = (skill: SkillRow) =>
 
     <template #search>
       <PInputSearch
-        v-if="entries.length || rows.length"
         v-model="query"
         :placeholder="t('settings.skills.search')"
         :aria-label="t('settings.skills.search')"
@@ -229,6 +241,12 @@ const preview = (skill: SkillRow) =>
     </template>
 
     <PAlert v-if="error" variant="error" :text="error" />
+
+    <PAlert
+      v-if="refused.length"
+      variant="warning"
+      :text="t('settings.skills.refused', { names: refusedNames })"
+    />
 
     <SettingRow
       class="p-0!"
@@ -246,124 +264,135 @@ const preview = (skill: SkillRow) =>
     <PAlert v-if="!loading && !entries.length && !rows.length" :text="t('settings.skills.empty')" />
 
     <div v-if="entries.length || rows.length" class="flex flex-col gap-2">
-      <div v-if="entryMatches.length" class="flex flex-col gap-2">
-        <h3 class="text-xs text-foreground-secondary">{{ sourcesTitle }}</h3>
+      <RemoveConfirm
+        v-if="groups.length"
+        trigger="[data-remove-skill]"
+        :heading="t('settings.skills.deleteTitle')"
+        :description="t('settings.skills.deleteDescription', { name: removingSkill?.name ?? '' })"
+        :confirm-text="t('settings.skills.deleteConfirm')"
+        :cancel-text="t('settings.skills.deleteCancel')"
+        @confirm="confirmRemoveSkill"
+      >
+        <div class="flex flex-col gap-4 w-full">
+          <div v-for="group in groups" :key="group.key" class="flex flex-col gap-1">
+            <h3 class="text-xs text-foreground-secondary">{{ group.title }}</h3>
 
-        <PPopconfirm
-          trigger-selector="[data-remove-source]"
-          class="w-full"
-          :heading="t('settings.skills.removeTitle')"
-          :description="t('settings.skills.removeDescription', { name: removing })"
-          :confirm-text="t('settings.skills.removeConfirm')"
-          :cancel-text="t('settings.sources.cancel')"
-          confirm-variant="error"
-          position="bottom-end"
-          :before-confirm="() => remove(removing)"
-        >
-          <div class="divide-y w-full rounded-lg border bg-background-100">
-            <SettingRow
-              v-for="entry in entryMatches"
-              :key="entry.path"
-              :label="fileNameOf(entry.path)"
-              :description="sourceMetaOf(entry.path)"
-            >
-              <template #default>
-                <PButton
-                  icon-only
-                  size="xs"
-                  variant="ghost"
-                  class="text-red-900"
-                  data-remove-source
-                  :title="t('settings.skills.remove')"
-                  :aria-label="t('settings.skills.remove')"
-                  :data-agent-confirm="t('settings.skills.removeDescription', { name: entry.path })"
-                  @click="removing = entry.path"
-                >
-                  <ITablerTrash />
-                </PButton>
+            <div class="divide-y rounded-lg border bg-background-100">
+              <SettingRow
+                v-for="skill in group.rows"
+                :key="skill.path"
+                :label="skill.name"
+                :description="descriptionOf(skill)"
+              >
+                <template #badge>
+                  <PTag v-if="skill.added" variant="gray-subtle" :title="skill.added">
+                    {{ t('settings.skills.added') }}
+                  </PTag>
 
-                <PButton
-                  icon-only
-                  size="xs"
-                  variant="ghost"
-                  :title="t('settings.skills.reveal')"
-                  :aria-label="t('settings.skills.reveal')"
-                  @click="reveal(entry.path)"
-                >
-                  <ITablerFolderOpen />
-                </PButton>
+                  <PTag
+                    v-if="skill.disableModelInvocation"
+                    variant="gray-subtle"
+                    :title="t('settings.skills.manualOnly')"
+                  >
+                    <ITablerHandFinger />
+                  </PTag>
+                </template>
 
-                <PSwitch :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
-              </template>
+                <template #default>
+                  <PButton
+                    v-if="skill.added"
+                    size="xs"
+                    variant="ghost"
+                    :title="t('settings.skills.referenceHint')"
+                    :data-agent-confirm="t('settings.skills.referenceHint')"
+                    @click="skill.added && unlist(skill.added)"
+                  >
+                    {{ t('settings.skills.remove') }}
+                  </PButton>
 
-              <template #note>
-                <p class="text-xs break-all text-foreground-secondary">{{ entry.path }}</p>
-              </template>
-            </SettingRow>
+                  <RemoveButton
+                    v-if="!skill.readonly"
+                    data-remove-skill
+                    :label="t('settings.skills.delete')"
+                    :confirm="t('settings.skills.deleteDescription', { name: skill.name })"
+                    @click="removingSkill = skill"
+                  />
+
+                  <PButton
+                    icon-only
+                    size="xs"
+                    variant="ghost"
+                    :title="t('settings.preview')"
+                    :aria-label="t('settings.preview')"
+                    @click="preview(skill)"
+                  >
+                    <ITablerEye />
+                  </PButton>
+
+                  <PButton
+                    v-if="!skill.readonly"
+                    icon-only
+                    size="xs"
+                    variant="ghost"
+                    :title="t('settings.skills.reveal')"
+                    :aria-label="t('settings.skills.reveal')"
+                    @click="reveal(skill.path)"
+                  >
+                    <ITablerFolderOpen />
+                  </PButton>
+
+                  <PSwitch
+                    :model-value="!skill.disableModelInvocation"
+                    :disabled="skill.readonly"
+                    :title="switchHintOf(skill)"
+                    :aria-label="switchHintOf(skill)"
+                    @change="setDiscoverable(skill.path, $event)"
+                  />
+                </template>
+
+                <template #note>
+                  <p v-if="!skill.readonly" class="text-xs break-all text-foreground-secondary">
+                    {{ skill.path }}
+                  </p>
+                  <p v-if="skill.shadowedBy" class="text-xs text-foreground-secondary">
+                    {{ t('settings.skills.shadowedBy') }}
+                  </p>
+                </template>
+              </SettingRow>
+            </div>
           </div>
-        </PPopconfirm>
-      </div>
+        </div>
+      </RemoveConfirm>
 
-      <div v-for="group in groups" :key="group.key" class="flex flex-col gap-2">
-        <h3 class="text-xs text-foreground-secondary">{{ group.title }}</h3>
+      <div v-if="orphanMatches.length" class="flex flex-col gap-1">
+        <h3 class="text-xs text-foreground-secondary">{{ t('settings.skills.unreadable') }}</h3>
 
         <div class="divide-y rounded-lg border bg-background-100">
           <SettingRow
-            v-for="skill in group.rows"
-            :key="skill.path"
-            :label="skill.name"
-            :description="descriptionOf(skill)"
+            v-for="entry in orphanMatches"
+            :key="entry.path"
+            :label="entry.path.split(/[\\/]/).pop() ?? entry.path"
+            :description="t('settings.skills.none')"
           >
-            <template #badge>
-              <PTag
-                v-if="skill.disableModelInvocation"
-                variant="gray-subtle"
-                :title="t('settings.skills.manualOnly')"
-              >
-                <ITablerHandFinger />
-              </PTag>
-            </template>
-
             <template #default>
               <PButton
                 icon-only
                 size="xs"
                 variant="ghost"
-                :title="t('settings.preview')"
-                :aria-label="t('settings.preview')"
-                @click="preview(skill)"
-              >
-                <ITablerEye />
-              </PButton>
-
-              <PButton
-                v-if="!skill.readonly"
-                icon-only
-                size="xs"
-                variant="ghost"
                 :title="t('settings.skills.reveal')"
                 :aria-label="t('settings.skills.reveal')"
-                @click="reveal(skill.path)"
+                @click="reveal(entry.path)"
               >
                 <ITablerFolderOpen />
               </PButton>
 
-              <PSwitch
-                :model-value="!skill.disableModelInvocation"
-                :disabled="skill.readonly"
-                :title="switchHintOf(skill)"
-                :aria-label="switchHintOf(skill)"
-                @change="setDiscoverable(skill.path, $event)"
-              />
+              <PButton size="xs" variant="ghost" @click="unlist(entry.path)">
+                {{ t('settings.skills.remove') }}
+              </PButton>
             </template>
 
             <template #note>
-              <p v-if="!skill.readonly" class="text-xs break-all text-foreground-secondary">
-                {{ skill.path }}
-              </p>
-              <p v-if="skill.shadowedBy" class="text-xs text-foreground-secondary">
-                {{ t('settings.skills.shadowedBy') }}
-              </p>
+              <p class="text-xs break-all text-foreground-secondary">{{ entry.path }}</p>
             </template>
           </SettingRow>
         </div>

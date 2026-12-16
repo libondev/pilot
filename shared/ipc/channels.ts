@@ -63,6 +63,11 @@ export const ipcChannels = {
     authorize: 'mcp:authorize',
     changed: 'mcp:changed',
   },
+  background: {
+    list: 'background:list',
+    stop: 'background:stop',
+    changed: 'background:changed',
+  },
   hooks: {
     get: 'hooks:get',
     save: 'hooks:save',
@@ -85,10 +90,10 @@ export const ipcChannels = {
   },
   skills: {
     pick: 'skills:pick',
-    inspect: 'skills:inspect',
     list: 'skills:list',
     discoverable: 'skills:discoverable',
     discoverableAll: 'skills:discoverableAll',
+    delete: 'skills:delete',
     expand: 'skills:expand',
     preview: 'skills:preview',
     install: 'skills:install',

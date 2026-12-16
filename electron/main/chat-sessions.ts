@@ -97,6 +97,7 @@ import { findProviderModel } from '../../shared/providers/model-runtime.js'
 import { generateImageParamsOf } from '../../shared/tools/generate-image-params.js'
 import { pictureToolOf } from '../../shared/tools/generate-image.js'
 import { agentFor } from './agents.js'
+import { stopSessionBackground } from './background/registry.js'
 import { closeTabsOfSession, pushState } from './browser/index.js'
 import { answerApproval } from './chat-approval.js'
 import { answerLimit } from './chat-limits.js'
@@ -1823,6 +1824,7 @@ export const registerChatSessions = () => {
       } else {
         // A conversation that was never sent has no messages to keep, so there is nothing to archive
         deleteChatSession(id)
+        void stopSessionBackground(id)
       }
     } catch (error) {
       throw failedFrom(error)
@@ -1867,6 +1869,7 @@ export const registerChatSessions = () => {
     clearSessionHooks(id)
     forgetInstructionAnnouncements(id)
     closeTabsOfSession(id)
+    void stopSessionBackground(id)
 
     try {
       cleanupSessionResources(id)

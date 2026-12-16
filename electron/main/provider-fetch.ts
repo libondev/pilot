@@ -110,11 +110,14 @@ const settleAttempt = (signal: AbortSignal | undefined) => {
  * A failing response's own sentence, read from a clone so the SDK still gets the body it expects. The
  * status alone cannot say why; the body is where the provider explains it.
  */
-const errorDetailOf = async (response: Response): Promise<string | undefined> => {
+const errorDetailOf = async (
+  response: Response,
+  signal: AbortSignal | undefined,
+): Promise<string | undefined> => {
   let text: string
 
   try {
-    text = await readErrorBody(response)
+    text = await readErrorBody(response, signal)
   } catch {
     return undefined
   }
@@ -144,7 +147,10 @@ const errorDetailOf = async (response: Response): Promise<string | undefined> =>
   }
 }
 
-const readErrorBody = async (response: Response): Promise<string> => {
+const readErrorBody = async (
+  response: Response,
+  signal: AbortSignal | undefined,
+): Promise<string> => {
   const body = response.clone().body
 
   if (!body) {
@@ -154,15 +160,22 @@ const readErrorBody = async (response: Response): Promise<string> => {
   const reader = body.getReader()
   const parts: Uint8Array[] = []
   let size = 0
-  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = signal
+    ? AbortSignal.any([signal, AbortSignal.timeout(errorBodyTimeoutMs)])
+    : AbortSignal.timeout(errorBodyTimeoutMs)
+  const expired = new Promise<null>((resolve) => {
+    if (limit.aborted) {
+      resolve(null)
+
+      return
+    }
+
+    limit.addEventListener('abort', () => resolve(null), { once: true })
+  })
 
   try {
-    const expired = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), errorBodyTimeoutMs)
-    })
-
     while (size < maxErrorBodyBytes) {
-      const chunk = await Promise.race([reader.read(), expired])
+      const chunk = await Promise.race([reader.read().catch(() => null), expired])
 
       if (!chunk || chunk.done) {
         break
@@ -171,11 +184,10 @@ const readErrorBody = async (response: Response): Promise<string> => {
       parts.push(chunk.value)
       size += chunk.value.byteLength
     }
-  } catch {
-    return ''
   } finally {
-    clearTimeout(timer)
-    await reader.cancel().catch(() => undefined)
+    // Canceling one branch of the cloned body's tee never settles while the SDK still holds the
+    // other branch, so the race above is what bounds this read.
+    void reader.cancel().catch(() => undefined)
   }
 
   return Buffer.concat(parts).subarray(0, maxErrorBodyBytes).toString('utf8')
@@ -389,7 +401,12 @@ export const providerFetch: typeof fetch = async (input, init) => {
 
     // The status says a request failed; the body says why. Reading a clone leaves the original to the
     // SDK.
-    const detail = await errorDetailOf(response)
+    const detail = await errorDetailOf(response, caller)
+
+    if (caller?.aborted) {
+      void response.body?.cancel().catch(() => undefined)
+      caller.throwIfAborted()
+    }
 
     remember(caller, {
       url,

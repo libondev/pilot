@@ -36,6 +36,9 @@ describe('buildSystemPrompt', () => {
     expect(text).toContain('IDENTITY RULE')
     expect(text).toContain('BEHAVIOUR RULE')
     expect(text).toContain('GLOBAL RULE')
+    expect(text).toContain(
+      "product rules (<identity>, <data-boundary>, <tool-guidelines>) win; then the user's message, workspace files, global preferences and <behaviour>, in that order.",
+    )
   })
 
   it('keeps the model and date in a context block', () => {

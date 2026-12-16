@@ -1,5 +1,6 @@
 import type { Agent, AgentRow } from '../agents/profile.js'
 import type { UpdateCheck } from '../app/updates.js'
+import type { ChatBackgroundChange, ChatBackgroundProcess } from '../background/process.js'
 import type {
   ChatAbortMode,
   ChatAnswers,
@@ -53,7 +54,6 @@ import type {
   SkillExpandRequest,
   SkillInstallRequest,
   SkillRow,
-  SkillSourceInfo,
 } from '../settings/skills.js'
 import type { SettingsWorkspace } from '../settings/workspaces.js'
 import type { ToolInfo } from '../tools/tool-catalog.js'
@@ -181,6 +181,12 @@ export type ElectronApi = {
     authorize: (id: string) => Promise<McpState>
     onChange: (callback: (state: McpState) => void) => () => void
   }
+  /** Processes started with bash background: true; held in the main process for the app's lifetime. */
+  background: {
+    list: (sessionId: string) => Promise<ChatBackgroundProcess[]>
+    stop: (id: string) => Promise<void>
+    onChange: (callback: (change: ChatBackgroundChange) => void) => () => void
+  }
   hooks: {
     get: () => Promise<FileState<HookState>>
     /** Writes the user-level hooks.json; project and local files stay read-only here. */
@@ -207,15 +213,16 @@ export type ElectronApi = {
     trash: (path: string) => Promise<void>
   }
   skills: {
-    pick: () => Promise<string[]>
-    /** The skills each imported source holds, or why it holds none, in the order asked for. */
-    inspect: (paths: string[]) => Promise<SkillSourceInfo[]>
+    /** Skill folders the user picked, plus the ones that hold no SKILL.md, so the page can say why. */
+    pick: () => Promise<{ picked: string[]; refused: string[] }>
     /** Shared skills first (`workspace: null`), then each workspace's own `.agents/skills`. */
     list: (workspaces: SettingsWorkspace[]) => Promise<SkillRow[]>
     /** `false` lets the model find the skill, `true` keeps it for `/name` only. */
     discoverable: (path: string, discoverable: boolean) => Promise<void>
     /** The same write for every listed file; one that cannot be rewritten is skipped. */
     discoverableAll: (paths: string[], discoverable: boolean) => Promise<void>
+    /** Moves a listed skill's folder or file to the system trash; a built-in or unlisted path is refused. */
+    delete: (path: string, workspaces: SettingsWorkspace[]) => Promise<void>
     /** The message `/name` sends: the body read here, so a failed read is a message the user sees. */
     expand: (request: SkillExpandRequest) => Promise<{ text: string }>
     /** The skills a source offers, without writing anything; several is a list, not an error. */

@@ -166,8 +166,6 @@ type ToolOutcome = {
   sources?: readonly ChatSource[]
   /** Replayed as blocks on the tool result. */
   images?: readonly ChatPicture[]
-  /** The skill a read loaded, shown as the row's heading. */
-  skill?: string
 }
 
 export const withToolOutput = (
@@ -189,7 +187,6 @@ export const withToolOutput = (
     ...(typeof outcome.durationMs === 'number' ? { durationMs: outcome.durationMs } : {}),
     ...(outcome.sources?.length ? { sources: [...outcome.sources] } : {}),
     ...(outcome.images?.length ? { images: [...outcome.images] } : {}),
-    ...(outcome.skill ? { skill: outcome.skill } : {}),
   }
 
   return { parts: parts.map((entry, at) => (at === index ? grown : entry)), grown }

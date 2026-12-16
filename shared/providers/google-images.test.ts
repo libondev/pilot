@@ -25,6 +25,38 @@ const json = (body: unknown, status = 200) =>
   })
 
 describe('googleImagesApi', () => {
+  it('reports aborted when the signal stops the response body', async () => {
+    const controller = new AbortController()
+    const fetch = async (_url: string, init?: RequestInit) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(stream) {
+          const fail = () =>
+            stream.error(new DOMException('The operation was aborted.', 'AbortError'))
+
+          if (init?.signal?.aborted) {
+            fail()
+            return
+          }
+
+          stream.enqueue(new TextEncoder().encode('{'))
+          init?.signal?.addEventListener('abort', fail, { once: true })
+        },
+      })
+
+      return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+
+    const pending = googleImagesApi().generateImages(
+      model(),
+      { input: [{ type: 'text', text: 'a cat' }] },
+      { apiKey: 'secret', signal: controller.signal, fetch: fetch as typeof globalThis.fetch },
+    )
+
+    controller.abort()
+
+    expect((await pending).stopReason).toBe('aborted')
+  })
+
   it('posts to :generateContent with x-goog-api-key and reads inline images and usage', async () => {
     const calls: { url: string; init?: RequestInit }[] = []
     const png = 'iVBORw0KGgoAAAANSUhEUg'

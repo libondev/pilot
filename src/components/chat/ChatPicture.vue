@@ -121,7 +121,7 @@ const rootClass = computed(() => {
   }
 
   if (fill.value) {
-    return 'group/image relative flex h-64 max-w-full items-center'
+    return 'group/image relative flex aspect-video bg-background-200 h-64 max-w-full items-center'
   }
 
   return 'group/image relative inline-flex max-w-full align-bottom'
@@ -129,7 +129,7 @@ const rootClass = computed(() => {
 
 const buttonClass = computed(() => {
   if (fill.value) {
-    return ['flex h-full max-w-full items-center cursor-zoom-in rounded-lg border-0', focusClass]
+    return ['block size-full cursor-zoom-in rounded-lg border-0', focusClass]
   }
 
   return ['block max-w-48 shrink-0 cursor-zoom-in rounded-md border-0', focusClass]
@@ -141,13 +141,13 @@ const imageClass = computed(() => {
   }
 
   if (fill.value) {
-    return 'block max-h-full w-auto max-w-full object-contain rounded-lg border'
+    return 'block size-full bg-background-200 object-contain rounded-lg border'
   }
 
   return 'block h-auto max-h-64 w-auto max-w-full object-contain'
 })
 
-const placeholderClass = computed(() => (fill.value ? 'h-full w-64' : 'size-48'))
+const placeholderClass = computed(() => (fill.value ? 'size-full' : 'size-48'))
 </script>
 
 <template>

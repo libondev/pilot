@@ -3,6 +3,7 @@ import type { ToolHost, ToolModule } from './types.js'
 import type { AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { Tool } from '@earendil-works/pi-ai'
 import * as z from 'zod'
+import { issuesText } from '../../../shared/core/schema.js'
 
 /**
  * The one place zod and pi meet. A tool declares a zod schema and an `execute` that receives the
@@ -39,11 +40,7 @@ const parametersOf = (schema: z.ZodType): ToolParameters => {
 }
 
 const invalidArguments = (name: string, error: z.ZodError) =>
-  new Error(
-    `Invalid arguments for tool "${name}": ${error.issues
-      .map((issue) => `${issue.path.join('.') || 'arguments'}: ${issue.message}`)
-      .join('; ')}`,
-  )
+  new Error(`Invalid arguments for tool "${name}": ${issuesText(error)}`)
 
 /** The text result every tool returns; `isError` is what tells the model the call failed. */
 export const textResult = (text: string, isError = false): AgentToolResult<unknown> => ({

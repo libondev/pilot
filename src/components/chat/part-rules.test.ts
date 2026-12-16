@@ -105,20 +105,38 @@ describe('mediaOf', () => {
 })
 
 describe('skillNameOf', () => {
-  const read = (skill?: string): ChatPart => ({
+  const read = (path: string, output?: string): ChatPart => ({
     id: 'call-1',
     type: 'tool',
     name: 'read',
-    input: JSON.stringify({ limit: 120, path: '/home/me/.agents/skills/a/SKILL.md' }),
-    ...(skill ? { skill } : {}),
+    input: JSON.stringify({ path }),
+    ...(output === undefined ? {} : { output }),
+  })
+  const doc = (...frontmatter: string[]) => ['---', ...frontmatter, '---', '', '# Body'].join('\n')
+
+  it('names the skill by its frontmatter, else its folder', () => {
+    expect(
+      skillNameOf(
+        read('/home/me/.agents/skills/a/SKILL.md', doc('name: renamed', 'description: A skill.')),
+      ),
+    ).toBe('renamed')
+    expect(
+      skillNameOf(
+        read(
+          'C:\\Users\\me\\.agents\\skills\\pilot-release\\SKILL.md',
+          doc('description: A skill.'),
+        ),
+      ),
+    ).toBe('pilot-release')
   })
 
-  it('names the skill the main process read the file as', () => {
-    expect(skillNameOf(read('pilot-release'))).toBe('pilot-release')
-  })
-
-  it('names nothing for a plain read, whatever its path looks like', () => {
-    expect(skillNameOf(read())).toBe('')
+  it('names nothing for a plain read or another file', () => {
+    expect(skillNameOf(read('/home/me/notes/SKILL.md', doc('name: nope')))).toBe('')
+    expect(skillNameOf(read('/home/me/.agents/skills/a/SKILL.md', '# No frontmatter'))).toBe('')
+    expect(skillNameOf(read('/home/me/.agents/skills/a/SKILL.md'))).toBe('')
+    expect(
+      skillNameOf(read('/home/me/.agents/skills/a/notes.md', doc('description: A skill.'))),
+    ).toBe('')
     expect(skillNameOf({ id: 'p', type: 'text', text: 'answer' })).toBe('')
   })
 })

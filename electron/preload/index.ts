@@ -1,6 +1,10 @@
 import type { Agent, AgentRow } from '../../shared/agents/profile.js'
 import type { UpdateCheck } from '../../shared/app/updates.js'
 import type {
+  ChatBackgroundChange,
+  ChatBackgroundProcess,
+} from '../../shared/background/process.js'
+import type {
   ChatAbortMode,
   ChatAnswers,
   ChatApprovalDecision,
@@ -75,7 +79,6 @@ import type {
   SkillExpandRequest,
   SkillInstallRequest,
   SkillRow,
-  SkillSourceInfo,
 } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
@@ -165,6 +168,13 @@ const api: ElectronApi = {
     authorize: (id: string) => invoke<McpState>(ipcChannels.mcp.authorize, id),
     onChange: (callback: (state: McpState) => void) => subscribe(ipcChannels.mcp.changed, callback),
   },
+  background: {
+    list: (sessionId: string) =>
+      invoke<ChatBackgroundProcess[]>(ipcChannels.background.list, sessionId),
+    stop: (id: string) => invoke<void>(ipcChannels.background.stop, id),
+    onChange: (callback: (change: ChatBackgroundChange) => void) =>
+      subscribe(ipcChannels.background.changed, callback),
+  },
   hooks: {
     get: () => invoke<FileState<HookState>>(ipcChannels.hooks.get),
     save: (config: HookConfig) => invoke<FileState<HookState>>(ipcChannels.hooks.save, config),
@@ -193,14 +203,15 @@ const api: ElectronApi = {
     trash: (path: string) => invoke<void>(ipcChannels.sources.trash, path),
   },
   skills: {
-    pick: () => invoke<string[]>(ipcChannels.skills.pick),
-    inspect: (paths: string[]) => invoke<SkillSourceInfo[]>(ipcChannels.skills.inspect, paths),
+    pick: () => invoke<{ picked: string[]; refused: string[] }>(ipcChannels.skills.pick),
     list: (workspaces: SettingsWorkspace[]) =>
       invoke<SkillRow[]>(ipcChannels.skills.list, workspaces),
     discoverable: (path: string, discoverable: boolean) =>
       invoke<void>(ipcChannels.skills.discoverable, path, discoverable),
     discoverableAll: (paths: string[], discoverable: boolean) =>
       invoke<void>(ipcChannels.skills.discoverableAll, paths, discoverable),
+    delete: (path: string, workspaces: SettingsWorkspace[]) =>
+      invoke<void>(ipcChannels.skills.delete, path, workspaces),
     /** The message `/name` sends, read whole in the app: a skill that cannot be read never reaches a run. */
     expand: (request: SkillExpandRequest) =>
       invoke<{ text: string }>(ipcChannels.skills.expand, request),

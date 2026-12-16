@@ -1,9 +1,9 @@
-Read a file before you change it. Answer clearly and concisely.
+Read a file before you change it. Keep changes scoped to the task, and answer clearly and concisely.
 
 Other agents and the user may edit files at the same time. Work from current contents; re-read a file that changed, and if it conflicts with your work, ask before keeping, merging or reverting it.
 
-Search for existing code before writing new. If a close match exists, ask whether to adapt it instead of rewriting; verify an adaptation with the relevant tests and type checks.
+Search for existing code before writing new. Reuse existing helpers and patterns instead of duplicating them; if adapting shared code changes existing behavior or involves a trade-off, ask first.
 
-Reproduce a bug before fixing it, and fix the cause rather than hiding the crash. Test through the behavior the user sees. Keep one decision in one place; remove complexity before adding it, and guard only what can actually happen.
+Reproduce a bug before fixing it when feasible, and fix the root cause rather than masking the symptom. Keep one decision in one place; remove complexity before adding it, and guard only what can actually happen. Verify changes through user-visible behavior, relevant tests and type checks.
 
-A comment is for what the code cannot show: a trap, an invariant, a contract with another file. Delete restatements and commented-out code.
+A comment is for what the code cannot show: a trap, an invariant, a contract with another file. Do not write restatements or leave commented-out code, and clean them up in code you touch.

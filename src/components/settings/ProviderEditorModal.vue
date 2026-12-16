@@ -456,7 +456,7 @@ const save = async () => {
       <PFormItem
         v-if="!provider"
         :label="t('settings.providers.form.preset')"
-        label-class="text-xs! font-medium text-foreground!"
+        label-class="text-xs font-medium text-foreground"
       >
         <PSelect
           class="w-full"
@@ -468,7 +468,7 @@ const save = async () => {
 
       <PFormItem
         :label="t('settings.providers.form.name')"
-        label-class="text-xs! font-medium text-foreground!"
+        label-class="text-xs font-medium text-foreground"
       >
         <PInput
           v-model.trim="draft.name"
@@ -479,7 +479,7 @@ const save = async () => {
 
       <PFormItem
         :label="t('settings.providers.form.baseUrl')"
-        label-class="text-xs! font-medium text-foreground!"
+        label-class="text-xs font-medium text-foreground"
       >
         <PInput
           v-model.trim="draft.baseUrl"
@@ -490,7 +490,7 @@ const save = async () => {
 
       <PFormItem
         :label="t('settings.providers.form.protocol')"
-        label-class="text-xs! font-medium text-foreground!"
+        label-class="text-xs font-medium text-foreground"
       >
         <PSelect
           class="w-full"
@@ -502,7 +502,7 @@ const save = async () => {
 
       <PFormItem
         :label="t('settings.providers.form.auth')"
-        label-class="text-xs! font-medium text-foreground!"
+        label-class="text-xs font-medium text-foreground"
       >
         <PSelect
           class="w-full"
@@ -517,7 +517,7 @@ const save = async () => {
         :hint="keyLost ? t('settings.providers.keyLost') : undefined"
         :description="keyringMessage"
         :label="t('settings.providers.form.apiKey')"
-        label-class="text-xs! font-medium text-foreground!"
+        label-class="text-xs font-medium text-foreground"
       >
         <div class="flex items-center gap-2">
           <PInput
@@ -553,9 +553,9 @@ const save = async () => {
         @fetch-models="fetchRemoteModels"
       />
 
-      <PFormItem v-if="hasImageModel" label-class="text-xs! font-medium text-foreground!">
+      <PFormItem v-if="hasImageModel" label-class="text-xs font-medium text-foreground">
         <template #label>
-          <span class="flex items-center gap-1">
+          <span class="flex items-center gap-1 leading-5">
             {{ t('settings.providers.form.imageApi') }}
 
             <InfoHint
@@ -573,9 +573,9 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem label-class="text-xs! leading-5 font-medium text-foreground!">
+      <PFormItem label-class="text-xs leading-5 font-medium text-foreground">
         <template #label>
-          <span class="flex items-center gap-1">
+          <span class="flex items-center gap-1 flex items-center gap-1">
             {{ t('settings.providers.form.headers') }}
 
             <InfoHint

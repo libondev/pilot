@@ -1,34 +1,10 @@
-import { basename, dirname } from 'node:path'
-import { isRecord } from '../../shared/core/guards.js'
+import { dirname } from 'node:path'
 import { parseFrontmatter } from './frontmatter.js'
 
 /** What a `SKILL.md` says it is: its frontmatter name, and the folder its references resolve against. */
 export type SkillFile = {
   name: string
   folder: string
-}
-
-/** A skill's name is its frontmatter's, else the folder it sits in — the rule `loadSkills` applies. */
-const skillNameOf = (name: unknown, folder: string) =>
-  typeof name === 'string' && name.trim() ? name.trim() : basename(folder)
-
-/**
- * The skill a read landed on, or `null` for any other file. A `SKILL.md` without a description is not
- * one `loadSkills` would accept, so a file that merely shares the name stays a plain file.
- */
-export const skillFileOf = (path: string, text: string): SkillFile | null => {
-  if (basename(path).toLowerCase() !== 'skill.md') {
-    return null
-  }
-
-  const folder = dirname(path)
-  const { name, description } = parseFrontmatter(text).frontmatter
-
-  if (typeof description !== 'string' || !description.trim()) {
-    return null
-  }
-
-  return { name: skillNameOf(name, folder), folder }
 }
 
 /**
@@ -47,15 +23,4 @@ export const skillMessageOf = (name: string, path: string, file: string, args = 
   const body = parseFrontmatter(file).body.trim()
 
   return body ? skillBlockOf({ name, path, folder: dirname(path) }, body, args.trim()) : ''
-}
-
-/** The skill a tool result announced; absent for every other call. */
-export const skillNameOfDetails = (details: unknown): string | undefined => {
-  if (!isRecord(details) || !isRecord(details.skill)) {
-    return undefined
-  }
-
-  return typeof details.skill.name === 'string' && details.skill.name
-    ? details.skill.name
-    : undefined
 }

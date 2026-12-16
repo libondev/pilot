@@ -11,24 +11,29 @@ import ITablerWand from '~icons/tabler/wand'
 import { defaultChatContainerId } from '../../../shared/chat/chat.js'
 import { regenerateChatTitle } from '../../composables/chat/conversations.js'
 import { useCurrentChatSession } from '../../composables/chat/session.js'
-import { chatContainers, requestError, sessionById } from '../../composables/chat/state.js'
+import {
+  chatContainers,
+  containerOf,
+  requestError,
+  sessionById,
+} from '../../composables/chat/state.js'
 import { useChatTransfer } from '../../composables/chat/use-chat-transfer.js'
+import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import ChatRefreshContextDialog from '../chat/ChatRefreshContextDialog.vue'
-
-// The conversation the window shows, in the title bar. The page owns it; this reads the same instance,
-// and a page without one (settings) leaves just the app's name.
 
 const { t } = useI18n()
 const route = useRoute('/sessions/[id]')
 const { panel } = usePanesContext()
 const current = useCurrentChatSession()
+const containerNameOf = useContainerName()
 
 const sessionId = computed(() => route.params.id)
+
 // The URL names the conversation, so the bar follows it at once; the open state lags a read behind, and
 // only a draft has nothing stored to read.
-const stored = computed(() => sessionById.value.get(sessionId.value))
 const open = computed(() => current.value?.chat.value?.session)
+const stored = computed(() => sessionById.value.get(sessionId.value))
 const streaming = computed(() => current.value?.streaming.value ?? false)
 
 const title = computed(() => {
@@ -39,7 +44,7 @@ const title = computed(() => {
   const sessionTitle =
     stored.value?.title ||
     (open.value?.id === sessionId.value ? open.value.title : '') ||
-    t('app.name')
+    t('chat.newChat')
 
   return sessionTitle
 })
@@ -56,6 +61,12 @@ const currentContainerId = computed(() => {
 
   // A removed workspace resolves to the default one
   return known ? containerId : defaultChatContainerId
+})
+
+const workspaceName = computed(() => {
+  const container = sessionId.value ? containerOf(currentContainerId.value) : undefined
+
+  return container ? containerNameOf(container) : ''
 })
 
 const openChanges = () => {
@@ -150,12 +161,17 @@ const runHeaderAction = (value: unknown) => {
 </script>
 
 <template>
-  <div class="min-w-0 flex flex-1 items-center gap-1">
-    <h1 class="min-w-0 flex-1 truncate ps-1 text-sm font-medium text-foreground">
-      {{ title }}
-    </h1>
+  <div class="min-w-0 flex flex-1 items-center bg-inherit">
+    <div
+      class="min-w-0 flex flex-1 items-center px-1 text-sm font-medium whitespace-nowrap truncate text-foreground"
+    >
+      <span v-if="workspaceName" class="min-w-0 text-foreground-secondary"
+        >{{ workspaceName }}/</span
+      >
+      <h1 class="min-w-0 truncate">{{ title }}</h1>
+    </div>
 
-    <template v-if="sessionId">
+    <div v-if="sessionId" class="bg-inherit flex gap-1 flex-nowrap items-center">
       <PButton
         v-if="!stored?.archived"
         icon-only
@@ -188,6 +204,6 @@ const runHeaderAction = (value: unknown) => {
         :open="refreshConfirm"
         @close="refreshConfirm = false"
       />
-    </template>
+    </div>
   </div>
 </template>

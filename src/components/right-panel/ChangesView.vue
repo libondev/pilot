@@ -256,7 +256,7 @@ onMounted(() => void load())
             @update:expanded-keys="onExpanded"
             @update:model-value="onSelect"
           >
-            <template #node-icon="{ node }">
+            <template #node-icon="{ node, expanded }">
               <span
                 v-if="nodeOf(node).file"
                 class="w-3 shrink-0 text-center text-xs font-semibold"
@@ -264,7 +264,13 @@ onMounted(() => void load())
               >
                 {{ markOf(nodeOf(node).file) }}
               </span>
-              <ITablerFolder v-else class="size-3.5 shrink-0 text-foreground-secondary" />
+              <template v-else>
+                <ITablerFolderOpen
+                  v-if="expanded"
+                  class="size-3.5 shrink-0 text-foreground-secondary mbs-0.5"
+                />
+                <ITablerFolder class="size-3.5 shrink-0 text-foreground-secondary mbs-0.5" v-else />
+              </template>
             </template>
 
             <template #node-content="{ node }">

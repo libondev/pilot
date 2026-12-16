@@ -67,6 +67,44 @@ describe('providerFetch', () => {
     })
   })
 
+  it('bounds an error body that never finishes', async () => {
+    const stalled = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"error":"stalled"'))
+      },
+    })
+
+    vi.stubGlobal('fetch', async () => new Response(stalled, { status: 404 }))
+
+    const controller = new AbortController()
+    const response = await providerFetch('https://provider.test/chat', {
+      signal: controller.signal,
+    })
+
+    expect(response.status).toBe(404)
+    expect(lastProviderFailure(controller.signal)).toMatchObject({
+      status: 404,
+      detail: '{"error":"stalled"',
+    })
+  }, 10_000)
+
+  it('rejects with the abort when stopped while reading an error body', async () => {
+    const stalled = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"error":'))
+      },
+    })
+
+    vi.stubGlobal('fetch', async () => new Response(stalled, { status: 404 }))
+
+    const controller = new AbortController()
+    const stopped = providerFetch('https://provider.test/chat', { signal: controller.signal })
+
+    setTimeout(() => controller.abort(), 100)
+
+    await expect(stopped).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
   it('counts the tries of one request and clears them once one answers', async () => {
     let tries = 0
 

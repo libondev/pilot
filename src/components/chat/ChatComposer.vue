@@ -908,7 +908,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
     @keydown="onComposerKeydown"
     @paste.capture="onPaste"
   >
-    <div v-if="chatAttachments.length" class="flex flex-wrap gap-2 px-1 first:pbs-1">
+    <div v-if="chatAttachments.length" class="flex flex-wrap gap-1 px-1 first:pbs-1">
       <div v-for="(image, index) in chatAttachments" :key="image.id" class="relative">
         <button
           type="button"

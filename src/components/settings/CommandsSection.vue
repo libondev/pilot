@@ -6,25 +6,31 @@ import { fileNameOf } from '../../../shared/core/file-name.js'
 import { appActions } from '../../actions/index.js'
 import { isActionEnabled } from '../../composables/chat/builtin-actions.js'
 import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
+import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
 import { useSectionRefresh } from '../../composables/settings/use-section-refresh.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
+import RemoveButton from './RemoveButton.vue'
+import RemoveConfirm from './RemoveConfirm.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
-// Two layers, like the skill list: the imported sources with their switches, then every command the
-// composer offers, grouped by who gets it.
+// Two layers: the folders the user added each with its switch, then every command the composer
+// offers, grouped by who gets it.
 
 const { t, te } = useI18n()
 
 const actionNames = new Set(appActions.map((action) => action.name))
 
-const { entries, paths, error, run, add, remove, toggle } = usePathSources(
+const { error, run } = useActionError()
+
+const { entries, paths, add, remove, toggle } = usePathSources(
   'commandSources',
-  (client) => client.commands.pick(),
+  (client) => client.commands.pick().then((paths) => ({ paths })),
+  { run },
 )
 
 const info = shallowRef<Record<string, CommandSourceInfo>>({})
@@ -221,7 +227,6 @@ const reveal = (path: string) => {
 
     <template #search>
       <PInputSearch
-        v-if="rows.length || entries.length || appActions.length"
         v-model="query"
         :placeholder="t('settings.commands.search')"
         :aria-label="t('settings.commands.search')"
@@ -279,15 +284,12 @@ const reveal = (path: string) => {
     <div v-if="entryMatches.length" class="flex flex-col gap-1">
       <p class="text-xs text-foreground-secondary">{{ t('settings.commands.imported') }}</p>
 
-      <PPopconfirm
-        trigger-selector="[data-remove-source]"
-        class="w-full"
+      <RemoveConfirm
+        trigger="[data-remove-source]"
         :heading="t('settings.sources.removeTitle')"
         :description="t('settings.sources.removeDescription', { name: removing })"
         :confirm-text="t('settings.sources.removeConfirm')"
         :cancel-text="t('settings.sources.cancel')"
-        confirm-variant="error"
-        position="bottom-end"
         :before-confirm="() => remove(removing)"
       >
         <div class="divide-y w-full rounded-lg border bg-background-100">
@@ -312,19 +314,12 @@ const reveal = (path: string) => {
                 <ITablerFolderOpen />
               </PButton>
 
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                class="text-red-900"
+              <RemoveButton
                 data-remove-source
-                :title="t('settings.commands.remove')"
-                :aria-label="t('settings.commands.remove')"
-                :data-agent-confirm="t('settings.sources.removeDescription', { name: entry.path })"
+                :label="t('settings.commands.remove')"
+                :confirm="t('settings.sources.removeDescription', { name: entry.path })"
                 @click="removing = entry.path"
-              >
-                <ITablerTrash />
-              </PButton>
+              />
             </template>
 
             <template #note>
@@ -332,7 +327,7 @@ const reveal = (path: string) => {
             </template>
           </SettingRow>
         </div>
-      </PPopconfirm>
+      </RemoveConfirm>
     </div>
 
     <div v-if="filteredRows.length" class="flex flex-col gap-4">

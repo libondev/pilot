@@ -83,6 +83,7 @@ import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readAdvisorTurns } from '../../shared/tools/advisor-context.js'
 import { runAdvisor } from './advisor.js'
 import { agentFor } from './agents.js'
+import { withBackgroundReminder } from './background/reminder.js'
 import { broadcastToWindows } from './broadcast.js'
 import {
   askApproval,
@@ -1920,7 +1921,7 @@ const executeRun = async (
 
       const context: Context = {
         systemPrompt: prompt,
-        messages,
+        messages: withBackgroundReminder(messages, id),
         tools,
       }
       const requestedAt = performance.now()
@@ -2244,7 +2245,6 @@ const executeRun = async (
             ...(typeof entry.durationMs === 'number' ? { durationMs: entry.durationMs } : {}),
             ...(sources ? { sources } : {}),
             ...(images.length ? { images } : {}),
-            ...(entry.skill ? { skill: entry.skill } : {}),
           }),
         )
 

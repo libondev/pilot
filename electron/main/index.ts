@@ -27,6 +27,8 @@ import {
 import { isMac, isWindows } from '../../shared/platform.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { registerAgents } from './agents.js'
+import { registerBackground } from './background/ipc.js'
+import { stopAllBackground } from './background/registry.js'
 import {
   disposeBrowser,
   guardBrowserWebview,
@@ -524,6 +526,7 @@ void app.whenReady().then(async () => {
   registerFilePreview()
   registerGitDiff()
   registerHooks()
+  registerBackground()
   registerChatSessions()
 
   await createWindow()
@@ -557,6 +560,9 @@ app.on('before-quit', (event) => {
   void Promise.race([
     Promise.all([
       stopMcpServers().catch((error) => logError('mcp', 'failed to stop servers on quit', error)),
+      stopAllBackground().catch((error) =>
+        logError('background', 'failed to stop background processes on quit', error),
+      ),
       Promise.resolve(disposeBrowser()),
       disposeSkillSources(),
       dispatch(

@@ -19,7 +19,7 @@ const skillRow = (name: string): SkillRow => ({
   name,
   description: `${name}.`,
   path: `E:/Codes/pilot/.agents/skills/${name}/SKILL.md`,
-  auto: true,
+  added: null,
   workspace: null,
   disableModelInvocation: false,
   readonly: false,

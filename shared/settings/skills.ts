@@ -1,20 +1,15 @@
 import type { SkillInfo, SourceInfo } from 'skills'
 
-/** What the settings page needs per row: which skills a source holds, or why it holds none. */
-export type SkillSourceInfo = {
-  path: string
-  names: string[]
-  /** Set when the source could not be read at all; `names` is then empty for a different reason. */
-  error?: string
-}
-
 /** A skill as the settings page lists it, wherever it came from. */
 export type SkillRow = {
   name: string
   description: string
   path: string
-  /** True when the skill came from a default directory rather than an imported source. */
-  auto: boolean
+  /**
+   * The folder the user added for this skill alone, or `null` when it was found in a folder the app
+   * reads on its own. The folder is the row's identity on the settings page.
+   */
+  added: string | null
   /**
    * The workspace the skill belongs to, or `null` when every workspace offers it; a workspace's
    * skills only reach that workspace's prompt.

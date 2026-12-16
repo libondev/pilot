@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ChatToolPart } from '../../../shared/chat/chat.js'
 import PImageGenerate from 'pxd/components/image-generate'
+import { isNil } from 'pxd/utils/is'
 import { computed, shallowRef } from 'vue'
 import { generateImagePromptOf } from '../../../shared/tools/generate-image.js'
 import { errorText } from '../../i18n/errors.js'
@@ -22,6 +23,7 @@ const failed = shallowRef<string | null>(null)
 
 /** A run still writing owns this reply: redrawing mid-stream would race its own usage write. */
 const running = computed(() => props.streaming === true)
+const pending = computed(() => props.streaming === true && isNil(props.part.output))
 
 /** The one action a picture card offers, whatever state it is in. */
 const actionLabel = computed(() => {
@@ -76,14 +78,16 @@ const altOf = (picture: (typeof pictures.value)[number]) =>
     />
 
     <PImageGenerate
-      v-else-if="running || busy"
+      v-else-if="pending || busy"
       class="h-66 w-full max-w-72"
       status="generating"
       :aria-label="prompt || undefined"
       disabled
     >
       <template #placeholder>
-        <p class="p-6 text-center text-xs break-words text-foreground-secondary">
+        <p
+          class="p-6 text-center text-xs break-words text-foreground-secondary scrollbar-none overflow-auto"
+        >
           {{ prompt }}
         </p>
       </template>

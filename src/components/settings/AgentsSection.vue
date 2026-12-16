@@ -8,11 +8,13 @@ import ITablerPencil from '~icons/tabler/pencil'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
+import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
-import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import AgentEditorModal from './AgentEditorModal.vue'
+import RemoveButton from './RemoveButton.vue'
+import RemoveConfirm from './RemoveConfirm.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
@@ -25,6 +27,7 @@ const { nameOf, descriptionOf: agentDescriptionOf } = useAgentCopy()
 
 const workspaces = useSettingsWorkspaces()
 const { rows, error, refresh } = useAgents(workspaces)
+const { error: actionError, run } = useActionError()
 
 const headingOf = useGroupTitle()
 
@@ -85,11 +88,11 @@ const confirmRemove = async () => {
     return
   }
 
-  try {
-    await api.agents.delete(row.path)
+  const client = api
+  const failed = await run(() => client.agents.delete(row.path))
+
+  if (!failed) {
     await refresh()
-  } catch (cause) {
-    error.value = errorText(cause)
   }
 }
 
@@ -155,29 +158,25 @@ const groups = computed<AgentGroup[]>(() => {
 
     <template #search>
       <PInputSearch
-        v-if="rows.length > 1"
         v-model="query"
         :placeholder="t('settings.agents.search')"
         :aria-label="t('settings.agents.search')"
       />
     </template>
 
-    <PAlert v-if="error" variant="error" :text="error" />
+    <PAlert v-if="error || actionError" variant="error" :text="error || actionError" />
 
     <div class="divide-y rounded-lg border bg-background-100">
       <SettingRow :label="t('chat.agent.default')" :description="t('chat.agent.defaultHint')" />
     </div>
 
     <div v-if="rows.length" class="flex flex-col gap-2">
-      <PPopconfirm
-        trigger-selector="[data-remove-agent]"
-        class="w-full"
+      <RemoveConfirm
+        trigger="[data-remove-agent]"
         :heading="t('settings.agents.removeTitle')"
         :description="removeDescription()"
         :confirm-text="t('settings.agents.removeConfirm')"
         :cancel-text="t('settings.agents.cancel')"
-        confirm-variant="error"
-        position="bottom-end"
         @confirm="confirmRemove"
       >
         <div class="flex flex-col gap-2 w-full">
@@ -203,22 +202,13 @@ const groups = computed<AgentGroup[]>(() => {
                 </template>
 
                 <template #default>
-                  <PButton
+                  <RemoveButton
                     v-if="canRemove(row)"
-                    icon-only
-                    size="xs"
-                    variant="ghost"
-                    class="text-red-900"
                     data-remove-agent
-                    :title="t('settings.agents.remove')"
-                    :aria-label="t('settings.agents.remove')"
-                    :data-agent-confirm="
-                      t('settings.agents.removeDescription', { name: nameOf(row) })
-                    "
+                    :label="t('settings.agents.remove')"
+                    :confirm="t('settings.agents.removeDescription', { name: nameOf(row) })"
                     @click="removing = row"
-                  >
-                    <ITablerTrash />
-                  </PButton>
+                  />
 
                   <PButton
                     v-if="!row.error"
@@ -275,9 +265,9 @@ const groups = computed<AgentGroup[]>(() => {
             </div>
           </div>
         </div>
-      </PPopconfirm>
+      </RemoveConfirm>
 
-      <PAlert v-if="!filtered.length" :text="t('settings.agents.noMatch')" />
+      <PAlert v-if="query.trim() && !filtered.length" :text="t('settings.agents.noMatch')" />
     </div>
 
     <AgentEditorModal

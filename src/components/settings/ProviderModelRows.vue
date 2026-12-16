@@ -513,7 +513,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
       <div v-if="expanded.has(model)" class="grid gap-2 pt-1 sm:grid-cols-2 sm:ps-10 sm:pe-10">
         <PFormItem
           :label="$t('settings.providers.form.contextWindow')"
-          label-class="text-xs! text-foreground-secondary!"
+          label-class="text-xs text-foreground-secondary!"
         >
           <PInputNumber
             :model-value="isImageModel(model) ? undefined : model.contextWindow"
@@ -528,7 +528,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
 
         <PFormItem
           :label="$t('settings.providers.form.maxTokens')"
-          label-class="text-xs! text-foreground-secondary!"
+          label-class="text-xs text-foreground-secondary!"
         >
           <PInputNumber
             :model-value="isImageModel(model) ? undefined : model.maxTokens"
@@ -545,7 +545,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
           v-for="field in costFields"
           :key="field.key"
           :label="$t(field.label)"
-          label-class="text-xs! text-foreground-secondary!"
+          label-class="text-xs text-foreground-secondary!"
         >
           <PInputNumber
             :model-value="costOf(model)[field.key]"
@@ -559,7 +559,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
 
         <PFormItem
           :label="$t('settings.providers.form.modelParams')"
-          label-class="text-xs! text-foreground-secondary!"
+          label-class="text-xs text-foreground-secondary!"
         >
           <div class="flex flex-wrap items-center min-h-8 gap-x-4 gap-y-2">
             <PSwitch
@@ -582,9 +582,9 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
         <PFormItem
           v-if="!isImageModel(model)"
           :label="$t('settings.providers.form.thinkingLevel')"
-          label-class="text-xs! text-foreground-secondary!"
+          label-class="text-xs text-foreground-secondary!"
         >
-          <div class="flex min-w-0 items-center gap-2">
+          <div class="flex min-w-0 items-center gap-1">
             <PSelect
               class="min-w-0 flex-1"
               multiple

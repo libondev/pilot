@@ -1,6 +1,7 @@
 import type { Skill } from '@earendil-works/pi-coding-agent'
 import { loadSkills } from '@earendil-works/pi-coding-agent'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 
 /**
@@ -16,20 +17,22 @@ export type ResolvedSkill = {
   path: string
   /** The skill's own folder: a body's relative references resolve against it. */
   folder: string
+  /** The folder the skill was read from: one skill's own when the user added it. */
+  root: string
   disableModelInvocation: boolean
   /** The workspace whose folder offered it, or `null` when every workspace does. */
   workspace: { id: string; name: string } | null
   /** Set when a nearer folder already claims this name; that file is the one `/name` and the model get. */
   shadowedBy?: string
-  /** An imported source rather than a folder the app reads by default. */
-  imported: boolean
+  /** The user added this skill's own folder rather than the app finding a folder to read. */
+  added: boolean
 }
 
 /** One folder to read, nearest first; the first folder to offer a name owns it. */
 export type SkillSource = {
   path: string
   workspace?: { id: string; name: string }
-  imported?: boolean
+  added?: boolean
 }
 
 /** A folder that cannot be read contributes nothing rather than hiding the ones below it. */
@@ -46,6 +49,14 @@ const readFolder = (path: string): Skill[] => {
   }
 }
 
+/** True when this folder is a skill itself rather than a folder holding several. */
+export const isSkillFolder = (path: string): boolean => {
+  const folder = canonicalPath(path)
+  const own = join(folder, 'SKILL.md')
+
+  return existsSync(own) && statSync(own, { throwIfNoEntry: false })?.isFile() === true
+}
+
 export const resolvedSkills = (sources: readonly SkillSource[]): ResolvedSkill[] => {
   const rows: ResolvedSkill[] = []
   const winners = new Map<string, string>()
@@ -59,7 +70,7 @@ export const resolvedSkills = (sources: readonly SkillSource[]): ResolvedSkill[]
       const path = canonicalPath(skill.filePath)
       const winner = winners.get(skill.name)
 
-      // One file reached twice (an imported folder that is also a default one) is still one skill
+      // One file reached twice (an added folder that is also a default one) is still one skill
       if (winner === path) {
         continue
       }
@@ -69,9 +80,10 @@ export const resolvedSkills = (sources: readonly SkillSource[]): ResolvedSkill[]
         description: skill.description,
         path,
         folder: skill.baseDir,
+        root: canonicalPath(source.path),
         disableModelInvocation: skill.disableModelInvocation,
         workspace: source.workspace ?? null,
-        imported: source.imported === true,
+        added: source.added === true,
         ...(winner === undefined ? {} : { shadowedBy: winner }),
       })
 
@@ -82,4 +94,16 @@ export const resolvedSkills = (sources: readonly SkillSource[]): ResolvedSkill[]
   }
 
   return rows
+}
+
+/**
+ * What moving a skill to the trash takes: a skill folder holds that skill alone, while a source root
+ * may hold several, so a skill sitting at a root moves only its own file.
+ */
+export const skillTrashTarget = (skill: ResolvedSkill): string => {
+  const folder = canonicalPath(skill.folder)
+
+  return basename(skill.path) === 'SKILL.md' && folder !== canonicalPath(skill.root)
+    ? folder
+    : canonicalPath(skill.path)
 }

@@ -1,6 +1,8 @@
 import type { ModelCostRates } from '../providers/model-catalog.js'
 import type { Tool } from '@earendil-works/pi-ai'
+import { z } from 'zod'
 import { isRecord } from '../core/guards.js'
+import { parseAll } from '../core/schema.js'
 
 /** Becomes a database key and a file name, so nothing is looked up before it matches; a UUID, not a path. */
 export const chatSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -212,15 +214,8 @@ export type ChatImage = {
 
 export type ChatDraftImage = ChatImage & { id: string }
 
-/** `data` is present only while the picture is live; once stored it is read back by part id. */
-export type ChatPicture = {
-  id: string
-  data?: string
-  mimeType: string
-}
-
-/** What the provider adapters accept, except bitmap formats that only a canvas can turn into one. */
-export const chatImageMimeTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const
+/** What the provider adapters accept, except bitmap formats that only a canvas can turn into one. */ export const chatImageMimeTypes =
+  ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const
 
 export type ChatImageMimeType = (typeof chatImageMimeTypes)[number]
 
@@ -245,134 +240,166 @@ export const maxChatImagesTotalBytes = 15 * 1024 * 1024
 
 export const chatImageBytesOf = (data: string): number => Math.ceil((data.length * 3) / 4)
 
+/** A stored part names its picture, a live one still carries it; more bytes than an upload is neither. */
+const pictureData = z
+  .string()
+  .refine((data) => chatImageBytesOf(data) <= maxChatImageBytes, {
+    message: 'the picture is larger than an upload may be',
+  })
+  .optional()
+
+/** `data` is present only while the picture is live; once stored it is read back by part id. */
+const chatPictureSchema = z.object({
+  id: z.string(),
+  data: pictureData,
+  mimeType: z.string(),
+})
+
+export type ChatPicture = z.infer<typeof chatPictureSchema>
+
 export const isChatImageMimeType = (value: unknown): value is ChatImageMimeType =>
   typeof value === 'string' && (chatImageMimeTypes as readonly string[]).includes(value)
 
 /** One page a web tool returned, as the renderer draws it; the text output stays the source of truth. */
-export type ChatSource = {
-  title: string
-  url: string
-  snippet?: string
-  publishedAt?: string
-}
+const chatSourceSchema = z.object({
+  title: z.string(),
+  url: z.string(),
+  snippet: z.string().optional(),
+  publishedAt: z.string().optional(),
+})
+
+export type ChatSource = z.infer<typeof chatSourceSchema>
 
 /** Only paths travel: a diff's content comes from the turn's checkpoint. */
-export type ChatFileChange = {
+const chatFileChangeSchema = z.object({
   /** Absolute, so the panel can open it and a diff can read it without the workspace in hand. */
-  path: string
-  status: 'created' | 'modified' | 'deleted'
-  added?: number
-  removed?: number
-}
+  path: z.string(),
+  status: z.enum(['created', 'modified', 'deleted']),
+  added: z.number().optional(),
+  removed: z.number().optional(),
+})
+
+export type ChatFileChange = z.infer<typeof chatFileChangeSchema>
 
 /**
  * Display only: it rides with the parent's part so a long script is not one silent step, and the model
  * never sees it.
  */
-export type ChatNestedCall = {
-  id: string
-  name: string
-  args: string
-  status: 'running' | 'ok' | 'error' | 'denied' | 'cancelled'
-  durationMs?: number
-}
+const chatNestedCallSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  args: z.string(),
+  status: z.enum(['running', 'ok', 'error', 'denied', 'cancelled']),
+  durationMs: z.number().optional(),
+})
 
-export type ChatPart =
-  | {
-      id: string
-      type: 'text'
-      text: string
-      /** Hook-provided display override; never stored in the transcript or sent to the model. */
-      displayText?: string
-    }
-  | {
-      id: string
-      type: 'thinking'
-      text: string
-      durationMs?: number
-      /** True when safety filtering replaced the content with an encrypted payload. */
-      redacted?: boolean
-    }
-  | {
-      id: string
-      type: 'tool'
-      name: string
-      /** Pretty-printed, parsed again when the turn is replayed. */
-      input: string
-      /** Absent while the call is still running. */
-      output?: string
-      isError?: boolean
-      durationMs?: number
-      /** Images the call returned (`read` on a png); replayed as blocks on the tool result. */
-      images?: ChatPicture[]
-      /** Display only: the model reads `output`, and the transcript never replays these. */
-      sources?: ChatSource[]
-      /** The skill this call loaded, when a `read` landed on a `SKILL.md`; display only. */
-      skill?: string
-      /** Calls this tool's script made; display only, like `sources`. */
-      calls?: ChatNestedCall[]
-    }
-  | {
-      /** An image the user attached to a prompt; the text of the prompt stays in `content`. */
-      id: string
-      type: 'image'
-      /** Absent once stored, like every picture: the bytes live in `message_images`. */
-      data?: string
-      mimeType: string
-      name?: string
-    }
-  | {
-      /** A picture the model returned beside its words; the provider has no block to replay it as. */
-      id: string
-      type: 'output-image'
-      data?: string
-      mimeType: string
-    }
-  | {
-      /** Something about the reply itself rather than the answer; never replayed. */
-      id: string
-      type: 'notice'
-      code: 'imageOmitted'
-      count: number
-    }
-  | {
-      id: string
-      type: 'notice'
-      code: 'hookMessage'
-      message: string
-      /** Present when Pilot wrote the text itself; a hook's own output has no key. */
-      translation?: { key: string; params?: Record<string, string> }
-    }
-  | {
-      /** They travel in the transcript because the `tools` list is part of the cached prefix. */
-      id: string
-      type: 'tools'
-      declarations: Tool[]
-    }
-  | {
-      /** Follow-ups for a finished reply; written after the run, never replayed to the model. */
-      id: string
-      type: 'suggestions'
-      items: ChatSuggestion[]
-    }
-  | {
-      /** What the turn changed on disk, written after the run and never replayed. */
-      id: string
-      type: 'changes'
-      /** The prompt this turn answered: what the diff reads its "before" snapshot by. */
-      seq: number
-      files: ChatFileChange[]
-    }
+export type ChatNestedCall = z.infer<typeof chatNestedCallSchema>
+
+/** A follow-up offered under a finished reply: `label` is the button, `text` what it sends. */
+const chatSuggestionSchema = z.object({ label: z.string(), text: z.string() })
+
+export type ChatSuggestion = z.infer<typeof chatSuggestionSchema>
+
+/**
+ * A stored value may carry more fields than this build knows, so a part keeps them. Display-only
+ * fields fall back to absent instead of costing the whole part: a stored part nobody can draw is
+ * still a part the model wrote.
+ */
+const displayOnly = <T extends z.ZodType>(schema: T) => schema.optional().catch(undefined)
+
+const chatPartSchema = z.union([
+  z.looseObject({
+    id: z.string(),
+    type: z.literal('text'),
+    text: z.string(),
+    /** Hook-provided display override; never stored in the transcript or sent to the model. */
+    displayText: displayOnly(z.string()),
+  }),
+  z.looseObject({
+    id: z.string(),
+    type: z.literal('thinking'),
+    text: z.string(),
+    durationMs: z.number().optional(),
+    /** True when safety filtering replaced the content with an encrypted payload. */
+    redacted: z.boolean().optional(),
+  }),
+  z.looseObject({
+    id: z.string(),
+    type: z.literal('tool'),
+    name: z.string(),
+    /** Pretty-printed, parsed again when the turn is replayed. */
+    input: z.string(),
+    /** Absent while the call is still running. */
+    output: z.string().optional(),
+    isError: z.boolean().optional(),
+    durationMs: z.number().optional(),
+    /** Images the call returned (`read` on a png); replayed as blocks on the tool result. */
+    images: z.array(chatPictureSchema).optional(),
+    /** Display only: the model reads `output`, and the transcript never replays these. */
+    sources: z.array(chatSourceSchema).optional(),
+    /** Calls this tool's script made; display only, like `sources`. */
+    calls: z.array(chatNestedCallSchema).optional(),
+  }),
+  z.looseObject({
+    /** An image the user attached to a prompt; the text of the prompt stays in `content`. */
+    id: z.string(),
+    type: z.literal('image'),
+    /** Absent once stored, like every picture: the bytes live in `message_images`. */
+    data: pictureData,
+    mimeType: z.string(),
+    name: z.string().optional(),
+  }),
+  z.looseObject({
+    /** A picture the model returned beside its words; the provider has no block to replay it as. */
+    id: z.string(),
+    type: z.literal('output-image'),
+    data: pictureData,
+    mimeType: z.string(),
+  }),
+  z.looseObject({
+    /** Something about the reply itself rather than the answer; never replayed. */
+    id: z.string(),
+    type: z.literal('notice'),
+    code: z.literal('imageOmitted'),
+    count: z.number(),
+  }),
+  z.looseObject({
+    id: z.string(),
+    type: z.literal('notice'),
+    code: z.literal('hookMessage'),
+    message: z.string(),
+    /** Present when Pilot wrote the text itself; a hook's own output has no key. */
+    translation: displayOnly(
+      z.object({ key: z.string(), params: z.record(z.string(), z.string()).optional() }),
+    ),
+  }),
+  z.looseObject({
+    /** They travel in the transcript because the `tools` list is part of the cached prefix. */
+    id: z.string(),
+    type: z.literal('tools'),
+    declarations: z.array(z.custom<Tool>()),
+  }),
+  z.looseObject({
+    /** Follow-ups for a finished reply; written after the run, never replayed to the model. */
+    id: z.string(),
+    type: z.literal('suggestions'),
+    items: z.array(chatSuggestionSchema),
+  }),
+  z.looseObject({
+    /** What the turn changed on disk, written after the run and never replayed. */
+    id: z.string(),
+    type: z.literal('changes'),
+    /** The prompt this turn answered: what the diff reads its "before" snapshot by. */
+    seq: z.number(),
+    files: z.array(chatFileChangeSchema),
+  }),
+])
+
+export type ChatPart = z.infer<typeof chatPartSchema>
 
 export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
 export type ChatOutputImagePart = Extract<ChatPart, { type: 'output-image' }>
 export type ChatToolPart = Extract<ChatPart, { type: 'tool' }>
-
-/** A follow-up offered under a finished reply: `label` is the button, `text` what it sends. */
-export type ChatSuggestion = {
-  label: string
-  text: string
-}
 
 /**
  * Both what the renderer is sent and what the parts column stores.
@@ -922,123 +949,6 @@ export type ChatEvent =
   | { type: 'sessions'; sessions: ChatSessionSummary[] }
   | { type: 'containers'; containers: ChatContainer[] }
 
-/** A stored part names its picture, a live one still carries it; both are valid, a third is not. */
-const isPictureData = (data: unknown) =>
-  data === undefined || (typeof data === 'string' && chatImageBytesOf(data) <= maxChatImageBytes)
-
-const isChatSource = (value: unknown): value is ChatSource =>
-  isRecord(value) &&
-  typeof value.title === 'string' &&
-  typeof value.url === 'string' &&
-  (value.snippet === undefined || typeof value.snippet === 'string') &&
-  (value.publishedAt === undefined || typeof value.publishedAt === 'string')
-
-const isPart = (value: unknown): value is ChatPart => {
-  if (!isRecord(value) || typeof value.id !== 'string') {
-    return false
-  }
-
-  if (value.type === 'text') {
-    return typeof value.text === 'string'
-  }
-
-  if (value.type === 'thinking') {
-    return (
-      typeof value.text === 'string' &&
-      (value.durationMs === undefined || typeof value.durationMs === 'number') &&
-      (value.redacted === undefined || typeof value.redacted === 'boolean')
-    )
-  }
-
-  if (value.type === 'output-image') {
-    return isChatImageMimeType(value.mimeType) && isPictureData(value.data)
-  }
-
-  if (value.type === 'image') {
-    return (
-      isChatImageMimeType(value.mimeType) &&
-      (value.name === undefined || typeof value.name === 'string') &&
-      isPictureData(value.data)
-    )
-  }
-
-  if (value.type === 'notice') {
-    if (value.code === 'imageOmitted') {
-      return typeof value.count === 'number'
-    }
-
-    return (
-      value.code === 'hookMessage' &&
-      typeof value.message === 'string' &&
-      (value.translation === undefined ||
-        (isRecord(value.translation) && typeof value.translation.key === 'string'))
-    )
-  }
-
-  if (value.type === 'tools') {
-    return Array.isArray(value.declarations)
-  }
-
-  if (value.type === 'suggestions') {
-    return (
-      Array.isArray(value.items) &&
-      value.items.every(
-        (item) => isRecord(item) && typeof item.label === 'string' && typeof item.text === 'string',
-      )
-    )
-  }
-
-  if (value.type === 'changes') {
-    return (
-      typeof value.seq === 'number' &&
-      Array.isArray(value.files) &&
-      value.files.every(
-        (file) =>
-          isRecord(file) &&
-          typeof file.path === 'string' &&
-          (file.status === 'created' || file.status === 'modified' || file.status === 'deleted') &&
-          (file.added === undefined || typeof file.added === 'number') &&
-          (file.removed === undefined || typeof file.removed === 'number'),
-      )
-    )
-  }
-
-  return (
-    value.type === 'tool' &&
-    typeof value.name === 'string' &&
-    typeof value.input === 'string' &&
-    (value.output === undefined || typeof value.output === 'string') &&
-    (value.isError === undefined || typeof value.isError === 'boolean') &&
-    (value.durationMs === undefined || typeof value.durationMs === 'number') &&
-    (value.sources === undefined ||
-      (Array.isArray(value.sources) && value.sources.every(isChatSource))) &&
-    (value.images === undefined ||
-      (Array.isArray(value.images) &&
-        value.images.every(
-          (image) =>
-            isRecord(image) &&
-            typeof image.id === 'string' &&
-            isChatImageMimeType(image.mimeType) &&
-            isPictureData(image.data),
-        ))) &&
-    (value.calls === undefined ||
-      (Array.isArray(value.calls) &&
-        value.calls.every(
-          (call) =>
-            isRecord(call) &&
-            typeof call.id === 'string' &&
-            typeof call.name === 'string' &&
-            typeof call.args === 'string' &&
-            (call.status === 'running' ||
-              call.status === 'ok' ||
-              call.status === 'error' ||
-              call.status === 'denied' ||
-              call.status === 'cancelled') &&
-            (call.durationMs === undefined || typeof call.durationMs === 'number'),
-        )))
-  )
-}
-
 /** JSON, so a hand-edited or truncated value falls back to the plain text. */
 export const parseChatParts = (value: unknown): ChatPart[] | undefined => {
   if (typeof value !== 'string' || !value) {
@@ -1048,7 +958,7 @@ export const parseChatParts = (value: unknown): ChatPart[] | undefined => {
   try {
     const parsed: unknown = JSON.parse(value)
 
-    return Array.isArray(parsed) ? parsed.filter(isPart) : undefined
+    return Array.isArray(parsed) ? parseAll(chatPartSchema, parsed) : undefined
   } catch {
     return undefined
   }
