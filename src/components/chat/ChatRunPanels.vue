@@ -49,7 +49,7 @@ const answerLimit = async (decision: ChatLimitDecision) => {
 
 <template>
   <div class="relative h-10 shrink-0">
-    <div class="absolute inset-x-2 bottom-0 z-10 flex flex-col gap-1 rounded-xl shadow-tooltip">
+    <div class="absolute inset-x-2 bottom-0 z-10 flex flex-col gap-1 rounded-lg shadow-tooltip">
       <section v-if="questionnaire" role="region" :aria-label="$t('chat.questionnaire.title')">
         <PQuestionnaire
           :key="questionnaire.requestId"
@@ -73,7 +73,7 @@ const answerLimit = async (decision: ChatLimitDecision) => {
         />
       </section>
 
-      <section v-if="queue.length" class="overflow-hidden rounded-xl border bg-background-100">
+      <section v-if="queue.length" class="overflow-hidden rounded-lg border bg-background-100">
         <ul class="m-0 p-0 max-h-40 flex list-none flex-col overflow-y-auto overscroll-contain">
           <li
             v-for="item in queue"

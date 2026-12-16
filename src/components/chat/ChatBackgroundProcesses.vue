@@ -96,11 +96,11 @@ const openUrl = async (event: MouseEvent, url: string) => {
     v-if="running.length"
     role="region"
     :aria-label="t('chat.background.title')"
-    class="mx-2 overflow-hidden rounded-xl border bg-background-100"
+    class="mx-2 overflow-hidden rounded-lg border bg-background-100"
   >
     <button
       type="button"
-      class="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-start text-xs text-foreground-secondary"
+      class="flex w-full cursor-pointer items-center gap-1.5 ps-1.5 pe-3.5 py-1.5 text-start text-xs text-foreground-secondary"
       :class="collapsed ? '' : 'border-b'"
       :aria-expanded="!collapsed"
       @click="collapsed = !collapsed"
@@ -116,7 +116,7 @@ const openUrl = async (event: MouseEvent, url: string) => {
 
     <ul v-if="!collapsed" class="m-0 list-none p-0">
       <li v-for="process in running" :key="process.id" class="not-first:border-t">
-        <div class="flex min-h-8 items-center gap-2 px-2.5 py-1 text-sm">
+        <div class="flex min-h-8 items-center gap-2 px-2 py-1 text-sm">
           <span class="size-2 shrink-0 rounded-full bg-green-700" />
           <code class="min-w-0 flex-1 truncate font-mono text-xs" :title="process.command">
             {{ process.command }}
