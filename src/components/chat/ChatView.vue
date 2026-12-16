@@ -27,6 +27,7 @@ import { appSettings } from '../../composables/use-app-settings.js'
 import { useMessageTime } from '../../composables/use-message-time.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
 import { errorText } from '../../i18n/errors.js'
+import ChatBackgroundProcesses from './ChatBackgroundProcesses.vue'
 import ChatComposer from './ChatComposer.vue'
 import ChatFileChanges from './ChatFileChanges.vue'
 import ChatImageChips from './ChatImageChips.vue'
@@ -335,7 +336,7 @@ const {
   streaming: chatStreaming,
   writable: isWritable,
   editing: composerEditing,
-  followUps: computed(() => appSettings.value.followUpSuggestions),
+  followUps: computed(() => appSettings.value.toolsFollowUpSuggestions),
 })
 
 // --- reply actions ------------------------------------------------------------------------------
@@ -452,7 +453,8 @@ onMounted(() => {
           <PBubble
             :role="isStreaming(item) ? 'assistant' : item.role"
             :variant="!isStreaming(item) && item.role === 'user' ? 'secondary' : 'ghost'"
-            class="min-h-[4.25rem] px-1 pbe-1"
+            class="min-h-[4.25rem] pbe-1"
+            :class="item.role === 'assistant' ? 'ps-1' : 'pe-1'"
           >
             <ChatReply v-if="hasReply(item)" v-bind="replyOf(item)" />
 
@@ -507,7 +509,7 @@ onMounted(() => {
                   count-up
                   :enabled="isNil(finishedAt)"
                   :start-at="finishedAt ?? liveStartAt"
-                  class="text-foreground-secondary leading-6 flex! min-h-6 items-center"
+                  class="text-foreground-secondary leading-6 flex! ps-0.5 min-h-6 items-center"
                 >
                   <template #default="{ times }">
                     {{ t('chat.streamingElapsed', { duration: elapsedText(times) }) }}
@@ -675,6 +677,8 @@ onMounted(() => {
       <template v-else>
         <ChatRunPanels />
 
+        <ChatBackgroundProcesses :session-id="activeChat?.session.id" />
+
         <ChatComposer ref="composerRef" @send="send" @cancel-edit="chat.cancelEdit" />
       </template>
     </div>
@@ -723,7 +727,8 @@ onMounted(() => {
   font-size: 0.9375rem;
 }
 
-.pxd-bubble-group--item:has(details[open]) {
+.pxd-bubble-group--item:has(.chat-fold[open] > .sticky) {
+  content-visibility: visible;
   z-index: 1;
 }
 

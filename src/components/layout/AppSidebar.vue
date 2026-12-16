@@ -510,7 +510,7 @@ const confirmMenu = () => {
 
     <PScrollArea
       class="flex-1 min-h-0"
-      content-class="p-2"
+      content-class="px-2 pbe-2"
       fader-direction="vertical"
       @scroll="menu?.hide()"
       @pointerenter="holdOrder"
@@ -536,8 +536,8 @@ const confirmMenu = () => {
               <ITablerStackMinus v-else class="mbs-0.5" />
             </template>
             <template v-else>
-              <ITablerFolderOpen class="mbs-0.5" v-if="expanded" />
-              <ITablerFolder class="mbs-0.5" v-else />
+              <ITablerFolderOpen v-if="expanded" class="mbs-0.5" />
+              <ITablerFolder v-else class="mbs-0.5" />
             </template>
           </template>
 
@@ -558,9 +558,11 @@ const confirmMenu = () => {
             spellcheck="false"
             class="appearance-none outline-none"
             @click.stop
-            @keydown.stop.escape="renaming = ''"
+            @keydown.stop
+            @blur.stop="renaming = ''"
             @change="commitRename"
-            @blur="renaming = ''"
+            @keydown.escape="renaming = ''"
+            @keydown.enter="commitRename"
           />
           <PScrollText
             v-else
@@ -589,7 +591,7 @@ const confirmMenu = () => {
       @escape="menu?.hide()"
     >
       <template #content>
-        <div v-if="menuStep === 'confirm'" class="p-2 w-56 flex flex-col gap-2">
+        <div v-if="menuStep === 'confirm'" class="p-2 w-56 flex flex-col gap-1">
           <p class="m-0 text-sm font-medium ps-1">{{ menuConfirmText.heading }}</p>
 
           <p class="m-0 text-xs text-foreground-secondary ps-1">

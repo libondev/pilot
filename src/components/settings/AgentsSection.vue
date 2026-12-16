@@ -6,13 +6,16 @@ import ITablerFolderOpen from '~icons/tabler/folder-open'
 import ITablerGitFork from '~icons/tabler/git-fork'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerRefresh from '~icons/tabler/refresh'
+import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
+import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
-import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import AgentEditorModal from './AgentEditorModal.vue'
+import RemoveButton from './RemoveButton.vue'
+import RemoveConfirm from './RemoveConfirm.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
@@ -25,6 +28,7 @@ const { nameOf, descriptionOf: agentDescriptionOf } = useAgentCopy()
 
 const workspaces = useSettingsWorkspaces()
 const { rows, error, refresh } = useAgents(workspaces)
+const { error: actionError, run } = useActionError()
 
 const headingOf = useGroupTitle()
 
@@ -33,18 +37,28 @@ const open = shallowRef(false)
 const editing = shallowRef<AgentRow | null>(null)
 const forking = shallowRef<AgentRow | null>(null)
 
-const filtered = computed(() => {
-  const q = query.value.trim().toLowerCase()
+const searchFieldsOf = (row: AgentRow) => [
+  nameOf(row),
+  agentDescriptionOf(row),
+  row.name,
+  row.description,
+  row.prompt,
+]
+
+type ScoredAgent = { row: AgentRow; score: number }
+
+const matched = computed<ScoredAgent[]>(() => {
+  const q = query.value.trim()
 
   if (!q) {
-    return rows.value
+    return rows.value.map((row) => ({ row, score: 0 }))
   }
 
-  return rows.value.filter((row) =>
-    `${nameOf(row)} ${agentDescriptionOf(row)} ${row.name} ${row.description} ${row.prompt}`
-      .toLowerCase()
-      .includes(q),
-  )
+  return rows.value.flatMap((row) => {
+    const score = bestFuzzyScore(q, searchFieldsOf(row))
+
+    return score ? [{ row, score }] : []
+  })
 })
 
 const add = () => {
@@ -85,11 +99,11 @@ const confirmRemove = async () => {
     return
   }
 
-  try {
-    await api.agents.delete(row.path)
+  const client = api
+  const failed = await run(() => client.agents.delete(row.path))
+
+  if (!failed) {
     await refresh()
-  } catch (cause) {
-    error.value = errorText(cause)
   }
 }
 
@@ -99,9 +113,10 @@ const summaryOf = (row: AgentRow) =>
 type AgentGroup = { key: string; title: string; rows: AgentRow[] }
 
 const groups = computed<AgentGroup[]>(() => {
-  const grouped = new Map<string, AgentGroup>()
+  const grouped = new Map<string, { key: string; title: string; matched: ScoredAgent[] }>()
 
-  for (const row of filtered.value) {
+  for (const entry of matched.value) {
+    const row = entry.row
     const key = row.source === 'builtin' ? 'builtin' : (row.workspace?.id ?? '')
     let group = grouped.get(key)
 
@@ -111,14 +126,20 @@ const groups = computed<AgentGroup[]>(() => {
           ? t('settings.agents.source.builtin')
           : (row.workspace?.name ?? t('settings.agents.source.global'))
 
-      group = { key, title, rows: [] }
+      group = { key, title, matched: [] }
       grouped.set(key, group)
     }
 
-    group.rows.push(row)
+    group.matched.push(entry)
   }
 
-  const list = [...grouped.values()]
+  const list = [...grouped.values()].map((group) => ({
+    key: group.key,
+    title: group.title,
+    rows: [...group.matched]
+      .sort((left, right) => right.score - left.score)
+      .map((entry) => entry.row),
+  }))
 
   // Built-in, then the user's own, then each workspace: the order reads from the bundle outwards
   const rank = (group: AgentGroup) => {
@@ -155,29 +176,25 @@ const groups = computed<AgentGroup[]>(() => {
 
     <template #search>
       <PInputSearch
-        v-if="rows.length > 1"
         v-model="query"
         :placeholder="t('settings.agents.search')"
         :aria-label="t('settings.agents.search')"
       />
     </template>
 
-    <PAlert v-if="error" variant="error" :text="error" />
+    <PAlert v-if="error || actionError" variant="error" :text="error || actionError" />
 
     <div class="divide-y rounded-lg border bg-background-100">
       <SettingRow :label="t('chat.agent.default')" :description="t('chat.agent.defaultHint')" />
     </div>
 
     <div v-if="rows.length" class="flex flex-col gap-2">
-      <PPopconfirm
-        trigger-selector="[data-remove-agent]"
-        class="w-full"
+      <RemoveConfirm
+        trigger="[data-remove-agent]"
         :heading="t('settings.agents.removeTitle')"
         :description="removeDescription()"
         :confirm-text="t('settings.agents.removeConfirm')"
         :cancel-text="t('settings.agents.cancel')"
-        confirm-variant="error"
-        position="bottom-end"
         @confirm="confirmRemove"
       >
         <div class="flex flex-col gap-2 w-full">
@@ -203,22 +220,13 @@ const groups = computed<AgentGroup[]>(() => {
                 </template>
 
                 <template #default>
-                  <PButton
+                  <RemoveButton
                     v-if="canRemove(row)"
-                    icon-only
-                    size="xs"
-                    variant="ghost"
-                    class="text-red-900"
                     data-remove-agent
-                    :title="t('settings.agents.remove')"
-                    :aria-label="t('settings.agents.remove')"
-                    :data-agent-confirm="
-                      t('settings.agents.removeDescription', { name: nameOf(row) })
-                    "
+                    :label="t('settings.agents.remove')"
+                    :confirm="t('settings.agents.removeDescription', { name: nameOf(row) })"
                     @click="removing = row"
-                  >
-                    <ITablerTrash />
-                  </PButton>
+                  />
 
                   <PButton
                     v-if="!row.error"
@@ -275,9 +283,9 @@ const groups = computed<AgentGroup[]>(() => {
             </div>
           </div>
         </div>
-      </PPopconfirm>
+      </RemoveConfirm>
 
-      <PAlert v-if="!filtered.length" :text="t('settings.agents.noMatch')" />
+      <PAlert v-if="query.trim() && !matched.length" :text="t('settings.agents.noMatch')" />
     </div>
 
     <AgentEditorModal

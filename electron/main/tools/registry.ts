@@ -2,6 +2,7 @@ import type { ToolModule } from './types.js'
 import { mcpToolModules } from '../mcp/manager.js'
 import { advisorModule } from './advisor.js'
 import { askUserModule } from './ask-user.js'
+import { backgroundModule } from './background.js'
 import { browserModule } from './browser.js'
 import { builtinModules } from './builtins.js'
 import { codemodeModule } from './codemode.js'
@@ -22,6 +23,7 @@ import { workerModule } from './worker.js'
  */
 const builtinToolModules: readonly ToolModule[] = [
   ...builtinModules,
+  backgroundModule,
   findModule,
   webFetchModule,
   webSearchModule,

@@ -2,9 +2,12 @@
 import type { McpServerConfig, McpServerInfo } from '../../../shared/mcp/mcp-schema.js'
 import type { DeepReadonly } from 'vue'
 import { computed, onMounted, ref, shallowRef } from 'vue'
+import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useMcpServers } from '../../composables/use-mcp-servers.js'
 import { errorText } from '../../i18n/errors.js'
 import McpServerEditorModal from './McpServerEditorModal.vue'
+import RemoveButton from './RemoveButton.vue'
+import RemoveConfirm from './RemoveConfirm.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
@@ -26,7 +29,7 @@ const editorOpen = shallowRef(false)
 const editing = shallowRef<ServerView | null>(null)
 
 // The section's own failures: the connection errors belong to the server row that produced them
-const actionError = shallowRef('')
+const { error: actionError, run: runAction } = useActionError()
 const busy = ref<Record<string, boolean>>({})
 
 const isDisabled = (server: ServerView) => server.config.disabled === true
@@ -83,13 +86,10 @@ const openEdit = (server: ServerView) => {
 }
 
 const run = async (server: ServerView, task: () => Promise<void>) => {
-  actionError.value = ''
   busy.value[server.id] = true
 
   try {
-    await task()
-  } catch (cause) {
-    actionError.value = errorText(cause)
+    await runAction(task)
   } finally {
     busy.value[server.id] = false
   }
@@ -131,14 +131,8 @@ const removing = shallowRef<string | null>(null)
 const confirmRemove = async () => {
   const id = removing.value
 
-  if (!id) {
-    return
-  }
-
-  try {
-    await deleteMcpServer(id)
-  } catch (cause) {
-    actionError.value = errorText(cause)
+  if (id) {
+    await runAction(() => deleteMcpServer(id))
   }
 }
 
@@ -176,16 +170,13 @@ onMounted(() => {
         <PButton @click="openCreate">{{ t('settings.mcp.add') }}</PButton>
       </PEmpty>
 
-      <PPopconfirm
+      <RemoveConfirm
         v-else-if="mcpServers.length"
-        trigger-selector="[data-remove-server]"
-        class="w-full"
+        trigger="[data-remove-server]"
         :heading="t('settings.mcp.deleteTitle')"
         :description="t('settings.mcp.deleteDescription', { name: removing ?? '' })"
         :confirm-text="t('settings.mcp.deleteConfirm')"
         :cancel-text="t('settings.mcp.cancel')"
-        confirm-variant="error"
-        position="bottom-end"
         @confirm="confirmRemove"
       >
         <div class="divide-y w-full rounded-lg border bg-background-100">
@@ -214,19 +205,12 @@ onMounted(() => {
                 {{ t('settings.mcp.authorize') }}
               </PButton>
 
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                class="text-red-900"
+              <RemoveButton
                 data-remove-server
-                :title="t('settings.mcp.delete')"
-                :aria-label="t('settings.mcp.delete')"
-                :data-agent-confirm="t('settings.mcp.deleteDescription', { name: server.id })"
+                :label="t('settings.mcp.delete')"
+                :confirm="t('settings.mcp.deleteDescription', { name: server.id })"
                 @click="removing = server.id"
-              >
-                <ITablerTrash />
-              </PButton>
+              />
 
               <PButton
                 icon-only
@@ -267,7 +251,7 @@ onMounted(() => {
             </template>
           </SettingRow>
         </div>
-      </PPopconfirm>
+      </RemoveConfirm>
     </div>
 
     <McpServerEditorModal

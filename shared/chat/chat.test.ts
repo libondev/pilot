@@ -1,6 +1,7 @@
 import type { ChatPart } from './chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import {
+  maxChatImageBytes,
   outputRateOf,
   parseChatParts,
   parseChatUsageTotals,
@@ -51,6 +52,33 @@ describe('parseChatParts', () => {
     )
 
     expect(read).toEqual(parts)
+  })
+
+  it('keeps a field a newer build wrote that this one does not know', () => {
+    expect(
+      parseChatParts(JSON.stringify([{ id: 'p', type: 'text', text: 'x', future: { a: 1 } }])),
+    ).toEqual([{ id: 'p', type: 'text', text: 'x', future: { a: 1 } }])
+  })
+
+  it('drops only the display-only field that broke, not the part that carries it', () => {
+    expect(
+      parseChatParts(JSON.stringify([{ id: 'p', type: 'text', text: 'x', displayText: 42 }])),
+    ).toEqual([{ id: 'p', type: 'text', text: 'x' }])
+    expect(
+      parseChatParts(
+        JSON.stringify([
+          { id: 'n', type: 'notice', code: 'hookMessage', message: 'hi', translation: 42 },
+        ]),
+      ),
+    ).toEqual([{ id: 'n', type: 'notice', code: 'hookMessage', message: 'hi' }])
+  })
+
+  it('drops a picture larger than an upload may be', () => {
+    const big = 'A'.repeat(Math.ceil((maxChatImageBytes * 4) / 3) + 8)
+    const part = { id: 'i', type: 'image', mimeType: 'image/png' }
+
+    expect(parseChatParts(JSON.stringify([{ ...part, data: big }]))).toEqual([])
+    expect(parseChatParts(JSON.stringify([{ ...part, data: 'AAAA' }]))).toHaveLength(1)
   })
 })
 

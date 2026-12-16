@@ -83,6 +83,7 @@ import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readAdvisorTurns } from '../../shared/tools/advisor-context.js'
 import { runAdvisor } from './advisor.js'
 import { agentFor } from './agents.js'
+import { withBackgroundReminder } from './background/reminder.js'
 import { broadcastToWindows } from './broadcast.js'
 import {
   askApproval,
@@ -803,7 +804,7 @@ const maybeTitle = (
     titling.has(session.id) ||
     titleTried.has(session.id) ||
     // The schema default is on; only an explicit off is stored
-    settings[settingsKeys.chat.autoTitles] === false ||
+    settings[settingsKeys.tools.autoTitles] === false ||
     readSessionTitleAuto(session.id) !== true
   ) {
     return
@@ -813,7 +814,7 @@ const maybeTitle = (
     providers,
     models,
     fallback: model,
-    stored: settings[settingsKeys.chat.titleModel],
+    stored: settings[settingsKeys.tools.titleModel],
   })
   // Headers belong to the provider that actually answers, which may be the title model's own
   const titleProvider = providers.find((entry) => entry.id === titleModel.provider) ?? provider
@@ -836,7 +837,7 @@ const maybeTitle = (
       if (
         controller.signal.aborted ||
         readSessionTitleAuto(session.id) !== true ||
-        currentSettings()[settingsKeys.chat.autoTitles] === false
+        currentSettings()[settingsKeys.tools.autoTitles] === false
       ) {
         return
       }
@@ -912,7 +913,7 @@ export const regenerateChatTitle = async (
       providers,
       models,
       fallback: model,
-      stored: currentSettings()[settingsKeys.chat.titleModel],
+      stored: currentSettings()[settingsKeys.tools.titleModel],
     })
     const titleProvider = providers.find((entry) => entry.id === titleModel.provider) ?? provider
     // Only a prompt too short to name its task needs the first reply in the input
@@ -1920,7 +1921,7 @@ const executeRun = async (
 
       const context: Context = {
         systemPrompt: prompt,
-        messages,
+        messages: withBackgroundReminder(messages, id),
         tools,
       }
       const requestedAt = performance.now()
@@ -2244,7 +2245,6 @@ const executeRun = async (
             ...(typeof entry.durationMs === 'number' ? { durationMs: entry.durationMs } : {}),
             ...(sources ? { sources } : {}),
             ...(images.length ? { images } : {}),
-            ...(entry.skill ? { skill: entry.skill } : {}),
           }),
         )
 
@@ -2535,7 +2535,7 @@ const executeRun = async (
       maybeTitle(session, providers, runtime.models, runtime.model, provider, { reply: content })
     }
 
-    if (settings[settingsKeys.chat.followUpSuggestions] === true) {
+    if (settings[settingsKeys.tools.followUpSuggestions] === true) {
       const answer = content
       const prompt =
         [...session.messages].reverse().find((message) => message.role === 'user')?.content ?? ''
@@ -2544,7 +2544,7 @@ const executeRun = async (
         providers,
         models: runtime.models,
         fallback: runtime.model,
-        stored: settings[settingsKeys.chat.suggestionModel],
+        stored: settings[settingsKeys.tools.suggestionModel],
       })
       const controller = new AbortController()
 

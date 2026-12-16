@@ -1,10 +1,11 @@
 <script lang="ts" setup>
-import type { ListOptionEntry, ListOptionSelected } from 'pxd'
+import type { ListOption, ListOptionEntry, ListOptionSelected } from 'pxd'
 import { useHotkey } from '@tanstack/vue-hotkeys'
 import PCommand from 'pxd/components/command'
 import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import ITablerSearch from '~icons/tabler/search'
+import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 import { sessions } from '../../composables/chat/state.js'
 import { useSessionStatus } from '../../composables/layout/use-session-status.js'
 import {
@@ -48,6 +49,12 @@ const options = computed<ListOptionEntry[]>(() => {
   }))
 })
 
+const optionMatches = (option: ListOption, query: string) => {
+  const q = query.trim()
+
+  return !q || bestFuzzyScore(q, [String(option.label ?? ''), String(option.description ?? '')]) > 0
+}
+
 const onSelect = (item: ListOptionSelected) => {
   const session = sessionOf(item.value)
 
@@ -80,6 +87,7 @@ useHotkey('Mod+K', () => {
     v-model="open"
     virtual
     :options="options"
+    :filter-method="optionMatches"
     :placeholder="t('chat.searchChats')"
     @select="onSelect"
   >

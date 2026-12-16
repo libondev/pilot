@@ -333,6 +333,11 @@
     "todos": {
       "title": "执行计划"
     },
+    "background": {
+      "title": "后台进程",
+      "stop": "停止",
+      "stopFailed": "停止失败：{message}"
+    },
     "hookBlocked": "hook 阻止了这条消息：{reason}",
     "moreActions": "更多操作"
   },
@@ -689,20 +694,6 @@
       "label": "切换模型时提示缓存影响",
       "hint": "对话已有消息时会先询问，因为切换会重建缓存"
     },
-    "autoTitles": {
-      "label": "自动生成标题",
-      "hint": "每个新会话多一次短模型请求；你手动改过的标题不会被覆盖。"
-    },
-    "titleModel": {
-      "label": "标题模型"
-    },
-    "followUpSuggestions": {
-      "label": "后续建议",
-      "hint": "每条回复会多一次很短的模型请求",
-      "model": {
-        "label": "建议生成模型"
-      }
-    },
     "cli": {
       "confirm": "会在这台机器上安装或卸载 Pilot 的命令行工具",
       "installed": "安装成功",
@@ -860,10 +851,11 @@
       "add": "添加技能",
       "builtin": "内置",
       "builtinLocked": "随 Pilot 一起安装，模型始终可用，无法关闭",
-      "discoverAll": {
-        "hint": "会写入每个技能文件：开启后模型可自动加载，关闭后只能通过 /name 调用",
-        "label": "全部技能可自动发现"
-      },
+      "delete": "删除技能",
+      "deleteCancel": "取消",
+      "deleteConfirm": "移到回收站",
+      "deleteDescription": "“{name}”会被移到系统回收站",
+      "deleteTitle": "移到回收站？",
       "discoverable": "模型可自动加载——关闭后仅能通过 /name 调用",
       "download": {
         "action": "下载技能",
@@ -883,20 +875,19 @@
         "install": "安装",
         "cancel": "取消"
       },
-      "empty": "暂无技能。添加技能文件夹或文件即可开始。",
+      "empty": "还没有技能。先添加一个技能文件夹。",
       "global": "全局",
       "manualOnly": "只能手动调用（/name）",
       "shadowedBy": "更近的技能已使用这个名字，这个文件不生效。",
-      "none": "未找到有效技能——来源需要包含 SKILL.md，或带 name 与 description frontmatter 的 .md 文件",
-      "remove": "移除来源",
-      "removeConfirm": "移除",
-      "removeDescription": "不再使用“{name}”，磁盘上的文件夹会保留",
-      "removeTitle": "移除来源？",
+      "none": "这里没有找到 SKILL.md，所以这个文件夹没有加入任何技能。",
+      "remove": "移除",
       "reveal": "在文件夹中显示",
       "search": "按名称、描述或路径筛选技能",
       "noMatch": "没有匹配的技能",
-      "sourceNames": "1 个技能 | {count} 个技能",
-      "sources": "来源"
+      "added": "已添加",
+      "referenceHint": "不再读取这个文件夹；磁盘上的内容不变",
+      "unreadable": "没有技能的文件夹",
+      "refused": "没有从 {names} 添加任何技能：技能文件夹需要包含 SKILL.md。请直接选择技能文件夹本身。"
     },
     "language": {
       "label": "语言",
@@ -999,7 +990,7 @@
         "removeKeyPending": "保存后将删除已保存的密钥",
         "models": "模型",
         "addModel": "添加模型",
-        "fetchModels": "获取上游模型",
+        "fetchModels": "获取可用模型",
         "noModelsFetched": "接口没有返回任何模型。",
         "searchModels": "搜索或输入模型 ID",
         "modelId": "模型 ID",
@@ -1012,6 +1003,8 @@
         "costCacheWrite": "缓存写入",
         "imageModel": "图片模型",
         "thinking": "支持思考",
+        "modelParams": "模型参数",
+        "thinkingLevel": "思考等级",
         "thinkingLevels": "思考档位",
         "toggleLimits": "限制与费用",
         "removeModel": "移除模型"
@@ -1107,6 +1100,23 @@
           "volcano": "火山引擎",
           "baidu": "百度千帆",
           "bocha": "博查"
+        }
+      },
+      "models": {
+        "title": "功能模型"
+      },
+      "autoTitles": {
+        "label": "自动生成标题",
+        "hint": "每个新会话多一次短模型请求；你手动改过的标题不会被覆盖。"
+      },
+      "titleModel": {
+        "label": "标题模型"
+      },
+      "followUpSuggestions": {
+        "label": "后续建议",
+        "hint": "每条回复会多一次很短的模型请求",
+        "model": {
+          "label": "建议生成模型"
         }
       },
       "subagentModel": {
@@ -1283,7 +1293,7 @@
   "tools": {
     "pilot_config": {
       "description": "读写 Pilot 自身的设置、斜杠命令与 MCP 服务",
-      "label": "配置应用"
+      "label": "配置"
     },
     "web_browser": {
       "description": "打开并操作 Pilot 内置的浏览器",
@@ -1295,27 +1305,31 @@
     },
     "ask_user": {
       "description": "需要做决定时暂停并显示一份问卷",
-      "label": "询问用户"
+      "label": "询问"
     },
     "bash": {
-      "description": "在工作区内执行 shell 命令",
-      "label": "执行命令"
+      "description": "在工作区内执行 shell 命令，可放入后台持续运行",
+      "label": "执行"
+    },
+    "background": {
+      "description": "查看或停止后台运行的命令",
+      "label": "后台进程"
     },
     "codemode": {
       "description": "运行一段调用其它工具的 JavaScript，只把脚本的输出返回给模型",
-      "label": "运行代码"
+      "label": "运行"
     },
     "edit": {
       "description": "替换已读取文件中的文本",
-      "label": "编辑文件"
+      "label": "编辑"
     },
     "find": {
       "description": "在工作区内按文件名定位文件",
-      "label": "查找文件"
+      "label": "查找"
     },
     "grep": {
       "description": "按模式搜索文件内容",
-      "label": "搜索内容"
+      "label": "搜索"
     },
     "ls": {
       "description": "显示某个目录下的条目",
@@ -1335,7 +1349,7 @@
     },
     "read": {
       "description": "打开文件，可指定行范围",
-      "label": "读取文件"
+      "label": "读取"
     },
     "todo_list": {
       "description": "展示当前任务的执行计划，并实时更新各步骤状态",
@@ -1359,7 +1373,7 @@
     },
     "write": {
       "description": "新建文件，或覆盖文件的全部内容",
-      "label": "写入文件"
+      "label": "写入"
     }
   },
   "contextMenu": {

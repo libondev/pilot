@@ -283,6 +283,8 @@ const knownModel = (stored: string) =>
 
 const subagentModelValue = computed(() => knownModel(appSettings.value.toolsSubagentModel))
 const advisorModelValue = computed(() => knownModel(appSettings.value.toolsAdvisorModel))
+const titleModelValue = computed(() => knownModel(appSettings.value.toolsTitleModel))
+const suggestionModelValue = computed(() => knownModel(appSettings.value.toolsSuggestionModel))
 
 const imageModelOptions = computed(() => [
   { value: '', label: t('settings.tools.imageModel.auto') },
@@ -301,12 +303,25 @@ const imageModelValue = computed(() =>
 )
 
 const setModelSetting = (
-  key: 'toolsSubagentModel' | 'toolsAdvisorModel' | 'toolsImageModel',
+  key:
+    | 'toolsTitleModel'
+    | 'toolsSuggestionModel'
+    | 'toolsSubagentModel'
+    | 'toolsAdvisorModel'
+    | 'toolsImageModel',
   value: unknown,
 ) => {
   if (typeof value === 'string') {
     void setSetting(key, value)
   }
+}
+
+const setAutoTitles = (value: unknown) => {
+  void setSetting('toolsAutoTitles', Boolean(value))
+}
+
+const setFollowUpSuggestions = (value: unknown) => {
+  void setSetting('toolsFollowUpSuggestions', Boolean(value))
 }
 
 const setAdvisorTurns = (value: unknown) => {
@@ -384,39 +399,118 @@ const revoke = (rule: ApprovalRule) => {
   >
     <PAlert v-if="error" variant="error" :text="error" />
 
+    <div class="space-y-2">
+      <h3 class="text-xs text-foreground-secondary">
+        {{ t('settings.tools.models.title') }}
+      </h3>
+
+      <div class="divide-y rounded-lg border bg-background-100">
+        <SettingRow
+          :label="t('settings.tools.autoTitles.label')"
+          :hint="t('settings.tools.autoTitles.hint')"
+        >
+          <template #default="{ labelId }">
+            <div class="flex items-center gap-2">
+              <PSelect
+                class="w-40"
+                filterable
+                position="bottom-end"
+                :disabled="!appSettings.toolsAutoTitles"
+                :aria-label="t('settings.tools.titleModel.label')"
+                :model-value="titleModelValue"
+                :options="modelOptions"
+                @update:model-value="(value) => setModelSetting('toolsTitleModel', value)"
+              />
+
+              <PSwitch
+                :model-value="appSettings.toolsAutoTitles"
+                :aria-labelledby="labelId"
+                @change="setAutoTitles"
+              />
+            </div>
+          </template>
+        </SettingRow>
+
+        <SettingRow
+          :label="t('settings.tools.followUpSuggestions.label')"
+          :hint="t('settings.tools.followUpSuggestions.hint')"
+        >
+          <template #default="{ labelId }">
+            <div class="flex items-center gap-2">
+              <PSelect
+                class="w-40"
+                filterable
+                position="bottom-end"
+                :disabled="!appSettings.toolsFollowUpSuggestions"
+                :aria-label="t('settings.tools.followUpSuggestions.model.label')"
+                :model-value="suggestionModelValue"
+                :options="modelOptions"
+                @update:model-value="(value) => setModelSetting('toolsSuggestionModel', value)"
+              />
+
+              <PSwitch
+                :model-value="appSettings.toolsFollowUpSuggestions"
+                :aria-labelledby="labelId"
+                @change="setFollowUpSuggestions"
+              />
+            </div>
+          </template>
+        </SettingRow>
+
+        <SettingRow
+          :label="t('settings.tools.subagentModel.label')"
+          :hint="t('settings.tools.subagentModel.hint')"
+        >
+          <template #default="{ labelId }">
+            <PSelect
+              class="w-40"
+              filterable
+              position="bottom-end"
+              :model-value="subagentModelValue"
+              :options="modelOptions"
+              :aria-labelledby="labelId"
+              @update:model-value="(value) => setModelSetting('toolsSubagentModel', value)"
+            />
+          </template>
+        </SettingRow>
+
+        <SettingRow
+          :label="t('settings.tools.advisorModel.label')"
+          :hint="t('settings.tools.advisorModel.hint')"
+        >
+          <template #default="{ labelId }">
+            <PSelect
+              class="w-40"
+              filterable
+              position="bottom-end"
+              :model-value="advisorModelValue"
+              :options="modelOptions"
+              :aria-labelledby="labelId"
+              @update:model-value="(value) => setModelSetting('toolsAdvisorModel', value)"
+            />
+          </template>
+        </SettingRow>
+
+        <SettingRow
+          :label="t('settings.tools.imageModel.label')"
+          :hint="t('settings.tools.imageModel.hint')"
+        >
+          <template #default="{ labelId }">
+            <PSelect
+              class="w-40"
+              filterable
+              position="bottom-end"
+              :model-value="imageModelValue"
+              :options="imageModelOptions"
+              :aria-labelledby="labelId"
+              @update:model-value="(value) => setModelSetting('toolsImageModel', value)"
+            />
+          </template>
+        </SettingRow>
+      </div>
+    </div>
+
     <div class="divide-y rounded-lg border bg-background-100">
-      <SettingRow
-        :label="t('settings.tools.subagentModel.label')"
-        :hint="t('settings.tools.subagentModel.hint')"
-      >
-        <template #default="{ labelId }">
-          <PSelect
-            class="w-40"
-            filterable
-            position="bottom-end"
-            :model-value="subagentModelValue"
-            :options="modelOptions"
-            :aria-labelledby="labelId"
-            @update:model-value="(value) => setModelSetting('toolsSubagentModel', value)"
-          />
-        </template>
-      </SettingRow>
-      <SettingRow
-        :label="t('settings.tools.advisorModel.label')"
-        :hint="t('settings.tools.advisorModel.hint')"
-      >
-        <template #default="{ labelId }">
-          <PSelect
-            class="w-40"
-            filterable
-            position="bottom-end"
-            :model-value="advisorModelValue"
-            :options="modelOptions"
-            :aria-labelledby="labelId"
-            @update:model-value="(value) => setModelSetting('toolsAdvisorModel', value)"
-          />
-        </template>
-      </SettingRow>
       <SettingRow
         :label="t('settings.tools.advisorTurns.label')"
         :hint="t('settings.tools.advisorTurns.hint')"
@@ -429,22 +523,6 @@ const revoke = (rule: ApprovalRule) => {
             class="w-40"
             :aria-labelledby="labelId"
             @change="setAdvisorTurns"
-          />
-        </template>
-      </SettingRow>
-      <SettingRow
-        :label="t('settings.tools.imageModel.label')"
-        :hint="t('settings.tools.imageModel.hint')"
-      >
-        <template #default="{ labelId }">
-          <PSelect
-            class="w-40"
-            filterable
-            position="bottom-end"
-            :model-value="imageModelValue"
-            :options="imageModelOptions"
-            :aria-labelledby="labelId"
-            @update:model-value="(value) => setModelSetting('toolsImageModel', value)"
           />
         </template>
       </SettingRow>

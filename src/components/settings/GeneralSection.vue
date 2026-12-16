@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef } from 'vue'
-import { modelValueOf } from '../../../shared/chat/chat.js'
-import { availableModels } from '../../composables/chat/catalog.js'
+import { shallowRef } from 'vue'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useCliInstaller } from '../../composables/use-cli-installer.js'
 import { defaultWorkspaceDir } from '../../composables/use-default-workspace.js'
@@ -16,8 +14,6 @@ const {
   error: cliError,
   toggle: toggleCli,
 } = useCliInstaller()
-
-const { t } = useI18n()
 
 const defaultDirError = shallowRef('')
 
@@ -52,59 +48,6 @@ const changeKeepInTray = (value: unknown) => {
 const changeModelSwitchWarning = (value: unknown) => {
   if (typeof value === 'boolean') {
     void setSetting('modelSwitchWarning', value)
-  }
-}
-
-const changeFollowUpSuggestions = (value: unknown) => {
-  if (typeof value === 'boolean') {
-    void setSetting('followUpSuggestions', value)
-  }
-}
-
-const changeAutoTitles = (value: unknown) => {
-  if (typeof value === 'boolean') {
-    void setSetting('autoTitles', value)
-  }
-}
-
-const titleModelOptions = computed(() => [
-  { value: '', label: t('settings.modelInherit') },
-  ...availableModels.value.map((model) => ({
-    value: modelValueOf(model),
-    label: `${model.providerName}/${model.modelName}`,
-  })),
-])
-
-const titleModelValue = computed(() => {
-  const stored = appSettings.value.titleModel
-
-  return titleModelOptions.value.some((option) => option.value === stored) ? stored : ''
-})
-
-const setTitleModel = (value: unknown) => {
-  if (typeof value === 'string') {
-    void setSetting('titleModel', value)
-  }
-}
-
-const suggestionModelOptions = computed(() => [
-  { value: '', label: t('settings.modelInherit') },
-  ...availableModels.value.map((model) => ({
-    value: modelValueOf(model),
-    label: `${model.providerName}/${model.modelName}`,
-  })),
-])
-
-// A stored model that no longer resolves falls back to the chat's own, which is what the select shows
-const suggestionModelValue = computed(() => {
-  const stored = appSettings.value.suggestionModel
-
-  return suggestionModelOptions.value.some((option) => option.value === stored) ? stored : ''
-})
-
-const setSuggestionModel = (value: unknown) => {
-  if (typeof value === 'string') {
-    void setSetting('suggestionModel', value)
   }
 }
 
@@ -191,55 +134,6 @@ const openLogs = () => {
             :aria-labelledby="labelId"
             @change="changeModelSwitchWarning"
           />
-        </template>
-      </SettingRow>
-
-      <SettingRow :label="$t('settings.autoTitles.label')" :hint="$t('settings.autoTitles.hint')">
-        <template #default="{ labelId }">
-          <div class="flex items-center gap-2">
-            <PSelect
-              class="w-40"
-              filterable
-              position="bottom-end"
-              :disabled="!appSettings.autoTitles"
-              :aria-label="$t('settings.titleModel.label')"
-              :model-value="titleModelValue"
-              :options="titleModelOptions"
-              @update:model-value="setTitleModel"
-            />
-
-            <PSwitch
-              :model-value="appSettings.autoTitles"
-              :aria-labelledby="labelId"
-              @change="changeAutoTitles"
-            />
-          </div>
-        </template>
-      </SettingRow>
-
-      <SettingRow
-        :label="$t('settings.followUpSuggestions.label')"
-        :hint="$t('settings.followUpSuggestions.hint')"
-      >
-        <template #default="{ labelId }">
-          <div class="flex items-center gap-2">
-            <PSelect
-              class="w-40"
-              filterable
-              position="bottom-end"
-              :disabled="!appSettings.followUpSuggestions"
-              :aria-label="$t('settings.followUpSuggestions.model.label')"
-              :model-value="suggestionModelValue"
-              :options="suggestionModelOptions"
-              @update:model-value="setSuggestionModel"
-            />
-
-            <PSwitch
-              :model-value="appSettings.followUpSuggestions"
-              :aria-labelledby="labelId"
-              @change="changeFollowUpSuggestions"
-            />
-          </div>
         </template>
       </SettingRow>
 

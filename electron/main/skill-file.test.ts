@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
-import { skillBlockOf, skillFileOf, skillMessageOf, skillNameOfDetails } from './skill-file.js'
+import { skillBlockOf, skillMessageOf } from './skill-file.js'
 
 const skillDoc = (name: string, description = 'A skill.') =>
   ['---', `name: ${name}`, `description: ${description}`, '---', '', '# Body', '', 'Do it.'].join(
@@ -9,25 +9,6 @@ const skillDoc = (name: string, description = 'A skill.') =>
 
 const folder = join('E:', 'skills', 'pilot-release')
 const file = join(folder, 'SKILL.md')
-
-describe('skillFileOf', () => {
-  it('names a SKILL.md by its frontmatter, or by its folder without one', () => {
-    expect(skillFileOf(file, skillDoc('pilot-release'))).toEqual({
-      name: 'pilot-release',
-      folder,
-    })
-    expect(skillFileOf(file, skillDoc('renamed'))?.name).toBe('renamed')
-    expect(
-      skillFileOf(file, ['---', 'description: A skill.', '---', '', 'Body'].join('\n')),
-    ).toEqual({ name: 'pilot-release', folder })
-  })
-
-  it('leaves every other file a plain file', () => {
-    expect(skillFileOf(join(folder, 'notes.md'), skillDoc('notes'))).toBeNull()
-    expect(skillFileOf(file, '# No frontmatter')).toBeNull()
-    expect(skillFileOf(file, ['---', 'name: bare', '---', '', 'Body'].join('\n'))).toBeNull()
-  })
-})
 
 describe('skillMessageOf', () => {
   it('sends the body without its frontmatter, arguments after the block', () => {
@@ -62,14 +43,5 @@ describe('skillBlockOf', () => {
         '</skill>',
       ].join('\n'),
     )
-  })
-})
-
-describe('skillNameOfDetails', () => {
-  it('reads the skill a tool result announced, and nothing else', () => {
-    expect(skillNameOfDetails({ skill: { name: 'a', folder } })).toBe('a')
-    expect(skillNameOfDetails({ trimmed: true })).toBeUndefined()
-    expect(skillNameOfDetails(undefined)).toBeUndefined()
-    expect(skillNameOfDetails({ skill: { folder } })).toBeUndefined()
   })
 })

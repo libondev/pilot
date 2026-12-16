@@ -131,7 +131,7 @@ const chatEffortsCodec = z.codec(
 export const settings = {
   locale: define(settingsKeys.language.locale, z.enum(localeValues), 'system'),
   reduceMotion: define(settingsKeys.appearance.reduceMotion, z.boolean(), false),
-  restoreRoute: define(settingsKeys.startup.restoreRoute, z.enum(restoreRouteValues), 'home'),
+  restoreRoute: define(settingsKeys.startup.restoreRoute, z.enum(restoreRouteValues), 'last'),
   keepInTray: define(settingsKeys.window.keepInTray, z.boolean(), true),
   settingsSection: define(settingsKeys.settings.section, z.enum(settingsSections), 'appearance'),
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
@@ -148,10 +148,6 @@ export const settings = {
   chatAgent: define(settingsKeys.chat.agent, z.string(), ''),
   chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),
   modelSwitchWarning: define(settingsKeys.chat.modelSwitchWarning, z.boolean(), true),
-  followUpSuggestions: define(settingsKeys.chat.followUpSuggestions, z.boolean(), false),
-  suggestionModel: define(settingsKeys.chat.suggestionModel, z.string().max(200), ''),
-  autoTitles: define(settingsKeys.chat.autoTitles, z.boolean(), true),
-  titleModel: define(settingsKeys.chat.titleModel, z.string().max(200), ''),
   draftIds: define(settingsKeys.chat.drafts, z.record(z.string(), z.string()), {}),
   // Ids of workspaces the user pinned; they sort ahead of the rest, in this order
   pinnedWorkspaces: define(settingsKeys.chat.pinnedWorkspaces, z.array(z.string()).max(200), []),
@@ -181,6 +177,14 @@ export const settings = {
     defaultApprovalMode,
   ),
   toolApprovals: define(settingsKeys.tools.approvals, approvalRulesCodec, []),
+  // Chips under a finished reply; each reply costs one short extra request when on
+  toolsFollowUpSuggestions: define(settingsKeys.tools.followUpSuggestions, z.boolean(), false),
+  // The model that writes reply suggestions; empty follows the conversation's own model
+  toolsSuggestionModel: define(settingsKeys.tools.suggestionModel, z.string().max(200), ''),
+  // The first message gets a model-written title; a title the user renamed is kept
+  toolsAutoTitles: define(settingsKeys.tools.autoTitles, z.boolean(), true),
+  // The model that writes titles; empty follows the conversation's own model
+  toolsTitleModel: define(settingsKeys.tools.titleModel, z.string().max(200), ''),
   // The model the explore and worker sub-agents run on, spelled "provider/model"; empty is "inherit"
   toolsSubagentModel: define(settingsKeys.tools.subagentModel, z.string().max(200), ''),
   // The model the advisor consults; empty falls back to the chat's own model

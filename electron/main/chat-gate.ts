@@ -4,13 +4,12 @@ import type { HookInputLike } from '../../shared/hooks/types.js'
 import type { PlannedCall } from './chat-tools.js'
 import type { DispatchContext } from './hooks/dispatch.js'
 import type { ResolvedPath } from './tools/paths.js'
-import type { AgentTool } from '@earendil-works/pi-agent-core'
+import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
 import { messageOf } from '../../shared/core/guards.js'
 import { toolInputOf, toolResponseOf } from '../../shared/hooks/tool-names.js'
 import { cappedToolImages, deniedOutput, toolImagesOf, toolOutputOf } from './chat-tools.js'
 import { logWarn } from './log.js'
-import { skillNameOfDetails } from './skill-file.js'
 
 /**
  * The gate every tool call passes: the batch the model asked for and the calls a script makes. Both are
@@ -72,6 +71,36 @@ const toolHookInput = (
   ...(parent ? { pilot_parent_tool_use_id: parent.id } : {}),
   ...extra,
 })
+
+const abortedTool = Symbol('aborted tool')
+
+/**
+ * A tool that ignores its signal must not keep the run busy: the stop still settles the call, and the
+ * tool's late settlement is dropped.
+ */
+const untilAborted = (execute: Promise<AgentToolResult<unknown>>, signal: AbortSignal) =>
+  new Promise<AgentToolResult<unknown> | typeof abortedTool>((resolve, reject) => {
+    if (signal.aborted) {
+      void execute.catch(() => undefined)
+      resolve(abortedTool)
+
+      return
+    }
+
+    const onAbort = () => resolve(abortedTool)
+
+    signal.addEventListener('abort', onAbort, { once: true })
+    execute.then(
+      (result) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(result)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
 
 export const createCallGate = (deps: CallGateDeps): CallGate => {
   // One queue for the whole run: a clear that is waiting on the user holds the next one back, which
@@ -273,24 +302,37 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
 
     // Only the call itself is timed; an approval wait is not the command's time
     const startedAt = performance.now()
+    let aborted = false
 
     try {
       // Before the call, never after: the earlier content is what a rollback restores
       deps.captureBefore(entry.call.name, entry.call.arguments)
 
-      const result = await entry.tool.execute(entry.call.id, entry.call.arguments, options.signal)
+      const outcome = await untilAborted(
+        entry.tool.execute(entry.call.id, entry.call.arguments, options.signal),
+        options.signal,
+      )
 
-      entry.output = toolOutputOf(result)
-      entry.images = cappedToolImages(toolImagesOf(result))
-      entry.isError = result.isError === true
-      entry.structured = result.structuredContent
-      entry.skill = skillNameOfDetails(result.details)
+      if (outcome === abortedTool) {
+        entry.output = '[aborted before the tool returned a result]'
+        entry.isError = true
+        aborted = true
+      } else {
+        entry.output = toolOutputOf(outcome)
+        entry.images = cappedToolImages(toolImagesOf(outcome))
+        entry.isError = outcome.isError === true
+        entry.structured = outcome.structuredContent
+      }
     } catch (error) {
       // A throwing tool still gets its time recorded, and its message is what the model reads
       entry.output = messageOf(error)
       entry.isError = true
     } finally {
       entry.durationMs = Math.round(performance.now() - startedAt)
+    }
+
+    if (aborted) {
+      return
     }
 
     const response = toolResponseOf(

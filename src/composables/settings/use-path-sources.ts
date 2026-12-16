@@ -1,33 +1,24 @@
 import type { PathSourceEntry } from '../../../shared/settings/path-source.js'
+import type { ActionRun } from './use-action-error.js'
 import { computed, shallowRef } from 'vue'
-import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 
 /** A stored list of paths with a switch each, shared by the instruction, skill and command sections. */
 type PathSourceSetting = 'commandSources' | 'instructionFiles' | 'skillSources'
 
+/** What a picker answered: the paths to add, and the ones it would not take, with why. */
+export type PickedSources = { paths: string[]; refused?: string[] }
+
 export const usePathSources = (
   name: PathSourceSetting,
-  pick: (client: NonNullable<typeof api>) => Promise<string[]>,
-  { trash = true }: { trash?: boolean } = {},
+  pick: (client: NonNullable<typeof api>) => Promise<PickedSources>,
+  { trash = true, run }: { trash?: boolean; run: ActionRun },
 ) => {
   const entries = computed<readonly PathSourceEntry[]>(() => appSettings.value[name])
   const paths = computed(() => entries.value.map((entry) => entry.path))
-
-  const error = shallowRef('')
-
-  /** Runs a call and writes its reason into `error`; true when it failed. */
-  const run = async (action: () => Promise<void>): Promise<boolean> => {
-    try {
-      await action()
-      error.value = ''
-      return false
-    } catch (cause) {
-      error.value = errorText(cause)
-      return true
-    }
-  }
+  /** The picker's own refusal, in its own words: a folder it would not take is not a silent no-op. */
+  const refused = shallowRef<string[]>([])
 
   const add = () =>
     run(async () => {
@@ -35,7 +26,10 @@ export const usePathSources = (
         return
       }
 
-      const added = (await pick(api)).filter((path) => !paths.value.includes(path))
+      const answer = await pick(api)
+      const added = answer.paths.filter((path) => !paths.value.includes(path))
+
+      refused.value = answer.refused ?? []
 
       if (added.length) {
         await setSetting(name, [
@@ -58,13 +52,18 @@ export const usePathSources = (
         await client.sources.trash(path)
       }
 
-      await setSetting(
-        name,
-        entries.value.filter((entry) => entry.path !== path),
-      )
+      await unlist(path)
     })
 
     return !failed
+  }
+
+  /** Drops the reference and leaves the folder alone: for a folder the user still owns. */
+  const unlist = async (path: string) => {
+    await setSetting(
+      name,
+      entries.value.filter((entry) => entry.path !== path),
+    )
   }
 
   const toggle = (path: string, value: unknown) => {
@@ -76,5 +75,5 @@ export const usePathSources = (
     }
   }
 
-  return { entries, paths, error, run, add, remove, toggle }
+  return { entries, paths, add, remove, unlist, toggle, refused }
 }

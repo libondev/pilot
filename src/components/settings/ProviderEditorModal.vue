@@ -453,13 +453,11 @@ const save = async () => {
     :close-on-press-escape="!saving"
   >
     <PForm :model="draft" class="space-y-4 -me-1.5">
-      <PFormItem v-if="!provider">
-        <template #label>
-          <span class="text-xs font-medium text-foreground">
-            {{ t('settings.providers.form.preset') }}
-          </span>
-        </template>
-
+      <PFormItem
+        v-if="!provider"
+        :label="t('settings.providers.form.preset')"
+        label-class="text-xs font-medium text-foreground"
+      >
         <PSelect
           class="w-full"
           :model-value="presetId"
@@ -468,13 +466,10 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem>
-        <template #label>
-          <span class="text-xs font-medium text-foreground">
-            {{ t('settings.providers.form.name') }}
-          </span>
-        </template>
-
+      <PFormItem
+        :label="t('settings.providers.form.name')"
+        label-class="text-xs font-medium text-foreground"
+      >
         <PInput
           v-model.trim="draft.name"
           :placeholder="t('settings.providers.form.namePlaceholder')"
@@ -482,13 +477,10 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem>
-        <template #label>
-          <span class="text-xs font-medium text-foreground">
-            {{ t('settings.providers.form.baseUrl') }}
-          </span>
-        </template>
-
+      <PFormItem
+        :label="t('settings.providers.form.baseUrl')"
+        label-class="text-xs font-medium text-foreground"
+      >
         <PInput
           v-model.trim="draft.baseUrl"
           :placeholder="t('settings.providers.form.baseUrlPlaceholder')"
@@ -496,13 +488,10 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem>
-        <template #label>
-          <span class="text-xs font-medium text-foreground">
-            {{ t('settings.providers.form.protocol') }}
-          </span>
-        </template>
-
+      <PFormItem
+        :label="t('settings.providers.form.protocol')"
+        label-class="text-xs font-medium text-foreground"
+      >
         <PSelect
           class="w-full"
           :model-value="draft.protocol"
@@ -511,13 +500,10 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem>
-        <template #label>
-          <span class="text-xs font-medium text-foreground">
-            {{ t('settings.providers.form.auth') }}
-          </span>
-        </template>
-
+      <PFormItem
+        :label="t('settings.providers.form.auth')"
+        label-class="text-xs font-medium text-foreground"
+      >
         <PSelect
           class="w-full"
           :model-value="draft.auth"
@@ -530,13 +516,9 @@ const save = async () => {
         v-if="draft.auth !== 'none'"
         :hint="keyLost ? t('settings.providers.keyLost') : undefined"
         :description="keyringMessage"
+        :label="t('settings.providers.form.apiKey')"
+        label-class="text-xs font-medium text-foreground"
       >
-        <template #label>
-          <span class="text-xs font-medium text-foreground">
-            {{ t('settings.providers.form.apiKey') }}
-          </span>
-        </template>
-
         <div class="flex items-center gap-2">
           <PInput
             v-model.trim="draft.apiKey"
@@ -571,9 +553,9 @@ const save = async () => {
         @fetch-models="fetchRemoteModels"
       />
 
-      <PFormItem v-if="hasImageModel">
+      <PFormItem v-if="hasImageModel" label-class="text-xs font-medium text-foreground">
         <template #label>
-          <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+          <span class="flex items-center gap-1 leading-5">
             {{ t('settings.providers.form.imageApi') }}
 
             <InfoHint
@@ -591,9 +573,9 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem>
+      <PFormItem label-class="text-xs leading-5 font-medium text-foreground">
         <template #label>
-          <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+          <span class="flex items-center gap-1 flex items-center gap-1">
             {{ t('settings.providers.form.headers') }}
 
             <InfoHint

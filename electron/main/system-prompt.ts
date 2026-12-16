@@ -15,7 +15,7 @@ import { windowsShellConfig } from './tools/bash-windows.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-const systemPromptVersion = 10
+const systemPromptVersion = 11
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -124,8 +124,8 @@ const priorityHint = () =>
   tag(
     'instruction-priority',
     [
-      'When instructions disagree, product rules (<identity>, <data-boundary>, <behaviour>, <tool-guidelines>) win;',
-      "then the user's message, workspace files and global preferences, in that order.",
+      'When instructions disagree, product rules (<identity>, <data-boundary>, <tool-guidelines>) win;',
+      "then the user's message, workspace files, global preferences and <behaviour>, in that order.",
       'Later files in a block win, and a skill file ranks with its task.',
     ].join(' '),
   )
@@ -145,7 +145,7 @@ export const workspaceHint = (roots: readonly NamedRoot[]) => {
   const primary = roots[0]?.path ?? homedir()
   const text =
     roots.length < 2
-      ? `You work inside ${primary}. Relative paths resolve there; absolute paths work too.`
+      ? `You work inside "${primary}". Relative paths resolve there; absolute paths work too.`
       : [
           'You work in one workspace made of these folders:',
           ...roots.map((root, index) =>

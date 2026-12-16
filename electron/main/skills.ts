@@ -1,43 +1,32 @@
 import type { Agent } from '../../shared/agents/profile.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
-import type { SkillRow, SkillSourceInfo } from '../../shared/settings/skills.js'
+import type { SkillRow } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import type { SkillSource } from './skill-sources.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
-import { loadSkills } from '@earendil-works/pi-coding-agent'
-import { ipcMain } from 'electron'
+import { ipcMain, shell } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
-import { isRecord, messageOf } from '../../shared/core/guards.js'
+import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
 import { builtinSkillsDir } from './builtin-assets.js'
-import { pickMarkdownSources } from './dialogs.js'
+import { pickSkillFolders } from './dialogs.js'
 import { enabledPathSources } from './path-sources.js'
 import { skillMessageOf } from './skill-file.js'
 import { installRemoteSkills, remoteSkillCatalog } from './skill-remote.js'
-import { resolvedSkills } from './skill-sources.js'
+import { isSkillFolder, resolvedSkills, skillTrashTarget } from './skill-sources.js'
 import { sourceChain, workspaceSources } from './source-chain.js'
 
 const globalSkillsDir = () => join(homedir(), '.agents', 'skills')
 
-const enabledSkillPaths = () => enabledPathSources(settingsKeys.skills.files)
-
-const loadFor = (rootPaths: readonly string[], skillPaths: readonly string[]) =>
-  loadSkills({
-    cwd: rootPaths[0] ?? homedir(),
-    agentDir: join(homedir(), '.agents'),
-    skillPaths: [...skillPaths],
-    includeDefaults: false,
-  })
-
 /**
- * Every folder skills come from, nearest first: each workspace's own, the user's, the imported
- * sources, the build's. One name resolves to one file here, which is what the model's catalog and
+ * Every folder skills come from, nearest first: each workspace's own, the user's, the skills the user
+ * added, the build's. One name resolves to one file here, which is what the model's catalog and
  * `/name` both read.
  */
 const skillSources = (
@@ -48,11 +37,11 @@ const skillSources = (
     local: locals,
     globalDir: globalSkillsDir(),
     builtinDir: builtinSkillsDir(),
-    imported: enabledSkillPaths(),
+    imported: enabledPathSources(settingsKeys.skills.files),
   }).map((source): SkillSource => ({
     path: source.path,
     ...(source.workspace ? { workspace: source.workspace } : {}),
-    ...(source.layer === 'imported' ? { imported: true } : {}),
+    ...(source.layer === 'imported' ? { added: true } : {}),
   }))
 
 /** The skills the build ships sit inside the app bundle: listed, but never rewritten. */
@@ -130,37 +119,28 @@ export const estimateSkillsTokens = (roots: readonly NamedRoot[], agent?: Agent 
   }
 }
 
+const listedSkills = (workspaces: readonly SettingsWorkspace[]) =>
+  resolvedSkills(
+    skillSources(workspaceSources(workspaces, (root) => join(root, '.agents', 'skills'))),
+  )
+
 /**
  * Every skill those workspaces offer, one row each, nearest first: a name another folder already
  * claims stays listed but carries `shadowedBy`, so the page can say which file `/name` really reads.
  * Read on request only, so no directory is walked before it is needed.
  */
 const skillRows = (workspaces: readonly SettingsWorkspace[]): SkillRow[] =>
-  resolvedSkills(
-    skillSources(workspaceSources(workspaces, (root) => join(root, '.agents', 'skills'))),
-  ).map((skill) => ({
+  listedSkills(workspaces).map((skill) => ({
     name: skill.name,
     description: skill.description,
     path: skill.path,
-    auto: !skill.imported,
+    added: skill.added ? skill.root : null,
     disableModelInvocation: skill.disableModelInvocation,
     readonly: readonlySkill(skill.path),
     // An unnamed workspace is the composer asking about the conversation it is in: no attribution
     workspace: skill.workspace?.id ? skill.workspace : null,
     ...(skill.shadowedBy === undefined ? {} : { shadowedBy: skill.shadowedBy }),
   }))
-
-/** What the settings page shows per imported source: defaults must not leak into one row. */
-const inspectSkillSources = (paths: readonly string[]): SkillSourceInfo[] =>
-  paths.map((path) => {
-    try {
-      const { skills } = loadFor([], [path])
-
-      return { path, names: skills.map((skill) => skill.name) }
-    } catch (error) {
-      return { path, names: [], error: messageOf(error) }
-    }
-  })
 
 /** The frontmatter key `loadSkills` reads into `disableModelInvocation`. */
 const MODEL_INVOCATION_KEY = 'disable-model-invocation'
@@ -224,6 +204,22 @@ const setSkillDiscoverable = (path: string, discoverable: boolean) => {
   }
 }
 
+/** The window names the skill, so the path is checked against the list rather than trusted. */
+const deleteSkill = async (workspaces: readonly SettingsWorkspace[], path: string) => {
+  const target = canonicalPath(path)
+  const skill = listedSkills(workspaces).find((row) => row.path === target)
+
+  if (!skill || readonlySkill(target)) {
+    throw new Error(`${path} is not a skill this app may delete.`)
+  }
+
+  const victim = skillTrashTarget(skill)
+
+  if (existsSync(victim)) {
+    await shell.trashItem(victim)
+  }
+}
+
 const expandSkill = (request: unknown) => {
   if (
     !isRecord(request) ||
@@ -254,17 +250,6 @@ const expandSkill = (request: unknown) => {
 }
 
 export const registerSkills = () => {
-  ipcMain.handle(ipcChannels.skills.pick, () => pickMarkdownSources())
-  ipcMain.handle(ipcChannels.skills.inspect, (_event, paths: unknown) =>
-    inspectSkillSources(
-      Array.isArray(paths)
-        ? paths.filter((entry): entry is string => typeof entry === 'string')
-        : [],
-    ),
-  )
-  ipcMain.handle(ipcChannels.skills.list, (_event, workspaces: unknown) =>
-    skillRows(parseSettingsWorkspaces(workspaces)),
-  )
   ipcMain.handle(
     ipcChannels.skills.discoverable,
     (_event, path: unknown, discoverable: unknown) => {
@@ -273,33 +258,26 @@ export const registerSkills = () => {
       }
     },
   )
-  ipcMain.handle(
-    ipcChannels.skills.discoverableAll,
-    (_event, paths: unknown, discoverable: unknown) => {
-      if (!Array.isArray(paths) || typeof discoverable !== 'boolean') {
-        return
-      }
+  // A skill is a folder holding SKILL.md; a folder of skills is refused rather than read, because it
+  // would make that folder itself a second thing to maintain. Every picked folder is answered for.
+  ipcMain.handle(ipcChannels.skills.pick, async () => {
+    const picked = await pickSkillFolders()
 
-      const failed: string[] = []
-
-      // One unreadable file must not leave the rest untouched, so each write stands alone
-      for (const path of paths) {
-        if (typeof path !== 'string' || !path) {
-          continue
-        }
-
-        try {
-          setSkillDiscoverable(path, discoverable)
-        } catch (error) {
-          failed.push(`${path}: ${messageOf(error)}`)
-        }
-      }
-
-      if (failed.length) {
-        throw new Error(failed.join('\n'))
-      }
-    },
+    return {
+      picked: picked.filter(isSkillFolder),
+      refused: picked.filter((path) => !isSkillFolder(path)),
+    }
+  })
+  ipcMain.handle(ipcChannels.skills.list, (_event, workspaces: unknown) =>
+    skillRows(parseSettingsWorkspaces(workspaces)),
   )
+  ipcMain.handle(ipcChannels.skills.delete, async (_event, path: unknown, workspaces: unknown) => {
+    if (typeof path !== 'string' || !path) {
+      throw new Error('A skill path is required.')
+    }
+
+    await deleteSkill(parseSettingsWorkspaces(workspaces), path)
+  })
   ipcMain.handle(ipcChannels.skills.expand, (_event, request: unknown) => expandSkill(request))
   ipcMain.handle(ipcChannels.skills.preview, (_event, source: unknown) =>
     remoteSkillCatalog(source),

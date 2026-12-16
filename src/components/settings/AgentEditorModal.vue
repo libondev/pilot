@@ -447,23 +447,18 @@ const setInstructionScope = (value: unknown) => {
   >
     <PForm v-if="draft" :model="draft" :disabled="!writable" class="space-y-4 -me-1.5">
       <div v-if="isNew" class="grid gap-2 sm:grid-cols-2">
-        <PFormItem>
-          <template #label>
-            <span class="text-xs font-medium text-foreground">
-              {{ t('settings.agents.target.label') }}
-            </span>
-          </template>
-
+        <PFormItem
+          :label="t('settings.agents.target.label')"
+          label-class="text-xs font-medium text-foreground"
+        >
           <PSelect v-model="scope" class="w-full" :options="scopeOptions" />
         </PFormItem>
 
-        <PFormItem v-if="scope === 'workspace'">
-          <template #label>
-            <span class="text-xs font-medium text-foreground">
-              {{ t('settings.agents.target.workspaceLabel') }}
-            </span>
-          </template>
-
+        <PFormItem
+          v-if="scope === 'workspace'"
+          :label="t('settings.agents.target.workspaceLabel')"
+          label-class="text-xs font-medium text-foreground"
+        >
           <PSelect v-model="workspaceId" class="w-full" :options="workspaceOptions" />
         </PFormItem>
       </div>
@@ -478,9 +473,9 @@ const setInstructionScope = (value: unknown) => {
       <PAlert v-if="workspaceMissing" :text="t('settings.agents.target.workspaceMissing')" />
 
       <div class="grid gap-2 sm:grid-cols-2">
-        <PFormItem>
+        <PFormItem label-class="text-xs font-medium text-foreground">
           <template #label>
-            <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+            <span class="flex items-center gap-1">
               {{ t('settings.agents.name.label') }}
               <InfoHint
                 :label="t('settings.agents.name.label')"
@@ -497,9 +492,9 @@ const setInstructionScope = (value: unknown) => {
           />
         </PFormItem>
 
-        <PFormItem>
+        <PFormItem label-class="text-xs font-medium text-foreground">
           <template #label>
-            <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+            <span class="flex items-center gap-1">
               {{ t('settings.agents.model.label') }}
               <InfoHint
                 :label="t('settings.agents.model.label')"
@@ -517,9 +512,9 @@ const setInstructionScope = (value: unknown) => {
         </PFormItem>
       </div>
 
-      <PFormItem>
+      <PFormItem label-class="text-xs font-medium text-foreground">
         <template #label>
-          <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+          <span class="flex items-center gap-1">
             {{ t('settings.agents.description.label') }}
             <InfoHint
               :label="t('settings.agents.description.label')"
@@ -536,9 +531,9 @@ const setInstructionScope = (value: unknown) => {
         />
       </PFormItem>
 
-      <PFormItem>
+      <PFormItem label-class="text-xs font-medium text-foreground">
         <template #label>
-          <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+          <span class="flex items-center gap-1">
             {{ t('settings.agents.prompt.label') }}
             <InfoHint
               :label="t('settings.agents.prompt.label')"
@@ -559,9 +554,9 @@ const setInstructionScope = (value: unknown) => {
       </PFormItem>
 
       <div class="grid gap-2 sm:grid-cols-2">
-        <PFormItem>
+        <PFormItem label-class="text-xs font-medium text-foreground">
           <template #label>
-            <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+            <span class="flex items-center gap-1">
               {{ t('settings.agents.instructions.label') }}
               <InfoHint
                 :label="t('settings.agents.instructions.label')"
@@ -577,9 +572,9 @@ const setInstructionScope = (value: unknown) => {
           />
         </PFormItem>
 
-        <PFormItem>
+        <PFormItem label-class="text-xs font-medium text-foreground">
           <template #label>
-            <span class="flex items-center gap-1 text-xs font-medium text-foreground">
+            <span class="flex items-center gap-1">
               {{ t('settings.agents.skills.label') }}
               <InfoHint
                 :label="t('settings.agents.skills.label')"

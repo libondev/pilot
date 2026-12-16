@@ -28,10 +28,10 @@ const toggle = () => emit('update:open', !props.open)
 </script>
 
 <template>
-  <details class="w-full chat-fold" :open="detailsOpen" @toggle="onDetailsToggle">
+  <details class="w-full max-w-full chat-fold" :open="detailsOpen" @toggle="onDetailsToggle">
     <summary
-      class="gap-2 flex min-h-5 cursor-pointer touch-manipulation list-none appearance-none items-center self-focus-ring bg-background-100 text-foreground-secondary outline-none select-none hover:text-foreground motion-safe:transition-colors"
-      :class="[summaryClass, sticky && 'sticky top-4 z-1']"
+      class="gap-2 flex min-h-5 cursor-pointer touch-manipulation list-none appearance-none items-center self-focus-ring max-w-full bg-background-100 text-foreground-secondary outline-none select-none hover:text-foreground motion-safe:transition-colors"
+      :class="[summaryClass, sticky && 'sticky top-2 z-1']"
       @click.prevent="toggle"
     >
       <slot name="icon" />
@@ -41,17 +41,17 @@ const toggle = () => emit('update:open', !props.open)
       <slot name="meta" />
 
       <ITablerChevronRight
-        class="size-em shrink-0 opacity-60 motion-safe:transition-transform -mbs-px"
+        class="size-em shrink-0 opacity-60 motion-safe:transition-transform"
         :class="{ 'rotate-90': isOpen }"
       />
     </summary>
 
     <div
       ref="contentRef"
-      class="grid-template-cols-1fr grid overflow-hidden motion-safe:transition-[grid-template-rows]"
+      class="grid grid-cols-[minmax(0,1fr)] overflow-hidden motion-safe:transition-[grid-template-rows]"
       :class="isOpen ? 'grid-rows-[minmax(0,1fr)]' : 'grid-rows-[minmax(0,0fr)]'"
     >
-      <div v-if="render" :class="contentClass">
+      <div v-if="render" class="min-w-0" :class="contentClass">
         <slot name="content" />
       </div>
     </div>
@@ -62,12 +62,11 @@ const toggle = () => emit('update:open', !props.open)
 .chat-fold[open] .sticky::before {
   content: '';
   position: absolute;
-  top: 50%;
+  top: -0.5rem;
   left: -0.5rem;
   width: 60rem;
-  height: 200%;
+  height: calc(100% + 0.75rem);
   z-index: -1;
-  transform: translateY(-65%);
   background-color: var(--color-background-100);
 }
 </style>

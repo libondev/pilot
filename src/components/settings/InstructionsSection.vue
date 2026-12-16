@@ -8,6 +8,7 @@ import { computed, shallowRef } from 'vue'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { fileNameOf } from '../../../shared/core/file-name.js'
 import { formatByteSize } from '../../../shared/core/text.js'
+import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
 import { useSectionRefresh } from '../../composables/settings/use-section-refresh.js'
@@ -15,6 +16,8 @@ import { useSettingsWorkspaces } from '../../composables/settings/use-settings-w
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
+import RemoveButton from './RemoveButton.vue'
+import RemoveConfirm from './RemoveConfirm.vue'
 import SettingsSection from './SettingsSection.vue'
 
 // User files lead; each workspace's discovered chain follows, read-only because those files apply
@@ -22,9 +25,12 @@ import SettingsSection from './SettingsSection.vue'
 
 const { t, n } = useI18n()
 
-const { entries, paths, error, run, add, remove, toggle } = usePathSources(
+const { error, run } = useActionError()
+
+const { entries, paths, add, remove, toggle } = usePathSources(
   'instructionFiles',
-  (client) => client.instructions.pick(),
+  (client) => client.instructions.pick().then((paths) => ({ paths })),
+  { run },
 )
 
 const info = shallowRef<Record<string, InstructionFileInfo>>({})
@@ -186,15 +192,12 @@ const headingOf = useGroupTitle()
           {{ headingOf(t('settings.instructions.shared'), entries.length) }}
         </h3>
 
-        <PPopconfirm
-          trigger-selector="[data-remove-source]"
-          class="w-full"
+        <RemoveConfirm
+          trigger="[data-remove-source]"
           :heading="t('settings.sources.removeTitle')"
           :description="t('settings.sources.removeDescription', { name: removing })"
           :confirm-text="t('settings.sources.removeConfirm')"
           :cancel-text="t('settings.sources.cancel')"
-          confirm-variant="error"
-          position="bottom-end"
           :before-confirm="() => remove(removing)"
         >
           <div class="divide-y w-full rounded-lg border bg-background-100">
@@ -212,21 +215,12 @@ const headingOf = useGroupTitle()
               </template>
 
               <template #default="{ labelId }">
-                <PButton
-                  icon-only
-                  size="xs"
-                  variant="ghost"
-                  class="text-red-900"
+                <RemoveButton
                   data-remove-source
-                  :title="t('settings.instructions.remove')"
-                  :aria-label="t('settings.instructions.remove')"
-                  :data-agent-confirm="
-                    t('settings.sources.removeDescription', { name: entry.path })
-                  "
+                  :label="t('settings.instructions.remove')"
+                  :confirm="t('settings.sources.removeDescription', { name: entry.path })"
                   @click="removing = entry.path"
-                >
-                  <ITablerTrash />
-                </PButton>
+                />
 
                 <PButton
                   icon-only
@@ -268,7 +262,7 @@ const headingOf = useGroupTitle()
               </template>
             </SettingRow>
           </div>
-        </PPopconfirm>
+        </RemoveConfirm>
       </div>
 
       <div v-for="chain in chains" :key="chain.workspace.id" class="flex flex-col gap-2">

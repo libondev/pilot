@@ -62,6 +62,12 @@ export const generateImage = async (
     },
   )
 
+  if (result.stopReason === 'aborted' || options.signal?.aborted) {
+    const error = new Error('Image generation was cancelled.')
+    error.name = 'AbortError'
+    throw error
+  }
+
   if (result.stopReason === 'error') {
     throw failure(
       `${model.provider}/${model.id}: ${result.errorMessage ?? 'no picture was returned.'}`,

@@ -53,9 +53,9 @@ const title = computed(() => t('chat.steps.count', { count: props.parts.length }
     <template #icon>
       <ITablerLoader
         v-if="running"
-        class="size-em block shrink-0 text-blue-900 motion-safe:animate-spin"
+        class="size-em shrink-0 text-blue-900 motion-safe:animate-spin"
       />
-      <ITablerTool v-else class="size-em block shrink-0" />
+      <ITablerTool v-else class="size-em shrink-0" />
     </template>
 
     <span class="min-w-0 tabular-nums truncate">{{ title }}</span>

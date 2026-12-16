@@ -3,7 +3,7 @@ import type { ChatPromptInfo, ChatSessionState } from '../../../shared/chat/chat
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
-import { isNil } from 'pxd/utils/is'
+import { isNil, isUndefined } from 'pxd/utils/is'
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { outputRateOf, sameModel } from '../../../shared/chat/chat.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
@@ -263,7 +263,7 @@ const rateChart = computed(() => {
     const rate = outputRateOf(message)
     const second = Math.floor(Date.parse(message.createdAt) / 1000)
 
-    if (rate === undefined || Number.isNaN(second)) {
+    if (isUndefined(rate) || Number.isNaN(second)) {
       continue
     }
 

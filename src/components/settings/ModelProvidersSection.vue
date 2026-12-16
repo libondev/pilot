@@ -8,10 +8,13 @@ import { onMounted, reactive, shallowRef } from 'vue'
 import ITablerLoader from '~icons/tabler/loader'
 import ITablerPlugConnected from '~icons/tabler/plug-connected'
 import ITablerPlugConnectedX from '~icons/tabler/plug-connected-x'
+import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useModelProviders } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import ProviderEditorModal from './ProviderEditorModal.vue'
+import RemoveButton from './RemoveButton.vue'
+import RemoveConfirm from './RemoveConfirm.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
@@ -62,20 +65,12 @@ const openEdit = (provider: ProviderView) => {
 /** Absent means enabled; flipping the flag goes through its own channel. */
 const isDisabled = (provider: ProviderView) => provider.disabled === true
 
-const actionError = shallowRef('')
+const { error: actionError, run } = useActionError()
 
-const toggle = async (provider: ProviderView, value: unknown) => {
-  if (typeof value !== 'boolean') {
-    return
-  }
-
-  actionError.value = ''
-
-  try {
+const toggle = (provider: ProviderView, value: unknown) => {
+  if (typeof value === 'boolean') {
     // The switch reports the state it moved to, which is the inverse of the stored flag
-    await setProviderDisabled(provider.id, !value)
-  } catch (cause) {
-    actionError.value = errorText(cause)
+    void run(() => setProviderDisabled(provider.id, !value))
   }
 }
 
@@ -88,16 +83,8 @@ const removing = shallowRef<RemovingProvider | null>(null)
 const confirmRemove = async () => {
   const provider = removing.value
 
-  if (!provider) {
-    return
-  }
-
-  actionError.value = ''
-
-  try {
-    await deleteModelProvider(provider.id)
-  } catch (cause) {
-    actionError.value = errorText(cause)
+  if (provider) {
+    await run(() => deleteModelProvider(provider.id))
   }
 }
 
@@ -194,16 +181,13 @@ onMounted(() => {
         {{ t('settings.providers.loading') }}
       </p>
 
-      <PPopconfirm
+      <RemoveConfirm
         v-if="modelProviders.length"
-        trigger-selector="[data-remove-provider]"
-        class="w-full"
+        trigger="[data-remove-provider]"
         :heading="t('settings.providers.deleteTitle')"
         :description="t('settings.providers.deleteDescription', { name: removing?.name ?? '' })"
         :confirm-text="t('settings.providers.deleteConfirm')"
         :cancel-text="t('settings.providers.cancel')"
-        confirm-variant="error"
-        position="bottom-end"
         @confirm="confirmRemove"
       >
         <div class="divide-y w-full rounded-lg border bg-background-100">
@@ -221,21 +205,12 @@ onMounted(() => {
             </template>
 
             <template #default>
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                class="text-red-900"
+              <RemoveButton
                 data-remove-provider
-                :title="t('settings.providers.delete')"
-                :aria-label="t('settings.providers.delete')"
-                :data-agent-confirm="
-                  t('settings.providers.deleteDescription', { name: provider.name })
-                "
+                :label="t('settings.providers.delete')"
+                :confirm="t('settings.providers.deleteDescription', { name: provider.name })"
                 @click="removing = { id: provider.id, name: provider.name }"
-              >
-                <ITablerTrash />
-              </PButton>
+              />
 
               <PTooltip
                 :content="testTitle(provider)"
@@ -299,7 +274,7 @@ onMounted(() => {
             </template>
           </SettingRow>
         </div>
-      </PPopconfirm>
+      </RemoveConfirm>
 
       <PEmpty
         v-else-if="!modelProvidersError && !modelProvidersLoading"

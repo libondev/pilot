@@ -15,7 +15,7 @@ defineProps<{
     class="absolute left-0 top-1/2 -translate-y-1/2 z-1 shrink-0 hidden! sm:flex! ms-1 items-center"
   >
     <PAnchor
-      v-show="data.length > 1"
+      v-show="data.length"
       :data="data"
       :offset="48"
       :source="source"

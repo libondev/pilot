@@ -182,6 +182,10 @@ export const createHttpImageApi = (strategy: HttpImageStrategy): ProviderImages 
       let response = await send(planned.hasFrame)
       let body: unknown = await response.json().catch(() => undefined)
 
+      if (options?.signal?.aborted) {
+        return { ...result, stopReason: 'aborted' }
+      }
+
       if (
         !response.ok &&
         planned.hasFrame &&
@@ -190,6 +194,10 @@ export const createHttpImageApi = (strategy: HttpImageStrategy): ProviderImages 
       ) {
         response = await send(false)
         body = await response.json().catch(() => undefined)
+
+        if (options?.signal?.aborted) {
+          return { ...result, stopReason: 'aborted' }
+        }
       }
 
       if (!response.ok) {

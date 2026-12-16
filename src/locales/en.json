@@ -333,6 +333,11 @@
     "todos": {
       "title": "Plan"
     },
+    "background": {
+      "title": "Background processes",
+      "stop": "Stop",
+      "stopFailed": "Could not stop the process: {message}"
+    },
     "hookBlocked": "A hook blocked this message: {reason}",
     "moreActions": "More actions"
   },
@@ -689,20 +694,6 @@
       "label": "Warn when switching models",
       "hint": "A chat that already has messages asks first, because switching rebuilds its cache."
     },
-    "autoTitles": {
-      "label": "Auto title",
-      "hint": "Adds one short model request per new chat; a title you rename is never overwritten."
-    },
-    "titleModel": {
-      "label": "Title model"
-    },
-    "followUpSuggestions": {
-      "label": "Follow-up suggestions",
-      "hint": "Each reply costs one short extra model request.",
-      "model": {
-        "label": "Suggestion model"
-      }
-    },
     "cli": {
       "confirm": "Installs or removes Pilot's command-line tool on this machine.",
       "installed": "Installation succeeded",
@@ -860,10 +851,11 @@
       "add": "Add skills",
       "builtin": "Built-in",
       "builtinLocked": "Ships with Pilot, so the model always has it — it cannot be turned off",
-      "discoverAll": {
-        "hint": "Writes this into every skill file: on lets the model load them on its own, off leaves them to /name.",
-        "label": "All skills discoverable"
-      },
+      "delete": "Delete skill",
+      "deleteCancel": "Cancel",
+      "deleteConfirm": "Move to trash",
+      "deleteDescription": "“{name}” moves to the system trash.",
+      "deleteTitle": "Move to trash?",
       "discoverable": "The model can load it on its own — off leaves it to /name",
       "download": {
         "action": "Download skills",
@@ -883,20 +875,19 @@
         "install": "Install",
         "cancel": "Cancel"
       },
-      "empty": "No skills yet. Add a skill folder or file to get started.",
+      "empty": "No skills yet. Add a skill folder to get started.",
       "global": "Global",
       "manualOnly": "Manual only — call it as /name",
       "shadowedBy": "A nearer skill already has this name, so this file is not used.",
-      "none": "No valid skills found — a source needs a SKILL.md or .md files with name and description frontmatter.",
-      "remove": "Remove source",
-      "removeConfirm": "Remove",
-      "removeDescription": "Stops using “{name}”; the folder on disk stays.",
-      "removeTitle": "Remove source?",
+      "none": "No SKILL.md was found here, so this folder adds no skill.",
+      "remove": "Remove",
       "reveal": "Show in folder",
       "search": "Filter skills by name, description or path",
       "noMatch": "No skills match the search.",
-      "sourceNames": "1 skill | {count} skills",
-      "sources": "Sources"
+      "added": "Added",
+      "referenceHint": "Stops reading this folder; nothing on disk changes",
+      "unreadable": "Folders with no skill",
+      "refused": "Added nothing from {names}: a skill folder holds a SKILL.md. Pick the skill folders themselves."
     },
     "language": {
       "label": "Language",
@@ -999,7 +990,7 @@
         "removeKeyPending": "The saved key will be deleted when you save.",
         "models": "Models",
         "addModel": "Add model",
-        "fetchModels": "Fetch upstream models",
+        "fetchModels": "Fetch available models",
         "noModelsFetched": "The endpoint returned no models.",
         "searchModels": "Search or type a model ID",
         "modelId": "Model ID",
@@ -1012,6 +1003,8 @@
         "costCacheWrite": "Cache write",
         "imageModel": "Image model",
         "thinking": "Supports thinking",
+        "modelParams": "Model parameters",
+        "thinkingLevel": "Thinking level",
         "thinkingLevels": "Thinking levels",
         "toggleLimits": "Limits and pricing",
         "removeModel": "Remove model"
@@ -1107,6 +1100,23 @@
           "volcano": "Volcano Engine",
           "baidu": "Baidu Qianfan",
           "bocha": "Bocha"
+        }
+      },
+      "models": {
+        "title": "Feature models"
+      },
+      "autoTitles": {
+        "label": "Auto title",
+        "hint": "Adds one short model request per new chat; a title you rename is never overwritten."
+      },
+      "titleModel": {
+        "label": "Title model"
+      },
+      "followUpSuggestions": {
+        "label": "Follow-up suggestions",
+        "hint": "Each reply costs one short extra model request.",
+        "model": {
+          "label": "Suggestion model"
         }
       },
       "subagentModel": {
@@ -1298,8 +1308,12 @@
       "label": "Ask questions"
     },
     "bash": {
-      "description": "Execute shell commands inside the workspace.",
+      "description": "Execute shell commands inside the workspace, optionally in the background.",
       "label": "Run commands"
+    },
+    "background": {
+      "description": "Inspect or stop commands started in the background.",
+      "label": "Background process"
     },
     "codemode": {
       "description": "Run JavaScript that calls other tools, and return only what the script prints.",

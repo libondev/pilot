@@ -14,8 +14,6 @@ import {
   readFile as fsReadFile,
   writeFile as fsWriteFile,
 } from 'node:fs/promises'
-import { isRecord } from '../../../shared/core/guards.js'
-import { skillFileOf, type SkillFile } from '../skill-file.js'
 import { fuzzyMatchNote, normalizeEditArgs, rewriteEditError } from './edit-diagnostics.js'
 import { ByteSample, inspectTextBytes, preserveExistingFormat } from './file-encoding.js'
 
@@ -62,32 +60,8 @@ type CallCapture = {
   sample?: ByteSample
   readPath?: string
   readBytes?: number
-  head?: Buffer[]
-  headBytes?: number
   editContent?: string
   writeNote?: string
-}
-
-/** Enough of the file for its frontmatter, so a `SKILL.md` can be named without reading it twice. */
-const HEAD_LIMIT = 64 * 1024
-
-const captureHead = (state: CallCapture | undefined, bytes: Buffer) => {
-  const room = HEAD_LIMIT - (state?.headBytes ?? HEAD_LIMIT)
-
-  if (!state || room <= 0) {
-    return
-  }
-
-  state.head ??= []
-  state.head.push(bytes.subarray(0, room))
-  state.headBytes = (state.headBytes ?? 0) + Math.min(bytes.byteLength, room)
-}
-
-/** The skill a read loaded, read off the file it just opened; `null` when the read took another path. */
-const readSkillOf = (state?: CallCapture): SkillFile | null => {
-  const head = state?.head?.length ? Buffer.concat(state.head).toString('utf-8') : ''
-
-  return state?.readPath && head ? skillFileOf(state.readPath, head) : null
 }
 
 const callCapture = new AsyncLocalStorage<CallCapture>()
@@ -108,7 +82,6 @@ async function* readLocalFileChunks(path: string, state?: CallCapture): AsyncIte
     for await (const chunk of handle.createReadStream({ end, autoClose: false })) {
       const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
       state?.sample?.push(bytes)
-      captureHead(state, bytes)
       yield bytes
     }
   } finally {
@@ -128,7 +101,6 @@ export const createPilotReadTool = (cwd: string): AgentTool<any> => {
           state.readPath = path
           state.readBytes = buffer.byteLength
           state.sample?.push(buffer)
-          captureHead(state, buffer)
         }
 
         return buffer
@@ -143,45 +115,33 @@ export const createPilotReadTool = (cwd: string): AgentTool<any> => {
     execute: (toolCallId, params, signal, onUpdate) =>
       callCapture.run({ sample: new ByteSample() }, async () => {
         const result = await tool.execute(toolCallId, params, signal, onUpdate)
-        const state = callCapture.getStore()
-        const skill = readSkillOf(state)
-
-        // The row a read becomes names the skill it loaded, so the renderer never infers one from a path
-        const finish = (outcome: AgentToolResult<any>) =>
-          skill
-            ? {
-                ...outcome,
-                details: { ...(isRecord(outcome.details) ? outcome.details : {}), skill },
-              }
-            : outcome
 
         if (result.content.some((block) => block.type === 'image')) {
           return result
         }
 
-        const inspected = state?.sample?.inspect()
+        const inspected = callCapture.getStore()?.sample?.inspect()
 
         if (!inspected || inspected.kind === 'utf8') {
-          return finish(result)
+          return result
         }
 
         if (inspected.kind === 'binary') {
+          const state = callCapture.getStore()
           const target = state?.readPath ?? String(params.path ?? '')
           const size = state?.readBytes !== undefined ? `${state.readBytes} bytes, ` : ''
           const summary = `[Binary file: ${target} (${size}contains NUL byte at offset ${inspected.nulOffset}). Do not use edit on binary files; inspect with a script or hex tool if needed.]`
 
-          return finish({
+          return {
             content: [{ type: 'text' as const, text: summary }],
             details: undefined,
             structuredContent: summary,
-          })
+          }
         }
 
-        return finish(
-          appendToolNote(
-            result,
-            `[Encoding warning: file is not valid UTF-8 (detected ${inspected.label}). Characters shown as U+FFFD are decoding errors; do not use edit on this file until it is transcoded to UTF-8.]`,
-          ),
+        return appendToolNote(
+          result,
+          `[Encoding warning: file is not valid UTF-8 (detected ${inspected.label}). Characters shown as U+FFFD are decoding errors; do not use edit on this file until it is transcoded to UTF-8.]`,
         )
       }),
   }

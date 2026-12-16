@@ -8,6 +8,7 @@ import type {
 } from '../../../shared/git/changes.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { computed, onMounted, shallowRef, watch } from 'vue'
+import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
 import { fileNameOf } from '../../../shared/core/file-name.js'
 import { stripTrailingSeparators } from '../../../shared/core/path-text.js'
 import { usePanesContext } from '../../contexts/panes.js'
@@ -64,6 +65,9 @@ const projectValue = (path: string) => `p:${path}`
 const fileValue = (project: string, path: string) => `f:${project}\u0000${path}`
 
 const nodeOf = (node: unknown) => node as ChangesNode
+
+const nodeMatches = (node: { label?: unknown }, query: string) =>
+  fuzzyMatch(String(node.label ?? ''), query) !== null
 
 const tree = computed<ChangesNode[]>(() =>
   changes.value.projects.map((project) => ({
@@ -252,11 +256,12 @@ onMounted(() => void load())
             :show-checkbox="false"
             expand-only
             filterable
+            :filter-method="nodeMatches"
             :search-placeholder="t('rightPanel.changes.search')"
             @update:expanded-keys="onExpanded"
             @update:model-value="onSelect"
           >
-            <template #node-icon="{ node }">
+            <template #node-icon="{ node, expanded }">
               <span
                 v-if="nodeOf(node).file"
                 class="w-3 shrink-0 text-center text-xs font-semibold"
@@ -264,7 +269,13 @@ onMounted(() => void load())
               >
                 {{ markOf(nodeOf(node).file) }}
               </span>
-              <ITablerFolder v-else class="size-3.5 shrink-0 text-foreground-secondary" />
+              <template v-else>
+                <ITablerFolderOpen
+                  v-if="expanded"
+                  class="size-3.5 shrink-0 text-foreground-secondary mbs-0.5"
+                />
+                <ITablerFolder class="size-3.5 shrink-0 text-foreground-secondary mbs-0.5" v-else />
+              </template>
             </template>
 
             <template #node-content="{ node }">

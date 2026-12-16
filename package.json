@@ -1,6 +1,6 @@
 {
   "name": "pilot",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "An agent that runs on your computer, on the models you bring.",
   "keywords": [
@@ -31,6 +31,7 @@
     "lint": "vp lint --fix",
     "fix": "vp check --fix",
     "fmt": "vp fmt",
+    "licenses:generate": "node scripts/third-party-licenses.mjs",
     "deps:update": "node scripts/update-deps.mjs"
   },
   "dependencies": {
@@ -61,6 +62,7 @@
     "@tanstack/vue-hotkeys": "catalog:",
     "@vscode/ripgrep": "catalog:",
     "commander": "catalog:",
+    "fzf": "catalog:",
     "ignore": "catalog:",
     "jsonc-parser": "catalog:",
     "linkedom": "catalog:",
@@ -98,5 +100,5 @@
     "node": "24.19.0",
     "pnpm": "10.34.9"
   },
-  "packageManager": "pnpm@10.34.9"
+  "packageManager": "pnpm@10.34.10"
 }

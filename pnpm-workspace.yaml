@@ -9,7 +9,7 @@ catalog:
   '@codemirror/lang-javascript': ^6.2.5
   '@codemirror/lang-json': ^6.0.2
   '@codemirror/lang-markdown': ^6.5.3
-  '@codemirror/lang-yaml': ^6.1.3
+  '@codemirror/lang-yaml': ^6.1.4
   '@codemirror/language': ^6.13.1
   '@codemirror/legacy-modes': ^6.5.5
   '@codemirror/lint': ^6.9.8
@@ -22,13 +22,13 @@ catalog:
   '@earendil-works/pi-ai': ^1.10.0
   '@earendil-works/pi-codemode': ^1.10.0
   '@earendil-works/pi-coding-agent': ^1.10.0
-  '@iconify-json/tabler': ^1.2.51
+  '@iconify-json/tabler': ^1.2.52
   '@intlify/unplugin-vue-i18n': ^11.2.9
   '@lezer/highlight': ^1.2.5
   '@lezer/markdown': ^1.8.3
   '@modelcontextprotocol/sdk': ^1.32.2
   '@mozilla/readability': ^0.6.0
-  '@opencode-ai/models': ^0.0.164
+  '@opencode-ai/models': ^0.0.167
   '@tailwindcss/vite': ^4.3.5
   '@tanstack/vue-hotkeys': ^0.35.0
   '@vscode/ripgrep': ^1.18.0
@@ -38,11 +38,12 @@ catalog:
   commander: ^15.1.0
   electron: ^45.7.0
   electron-builder: ^26.18.0
-  ignore: ^7.0.17
+  fzf: ^0.5.2
+  ignore: ^7.0.18
   jsonc-parser: ^3.3.1
   linkedom: ^0.18.15
   lru-cache: ^11.6.0
-  pxd: ^0.5.0
+  pxd: ^0.6.0
   skills: 1.10.0
   tailwindcss: ^4.3.5
   turndown: ^7.2.5
@@ -51,14 +52,14 @@ catalog:
   unplugin-icons: ^24.0.1
   unplugin-vue-components: ^32.1.0
   uplot: ^1.6.32
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4000
   vite-plugin-electron: ^1.2.0
   vite-plugin-electron-renderer: ^1.0.0
-  vite-plus: 1.9.0
+  vite-plus: 1.11.0
   vue: ^3.5.47
-  vue-i18n: ^11.5.0
+  vue-i18n: ^11.5.2
   vue-router: ^5.7.1
-  vue-tsc: ^3.4.1
+  vue-tsc: ^3.4.2
   zod: ^4.6.7
 
 minimumReleaseAgeExclude:

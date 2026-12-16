@@ -4,6 +4,7 @@ import type { ToolModule } from './types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { createBashTool, createGrepTool, createLsTool } from '@earendil-works/pi-coding-agent'
 import { isRecord } from '../../../shared/core/guards.js'
+import { withBackgroundMode } from './bash-background.js'
 import { bashToolOptions } from './bash-windows.js'
 import {
   appendToolNote,
@@ -32,7 +33,7 @@ const definitions: BuiltinDefinition[] = [
     name: 'bash',
     create: createBashTool,
     guideline:
-      'Reserve `bash` for running commands (builds, tests, git, scripts, package managers) — use `grep` for content search, `find` for finding files, `ls` for listing a directory, `read` for reading files, and `edit`/`write` for file changes instead of shell `grep`/`rg`/`find`/`ls`/`cat`/`sed`/redirection. `grep` and `find` respect `.gitignore`; relative paths resolve against the workspace folders without Windows shell path translation, and file edits stay roll-backable with the turn. A network command keeps its errors visible (`curl -S`) and retries a reset link (`--retry 3 --retry-all-errors`). A chain joined with `;` fails when its last command fails, so end an exploratory chain with `:`; and a read that may miss must keep its stderr, or the call reports a bare exit code with no reason.',
+      'Reserve `bash` for running commands (builds, tests, git, scripts, package managers) — use `grep` for content search, `find` for finding files, `ls` for listing a directory, `read` for reading files, and `edit`/`write` for file changes instead of shell `grep`/`rg`/`find`/`ls`/`cat`/`sed`/redirection. `grep` and `find` respect `.gitignore`; relative paths resolve against the workspace folders without Windows shell path translation, and file edits stay roll-backable with the turn. A long-lived command such as a dev server runs with `background: true`, never with a trailing `&`: reuse its URL and stop it through the `background` tool when no longer needed. A network command keeps its errors visible (`curl -S`) and retries a reset link (`--retry 3 --retry-all-errors`). A chain joined with `;` fails when its last command fails, so end an exploratory chain with `:`; and a read that may miss must keep its stderr, or the call reports a bare exit code with no reason.',
   },
   { name: 'edit', create: createPilotEditTool },
   { name: 'write', create: createPilotWriteTool },
@@ -138,7 +139,7 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
   create: (host) => {
     // The run hands either a record or a function of its own; the hook reads it once per spawn
     const env = host.env
-    const tool =
+    const syncBash =
       definition.name === 'bash'
         ? withSilentFailureHint(
             createBashTool(
@@ -148,7 +149,8 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
               bashToolOptions(typeof env === 'function' ? env : () => env ?? {}),
             ),
           )
-        : definition.create(host.cwd)
+        : null
+    const tool = syncBash ? withBackgroundMode(syncBash, host) : definition.create(host.cwd)
 
     return withPreparedArguments(withResolvedPath(tool, host.resolvePath))
   },

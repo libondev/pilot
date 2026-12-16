@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
-import { resolvedSkills } from './skill-sources.js'
+import { canonicalPath } from '../../shared/chat/workspace-file.js'
+import { resolvedSkills, isSkillFolder, skillTrashTarget } from './skill-sources.js'
 
 const skillDoc = (description: string) =>
   ['---', 'description: ' + description, '---', '', '# Body'].join('\n')
@@ -51,13 +52,13 @@ describe('resolvedSkills', () => {
     expect(rows[0]?.shadowedBy).toBeUndefined()
   })
 
-  it('marks the rows an imported source offered', () => {
-    const imported = tempRoot()
+  it('marks the rows the user added as their own folder', () => {
+    const added = tempRoot()
 
-    skillDir(imported, 'modern-web-guidance')
+    skillDir(added, 'modern-web-guidance')
 
-    expect(resolvedSkills([{ path: imported, imported: true }])).toMatchObject([
-      { name: 'modern-web-guidance', imported: true },
+    expect(resolvedSkills([{ path: added, added: true }])).toMatchObject([
+      { name: 'modern-web-guidance', added: true },
     ])
   })
 
@@ -66,8 +67,63 @@ describe('resolvedSkills', () => {
 
     skillDir(both, 'review')
 
-    expect(resolvedSkills([{ path: both }, { path: both, imported: true }])).toMatchObject([
-      { name: 'review', imported: false },
+    expect(resolvedSkills([{ path: both }, { path: both, added: true }])).toMatchObject([
+      { name: 'review', added: false },
     ])
+  })
+
+  it('reads one skill from an added folder and reports that folder as its root', () => {
+    const parent = tempRoot()
+    const one = skillDir(parent, 'pdf-tools')
+    const two = skillDir(parent, 'review')
+
+    const rows = resolvedSkills([{ path: one, added: true }, { path: two, added: true }])
+
+    expect(rows.map((row) => [row.name, row.added, row.root])).toEqual([
+      ['pdf-tools', true, canonicalPath(one)],
+      ['review', true, canonicalPath(two)],
+    ])
+  })
+})
+
+describe('isSkillFolder', () => {
+  it('takes a folder holding SKILL.md and refuses a folder of skills', () => {
+    const parent = tempRoot()
+    const skill = skillDir(parent, 'review')
+
+    expect(isSkillFolder(skill)).toBe(true)
+    expect(isSkillFolder(parent)).toBe(false)
+  })
+
+  it('refuses a path that is not there', () => {
+    expect(isSkillFolder(join(tempRoot(), 'missing'))).toBe(false)
+  })
+})
+
+describe('skillTrashTarget', () => {
+  it('takes the whole skill folder for a skill that sits inside its source', () => {
+    const root = tempRoot()
+    const folder = skillDir(root, 'review')
+
+    expect(skillTrashTarget(resolvedSkills([{ path: root }])[0]!)).toBe(canonicalPath(folder))
+  })
+
+  it('takes only the file for a skill the source root holds beside others', () => {
+    const root = tempRoot()
+    const file = join(root, 'notes.md')
+
+    writeFileSync(file, skillDoc('Notes.'), 'utf8')
+
+    expect(skillTrashTarget(resolvedSkills([{ path: root }])[0]!)).toBe(canonicalPath(file))
+  })
+
+  it('takes only the file when the source root is itself the skill folder', () => {
+    const root = tempRoot()
+
+    writeFileSync(join(root, 'SKILL.md'), skillDoc('A source that is one skill.'), 'utf8')
+
+    expect(skillTrashTarget(resolvedSkills([{ path: root }])[0]!)).toBe(
+      canonicalPath(join(root, 'SKILL.md')),
+    )
   })
 })

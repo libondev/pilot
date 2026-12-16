@@ -131,12 +131,12 @@ onMounted(load)
       content-class="p-4 pbe-12"
       fader-direction="vertical"
     >
-      <div class="max-w-[480px] space-y-5">
-        <div>
+      <div class="space-y-5">
+        <div class="max-w-[480px] mx-auto">
           <PSegmented v-model="range" full-width size="sm" :options="rangeOptions" />
         </div>
 
-        <dl class="grid grid-cols-3 gap-4 text-xs">
+        <dl class="max-w-[480px] mx-auto grid grid-cols-3 gap-4 text-xs">
           <div>
             <dt class="text-foreground-secondary">{{ t('rightPanel.usage.totalCost') }}</dt>
             <dd class="tabular-nums text-sm text-foreground">{{ n(totalCost, 'cost') }}</dd>
@@ -152,7 +152,7 @@ onMounted(load)
         </dl>
 
         <section>
-          <h2 class="mbe-2 text-xs text-foreground-secondary">
+          <h2 class="mbe-2 text-center text-xs text-foreground-secondary">
             {{ t('rightPanel.usage.activity') }}
           </h2>
           <!-- The graph sizes itself; its tooltip is absolutely positioned and clipped by any scroll
@@ -160,6 +160,7 @@ onMounted(load)
           <div class="overflow-x-auto scrollbar-none p-4 -m-4">
             <PActiveGraph
               :key="graphKey"
+              class="mx-auto w-fit"
               :data="graphData"
               :colors="graphColors"
               :legend="true"
@@ -172,7 +173,7 @@ onMounted(load)
         </section>
 
         <section v-if="selectedDay || leaderboard.length">
-          <h2 class="mbe-2 flex items-center gap-2 text-sm text-foreground-secondary">
+          <h2 class="mbe-2 flex items-center justify-center gap-2 text-xs text-foreground-secondary">
             <span>{{ t('rightPanel.usage.leaderboard') }}</span>
             <span v-if="selectedDay" class="tabular-nums text-foreground">
               {{ selectedDay }}
@@ -187,7 +188,7 @@ onMounted(load)
             </button>
           </h2>
 
-          <ol class="flex flex-col gap-1">
+          <ol class="max-w-[480px] mx-auto flex flex-col gap-1">
             <li
               v-for="(entry, index) in leaderboard"
               :key="entry.id"

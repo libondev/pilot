@@ -156,13 +156,10 @@ const install = async () => {
     :close-on-press-escape="!installing && !scanning"
   >
     <div class="space-y-4">
-      <PFormItem>
-        <template #label>
-          <span class="text-xs font-medium text-foreground">
-            {{ t('settings.skills.download.source') }}
-          </span>
-        </template>
-
+      <PFormItem
+        :label="t('settings.skills.download.source')"
+        label-class="text-xs font-medium text-foreground"
+      >
         <div class="flex items-center gap-2">
           <PInput
             v-model.trim="source"
@@ -179,23 +176,18 @@ const install = async () => {
       </PFormItem>
 
       <div class="grid gap-2 sm:grid-cols-2">
-        <PFormItem>
-          <template #label>
-            <span class="text-xs font-medium text-foreground">
-              {{ t('settings.skills.download.scope') }}
-            </span>
-          </template>
-
+        <PFormItem
+          :label="t('settings.skills.download.scope')"
+          label-class="text-xs font-medium text-foreground"
+        >
           <PSelect v-model="scope" class="w-full" :options="scopeOptions" />
         </PFormItem>
 
-        <PFormItem v-if="scope === 'workspace'">
-          <template #label>
-            <span class="text-xs font-medium text-foreground">
-              {{ t('settings.skills.download.workspace') }}
-            </span>
-          </template>
-
+        <PFormItem
+          v-if="scope === 'workspace'"
+          :label="t('settings.skills.download.workspace')"
+          label-class="text-xs font-medium text-foreground"
+        >
           <PSelect v-model="workspaceId" class="w-full" :options="workspaceOptions" />
         </PFormItem>
       </div>
