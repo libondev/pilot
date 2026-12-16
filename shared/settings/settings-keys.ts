@@ -35,13 +35,6 @@ export const settingsKeys = {
     agent: 'chat.agent',
     // Warn before a model switch rebuilds the cache on a conversation with history
     modelSwitchWarning: 'chat.modelSwitchWarning',
-    // Chips under a finished reply; each reply costs one short extra request when on
-    followUpSuggestions: 'chat.followUpSuggestions',
-    suggestionModel: 'chat.suggestionModel',
-    // The first message gets a model-written title; a title the user renamed is kept
-    autoTitles: 'chat.autoTitles',
-    // The model that writes titles; empty follows the conversation's own model
-    titleModel: 'chat.titleModel',
     // The empty conversation each workspace is on its way to, so its URL survives a reload
     drafts: 'chat.drafts',
     // The workspaces the user pinned, in the order they were pinned in
@@ -59,6 +52,14 @@ export const settingsKeys = {
     // "partial" guards the writing tools, "allow" lets everything through, "ask" guards every call
     approvalMode: 'tools.approvalMode',
     approvals: 'tools.approvals',
+    // Chips under a finished reply; each reply costs one short extra request when on
+    followUpSuggestions: 'tools.followUpSuggestions',
+    // The model that writes reply suggestions; empty follows the conversation's own model
+    suggestionModel: 'tools.suggestionModel',
+    // The first message gets a model-written title; a title the user renamed is kept
+    autoTitles: 'tools.autoTitles',
+    // The model that writes titles; empty follows the conversation's own model
+    titleModel: 'tools.titleModel',
     // The model the explore and worker sub-agents run on, encoded "provider/model"; empty is "inherit"
     subagentModel: 'tools.subagentModel',
     // The model the advisor tool consults, same encoding; empty consults the chat's own model

@@ -6,6 +6,7 @@ import ITablerFolderOpen from '~icons/tabler/folder-open'
 import ITablerGitFork from '~icons/tabler/git-fork'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerRefresh from '~icons/tabler/refresh'
+import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { useActionError } from '../../composables/settings/use-action-error.js'
@@ -36,18 +37,28 @@ const open = shallowRef(false)
 const editing = shallowRef<AgentRow | null>(null)
 const forking = shallowRef<AgentRow | null>(null)
 
-const filtered = computed(() => {
-  const q = query.value.trim().toLowerCase()
+const searchFieldsOf = (row: AgentRow) => [
+  nameOf(row),
+  agentDescriptionOf(row),
+  row.name,
+  row.description,
+  row.prompt,
+]
+
+type ScoredAgent = { row: AgentRow; score: number }
+
+const matched = computed<ScoredAgent[]>(() => {
+  const q = query.value.trim()
 
   if (!q) {
-    return rows.value
+    return rows.value.map((row) => ({ row, score: 0 }))
   }
 
-  return rows.value.filter((row) =>
-    `${nameOf(row)} ${agentDescriptionOf(row)} ${row.name} ${row.description} ${row.prompt}`
-      .toLowerCase()
-      .includes(q),
-  )
+  return rows.value.flatMap((row) => {
+    const score = bestFuzzyScore(q, searchFieldsOf(row))
+
+    return score ? [{ row, score }] : []
+  })
 })
 
 const add = () => {
@@ -102,9 +113,10 @@ const summaryOf = (row: AgentRow) =>
 type AgentGroup = { key: string; title: string; rows: AgentRow[] }
 
 const groups = computed<AgentGroup[]>(() => {
-  const grouped = new Map<string, AgentGroup>()
+  const grouped = new Map<string, { key: string; title: string; matched: ScoredAgent[] }>()
 
-  for (const row of filtered.value) {
+  for (const entry of matched.value) {
+    const row = entry.row
     const key = row.source === 'builtin' ? 'builtin' : (row.workspace?.id ?? '')
     let group = grouped.get(key)
 
@@ -114,14 +126,20 @@ const groups = computed<AgentGroup[]>(() => {
           ? t('settings.agents.source.builtin')
           : (row.workspace?.name ?? t('settings.agents.source.global'))
 
-      group = { key, title, rows: [] }
+      group = { key, title, matched: [] }
       grouped.set(key, group)
     }
 
-    group.rows.push(row)
+    group.matched.push(entry)
   }
 
-  const list = [...grouped.values()]
+  const list = [...grouped.values()].map((group) => ({
+    key: group.key,
+    title: group.title,
+    rows: [...group.matched]
+      .sort((left, right) => right.score - left.score)
+      .map((entry) => entry.row),
+  }))
 
   // Built-in, then the user's own, then each workspace: the order reads from the bundle outwards
   const rank = (group: AgentGroup) => {
@@ -267,7 +285,7 @@ const groups = computed<AgentGroup[]>(() => {
         </div>
       </RemoveConfirm>
 
-      <PAlert v-if="query.trim() && !filtered.length" :text="t('settings.agents.noMatch')" />
+      <PAlert v-if="query.trim() && !matched.length" :text="t('settings.agents.noMatch')" />
     </div>
 
     <AgentEditorModal

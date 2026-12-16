@@ -92,7 +92,6 @@ export const ipcChannels = {
     pick: 'skills:pick',
     list: 'skills:list',
     discoverable: 'skills:discoverable',
-    discoverableAll: 'skills:discoverableAll',
     delete: 'skills:delete',
     expand: 'skills:expand',
     preview: 'skills:preview',

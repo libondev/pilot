@@ -219,8 +219,6 @@ export type ElectronApi = {
     list: (workspaces: SettingsWorkspace[]) => Promise<SkillRow[]>
     /** `false` lets the model find the skill, `true` keeps it for `/name` only. */
     discoverable: (path: string, discoverable: boolean) => Promise<void>
-    /** The same write for every listed file; one that cannot be rewritten is skipped. */
-    discoverableAll: (paths: string[], discoverable: boolean) => Promise<void>
     /** Moves a listed skill's folder or file to the system trash; a built-in or unlisted path is refused. */
     delete: (path: string, workspaces: SettingsWorkspace[]) => Promise<void>
     /** The message `/name` sends: the body read here, so a failed read is a message the user sees. */

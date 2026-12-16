@@ -79,15 +79,6 @@ const noMatch = computed(
   () => Boolean(term.value) && !orphanMatches.value.length && !filteredRows.value.length,
 )
 
-// The build's own skills sit inside the app bundle, so the master switch cannot rewrite them
-const writableRows = computed(() => rows.value.filter((row) => !row.readonly))
-
-// On only when every writable skill is discoverable; a mixed list reads as off
-const allDiscoverable = computed(
-  () =>
-    writableRows.value.length > 0 && writableRows.value.every((row) => !row.disableModelInvocation),
-)
-
 type SkillGroup = { key: string; title: string; rows: SkillRow[] }
 
 const headingOf = useGroupTitle()
@@ -156,21 +147,6 @@ const setDiscoverable = async (path: string, value: unknown) => {
   const failed = await run(() => client.skills.discoverable(path, value))
 
   // A write that failed left the row as it was, so there is nothing to re-read
-  if (!failed) {
-    await refresh()
-  }
-}
-
-// Writes the same flag into every skill file, so the rows below all follow it
-const setAllDiscoverable = async (value: unknown) => {
-  if (typeof value !== 'boolean' || !api || !writableRows.value.length) {
-    return
-  }
-
-  const client = api
-  const paths = writableRows.value.map((row) => row.path)
-  const failed = await run(() => client.skills.discoverableAll(paths, value))
-
   if (!failed) {
     await refresh()
   }
@@ -247,19 +223,6 @@ const preview = (skill: SkillRow) =>
       variant="warning"
       :text="t('settings.skills.refused', { names: refusedNames })"
     />
-
-    <SettingRow
-      class="p-0!"
-      :label="t('settings.skills.discoverAll.label')"
-      :description="t('settings.skills.discoverAll.hint')"
-    >
-      <PSwitch
-        :model-value="allDiscoverable"
-        :disabled="!writableRows.length"
-        :aria-label="t('settings.skills.discoverAll.label')"
-        @change="setAllDiscoverable"
-      />
-    </SettingRow>
 
     <PAlert v-if="!loading && !entries.length && !rows.length" :text="t('settings.skills.empty')" />
 

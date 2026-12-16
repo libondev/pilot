@@ -10,7 +10,7 @@ import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
-import { isRecord, messageOf } from '../../shared/core/guards.js'
+import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
@@ -250,6 +250,14 @@ const expandSkill = (request: unknown) => {
 }
 
 export const registerSkills = () => {
+  ipcMain.handle(
+    ipcChannels.skills.discoverable,
+    (_event, path: unknown, discoverable: unknown) => {
+      if (typeof path === 'string' && path && typeof discoverable === 'boolean') {
+        setSkillDiscoverable(path, discoverable)
+      }
+    },
+  )
   // A skill is a folder holding SKILL.md; a folder of skills is refused rather than read, because it
   // would make that folder itself a second thing to maintain. Every picked folder is answered for.
   ipcMain.handle(ipcChannels.skills.pick, async () => {
@@ -262,41 +270,6 @@ export const registerSkills = () => {
   })
   ipcMain.handle(ipcChannels.skills.list, (_event, workspaces: unknown) =>
     skillRows(parseSettingsWorkspaces(workspaces)),
-  )
-  ipcMain.handle(
-    ipcChannels.skills.discoverable,
-    (_event, path: unknown, discoverable: unknown) => {
-      if (typeof path === 'string' && path && typeof discoverable === 'boolean') {
-        setSkillDiscoverable(path, discoverable)
-      }
-    },
-  )
-  ipcMain.handle(
-    ipcChannels.skills.discoverableAll,
-    (_event, paths: unknown, discoverable: unknown) => {
-      if (!Array.isArray(paths) || typeof discoverable !== 'boolean') {
-        return
-      }
-
-      const failed: string[] = []
-
-      // One unreadable file must not leave the rest untouched, so each write stands alone
-      for (const path of paths) {
-        if (typeof path !== 'string' || !path) {
-          continue
-        }
-
-        try {
-          setSkillDiscoverable(path, discoverable)
-        } catch (error) {
-          failed.push(`${path}: ${messageOf(error)}`)
-        }
-      }
-
-      if (failed.length) {
-        throw new Error(failed.join('\n'))
-      }
-    },
   )
   ipcMain.handle(ipcChannels.skills.delete, async (_event, path: unknown, workspaces: unknown) => {
     if (typeof path !== 'string' || !path) {

@@ -11,6 +11,7 @@ import ITablerSparkles from '~icons/tabler/sparkles'
 import ITablerTerminal from '~icons/tabler/terminal'
 import ITablerTool from '~icons/tabler/tool'
 import ITablerWebhook from '~icons/tabler/webhook'
+import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
 import {
   isSettingsSection,
   settingsSectionEntries,
@@ -40,6 +41,9 @@ const sectionIcons: Record<SettingsSection, Component> = {
 }
 
 const iconOf = (value: unknown) => (isSettingsSection(value) ? sectionIcons[value] : undefined)
+
+const nodeMatches = (node: { label?: unknown }, query: string) =>
+  fuzzyMatch(String(node.label ?? ''), query) !== null
 
 interface SettingsNavNode {
   value: string
@@ -114,6 +118,7 @@ onMounted(() => {
         :show-switcher="false"
         :show-checkbox="false"
         filterable
+        :filter-method="nodeMatches"
         highlight-match
         :search-placeholder="t('settings.search')"
         @update:model-value="select"

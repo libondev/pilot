@@ -1,6 +1,8 @@
+import { Fzf } from 'fzf'
+
 /**
- * A query is a subsequence of the label; a match at a string or word start beats one mid-word, and a run
- * of characters beats scattered ones. `positions` indexes into `text`, for marking what matched.
+ * Ranks `text` against `query` with fzf's v2 algorithm. `positions` indexes into `text` as UTF-16 code
+ * units; a match never scores below 1, so callers can tell a hit from a miss by score alone.
  */
 
 type FuzzyMatch = {
@@ -8,57 +10,39 @@ type FuzzyMatch = {
   positions: number[]
 }
 
-const SEPARATORS = new Set(['/', '\\', '-', '_', '.', ' '])
-
-const isUpper = (char: string | undefined) => !!char && char >= 'A' && char <= 'Z'
-
-const isLower = (char: string | undefined) => !!char && char >= 'a' && char <= 'z'
+// Diacritic folding would change string length, so positions would no longer point into `text`
+const options = { casing: 'case-insensitive', normalize: false } as const
 
 export const fuzzyMatch = (text: string, query: string): FuzzyMatch | null => {
-  const needle = query.trim().toLowerCase()
+  const needle = query.trim()
 
   if (!needle) {
     return { score: 0, positions: [] }
   }
 
-  const haystack = text.toLowerCase()
-  const positions: number[] = []
-  let score = 0
-  let from = 0
+  const [result] = new Fzf([text], options).find(needle)
 
-  for (const char of needle) {
-    const index = haystack.indexOf(char, from)
+  if (!result) {
+    return null
+  }
 
-    if (index < 0) {
-      return null
-    }
+  return {
+    score: Math.max(result.score, 1),
+    positions: Array.from(result.positions).sort((left, right) => left - right),
+  }
+}
 
-    positions.push(index)
-    from = index + 1
-    score += 1
+/** Best score among `fields`, or 0 when the query matches none of them. */
+export const bestFuzzyScore = (query: string, fields: readonly string[]): number => {
+  let best = 0
 
-    if (positions.length > 1 && index === positions[positions.length - 2] + 1) {
-      // One run is the strongest signal that this is the intended label
-      score += 5
-    }
+  for (const field of fields) {
+    const match = fuzzyMatch(field, query)
 
-    if (index === 0) {
-      score += 8
-    } else if (SEPARATORS.has(haystack[index - 1])) {
-      // A word start, which is what `sm` for `src/main` aims at
-      score += 6
-    } else if (isUpper(text[index]) && isLower(text[index - 1])) {
-      // camelCase boundary, read from the original text: lowercasing loses it
-      score += 4
+    if (match && match.score > best) {
+      best = match.score
     }
   }
 
-  const first = positions[0]
-  const last = positions[positions.length - 1]
-
-  // Deep and spread-out matches are worse answers than near and compact ones
-  score -= Math.min(first * 0.15, 5)
-  score -= Math.min((last - first - (needle.length - 1)) * 0.2, 4)
-
-  return { score: Math.max(score, 1), positions }
+  return best
 }

@@ -694,20 +694,6 @@
       "label": "切换模型时提示缓存影响",
       "hint": "对话已有消息时会先询问，因为切换会重建缓存"
     },
-    "autoTitles": {
-      "label": "自动生成标题",
-      "hint": "每个新会话多一次短模型请求；你手动改过的标题不会被覆盖。"
-    },
-    "titleModel": {
-      "label": "标题模型"
-    },
-    "followUpSuggestions": {
-      "label": "后续建议",
-      "hint": "每条回复会多一次很短的模型请求",
-      "model": {
-        "label": "建议生成模型"
-      }
-    },
     "cli": {
       "confirm": "会在这台机器上安装或卸载 Pilot 的命令行工具",
       "installed": "安装成功",
@@ -870,10 +856,6 @@
       "deleteConfirm": "移到回收站",
       "deleteDescription": "“{name}”会被移到系统回收站",
       "deleteTitle": "移到回收站？",
-      "discoverAll": {
-        "hint": "会写入每个技能文件：开启后模型可自动加载，关闭后只能通过 /name 调用",
-        "label": "全部技能可自动发现"
-      },
       "discoverable": "模型可自动加载——关闭后仅能通过 /name 调用",
       "download": {
         "action": "下载技能",
@@ -1118,6 +1100,23 @@
           "volcano": "火山引擎",
           "baidu": "百度千帆",
           "bocha": "博查"
+        }
+      },
+      "models": {
+        "title": "功能模型"
+      },
+      "autoTitles": {
+        "label": "自动生成标题",
+        "hint": "每个新会话多一次短模型请求；你手动改过的标题不会被覆盖。"
+      },
+      "titleModel": {
+        "label": "标题模型"
+      },
+      "followUpSuggestions": {
+        "label": "后续建议",
+        "hint": "每条回复会多一次很短的模型请求",
+        "model": {
+          "label": "建议生成模型"
         }
       },
       "subagentModel": {

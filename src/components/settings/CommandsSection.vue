@@ -2,6 +2,7 @@
 import type { CommandRow, CommandSourceInfo } from '../../../shared/commands/commands.js'
 import { computed, shallowRef } from 'vue'
 import ITablerRefresh from '~icons/tabler/refresh'
+import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 import { fileNameOf } from '../../../shared/core/file-name.js'
 import { appActions } from '../../actions/index.js'
 import { isActionEnabled } from '../../composables/chat/builtin-actions.js'
@@ -60,41 +61,38 @@ const actionDescription = (name: string) => {
   return te(key) ? t(key) : ''
 }
 
-const term = computed(() => query.value.trim().toLowerCase())
+const term = computed(() => query.value.trim())
+
+function filterByScore<T>(items: readonly T[], fieldsOf: (item: T) => readonly string[]) {
+  if (!term.value) {
+    return items
+  }
+
+  return items
+    .flatMap((item) => {
+      const score = bestFuzzyScore(term.value, fieldsOf(item))
+
+      return score ? [{ item, score }] : []
+    })
+    .sort((left, right) => right.score - left.score)
+    .map((entry) => entry.item)
+}
 
 const actionMatches = computed(() =>
-  term.value
-    ? appActions.filter((action) =>
-        `${action.name} ${actionDescription(action.name)}`.toLowerCase().includes(term.value),
-      )
-    : appActions,
+  filterByScore(appActions, (action) => [action.name, actionDescription(action.name)]),
 )
 
 // One box filters the whole page; a source matches through the names it holds rather than its path.
 const builtinMatches = computed(() =>
-  term.value
-    ? builtinRows.value.filter((row) =>
-        `${row.name} ${descriptionOf(row)}`.toLowerCase().includes(term.value),
-      )
-    : builtinRows.value,
+  filterByScore(builtinRows.value, (row) => [row.name, descriptionOf(row)]),
 )
 
 const entryMatches = computed(() =>
-  term.value
-    ? entries.value.filter((entry) =>
-        `${entry.path} ${(info.value[entry.path]?.names ?? []).join(' ')}`
-          .toLowerCase()
-          .includes(term.value),
-      )
-    : entries.value,
+  filterByScore(entries.value, (entry) => [entry.path, ...(info.value[entry.path]?.names ?? [])]),
 )
 
 const filteredRows = computed(() =>
-  term.value
-    ? listedRows.value.filter((row) =>
-        `${row.name} ${row.description} ${row.path}`.toLowerCase().includes(term.value),
-      )
-    : listedRows.value,
+  filterByScore(listedRows.value, (row) => [row.name, row.description, row.path]),
 )
 
 type CommandGroup = { key: string; title: string; rows: CommandRow[] }

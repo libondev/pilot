@@ -208,8 +208,6 @@ const api: ElectronApi = {
       invoke<SkillRow[]>(ipcChannels.skills.list, workspaces),
     discoverable: (path: string, discoverable: boolean) =>
       invoke<void>(ipcChannels.skills.discoverable, path, discoverable),
-    discoverableAll: (paths: string[], discoverable: boolean) =>
-      invoke<void>(ipcChannels.skills.discoverableAll, paths, discoverable),
     delete: (path: string, workspaces: SettingsWorkspace[]) =>
       invoke<void>(ipcChannels.skills.delete, path, workspaces),
     /** The message `/name` sends, read whole in the app: a skill that cannot be read never reaches a run. */

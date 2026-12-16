@@ -336,7 +336,7 @@ const {
   streaming: chatStreaming,
   writable: isWritable,
   editing: composerEditing,
-  followUps: computed(() => appSettings.value.followUpSuggestions),
+  followUps: computed(() => appSettings.value.toolsFollowUpSuggestions),
 })
 
 // --- reply actions ------------------------------------------------------------------------------

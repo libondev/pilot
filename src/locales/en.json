@@ -694,20 +694,6 @@
       "label": "Warn when switching models",
       "hint": "A chat that already has messages asks first, because switching rebuilds its cache."
     },
-    "autoTitles": {
-      "label": "Auto title",
-      "hint": "Adds one short model request per new chat; a title you rename is never overwritten."
-    },
-    "titleModel": {
-      "label": "Title model"
-    },
-    "followUpSuggestions": {
-      "label": "Follow-up suggestions",
-      "hint": "Each reply costs one short extra model request.",
-      "model": {
-        "label": "Suggestion model"
-      }
-    },
     "cli": {
       "confirm": "Installs or removes Pilot's command-line tool on this machine.",
       "installed": "Installation succeeded",
@@ -870,10 +856,6 @@
       "deleteConfirm": "Move to trash",
       "deleteDescription": "“{name}” moves to the system trash.",
       "deleteTitle": "Move to trash?",
-      "discoverAll": {
-        "hint": "Writes this into every skill file: on lets the model load them on its own, off leaves them to /name.",
-        "label": "All skills discoverable"
-      },
       "discoverable": "The model can load it on its own — off leaves it to /name",
       "download": {
         "action": "Download skills",
@@ -1118,6 +1100,23 @@
           "volcano": "Volcano Engine",
           "baidu": "Baidu Qianfan",
           "bocha": "Bocha"
+        }
+      },
+      "models": {
+        "title": "Feature models"
+      },
+      "autoTitles": {
+        "label": "Auto title",
+        "hint": "Adds one short model request per new chat; a title you rename is never overwritten."
+      },
+      "titleModel": {
+        "label": "Title model"
+      },
+      "followUpSuggestions": {
+        "label": "Follow-up suggestions",
+        "hint": "Each reply costs one short extra model request.",
+        "model": {
+          "label": "Suggestion model"
         }
       },
       "subagentModel": {
