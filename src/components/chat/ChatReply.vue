@@ -19,10 +19,10 @@ const { t } = useI18n()
 
 const chat = useChatSessionContext()
 
-const hiddenTypes = new Set<ChatPart['type']>(['tools', 'suggestions', 'changes'])
-
 const isShown = (part: ChatPart) =>
-  part.type === 'text' ? part.text.trim().length > 0 : !hiddenTypes.has(part.type)
+  part.type === 'text'
+    ? part.text.trim().length > 0
+    : part.type !== 'tools' && part.type !== 'suggestions' && part.type !== 'changes'
 
 const shown = computed(() => (props.parts ?? []).filter(isShown))
 
@@ -34,7 +34,7 @@ const liveId = computed(() => (props.streaming ? (shown.value.at(-1)?.id ?? '') 
 const blocks = computed(() =>
   groupParts(shown.value, {
     liveId: liveId.value,
-    approval: chat.approval.value,
+    approval: props.streaming ? chat.approval.value : undefined,
     streaming: props.streaming,
   }).map((block) => {
     if (block.kind === 'gallery') {

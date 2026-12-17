@@ -3,7 +3,7 @@ import type { ChatPart } from '../../../shared/chat/chat.js'
 import { computed, shallowRef } from 'vue'
 import ChatFold from './ChatFold.vue'
 import ChatToolMedia from './ChatToolMedia.vue'
-import { mediaImagesOf, toolStatus, type ToolMedia } from './part-rules.js'
+import { toolStatus, type ToolMedia } from './part-rules.js'
 
 const props = defineProps<{
   parts: readonly ChatPart[]
@@ -22,22 +22,13 @@ const { t } = useI18n()
 const running = computed(() => {
   const { live, parts, streaming } = props
 
-  if (live && parts.at(-1)?.type === 'thinking') {
-    return true
-  }
-
-  const toolRunning = parts.some((part) => {
-    return part.type === 'tool' && toolStatus(part, streaming) === 'running'
-  })
-
-  if (toolRunning) {
-    return true
-  }
-
-  return false
+  return (
+    (live === true && parts.at(-1)?.type === 'thinking') ||
+    parts.some((part) => part.type === 'tool' && toolStatus(part, streaming) === 'running')
+  )
 })
 
-const pictures = computed(() => mediaImagesOf(props.media ?? []).length)
+const hasMedia = computed(() => (props.media ?? []).some((group) => group.images.length > 0))
 
 const title = computed(() => t('chat.steps.count', { count: props.parts.length }))
 </script>
@@ -65,5 +56,5 @@ const title = computed(() => t('chat.steps.count', { count: props.parts.length }
     </template>
   </ChatFold>
 
-  <ChatToolMedia v-if="pictures" :message-id="messageId" :media="media ?? []" />
+  <ChatToolMedia v-if="hasMedia" :message-id="messageId" :media="media ?? []" />
 </template>

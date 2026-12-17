@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { ChatApprovalDecision, ChatPart } from '../../../shared/chat/chat.js'
-import PCodeBlock from 'pxd/components/code-block'
 import { computed, shallowRef } from 'vue'
 import ITablerBrain from '~icons/tabler/brain'
 import { codemodeName } from '../../../shared/tools/codemode.js'
@@ -8,7 +7,6 @@ import { pictureToolOf } from '../../../shared/tools/generate-image.js'
 import { workerName } from '../../../shared/tools/worker.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
-import { prettyJson } from '../../utils/code-output.js'
 import ChatGeneratedImage from './ChatGeneratedImage.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 import ChatNestedCalls from './ChatNestedCalls.vue'
@@ -46,7 +44,7 @@ const headingOf = (part: ChatPart) => {
 const toolHeading = computed(() => headingOf(props.part))
 
 /** The ask the run is holding; the card renders in the tool part it names. */
-const approval = computed(() => chat.approval.value)
+const approval = computed(() => (props.streaming ? chat.approval.value : undefined))
 
 /** This row is the card, not the call: the answer arrives before the call has an output. */
 const pendingApproval = computed(() => heldForApproval(props.part, approval.value, props.streaming))
@@ -58,12 +56,6 @@ const approvalTitle = computed(() =>
         via: toolLabel(approval.value.via),
       })
     : t('chat.approval.title'),
-)
-
-const outputCode = computed(() =>
-  props.part.type === 'tool'
-    ? prettyJson(props.part.output ?? '')
-    : { text: '', language: undefined },
 )
 
 const noticeText = (part: NoticePart) => {
@@ -157,11 +149,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
       :input="part.input"
       :output="part.output"
       :expand="false"
-    >
-      <template v-if="part.output" #output>
-        <PCodeBlock :content="outputCode.text" :language="outputCode.language" copy-btn="hidden" />
-      </template>
-    </PToolCall>
+    />
   </template>
 
   <p v-else-if="part.type === 'notice'" class="text-sm text-foreground-secondary">

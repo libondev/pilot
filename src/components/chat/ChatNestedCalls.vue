@@ -64,8 +64,6 @@ const durationOf = (call: ChatNestedCall) => {
     variant="simple"
     :heading="toolLabel(part.name)"
     :status="toolStatus(part, streaming)"
-    :input="part.input"
-    :output="part.output"
     :expand="false"
   >
     <template #input>
