@@ -31,6 +31,7 @@ import ChatBackgroundProcesses from './ChatBackgroundProcesses.vue'
 import ChatComposer from './ChatComposer.vue'
 import ChatFileChanges from './ChatFileChanges.vue'
 import ChatImageChips from './ChatImageChips.vue'
+import ChatPromptText from './ChatPromptText.vue'
 import ChatReply from './ChatReply.vue'
 import ChatRollbackDialog from './ChatRollbackDialog.vue'
 import ChatRunPanels from './ChatRunPanels.vue'
@@ -453,8 +454,7 @@ onMounted(() => {
           <PBubble
             :role="isStreaming(item) ? 'assistant' : item.role"
             :variant="!isStreaming(item) && item.role === 'user' ? 'secondary' : 'ghost'"
-            class="min-h-[4.25rem] pbe-1"
-            :class="item.role === 'assistant' ? 'ps-1' : 'pe-1'"
+            class="min-h-[4.25rem] pbe-1 data-[role=assistant]:ps-1 data-[role=user]:pe-1"
           >
             <ChatReply v-if="hasReply(item)" v-bind="replyOf(item)" />
 
@@ -467,7 +467,7 @@ onMounted(() => {
             </div>
 
             <div v-else class="flex flex-col gap-1">
-              <template v-if="promptTextOf(item)">{{ promptTextOf(item) }}</template>
+              <ChatPromptText v-if="promptTextOf(item)" :text="promptTextOf(item)" />
 
               <ChatImageChips
                 v-if="imagesOf(item).length"
@@ -531,7 +531,7 @@ onMounted(() => {
                 </div>
 
                 <div
-                  class="flex min-h-6 min-w-0 max-w-full items-center gap-1 text-foreground-secondary -ms-0.75"
+                  class="flex min-h-6 min-w-0 max-w-full items-center gap-1 text-foreground-secondary [&>button:first-child]:-ms-0.75"
                 >
                   <template v-if="hasVariants(item)">
                     <PButton
