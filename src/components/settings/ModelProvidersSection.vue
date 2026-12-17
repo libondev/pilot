@@ -212,12 +212,7 @@ onMounted(() => {
                 @click="removing = { id: provider.id, name: provider.name }"
               />
 
-              <PTooltip
-                :content="testTitle(provider)"
-                position="top"
-                max-width="420"
-                content-class="whitespace-pre-wrap break-words"
-              >
+              <PTooltip :content="testTitle(provider)" position="top" max-width="420">
                 <PButton
                   icon-only
                   size="xs"
