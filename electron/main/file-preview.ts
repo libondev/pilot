@@ -1,4 +1,5 @@
 import type { FilePreviewResult } from '../../shared/files/file-preview.js'
+import { fetchOutputImage } from './chat-output-images.js'
 import { ipcMain, net, protocol, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { open, readFile, stat } from 'node:fs/promises'
@@ -189,4 +190,12 @@ export const registerFilePreview = () => {
   ipcMain.handle(ipcChannels.files.pickMany, () =>
     pickPaths({ properties: ['openFile', 'multiSelections'] }),
   )
+
+  ipcMain.handle(ipcChannels.files.fetchImage, async (_event, url: unknown) => {
+    if (typeof url !== 'string') {
+      return null
+    }
+
+    return (await fetchOutputImage(url).catch(() => undefined)) ?? null
+  })
 }

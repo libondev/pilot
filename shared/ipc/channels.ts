@@ -118,6 +118,7 @@ export const ipcChannels = {
     reveal: 'files:reveal',
     pick: 'files:pick',
     pickMany: 'files:pickMany',
+    fetchImage: 'files:fetchImage',
   },
   git: {
     changes: 'git:changes',

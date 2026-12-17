@@ -4,6 +4,7 @@ import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
 import type { ActionContext, ActionMessage, AppAction } from '../../actions/types.js'
+import type { ClipboardImages } from '../../composables/chat/attachments.js'
 import type { ChatAttachment } from '../../composables/chat/session.js'
 import type { ListOption, ListOptions } from 'pxd'
 import type { Component } from 'vue'
@@ -18,7 +19,6 @@ import ITablerCornerDownLeft from '~icons/tabler/corner-down-left'
 import ITablerFile from '~icons/tabler/file'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerHourglass from '~icons/tabler/hourglass'
-import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
 import ITablerPlus from '~icons/tabler/plus'
 import ITablerSend from '~icons/tabler/send'
@@ -26,6 +26,7 @@ import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerTool from '~icons/tabler/tool'
 import {
   chatImageBytesOf,
+  chatImageExtensionOf,
   maxChatImages,
   maxChatImagesTotalBytes,
   sameModel,
@@ -327,7 +328,7 @@ const onEditorKeydown = (event: KeyboardEvent) => {
   }
 }
 
-/** An Esc the suggest popover did not claim still reaches the composer, where it stops the run. */
+/** An Esc the suggest popover did not claim cancels editing a queued message. */
 const onComposerKeydown = (event: KeyboardEvent) => {
   if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) {
     return
@@ -342,14 +343,6 @@ const onComposerKeydown = (event: KeyboardEvent) => {
   if (composerEditing.value) {
     event.preventDefault()
     emit('cancelEdit')
-
-    return
-  }
-
-  // Focus sits in the box while a run streams, so Esc doubles as the stop button
-  if (chatStreaming.value || chatCompacting.value) {
-    event.preventDefault()
-    void chat.abort()
   }
 }
 
@@ -446,6 +439,42 @@ const attachImages = async (files: readonly File[]) => {
 }
 
 const attachNotice = shallowRef({ unreadable: 0, over: 0, total: false, duplicate: 0 })
+
+const attachClipboardImages = async (clipboard: ClipboardImages) => {
+  const files = [...clipboard.files]
+  let unreadable = clipboard.unreadable
+
+  for (const url of clipboard.urls) {
+    const image = await (api?.files.fetchImage(url).catch(() => null) ?? null)
+
+    if (!image) {
+      unreadable += 1
+      continue
+    }
+
+    const binary = atob(image.data)
+    const bytes = new Uint8Array(binary.length)
+
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index)
+    }
+
+    const extension = chatImageExtensionOf[image.mimeType] ?? 'png'
+
+    files.push(new File([bytes], image.name ?? `image.${extension}`, { type: image.mimeType }))
+  }
+
+  if (files.length) {
+    await attachImages(files)
+  }
+
+  if (unreadable) {
+    attachNotice.value = {
+      ...attachNotice.value,
+      unreadable: attachNotice.value.unreadable + unreadable,
+    }
+  }
+}
 const hookNotice = shallowRef('')
 
 // An action the composer runs without a model; its dialog, when it has one, is owned by the action.
@@ -529,15 +558,25 @@ const onPaste = (event: ClipboardEvent) => {
     return
   }
 
-  const files = clipboardImages(event.clipboardData)
+  const clipboard = clipboardImages(event.clipboardData)
 
-  if (!files.length) {
+  if (clipboard.files.length || clipboard.urls.length) {
+    event.preventDefault()
+    event.stopPropagation()
+    void attachClipboardImages(clipboard)
     return
   }
 
-  event.preventDefault()
-  event.stopPropagation()
-  void attachImages(files)
+  if (clipboard.unreadable) {
+    event.preventDefault()
+    event.stopPropagation()
+    attachNotice.value = {
+      unreadable: clipboard.unreadable,
+      over: 0,
+      total: false,
+      duplicate: 0,
+    }
+  }
 }
 
 /** A shipped command or skill is app copy, so its translated description wins over its own text. */
@@ -791,7 +830,7 @@ const mainButtonTitle = computed(() => {
   }
 
   if (mainIsStop.value) {
-    return t('chat.stopShortcut')
+    return t('chat.stop')
   }
 
   if (chatStreaming.value && hasContent.value) {

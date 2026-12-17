@@ -241,6 +241,8 @@ const api: ElectronApi = {
     reveal: (path: string) => invoke<void>(ipcChannels.files.reveal, path),
     pick: () => invoke<string>(ipcChannels.files.pick),
     pickMany: () => invoke<string[]>(ipcChannels.files.pickMany),
+    fetchImage: (url: string) =>
+      invoke<ChatImage | null>(ipcChannels.files.fetchImage, url),
   },
   git: {
     changes: (containerId: string) =>

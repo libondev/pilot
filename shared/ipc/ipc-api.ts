@@ -253,6 +253,8 @@ export type ElectronApi = {
     reveal: (path: string) => Promise<void>
     pick: () => Promise<string>
     pickMany: () => Promise<string[]>
+    /** Downloads a picture whose clipboard markup pointed at a remote URL. */
+    fetchImage: (url: string) => Promise<ChatImage | null>
   }
   git: {
     /** Every changed file of the container's roots, grouped per root, as HEAD sees the worktree. */

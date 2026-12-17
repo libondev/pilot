@@ -87,15 +87,125 @@ const imageOf = async (file: File): Promise<ChatImage | undefined> => {
   }
 }
 
-/** The formats every provider takes as-is, which are also the ones the canvas can decode. */
-export const isAttachableImage = (file: File) => isChatImageMimeType(file.type)
+const extensionMimes: Record<string, string> = {
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  gif: 'image/gif',
+  jpeg: 'image/jpeg',
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+}
 
-export const clipboardImages = (data: DataTransfer | null): File[] =>
-  Array.from(data?.items ?? []).flatMap((item) => {
+const imageMimeOf = (file: File) => {
+  const declared = file.type.toLowerCase()
+
+  if (declared.startsWith('image/')) {
+    return declared === 'image/svg+xml' ? undefined : declared
+  }
+
+  const extension = /\.([^.]+)$/.exec(file.name)?.[1]?.toLowerCase()
+
+  return extension ? extensionMimes[extension] : undefined
+}
+
+/** A raster image the canvas can decode and re-encode; the provider list is what needs no re-encode. */
+export const isAttachableImage = (file: File) => imageMimeOf(file) !== undefined
+
+export type ClipboardImages = {
+  files: File[]
+  urls: string[]
+  unreadable: number
+}
+
+const bytesOfDataUrl = (source: string): { bytes: Uint8Array; mimeType: string } | undefined => {
+  const match = /^data:(image\/[a-z0-9.+-]+)(;base64)?,(.*)$/is.exec(source.trim())
+
+  if (!match || match[1].toLowerCase() === 'image/svg+xml') {
+    return undefined
+  }
+
+  const mimeType = match[1].toLowerCase()
+
+  try {
+    if (match[2]) {
+      const binary = atob(match[3].replace(/\s+/g, ''))
+      const bytes = new Uint8Array(binary.length)
+
+      for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index)
+      }
+
+      return { bytes, mimeType }
+    }
+
+    return { bytes: new TextEncoder().encode(decodeURIComponent(match[3])), mimeType }
+  } catch {
+    return undefined
+  }
+}
+
+const fileOfDataUrl = (source: string): File | undefined => {
+  const parsed = bytesOfDataUrl(source)
+
+  if (!parsed) {
+    return undefined
+  }
+
+  const extension =
+    parsed.mimeType === 'image/jpeg' ? 'jpg' : (parsed.mimeType.split('/')[1]?.split('+')[0] ?? 'png')
+  const buffer = new ArrayBuffer(parsed.bytes.byteLength)
+  new Uint8Array(buffer).set(parsed.bytes)
+  const file = new File([buffer], `image.${extension}`, { type: parsed.mimeType })
+
+  return isAttachableImage(file) ? file : undefined
+}
+
+/** An image copied as markup (a selected <img>, not a bitmap) arrives as HTML with a data or remote source. */
+const htmlImagesOf = (data: DataTransfer | null): ClipboardImages => {
+  const empty: ClipboardImages = { files: [], urls: [], unreadable: 0 }
+  const html = data?.getData('text/html') ?? ''
+
+  if (!/<img[\s>]/i.test(html)) {
+    return empty
+  }
+
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+
+  if ((doc.body?.textContent ?? '').trim()) {
+    return empty
+  }
+
+  const images: ClipboardImages = { files: [], urls: [], unreadable: 0 }
+
+  for (const image of Array.from(doc.querySelectorAll('img'))) {
+    const source = image.getAttribute('src')?.trim() ?? ''
+    const file = source ? fileOfDataUrl(source) : undefined
+
+    if (file) {
+      images.files.push(file)
+    } else if (/^https?:\/\//i.test(source)) {
+      images.urls.push(source)
+    } else {
+      images.unreadable += 1
+    }
+  }
+
+  return images
+}
+
+export const clipboardImages = (data: DataTransfer | null): ClipboardImages => {
+  const items = Array.from(data?.items ?? []).flatMap((item) => {
     const file = item.kind === 'file' ? item.getAsFile() : null
 
     return file && isAttachableImage(file) ? [file] : []
   })
+  const files = items.length
+    ? items
+    : Array.from(data?.files ?? []).filter(isAttachableImage)
+
+  return files.length ? { files, urls: [], unreadable: 0 } : htmlImagesOf(data)
+}
 
 /** `dropped` counts the files that could not be decoded. */
 type ReadImagesResult = { images: ChatImage[]; dropped: number }
