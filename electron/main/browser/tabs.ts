@@ -459,7 +459,7 @@ const guardContents = (tab: Tab) => {
       overrideBrowserWindowOptions: {
         width: popupViewport.width,
         height: popupViewport.height,
-        minWidth: 420,
+        minWidth: 375,
         minHeight: 480,
         show: true,
         title: 'Pilot browser',

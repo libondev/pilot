@@ -373,7 +373,7 @@ async function createWindow() {
     show: false,
     // Windows paints uncovered pixels with this, so it follows the title bar instead of white
     backgroundColor: chrome.backgroundColor,
-    minWidth: 420,
+    minWidth: 375,
     minHeight: 667,
     webPreferences,
   }
