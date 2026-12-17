@@ -10,8 +10,6 @@ import { electronApi } from '../../ipc/electron-api.js'
 import ChatSearch from './ChatSearch.vue'
 import ConversationBar from './ConversationBar.vue'
 
-defineProps<{ inSettings: boolean }>()
-
 const route = useRoute()
 const router = useRouter()
 
@@ -113,22 +111,6 @@ onMounted(syncChromeColors)
     </PButton>
 
     <PThemeSwitcher variant="ghost" data-press-ok @toggle="syncChromeColors" />
-
-    <PLinkButton v-if="inSettings" icon-only :href="newChatPath" variant="ghost" data-press-ok>
-      <ITablerHome />
-    </PLinkButton>
-
-    <PLinkButton
-      v-else
-      icon-only
-      href="/settings"
-      variant="ghost"
-      data-press-ok
-      :aria-label="$t('sidebar.settings')"
-      :title="$t('sidebar.settings')"
-    >
-      <ITablerSettings />
-    </PLinkButton>
   </header>
 </template>
 
@@ -145,6 +127,10 @@ onMounted(syncChromeColors)
 
 .app-header button,
 .app-header a {
+  -webkit-app-region: no-drag;
+}
+
+.app-header .header-session-title {
   -webkit-app-region: no-drag;
 }
 </style>

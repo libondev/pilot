@@ -7,11 +7,13 @@ import ITablerArchive from '~icons/tabler/archive'
 import ITablerArchiveOff from '~icons/tabler/archive-off'
 import ITablerChartBar from '~icons/tabler/chart-bar'
 import ITablerFolder from '~icons/tabler/folder'
+import ITablerFolderMinus from '~icons/tabler/folder-minus'
 import ITablerFolderPlus from '~icons/tabler/folder-plus'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPin from '~icons/tabler/pin'
 import ITablerPinnedOff from '~icons/tabler/pinned-off'
 import ITablerPlusFilled from '~icons/tabler/plus-filled'
+import ITablerSettings from '~icons/tabler/settings'
 import ITablerTrash from '~icons/tabler/trash'
 import ITablerUsersGroup from '~icons/tabler/users-group'
 import { isWorkspaceFile } from '../../../shared/chat/chat.js'
@@ -283,7 +285,7 @@ const menuOptions = computed<ListOptionEntry[]>(() => {
         ...container.roots.map((root, index) => ({
           label: t('chat.removeWorkspaceRoot', { name: rootLabel(root) }),
           value: `root:${index}`,
-          icon: markRaw(ITablerFolder),
+          icon: markRaw(ITablerFolderMinus),
         })),
       )
     }
@@ -453,9 +455,9 @@ const confirmMenu = () => {
 
       <PButton
         full-width
+        align="left"
         variant="ghost"
         data-press-ok
-        class="justify-start"
         :aria-label="t('chat.usage')"
         @click="openUsage()"
       >
@@ -464,6 +466,18 @@ const confirmMenu = () => {
         </template>
         {{ t('chat.usage') }}
       </PButton>
+
+      <PLinkButton
+        full-width
+        variant="ghost"
+        data-press-ok
+        href="/settings"
+        :text="t('sidebar.settings')"
+      >
+        <template #prefix>
+          <ITablerSettings />
+        </template>
+      </PLinkButton>
     </div>
 
     <div class="flex items-center gap-0.5 px-2 pbs-2">
