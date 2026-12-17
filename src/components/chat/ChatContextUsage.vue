@@ -12,7 +12,17 @@ const { t, n } = useI18n()
 const { chat: activeChat } = useChatSessionContext()
 const { panel } = usePanesContext()
 
-const { limit, estimated, used, percent, breakdown, output, cachePercent, cost, loadCatalogCosts } =
+const {
+  limit,
+  estimated,
+  used,
+  percent,
+  breakdown,
+  output,
+  cachePercentText,
+  cost,
+  loadCatalogCosts,
+} =
   useChatContext(
     () => activeChat.value?.session,
     () => chatCatalog.value.models,
@@ -52,8 +62,6 @@ const data = computed(() =>
   ].filter((segment) => segment.tokens > 0),
 )
 
-const cacheHitRate = computed(() => cachePercent.value?.toFixed(1))
-
 const canReview = computed(() => (activeChat.value?.session.messages.length ?? 0) > 0)
 
 // Opening the page beside the popover would leave the popover hanging over it
@@ -86,8 +94,8 @@ const openDetails = () => {
     <template v-if="limit" #content>
       <div>{{ contextText }}</div>
 
-      <div v-if="cacheHitRate" class="text-foreground-secondary">
-        {{ t('chat.cacheHitRate', { percent: cacheHitRate }) }}
+      <div v-if="cachePercentText" class="text-foreground-secondary">
+        {{ t('chat.cacheHitRate', { percent: cachePercentText }) }}
       </div>
 
       <div v-if="cost > 0" class="text-foreground-secondary">

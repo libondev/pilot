@@ -89,6 +89,36 @@ describe('useChatContext', () => {
     expect(ctx.cost.value).toBeGreaterThan(0)
   })
 
+  it('shows extra precision instead of rounding a near-full cache rate to 100.0', () => {
+    const nearFull: ChatUsage = {
+      input: 100,
+      cacheRead: 999_900,
+      cacheWrite: 0,
+      output: 0,
+      totalTokens: 1_000_000,
+      totals: { input: 100, cacheRead: 999_900, cacheWrite: 0, output: 0 },
+    }
+    const exact: ChatUsage = {
+      input: 0,
+      cacheRead: 1_000_000,
+      cacheWrite: 0,
+      output: 0,
+      totalTokens: 1_000_000,
+      totals: { input: 0, cacheRead: 1_000_000, cacheWrite: 0, output: 0 },
+    }
+    const ctxOf = (usage: ChatUsage) =>
+      useChatContext(
+        () => ({
+          model: modelRef,
+          messages: [{ seq: 1, createdAt: '2026-01-01T00:00:00.000Z', model: modelRef, usage }],
+        }),
+        () => models,
+      )
+
+    expect(ctxOf(nearFull).cachePercentText.value).toBe('99.9')
+    expect(ctxOf(exact).cachePercentText.value).toBe('100.0')
+  })
+
   it('still falls back to the compaction estimate when no reply after the cut measured a prompt', () => {
     const ctx = useChatContext(
       () => ({

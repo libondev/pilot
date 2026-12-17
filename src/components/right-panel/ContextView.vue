@@ -40,7 +40,7 @@ const failure = shallowRef('')
 const session = computed(() => state.value?.session)
 const messages = computed(() => session.value?.messages ?? [])
 
-const { limit, used, percent, usage, cachePercent, cost, loadCatalogCosts, estimated } =
+const { limit, used, percent, usage, cachePercentText, cost, loadCatalogCosts, estimated } =
   useChatContext(
     () => session.value,
     () => chatCatalog.value.models,
@@ -207,10 +207,10 @@ const overview = computed<Stat[]>(() => {
     },
   ]
 
-  if (!isNil(cachePercent.value)) {
+  if (!isNil(cachePercentText.value)) {
     stats.push({
       label: t('rightPanel.context.cacheHit'),
-      value: `${cachePercent.value.toFixed(1)}%`,
+      value: `${cachePercentText.value}%`,
     })
   }
 

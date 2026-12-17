@@ -131,6 +131,13 @@ export const useChatContext = (
     return (totals.cacheRead / prompt) * 100
   })
 
+  const cachePercentText = computed(() => {
+    const value = cachePercent.value
+
+    // Truncated to one decimal, so a below-100 hit rate never reads as 100.0
+    return value === undefined ? undefined : (Math.floor(value * 10 + 1e-9) / 10).toFixed(1)
+  })
+
   // Each reply remembers the model that wrote it, so a conversation that switched models is priced
   // per reply. A saved price wins, else the catalog.
   const catalogCosts = shallowRef(new Map<string, ModelCostRates>())
@@ -232,6 +239,7 @@ export const useChatContext = (
     breakdown: computed(() => usage.value?.context ?? emptyContext()),
     output,
     cachePercent,
+    cachePercentText,
     cost,
     loadCatalogCosts,
     estimated,
