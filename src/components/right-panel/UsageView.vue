@@ -75,12 +75,13 @@ const graphData = computed(() => {
 // the busiest day: any day with a chat is coloured, the busiest gets the darkest shade.
 const graphColors = computed(() => {
   const busiest = graphData.value.reduce((max, entry) => Math.max(max, entry.count), 1)
-  const steps = 4
+  const steps = 5
   const colors: Record<string, string> = { 0: 'var(--color-gray-alpha-200)' }
   const palette = [
-    'var(--color-green-400)',
     'var(--color-green-500)',
+    'var(--color-green-600)',
     'var(--color-green-700)',
+    'var(--color-green-800)',
     'var(--color-green-900)',
   ]
 
@@ -131,12 +132,12 @@ onMounted(load)
       content-class="p-4 pbe-12"
       fader-direction="vertical"
     >
-      <div class="space-y-5">
-        <div class="max-w-[480px] mx-auto">
+      <div class="space-y-4 pbs-2">
+        <div class="max-w-124 mx-auto">
           <PSegmented v-model="range" full-width size="sm" :options="rangeOptions" />
         </div>
 
-        <dl class="max-w-[480px] mx-auto grid grid-cols-3 gap-4 text-xs">
+        <dl class="max-w-120 mx-auto grid grid-cols-3 gap-4 text-xs">
           <div>
             <dt class="text-foreground-secondary">{{ t('rightPanel.usage.totalCost') }}</dt>
             <dd class="tabular-nums text-sm text-foreground">{{ n(totalCost, 'cost') }}</dd>
@@ -152,7 +153,7 @@ onMounted(load)
         </dl>
 
         <section>
-          <h2 class="mbe-2 text-center text-xs text-foreground-secondary">
+          <h2 class="mbe-2 max-w-120 mx-auto text-xs text-foreground-secondary">
             {{ t('rightPanel.usage.activity') }}
           </h2>
           <!-- The graph sizes itself; its tooltip is absolutely positioned and clipped by any scroll
@@ -172,8 +173,8 @@ onMounted(load)
           </div>
         </section>
 
-        <section v-if="selectedDay || leaderboard.length">
-          <h2 class="mbe-2 flex items-center justify-center gap-2 text-xs text-foreground-secondary">
+        <section v-if="selectedDay || leaderboard.length" class="max-w-120 mx-auto">
+          <h2 class="mbe-2 flex items-center gap-2 text-xs text-foreground-secondary">
             <span>{{ t('rightPanel.usage.leaderboard') }}</span>
             <span v-if="selectedDay" class="tabular-nums text-foreground">
               {{ selectedDay }}
@@ -188,11 +189,11 @@ onMounted(load)
             </button>
           </h2>
 
-          <ol class="max-w-[480px] mx-auto flex flex-col gap-1">
+          <ol class="max-w-120 mx-auto flex flex-col gap-1">
             <li
               v-for="(entry, index) in leaderboard"
               :key="entry.id"
-              class="flex items-center gap-2 rounded-md px-1 py-1 text-xs cursor-pointer hover:bg-background-hover"
+              class="flex items-center gap-2 rounded-md py-1 px-1.5 text-xs cursor-pointer hover:bg-background-hover"
               @click="openSession(entry.id, entry.title)"
             >
               <span class="w-4 shrink-0 text-right tabular-nums text-foreground-secondary">
