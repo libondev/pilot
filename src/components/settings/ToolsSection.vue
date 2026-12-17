@@ -411,6 +411,12 @@ const revoke = (rule: ApprovalRule) => {
         >
           <template #default="{ labelId }">
             <div class="flex items-center gap-2">
+              <PSwitch
+                :model-value="appSettings.toolsAutoTitles"
+                :aria-labelledby="labelId"
+                @change="setAutoTitles"
+              />
+
               <PSelect
                 class="w-40"
                 filterable
@@ -420,12 +426,6 @@ const revoke = (rule: ApprovalRule) => {
                 :model-value="titleModelValue"
                 :options="modelOptions"
                 @update:model-value="(value) => setModelSetting('toolsTitleModel', value)"
-              />
-
-              <PSwitch
-                :model-value="appSettings.toolsAutoTitles"
-                :aria-labelledby="labelId"
-                @change="setAutoTitles"
               />
             </div>
           </template>
@@ -437,6 +437,12 @@ const revoke = (rule: ApprovalRule) => {
         >
           <template #default="{ labelId }">
             <div class="flex items-center gap-2">
+              <PSwitch
+                :model-value="appSettings.toolsFollowUpSuggestions"
+                :aria-labelledby="labelId"
+                @change="setFollowUpSuggestions"
+              />
+
               <PSelect
                 class="w-40"
                 filterable
@@ -446,12 +452,6 @@ const revoke = (rule: ApprovalRule) => {
                 :model-value="suggestionModelValue"
                 :options="modelOptions"
                 @update:model-value="(value) => setModelSetting('toolsSuggestionModel', value)"
-              />
-
-              <PSwitch
-                :model-value="appSettings.toolsFollowUpSuggestions"
-                :aria-labelledby="labelId"
-                @change="setFollowUpSuggestions"
               />
             </div>
           </template>
@@ -510,82 +510,87 @@ const revoke = (rule: ApprovalRule) => {
       </div>
     </div>
 
-    <div class="divide-y rounded-lg border bg-background-100">
-      <SettingRow
-        :label="t('settings.tools.advisorTurns.label')"
-        :hint="t('settings.tools.advisorTurns.hint')"
-      >
-        <template #default="{ labelId }">
-          <PInputNumber
-            :model-value="appSettings.toolsAdvisorTurns"
-            :min="advisorTurnsBounds.min"
-            :max="advisorTurnsBounds.max"
-            class="w-40"
-            :aria-labelledby="labelId"
-            @change="setAdvisorTurns"
-          />
-        </template>
-      </SettingRow>
-      <SettingRow
-        :label="t('settings.tools.limitsEnabled.label')"
-        :hint="t('settings.tools.limitsEnabled.hint')"
-      >
-        <template #default="{ labelId }">
-          <PSwitch
-            :model-value="appSettings.toolLimitsEnabled"
-            :aria-labelledby="labelId"
-            @change="setToolLimitsEnabled"
-          />
-        </template>
-      </SettingRow>
-      <SettingRow
-        :label="t('settings.tools.maxRounds.label')"
-        :hint="t('settings.tools.maxRounds.hint')"
-      >
-        <template #default="{ labelId }">
-          <PInputNumber
-            :model-value="appSettings.toolMaxRounds"
-            :min="toolLimitBounds.maxRounds.min"
-            :max="toolLimitBounds.maxRounds.max"
-            :disabled="!appSettings.toolLimitsEnabled"
-            class="w-40"
-            :aria-labelledby="labelId"
-            @change="(value) => setToolLimit('toolMaxRounds', value)"
-          />
-        </template>
-      </SettingRow>
-      <SettingRow
-        :label="t('settings.tools.maxCalls.label')"
-        :hint="t('settings.tools.maxCalls.hint')"
-      >
-        <template #default="{ labelId }">
-          <PInputNumber
-            :model-value="appSettings.toolMaxCalls"
-            :min="toolLimitBounds.maxCalls.min"
-            :max="toolLimitBounds.maxCalls.max"
-            :disabled="!appSettings.toolLimitsEnabled"
-            class="w-40"
-            :aria-labelledby="labelId"
-            @change="(value) => setToolLimit('toolMaxCalls', value)"
-          />
-        </template>
-      </SettingRow>
-      <SettingRow
-        :label="t('settings.tools.maxExtensions.label')"
-        :hint="t('settings.tools.maxExtensions.hint')"
-      >
-        <template #default="{ labelId }">
-          <PInputNumber
-            :model-value="appSettings.toolMaxExtensions"
-            :min="toolLimitBounds.maxExtensions.min"
-            :max="toolLimitBounds.maxExtensions.max"
-            :disabled="!appSettings.toolLimitsEnabled"
-            class="w-40"
-            :aria-labelledby="labelId"
-            @change="(value) => setToolLimit('toolMaxExtensions', value)"
-          />
-        </template>
-      </SettingRow>
+    <div class="space-y-2">
+      <h3 class="text-xs text-foreground-secondary">
+        {{ t('settings.tools.budget.title') }}
+      </h3>
+
+      <div class="divide-y rounded-lg border bg-background-100">
+        <SettingRow
+          :label="t('settings.tools.limitsEnabled.label')"
+        >
+          <template #default="{ labelId }">
+            <PSwitch
+              :model-value="appSettings.toolLimitsEnabled"
+              :aria-labelledby="labelId"
+              @change="setToolLimitsEnabled"
+            />
+          </template>
+        </SettingRow>
+        <SettingRow
+          :label="t('settings.tools.maxRounds.label')"
+          :hint="t('settings.tools.maxRounds.hint')"
+        >
+          <template #default="{ labelId }">
+            <PInputNumber
+              :model-value="appSettings.toolMaxRounds"
+              :min="toolLimitBounds.maxRounds.min"
+              :max="toolLimitBounds.maxRounds.max"
+              :disabled="!appSettings.toolLimitsEnabled"
+              class="w-40"
+              :aria-labelledby="labelId"
+              @change="(value) => setToolLimit('toolMaxRounds', value)"
+            />
+          </template>
+        </SettingRow>
+        <SettingRow
+          :label="t('settings.tools.maxCalls.label')"
+          :hint="t('settings.tools.maxCalls.hint')"
+        >
+          <template #default="{ labelId }">
+            <PInputNumber
+              :model-value="appSettings.toolMaxCalls"
+              :min="toolLimitBounds.maxCalls.min"
+              :max="toolLimitBounds.maxCalls.max"
+              :disabled="!appSettings.toolLimitsEnabled"
+              class="w-40"
+              :aria-labelledby="labelId"
+              @change="(value) => setToolLimit('toolMaxCalls', value)"
+            />
+          </template>
+        </SettingRow>
+        <SettingRow
+          :label="t('settings.tools.maxExtensions.label')"
+          :hint="t('settings.tools.maxExtensions.hint')"
+        >
+          <template #default="{ labelId }">
+            <PInputNumber
+              :model-value="appSettings.toolMaxExtensions"
+              :min="toolLimitBounds.maxExtensions.min"
+              :max="toolLimitBounds.maxExtensions.max"
+              :disabled="!appSettings.toolLimitsEnabled"
+              class="w-40"
+              :aria-labelledby="labelId"
+              @change="(value) => setToolLimit('toolMaxExtensions', value)"
+            />
+          </template>
+        </SettingRow>
+        <SettingRow
+          :label="t('settings.tools.advisorTurns.label')"
+          :hint="t('settings.tools.advisorTurns.hint')"
+        >
+          <template #default="{ labelId }">
+            <PInputNumber
+              :model-value="appSettings.toolsAdvisorTurns"
+              :min="advisorTurnsBounds.min"
+              :max="advisorTurnsBounds.max"
+              class="w-40"
+              :aria-labelledby="labelId"
+              @change="setAdvisorTurns"
+            />
+          </template>
+        </SettingRow>
+      </div>
     </div>
 
     <div class="space-y-2">
