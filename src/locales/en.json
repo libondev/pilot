@@ -145,6 +145,10 @@
       "more": "+{count} more",
       "less": "Show less"
     },
+    "prompt": {
+      "more": "Show more",
+      "less": "Show less"
+    },
     "nested": {
       "calls": "{count} nested call | {count} nested calls",
       "status": {
@@ -165,7 +169,7 @@
         "deleted": "Deleted"
       }
     },
-    "stopShortcut": "Stop (Esc)",
+    "stop": "Stop",
     "queueShortcut": "Queue message ({mod}+Enter to send now)",
     "stoppingThought": "Waiting for the thought to finish; click to stop now",
     "hint": {
@@ -1105,6 +1109,9 @@
       "models": {
         "title": "Feature models"
       },
+      "budget": {
+        "title": "Advisor and tool budget"
+      },
       "autoTitles": {
         "label": "Auto title",
         "hint": "Adds one short model request per new chat; a title you rename is never overwritten."
@@ -1151,7 +1158,6 @@
       "upFrontNote": "{count} tools are always loaded. Past about {limit} schemas a model starts to pick worse, so moving the ones you rarely use to delayed usually helps.",
       "locked": "Required by Pilot itself, so it is always available and cannot be turned off.",
       "limitsEnabled": {
-        "hint": "Off, the three numbers below stop applying and a run never pauses to ask whether to continue.",
         "label": "Limit the tool budget"
       },
       "maxCalls": {

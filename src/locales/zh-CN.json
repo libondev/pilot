@@ -61,7 +61,7 @@
     "unpinWorkspace": "取消置顶",
     "removeWorkspace": "移除工作区",
     "removeWorkspaceHint": "从侧边栏移除该工作区，其中的对话会移到「默认工作区」",
-    "addWorkspaceRoot": "添加文件夹到工作区…",
+    "addWorkspaceRoot": "添加文件夹到工作区",
     "removeWorkspaceRoot": "移除「{name}」",
     "removeWorkspaceRootConfirm": "移除",
     "removeWorkspaceRootTitle": "从工作区移除「{name}」？",
@@ -145,6 +145,10 @@
       "more": "还有 {count} 条",
       "less": "收起"
     },
+    "prompt": {
+      "more": "展开",
+      "less": "收起"
+    },
     "nested": {
       "calls": "{count} 次嵌套调用",
       "status": {
@@ -165,7 +169,7 @@
         "deleted": "删除"
       }
     },
-    "stopShortcut": "停止生成（Esc）",
+    "stop": "停止生成",
     "queueShortcut": "排队发送（{mod}+Enter 立即发送）",
     "stoppingThought": "正在等待思考结束，点击立即停止",
     "hint": {
@@ -1018,7 +1022,7 @@
     },
     "preview": "预览文件",
     "refresh": "重新读取磁盘上的文件",
-    "search": "搜索设置…",
+    "search": "搜索设置",
     "searchEmpty": "没有匹配的设置项",
     "sources": {
       "cancel": "取消",
@@ -1105,6 +1109,9 @@
       "models": {
         "title": "功能模型"
       },
+      "budget": {
+        "title": "顾问与工具预算"
+      },
       "autoTitles": {
         "label": "自动生成标题",
         "hint": "每个新会话多一次短模型请求；你手动改过的标题不会被覆盖。"
@@ -1151,7 +1158,6 @@
       "upFrontNote": "{count} 个工具总是加载。声明超过 {limit} 个时模型更容易选错，把不常用的改成延迟通常更好",
       "locked": "Pilot 运行所必需，始终可用，不能关闭",
       "limitsEnabled": {
-        "hint": "关闭后下面三个数值都不再生效，运行不会暂停询问是否继续",
         "label": "限制工具预算"
       },
       "maxCalls": {
@@ -1278,7 +1284,7 @@
     }
   },
   "sidebar": {
-    "settings": "设置"
+    "settings": "应用设置"
   },
   "browser": {
     "address": "地址",
@@ -1293,7 +1299,7 @@
   "tools": {
     "pilot_config": {
       "description": "读写 Pilot 自身的设置、斜杠命令与 MCP 服务",
-      "label": "配置"
+      "label": "应用配置"
     },
     "web_browser": {
       "description": "打开并操作 Pilot 内置的浏览器",
@@ -1301,7 +1307,7 @@
     },
     "pilot_ui": {
       "description": "查看 Pilot 自身窗口上的控件，并通过控件修改设置",
-      "label": "界面操作"
+      "label": "操作界面"
     },
     "ask_user": {
       "description": "需要做决定时暂停并显示一份问卷",
@@ -1333,7 +1339,7 @@
     },
     "ls": {
       "description": "显示某个目录下的条目",
-      "label": "列出目录"
+      "label": "目录"
     },
     "explore": {
       "description": "在独立的上下文里搜索和阅读代码，只返回结论",
