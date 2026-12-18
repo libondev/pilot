@@ -22,6 +22,7 @@
   "scripts": {
     "dev": "vp dev",
     "test": "vp test run",
+    "debug": "DEBUG_MODE=true vp dev",
     "build:app": "vp pack && vp build",
     "build": "pnpm build:app && electron-builder",
     "release": "pnpm build:app && electron-builder --publish always",
