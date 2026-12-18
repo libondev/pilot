@@ -37,6 +37,7 @@ import {
   containerOf,
   containerValue,
   isPinned,
+  pinToTop,
   sessionOf,
   sessionValue,
   togglePinned,
@@ -267,6 +268,14 @@ const menuOptions = computed<ListOptionEntry[]>(() => {
   if (container.kind !== 'default') {
     const pinned = isPinned(container.id)
 
+    if (pinned) {
+      entries.push({
+        label: t('chat.repinWorkspace'),
+        value: 'repin',
+        icon: markRaw(ITablerPin),
+      })
+    }
+
     entries.push(
       {
         label: pinned ? t('chat.unpinWorkspace') : t('chat.pinWorkspace'),
@@ -404,6 +413,11 @@ const runMenuAction = (value: unknown) => {
 
   if (value === 'new-session' && container) {
     void router.push({ path: '/', query: { container: container.id } })
+    return
+  }
+
+  if (value === 'repin' && container) {
+    pinToTop(container.id)
     return
   }
 
@@ -560,7 +574,7 @@ const confirmMenu = () => {
             :is="statusMarkOf(node.value)?.icon"
             :class="statusMarkOf(node.value)?.class"
             :title="statusTitleOf(node.value)"
-            class="size-em"
+            class="size-em mbs-0.5"
           />
         </template>
 
@@ -623,12 +637,7 @@ const confirmMenu = () => {
           </div>
         </div>
 
-        <PList
-          v-else
-          class="sm:w-56 max-h-68 rounded-inherit"
-          :options="menuOptions"
-          @update:model-value="runMenuAction"
-        />
+        <PList v-else class="sm:w-56" :options="menuOptions" @update:model-value="runMenuAction" />
       </template>
     </PPopover>
 

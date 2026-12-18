@@ -44,6 +44,12 @@ const pinnedRank = (id: string) => {
 
 export const isPinned = (id: string) => pinnedRank(id) !== Number.MAX_SAFE_INTEGER
 
+export const pinToTop = (id: string) =>
+  void setSetting('pinnedWorkspaces', [
+    id,
+    ...appSettings.value.pinnedWorkspaces.filter((entry) => entry !== id),
+  ])
+
 export const togglePinned = (id: string) =>
   void setSetting(
     'pinnedWorkspaces',
