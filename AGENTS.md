@@ -4,24 +4,21 @@ This is a brand-new project in rapid iteration: do not write any compatibility c
 
 ## PXD docs
 
-Index: <https://pxd.libondev.cn/llms.txt>. Any page is also raw Markdown: append `.md` to its URL. Before using a PXD component, read its page — `/components/<name>.md`, for example <https://pxd.libondev.cn/components/button.md> — and take its props, slots, events and methods from the tables; do not guess prop names.
+Read `/components/<name>.md` from the index <https://pxd.libondev.cn/llms.txt> before using a PXD component; take props, slots, events and methods from the tables, never guess names.
 
 ## i18n
 
-Every user-facing string goes through `$t('key')` (or `useI18n()` when a component needs `locale`, `d` or `n`); messages live in `src/locales/*.json`. Add a key to `en.json` and to every other catalog in the same change - `en` is the source language.
+Every user-facing string goes through `$t('key')` (or `useI18n()` when a component needs `locale`, `d` or `n`); add the key to `en.json` and every other catalog in `src/locales/*.json` in the same change.
 
-Hint text (`InfoHint`, `*.hint`, section hints) follows the Comments rule: it earns its place by saying what the screen cannot show - a hidden mechanic, a side effect, a constraint, or where a value is also read. Do not explain how the feature exists (files, frontmatter keys, field placement) or restate the label; that belongs in a manual, not a hint.
-
-- Keep: "Editing an agent reaches new chats only."
-- Drop: "Agents are markdown files in ~/.agents/agents ...; the frontmatter carries the name, description, model, tools and skills."
+Hint copy (`InfoHint`, `*.hint`, section hints) follows the Comments rule: say what the screen cannot show - a hidden mechanic, a side effect, a constraint, or where a value is also read. Never restate the label or explain files, frontmatter keys or field placement.
 
 ## IPC payloads
 
-`window.electronAPI` arguments are structure-cloned, and a clone cannot copy a Proxy. State read from a deep `ref`, `reactive`, or props holding one is a Proxy, so unwrap object payloads with `plain()` from `src/ipc/plain.ts` at the call site; an object literal built in the same expression is already plain, and a value from `shallowRef` is too. A missed unwrap throws "An object could not be cloned." in the renderer before the main process sees the call, so a missing main-process log is the symptom.
+`window.electronAPI` arguments are structure-cloned, and a clone cannot copy a Proxy. State read from a deep `ref`, `reactive`, or props holding one is a Proxy, so unwrap object payloads with `plain()` from `shared/ipc/plain.ts` at the call site; an object literal built in the same expression is already plain, and a value from `shallowRef` is too. A missed unwrap throws "An object could not be cloned." in the renderer before the main process sees the call, so a missing main-process log is the symptom.
 
 ## Agent bridge (`pilot_ui`)
 
-`createAgent` runs in the renderer (`src/ipc/agent-bridge.ts`); the model reaches it through `pilot_ui` in `electron/main/tools/pilot-ui.ts`. The gate is `stepIsAllowed` in `src/ipc/agent-policy.ts`.
+The renderer bridge (`src/ipc/agent-bridge.ts`) is reached through `pilot_ui` (`electron/main/tools/pilot-ui.ts`) and gated by `stepIsAllowed` (`src/ipc/agent-policy.ts`).
 
 - `setValue` writes on the settings page, or on an element marked `data-press-ok`. A config write that does not need the UI belongs in `pilot_config`.
 - `press` runs only on a button inside `data-press-ok`; a button inside `data-agent-hidden` stays out of reach even if marked.
@@ -35,9 +32,9 @@ Use `shallowRef` as the default for reactive state. Use `ref` only when deep rea
 
 ## Conditions
 
-A branch pair tests the positive case: `if (ready) { ... } else { ... }`, never `if (!ready) { ... } else { ... }`; `v-if` / `v-else` follows the same rule.
+Branch on the positive case so the normal path reads first: `if (ready) { ... } else { ... }`, never `if (!ready) { ... } else { ... }`; `v-if` / `v-else` follows the same rule.
 
-A conditional expression makes one choice: `a ? b : c`. When a branch needs a condition of its own, write an if/else chain (early returns in a helper), a `switch`, or a lookup table; in a template, move it into a computed. Never `a ? b : c ? d : e`.
+One ternary picks one value; when a branch needs a condition of its own, use an if/else chain, `switch`, lookup table, or a computed in templates. Never nest ternaries.
 
 ## Comments
 
