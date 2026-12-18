@@ -14,7 +14,14 @@ import {
   readFile as fsReadFile,
   writeFile as fsWriteFile,
 } from 'node:fs/promises'
-import { fuzzyMatchNote, normalizeEditArgs, rewriteEditError } from './edit-diagnostics.js'
+import type { IndentationRepair } from './edit-diagnostics.js'
+import {
+  fuzzyMatchNote,
+  normalizeEditArgs,
+  notFoundEditIndex,
+  repairIndentation,
+  rewriteEditError,
+} from './edit-diagnostics.js'
 import { ByteSample, inspectTextBytes, preserveExistingFormat } from './file-encoding.js'
 
 /**
@@ -147,6 +154,28 @@ export const createPilotReadTool = (cwd: string): AgentTool<any> => {
   }
 }
 
+type EditEntry = { oldText: string; newText: string }
+
+type EditParams = { edits?: unknown; path?: unknown }
+
+const editEntries = (params: EditParams): EditEntry[] =>
+  Array.isArray(params.edits)
+    ? params.edits.filter(
+        (entry): entry is EditEntry =>
+          typeof entry === 'object' &&
+          entry !== null &&
+          typeof (entry as EditEntry).oldText === 'string' &&
+          typeof (entry as EditEntry).newText === 'string',
+      )
+    : []
+
+const withRepairedEdit = (params: EditParams, index: number, repair: IndentationRepair) => ({
+  ...params,
+  edits: editEntries(params).map((entry, at) =>
+    at === index ? { oldText: repair.oldText, newText: repair.newText } : entry,
+  ),
+})
+
 export const createPilotEditTool = (cwd: string): AgentTool<any> => {
   const tool = createEditTool(cwd, {
     operations: {
@@ -182,32 +211,54 @@ export const createPilotEditTool = (cwd: string): AgentTool<any> => {
 
   return {
     ...tool,
-    description: `${tool.description} Edits are all-or-nothing: if any edit fails, the file is unchanged. UTF-8 text only; matches with LF and preserves existing CRLF line endings and UTF-8 BOM.`,
+    description: `${tool.description} Edits are all-or-nothing: if any edit fails, the file is unchanged. UTF-8 text only; matches with LF and preserves existing CRLF line endings and UTF-8 BOM. Give the smallest unique oldText that covers the change; a leading-indentation difference still matches and newText is shifted to the file's indentation.`,
     prepareArguments: normalizeEditArgs as typeof tool.prepareArguments,
     execute: (toolCallId, params, signal, onUpdate) => {
       const prepared = normalizeEditArgs(params) as typeof params
 
       return callCapture.run({}, async () => {
-        try {
-          const result = await tool.execute(toolCallId, prepared, signal, onUpdate)
-          const before = callCapture.getStore()?.editContent
-          const note = before ? fuzzyMatchNote(before, prepared) : null
+        let current = prepared
+        const repairedLines: number[] = []
+        const attempted = new Set<number>()
 
-          return note ? appendToolNote(result, note) : result
-        } catch (error) {
-          if (error instanceof Error) {
-            const rewritten = rewriteEditError(
-              error.message,
-              prepared,
-              callCapture.getStore()?.editContent ?? null,
-            )
+        for (;;) {
+          try {
+            const result = await tool.execute(toolCallId, current, signal, onUpdate)
+            const before = callCapture.getStore()?.editContent
+            const notes = [
+              before ? fuzzyMatchNote(before, current) : null,
+              repairedLines.length > 0
+                ? `[Note: matched ${repairedLines.length === 1 ? `line ${repairedLines[0]}` : `lines ${repairedLines.join(', ')}`} after ignoring leading indentation; newText was re-indented to the file.]`
+                : null,
+            ].filter((note): note is string => note !== null)
 
-            if (rewritten !== error.message) {
-              throw new Error(rewritten)
+            return notes.reduce((output, note) => appendToolNote(output, note), result)
+          } catch (error) {
+            const before = callCapture.getStore()?.editContent ?? null
+            const index = error instanceof Error ? notFoundEditIndex(error.message) : null
+            const edit = index === null ? undefined : editEntries(current)[index]
+
+            if (before && index !== null && edit && !attempted.has(index)) {
+              attempted.add(index)
+              const repair = repairIndentation(before, edit.oldText, edit.newText)
+
+              if (repair) {
+                repairedLines.push(repair.line)
+                current = withRepairedEdit(current, index, repair)
+                continue
+              }
             }
-          }
 
-          throw error
+            if (error instanceof Error) {
+              const rewritten = rewriteEditError(error.message, current, before)
+
+              if (rewritten !== error.message) {
+                throw new Error(rewritten)
+              }
+            }
+
+            throw error
+          }
         }
       })
     },
