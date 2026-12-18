@@ -6,6 +6,12 @@ This is a brand-new project in rapid iteration: do not write any compatibility c
 
 Read `/components/<name>.md` from the index <https://pxd.libondev.cn/llms.txt> before using a PXD component; take props, slots, events and methods from the tables, never guess names.
 
+## Bundling
+
+Pilot loads its assets from local disk inside Electron: prefer fewer chunk requests and less startup parse over gzip bytes, total build size or returning-visitor cache invalidation.
+
+Top-level `build.rolldownOptions` is inherited by the `ssr` and `electron_main` environments; put browser-only build options under `environments.client.build` and keep them off the Electron builds.
+
 ## i18n
 
 Every user-facing string goes through `$t('key')` (or `useI18n()` when a component needs `locale`, `d` or `n`); add the key to `en.json` and every other catalog in `src/locales/*.json` in the same change.
