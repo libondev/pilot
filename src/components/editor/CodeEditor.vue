@@ -288,6 +288,15 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
+@media (min-width: 40rem) {
+  .pxd-modal:has(.code-editor):is(
+      .pxd-transition--modal-enter-from,
+      .pxd-transition--modal-leave-to
+    ) {
+    transform: none;
+  }
+}
+
 .code-editor .pxd-editor {
   height: 100%;
   font-size: 0.875rem;
