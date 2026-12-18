@@ -4,6 +4,7 @@ import type {
   ChatAnswers,
   ChatApprovalDecision,
   ChatCompactionOutcome,
+  ChatDraftImage,
   ChatEffortLevel,
   ChatEvent,
   ChatImage,
@@ -369,6 +370,14 @@ export const createChatSession = () => {
     saveTimer = setTimeout(flushComposerSave, DRAFT_SAVE_DELAY)
   }
 
+  const draftImagesPayload = (images: readonly ChatAttachment[]): ChatDraftImage[] =>
+    images.map((image) => ({
+      id: image.id,
+      mimeType: image.mimeType,
+      data: image.data,
+      ...(image.name ? { name: image.name } : {}),
+    }))
+
   const persistAttachments = () => {
     const id = state.value?.session.id
 
@@ -377,15 +386,7 @@ export const createChatSession = () => {
     }
 
     void api.chat
-      .saveDraftImages(
-        id,
-        composerImages.value.map((image) => ({
-          id: image.id,
-          mimeType: image.mimeType,
-          data: image.data,
-          ...(image.name ? { name: image.name } : {}),
-        })),
-      )
+      .saveDraftImages(id, draftImagesPayload(composerImages.value))
       .catch(() => undefined)
   }
 
@@ -1347,6 +1348,38 @@ export const createChatSession = () => {
     applyContainer(current, containerId)
   }
 
+  /** Moves the unsent draft to the copy so the box carries on in the conversation the fork opens. */
+  const carryDraft = async (current: ChatSessionState, toId: string) => {
+    if (!api) {
+      return
+    }
+
+    const beforeEdit = composerEdit.value ? draftBeforeEdit : undefined
+    const html = beforeEdit ? beforeEdit.html : composerHtml.value
+    const images = beforeEdit ? beforeEdit.images : composerImages.value
+    const fromId = current.session.id
+
+    if (!html.trim() && images.length === 0) {
+      return
+    }
+
+    await Promise.all([
+      api.chat.saveDraft(
+        toId,
+        html,
+        current.session.containerId,
+        current.session.agentId,
+        current.session.model,
+      ),
+      api.chat.saveDraftImages(toId, draftImagesPayload(images)),
+    ])
+
+    await Promise.all([
+      api.chat.saveDraft(fromId, '', current.session.containerId, null, null),
+      api.chat.saveDraftImages(fromId, []),
+    ])
+  }
+
   const duplicate = async (untilSeq?: number) => {
     const current = state.value
 
@@ -1355,8 +1388,11 @@ export const createChatSession = () => {
     }
 
     try {
+      takePendingSave()
       const { id } = await api.chat.duplicate(current.session.id, untilSeq)
       error.value = ''
+
+      await carryDraft(current, id).catch(() => undefined)
 
       return id
     } catch (cause) {

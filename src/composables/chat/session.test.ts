@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { createChatSession } from './session.js'
 
 const saveDraft = vi.hoisted(() => vi.fn(async () => undefined))
+const saveDraftImages = vi.hoisted(() => vi.fn(async () => undefined))
+const duplicateChat = vi.hoisted(() => vi.fn(async () => ({ id: 'fork' })))
 
 vi.mock('../../ipc/electron-api.js', () => ({
   electronApi: {
@@ -9,6 +11,8 @@ vi.mock('../../ipc/electron-api.js', () => ({
       draft: async () => ({ agentId: 'old', html: '' }),
       draftImages: async () => [],
       saveDraft,
+      saveDraftImages,
+      duplicate: duplicateChat,
       setActive: vi.fn(),
     },
   },
@@ -24,6 +28,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
   saveDraft.mockClear()
+  saveDraftImages.mockClear()
+  duplicateChat.mockClear()
 })
 
 it('keeps the latest agent and model when typing has queued a draft save', async () => {
@@ -41,4 +47,27 @@ it('keeps the latest agent and model when typing has queued a draft save', async
   await chat.setModel(model)
   chat.release()
   expect(saveDraft).toHaveBeenLastCalledWith('draft', 'second', 'workspace', null, model)
+})
+
+it('forks the conversation with the box’s draft moved to the copy', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+  const chat = createChatSession()
+  await chat.open('draft')
+  chat.setComposer('carry me', '<p>carry me</p>')
+  chat.addAttachments([{ mimeType: 'image/png', data: 'aGk=' }])
+  saveDraft.mockClear()
+  saveDraftImages.mockClear()
+
+  await chat.duplicate(3)
+
+  expect(duplicateChat).toHaveBeenCalledWith('draft', 3)
+  expect(saveDraft).toHaveBeenCalledWith('fork', '<p>carry me</p>', 'workspace', 'old', null)
+  expect(saveDraft).toHaveBeenCalledWith('draft', '', 'workspace', null, null)
+  expect(saveDraftImages).toHaveBeenCalledWith(
+    'fork',
+    [expect.objectContaining({ mimeType: 'image/png', data: 'aGk=' })],
+  )
+  expect(saveDraftImages).toHaveBeenCalledWith('draft', [])
+  chat.release()
 })
