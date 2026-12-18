@@ -911,7 +911,7 @@ export type ModelChoice = {
 /** Distinct from `shared/providers/model-catalog.ts`, which describes model *limits*, not choices. */
 export type ChatModelCatalog = {
   models: ModelChoice[]
-  /** The models marked `type: 'image'`: `generate_image` draws with one of these. */
+  /** The models carrying the `image` role: `generate_image` draws with one of these. */
   imageModels: ModelChoice[]
   error: string | null
 }

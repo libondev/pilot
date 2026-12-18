@@ -8,6 +8,7 @@ import type {
 import { isRecord } from '../core/guards.js'
 import { imageMimeTypeOf, inlineImageOf } from '../core/image-bytes.js'
 import { buildImageUsage, countOf, createHttpImageApi, hasHeader } from './http-image-api.js'
+import { googleImageThinkingConfig } from './image-thinking.js'
 
 type GeminiInputPart = { text: string } | { inlineData: { mimeType: string; data: string } }
 
@@ -186,6 +187,7 @@ const googleImageStrategy: HttpImageStrategy = {
     }
 
     const imageConfig = imageConfigOf(options?.aspectRatio, options?.size)
+    const thinkingConfig = googleImageThinkingConfig(model)
 
     return {
       url: `${model.baseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(modelPath)}:generateContent`,
@@ -195,6 +197,7 @@ const googleImageStrategy: HttpImageStrategy = {
         contents: [{ role: 'user', parts }],
         generationConfig: {
           responseModalities: ['TEXT', 'IMAGE'],
+          ...(thinkingConfig ? { thinkingConfig } : {}),
           ...(withFrame && imageConfig ? { imageConfig } : {}),
         },
       }),

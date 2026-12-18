@@ -6,7 +6,7 @@ const draft = (extra: Record<string, unknown> = {}) => ({
   baseUrl: 'https://gateway.test/v1',
   protocol: 'openai-completions',
   auth: 'api-key',
-  models: [{ id: 'image-model', type: 'image' }],
+  models: [{ id: 'image-model', roles: ['image'] }],
   ...extra,
 })
 
@@ -31,11 +31,65 @@ describe('parseProviderDraft', () => {
   it('takes an image model without token limits, even where the catalog publishes 0', () => {
     const parsed = parseProviderDraft(
       draft({
-        models: [{ id: 'gpt-image-2.5-flare', type: 'image', contextWindow: 0, maxTokens: 0 }],
+        models: [{ id: 'gpt-image-2.5-flare', roles: ['image'], contextWindow: 0, maxTokens: 0 }],
       }),
     )
 
-    expect(parsed.models[0]).toEqual({ id: 'gpt-image-2.5-flare', type: 'image' })
+    expect(parsed.models[0]).toEqual({ id: 'gpt-image-2.5-flare', roles: ['image'] })
+  })
+
+  it('stores overlapping roles in canonical order and keeps their limits', () => {
+    const parsed = parseProviderDraft(
+      draft({
+        models: [
+          {
+            id: 'gemini-image',
+            roles: ['image', 'chat', 'image'],
+            contextWindow: 1_048_576,
+            maxTokens: 65_536,
+          },
+        ],
+      }),
+    )
+
+    expect(parsed.models[0]?.roles).toEqual(['chat', 'image'])
+    expect(parsed.models[0]?.contextWindow).toBe(1_048_576)
+    expect(parsed.models[0]?.maxTokens).toBe(65_536)
+  })
+
+  it('keeps thinking levels on an image model', () => {
+    const parsed = parseProviderDraft(
+      draft({
+        models: [{ id: 'thinking-image', roles: ['image'], thinkingLevels: ['off', 'low'] }],
+      }),
+    )
+
+    expect(parsed.models[0]?.thinkingLevels).toEqual(['off', 'low'])
+  })
+
+  it('omits the default chat-only role list', () => {
+    expect(
+      parseProviderDraft(draft({ models: [{ id: 'chat', roles: ['chat'] }] })).models[0]?.roles,
+    ).toBeUndefined()
+  })
+
+  it('keeps limits for a decision model', () => {
+    const parsed = parseProviderDraft(
+      draft({ models: [{ id: 'chooser', roles: ['decision'], contextWindow: 64_000 }] }),
+    )
+
+    expect(parsed.models[0]).toEqual({
+      id: 'chooser',
+      roles: ['decision'],
+      contextWindow: 64_000,
+    })
+  })
+
+  it('refuses an empty or unknown role list', () => {
+    expect(() => parseProviderDraft(draft({ models: [{ id: 'm', roles: [] }] }))).toThrow()
+    expect(() =>
+      parseProviderDraft(draft({ models: [{ id: 'm', roles: ['transcribe'] }] })),
+    ).toThrow()
   })
 
   it('still refuses a window a chat model cannot use', () => {

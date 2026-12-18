@@ -104,8 +104,30 @@ export const imageApiPaths: Record<ModelImageApi, string> = {
   'sd-webui': '/sdapi/v1/txt2img',
 }
 
+/** The purposes a model can serve; a model may carry several, e.g. chat and image. */
+export const modelRoles = ['chat', 'image', 'decision'] as const
+
+export type ModelRole = (typeof modelRoles)[number]
+
+export const isModelRole = (value: unknown): value is ModelRole =>
+  typeof value === 'string' && (modelRoles as readonly string[]).includes(value)
+
+export const defaultModelRoles: readonly ModelRole[] = ['chat']
+
+export const modelRolesOf = (model: { roles?: readonly ModelRole[] }): readonly ModelRole[] =>
+  model.roles?.length ? model.roles : defaultModelRoles
+
+export const modelHasRole = (model: { roles?: readonly ModelRole[] }, role: ModelRole): boolean =>
+  modelRolesOf(model).includes(role)
+
+/** Token limits describe a text or decision model; an image-only model has neither. */
+export const modelUsesTokenLimits = (model: { roles?: readonly ModelRole[] }): boolean => {
+  const roles = modelRolesOf(model)
+
+  return roles.includes('chat') || roles.includes('decision')
+}
+
 export type ModelDefinition = {
-  /** Model id sent to the provider. */
   id: string
   name?: string
   /** Defaults to `defaultModelContextWindow` when unset. */
@@ -114,10 +136,10 @@ export type ModelDefinition = {
   /** USD per million tokens. Absent means no known price, which the runtime reads as zero. */
   cost?: ModelCostRates
   /**
-   * `image` marks a model that is asked for a picture instead of a reply. It never joins a chat's
-   * model list; `generate_image` reaches it through an image API.
+   * The roles the model serves, in `modelRoles` order; absent means `['chat']`. A model carrying
+   * both `chat` and `image` joins both lists.
    */
-  type?: 'image'
+  roles?: readonly ModelRole[]
   /** Which image API answers; absent uses the provider's, and then `openai-images`. */
   imageApi?: ModelImageApi
   /**

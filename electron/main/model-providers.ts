@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf, omitUndefined } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
+import { modelHasRole } from '../../shared/providers/model-provider-schema.js'
 import {
   createProviderId,
   deleteModelProvider,
@@ -202,8 +203,8 @@ const testProviderById = async (id: string): Promise<ModelProviderTestResult> =>
     throw new AppError('models.provider.notFound', { id })
   }
 
-  // The probe is a chat request: an image model has no reply to test it with
-  const definition = provider.models.find((model) => model.type !== 'image')
+  // The probe is a chat request: a model without the chat role has no reply to test it with
+  const definition = provider.models.find((model) => modelHasRole(model, 'chat'))
 
   if (!definition) {
     return { ok: false, message: 'This provider has no chat model to test.' }

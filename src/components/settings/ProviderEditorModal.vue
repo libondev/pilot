@@ -16,6 +16,7 @@ import {
   isModelImageApi,
   isModelProviderAuth,
   isModelProviderProtocol,
+  modelHasRole,
   modelImageApis,
   providerProtocols,
 } from '../../../shared/providers/model-provider-schema.js'
@@ -80,6 +81,7 @@ const clearRemote = () => {
 }
 
 const existingCredential = computed(() => props.credential)
+const savedKeyInUse = computed(() => Boolean(existingCredential.value) && !removeKey.value)
 const keyLost = computed(
   () =>
     props.provider?.auth === 'api-key' &&
@@ -110,9 +112,13 @@ const imageApiOptions = computed(() =>
 )
 
 /** Only an image model reads the image API, so the field stays out of a provider that has none. */
-const hasImageModel = computed(() => draft.value.models.some((model) => model.type === 'image'))
+const hasImageModel = computed(() =>
+  draft.value.models.some((model) => modelHasRole(model, 'image')),
+)
 
 const headersText = shallowRef('')
+
+let keyAutoFetched = false
 
 // Locale-independent on purpose, same reason as the thinking placeholder
 const headersPlaceholder = '{"X-Api-Version": "2024-06-01"}'
@@ -139,6 +145,7 @@ const reset = () => {
   presetId.value = 'custom'
   removeKey.value = false
   error.value = ''
+  keyAutoFetched = false
   clearRemote()
   syncHeadersText()
 }
@@ -292,6 +299,21 @@ const fetchRemoteModels = async () => {
   }
 }
 
+const fetchOnKeyBlur = () => {
+  if (
+    keyAutoFetched ||
+    savedKeyInUse.value ||
+    draft.value.auth !== 'api-key' ||
+    !draft.value.apiKey?.trim() ||
+    !draft.value.baseUrl.trim()
+  ) {
+    return
+  }
+
+  keyAutoFetched = true
+  void fetchRemoteModels()
+}
+
 const changeProtocol = (value: unknown) => {
   if (isModelProviderProtocol(value)) {
     const previousDefault = defaultImageApiFor(draft.value.protocol)
@@ -316,6 +338,7 @@ const changeAuth = (value: unknown) => {
   }
 
   draft.value.auth = value
+  keyAutoFetched = false
 
   if (value === 'none') {
     draft.value.apiKey = ''
@@ -332,6 +355,7 @@ const applyPreset = (value: unknown) => {
     presetId.value = value
     draft.value = emptyDraft()
     removeKey.value = false
+    keyAutoFetched = false
     syncHeadersText()
     return
   }
@@ -345,6 +369,7 @@ const applyPreset = (value: unknown) => {
   presetId.value = value
   draft.value = draftFromPreset(preset)
   removeKey.value = false
+  keyAutoFetched = false
   syncHeadersText()
 }
 
@@ -456,7 +481,7 @@ const save = async () => {
       <PFormItem
         v-if="!provider"
         :label="t('settings.providers.form.preset')"
-        label-class="text-xs font-medium text-foreground"
+        label-class="text-xs font-medium"
       >
         <PSelect
           class="w-full"
@@ -466,10 +491,7 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem
-        :label="t('settings.providers.form.name')"
-        label-class="text-xs font-medium text-foreground"
-      >
+      <PFormItem :label="t('settings.providers.form.name')" label-class="text-xs font-medium">
         <PInput
           v-model.trim="draft.name"
           :placeholder="t('settings.providers.form.namePlaceholder')"
@@ -477,10 +499,7 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem
-        :label="t('settings.providers.form.baseUrl')"
-        label-class="text-xs font-medium text-foreground"
-      >
+      <PFormItem :label="t('settings.providers.form.baseUrl')" label-class="text-xs font-medium">
         <PInput
           v-model.trim="draft.baseUrl"
           :placeholder="t('settings.providers.form.baseUrlPlaceholder')"
@@ -488,10 +507,7 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem
-        :label="t('settings.providers.form.protocol')"
-        label-class="text-xs font-medium text-foreground"
-      >
+      <PFormItem :label="t('settings.providers.form.protocol')" label-class="text-xs font-medium">
         <PSelect
           class="w-full"
           :model-value="draft.protocol"
@@ -500,10 +516,7 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem
-        :label="t('settings.providers.form.auth')"
-        label-class="text-xs font-medium text-foreground"
-      >
+      <PFormItem :label="t('settings.providers.form.auth')" label-class="text-xs font-medium">
         <PSelect
           class="w-full"
           :model-value="draft.auth"
@@ -517,7 +530,7 @@ const save = async () => {
         :hint="keyLost ? t('settings.providers.keyLost') : undefined"
         :description="keyringMessage"
         :label="t('settings.providers.form.apiKey')"
-        label-class="text-xs font-medium text-foreground"
+        label-class="text-xs font-medium"
       >
         <div class="flex items-center gap-2">
           <PInput
@@ -526,6 +539,7 @@ const save = async () => {
             :disabled="removeKey || !keyringAvailable"
             :placeholder="apiKeyPlaceholder"
             autocomplete="off"
+            @blur="fetchOnKeyBlur"
           />
 
           <PButton
@@ -553,7 +567,7 @@ const save = async () => {
         @fetch-models="fetchRemoteModels"
       />
 
-      <PFormItem v-if="hasImageModel" label-class="text-xs font-medium text-foreground">
+      <PFormItem v-if="hasImageModel" label-class="text-xs font-medium">
         <template #label>
           <span class="flex items-center gap-1 leading-5">
             {{ t('settings.providers.form.imageApi') }}
@@ -573,7 +587,7 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem label-class="text-xs leading-5 font-medium text-foreground">
+      <PFormItem label-class="text-xs leading-5 font-medium">
         <template #label>
           <span class="flex items-center gap-1 flex items-center gap-1">
             {{ t('settings.providers.form.headers') }}

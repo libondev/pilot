@@ -7,6 +7,7 @@ import type {
 } from '../../shared/providers/model-provider-schema.js'
 import type { ProviderPreset } from './provider-presets.js'
 import type { DeepReadonly } from 'vue'
+import { defaultModelThinkingLevels } from '../../shared/chat/chat.js'
 import {
   defaultImageApi,
   defaultImageApiFor,
@@ -19,6 +20,7 @@ import {
 // spreading the row alone would leave the aliases shared with the saved provider.
 const cloneModel = (model: DeepReadonly<ModelDefinition>): ModelDefinition => ({
   ...model,
+  roles: model.roles ? [...model.roles] : undefined,
   cost: model.cost ? { ...model.cost } : undefined,
   modalities: model.modalities
     ? { input: [...model.modalities.input], output: [...model.modalities.output] }
@@ -31,14 +33,19 @@ const cloneModel = (model: DeepReadonly<ModelDefinition>): ModelDefinition => ({
     : undefined,
 })
 
-// A draft may carry no model at all: the editor fetches the listing on the first added row.
+export const emptyModel = (): ModelDefinition => ({
+  id: '',
+  name: '',
+  thinkingLevels: [...defaultModelThinkingLevels],
+})
+
 export const emptyDraft = (): ProviderDraft => ({
   name: '',
   baseUrl: '',
   protocol: defaultProviderProtocol,
   auth: defaultProviderAuth,
   imageApi: defaultImageApi,
-  models: [],
+  models: [emptyModel()],
   apiKey: '',
 })
 
@@ -61,7 +68,7 @@ export const draftFromPreset = (preset: ProviderPreset): ProviderDraft => ({
   protocol: preset.protocol,
   auth: preset.auth,
   imageApi: preset.imageApi ?? defaultImageApiFor(preset.protocol),
-  models: [],
+  models: [emptyModel()],
   apiKey: '',
 })
 

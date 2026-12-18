@@ -1,6 +1,7 @@
 import type { ImageApi, ImageModel } from '@earendil-works/pi-ai'
 import { describe, expect, it } from 'vite-plus/test'
 import { googleImagesApi } from './google-images.js'
+import { setModelThinkingMeta } from './thinking-meta.js'
 
 const model = (
   id = 'gemini-2.5-flash-image',
@@ -195,5 +196,55 @@ describe('googleImagesApi', () => {
 
     expect(failed.stopReason).toBe('error')
     expect(failed.errorMessage).toBe('API key not valid')
+  })
+
+  it('sends generationConfig.thinkingConfig from the model thinking default', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const fetch = async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>)
+
+      return json({
+        candidates: [
+          {
+            content: {
+              parts: [{ inline_data: { mime_type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUg' } }],
+            },
+          },
+        ],
+      })
+    }
+    const budgetModel = model()
+
+    setModelThinkingMeta(budgetModel, {
+      levels: ['off', 'low', 'high'],
+      defaultLevel: 'high',
+    })
+
+    const result = await googleImagesApi().generateImages(
+      budgetModel,
+      { input: [{ type: 'text', text: 'a cat' }] },
+      { apiKey: 'secret', fetch: fetch as typeof globalThis.fetch },
+    )
+
+    expect(result.stopReason).toBe('stop')
+    expect(
+      (bodies[0] as { generationConfig?: { thinkingConfig?: unknown } }).generationConfig
+        ?.thinkingConfig,
+    ).toEqual({ thinkingBudget: 24576 })
+
+    const levelModel = model('gemini-3-pro-image-preview')
+
+    setModelThinkingMeta(levelModel, { levels: ['off', 'low', 'high'], defaultLevel: 'high' })
+
+    await googleImagesApi().generateImages(
+      levelModel,
+      { input: [{ type: 'text', text: 'a cat' }] },
+      { apiKey: 'secret', fetch: fetch as typeof globalThis.fetch },
+    )
+
+    expect(
+      (bodies[1] as { generationConfig?: { thinkingConfig?: unknown } }).generationConfig
+        ?.thinkingConfig,
+    ).toEqual({ thinkingLevel: 'HIGH' })
   })
 })
