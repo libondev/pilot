@@ -20,12 +20,13 @@ import { estimateContextTokens, estimateTextTokens } from '@earendil-works/pi-ai
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
 import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
-import { parseModelValue, promptTokensOf } from '../../shared/chat/chat.js'
+import { parseModelValue, promptTokensOf, type ChatThinkingLevel } from '../../shared/chat/chat.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import {
   lowestThinkingRequest,
   modelRetryOptions,
   providerHeaderOverride,
+  sideThinkingRequest,
 } from '../../shared/providers/model-runtime.js'
 import { subagentProfiles } from '../../shared/tools/subagent-profiles.js'
 import { reviewToolCall } from './chat-approval.js'
@@ -261,6 +262,8 @@ type SideAgentInput = {
   agent?: Agent | null
   models: Models
   model: Model<Api>
+  /** Configured thinking level; absent keeps the cheapest stop the model declares. */
+  effort?: ChatThinkingLevel
   signal: AbortSignal
   sessionId?: string
   skipHooks?: boolean
@@ -310,7 +313,8 @@ const runSideAgent = async (
   options: SideAgentOptions,
 ): Promise<SubagentResult> => {
   const { profile, gate } = options
-  const { model: requestModel, reasoning } = lowestThinkingRequest(input.model, profile.reasoning)
+  const { model: requestModel, reasoning } =
+    sideThinkingRequest(input.model, input.effort) ?? lowestThinkingRequest(input.model)
   let runTool: (tool: AgentTool<any>, call: ToolCall, signal: AbortSignal) => Promise<ToolOutcome>
 
   if (profile.execute === 'gate') {
@@ -414,8 +418,8 @@ const runSideAgent = async (
         sessionId: agentId,
         fetch: providerFetch,
         ...modelRetryOptions,
-        // A configured stop wins; otherwise the cheapest one this model declares, so a mandatory-thinking
-        // endpoint still gets a level it accepts instead of a request it rejects.
+        // The resolved stop: a configured one clamped to this model, otherwise the cheapest declared one
+        // so a mandatory-thinking endpoint still gets a level it accepts instead of a rejected request.
         ...(reasoning ? { reasoning } : {}),
         ...(toolChoice ? { toolChoice } : {}),
         ...providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers),
@@ -642,6 +646,7 @@ export const runExplore = (input: {
   agent?: Agent | null
   models: Models
   model: Model<Api>
+  effort?: ChatThinkingLevel
   signal: AbortSignal
   sessionId?: string
   skipHooks?: boolean
@@ -658,6 +663,7 @@ export const runWorker = async (input: {
   agent?: Agent | null
   models: Models
   model: Model<Api>
+  effort?: ChatThinkingLevel
   signal: AbortSignal
   sessionId?: string
   skipHooks?: boolean

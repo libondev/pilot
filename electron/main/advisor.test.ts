@@ -250,6 +250,111 @@ describe('runAdvisor', () => {
     )
   })
 
+  it('prefers a configured level over the session effort and clamps it to the model', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'dashscope',
+          name: 'DashScope',
+          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [
+            {
+              id: 'qwen3-coder',
+              contextWindow: 128_000,
+              maxTokens: 16_384,
+              thinkingLevels: ['off', 'low', 'high'],
+            },
+          ],
+        },
+      ],
+      () => 'test-key',
+    )
+    const qwen = runtime.getModel('dashscope', 'qwen3-coder')!
+    let sentReasoning: string | undefined
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (
+        _requestModel: Model<Api>,
+        _context: Context,
+        options?: { reasoning?: string },
+      ) => {
+        sentReasoning = options?.reasoning
+
+        return streamOf(reply('Use high.'))
+      },
+    } as unknown as Models
+
+    await runAdvisor({
+      question: 'Check?',
+      transcript: [{ role: 'user', content: 'hello', timestamp: 1 }],
+      turns: 0,
+      roots: [],
+      models,
+      model: qwen,
+      effort: 'max',
+      sessionEffort: 'low',
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(sentReasoning).toBe('high')
+  })
+
+  it('inherits the session effort when no advisor level is configured', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'dashscope',
+          name: 'DashScope',
+          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [
+            {
+              id: 'qwen3-coder',
+              contextWindow: 128_000,
+              maxTokens: 16_384,
+              thinkingLevels: ['off', 'low', 'high', 'max'],
+            },
+          ],
+        },
+      ],
+      () => 'test-key',
+    )
+    const qwen = runtime.getModel('dashscope', 'qwen3-coder')!
+    let sentReasoning: string | undefined
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (
+        _requestModel: Model<Api>,
+        _context: Context,
+        options?: { reasoning?: string },
+      ) => {
+        sentReasoning = options?.reasoning
+
+        return streamOf(reply('Use max.'))
+      },
+    } as unknown as Models
+
+    await runAdvisor({
+      question: 'Check?',
+      transcript: [{ role: 'user', content: 'hello', timestamp: 1 }],
+      turns: 0,
+      roots: [],
+      models,
+      model: qwen,
+      sessionEffort: 'max',
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(sentReasoning).toBe('max')
+  })
+
   it('retries once with a wrap-up reminder when the first reply hits length with no text', async () => {
     const runtime = createModelRuntime(
       [

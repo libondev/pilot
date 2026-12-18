@@ -1,5 +1,5 @@
 import type { Agent } from '../../shared/agents/profile.js'
-import type { ChatEffortLevel } from '../../shared/chat/chat.js'
+import type { ChatEffortLevel, ChatThinkingLevel } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type {
   Api,
@@ -19,6 +19,7 @@ import {
   modelRetryOptions,
   preferredThinkingRequest,
   providerHeaderOverride,
+  sideThinkingRequest,
 } from '../../shared/providers/model-runtime.js'
 import { pruneToolResults } from './chat-prune.js'
 import { instructionFiles } from './instructions.js'
@@ -153,8 +154,10 @@ export const runAdvisor = async (input: {
   agent?: Agent | null
   models: Models
   model: Model<Api>
-  /** Saved level from the calling chat when the advisor runs on that same model. */
-  effort?: ChatEffortLevel
+  /** Configured advisor level; wins over the calling chat's own effort. */
+  effort?: ChatThinkingLevel
+  /** Level of the calling chat when the advisor runs on that same model. */
+  sessionEffort?: ChatEffortLevel
   sessionId: string
   signal: AbortSignal
 }): Promise<AdvisorResult> => {
@@ -188,7 +191,9 @@ export const runAdvisor = async (input: {
   }
 
   const systemPrompt = systemPromptOf(input.roots, input.agent)
-  const { model: requestModel, reasoning } = preferredThinkingRequest(input.model, input.effort)
+  const { model: requestModel, reasoning } =
+    sideThinkingRequest(input.model, input.effort) ??
+    preferredThinkingRequest(input.model, input.sessionEffort)
   const headers = providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers)
 
   const ask = async (messages: Message[]) => {

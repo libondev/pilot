@@ -512,6 +512,57 @@ describe('subagent prompt stability and execution', () => {
     )
   })
 
+  it('uses a configured thinking level, clamped to what the model declares', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'dashscope',
+          name: 'DashScope',
+          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [
+            {
+              id: 'qwen3-coder',
+              contextWindow: 128_000,
+              maxTokens: 4096,
+              thinkingLevels: ['off', 'low', 'high'],
+            },
+          ],
+        },
+      ],
+      () => 'test-key',
+    )
+    const qwen = runtime.getModel('dashscope', 'qwen3-coder')!
+    let sentReasoning: string | undefined
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (
+        _requestModel: Model<Api>,
+        _context: Context,
+        options?: { reasoning?: string },
+      ) => {
+        sentReasoning = options?.reasoning
+
+        return streamOf(finalMessage('ok'))
+      },
+    } as unknown as Models
+
+    await runExplore({
+      prompt: 'check',
+      roots: [{ label: 'repo', path: '/repo' }],
+      host: baseHost(),
+      models,
+      model: qwen,
+      effort: 'max',
+      signal: new AbortController().signal,
+      skipHooks: true,
+    })
+
+    expect(sentReasoning).toBe('high')
+  })
+
   it('executes a batch concurrently and preserves call order in tool results', async () => {
     let active = 0
     let maxActive = 0

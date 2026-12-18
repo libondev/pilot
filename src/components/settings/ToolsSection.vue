@@ -13,7 +13,7 @@ import ITablerBan from '~icons/tabler/ban'
 import ITablerBolt from '~icons/tabler/bolt'
 import ITablerPackage from '~icons/tabler/package'
 import ITablerRefresh from '~icons/tabler/refresh'
-import { modelValueOf } from '../../../shared/chat/chat.js'
+import { chatThinkingLevels, isChatThinkingLevel, modelValueOf } from '../../../shared/chat/chat.js'
 import { advisorTurnsBounds, clampAdvisorTurns } from '../../../shared/tools/advisor-context.js'
 import {
   isToolMode,
@@ -283,6 +283,38 @@ const knownModel = (stored: string) =>
 
 const subagentModelValue = computed(() => knownModel(appSettings.value.toolsSubagentModel))
 const advisorModelValue = computed(() => knownModel(appSettings.value.toolsAdvisorModel))
+
+// Leaving the model empty follows the chat's model, which is per conversation, so the full scale is
+// offered and the request clamps to whatever model it lands on.
+const effortOptionsOf = (modelValue: string) => {
+  const model = availableModels.value.find((entry) => modelValueOf(entry) === modelValue)
+  const levels = model ? model.thinkingLevels : chatThinkingLevels
+  const labels = model?.thinkingLevelLabels ?? {}
+
+  return [
+    { value: '', label: t('settings.tools.effort.auto') },
+    ...levels.map((level) => ({ value: level, label: labels[level] ?? level })),
+  ]
+}
+
+const subagentEffortOptions = computed(() => effortOptionsOf(subagentModelValue.value))
+const advisorEffortOptions = computed(() => effortOptionsOf(advisorModelValue.value))
+
+const effortValueOf = (stored: string, options: readonly { value: string }[]) =>
+  options.some((option) => option.value === stored) ? stored : ''
+
+const subagentEffortValue = computed(() =>
+  effortValueOf(appSettings.value.toolsSubagentEffort, subagentEffortOptions.value),
+)
+const advisorEffortValue = computed(() =>
+  effortValueOf(appSettings.value.toolsAdvisorEffort, advisorEffortOptions.value),
+)
+
+const setSideEffort = (key: 'toolsSubagentEffort' | 'toolsAdvisorEffort', value: unknown) => {
+  if (typeof value === 'string' && (value === '' || isChatThinkingLevel(value))) {
+    void setSetting(key, value)
+  }
+}
 const titleModelValue = computed(() => knownModel(appSettings.value.toolsTitleModel))
 const suggestionModelValue = computed(() => knownModel(appSettings.value.toolsSuggestionModel))
 
@@ -475,6 +507,22 @@ const revoke = (rule: ApprovalRule) => {
         </SettingRow>
 
         <SettingRow
+          :label="t('settings.tools.subagentEffort.label')"
+          :hint="t('settings.tools.subagentEffort.hint')"
+        >
+          <template #default="{ labelId }">
+            <PSelect
+              class="w-40"
+              position="bottom-end"
+              :model-value="subagentEffortValue"
+              :options="subagentEffortOptions"
+              :aria-labelledby="labelId"
+              @update:model-value="(value) => setSideEffort('toolsSubagentEffort', value)"
+            />
+          </template>
+        </SettingRow>
+
+        <SettingRow
           :label="t('settings.tools.advisorModel.label')"
           :hint="t('settings.tools.advisorModel.hint')"
         >
@@ -487,6 +535,22 @@ const revoke = (rule: ApprovalRule) => {
               :options="modelOptions"
               :aria-labelledby="labelId"
               @update:model-value="(value) => setModelSetting('toolsAdvisorModel', value)"
+            />
+          </template>
+        </SettingRow>
+
+        <SettingRow
+          :label="t('settings.tools.advisorEffort.label')"
+          :hint="t('settings.tools.advisorEffort.hint')"
+        >
+          <template #default="{ labelId }">
+            <PSelect
+              class="w-40"
+              position="bottom-end"
+              :model-value="advisorEffortValue"
+              :options="advisorEffortOptions"
+              :aria-labelledby="labelId"
+              @update:model-value="(value) => setSideEffort('toolsAdvisorEffort', value)"
             />
           </template>
         </SettingRow>
@@ -516,9 +580,7 @@ const revoke = (rule: ApprovalRule) => {
       </h3>
 
       <div class="divide-y rounded-lg border bg-background-100">
-        <SettingRow
-          :label="t('settings.tools.limitsEnabled.label')"
-        >
+        <SettingRow :label="t('settings.tools.limitsEnabled.label')">
           <template #default="{ labelId }">
             <PSwitch
               :model-value="appSettings.toolLimitsEnabled"
