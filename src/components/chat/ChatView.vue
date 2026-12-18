@@ -454,7 +454,7 @@ onMounted(() => {
           <PBubble
             :role="isStreaming(item) ? 'assistant' : item.role"
             :variant="!isStreaming(item) && item.role === 'user' ? 'secondary' : 'ghost'"
-            class="min-h-[4.25rem] pbe-1 data-[role=assistant]:ps-1 data-[role=user]:pe-1"
+            class="min-h-[4.25rem] pbe-1.5"
           >
             <ChatReply v-if="hasReply(item)" v-bind="replyOf(item)" />
 
@@ -466,7 +466,7 @@ onMounted(() => {
               />
             </div>
 
-            <div v-else class="flex flex-col gap-1">
+            <template v-else>
               <ChatPromptText v-if="promptTextOf(item)" :text="promptTextOf(item)" />
 
               <ChatImageChips
@@ -474,7 +474,7 @@ onMounted(() => {
                 :message-id="item.id"
                 :parts="imagesOf(item)"
               />
-            </div>
+            </template>
 
             <PAlert
               v-if="stoppedText(item)"
@@ -725,11 +725,6 @@ onMounted(() => {
 .pxd-mention--editor,
 .pxd-bubble--content {
   font-size: 0.9375rem;
-}
-
-.pxd-bubble-group--item:has(.chat-fold[open] > .sticky) {
-  content-visibility: visible;
-  z-index: 1;
 }
 
 .pxd-bubble-group--item {

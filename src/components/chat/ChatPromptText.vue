@@ -68,7 +68,7 @@ onMounted(measure)
       ref="clipRef"
       class="min-w-0 overflow-hidden"
       :class="{
-        'chat-prompt-text--collapsed': !expanded,
+        'max-h-24': !expanded,
         'chat-prompt-text--faded': !expanded && overflowing,
       }"
     >
@@ -78,7 +78,7 @@ onMounted(measure)
     <button
       v-if="overflowing"
       type="button"
-      class="chat-prompt-text--toggle flex w-max cursor-pointer items-center gap-0.5 self-end text-xs text-foreground-secondary self-focus-ring hover:text-foreground motion-safe:transition-colors"
+      class="chat-prompt-text--toggle mbs-1 py-1 w-full flex justify-center cursor-pointer items-center gap-0.5 self-start text-xs text-foreground-secondary self-focus-ring hover:text-foreground motion-safe:transition-colors"
       :aria-expanded="expanded"
       @click="toggle"
     >
@@ -93,11 +93,7 @@ onMounted(measure)
 </template>
 
 <style>
-.chat-prompt-text--collapsed {
-  max-height: 16rem;
-}
-
 .chat-prompt-text--faded {
-  mask-image: linear-gradient(to bottom, black calc(100% - 2.75rem), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 3rem), transparent);
 }
 </style>

@@ -8,7 +8,6 @@ import { shallowRef, watch } from 'vue'
 
 const props = defineProps<{
   open: boolean
-  /** The summary stays pinned while the content scrolls past it (a batch in a long reply). */
   sticky?: boolean
   summaryClass?: string
   contentClass?: string
@@ -30,7 +29,7 @@ const toggle = () => emit('update:open', !props.open)
 <template>
   <details class="w-full max-w-full chat-fold" :open="detailsOpen" @toggle="onDetailsToggle">
     <summary
-      class="gap-2 flex min-h-5 cursor-pointer touch-manipulation list-none appearance-none items-center self-focus-ring max-w-full bg-background-100 text-foreground-secondary outline-none select-none hover:text-foreground motion-safe:transition-colors"
+      class="gap-2 flex min-h-5 cursor-pointer touch-manipulation list-none appearance-none items-center rounded-sm self-focus-ring max-w-full bg-background-100 text-foreground-secondary outline-none select-none hover:text-foreground motion-safe:transition-colors"
       :class="[summaryClass, sticky && 'sticky top-2 z-1']"
       @click.prevent="toggle"
     >
@@ -41,7 +40,7 @@ const toggle = () => emit('update:open', !props.open)
       <slot name="meta" />
 
       <ITablerChevronRight
-        class="size-em shrink-0 opacity-60 motion-safe:transition-transform"
+        class="size-em shrink-0 text-foreground-secondary motion-safe:transition-transform"
         :class="{ 'rotate-90': isOpen }"
       />
     </summary>

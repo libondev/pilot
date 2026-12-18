@@ -79,7 +79,7 @@ const open = (file: ChatFileChange) => {
   <ChatFold
     :open="expanded"
     summary-class="w-max"
-    content-class="pbs-1"
+    content-class="pbs-1.5"
     @update:open="expanded = $event"
   >
     <template #icon>
