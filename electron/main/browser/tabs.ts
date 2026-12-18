@@ -826,6 +826,27 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
     return panelState()
   })
 
+  // The conversation's own tab stays hidden until asked for, then comes to the panel for the user
+  ipcMain.handle(ipcChannels.browser.show, (event) => {
+    adoptHost(event.sender)
+
+    const sessionId = activeSessionOfHost()
+    const activeId = sessionId ? activeBySession.get(sessionId) : undefined
+    const mine = sessionId
+      ? [...tabs.values()].filter((tab) => tab.sessionId === sessionId)
+      : []
+    const tab =
+      mine.find((entry) => entry.id === activeId) ??
+      mine.find((entry) => !entry.window) ??
+      mine.at(-1)
+
+    if (sessionId && tab) {
+      showTab(sessionId, tab.id)
+    }
+
+    return panelState()
+  })
+
   ipcMain.handle(ipcChannels.browser.go, async (event, value: unknown, options: unknown) => {
     adoptHost(event.sender)
 

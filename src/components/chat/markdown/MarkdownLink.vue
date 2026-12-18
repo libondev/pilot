@@ -3,13 +3,12 @@ import { computed } from 'vue'
 import { containerRootsOf } from '../../../composables/chat/state.js'
 import { useChatSessionContext } from '../../../contexts/chat-session.js'
 import { usePanesContext } from '../../../contexts/panes.js'
-import { electronApi } from '../../../ipc/electron-api.js'
 import { linkTargetOf } from './link-target.js'
 
 const props = defineProps<{ href?: unknown }>()
 
 const chat = useChatSessionContext()
-const { panel } = usePanesContext()
+const { panel, browser } = usePanesContext()
 
 // Comark passes a node's `href` attribute to the component, and a code span hands one in directly.
 const href = computed(() => (typeof props.href === 'string' ? props.href : ''))
@@ -29,16 +28,16 @@ const open = async (event: MouseEvent) => {
     return
   }
 
-  if (value?.kind !== 'url' || !electronApi?.browser) {
+  if (value?.kind !== 'url') {
     return
   }
 
   event.preventDefault()
 
   // The page belongs to the panel, not to the conversation: a page the agent is on keeps its place
-  const state = await electronApi.browser.go(value.url, { own: true })
+  const state = await browser.go(value.url, { own: true })
 
-  if (state.active) {
+  if (state?.active) {
     panel.open({ kind: 'browser', tab: state.active })
   }
 }

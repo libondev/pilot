@@ -133,3 +133,15 @@ it('keeps background agent tabs out of the panel strip until shown', () => {
   showTab('a', 'agent')
   expect(tabs.get('agent')?.listed).toBe(true)
 })
+
+it('reveals the conversation’s background tab when the composer asks', () => {
+  registerBrowser({ host })
+  stubTab('agent', 'a')
+  mocks.active = 'a'
+  mocks.host.webContents.send.mockClear()
+
+  call(ipcChannels.browser.show)
+
+  expect(tabs.get('agent')?.listed).toBe(true)
+  expect(mocks.host.webContents.send).toHaveBeenCalledWith(ipcChannels.browser.reveal, 'agent')
+})

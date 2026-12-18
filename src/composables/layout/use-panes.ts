@@ -1,4 +1,5 @@
 import { useHotkey } from '@tanstack/vue-hotkeys'
+import { useBrowserPanel } from './use-browser-panel.js'
 import { useRightPanel } from './use-right-panel.js'
 import { useStoredPane } from './use-stored-pane.js'
 
@@ -51,6 +52,8 @@ export const usePanes = () => {
     },
   })
 
+  const browser = useBrowserPanel()
+
   // Showing the panel always lands on the start page: the tabs are kept, the empty state is the start tab.
   const showRight = () => {
     right.collapsed.value = false
@@ -73,6 +76,7 @@ export const usePanes = () => {
     sidebar,
     right,
     panel,
+    browser,
     sidebarMinSize,
     rightMinSize,
     toggleSidebar,

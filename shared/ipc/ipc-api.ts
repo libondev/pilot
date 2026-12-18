@@ -127,6 +127,8 @@ export type ElectronApi = {
     current: () => Promise<BrowserPanelState>
     /** Opens an empty tab of the user's own and selects it. */
     open: () => Promise<BrowserPanelState>
+    /** Reveals the tab of the conversation on screen, if it has one. */
+    show: () => Promise<BrowserPanelState>
     /** `own` opens a page of the user's own: a chat link must not replace the conversation's page. */
     go: (url: string, options?: { own?: boolean }) => Promise<BrowserPanelState>
     back: () => Promise<BrowserPanelState>

@@ -16,6 +16,7 @@ export const ipcChannels = {
   browser: {
     current: 'browser:current',
     open: 'browser:open',
+    show: 'browser:show',
     go: 'browser:go',
     back: 'browser:back',
     forward: 'browser:forward',

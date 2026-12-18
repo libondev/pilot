@@ -2,11 +2,10 @@
 import type { BrowserPanelState } from '../../../shared/ipc/ipc-api.js'
 import type { PanelTab } from '../../composables/layout/use-right-panel.js'
 import { usePanesContext } from '../../contexts/panes.js'
-import { electronApi } from '../../ipc/electron-api.js'
 import BrowserPanelView from '../right-panel/BrowserPanelView.vue'
 import { panelIcons, panelViews } from '../right-panel/views.js'
 
-const { panel, right } = usePanesContext()
+const { panel, right, browser } = usePanesContext()
 const { tabs, activeId, activate, close, ensure, setTitle, openStart } = panel
 
 const { t } = useI18n()
@@ -40,7 +39,7 @@ const closeTab = (tab: PanelTab) => {
   close(tab.id)
 
   if (tab.target.kind === 'browser') {
-    void electronApi?.browser?.close(tab.target.tab)
+    void browser.close(tab.target.tab)
   }
 }
 
@@ -63,25 +62,17 @@ const syncBrowserTabs = (state: BrowserPanelState) => {
   }
 }
 
-const browser = electronApi?.browser
-let stopReveal: (() => void) | undefined
-let stopState: (() => void) | undefined
+watch(browser.state, syncBrowserTabs, { immediate: true })
 
-onMounted(async () => {
-  stopReveal = browser?.onReveal((tab) => {
+let stopReveal: (() => void) | undefined
+
+onMounted(() => {
+  stopReveal = browser.onReveal((tab) => {
     panel.open({ kind: 'browser', tab })
   })
-  stopState = browser?.onState(syncBrowserTabs)
-
-  if (browser) {
-    syncBrowserTabs(await browser.current())
-  }
 })
 
-onBeforeUnmount(() => {
-  stopReveal?.()
-  stopState?.()
-})
+onBeforeUnmount(() => stopReveal?.())
 </script>
 
 <template>

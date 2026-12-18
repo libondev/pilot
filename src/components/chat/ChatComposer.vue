@@ -24,6 +24,7 @@ import ITablerPlus from '~icons/tabler/plus'
 import ITablerSend from '~icons/tabler/send'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerTool from '~icons/tabler/tool'
+import ITablerWorld from '~icons/tabler/world'
 import {
   chatImageBytesOf,
   chatImageExtensionOf,
@@ -42,6 +43,7 @@ import { createScopedList } from '../../composables/chat/scoped-list.js'
 import { containerRootsOf } from '../../composables/chat/state.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
 import { hasModKey, modKey } from '../../i18n/shortcut.js'
 import { withApi } from '../../ipc/action.js'
@@ -64,6 +66,7 @@ const emit = defineEmits<{
 const { t, te } = useI18n()
 
 const chat = useChatSessionContext()
+const { browser } = usePanesContext()
 const {
   chat: activeChat,
   draft: chatDraft,
@@ -78,6 +81,13 @@ const {
 } = chat
 
 const currentModel = computed(() => activeChat.value?.session.model)
+
+// The conversation's own tabs run unseen in the background until the panel shows them
+const hasConversationBrowser = computed(() => browser.state.value.tabs.some((tab) => tab.shared))
+
+const showConversationBrowser = () => {
+  void browser.show()
+}
 
 const pendingModel = shallowRef<ChatModelRef | null>(null)
 
@@ -1038,7 +1048,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         :filter-debounce="false"
         :close-on-invisible="false"
         :remote-filter="filterOptions"
-        content-class="min-h-40"
+        content-class="h-68"
         :search-placeholder="t('chat.mention.search')"
         :editor-attrs="{ onKeydown: onEditorKeydown }"
         @update:model-value="onInput"
@@ -1050,7 +1060,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
               <span
                 v-for="(segment, index) in segmentsOf(String(item.display ?? item.label ?? ''))"
                 :key="index"
-                :class="segment.hit ? 'text-blue-900' : 'text-foreground'"
+                :class="segment.hit ? 'text-blue-900 font-medium' : 'text-foreground'"
                 >{{ segment.text }}</span
               >
             </div>
@@ -1090,7 +1100,21 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
         <ChatApprovalSelect />
 
-        <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
+        <div class="flex min-w-0 items-center gap-1 me-auto">
+          <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
+
+          <PButton
+            v-if="hasConversationBrowser"
+            icon-only
+            variant="ghost"
+            data-press-ok
+            :aria-label="t('chat.showBrowser')"
+            :title="t('chat.showBrowser')"
+            @click="showConversationBrowser"
+          >
+            <ITablerWorld class="text-blue-900" />
+          </PButton>
+        </div>
 
         <PButton
           v-if="canSendNow"

@@ -115,6 +115,7 @@ const api: ElectronApi = {
   browser: {
     current: () => invoke<BrowserPanelState>(ipcChannels.browser.current),
     open: () => invoke<BrowserPanelState>(ipcChannels.browser.open),
+    show: () => invoke<BrowserPanelState>(ipcChannels.browser.show),
     go: (url: string, options?: { own?: boolean }) =>
       invoke<BrowserPanelState>(ipcChannels.browser.go, url, options),
     back: () => invoke<BrowserPanelState>(ipcChannels.browser.back),
