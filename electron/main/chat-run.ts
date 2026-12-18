@@ -13,6 +13,7 @@ import type {
   ChatSessionMeta,
   ChatSessionState,
   ChatSessionSummary,
+  ChatThinkingLevel,
   ChatUsage,
   ChatUsageRequest,
 } from '../../shared/chat/chat.js'
@@ -63,7 +64,12 @@ import {
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
-import { clampEffortLevel, partRefOf, promptTokensOf } from '../../shared/chat/chat.js'
+import {
+  clampEffortLevel,
+  isChatThinkingLevel,
+  partRefOf,
+  promptTokensOf,
+} from '../../shared/chat/chat.js'
 import { sourcesOf } from '../../shared/chat/tool-sources.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
@@ -100,6 +106,7 @@ import {
 } from './chat-compaction.js'
 import { createDeltaBuffer } from './chat-delta.js'
 import { createCallGate } from './chat-gate.js'
+import { instanceId } from './chat-instance.js'
 import { askLimitContinue, limitPauseOf } from './chat-limits.js'
 import { createNestedCalls } from './chat-nested.js'
 import { createOutputImageCollector } from './chat-output-images.js'
@@ -180,6 +187,10 @@ const isResultFor = (message: Message, callId: string) =>
 
 /** Below this, a prompt is too short for caching to matter and too noisy to report a miss on. */
 const cacheMissMinPromptTokens = 4096
+
+/** A stored side-job thinking level; empty or stale values keep the job's own default. */
+const sideEffortOf = (raw: unknown): ChatThinkingLevel | undefined =>
+  isChatThinkingLevel(raw) ? raw : undefined
 
 export type ChatRun = {
   controller: AbortController
@@ -390,8 +401,8 @@ export const dropRun = (id: string) => {
 
 const broadcast = (event: ChatEvent) => broadcastToWindows(ipcChannels.chat.event, event)
 
-// A run is a lease held in memory, so the sidebar's list is assembled here rather than in the store:
-// a run left behind in another container must still show as busy.
+// `running` and `waiting` are live claims and pauses of this process, which exist before the run's
+// lease row does; the store only holds what has landed in the database.
 export const listSummaries = (): ChatSessionSummary[] =>
   listChatSessions().map((session) => ({
     ...session,
@@ -1355,6 +1366,8 @@ const executeRun = async (
       notify: () => emitState(session),
       ask: (questions) => askUser(session.id, questions, controller.signal, notifyPause),
       explore: async (prompt, signal) => {
+        const settings = currentSettings()
+        const subagentEffort = sideEffortOf(settings[settingsKeys.tools.subagentEffort])
         const result = await runExplore({
           prompt,
           roots,
@@ -1365,8 +1378,9 @@ const executeRun = async (
             providers,
             models,
             fallback: model,
-            stored: currentSettings()[settingsKeys.tools.subagentModel],
+            stored: settings[settingsKeys.tools.subagentModel],
           }),
+          ...(subagentEffort ? { effort: subagentEffort } : {}),
           signal: signal ?? controller.signal,
           sessionId: id,
         })
@@ -1376,6 +1390,8 @@ const executeRun = async (
         return { text: result.text, steps: result.steps }
       },
       work: async (prompt, signal, parentId) => {
+        const settings = currentSettings()
+        const subagentEffort = sideEffortOf(settings[settingsKeys.tools.subagentEffort])
         const result = await runWorker({
           prompt,
           roots,
@@ -1386,8 +1402,9 @@ const executeRun = async (
             providers,
             models,
             fallback: model,
-            stored: currentSettings()[settingsKeys.tools.subagentModel],
+            stored: settings[settingsKeys.tools.subagentModel],
           }),
+          ...(subagentEffort ? { effort: subagentEffort } : {}),
           signal: signal ?? controller.signal,
           sessionId: id,
           parentId,
@@ -1409,6 +1426,7 @@ const executeRun = async (
           fallback: model,
           stored: settings[settingsKeys.tools.advisorModel],
         })
+        const advisorEffort = sideEffortOf(settings[settingsKeys.tools.advisorEffort])
 
         return runAdvisor({
           question,
@@ -1418,9 +1436,10 @@ const executeRun = async (
           agent,
           models,
           model: advisorModel,
-          // Only inherit the session's effort when consulting the chat's own model; a separate
-          // advisor model uses its own saved default or the endpoint preset.
-          ...(advisorModel === model ? { effort } : {}),
+          ...(advisorEffort ? { effort: advisorEffort } : {}),
+          // Without a configured level only the chat's own model inherits the session's effort;
+          // a separate advisor model uses its own saved default or the endpoint preset.
+          ...(advisorModel === model ? { sessionEffort: effort } : {}),
           sessionId: id,
           signal: signal ?? controller.signal,
         })
@@ -2468,6 +2487,7 @@ const executeRun = async (
     // One transaction: the reply, the closed lease and the read mark land together
     finishRun({
       runId,
+      owner: instanceId(),
       parts,
       transcript: appendedTranscript(earlierTranscript, sent),
       outcome,
@@ -2652,6 +2672,7 @@ export const beginTurn = (
     try {
       finishRun({
         runId,
+        owner: instanceId(),
         parts: run.parts,
         transcript: null,
         outcome: 'error',

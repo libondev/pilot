@@ -35,6 +35,7 @@ import {
   ownsBrowserContents,
   registerBrowser,
 } from './browser/index.js'
+import { stopInstance } from './chat-instance.js'
 import {
   flushRuns,
   resumeActiveSession,
@@ -87,6 +88,7 @@ process.on('unhandledRejection', (reason) => {
 })
 
 const RENDERER_DIST = path.join(APP_ROOT, 'dist')
+const IS_DEBUG_MODE = process.env.DEBUG_MODE === 'true'
 const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
 
 // A packaged build copies build/icons to resources/icons; dev reads the project folder. The window
@@ -99,6 +101,10 @@ const iconFile = (size: number) => path.join(ICON_DIR, `${size}x${size}.png`)
 
 if (isWindows) {
   app.setAppUserModelId(__APP_ID__)
+}
+
+if (IS_DEBUG_MODE && VITE_DEV_SERVER_URL) {
+  app.setPath('userData', `${app.getPath('userData')}-dev`)
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -587,6 +593,13 @@ app.on('before-quit', (event) => {
     // A reply in flight is snapshotted once a second, and quitting is the one moment that can be
     // forced: without this the text after the last snapshot dies with the process
     flushRuns()
+
+    try {
+      // Before the database closes: another instance reading this one's open run must see it as dead
+      stopInstance()
+    } catch (error) {
+      logError('chat', 'failed to unregister the instance', error)
+    }
 
     try {
       cleanupSessionResources()

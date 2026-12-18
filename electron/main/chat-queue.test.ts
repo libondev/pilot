@@ -28,6 +28,7 @@ afterAll(() => {
 })
 
 const sessionId = '11111111-1111-4111-8111-111111111111'
+const owner = 'queue-test'
 
 const image: ChatImage = { data: 'AAAA', mimeType: 'image/png', name: 'shot.png' }
 
@@ -42,12 +43,13 @@ const seedSession = () =>
     effort: 'off',
     prompt: '',
     runId: randomUUID(),
+    owner,
     replyId: randomUUID(),
   })
 
 beforeEach(() => {
   // Deleting the session is what empties its queue: the rows go with it through the cascade.
-  deleteChatSession(sessionId)
+  deleteChatSession(sessionId, owner)
   seedSession()
 })
 
@@ -115,7 +117,7 @@ describe('queued prompt persistence', () => {
   it('takes the queue and its pictures with a deleted session', () => {
     enqueuePrompt(sessionId, { id: 'a', text: 'look', images: [image] })
 
-    deleteChatSession(sessionId)
+    deleteChatSession(sessionId, owner)
 
     const count = (table: string) =>
       (

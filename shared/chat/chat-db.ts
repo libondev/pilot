@@ -146,17 +146,29 @@ create table if not exists message_images (
   primary key (message_id, part_id)
 ) strict;
 
--- The lease a run holds while it writes. Settled rows are pruned on startup, so an open row is the whole
--- recovery signal.
+-- The lease a run holds while it writes, owned by the instance (a main process) that started it.
+-- owner names a row in instances; only a dead owner's lease is recoverable.
 create table if not exists runs (
   id         text primary key,
   session_id text not null references sessions (id) on delete cascade,
   message_id text not null,
+  owner      text not null,
   started_at text not null,
   ended_at   text
 ) strict;
 
 create index if not exists runs_open on runs (ended_at) where ended_at is null;
+
+-- One conversation has one live turn at a time, across every process sharing this database.
+create unique index if not exists runs_by_session on runs (session_id) where ended_at is null;
+
+-- One row per process instance that has this database open. A heartbeat is refreshed while it lives,
+-- so a lease whose owner row is gone or stale belonged to a process that is no longer running.
+create table if not exists instances (
+  id           text    primary key,
+  pid          integer not null,
+  heartbeat_at text    not null
+) strict;
 
 -- A conversation's unsent text, and a New chat's box. Keyed by the draft id the renderer keeps per
 -- workspace, so it is reachable from there and never listed.

@@ -31,6 +31,7 @@ export const checkpointSession = () => {
       effort: 'off',
       prompt: 'edit',
       runId: randomUUID(),
+      owner: 'checkpoint-test',
       replyId: randomUUID(),
     })
     const row = chatDatabase()

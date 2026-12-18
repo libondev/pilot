@@ -23,6 +23,7 @@ import type {
 import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import process from 'node:process'
 import { AppError } from '../core/app-error.js'
 import { isRecord } from '../core/guards.js'
 import { parseAgentToolSnapshot } from '../tools/tool-catalog.js'
@@ -1016,17 +1017,27 @@ export const archiveChatSession = (id: string, archived: boolean) => {
 }
 
 /** Only a message makes a conversation newer, so the model swap leaves `updated_at` alone. */
-export const updateSessionModel = (id: string, model: ChatModelRef) => {
-  chatDatabase()
-    .prepare('update sessions set model_id = ?, provider_id = ? where id = ?')
-    .run(model.modelId, model.providerId, assertSessionId(id))
-}
+export const updateSessionModel = (id: string, model: ChatModelRef) =>
+  transaction(() => {
+    const db = chatDatabase()
+    const sessionId = assertSessionId(id)
 
-export const updateSessionEffort = (id: string, effort: ChatEffortLevel) => {
-  chatDatabase()
-    .prepare('update sessions set effort = ? where id = ?')
-    .run(effort, assertSessionId(id))
-}
+    ensureSessionIdle(db, sessionId)
+    db.prepare('update sessions set model_id = ?, provider_id = ? where id = ?').run(
+      model.modelId,
+      model.providerId,
+      sessionId,
+    )
+  })
+
+export const updateSessionEffort = (id: string, effort: ChatEffortLevel) =>
+  transaction(() => {
+    const db = chatDatabase()
+    const sessionId = assertSessionId(id)
+
+    ensureSessionIdle(db, sessionId)
+    db.prepare('update sessions set effort = ? where id = ?').run(effort, sessionId)
+  })
 
 /** Replaced whole on every call; like the model and the effort, it leaves the list order alone. */
 export const updateSessionTodos = (id: string, todos: readonly ChatTodo[]) => {
@@ -1068,15 +1079,18 @@ export const readSessionPromptStamp = (id: string): string | null => {
  * Model/effort swaps deliberately do not call it — they do not change the tool snapshot, and the
  * prompt stamp already rebuilds a stale system prompt.
  */
-export const clearSessionFrozenContext = (id: string) => {
-  chatDatabase()
-    .prepare(
+export const clearSessionFrozenContext = (id: string) =>
+  transaction(() => {
+    const db = chatDatabase()
+    const sessionId = assertSessionId(id)
+
+    ensureSessionIdle(db, sessionId)
+    db.prepare(
       `update sessions
           set system_prompt = null, tool_names = null, prompt_stamp = null, agent_tools = null
         where id = ?`,
-    )
-    .run(assertSessionId(id))
-}
+    ).run(sessionId)
+  })
 
 /** Only the prompt depends on the folder, so the tool list is kept. */
 export const clearContainerFrozenContext = (containerId: string) =>
@@ -1207,13 +1221,24 @@ export const autoTitleChatSession = (id: string, title: string): boolean => {
   return Number(result.changes) > 0
 }
 
-export const deleteChatSession = (id: string) => {
-  const db = chatDatabase()
+export const deleteChatSession = (id: string, owner: string) => {
   const sessionId = assertSessionId(id)
 
-  // Unsent text has no foreign key to the session; messages and runs follow `on delete cascade`.
-  db.prepare('delete from drafts where id = ?').run(sessionId)
-  db.prepare('delete from sessions where id = ?').run(sessionId)
+  transaction(() => {
+    const db = chatDatabase()
+    const now = Date.now()
+    const open = openRunOf(db, sessionId)
+
+    // The caller aborted its own run before deleting; another process's live turn owns what is deleted
+    if (open && open.owner !== owner && instanceAlive(db, open.owner, now)) {
+      throw new AppError('chat.busy')
+    }
+
+    // Unsent text has no foreign key to the session; messages and runs follow `on delete cascade`.
+    db.prepare('delete from drafts where id = ?').run(sessionId)
+    db.prepare('delete from sessions where id = ?').run(sessionId)
+  })
+
   // The pictures of that unsent text are files, which no foreign key reaches
   forgetDraftImages(sessionId)
 }
@@ -1277,6 +1302,8 @@ export const pruneChatDrafts = () => {
 type BeginRunInput = {
   sessionId: string
   runId: string
+  /** Instance id of the process that owns the lease until it ends. */
+  owner: string
   /** Generated before the request starts, so recovery and retries cannot create a duplicate reply. */
   replyId: string
   /** May be empty: a prompt that carries images needs no words. */
@@ -1328,6 +1355,8 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
     throw new AppError('chat.notFound')
   }
 
+  ensureSessionIdle(db, sessionId)
+
   const now = new Date().toISOString()
   const prompt = input.prompt.trim()
   const provisional = !session.title
@@ -1352,12 +1381,9 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
       where id = ?`,
   ).run(title, provisional && title ? 1 : 0, now, sessionId)
 
-  db.prepare('insert into runs (id, session_id, message_id, started_at) values (?, ?, ?, ?)').run(
-    input.runId,
-    sessionId,
-    input.replyId,
-    now,
-  )
+  db.prepare(
+    'insert into runs (id, session_id, message_id, owner, started_at) values (?, ?, ?, ?, ?)',
+  ).run(input.runId, sessionId, input.replyId, input.owner, now)
 
   openReply(db, { id: input.replyId, sessionId, createdAt: now })
 
@@ -1410,16 +1436,13 @@ const touchSession = (db: DatabaseSync, sessionId: string) => {
 
 const openRunLease = (
   db: DatabaseSync,
-  input: { sessionId: string; runId: string; replyId: string },
+  input: { sessionId: string; runId: string; replyId: string; owner: string },
 ) => {
   const now = new Date().toISOString()
 
-  db.prepare('insert into runs (id, session_id, message_id, started_at) values (?, ?, ?, ?)').run(
-    input.runId,
-    input.sessionId,
-    input.replyId,
-    now,
-  )
+  db.prepare(
+    'insert into runs (id, session_id, message_id, owner, started_at) values (?, ?, ?, ?, ?)',
+  ).run(input.runId, input.sessionId, input.replyId, input.owner, now)
 
   openReply(db, { id: input.replyId, sessionId: input.sessionId, createdAt: now })
 }
@@ -2082,10 +2105,13 @@ const restoreArchivedReply = (db: DatabaseSync, run: RunRow) => {
 }
 
 /** The row is reused, so its pictures, seq and checkpoints stay put and the new answer is the next version. */
-export const beginRegenerateRun = (input: { sessionId: string; runId: string }) =>
+export const beginRegenerateRun = (input: { sessionId: string; runId: string; owner: string }) =>
   transaction(() => {
     const db = chatDatabase()
     const sessionId = assertSessionId(input.sessionId)
+
+    ensureSessionIdle(db, sessionId)
+
     const last = db
       .prepare('select * from messages where session_id = ? order by seq desc limit 1')
       .get(sessionId) as MessageRow | undefined
@@ -2116,12 +2142,9 @@ export const beginRegenerateRun = (input: { sessionId: string; runId: string }) 
     ).run(now, index, count, sessionId, sessionId, last.id, sessionId)
 
     db.prepare('update messages set finished = 0 where id = ?').run(last.id)
-    db.prepare('insert into runs (id, session_id, message_id, started_at) values (?, ?, ?, ?)').run(
-      input.runId,
-      sessionId,
-      last.id,
-      now,
-    )
+    db.prepare(
+      'insert into runs (id, session_id, message_id, owner, started_at) values (?, ?, ?, ?, ?)',
+    ).run(input.runId, sessionId, last.id, input.owner, now)
 
     touchSession(db, sessionId)
     dropStaleCompaction(db, sessionId)
@@ -2138,6 +2161,9 @@ export const switchReplyVariant = (input: {
   transaction(() => {
     const db = chatDatabase()
     const sessionId = assertSessionId(input.sessionId)
+
+    ensureSessionIdle(db, sessionId)
+
     const row = db
       .prepare('select * from messages where id = ? and session_id = ?')
       .get(input.messageId, sessionId) as MessageRow | undefined
@@ -2201,10 +2227,13 @@ export const switchReplyVariant = (input: {
  * The lease is opened against the existing row, so recovery and the live state read the same reply; a
  * reply cut short by the app closing may end mid-token and is not resumable.
  */
-export const beginContinueRun = (input: { sessionId: string; runId: string }) =>
+export const beginContinueRun = (input: { sessionId: string; runId: string; owner: string }) =>
   transaction(() => {
     const db = chatDatabase()
     const sessionId = assertSessionId(input.sessionId)
+
+    ensureSessionIdle(db, sessionId)
+
     const last = db
       .prepare('select * from messages where session_id = ? order by seq desc limit 1')
       .get(sessionId) as MessageRow | undefined
@@ -2216,12 +2245,9 @@ export const beginContinueRun = (input: { sessionId: string; runId: string }) =>
     const now = new Date().toISOString()
 
     db.prepare('update messages set finished = 0 where id = ?').run(last.id)
-    db.prepare('insert into runs (id, session_id, message_id, started_at) values (?, ?, ?, ?)').run(
-      input.runId,
-      sessionId,
-      last.id,
-      now,
-    )
+    db.prepare(
+      'insert into runs (id, session_id, message_id, owner, started_at) values (?, ?, ?, ?, ?)',
+    ).run(input.runId, sessionId, last.id, input.owner, now)
 
     touchSession(db, sessionId)
 
@@ -2240,6 +2266,7 @@ export const beginEditRun = (input: {
   sessionId: string
   messageId: string
   runId: string
+  owner: string
   replyId: string
   text: string
   /** A `/` command and its expansion. */
@@ -2250,6 +2277,9 @@ export const beginEditRun = (input: {
   transaction(() => {
     const db = chatDatabase()
     const sessionId = assertSessionId(input.sessionId)
+
+    ensureSessionIdle(db, sessionId)
+
     const row = db
       .prepare('select seq, role from messages where id = ? and session_id = ?')
       .get(input.messageId, sessionId) as { seq: number; role: string } | undefined
@@ -2287,6 +2317,9 @@ export const rollbackToPrompt = (input: { sessionId: string; messageId: string }
   transaction(() => {
     const db = chatDatabase()
     const sessionId = assertSessionId(input.sessionId)
+
+    ensureSessionIdle(db, sessionId)
+
     const row = db
       .prepare('select seq, role from messages where id = ? and session_id = ?')
       .get(input.messageId, sessionId) as { seq: number; role: string } | undefined
@@ -2314,6 +2347,7 @@ type StartSessionInput = {
   display?: string
   images?: readonly ChatImage[]
   runId: string
+  owner: string
   replyId: string
 }
 
@@ -2343,6 +2377,7 @@ export const startSession = (input: StartSessionInput) => {
     const begun = beginRunIn(db, {
       sessionId: id,
       runId: input.runId,
+      owner: input.owner,
       replyId: input.replyId,
       prompt: input.prompt,
       ...(input.display ? { display: input.display } : {}),
@@ -2420,6 +2455,8 @@ type RunOutcome = 'done' | 'error' | 'aborted'
 
 type FinishRunInput = {
   runId: string
+  /** The lease owner; a run another instance reclaimed is no longer this process's to settle. */
+  owner: string
   parts?: ChatPart[]
   /** The messages this reply sent, ending with the answer it produced. */
   transcript?: string | null
@@ -2438,8 +2475,10 @@ export const finishRun = (input: FinishRunInput) =>
   transaction(() => {
     const db = chatDatabase()
     const run = db
-      .prepare('select id, session_id, message_id from runs where id = ?')
-      .get(input.runId) as RunRow | undefined
+      .prepare(
+        'select id, session_id, message_id from runs where id = ? and owner = ? and ended_at is null',
+      )
+      .get(input.runId, input.owner) as RunRow | undefined
 
     if (!run) {
       return
@@ -2498,33 +2537,142 @@ export const finishRun = (input: FinishRunInput) =>
     )
   })
 
-/** Any lease still open belongs to a process that is no longer running: the app holds a single-instance lock. */
+/** How long an instance may go without a heartbeat before its leases are considered abandoned. */
+const instanceStaleMs = 3 * 60 * 1000
+
+type OpenRunRow = {
+  id: string
+  session_id: string
+  message_id: string
+  owner: string
+}
+
+const pidAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/** A registered instance is alive while its process exists and its heartbeat is recent. */
+const instanceAlive = (db: DatabaseSync, id: string, now: number) => {
+  const row = db.prepare('select pid, heartbeat_at from instances where id = ?').get(id) as
+    | { pid: number; heartbeat_at: string }
+    | undefined
+
+  if (!row || !pidAlive(row.pid)) {
+    return false
+  }
+
+  const beat = Date.parse(row.heartbeat_at)
+
+  return Number.isFinite(beat) && now - beat <= instanceStaleMs
+}
+
+const openRunOf = (db: DatabaseSync, sessionId: string) =>
+  db
+    .prepare(
+      'select id, session_id, message_id, owner from runs where session_id = ? and ended_at is null',
+    )
+    .get(sessionId) as OpenRunRow | undefined
+
+/** The dead owner's reply stops at its last snapshot: nothing else will ever finish it. */
+const settleInterruptedRun = (db: DatabaseSync, run: OpenRunRow, now: string) => {
+  db.prepare('update messages set interrupted = 1, finished = 1 where id = ?').run(run.message_id)
+  db.prepare('update runs set ended_at = ? where id = ?').run(now, run.id)
+  db.prepare(
+    `update sessions set updated_at = ?, run_status = 'interrupted', unread = 1 where id = ?`,
+  ).run(now, run.session_id)
+}
+
+/**
+ * One turn per conversation across every process sharing the database: a live owner keeps the
+ * session busy, a dead owner's lease is settled on the spot so a crash cannot block the session.
+ */
+const ensureSessionIdle = (db: DatabaseSync, sessionId: string) => {
+  const open = openRunOf(db, sessionId)
+
+  if (!open) {
+    return
+  }
+
+  const now = Date.now()
+
+  if (instanceAlive(db, open.owner, now)) {
+    throw new AppError('chat.busy')
+  }
+
+  settleInterruptedRun(db, open, new Date(now).toISOString())
+  db.prepare('delete from runs where id = ?').run(open.id)
+}
+
+/** For a long job that holds no lease (a manual compaction): refuses while an instance runs the session. */
+export const assertSessionIdle = (sessionId: string) =>
+  transaction(() => ensureSessionIdle(chatDatabase(), assertSessionId(sessionId)))
+
+export const registerInstance = (id: string, pid: number) => {
+  chatDatabase()
+    .prepare(
+      `insert into instances (id, pid, heartbeat_at) values (?, ?, ?)
+       on conflict (id) do update set pid = excluded.pid, heartbeat_at = excluded.heartbeat_at`,
+    )
+    .run(id, pid, new Date().toISOString())
+}
+
+export const heartbeatInstance = (id: string) => {
+  chatDatabase()
+    .prepare('update instances set heartbeat_at = ? where id = ?')
+    .run(new Date().toISOString(), id)
+}
+
+export const unregisterInstance = (id: string) => {
+  chatDatabase().prepare('delete from instances where id = ?').run(id)
+}
+
+/**
+ * A lease belongs to the instance that opened it; only a dead owner's open run is a crash. A live
+ * owner's rows stay untouched: that instance may be writing the reply right now.
+ */
 export const recoverInterruptedRuns = () =>
   transaction(() => {
     const db = chatDatabase()
+    const now = Date.now()
+    const nowIso = new Date(now).toISOString()
+
+    for (const row of db.prepare('select id from instances').all() as { id: string }[]) {
+      if (!instanceAlive(db, row.id, now)) {
+        db.prepare('delete from instances where id = ?').run(row.id)
+      }
+    }
+
+    // Dead instances were pruned above, so a remaining row means a live owner
+    const live = new Set(
+      (db.prepare('select id from instances').all() as { id: string }[]).map((row) => row.id),
+    )
     const runs = db
       .prepare(
-        'select id, session_id, message_id from runs where ended_at is null order by started_at',
+        'select id, session_id, message_id, owner from runs where ended_at is null order by started_at',
       )
-      .all() as RunRow[]
-
+      .all() as OpenRunRow[]
     const recovered: string[] = []
 
     for (const run of runs) {
-      const now = new Date().toISOString()
+      if (live.has(run.owner)) {
+        continue
+      }
 
-      db.prepare('update messages set interrupted = 1, finished = 1 where id = ?').run(
-        run.message_id,
-      )
-      db.prepare('update runs set ended_at = ? where id = ?').run(now, run.id)
-      db.prepare(
-        `update sessions set updated_at = ?, run_status = 'interrupted', unread = 1 where id = ?`,
-      ).run(now, run.session_id)
+      settleInterruptedRun(db, run, nowIso)
       recovered.push(run.session_id)
     }
 
-    // Keeping the table to what a live process holds makes an open row the whole recovery signal
-    db.prepare('delete from runs where ended_at is not null').run()
+    // Bookkeeping rows of dead instances go; a live owner keeps its settled leases because its
+    // post-finish writes (changed files, suggestions) still look them up by run id.
+    db.prepare(
+      'delete from runs where ended_at is not null and owner not in (select id from instances)',
+    ).run()
 
     return recovered
   })

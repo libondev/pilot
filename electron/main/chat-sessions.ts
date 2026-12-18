@@ -36,6 +36,7 @@ import {
   addChatContainer,
   addChatContainerRoot,
   archiveChatSession,
+  assertSessionIdle,
   beginRun,
   deleteChatSession,
   duplicateSession,
@@ -91,7 +92,7 @@ import { isBase64 } from '../../shared/core/image-bytes.js'
 import { redactSecrets } from '../../shared/core/redact.js'
 import { CredentialError } from '../../shared/credentials/credential-store.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import { modelLimitsOf } from '../../shared/providers/model-provider-schema.js'
+import { modelHasRole, modelLimitsOf } from '../../shared/providers/model-provider-schema.js'
 import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
 import { generateImageParamsOf } from '../../shared/tools/generate-image-params.js'
@@ -100,6 +101,7 @@ import { agentFor } from './agents.js'
 import { stopSessionBackground } from './background/registry.js'
 import { closeTabsOfSession, pushState } from './browser/index.js'
 import { answerApproval } from './chat-approval.js'
+import { instanceId, startInstance } from './chat-instance.js'
 import { answerLimit } from './chat-limits.js'
 import { answerQuestion } from './chat-questions.js'
 import {
@@ -600,15 +602,15 @@ const catalog = (): ChatModelCatalog => {
     const enabled = providers.filter((provider) => provider.disabled !== true)
 
     return {
-      // An image model answers a picture request, not a chat: the two lists never mix
+      // A model may serve both lists: roles decide, not a single image flag
       models: enabled.flatMap((provider) =>
         provider.models
-          .filter((model) => model.type !== 'image')
+          .filter((model) => modelHasRole(model, 'chat'))
           .map((model) => choiceOf(provider, model)),
       ),
       imageModels: enabled.flatMap((provider) =>
         provider.models
-          .filter((model) => model.type === 'image')
+          .filter((model) => modelHasRole(model, 'image'))
           .map((model) => choiceOf(provider, model)),
       ),
       error: null,
@@ -774,6 +776,7 @@ const send = async (
       beginRun({
         sessionId: id,
         runId,
+        owner: instanceId(),
         replyId: randomUUID(),
         prompt: body,
         ...(shown ? { display: shown } : {}),
@@ -977,6 +980,7 @@ const start = async (
         model: ref,
         effort: level,
         runId,
+        owner: instanceId(),
         replyId: randomUUID(),
         prompt: body,
         ...(shown ? { display: shown } : {}),
@@ -1002,7 +1006,7 @@ const regenerate = async (id: string): Promise<ChatSessionState> => {
     const runId = randomUUID()
 
     try {
-      beginRegenerateRun({ sessionId: id, runId })
+      beginRegenerateRun({ sessionId: id, runId, owner: instanceId() })
     } catch (error) {
       throw failedFrom(error)
     }
@@ -1024,7 +1028,7 @@ const continueReply = async (id: string): Promise<ChatSessionState> => {
     let begun: Awaited<ReturnType<typeof beginContinueRun>>
 
     try {
-      begun = beginContinueRun({ sessionId: id, runId })
+      begun = beginContinueRun({ sessionId: id, runId, owner: instanceId() })
     } catch (error) {
       throw failedFrom(error)
     }
@@ -1131,6 +1135,7 @@ const editResend = async (
         sessionId: id,
         messageId,
         runId,
+        owner: instanceId(),
         replyId: randomUUID(),
         // The box holds the prompt's own images too, so the edit replaces the row's parts with these
         text: body,
@@ -1412,7 +1417,14 @@ export const registerChatSessions = () => {
   setQueueDrain((id) => void drainSessionQueue(id))
 
   // Before any window exists: a lease left open by a dead process becomes an interrupted reply, so the
-  // first list the renderer reads is already the recovered one.
+  // first list the renderer reads is already the recovered one. This instance registers first, so its
+  // own heartbeat is visible to every other instance sharing the database.
+  try {
+    startInstance()
+  } catch (error) {
+    logError('chat', 'failed to register the instance', error)
+  }
+
   try {
     const recovered = recoverInterruptedRuns()
 
@@ -1713,6 +1725,7 @@ export const registerChatSessions = () => {
   // The conversation has to be idle, so the summary reads a history nothing is appending to
   ipcMain.handle(ipcChannels.chat.compact, async (_event, value: unknown) => {
     const id = asId(value)
+    assertSessionIdle(id)
     const session = load(id)
     const { providers, provider } = await assertModel(session.model)
     const result = await compactChatSession(session, providers, provider)
@@ -1823,7 +1836,7 @@ export const registerChatSessions = () => {
         archiveChatSession(id, true)
       } else {
         // A conversation that was never sent has no messages to keep, so there is nothing to archive
-        deleteChatSession(id)
+        deleteChatSession(id, instanceId())
         void stopSessionBackground(id)
       }
     } catch (error) {
@@ -1859,7 +1872,7 @@ export const registerChatSessions = () => {
     dropRun(id)
 
     try {
-      deleteChatSession(id)
+      deleteChatSession(id, instanceId())
     } catch (error) {
       throw failedFrom(error)
     }

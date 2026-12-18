@@ -1,12 +1,16 @@
 import type { ChatUsage } from './chat.js'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import process from 'node:process'
 import { afterAll, expect, it } from 'vite-plus/test'
+import { AppError } from '../core/app-error.js'
 import { setDataDirForTest } from '../storage/json-file.js'
 
 const home = mkdtempSync(join(tmpdir(), 'pilot-chat-store-'))
+const owner = 'test-instance'
 setDataDirForTest(home)
 
 const { readDraftImages, writeDraftImages } = await import('./draft-images.js')
@@ -23,9 +27,11 @@ const {
   updateSessionToolNames,
   addChatContainerRoot,
   addMessageUsage,
+  assertSessionIdle,
   autoTitleChatSession,
   beginRegenerateRun,
   beginContinueRun,
+  beginRun,
   duplicateSession,
   switchReplyVariant,
   finishRun,
@@ -38,6 +44,8 @@ const {
   readReplyTranscript,
   readSessionTitleAuto,
   readToolImages,
+  recoverInterruptedRuns,
+  registerInstance,
   removeChatContainerRoot,
   renameChatSession,
   replaceToolImages,
@@ -46,6 +54,7 @@ const {
   saveReplyTranscript,
   startSession,
   updateSessionCompaction,
+  unregisterInstance,
 } = await import('./chat-store.js')
 
 afterAll(() => {
@@ -64,6 +73,7 @@ const start = () => {
     effort: 'off',
     prompt: 'Fix the login redirect',
     runId: randomUUID(),
+    owner,
     replyId: randomUUID(),
   })
 
@@ -81,10 +91,12 @@ const usageSession = (usage: ChatUsage) => {
     effort: 'off',
     prompt: 'Hello',
     runId,
+    owner,
     replyId,
   })
   finishRun({
     runId,
+    owner,
     outcome: 'done',
     parts: [{ id: randomUUID(), type: 'text', text: 'Hello' }],
     usage,
@@ -120,9 +132,10 @@ it('counts every generated answer once across switches and excludes inherited ve
   const { id, replyId } = usageSession(first)
   const regenerate = (sessionId: string) => {
     const runId = randomUUID()
-    beginRegenerateRun({ sessionId, runId })
+    beginRegenerateRun({ sessionId, runId, owner })
     finishRun({
       runId,
+      owner,
       outcome: 'done',
       usage: { ...second, totals: second },
       parts: [{ type: 'text', text: 'Again', id: randomUUID() }],
@@ -153,10 +166,11 @@ it('bills only new requests when continuing or redrawing a copied reply', () => 
   const { id } = usageSession({ ...first, totals: { ...first, requests: [first] } })
   const fork = duplicateSession({ sourceId: id, newId: randomUUID() })
   const runId = randomUUID()
-  const { replyId } = beginContinueRun({ sessionId: fork, runId })
+  const { replyId } = beginContinueRun({ sessionId: fork, runId, owner })
   const next = { input: 12, output: 5, cacheRead: 3, cacheWrite: 1, totalTokens: 21 }
   finishRun({
     runId,
+    owner,
     outcome: 'done',
     parts: [{ type: 'text', text: 'Continued', id: randomUUID() }],
     usage: {
@@ -190,6 +204,7 @@ it('replaces a generated picture everywhere it is referenced', () => {
     effort: 'off',
     prompt: 'Draw a cat',
     runId,
+    owner,
     replyId,
   })
 
@@ -260,10 +275,12 @@ it('adds a regeneration to the reply its picture belongs to', () => {
     effort: 'off',
     prompt: 'Draw a cat',
     runId,
+    owner,
     replyId,
   })
   finishRun({
     runId,
+    owner,
     outcome: 'done',
     read: true,
     parts: [{ id: randomUUID(), type: 'text', text: 'Generated 1 image.' }],
@@ -459,4 +476,208 @@ it('keeps old attachments while a draft is active and prunes abandoned images', 
 
   expect(await readDraftImages(active)).toEqual([image])
   expect(await readDraftImages(abandoned)).toEqual([])
+})
+
+// --- instances sharing the database -----------------------------------------------------------------
+
+const startWith = (runOwner: string) => {
+  const id = randomUUID()
+  const runId = randomUUID()
+  const replyId = randomUUID()
+
+  startSession({
+    id,
+    containerId: defaultChatContainerId,
+    model: { providerId: 'test', modelId: 'test' },
+    effort: 'off',
+    prompt: 'Draw a cat',
+    runId,
+    owner: runOwner,
+    replyId,
+  })
+
+  return { id, runId, replyId }
+}
+
+const replyRow = (messageId: string) =>
+  chatDatabase()
+    .prepare('select finished, interrupted from messages where id = ?')
+    .get(messageId) as { finished: number; interrupted: number } | undefined
+
+const leaseRow = (runId: string) =>
+  chatDatabase()
+    .prepare('select owner, ended_at from runs where id = ?')
+    .get(runId) as { owner: string; ended_at: string | null } | undefined
+
+const errorOf = (work: () => unknown) => {
+  try {
+    work()
+
+    return undefined
+  } catch (error) {
+    return error
+  }
+}
+
+it('leaves a live instance’s run alone when another instance recovers at startup', () => {
+  const live = randomUUID()
+  const other = randomUUID()
+  registerInstance(live, process.pid)
+  registerInstance(other, process.pid)
+
+  try {
+    const { id, runId, replyId } = startWith(live)
+
+    expect(recoverInterruptedRuns()).not.toContain(id)
+    expect(replyRow(replyId)).toEqual({ finished: 0, interrupted: 0 })
+    expect(leaseRow(runId)).toEqual({ owner: live, ended_at: null })
+  } finally {
+    unregisterInstance(live)
+    unregisterInstance(other)
+  }
+})
+
+it('recovers an open run whose owner has exited, stopped heartbeating, or was never registered', () => {
+  const crashed = startWith(randomUUID())
+
+  expect(recoverInterruptedRuns()).toContain(crashed.id)
+  expect(replyRow(crashed.replyId)).toEqual({ finished: 1, interrupted: 1 })
+  expect(leaseRow(crashed.runId)).toBeUndefined()
+
+  const exited = randomUUID()
+  const child = spawnSync(process.execPath, ['-e', '0'])
+  registerInstance(exited, child.pid ?? 0)
+  const exitedRun = startWith(exited)
+
+  expect(recoverInterruptedRuns()).toContain(exitedRun.id)
+  expect(replyRow(exitedRun.replyId)).toEqual({ finished: 1, interrupted: 1 })
+
+  const stalled = randomUUID()
+  registerInstance(stalled, process.pid)
+  try {
+    const run = startWith(stalled)
+    chatDatabase()
+      .prepare('update instances set heartbeat_at = ? where id = ?')
+      .run(new Date(Date.now() - 10 * 60 * 1000).toISOString(), stalled)
+
+    expect(recoverInterruptedRuns()).toContain(run.id)
+    expect(replyRow(run.replyId)).toEqual({ finished: 1, interrupted: 1 })
+    expect(leaseRow(run.runId)).toBeUndefined()
+  } finally {
+    unregisterInstance(stalled)
+  }
+})
+
+it('refuses a prompt, rollback or context refresh while another instance runs the session', () => {
+  const live = randomUUID()
+  const other = randomUUID()
+  registerInstance(live, process.pid)
+  registerInstance(other, process.pid)
+
+  try {
+    const { id, runId, replyId } = startWith(live)
+    const busy = errorOf(() =>
+      beginRun({
+        sessionId: id,
+        runId: randomUUID(),
+        owner: other,
+        replyId: randomUUID(),
+        prompt: 'Second',
+      }),
+    )
+
+    expect(busy).toBeInstanceOf(AppError)
+    expect((busy as AppError).code).toBe('chat.busy')
+    expect(errorOf(() => switchReplyVariant({ sessionId: id, messageId: replyId, direction: 1 }))).toBeInstanceOf(AppError)
+    expect(errorOf(() => clearSessionFrozenContext(id))).toBeInstanceOf(AppError)
+    expect(errorOf(() => assertSessionIdle(id))).toBeInstanceOf(AppError)
+    expect(replyRow(replyId)).toEqual({ finished: 0, interrupted: 0 })
+    expect(leaseRow(runId)).toEqual({ owner: live, ended_at: null })
+  } finally {
+    unregisterInstance(live)
+    unregisterInstance(other)
+  }
+})
+
+it('takes over a dead instance’s run when the next prompt starts', () => {
+  const next = randomUUID()
+  registerInstance(next, process.pid)
+
+  try {
+    const old = startWith(randomUUID())
+    const runId = randomUUID()
+    const replyId = randomUUID()
+
+    beginRun({ sessionId: old.id, runId, owner: next, replyId, prompt: 'Next' })
+
+    expect(replyRow(old.replyId)).toEqual({ finished: 1, interrupted: 1 })
+    expect(leaseRow(old.runId)).toBeUndefined()
+    expect(leaseRow(runId)).toEqual({ owner: next, ended_at: null })
+    expect(replyRow(replyId)).toEqual({ finished: 0, interrupted: 0 })
+  } finally {
+    unregisterInstance(next)
+  }
+})
+
+it('ignores a finish from an instance whose lease another took over', () => {
+  const reclaimed = randomUUID()
+  const taker = randomUUID()
+  registerInstance(taker, process.pid)
+
+  try {
+    const old = startWith(reclaimed)
+    const runId = randomUUID()
+    const replyId = randomUUID()
+    beginRun({ sessionId: old.id, runId, owner: taker, replyId, prompt: 'Next' })
+
+    finishRun({
+      runId: old.runId,
+      owner: reclaimed,
+      outcome: 'done',
+      parts: [{ id: randomUUID(), type: 'text', text: 'late' }],
+    })
+
+    expect(replyRow(old.replyId)).toEqual({ finished: 1, interrupted: 1 })
+    expect(leaseRow(runId)?.ended_at).toBeNull()
+    expect(replyRow(replyId)).toEqual({ finished: 0, interrupted: 0 })
+  } finally {
+    unregisterInstance(taker)
+  }
+})
+
+it('prunes settled leases only for dead instances so post-finish writes still land', () => {
+  const live = randomUUID()
+  registerInstance(live, process.pid)
+
+  try {
+    const liveRun = startWith(live)
+    finishRun({
+      runId: liveRun.runId,
+      owner: live,
+      outcome: 'done',
+      parts: [{ id: randomUUID(), type: 'text', text: 'First' }],
+    })
+
+    const deadOwner = randomUUID()
+    const deadRun = startWith(deadOwner)
+    finishRun({
+      runId: deadRun.runId,
+      owner: deadOwner,
+      outcome: 'done',
+      parts: [{ id: randomUUID(), type: 'text', text: 'Dead' }],
+    })
+
+    recoverInterruptedRuns()
+
+    expect(leaseRow(liveRun.runId)).toBeDefined()
+    expect(leaseRow(deadRun.runId)).toBeUndefined()
+
+    const later = [{ id: randomUUID(), type: 'text' as const, text: 'Later' }]
+    saveReplyParts(liveRun.runId, later)
+    expect(readChatSession(liveRun.id)?.messages.at(-1)?.content).toBe('Later')
+    saveReplyParts(deadRun.runId, later)
+    expect(readChatSession(deadRun.id)?.messages.at(-1)?.content).toBe('Dead')
+  } finally {
+    unregisterInstance(live)
+  }
 })
