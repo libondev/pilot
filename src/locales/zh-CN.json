@@ -28,6 +28,7 @@
       "label": "思考强度"
     },
     "model": "模型",
+    "showBrowser": "显示浏览器",
     "modelSwitch": {
       "title": "切换模型会重建缓存",
       "description": "缓存按模型分开保存，切换到 {model} 后需要重新建立，下一轮可能按完整输入计费；切回原模型时旧缓存仍可能命中",
@@ -58,6 +59,7 @@
     "regeneratingTitle": "正在生成标题…",
     "renameWorkspace": "重命名工作区",
     "pinWorkspace": "置顶工作区",
+    "repinWorkspace": "重新置顶",
     "unpinWorkspace": "取消置顶",
     "removeWorkspace": "移除工作区",
     "removeWorkspaceHint": "从侧边栏移除该工作区，其中的对话会移到「默认工作区」",
@@ -468,6 +470,7 @@
         "idRequired": "每个模型都需要一个非空 ID",
         "maxTokensInvalid": "最大输出必须是正数",
         "modalitiesInvalid": "模态的 \"input\" 和 \"output\" 必须是非空字符串列表；{field} 不符合",
+        "rolesInvalid": "模型用途必须是 \"chat\"、\"image\" 或 \"decision\" 组成的非空列表；{role} 不在其中",
         "thinkingLevelAliasesInvalid": "思考档位 \"{level}\" 的自定义名称或发送值无效",
         "thinkingLevelsInvalid": "思考档位必须是 \"off\"、\"minimal\"、\"low\"、\"medium\"、\"high\"、\"xhigh\" 或 \"max\" 组成的列表；{level} 不在其中"
       },
@@ -1005,9 +1008,11 @@
         "costOutput": "输出(美元/百万 token)",
         "costCacheRead": "缓存读取",
         "costCacheWrite": "缓存写入",
-        "imageModel": "图片模型",
-        "thinking": "支持思考",
-        "modelParams": "模型参数",
+        "roleChat": "文本",
+        "roleImage": "图片",
+        "roleDecision": "决策",
+        "modelRoles": "模型用途",
+        "modelRolesPlaceholder": "选择模型用途",
         "thinkingLevel": "思考等级",
         "thinkingLevels": "思考档位",
         "toggleLimits": "限制与费用",
@@ -1126,13 +1131,24 @@
           "label": "建议生成模型"
         }
       },
+      "effort": {
+        "auto": "自动"
+      },
       "subagentModel": {
         "label": "子代理模型",
         "hint": "explore 与 worker 子代理使用的模型；模型不可用时回退到当前对话的模型"
       },
+      "subagentEffort": {
+        "label": "子代理思考等级",
+        "hint": "explore 与 worker 使用的思考等级。自动时使用所选模型声明的最低非 off 等级；所选等级不在模型声明内时，会收紧到其支持的最近等级"
+      },
       "advisorModel": {
         "label": "顾问模型",
         "hint": "顾问工具咨询的模型；留空则用当前对话的模型。每次调用都会重新发送它读取的那几轮"
+      },
+      "advisorEffort": {
+        "label": "顾问思考等级",
+        "hint": "顾问使用的思考等级。自动时：与对话同模型则跟随对话的思考等级，否则用顾问模型自身的默认；所选等级不在顾问模型声明内时，会收紧到其支持的最近等级"
       },
       "imageModel": {
         "label": "图片模型",

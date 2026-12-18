@@ -28,6 +28,7 @@
       "label": "Thinking effort"
     },
     "model": "Model",
+    "showBrowser": "Show browser",
     "modelSwitch": {
       "title": "Switching models rebuilds the cache",
       "description": "Caches are kept per model, so switching to {model} rebuilds it and the next turn may bill the full input again. Switching back can still hit the old cache while it is warm.",
@@ -58,6 +59,7 @@
     "regeneratingTitle": "Generating title…",
     "renameWorkspace": "Rename workspace",
     "pinWorkspace": "Pin workspace",
+    "repinWorkspace": "Pin workspace to top",
     "unpinWorkspace": "Unpin workspace",
     "removeWorkspace": "Remove workspace",
     "removeWorkspaceHint": "Removes it from the sidebar; its chats move to the default workspace.",
@@ -468,6 +470,7 @@
         "idRequired": "Every model needs a non-empty id.",
         "maxTokensInvalid": "Maximum output must be a positive number.",
         "modalitiesInvalid": "Modalities must give non-empty string lists for \"input\" and \"output\"; {field} is not one.",
+        "rolesInvalid": "Model roles must be a non-empty list of \"chat\", \"image\" or \"decision\"; {role} is not one of them.",
         "thinkingLevelAliasesInvalid": "The \"{level}\" thinking level has no valid custom name or sent value.",
         "thinkingLevelsInvalid": "Thinking levels must be a list of \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\"; {level} is not one of them."
       },
@@ -1005,9 +1008,11 @@
         "costOutput": "Output (USD per 1M tokens)",
         "costCacheRead": "Cache read",
         "costCacheWrite": "Cache write",
-        "imageModel": "Image model",
-        "thinking": "Supports thinking",
-        "modelParams": "Model parameters",
+        "roleChat": "Text",
+        "roleImage": "Image",
+        "roleDecision": "Decision",
+        "modelRoles": "Model roles",
+        "modelRolesPlaceholder": "Choose roles",
         "thinkingLevel": "Thinking level",
         "thinkingLevels": "Thinking levels",
         "toggleLimits": "Limits and pricing",
@@ -1126,13 +1131,24 @@
           "label": "Suggestion model"
         }
       },
+      "effort": {
+        "auto": "Automatic"
+      },
       "subagentModel": {
         "label": "Sub-agent model",
         "hint": "The model the explore and worker sub-agents run on; a missing model falls back to the chat's."
       },
+      "subagentEffort": {
+        "label": "Sub-agent thinking",
+        "hint": "Thinking level for explore and worker. Automatic uses the cheapest stop the selected model declares; a level that model does not declare clamps to the nearest it supports."
+      },
       "advisorModel": {
         "label": "Advisor model",
         "hint": "The model the advisor consults; empty uses the chat's. Every call resends the turns it reads."
+      },
+      "advisorEffort": {
+        "label": "Advisor thinking",
+        "hint": "Thinking level for the advisor. Automatic follows the chat's level when the advisor shares its model and the model's own default otherwise; a level the advisor model does not declare clamps to the nearest it supports."
       },
       "imageModel": {
         "label": "Image model",
