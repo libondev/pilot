@@ -243,12 +243,6 @@ onMounted(() => {
                 @change="toggle(server, $event)"
               />
             </template>
-
-            <template #note>
-              <p v-if="server.error" class="whitespace-pre-wrap break-all text-xs text-red-900">
-                {{ errorText(server.error) }}
-              </p>
-            </template>
           </SettingRow>
         </div>
       </RemoveConfirm>

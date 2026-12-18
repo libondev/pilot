@@ -446,7 +446,7 @@ onBeforeUnmount(() => {
                   class="font-normal cursor-default"
                 >
                   {{ row.label
-                  }}<span v-if="row.label !== row.name" class="text-foreground-secondary"
+                  }}<span v-if="row.label !== row.name" class="text-foreground-secondary font-mono"
                     >({{ row.name }})</span
                   >
                 </PTag>

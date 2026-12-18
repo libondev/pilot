@@ -132,7 +132,7 @@ onMounted(load)
       content-class="p-4 pbe-12"
       fader-direction="vertical"
     >
-      <div class="space-y-4 pbs-2">
+      <div class="space-y-4">
         <div class="max-w-124 mx-auto">
           <PSegmented v-model="range" full-width size="sm" :options="rangeOptions" />
         </div>

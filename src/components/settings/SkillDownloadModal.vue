@@ -156,10 +156,7 @@ const install = async () => {
     :close-on-press-escape="!installing && !scanning"
   >
     <div class="space-y-4">
-      <PFormItem
-        :label="t('settings.skills.download.source')"
-        label-class="text-xs font-medium text-foreground"
-      >
+      <PFormItem :label="t('settings.skills.download.source')" label-class="text-xs font-medium">
         <div class="flex items-center gap-2">
           <PInput
             v-model.trim="source"
@@ -176,17 +173,14 @@ const install = async () => {
       </PFormItem>
 
       <div class="grid gap-2 sm:grid-cols-2">
-        <PFormItem
-          :label="t('settings.skills.download.scope')"
-          label-class="text-xs font-medium text-foreground"
-        >
+        <PFormItem :label="t('settings.skills.download.scope')" label-class="text-xs font-medium">
           <PSelect v-model="scope" class="w-full" :options="scopeOptions" />
         </PFormItem>
 
         <PFormItem
           v-if="scope === 'workspace'"
           :label="t('settings.skills.download.workspace')"
-          label-class="text-xs font-medium text-foreground"
+          label-class="text-xs font-medium"
         >
           <PSelect v-model="workspaceId" class="w-full" :options="workspaceOptions" />
         </PFormItem>
