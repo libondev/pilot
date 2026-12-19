@@ -57,7 +57,7 @@ const loading = shallowRef(false)
 const failure = shallowRef('')
 
 const session = computed(() => state.value?.session)
-const messages = computed(() => session.value?.messages ?? [])
+const entries = computed(() => session.value?.history.entries ?? [])
 
 const { limit, used, percent, usage, cachePercentText, cost, loadCatalogCosts, estimated } =
   useChatContext(
@@ -107,25 +107,31 @@ const agentName = computed(() => {
 
 const promptBuilt = computed(() => Boolean(promptInfo.value?.systemPrompt))
 
-const userCount = computed(() => messages.value.filter((message) => message.role === 'user').length)
+const userCount = computed(() => entries.value.filter((message) => message.role === 'user').length)
 const assistantCount = computed(
-  () => messages.value.filter((message) => message.role === 'assistant').length,
+  () => entries.value.filter((message) => message.role === 'assistant').length,
 )
-const toolCallCount = computed(() =>
-  messages.value.reduce(
-    (total, message) => total + (message.parts ?? []).filter((part) => part.type === 'tool').length,
-    0,
-  ),
-)
+const toolCallCount = shallowRef<number | null>(null)
+let toolCallsToken = 0
+
+const refreshToolCalls = async () => {
+  const id = sessionId.value
+  const token = (toolCallsToken += 1)
+  const count = id && electronApi ? await electronApi.chat.toolCalls(id).catch(() => null) : null
+
+  if (token === toolCallsToken) {
+    toolCallCount.value = count
+  }
+}
 
 const foldedCount = computed(() => {
   const point = session.value?.compaction
 
-  return point ? messages.value.filter((message) => message.seq <= point.compactedSeq).length : 0
+  return point ? entries.value.filter((message) => message.seq <= point.compactedSeq).length : 0
 })
 
 const inContextCount = computed(() =>
-  session.value?.compaction ? messages.value.length - foldedCount.value : messages.value.length,
+  session.value?.compaction ? entries.value.length - foldedCount.value : entries.value.length,
 )
 
 /** An absent count shows as an em dash; a provider reports whole tokens, so nothing is rounded here. */
@@ -209,7 +215,7 @@ const overview = computed<Stat[]>(() => {
       value: agentName.value,
       title: agentName.value,
     },
-    { label: t('rightPanel.context.messages'), value: n(messages.value.length) },
+    { label: t('rightPanel.context.messages'), value: n(entries.value.length) },
     { label: t('rightPanel.context.provider'), value: providerName.value || '—' },
     { label: t('rightPanel.context.model'), value: modelName.value || '—' },
     { label: t('rightPanel.context.limit'), value: limit.value ? n(limit.value) : '—' },
@@ -236,7 +242,10 @@ const overview = computed<Stat[]>(() => {
   stats.push(
     { label: t('rightPanel.context.userMessages'), value: n(userCount.value) },
     { label: t('rightPanel.context.assistantMessages'), value: n(assistantCount.value) },
-    { label: t('rightPanel.context.toolCalls'), value: n(toolCallCount.value) },
+    {
+      label: t('rightPanel.context.toolCalls'),
+      value: countText(toolCallCount.value ?? undefined),
+    },
     { label: t('rightPanel.context.createdAt'), value: timeText(current.createdAt) },
     { label: t('rightPanel.context.updatedAt'), value: timeText(current.updatedAt) },
   )
@@ -278,7 +287,7 @@ const rateSeries = computed(() => [
 const rateChart = computed(() => {
   const buckets = new Map<number, { total: number; count: number }>()
 
-  for (const message of messages.value) {
+  for (const message of entries.value) {
     const rate = outputRateOf(message)
     const second = Math.floor(Date.parse(message.createdAt) / 1000)
 
@@ -373,6 +382,7 @@ const load = async () => {
 
 let stopEvents: (() => void) | undefined
 let refreshTimer: ReturnType<typeof setTimeout> | undefined
+let toolCallsPending = false
 
 /** A run reports every delta; the numbers only change when a message or the session does. */
 const scheduleRefresh = () => {
@@ -383,12 +393,18 @@ const scheduleRefresh = () => {
   refreshTimer = setTimeout(() => {
     refreshTimer = undefined
     void load()
+
+    if (toolCallsPending) {
+      toolCallsPending = false
+      void refreshToolCalls()
+    }
   }, 400)
 }
 
 onMounted(() => {
   void load()
   void loadTools()
+  void refreshToolCalls()
 
   stopEvents = electronApi?.chat.onEvent((event) => {
     if (event.type !== 'session' && event.type !== 'messages' && event.type !== 'run') {
@@ -396,6 +412,10 @@ onMounted(() => {
     }
 
     if (event.sessionId === sessionId.value) {
+      if (event.type === 'messages') {
+        toolCallsPending = true
+      }
+
       scheduleRefresh()
     }
   })
@@ -403,6 +423,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   generation += 1
+  toolCallsToken += 1
+  toolCallsPending = false
   clearTimeout(refreshTimer)
   stopEvents?.()
 })
@@ -414,7 +436,10 @@ onBeforeUnmount(() => {
       :title="session ? session.title || t('chat.untitled') : ''"
       :busy="loading"
       :wrap="false"
-      @refresh="load()"
+      @refresh="
+        load();
+        refreshToolCalls()
+      "
     />
 
     <div v-if="loading && !session" class="flex-1 flex items-center justify-center">

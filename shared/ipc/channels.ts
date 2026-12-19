@@ -153,6 +153,8 @@ export const ipcChannels = {
     renameContainer: 'chat:renameContainer',
     catalog: 'chat:catalog',
     get: 'chat:get',
+    earlier: 'chat:earlier',
+    toolCalls: 'chat:toolCalls',
     prompt: 'chat:prompt',
     image: 'chat:image',
     imageThumb: 'chat:imageThumb',

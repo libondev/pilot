@@ -1,4 +1,4 @@
-import type { ChatUsage } from './chat.js'
+import type { ChatPart, ChatUsage } from './chat.js'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, utimesSync } from 'node:fs'
@@ -15,7 +15,7 @@ setDataDirForTest(home)
 
 const { readDraftImages, writeDraftImages } = await import('./draft-images.js')
 const { chatDatabase, closeChatDatabase } = await import('./chat-db.js')
-const { defaultChatContainerId } = await import('./chat.js')
+const { chatHistoryPageChars, defaultChatContainerId } = await import('./chat.js')
 const {
   addChatContainer,
   clearSessionFrozenContext,
@@ -38,7 +38,10 @@ const {
   pruneChatDrafts,
   listChatSessions,
   readChatDraft,
+  readChatMessagesBefore,
   readChatSession,
+  readChatSessionView,
+  readChatToolCalls,
   listChatUsageRows,
   readMessageImage,
   readReplyTranscript,
@@ -103,6 +106,53 @@ const usageSession = (usage: ChatUsage) => {
   })
   return { id, replyId }
 }
+
+it('pages finished messages older than the loaded window', () => {
+  const { id } = usageSession({
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 2,
+  })
+  const insert = chatDatabase().prepare(
+    `insert into messages (id, session_id, seq, role, created_at, parts)
+     values (?, ?, ?, 'user', ?, ?)`,
+  )
+  const fill = 'x'.repeat(chatHistoryPageChars + 10)
+
+  for (const [seq, text] of [
+    [3, fill],
+    [4, fill],
+  ] as const) {
+    const parts: ChatPart[] = [{ id: randomUUID(), type: 'text', text }]
+
+    if (seq === 4) {
+      parts.push({ id: randomUUID(), type: 'tool', name: 'read', input: '{}' })
+    }
+
+    insert.run(randomUUID(), id, seq, new Date().toISOString(), JSON.stringify(parts))
+  }
+
+  const newest = readChatMessagesBefore(id, 5)
+  expect(newest.messages.map((message) => message.seq)).toEqual([4])
+  expect(newest.hasEarlier).toBe(true)
+
+  const middle = readChatMessagesBefore(id, 4)
+  expect(middle.messages.map((message) => message.seq)).toEqual([3])
+  expect(middle.hasEarlier).toBe(true)
+
+  const first = readChatMessagesBefore(id, 3)
+  expect(first.messages.map((message) => message.seq)).toEqual([1, 2])
+  expect(first.hasEarlier).toBe(false)
+  expect(readChatMessagesBefore(id, 1)).toEqual({ messages: [], hasEarlier: false })
+
+  const view = readChatSessionView(id)
+  expect(view?.history.entries.map((entry) => entry.seq)).toEqual([1, 2, 3, 4])
+  expect(view?.history.hasEarlier).toBe(true)
+  expect(view?.session.messages.map((message) => message.seq)).toEqual([4])
+  expect(readChatToolCalls(id)).toBe(1)
+})
 
 it('prices replies from their complete totals', () => {
   const usage = { input: 10, output: 5, cacheRead: 3, cacheWrite: 2, totalTokens: 20 }

@@ -9,7 +9,7 @@ import type { ChatAttachment } from '../../composables/chat/session.js'
 import type { AnchorItem, BubbleGroup, VirtualListScrollSource } from 'pxd'
 import { useMessage } from 'pxd/composables/use-message'
 import { isNil } from 'pxd/utils/is'
-import { computed, onMounted, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ITablerChevronLeft from '~icons/tabler/chevron-left'
 import ITablerChevronRight from '~icons/tabler/chevron-right'
@@ -65,6 +65,7 @@ const {
   parts: chatParts,
   replyId: chatReplyId,
   loading: chatLoading,
+  loadingEarlier: chatLoadingEarlier,
   error: chatError,
   draft: isDraft,
   editing: composerEditing,
@@ -115,6 +116,16 @@ onMounted(() => {
 })
 
 const bubbleGroupRef = shallowRef<InstanceType<typeof BubbleGroup>>()
+
+const loadEarlierId = '__loadEarlier__'
+
+type EarlierItem = { id: typeof loadEarlierId; kind: 'earlier' }
+type ChatViewItem = ChatListItem | EarlierItem
+
+const isEarlier = (item: ChatViewItem): item is EarlierItem =>
+  'kind' in item && item.kind === 'earlier'
+
+const hasEarlier = computed(() => activeChat.value?.session.history.hasEarlier === true)
 const composerRef = shallowRef<InstanceType<typeof ChatComposer>>()
 
 // An archived conversation is read-only: no composer, no action that cuts or extends it
@@ -184,6 +195,10 @@ const chatItems = computed<ChatListItem[]>(() => {
   return [...messages.filter((item) => item.id !== replyId), { id: replyId, kind: 'streaming' }]
 })
 
+const viewItems = computed<ChatViewItem[]>(() =>
+  hasEarlier.value ? [{ id: loadEarlierId, kind: 'earlier' }, ...chatItems.value] : chatItems.value,
+)
+
 const hasReply = (item: ChatListItem) =>
   isStreaming(item) ? chatParts.value.length > 0 : item.role === 'assistant'
 
@@ -248,12 +263,13 @@ const scrollSource = computed<VirtualListScrollSource | null>(() => {
   }
 
   const indexes = tocEntries.value.map((entry) => entry.index)
+  const leading = hasEarlier.value ? 1 : 0
 
   return {
     getOffsetForIndex: (index) => {
       const itemIndex = indexes[index]
 
-      return isNil(itemIndex) ? undefined : source.getOffsetForIndex(itemIndex)
+      return isNil(itemIndex) ? undefined : source.getOffsetForIndex(itemIndex + leading)
     },
     getScrollOffset: () => source.getScrollOffset(),
     getMaxScrollOffset: () => source.getMaxScrollOffset(),
@@ -261,7 +277,7 @@ const scrollSource = computed<VirtualListScrollSource | null>(() => {
       const itemIndex = indexes[index]
 
       if (!isNil(itemIndex)) {
-        source.scrollToIndex(itemIndex, options)
+        source.scrollToIndex(itemIndex + leading, options)
       }
     },
   }
@@ -469,11 +485,172 @@ const rewind = async (item: ChatMessage) => {
   }
 }
 
+let stopEarlierTracking: (() => void) | undefined
+
+const scrollContainer = () => {
+  const root = bubbleGroupRef.value?.$el as HTMLElement | undefined
+
+  return root?.querySelector<HTMLElement>('.pxd-stick-to-bottom--wrapper') ?? null
+}
+
+const messageElement = (container: HTMLElement, id: string) =>
+  container.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`)
+
+const messageOffsetIn = (container: HTMLElement, element: HTMLElement) =>
+  element.getBoundingClientRect().top - container.getBoundingClientRect().top
+
+const scrollKeys = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']
+const editableTags = ['INPUT', 'TEXTAREA', 'SELECT']
+
+// Markdown, prompt folds and pictures keep changing heights above the old first message after the
+// page lands; hold that message at its viewport offset until the content settles.
+const loadEarlier = async () => {
+  if (chatLoadingEarlier.value) {
+    return
+  }
+
+  stopEarlierTracking?.()
+
+  const first = activeChat.value?.session.messages[0]
+  const container = scrollContainer()
+  const content = container?.querySelector<HTMLElement>('.pxd-stick-to-bottom--content')
+  const anchorId = first?.id
+  const anchor = container && anchorId ? messageElement(container, anchorId) : null
+  const anchorOffset = container && anchor ? messageOffsetIn(container, anchor) : undefined
+  const abort = new AbortController()
+
+  let stopped = false
+  let observer: ResizeObserver | undefined
+  let quietTimer: ReturnType<typeof setTimeout> | undefined
+  let maxTimer: ReturnType<typeof setTimeout> | undefined
+
+  const stop = () => {
+    if (stopped) {
+      return
+    }
+
+    stopped = true
+    clearTimeout(quietTimer)
+    clearTimeout(maxTimer)
+    observer?.disconnect()
+    abort.abort()
+
+    if (stopEarlierTracking === stop) {
+      stopEarlierTracking = undefined
+    }
+  }
+
+  stopEarlierTracking = stop
+
+  if (!container) {
+    try {
+      await chat.loadEarlier()
+    } finally {
+      stop()
+    }
+
+    return
+  }
+
+  const { signal } = abort
+
+  container.addEventListener('wheel', stop, { passive: true, signal })
+  container.addEventListener('touchmove', stop, { passive: true, signal })
+  container.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.target === container) {
+        stop()
+      }
+    },
+    { signal },
+  )
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      const { key, target } = event as KeyboardEvent
+      const editable =
+        target instanceof HTMLElement &&
+        (target.isContentEditable || editableTags.includes(target.tagName))
+
+      if (scrollKeys.includes(key) && !editable) {
+        stop()
+      }
+    },
+    { signal },
+  )
+
+  try {
+    await chat.loadEarlier()
+
+    if (stopped) {
+      return
+    }
+
+    await nextTick()
+
+    if (stopped) {
+      return
+    }
+
+    if (activeChat.value?.session.messages[0]?.id === anchorId) {
+      stop()
+
+      return
+    }
+
+    const quiet = () => {
+      clearTimeout(quietTimer)
+      quietTimer = setTimeout(stop, 1200)
+    }
+
+    const settle = () => {
+      if (stopped) {
+        return
+      }
+
+      const element = anchorId ? messageElement(container, anchorId) : null
+
+      if (!element || isNil(anchorOffset)) {
+        stop()
+
+        return
+      }
+
+      const delta = messageOffsetIn(container, element) - anchorOffset
+
+      if (Math.abs(delta) > 0.5) {
+        container.scrollTop += delta
+        quiet()
+      }
+    }
+
+    settle()
+
+    if (content && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        settle()
+
+        if (!stopped) {
+          quiet()
+        }
+      })
+      observer.observe(content)
+    }
+
+    quiet()
+    maxTimer = setTimeout(stop, 10_000)
+  } catch {
+    stop()
+  }
+}
+
 const focusComposer = () => composerRef.value?.focus()
 
 watch(
   () => props.sessionId,
   (id) => {
+    stopEarlierTracking?.()
     bubbleGroupRef.value?.forceStickToBottom()
 
     void open(id).then(focusComposer)
@@ -483,6 +660,8 @@ watch(
 onMounted(() => {
   void open(props.sessionId).then(focusComposer)
 })
+
+onBeforeUnmount(() => stopEarlierTracking?.())
 </script>
 
 <template>
@@ -508,10 +687,18 @@ onMounted(() => {
         ref="bubbleGroupRef"
         class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
         data-key="id"
-        :data="chatItems"
+        :data="viewItems"
       >
         <template #item="{ item }">
+          <div v-if="isEarlier(item)" class="flex justify-center py-2">
+            <PButton size="xs" variant="ghost" :loading="chatLoadingEarlier" @click="loadEarlier">
+              {{ t('chat.loadEarlier') }}
+            </PButton>
+          </div>
+
           <PBubble
+            v-else
+            :data-message-id="item.id"
             :role="isStreaming(item) ? 'assistant' : item.role"
             :variant="!isStreaming(item) && item.role === 'user' ? 'secondary' : 'ghost'"
             class="min-h-[4.25rem] pbe-1.5"

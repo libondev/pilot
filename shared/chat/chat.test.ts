@@ -1,8 +1,10 @@
 import type { ChatPart } from './chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import {
+  historyEntryOf,
   maxChatImageBytes,
   outputRateOf,
+  pageOfMessages,
   parseChatParts,
   parseChatUsageTotals,
   parseCompactionSegments,
@@ -349,5 +351,47 @@ describe('replyPredatesCompaction', () => {
     const stored = { seq: 8, createdAt: '2026-01-01T10:01:00.000Z' }
 
     expect(replyPredatesCompaction(stored, cut)).toBe(true)
+  })
+})
+
+describe('history pages', () => {
+  const message = (seq: number, text: string): ChatMessage => ({
+    id: `m${seq}`,
+    seq,
+    role: 'assistant',
+    content: text,
+    createdAt: '2026-01-01T10:00:00.000Z',
+    parts: [{ id: `p${seq}`, type: 'text', text }],
+  })
+
+  it('keeps the newest messages within the budget and flags older ones', () => {
+    const messages = [1, 2, 3, 4].map((seq) => message(seq, 'x'.repeat(40)))
+    const page = pageOfMessages(messages, 500)
+
+    expect(page.messages.map((entry) => entry.seq)).toEqual([3, 4])
+    expect(page.hasEarlier).toBe(true)
+  })
+
+  it('still opens a single message larger than the whole budget', () => {
+    const page = pageOfMessages([message(1, 'x'.repeat(400))], 300)
+
+    expect(page.messages.map((entry) => entry.seq)).toEqual([1])
+    expect(page.hasEarlier).toBe(false)
+  })
+
+  it('keeps usage and model without copying message parts', () => {
+    const entry = historyEntryOf({
+      ...message(1, 'answer'),
+      model: { providerId: 'p', modelId: 'm' },
+      usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3 },
+    })
+
+    expect(entry).toMatchObject({
+      id: 'm1',
+      seq: 1,
+      model: { providerId: 'p', modelId: 'm' },
+      usage: { output: 2 },
+    })
+    expect('parts' in entry).toBe(false)
   })
 })

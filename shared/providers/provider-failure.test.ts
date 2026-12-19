@@ -44,4 +44,18 @@ describe('providerFailureText', () => {
   it('answers a coded sentence when the provider gave nothing', () => {
     expect(errorPayload(providerFailureText({}))?.code).toBe('provider.unknown')
   })
+
+  it('keeps a provider JSON body from reading as our coded failure', () => {
+    const sdk = 'jarvisai API error (400): {"code":"invalid_request_error","message":"bad model"}'
+
+    expect(
+      providerFailureText({
+        status: 400,
+        statusText: 'Bad Request',
+        detail: 'bad model',
+        message: sdk,
+      }),
+    ).toBe('400 Bad Request: bad model')
+    expect(errorPayload(sdk)).toBeNull()
+  })
 })

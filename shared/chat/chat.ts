@@ -479,6 +479,95 @@ export type ChatMessage = {
   variantCount?: number
 }
 
+/** One stored message's lightweight history for counts, cost and token-speed charts. */
+export type ChatHistoryEntry = Pick<
+  ChatMessage,
+  'id' | 'seq' | 'role' | 'createdAt' | 'model' | 'usage'
+>
+
+export type ChatHistory = {
+  hasEarlier: boolean
+  entries: readonly ChatHistoryEntry[]
+}
+
+export type ChatMessagePage = {
+  messages: ChatMessage[]
+  hasEarlier: boolean
+}
+
+/** How much of the tail of a conversation opens at once, before older pages are asked for. */
+export const chatHistoryPageChars = 300_000
+
+const stringSizeOf = (value: unknown): number => {
+  if (typeof value === 'string') {
+    return value.length
+  }
+
+  if (Array.isArray(value)) {
+    return value.reduce((sum, item) => sum + stringSizeOf(item), 0)
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.values(value).reduce((sum, item) => sum + stringSizeOf(item), 0)
+  }
+
+  return 0
+}
+
+const messageLoadSizeOf = (message: ChatMessage) => 128 + stringSizeOf(message)
+
+/** First index of the newest suffix that fits the budget; one huge item still fits alone. */
+export const pageStartOf = <T>(
+  items: readonly T[],
+  sizeOf: (item: T) => number,
+  budget = chatHistoryPageChars,
+): number => {
+  let start = items.length
+  let total = 0
+
+  while (start > 0) {
+    const size = sizeOf(items[start - 1]!)
+
+    if (start < items.length && total + size > budget) {
+      break
+    }
+
+    total += size
+    start -= 1
+
+    if (total >= budget) {
+      break
+    }
+  }
+
+  return start
+}
+
+export const pageOfMessages = (
+  messages: readonly ChatMessage[],
+  budget = chatHistoryPageChars,
+): ChatMessagePage => {
+  const start = pageStartOf(messages, messageLoadSizeOf, budget)
+
+  return { messages: messages.slice(start), hasEarlier: start > 0 }
+}
+
+export const historyEntryOf = ({
+  id,
+  seq,
+  role,
+  createdAt,
+  model,
+  usage,
+}: ChatMessage): ChatHistoryEntry => ({
+  id,
+  seq,
+  role,
+  createdAt,
+  ...(model ? { model } : {}),
+  ...(usage ? { usage } : {}),
+})
+
 /**
  * Fresh tokens plus the cache reads and writes. pi's adapters keep the three disjoint, so their sum is
  * the whole prompt.
@@ -555,7 +644,7 @@ const minDecodeWindowMs = 50
  * Output generation speed (tokens/s) for the chat model's own requests, measured across each
  * request's streamed decode window (TTFT, tool runs and side-agent calls excluded).
  */
-export const outputRateOf = (message: ChatMessage) => {
+export const outputRateOf = (message: Pick<ChatMessage, 'usage'>) => {
   const requests = message.usage?.totals?.requests
 
   if (!requests?.length) {
@@ -848,11 +937,11 @@ export type ChatMessageOp =
   | { op: 'append'; message: ChatMessage }
   | { op: 'replace'; message: ChatMessage }
   | { op: 'remove'; id: string }
-  | { op: 'reset'; messages: ChatMessage[] }
+  | { op: 'reset'; messages: ChatMessage[]; history: ChatHistory }
 
 export type ChatSessionState = {
   /** The renderer's copy: image bytes are fetched by part id instead. */
-  session: ChatSessionMeta & { messages: ChatMessage[] }
+  session: ChatSessionMeta & { messages: ChatMessage[]; history: ChatHistory }
   /** Monotonic; orders a snapshot against the events sent while it was read. */
   revision: number
 } & ChatRunState
@@ -932,16 +1021,25 @@ export type ChatModelCatalog = {
   error: string | null
 }
 
-/** One conversation's token and cost totals, for the usage overview. */
+/** One conversation's identity in the usage overview, kept apart from what it spent. */
 export type ChatUsageOverviewSession = {
   id: string
   /** The workspace the conversation lives in. */
   containerId: string
   title: string
-  model: ChatModelRef
   archived: boolean
   createdAt: string
   updatedAt: string
+}
+
+/** What one model cost on one reply, so the page can slice by day, model, workspace or chat. */
+export type ChatUsageEntry = {
+  sessionId: string
+  /** The reply's timestamp: when the usage was billed. */
+  usedAt: string
+  model: ChatModelRef
+  providerName: string
+  modelName: string
   input: number
   output: number
   cacheRead: number
@@ -951,9 +1049,7 @@ export type ChatUsageOverviewSession = {
 
 export type ChatUsageOverview = {
   sessions: ChatUsageOverviewSession[]
-  /** Total cost of every conversation in this overview, in USD. */
-  totalCost: number
-  totalTokens: number
+  entries: ChatUsageEntry[]
 }
 
 export type ChatEvent =

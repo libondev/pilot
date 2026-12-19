@@ -39,9 +39,11 @@ const isPayload = (value: unknown): value is ErrorPayload => {
     return false
   }
 
-  const candidate = value as Partial<ErrorPayload>
+  const candidate = value as Record<string, unknown>
 
+  // A provider's own error body can carry a `code` too, so only AppError's exact shape counts
   return (
+    Object.keys(candidate).every((key) => key === 'code' || key === 'params') &&
     typeof candidate.code === 'string' &&
     (candidate.params === undefined ||
       (typeof candidate.params === 'object' && candidate.params !== null))

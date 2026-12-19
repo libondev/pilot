@@ -32,7 +32,7 @@ export const providerFailureText = (failure: string | ProviderFailure): string =
   const input = typeof failure === 'string' ? { message: failure } : failure
   // Our own failures travel as a coded AppError payload, which the page translates; a provider's
   // sentence is raw text and passes through untouched.
-  const coded = [input.message, input.detail].find((value): value is string =>
+  const coded = [input.detail, input.message].find((value): value is string =>
     Boolean(value && errorPayload(value)),
   )
 

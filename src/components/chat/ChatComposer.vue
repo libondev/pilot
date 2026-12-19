@@ -108,7 +108,7 @@ const onModelChange = (value: ChatModelRef) => {
     return
   }
 
-  if (!current.session.messages.length) {
+  if (!current.session.history.entries.length) {
     void chat.setModel(value)
     return
   }
@@ -512,7 +512,7 @@ const actionContext: ActionContext = {
   get hasConversation() {
     const current = activeChat.value
 
-    return !!current && !chat.draft.value && current.session.messages.length > 0
+    return !!current && !chat.draft.value && current.session.history.entries.length > 0
   },
   get editing() {
     return composerEditing.value
@@ -1149,7 +1149,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
     <ChatModelSwitchDialog
       :target="pendingModel"
-      :message-count="activeChat?.session.messages.length ?? 0"
+      :message-count="activeChat?.session.history.entries.length ?? 0"
       @close="pendingModel = null"
       @confirm="confirmModelSwitch"
     />

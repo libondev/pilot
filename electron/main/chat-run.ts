@@ -3,6 +3,7 @@ import type {
   ChatAbortMode,
   ChatEvent,
   ChatFileChange,
+  ChatHistory,
   ChatMessage,
   ChatMessageOp,
   ChatNestedCall,
@@ -66,7 +67,9 @@ import {
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
 import {
   clampEffortLevel,
+  historyEntryOf,
   isChatThinkingLevel,
+  pageOfMessages,
   partRefOf,
   promptTokensOf,
 } from '../../shared/chat/chat.js'
@@ -507,16 +510,35 @@ const flushRunDeltas = (id: string) => {
   runOf(id)?.flushDeltas?.()
 }
 
-export const stateOf = (session: ChatSession): ChatSessionState => {
+const historyOf = (session: ChatSession, hasEarlier: boolean): ChatHistory => ({
+  hasEarlier,
+  entries: session.messages.map(historyEntryOf),
+})
+
+const stateWith = (
+  session: ChatSession,
+  messages: ChatSession['messages'],
+  history: ChatHistory,
+): ChatSessionState => {
   flushRunDeltas(session.id)
 
   // Stored parts already hold image refs; only the live run's parts still carry bytes.
   return {
-    session,
+    session: { ...session, messages, history },
     revision: revisionOf(session.id),
     ...runStateOf(session.id),
   }
 }
+
+export const stateOf = (session: ChatSession): ChatSessionState => {
+  const page = pageOfMessages(session.messages)
+
+  return stateWith(session, page.messages, historyOf(session, page.hasEarlier))
+}
+
+/** The store already split the window and history; no message is parsed twice here. */
+export const stateOfWindow = (session: ChatSession, history: ChatHistory): ChatSessionState =>
+  stateWith(session, session.messages, history)
 
 /** The durable half changed; the transcript is not part of this event. */
 export const emitSession = (session: ChatSession) => {
@@ -570,7 +592,15 @@ export const emitMessages = (sessionId: string, ops: ChatMessageOp[]) => {
 
 /** The transcript was cut or replaced whole; the renderer starts its copy from this list. */
 export const emitMessagesReset = (session: ChatSession) => {
-  emitMessages(session.id, [{ op: 'reset', messages: session.messages.map(messageRefOf) }])
+  const page = pageOfMessages(session.messages)
+
+  emitMessages(session.id, [
+    {
+      op: 'reset',
+      messages: page.messages.map(messageRefOf),
+      history: historyOf(session, page.hasEarlier),
+    },
+  ])
 }
 
 export const emitState = (session: ChatSession) => {

@@ -144,6 +144,7 @@ declare module 'vue' {
     PLinkButton: typeof import('pxd/components/link-button')['default']
     PList: typeof import('pxd/components/list')['default']
     PLoadingMask: typeof import('pxd/components/loading-mask')['default']
+    PMessage: typeof import('pxd/components/message')['default']
     PModal: typeof import('pxd/components/modal')['default']
     PPopconfirm: typeof import('pxd/components/popconfirm')['default']
     PQuestionnaire: typeof import('pxd/components/questionnaire')['default']

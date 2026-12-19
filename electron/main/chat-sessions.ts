@@ -46,7 +46,10 @@ import {
   pruneChatDrafts,
   readChatDraft,
   readChatMessage,
+  readChatMessagesBefore,
   readChatSession,
+  readChatSessionView,
+  readChatToolCalls,
   readMessageImage,
   readSessionPromptParts,
   addMessageUsage,
@@ -131,6 +134,7 @@ import {
   setQueueDrain,
   setRunError,
   stateOf,
+  stateOfWindow,
   type ChatRun,
 } from './chat-run.js'
 import { usageOverview } from './chat-usage.js'
@@ -1483,9 +1487,33 @@ export const registerChatSessions = () => {
   })
 
   ipcMain.handle(ipcChannels.chat.get, (_event, value: unknown) => {
-    const session = readSession(asId(value))
+    try {
+      const view = readChatSessionView(asId(value))
 
-    return session ? stateOf(session) : null
+      return view ? stateOfWindow(view.session, view.history) : null
+    } catch (error) {
+      throw failedFrom(error)
+    }
+  })
+
+  ipcMain.handle(ipcChannels.chat.toolCalls, (_event, value: unknown) => {
+    try {
+      return readChatToolCalls(asId(value))
+    } catch (error) {
+      throw failedFrom(error)
+    }
+  })
+
+  ipcMain.handle(ipcChannels.chat.earlier, (_event, value: unknown, beforeSeq: unknown) => {
+    try {
+      if (typeof beforeSeq !== 'number' || !Number.isInteger(beforeSeq) || beforeSeq < 0) {
+        throw invalidRequest('message seq')
+      }
+
+      return readChatMessagesBefore(asId(value), beforeSeq)
+    } catch (error) {
+      throw failedFrom(error)
+    }
   })
 
   ipcMain.handle(ipcChannels.chat.prompt, (_event, value: unknown) => promptInfoOf(asId(value)))

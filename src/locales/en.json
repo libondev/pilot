@@ -37,6 +37,7 @@
       "cancel": "Cancel"
     },
     "loading": "Loading…",
+    "loadEarlier": "Load earlier messages",
     "archive": "Archive chat",
     "unarchive": "Restore chat",
     "archivedNotice": "This chat is archived. Restore it to reply again.",
@@ -629,9 +630,26 @@
       },
       "totalCost": "Total cost",
       "totalTokens": "Total tokens",
+      "cacheHit": "Cache hit rate",
       "sessions": "Chats",
-      "activity": "Activity by day",
-      "leaderboard": "Most expensive chats",
+      "tokens": {
+        "input": "Input",
+        "output": "Output",
+        "cacheRead": "Cache read",
+        "cacheWrite": "Cache write"
+      },
+      "activity": "Daily cost",
+      "dayTooltip": "{date} · {cost} · {tokens}",
+      "trend": "Cost trend",
+      "costSeries": "Cost",
+      "models": "Cost by model",
+      "workspaces": "Cost by workspace",
+      "unknownModel": "Unknown model",
+      "leaderboard": "Chats by usage",
+      "sort": {
+        "cost": "Cost",
+        "tokens": "Tokens"
+      },
       "clearDay": "Clear filter",
       "archived": "Archived"
     },

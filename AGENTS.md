@@ -4,7 +4,7 @@ This is a brand-new project in rapid iteration: do not write any compatibility c
 
 ## PXD docs
 
-Read `/components/<name>.md` from the index <https://pxd.libondev.cn/llms.txt> before using a PXD component; take props, slots, events and methods from the tables, never guess names.
+Read the docs shipped with the installed package before using a PXD component: `node_modules/pxd/docs/README.md` is the index (`components/<name>.md`, `composables/<name>.md`, `guide/`), and you take props, slots, events and methods from the tables there, never guess names. They match the installed version; <https://pxd.libondev.cn/llms.txt> is only the online mirror of the latest release.
 
 ## Bundling
 

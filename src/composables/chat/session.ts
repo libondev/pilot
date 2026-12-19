@@ -7,6 +7,7 @@ import type {
   ChatDraftImage,
   ChatEffortLevel,
   ChatEvent,
+  ChatHistory,
   ChatImage,
   ChatLimitDecision,
   ChatMessage,
@@ -24,6 +25,7 @@ import { computed, readonly, shallowRef, watch } from 'vue'
 import {
   clampEffortLevel,
   defaultChatEffort,
+  historyEntryOf,
   imagesOf,
   maxChatImages,
   modelValueOf,
@@ -138,6 +140,7 @@ const draftState = (
     model,
     effort: rememberedChatEffort(model),
     messages: [],
+    history: { hasEarlier: false, entries: [] },
     todos: [],
   },
   revision: 0,
@@ -162,6 +165,7 @@ export const createChatSession = () => {
   /** The open conversation has no stored session yet; its first message creates one. */
   const draft = shallowRef(false)
   const loading = shallowRef(false)
+  const loadingEarlier = shallowRef(false)
   /** A draft is being moved to another workspace, so its id must not be sent yet. */
   const switching = shallowRef(false)
   /** A stop was sent and its end has not reached this page yet. */
@@ -179,6 +183,7 @@ export const createChatSession = () => {
 
   // The newest open wins: a slow reply must not replace the conversation the user switched to.
   let openGeneration = 0
+  let earlierRequest = 0
   let draftBeforeEdit: { text: string; html: string; images: readonly ChatAttachment[] } | undefined
   /** Reads back the images of the message being edited; sending waits for it first. */
   let editImagesReady: Promise<void> = Promise.resolve()
@@ -535,6 +540,31 @@ export const createChatSession = () => {
     return next
   }
 
+  const applyHistoryOps = (history: ChatHistory, ops: readonly ChatMessageOp[]): ChatHistory => {
+    let entries = [...history.entries]
+    let hasEarlier = history.hasEarlier
+
+    for (const op of ops) {
+      if (op.op === 'reset') {
+        entries = [...op.history.entries]
+        hasEarlier = op.history.hasEarlier
+      } else if (op.op === 'remove') {
+        entries = entries.filter((entry) => entry.id !== op.id)
+      } else {
+        const entry = historyEntryOf(op.message)
+        const index = entries.findIndex((item) => item.id === entry.id || item.seq === entry.seq)
+
+        if (index < 0) {
+          entries.push(entry)
+        } else {
+          entries[index] = entry
+        }
+      }
+    }
+
+    return { hasEarlier, entries }
+  }
+
   const applySnapshot = (snapshot: ChatSessionState) => {
     const latest = state.value
 
@@ -562,7 +592,11 @@ export const createChatSession = () => {
     if (event.type === 'session') {
       state.value = {
         ...current,
-        session: { ...event.session, messages: current.session.messages },
+        session: {
+          ...event.session,
+          messages: current.session.messages,
+          history: current.session.history,
+        },
         revision: event.revision,
       }
 
@@ -575,6 +609,7 @@ export const createChatSession = () => {
         session: {
           ...current.session,
           messages: applyOps(current.session.messages, event.ops),
+          history: applyHistoryOps(current.session.history, event.ops),
         },
         revision: event.revision,
       }
@@ -644,6 +679,8 @@ export const createChatSession = () => {
     clearAttachments()
 
     const generation = (openGeneration += 1)
+    earlierRequest += 1
+    loadingEarlier.value = false
     const draftContainer = draftContainerOf(id)
 
     // A draft is drawn from its id alone, without a loading mask; its stored row only refines it later
@@ -727,10 +764,59 @@ export const createChatSession = () => {
     }
   }
 
+  /** Loads the page immediately before the loaded window, keeping the current view intact. */
+  const loadEarlier = async () => {
+    const current = state.value
+    const first = current?.session.messages[0]
+
+    if (!api || !current || !first || !current.session.history.hasEarlier || loadingEarlier.value) {
+      return
+    }
+
+    const id = current.session.id
+    const beforeSeq = first.seq
+    const request = (earlierRequest += 1)
+
+    loadingEarlier.value = true
+
+    try {
+      const page = await api.chat.earlier(id, beforeSeq)
+      const latest = state.value
+
+      if (
+        request !== earlierRequest ||
+        !latest ||
+        latest.session.id !== id ||
+        latest.session.messages[0]?.seq !== beforeSeq
+      ) {
+        return
+      }
+
+      state.value = {
+        ...latest,
+        session: {
+          ...latest.session,
+          messages: [...page.messages, ...latest.session.messages],
+          history: { ...latest.session.history, hasEarlier: page.hasEarlier },
+        },
+      }
+    } catch (cause) {
+      if (request === earlierRequest) {
+        fail(cause)
+      }
+    } finally {
+      if (request === earlierRequest) {
+        loadingEarlier.value = false
+      }
+    }
+  }
+
   /** Adopts the conversation in memory and invalidates any open still in flight. */
   const adopt = (id: string) => {
     openGeneration += 1
+    earlierRequest += 1
     loading.value = false
+    loadingEarlier.value = false
     error.value = ''
     requestError.value = ''
     focus(id)
@@ -1496,6 +1582,8 @@ export const createChatSession = () => {
   )
 
   const release = () => {
+    earlierRequest += 1
+    loadingEarlier.value = false
     instances.delete(session)
 
     if (current.value === session) {
@@ -1518,6 +1606,7 @@ export const createChatSession = () => {
     chat,
     draft: readonly(draft),
     loading: readonly(loading),
+    loadingEarlier: readonly(loadingEarlier),
     stopping: readonly(stopping),
     switching: readonly(switching),
     waitingForThought,
@@ -1543,6 +1632,7 @@ export const createChatSession = () => {
     promptAttachments,
     editing,
     open,
+    loadEarlier,
     adopt,
     revalidate,
     send,

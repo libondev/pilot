@@ -5,8 +5,11 @@ import type {
   ChatContextCompaction,
   ChatDraft,
   ChatEffortLevel,
+  ChatHistory,
+  ChatHistoryEntry,
   ChatImage,
   ChatMessage,
+  ChatMessagePage,
   ChatModelRef,
   ChatPart,
   ChatPicture,
@@ -33,6 +36,7 @@ import {
   chatSessionIdPattern,
   defaultChatContainerId,
   modelValueOf,
+  pageStartOf,
   parseChatParts,
   parseChatTodos,
   parseChatUsageContext,
@@ -614,13 +618,12 @@ const messageColumns = `id, seq, role, provider_id, model_id, parts, display, cr
   total_tokens, context_breakdown, usage_totals, duration_ms, response_ms, ttft_ms,
   variant_index, variant_count`
 
-// `unfinished` is the run engine's own door: no other reader may see a still-arriving bubble
-export const readChatSession = (
-  id: string,
-  options: { unfinished?: boolean } = {},
-): ChatSession | undefined => {
-  const db = chatDatabase()
-  const row = db
+// Writes store compact JSON; avoid json_valid reparsing every old row just to detect blanks.
+const visibleMessageCondition = `((parts is not null and parts not in ('', '[]', 'null'))
+  or error is not null or interrupted = 1 or stopped = 1)`
+
+const readSessionRow = (id: string): SessionRow | undefined =>
+  chatDatabase()
     .prepare(
       `select id, container_id, agent_id, title, title_auto, created_at, updated_at, provider_id,
               model_id, effort, todos, context_summary, context_compacted_seq, context_compacted_at,
@@ -629,16 +632,7 @@ export const readChatSession = (
     )
     .get(assertSessionId(id)) as SessionRow | undefined
 
-  if (!row) {
-    return undefined
-  }
-
-  const messages = db
-    .prepare(
-      `select ${messageColumns}
-         from messages where session_id = ? and (finished = 1 or ? = 1) order by seq`,
-    )
-    .all(id, options.unfinished === true ? 1 : 0) as MessageRow[]
+const sessionOfRow = (row: SessionRow, messages: ChatMessage[]): ChatSession => {
   const compaction = compactionOf(row)
 
   return {
@@ -651,9 +645,143 @@ export const readChatSession = (
     updatedAt: row.updated_at,
     model: { providerId: row.provider_id, modelId: row.model_id },
     effort: row.effort,
-    messages: messages.map(messageOf).filter((message) => !isBlank(message)),
+    messages,
     todos: parseChatTodos(row.todos),
     ...(compaction ? { compaction } : {}),
+  }
+}
+
+// `unfinished` is the run engine's own door: no other reader may see a still-arriving bubble
+export const readChatSession = (
+  id: string,
+  options: { unfinished?: boolean } = {},
+): ChatSession | undefined => {
+  const db = chatDatabase()
+  const sessionId = assertSessionId(id)
+  const row = readSessionRow(sessionId)
+
+  if (!row) {
+    return undefined
+  }
+
+  const messages = db
+    .prepare(
+      `select ${messageColumns}
+         from messages where session_id = ? and (finished = 1 or ? = 1) order by seq`,
+    )
+    .all(sessionId, options.unfinished === true ? 1 : 0) as MessageRow[]
+
+  return sessionOfRow(
+    row,
+    messages.map(messageOf).filter((message) => !isBlank(message)),
+  )
+}
+
+/** One conversation view: recent complete messages plus lightweight history for every message. */
+export const readChatSessionView = (
+  id: string,
+): { session: ChatSession; history: ChatHistory } | undefined => {
+  const db = chatDatabase()
+  const sessionId = assertSessionId(id)
+  const row = readSessionRow(sessionId)
+
+  if (!row) {
+    return undefined
+  }
+
+  const historyRows = db
+    .prepare(
+      `select id, seq, role, created_at, provider_id, model_id,
+              input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+              total_tokens, context_breakdown, usage_totals,
+              length(parts) as parts_len
+         from messages
+        where session_id = ? and finished = 1 and ${visibleMessageCondition}
+        order by seq`,
+    )
+    .all(sessionId) as (MessageRow & { parts_len: number | null })[]
+  const entries: ChatHistoryEntry[] = historyRows.map((entry) => {
+    const usage = usageOf(entry)
+
+    return {
+      id: entry.id,
+      seq: entry.seq,
+      role: entry.role,
+      createdAt: entry.created_at,
+      ...(entry.provider_id && entry.model_id
+        ? { model: { providerId: entry.provider_id, modelId: entry.model_id } }
+        : {}),
+      ...(usage ? { usage } : {}),
+    }
+  })
+  const start = pageStartOf(historyRows, (entry) => (entry.parts_len ?? 0) + 128)
+  const first = historyRows[start]
+  const rows =
+    first === undefined
+      ? []
+      : (db
+          .prepare(
+            `select ${messageColumns}
+               from messages
+              where session_id = ? and finished = 1 and seq >= ?
+              order by seq`,
+          )
+          .all(sessionId, first.seq) as MessageRow[])
+  const messages = rows.map(messageOf).filter((message) => !isBlank(message))
+
+  return {
+    session: sessionOfRow(row, messages),
+    history: { hasEarlier: start > 0, entries },
+  }
+}
+
+/** Tool calls across every finished message, read without parsing the parts in JavaScript. */
+export const readChatToolCalls = (sessionId: string): number => {
+  const row = chatDatabase()
+    .prepare(
+      `select coalesce(sum(
+         (select count(*)
+            from json_each(case when json_valid(m.parts) then m.parts else '[]' end)
+           where json_extract(value, '$.type') = 'tool')
+       ), 0) as count
+         from messages m
+        where m.session_id = ? and m.finished = 1`,
+    )
+    .get(assertSessionId(sessionId)) as { count: number }
+
+  return Number(row.count)
+}
+
+/** The page of finished messages directly before `beforeSeq`, without reading older rows whole. */
+export const readChatMessagesBefore = (sessionId: string, beforeSeq: number): ChatMessagePage => {
+  const db = chatDatabase()
+  const id = assertSessionId(sessionId)
+  const older = db
+    .prepare(
+      `select seq, length(parts) as size
+         from messages
+        where session_id = ? and finished = 1 and seq < ? and ${visibleMessageCondition}
+        order by seq`,
+    )
+    .all(id, beforeSeq) as { seq: number; size: number | null }[]
+
+  if (older.length === 0) {
+    return { messages: [], hasEarlier: false }
+  }
+
+  const start = pageStartOf(older, (row) => row.size ?? 0)
+  const rows = db
+    .prepare(
+      `select ${messageColumns}
+         from messages
+        where session_id = ? and finished = 1 and seq >= ? and seq < ?
+        order by seq`,
+    )
+    .all(id, older[start]!.seq, beforeSeq) as MessageRow[]
+
+  return {
+    messages: rows.map(messageOf).filter((message) => !isBlank(message)),
+    hasEarlier: start > 0,
   }
 }
 
@@ -905,6 +1033,8 @@ export type ChatUsageRow = {
   updatedAt: string
   title: string
   model: ChatModelRef
+  /** The reply's own timestamp: the day its usage was billed, not the day the conversation started. */
+  usedAt: string
   /** The reply's own usage: its requests at the model that answered it. */
   values: Pick<ChatUsageTotals, 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'requests'>
 }
@@ -915,13 +1045,14 @@ const usageRecords = (db: DatabaseSync, sessionId?: string) => {
   const query = db.prepare(
     `with replies as (
        select m.id, m.session_id, m.seq, m.variant_index, m.provider_id, m.model_id,
-              m.usage_totals
+              m.created_at as used_at, m.usage_totals
          from messages m
         where m.role = 'assistant' and m.finished = 1 ${scope}
           and m.usage_totals is not null
        union all
        select m.id, m.session_id, m.seq, v.variant_index,
               json_extract(v.snapshot, '$.providerId'), json_extract(v.snapshot, '$.modelId'),
+              coalesce(json_extract(v.snapshot, '$.createdAt'), m.created_at),
               json_extract(v.snapshot, '$.usage.totals')
          from reply_variants v
          join messages p on p.id = v.prompt_id
@@ -942,6 +1073,7 @@ const usageRecords = (db: DatabaseSync, sessionId?: string) => {
     session_id: string
     provider_id: string | null
     model_id: string | null
+    used_at: string | null
     title: string
     container_id: string
     archived_at: string | null
@@ -986,6 +1118,7 @@ export const listChatUsageRows = (): ChatUsageRow[] => {
       updatedAt: row.updated_at,
       title: row.title,
       model: { providerId: row.provider_id ?? '', modelId: row.model_id ?? '' },
+      usedAt: row.used_at || row.created_at,
       values,
     })
   }

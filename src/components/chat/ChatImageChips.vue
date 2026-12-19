@@ -18,7 +18,7 @@ const open = (index: number) =>
 </script>
 
 <template>
-  <div class="flex flex-wrap gap-1 -ms-0.5">
+  <div class="flex flex-wrap gap-1 -ms-0.5 pbs-1">
     <button
       v-for="(part, index) in parts"
       :key="part.id"

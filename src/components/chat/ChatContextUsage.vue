@@ -22,11 +22,10 @@ const {
   cachePercentText,
   cost,
   loadCatalogCosts,
-} =
-  useChatContext(
-    () => activeChat.value?.session,
-    () => chatCatalog.value.models,
-  )
+} = useChatContext(
+  () => activeChat.value?.session,
+  () => chatCatalog.value.models,
+)
 
 // Reads as used, so it matches the provider and drops again after a compaction.
 const contextText = computed(() => {
@@ -62,7 +61,7 @@ const data = computed(() =>
   ].filter((segment) => segment.tokens > 0),
 )
 
-const canReview = computed(() => (activeChat.value?.session.messages.length ?? 0) > 0)
+const canReview = computed(() => (activeChat.value?.session.history.entries.length ?? 0) > 0)
 
 // Opening the page beside the popover would leave the popover hanging over it
 const usagePopover = shallowRef<InstanceType<typeof PPopover>>()

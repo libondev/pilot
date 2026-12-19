@@ -1,8 +1,10 @@
 import type { ChatUsageRow } from '../../shared/chat/chat-store.js'
 import type {
   ChatModelRef,
+  ChatUsageEntry,
   ChatUsageOverview,
   ChatUsageOverviewSession,
+  ChatUsageRequest,
   ChatUsage,
   ChatUsageContext,
 } from '../../shared/chat/chat.js'
@@ -10,7 +12,7 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { AssistantMessage, Tool } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
-import { modelValueOf, replyCostOf, promptTokensOf } from '../../shared/chat/chat.js'
+import { modelValueOf, promptTokensOf, usageCostOf } from '../../shared/chat/chat.js'
 import { zeroModelCost, type ModelCostRates } from '../../shared/providers/model-catalog.js'
 import { lookupCatalogModels } from './model-catalog.js'
 
@@ -169,11 +171,17 @@ export const usageOverview = async (
   providers: ModelProvider[],
 ): Promise<ChatUsageOverview> => {
   const rates = new Map<string, ModelCostRates>()
+  const names = new Map<string, { providerName: string; modelName: string }>()
+
   for (const provider of providers) {
     for (const model of provider.models) {
+      const key = modelValueOf({ providerId: provider.id, modelId: model.id })
+
       if (model.cost) {
-        rates.set(modelValueOf({ providerId: provider.id, modelId: model.id }), model.cost)
+        rates.set(key, model.cost)
       }
+
+      names.set(key, { providerName: provider.name, modelName: model.name || model.id })
     }
   }
 
@@ -203,44 +211,73 @@ export const usageOverview = async (
       if (entry?.cost) {
         rates.set(key, entry.cost)
       }
+      if (entry?.name && !names.has(key)) {
+        names.set(key, { providerName: model.providerId, modelName: entry.name })
+      }
     }),
   )
 
   const ratesOf = (model: ChatModelRef) => rates.get(modelValueOf(model)) ?? zeroModelCost
+  const nameOf = (model: ChatModelRef) =>
+    names.get(modelValueOf(model)) ?? {
+      providerName: model.providerId,
+      modelName: model.modelId || model.providerId,
+    }
   const sessions = new Map<string, ChatUsageOverviewSession>()
+  const entries: ChatUsageEntry[] = []
 
-  for (const row of rows) {
-    const entry = sessions.get(row.id) ?? {
-      id: row.id,
-      containerId: row.containerId,
-      title: row.title,
-      model: row.model,
-      archived: row.archived,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      cost: 0,
+  const push = (
+    row: ChatUsageRow,
+    model: ChatModelRef,
+    usage: Pick<ChatUsageRequest, 'input' | 'output' | 'cacheRead' | 'cacheWrite'>,
+    cost: number,
+  ) => {
+    if (!usage.input && !usage.output && !usage.cacheRead && !usage.cacheWrite) {
+      return
     }
 
-    entry.input += row.values.input
-    entry.output += row.values.output
-    entry.cacheRead += row.values.cacheRead
-    entry.cacheWrite += row.values.cacheWrite
-    entry.cost += replyCostOf(row.values, ratesOf(row.model), ratesOf)
-    sessions.set(row.id, entry)
+    entries.push({
+      sessionId: row.id,
+      usedAt: row.usedAt,
+      model,
+      ...nameOf(model),
+      ...usage,
+      cost,
+    })
   }
 
-  const list = [...sessions.values()]
+  for (const row of rows) {
+    if (!sessions.has(row.id)) {
+      sessions.set(row.id, {
+        id: row.id,
+        containerId: row.containerId,
+        title: row.title,
+        archived: row.archived,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      })
+    }
 
-  return {
-    sessions: list,
-    totalCost: list.reduce((sum, entry) => sum + entry.cost, 0),
-    totalTokens: list.reduce(
-      (sum, entry) => sum + entry.input + entry.output + entry.cacheRead + entry.cacheWrite,
-      0,
-    ),
+    const toolRequests = (row.values.requests ?? []).filter(
+      (request): request is ChatUsageRequest & { model: ChatModelRef } =>
+        request.model !== undefined,
+    )
+    const sumOf = (field: 'input' | 'output' | 'cacheRead' | 'cacheWrite') =>
+      toolRequests.reduce((sum, request) => sum + request[field], 0)
+    // What the reply itself spent, at the model that answered it: the same split the price uses.
+    const own = {
+      input: Math.max(0, row.values.input - sumOf('input')),
+      output: Math.max(0, row.values.output - sumOf('output')),
+      cacheRead: Math.max(0, row.values.cacheRead - sumOf('cacheRead')),
+      cacheWrite: Math.max(0, row.values.cacheWrite - sumOf('cacheWrite')),
+    }
+
+    push(row, row.model, own, usageCostOf(own, ratesOf(row.model)))
+
+    for (const request of toolRequests) {
+      push(row, request.model, request, usageCostOf(request, ratesOf(request.model)))
+    }
   }
+
+  return { sessions: [...sessions.values()], entries }
 }

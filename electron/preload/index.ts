@@ -16,6 +16,7 @@ import type {
   ChatEvent,
   ChatImage,
   ChatLimitDecision,
+  ChatMessagePage,
   ChatModelRef,
   ChatPromptInfo,
   ChatQueuedPromptContent,
@@ -287,6 +288,9 @@ const api: ElectronApi = {
       invoke<ChatContainer>(ipcChannels.chat.renameContainer, id, name),
     catalog: () => invoke<ChatModelCatalog>(ipcChannels.chat.catalog),
     get: (id: string) => invoke<ChatSessionState | null>(ipcChannels.chat.get, id),
+    earlier: (id: string, beforeSeq: number) =>
+      invoke<ChatMessagePage>(ipcChannels.chat.earlier, id, beforeSeq),
+    toolCalls: (id: string) => invoke<number>(ipcChannels.chat.toolCalls, id),
     prompt: (id: string) => invoke<ChatPromptInfo | null>(ipcChannels.chat.prompt, id),
     image: (messageId: string, partId: string) =>
       invoke<ChatImage | null>(ipcChannels.chat.image, messageId, partId),

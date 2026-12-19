@@ -162,6 +162,7 @@ it('uses local catalog prices for past replies and tool calls while respecting s
     title: 'Chat',
     createdAt: '',
     updatedAt: '',
+    usedAt: '2026-12-01T10:00:00.000Z',
     model: tool,
     values: {
       input: 20000,
@@ -173,10 +174,12 @@ it('uses local catalog prices for past replies and tool calls while respecting s
       ],
     },
   }
+  const totalCostOf = (overview: Awaited<ReturnType<typeof usageOverview>>) =>
+    overview.entries.reduce((sum, entry) => sum + entry.cost, 0)
   const historical = await usageOverview([row], [])
-  expect(historical.totalCost).toBeGreaterThan(0)
+  expect(totalCostOf(historical)).toBeGreaterThan(0)
   const both = await usageOverview([{ ...row, model }], [])
-  expect(both.totalCost).toBeCloseTo(2 * historical.totalCost)
+  expect(totalCostOf(both)).toBeCloseTo(2 * totalCostOf(historical))
 
   const custom = await usageOverview(
     [row],
@@ -191,5 +194,85 @@ it('uses local catalog prices for past replies and tool calls while respecting s
       },
     ],
   )
-  expect(custom.totalCost).toBeCloseTo(0.014, 6)
+  expect(totalCostOf(custom)).toBeCloseTo(0.014, 6)
+})
+
+it('splits a reply between its own model and the model a tool call used', async () => {
+  const chat = { providerId: 'p', modelId: 'chat-model' }
+  const image = { providerId: 'p', modelId: 'image-model' }
+  const overview = await usageOverview(
+    [
+      {
+        id: 's1',
+        containerId: 'default',
+        archived: false,
+        title: 'Chat',
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-11-02T00:00:00.000Z',
+        usedAt: '2026-12-01T10:00:00.000Z',
+        model: chat,
+        values: {
+          input: 300,
+          output: 60,
+          cacheRead: 0,
+          cacheWrite: 0,
+          requests: [
+            {
+              model: image,
+              input: 100,
+              output: 20,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 120,
+            },
+          ],
+        },
+      },
+    ],
+    [
+      {
+        id: 'p',
+        name: 'Provider',
+        protocol: 'openai-completions',
+        auth: 'none',
+        baseUrl: 'https://example.com',
+        models: [
+          {
+            id: 'chat-model',
+            name: 'Chat Model',
+            cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+          },
+          { id: 'image-model', cost: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0 } },
+        ],
+      },
+    ],
+  )
+
+  expect(overview.sessions).toEqual([
+    {
+      id: 's1',
+      containerId: 'default',
+      title: 'Chat',
+      archived: false,
+      createdAt: '2026-11-01T00:00:00.000Z',
+      updatedAt: '2026-11-02T00:00:00.000Z',
+    },
+  ])
+
+  const byModel = Object.fromEntries(overview.entries.map((entry) => [entry.model.modelId, entry]))
+  expect(byModel['chat-model']).toMatchObject({
+    providerName: 'Provider',
+    modelName: 'Chat Model',
+    input: 200,
+    output: 40,
+    usedAt: '2026-12-01T10:00:00.000Z',
+  })
+  expect(byModel['chat-model']?.cost).toBeCloseTo((200 * 1 + 40 * 2) / 1_000_000)
+  expect(byModel['image-model']).toMatchObject({
+    providerName: 'Provider',
+    modelName: 'image-model',
+    input: 100,
+    output: 20,
+  })
+  expect(byModel['image-model']?.cost).toBeCloseTo((100 * 10 + 20 * 20) / 1_000_000)
 })

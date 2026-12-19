@@ -13,6 +13,7 @@ import type {
   ChatEvent,
   ChatImage,
   ChatLimitDecision,
+  ChatMessagePage,
   ChatModelRef,
   ChatPromptInfo,
   ChatQueuedPromptContent,
@@ -307,6 +308,10 @@ export type ElectronApi = {
     renameContainer: (id: string, name: string) => Promise<ChatContainer>
     catalog: () => Promise<ChatModelCatalog>
     get: (id: string) => Promise<ChatSessionState | null>
+    /** The finished page just before `beforeSeq`, so the loaded window can grow upward. */
+    earlier: (id: string, beforeSeq: number) => Promise<ChatMessagePage>
+    /** Tool calls across all finished messages, independent of the loaded window. */
+    toolCalls: (id: string) => Promise<number>
     /** The frozen prompt prefix; null for an unknown conversation. */
     prompt: (id: string) => Promise<ChatPromptInfo | null>
     /** The state carries an image part without its bytes; this fills a bubble on first draw. */
