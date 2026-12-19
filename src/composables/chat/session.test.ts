@@ -3,7 +3,26 @@ import { createChatSession } from './session.js'
 
 const saveDraft = vi.hoisted(() => vi.fn(async () => undefined))
 const saveDraftImages = vi.hoisted(() => vi.fn(async () => undefined))
-const duplicateChat = vi.hoisted(() => vi.fn(async () => ({ id: 'fork' })))
+const duplicateChat = vi.hoisted(() =>
+  vi.fn(async () => ({
+    id: 'fork',
+    state: {
+      session: {
+        id: 'fork',
+        containerId: 'workspace',
+        agentId: 'old',
+        title: 'forked',
+        titleAuto: false,
+        createdAt: '2026-12-19T00:00:00.000Z',
+        updatedAt: '2026-12-19T00:00:00.000Z',
+        model: null,
+        messages: [],
+        history: { hasEarlier: false, entries: [] },
+      },
+      revision: 1,
+    },
+  })),
+)
 
 vi.mock('../../ipc/electron-api.js', () => ({
   electronApi: {
@@ -64,10 +83,26 @@ it('forks the conversation with the box’s draft moved to the copy', async () =
   expect(duplicateChat).toHaveBeenCalledWith('draft', 3)
   expect(saveDraft).toHaveBeenCalledWith('fork', '<p>carry me</p>', 'workspace', 'old', null)
   expect(saveDraft).toHaveBeenCalledWith('draft', '', 'workspace', null, null)
-  expect(saveDraftImages).toHaveBeenCalledWith(
-    'fork',
-    [expect.objectContaining({ mimeType: 'image/png', data: 'aGk=' })],
-  )
+  expect(saveDraftImages).toHaveBeenCalledWith('fork', [
+    expect.objectContaining({ mimeType: 'image/png', data: 'aGk=' }),
+  ])
   expect(saveDraftImages).toHaveBeenCalledWith('draft', [])
+  chat.release()
+})
+
+it('opens the fork from the state the copy came back with, without a loading mask', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+  const chat = createChatSession()
+  await chat.open('draft')
+  chat.setComposer('carry me', '<p>carry me</p>')
+
+  expect(await chat.duplicate(3)).toBe('fork')
+
+  const opening = chat.open('fork')
+  expect(chat.loading.value).toBe(false)
+  expect(chat.chat.value?.session.id).toBe('fork')
+  expect(chat.composer.value).toBe('carry me')
+  await opening
   chat.release()
 })

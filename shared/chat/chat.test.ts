@@ -394,4 +394,21 @@ describe('history pages', () => {
     })
     expect('parts' in entry).toBe(false)
   })
+
+  it('gives a user question one outline line and its picture count', () => {
+    const entry = historyEntryOf({
+      ...message(1, 'Fix\n  the   login'),
+      role: 'user',
+      parts: [
+        { id: 'p1', type: 'text', text: 'Fix\n  the   login' },
+        { id: 'p2', type: 'image', mimeType: 'image/png' },
+      ],
+    })
+
+    expect(entry.prompt).toEqual({ text: 'Fix the login', images: 1 })
+
+    const long = historyEntryOf({ ...message(2, 'x'.repeat(200)), role: 'user' })
+
+    expect(long.prompt?.text).toBe(`${'x'.repeat(120)}…`)
+  })
 })

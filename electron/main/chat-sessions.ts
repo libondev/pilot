@@ -1848,7 +1848,14 @@ export const registerChatSessions = () => {
     })
     broadcastSessions()
 
-    return { id: newId }
+    const view = readChatSessionView(newId)
+
+    if (!view) {
+      throw new AppError('chat.notFound')
+    }
+
+    // The copy's view travels with its id, so opening it needs no second read or loading mask
+    return { id: newId, state: stateOfWindow(view.session, view.history) }
   })
 
   ipcMain.handle(ipcChannels.chat.archive, (_event, value: unknown) => {

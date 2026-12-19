@@ -6,7 +6,12 @@ import type {
   ChatRollbackRestore,
 } from '../../../shared/chat/chat.js'
 import type { ChatAttachment } from '../../composables/chat/session.js'
-import type { AnchorItem, BubbleGroup, VirtualListScrollSource } from 'pxd'
+import type {
+  AnchorItem,
+  BubbleGroup,
+  VirtualListScrollSource,
+  VirtualListScrollToOptions,
+} from 'pxd'
 import { useMessage } from 'pxd/composables/use-message'
 import { isNil } from 'pxd/utils/is'
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
@@ -51,7 +56,7 @@ import {
 interface ChatTocEntry {
   id: string
   label: string
-  index: number
+  seq: number
 }
 
 const props = defineProps<{ sessionId?: string }>()
@@ -233,26 +238,73 @@ const filesOf = (item: ChatListItem) =>
 const changesSeqOfItem = (item: ChatListItem) =>
   isStreaming(item) || item.role !== 'assistant' ? 0 : changesSeqOf(item)
 
-const tocEntries = computed<ChatTocEntry[]>(() => {
-  const entries: ChatTocEntry[] = []
-
-  chatItems.value.forEach((item, index) => {
-    if (!isStreaming(item) && item.role === 'user') {
-      const images = imagesOf(item).length
-      entries.push({
-        id: item.id,
-        label: promptTextOf(item) || t('chat.imageCount', { count: images }),
-        index,
-      })
-    }
-  })
-
-  return entries
-})
+const tocEntries = computed<ChatTocEntry[]>(() =>
+  (activeChat.value?.session.history.entries ?? []).flatMap((entry) =>
+    entry.role === 'user'
+      ? [
+          {
+            id: entry.id,
+            label: entry.prompt?.text || t('chat.imageCount', { count: entry.prompt?.images ?? 0 }),
+            seq: entry.seq,
+          },
+        ]
+      : [],
+  ),
+)
 
 const tocData = computed<AnchorItem[]>(() =>
   tocEntries.value.map((entry) => ({ id: entry.id, label: entry.label, level: 1 })),
 )
+
+const viewIndexById = computed(() => {
+  const indexes = new Map<string, number>()
+
+  viewItems.value.forEach((item, index) => {
+    if (!isEarlier(item)) {
+      indexes.set(item.id, index)
+    }
+  })
+
+  return indexes
+})
+
+let revealRequest = 0
+
+/** Brings a question into the loaded window, then scrolls the list to it. */
+const revealTocEntry = async (entry: ChatTocEntry, options?: VirtualListScrollToOptions) => {
+  const request = (revealRequest += 1)
+  const sessionId = activeChat.value?.session.id
+
+  while (
+    viewIndexById.value.get(entry.id) === undefined &&
+    activeChat.value?.session.history.hasEarlier
+  ) {
+    const count = activeChat.value?.session.messages.length ?? 0
+
+    await loadEarlier()
+
+    if (request !== revealRequest || activeChat.value?.session.id !== sessionId) {
+      return
+    }
+
+    if ((activeChat.value?.session.messages.length ?? 0) <= count) {
+      break
+    }
+  }
+
+  await nextTick()
+
+  if (request !== revealRequest) {
+    return
+  }
+
+  const source = bubbleGroupRef.value?.scrollSource
+  const index = viewIndexById.value.get(entry.id)
+
+  if (source && index !== undefined) {
+    source.scrollToIndex(index, options)
+  }
+}
 
 // The outline lists only the questions, so its row indexes are remapped onto the list's.
 const scrollSource = computed<VirtualListScrollSource | null>(() => {
@@ -262,22 +314,25 @@ const scrollSource = computed<VirtualListScrollSource | null>(() => {
     return null
   }
 
-  const indexes = tocEntries.value.map((entry) => entry.index)
-  const leading = hasEarlier.value ? 1 : 0
+  const entries = tocEntries.value
+  const indexes = viewIndexById.value
 
   return {
     getOffsetForIndex: (index) => {
-      const itemIndex = indexes[index]
+      const entry = entries[index]
+      const itemIndex = entry ? indexes.get(entry.id) : undefined
 
-      return isNil(itemIndex) ? undefined : source.getOffsetForIndex(itemIndex + leading)
+      // An unloaded question sits before the loaded window; 0 keeps PAnchor's bisect on a loaded
+      // entry instead of a question that has no position yet.
+      return itemIndex === undefined ? 0 : source.getOffsetForIndex(itemIndex)
     },
     getScrollOffset: () => source.getScrollOffset(),
     getMaxScrollOffset: () => source.getMaxScrollOffset(),
     scrollToIndex: (index, options) => {
-      const itemIndex = indexes[index]
+      const entry = entries[index]
 
-      if (!isNil(itemIndex)) {
-        source.scrollToIndex(itemIndex + leading, options)
+      if (entry) {
+        void revealTocEntry(entry, options)
       }
     },
   }
@@ -504,11 +559,7 @@ const editableTags = ['INPUT', 'TEXTAREA', 'SELECT']
 
 // Markdown, prompt folds and pictures keep changing heights above the old first message after the
 // page lands; hold that message at its viewport offset until the content settles.
-const loadEarlier = async () => {
-  if (chatLoadingEarlier.value) {
-    return
-  }
-
+const loadEarlierOnce = async () => {
   stopEarlierTracking?.()
 
   const first = activeChat.value?.session.messages[0]
@@ -643,6 +694,19 @@ const loadEarlier = async () => {
   } catch {
     stop()
   }
+}
+
+/** One page at a time: a second caller joins the load in flight instead of starting another. */
+let earlierLoad: Promise<void> | null = null
+
+const loadEarlier = () => {
+  if (!earlierLoad) {
+    earlierLoad = loadEarlierOnce().finally(() => {
+      earlierLoad = null
+    })
+  }
+
+  return earlierLoad
 }
 
 const focusComposer = () => composerRef.value?.focus()

@@ -449,7 +449,7 @@ export type ElectronApi = {
     archive: (id: string) => Promise<void>
     unarchive: (id: string) => Promise<void>
     /** Copies a conversation — whole, or up to a message when `untilSeq` is given (a fork). */
-    duplicate: (id: string, untilSeq?: number) => Promise<{ id: string }>
+    duplicate: (id: string, untilSeq?: number) => Promise<{ id: string; state: ChatSessionState }>
     deleteChat: (id: string) => Promise<void>
     onEvent: (callback: (event: ChatEvent) => void) => () => void
   }

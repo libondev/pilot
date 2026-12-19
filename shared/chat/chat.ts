@@ -483,7 +483,17 @@ export type ChatMessage = {
 export type ChatHistoryEntry = Pick<
   ChatMessage,
   'id' | 'seq' | 'role' | 'createdAt' | 'model' | 'usage'
->
+> & {
+  /** Only a user message carries it: the outline label for a question that may not be loaded yet. */
+  prompt?: ChatHistoryPrompt
+}
+
+/** What the TOC needs from a question without loading its message. */
+export type ChatHistoryPrompt = {
+  /** One line of prompt text, cut to a fixed length. */
+  text: string
+  images: number
+}
 
 export type ChatHistory = {
   hasEarlier: boolean
@@ -552,21 +562,31 @@ export const pageOfMessages = (
   return { messages: messages.slice(start), hasEarlier: start > 0 }
 }
 
-export const historyEntryOf = ({
-  id,
-  seq,
-  role,
-  createdAt,
-  model,
-  usage,
-}: ChatMessage): ChatHistoryEntry => ({
-  id,
-  seq,
-  role,
-  createdAt,
-  ...(model ? { model } : {}),
-  ...(usage ? { usage } : {}),
-})
+/** Long enough for a tooltip, short enough that every question stays a one-line entry. */
+const outlinePromptChars = 120
+
+const outlinePromptOf = (message: ChatMessage): ChatHistoryPrompt => {
+  const text = promptTextOf(message).replace(/\s+/g, ' ').trim()
+
+  return {
+    text: text.length > outlinePromptChars ? `${text.slice(0, outlinePromptChars)}…` : text,
+    images: imagesOf(message).length,
+  }
+}
+
+export const historyEntryOf = (message: ChatMessage): ChatHistoryEntry => {
+  const { id, seq, role, createdAt, model, usage } = message
+
+  return {
+    id,
+    seq,
+    role,
+    createdAt,
+    ...(model ? { model } : {}),
+    ...(usage ? { usage } : {}),
+    ...(role === 'user' ? { prompt: outlinePromptOf(message) } : {}),
+  }
+}
 
 /**
  * Fresh tokens plus the cache reads and writes. pi's adapters keep the three disjoint, so their sum is

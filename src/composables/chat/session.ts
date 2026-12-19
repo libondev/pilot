@@ -198,6 +198,8 @@ export const createChatSession = () => {
     | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let stopTimer: ReturnType<typeof setTimeout> | undefined
+  /** A fork's state read back with the copy, waiting for the route to open it without a mask. */
+  let prepared: { id: string; state: ChatSessionState; box: DraftBox } | undefined
 
   const chat = computed(() => state.value)
   const streaming = computed(() => state.value?.streaming ?? false)
@@ -672,6 +674,30 @@ export const createChatSession = () => {
     if (!api) {
       return
     }
+
+    if (prepared?.id === id) {
+      const { state: next, box } = prepared
+
+      prepared = undefined
+      flushComposerSave()
+      dropEdit()
+      openGeneration += 1
+      earlierRequest += 1
+      loading.value = false
+      loadingEarlier.value = false
+      draft.value = false
+      error.value = ''
+      requestError.value = ''
+      state.value = next
+      composerText.value = box.text
+      composerHtml.value = box.html
+      composerImages.value = [...box.images]
+      focus(id)
+
+      return
+    }
+
+    prepared = undefined
 
     // Whatever is in the box belongs to the conversation being left
     flushComposerSave()
@@ -1445,35 +1471,36 @@ export const createChatSession = () => {
     applyContainer(current, containerId)
   }
 
+  type DraftBox = { text: string; html: string; images: readonly ChatAttachment[] }
+
   /** Moves the unsent draft to the copy so the box carries on in the conversation the fork opens. */
-  const carryDraft = async (current: ChatSessionState, toId: string) => {
+  const carryDraft = async (current: ChatSessionState, toId: string, box: DraftBox) => {
     if (!api) {
       return
     }
 
-    const beforeEdit = composerEdit.value ? draftBeforeEdit : undefined
-    const html = beforeEdit ? beforeEdit.html : composerHtml.value
-    const images = beforeEdit ? beforeEdit.images : composerImages.value
-    const fromId = current.session.id
-
-    if (!html.trim() && images.length === 0) {
+    if (!box.html.trim() && box.images.length === 0) {
       return
     }
 
     await Promise.all([
       api.chat.saveDraft(
         toId,
-        html,
+        box.html,
         current.session.containerId,
         current.session.agentId,
         current.session.model,
       ),
-      api.chat.saveDraftImages(toId, draftImagesPayload(images)),
+      api.chat.saveDraftImages(toId, draftImagesPayload(box.images)),
     ])
 
-    await clearDraftRow(fromId, current.session.containerId)
+    await clearDraftRow(current.session.id, current.session.containerId)
   }
 
+  /**
+   * The fork's view comes back with the copy, so opening it takes that state instead of showing the
+   * loading mask for a second read of what the main process just copied.
+   */
   const duplicate = async (untilSeq?: number) => {
     const current = state.value
 
@@ -1483,10 +1510,17 @@ export const createChatSession = () => {
 
     try {
       takePendingSave()
-      const { id } = await api.chat.duplicate(current.session.id, untilSeq)
+      const beforeEdit = composerEdit.value ? draftBeforeEdit : undefined
+      const box: DraftBox = {
+        text: beforeEdit ? beforeEdit.text : composerText.value,
+        html: beforeEdit ? beforeEdit.html : composerHtml.value,
+        images: beforeEdit ? beforeEdit.images : composerImages.value,
+      }
+      const { id, state: fork } = await api.chat.duplicate(current.session.id, untilSeq)
       error.value = ''
 
-      await carryDraft(current, id).catch(() => undefined)
+      await carryDraft(current, id, box).catch(() => undefined)
+      prepared = { id, state: fork, box }
 
       return id
     } catch (cause) {

@@ -12,7 +12,7 @@ defineProps<{
     max-width="220"
     position="right"
     trigger-selector="[data-toc-rail-item]"
-    class="absolute left-0 top-1/2 -translate-y-1/2 z-1 shrink-0 hidden! sm:flex! ms-1 items-center"
+    class="absolute left-0 top-1/2 -translate-y-1/2 z-1 shrink-0 hidden! sm:flex! ms-1 max-h-full items-center"
   >
     <PAnchor
       v-show="data.length"
@@ -21,7 +21,7 @@ defineProps<{
       :source="source"
       scroll-behavior="instant"
       :scroll-active-into-view="false"
-      class="chat-toc-rail max-h-full w-max"
+      class="chat-toc-rail max-h-full min-h-0 w-max overflow-y-auto scrollbar-none"
       :aria-label="$t('chat.tocLabel')"
     >
       <template #item="{ item, active, select }">

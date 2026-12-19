@@ -152,6 +152,11 @@ it('pages finished messages older than the loaded window', () => {
   expect(view?.history.hasEarlier).toBe(true)
   expect(view?.session.messages.map((message) => message.seq)).toEqual([4])
   expect(readChatToolCalls(id)).toBe(1)
+
+  const prompts = view?.history.entries.filter((entry) => entry.role === 'user')
+  expect(prompts?.map((entry) => entry.prompt?.images)).toEqual([0, 0, 0])
+  expect(prompts?.[0].prompt?.text).toBe('Hello')
+  expect(prompts?.[1].prompt?.text).toBe(`${'x'.repeat(120)}…`)
 })
 
 it('prices replies from their complete totals', () => {

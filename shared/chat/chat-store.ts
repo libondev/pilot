@@ -38,6 +38,7 @@ import {
   modelValueOf,
   pageStartOf,
   parseChatParts,
+  historyEntryOf,
   parseChatTodos,
   parseChatUsageContext,
   parseChatUsageTotals,
@@ -694,6 +695,8 @@ export const readChatSessionView = (
       `select id, seq, role, created_at, provider_id, model_id,
               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
               total_tokens, context_breakdown, usage_totals,
+              case when role = 'user' then parts end as parts,
+              case when role = 'user' then display end as display,
               length(parts) as parts_len
          from messages
         where session_id = ? and finished = 1 and ${visibleMessageCondition}
@@ -702,17 +705,21 @@ export const readChatSessionView = (
     .all(sessionId) as (MessageRow & { parts_len: number | null })[]
   const entries: ChatHistoryEntry[] = historyRows.map((entry) => {
     const usage = usageOf(entry)
+    const parts = parseChatParts(entry.parts)
 
-    return {
+    return historyEntryOf({
       id: entry.id,
       seq: entry.seq,
       role: entry.role,
+      content: textContentOf(parts ?? []),
+      ...(entry.display ? { display: entry.display } : {}),
       createdAt: entry.created_at,
+      ...(parts?.length ? { parts } : {}),
+      ...(usage ? { usage } : {}),
       ...(entry.provider_id && entry.model_id
         ? { model: { providerId: entry.provider_id, modelId: entry.model_id } }
         : {}),
-      ...(usage ? { usage } : {}),
-    }
+    })
   })
   const start = pageStartOf(historyRows, (entry) => (entry.parts_len ?? 0) + 128)
   const first = historyRows[start]
