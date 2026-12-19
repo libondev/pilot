@@ -65,7 +65,7 @@ const previewLabel = computed(() => {
       <span class="font-normal tabular-nums">{{ sources.length }}</span>
     </div>
 
-    <div class="grid grid-cols-1 gap-1.5 @sm:grid-cols-2 @xl:grid-cols-4">
+    <div class="grid grid-cols-1 gap-1.5 pbe-1 @sm:grid-cols-2 @xl:grid-cols-4">
       <a
         v-for="(source, index) in shown"
         :key="source.url"
