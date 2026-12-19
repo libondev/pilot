@@ -741,6 +741,12 @@ export const createChatSession = () => {
       return
     }
 
+    const current = state.value
+
+    if (!current || current.session.id !== id || current.streaming || draft.value) {
+      return
+    }
+
     const generation = openGeneration
     let next: ChatSessionState | null
 
@@ -750,13 +756,13 @@ export const createChatSession = () => {
       return
     }
 
-    const current = state.value
+    const latest = state.value
 
     if (
       generation !== openGeneration ||
-      !current ||
-      current.session.id !== id ||
-      current.streaming ||
+      !latest ||
+      latest.session.id !== id ||
+      latest.streaming ||
       draft.value
     ) {
       return
@@ -769,11 +775,11 @@ export const createChatSession = () => {
       return
     }
 
-    if (next.revision < current.revision) {
+    if (next.revision < latest.revision) {
       return
     }
 
-    if (next.revision > current.revision || next.session.updatedAt !== current.session.updatedAt) {
+    if (next.revision > latest.revision || next.session.updatedAt !== latest.session.updatedAt) {
       state.value = next
     }
   }

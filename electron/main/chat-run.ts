@@ -510,8 +510,9 @@ const flushRunDeltas = (id: string) => {
 export const stateOf = (session: ChatSession): ChatSessionState => {
   flushRunDeltas(session.id)
 
+  // Stored parts already hold image refs; only the live run's parts still carry bytes.
   return {
-    session: { ...metaOf(session), messages: session.messages.map(messageRefOf) },
+    session,
     revision: revisionOf(session.id),
     ...runStateOf(session.id),
   }

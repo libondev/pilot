@@ -2,7 +2,6 @@ import type { ModelCostRates } from '../providers/model-catalog.js'
 import type { Tool } from '@earendil-works/pi-ai'
 import { z } from 'zod'
 import { isRecord } from '../core/guards.js'
-import { parseAll } from '../core/schema.js'
 
 /** Becomes a database key and a file name, so nothing is looked up before it matches; a UUID, not a path. */
 export const chatSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -307,15 +306,15 @@ export type ChatSuggestion = z.infer<typeof chatSuggestionSchema>
  */
 const displayOnly = <T extends z.ZodType>(schema: T) => schema.optional().catch(undefined)
 
-const chatPartSchema = z.union([
-  z.looseObject({
+const chatPartSchemas = {
+  text: z.looseObject({
     id: z.string(),
     type: z.literal('text'),
     text: z.string(),
     /** Hook-provided display override; never stored in the transcript or sent to the model. */
     displayText: displayOnly(z.string()),
   }),
-  z.looseObject({
+  thinking: z.looseObject({
     id: z.string(),
     type: z.literal('thinking'),
     text: z.string(),
@@ -323,7 +322,7 @@ const chatPartSchema = z.union([
     /** True when safety filtering replaced the content with an encrypted payload. */
     redacted: z.boolean().optional(),
   }),
-  z.looseObject({
+  tool: z.looseObject({
     id: z.string(),
     type: z.literal('tool'),
     name: z.string(),
@@ -340,7 +339,7 @@ const chatPartSchema = z.union([
     /** Calls this tool's script made; display only, like `sources`. */
     calls: z.array(chatNestedCallSchema).optional(),
   }),
-  z.looseObject({
+  image: z.looseObject({
     /** An image the user attached to a prompt; the text of the prompt stays in `content`. */
     id: z.string(),
     type: z.literal('image'),
@@ -349,43 +348,45 @@ const chatPartSchema = z.union([
     mimeType: z.string(),
     name: z.string().optional(),
   }),
-  z.looseObject({
+  'output-image': z.looseObject({
     /** A picture the model returned beside its words; the provider has no block to replay it as. */
     id: z.string(),
     type: z.literal('output-image'),
     data: pictureData,
     mimeType: z.string(),
   }),
-  z.looseObject({
-    /** Something about the reply itself rather than the answer; never replayed. */
-    id: z.string(),
-    type: z.literal('notice'),
-    code: z.literal('imageOmitted'),
-    count: z.number(),
-  }),
-  z.looseObject({
-    id: z.string(),
-    type: z.literal('notice'),
-    code: z.literal('hookMessage'),
-    message: z.string(),
-    /** Present when Pilot wrote the text itself; a hook's own output has no key. */
-    translation: displayOnly(
-      z.object({ key: z.string(), params: z.record(z.string(), z.string()).optional() }),
-    ),
-  }),
-  z.looseObject({
+  notice: z.union([
+    z.looseObject({
+      /** Something about the reply itself rather than the answer; never replayed. */
+      id: z.string(),
+      type: z.literal('notice'),
+      code: z.literal('imageOmitted'),
+      count: z.number(),
+    }),
+    z.looseObject({
+      id: z.string(),
+      type: z.literal('notice'),
+      code: z.literal('hookMessage'),
+      message: z.string(),
+      /** Present when Pilot wrote the text itself; a hook's own output has no key. */
+      translation: displayOnly(
+        z.object({ key: z.string(), params: z.record(z.string(), z.string()).optional() }),
+      ),
+    }),
+  ]),
+  tools: z.looseObject({
     /** They travel in the transcript because the `tools` list is part of the cached prefix. */
     id: z.string(),
     type: z.literal('tools'),
     declarations: z.array(z.custom<Tool>()),
   }),
-  z.looseObject({
+  suggestions: z.looseObject({
     /** Follow-ups for a finished reply; written after the run, never replayed to the model. */
     id: z.string(),
     type: z.literal('suggestions'),
     items: z.array(chatSuggestionSchema),
   }),
-  z.looseObject({
+  changes: z.looseObject({
     /** What the turn changed on disk, written after the run and never replayed. */
     id: z.string(),
     type: z.literal('changes'),
@@ -393,9 +394,11 @@ const chatPartSchema = z.union([
     seq: z.number(),
     files: z.array(chatFileChangeSchema),
   }),
-])
+}
 
-export type ChatPart = z.infer<typeof chatPartSchema>
+type ChatPartSchema = (typeof chatPartSchemas)[keyof typeof chatPartSchemas]
+
+export type ChatPart = z.infer<ChatPartSchema>
 
 export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
 export type ChatOutputImagePart = Extract<ChatPart, { type: 'output-image' }>
@@ -965,6 +968,17 @@ export type ChatEvent =
   | { type: 'containers'; containers: ChatContainer[] }
 
 /** JSON, so a hand-edited or truncated value falls back to the plain text. */
+const parseChatPart = (value: unknown): ChatPart | undefined => {
+  if (!isRecord(value) || typeof value.type !== 'string') {
+    return undefined
+  }
+
+  const schema = chatPartSchemas[value.type as keyof typeof chatPartSchemas]
+  const parsed = schema?.safeParse(value)
+
+  return parsed?.success ? parsed.data : undefined
+}
+
 export const parseChatParts = (value: unknown): ChatPart[] | undefined => {
   if (typeof value !== 'string' || !value) {
     return undefined
@@ -973,7 +987,15 @@ export const parseChatParts = (value: unknown): ChatPart[] | undefined => {
   try {
     const parsed: unknown = JSON.parse(value)
 
-    return Array.isArray(parsed) ? parseAll(chatPartSchema, parsed) : undefined
+    if (!Array.isArray(parsed)) {
+      return undefined
+    }
+
+    return parsed.flatMap((entry) => {
+      const part = parseChatPart(entry)
+
+      return part ? [part] : []
+    })
   } catch {
     return undefined
   }

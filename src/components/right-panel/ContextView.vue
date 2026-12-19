@@ -4,11 +4,12 @@ import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { isNil, isUndefined } from 'pxd/utils/is'
-import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { outputRateOf, sameModel } from '../../../shared/chat/chat.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { chatCatalog } from '../../composables/chat/catalog.js'
+import { useCurrentChatSession } from '../../composables/chat/session.js'
 import { containerOf, containerRootsOf } from '../../composables/chat/state.js'
 import { useChatContext } from '../../composables/chat/use-chat-context.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
@@ -30,7 +31,25 @@ const { nameOf: agentNameOf } = useAgentCopy()
 
 const sessionId = computed(() => (props.target.kind === 'context' ? props.target.sessionId : ''))
 
-const state = shallowRef<ChatSessionState | null>(null)
+const currentChat = useCurrentChatSession()
+const liveState = computed(() => {
+  const live = currentChat.value?.chat.value
+
+  return live?.session.id === sessionId.value ? live : null
+})
+const loadedState = shallowRef<ChatSessionState | null>(null)
+const state = computed(() => liveState.value ?? loadedState.value)
+
+// The chat page already holds the open conversation; keep the last snapshot when navigating away
+// so an open tab does not fetch the whole history again.
+watch(liveState, (live, previous) => {
+  if (live) {
+    loadedState.value = null
+  } else if (previous) {
+    loadedState.value = previous
+  }
+})
+
 const promptInfo = shallowRef<ChatPromptInfo | null>(null)
 /** The live catalog, only for the copy a frozen tool name no longer carries. */
 const catalogTools = shallowRef<ToolInfo[]>([])
@@ -304,18 +323,20 @@ const load = async () => {
   const token = ++generation
 
   if (!id) {
-    state.value = null
+    loadedState.value = null
     promptInfo.value = null
 
     return
   }
 
-  loading.value = !state.value
+  const live = liveState.value
+
+  loading.value = !live && !loadedState.value
   failure.value = ''
 
   try {
     const [next, prompt] = await Promise.all([
-      electronApi?.chat.get(id),
+      live ? Promise.resolve(null) : electronApi?.chat.get(id),
       electronApi?.chat.prompt(id),
     ])
 
@@ -323,15 +344,18 @@ const load = async () => {
       return
     }
 
-    if (!next) {
-      state.value = null
-      promptInfo.value = null
-      failure.value = t('rightPanel.context.gone')
+    if (!live && !liveState.value) {
+      if (!next) {
+        loadedState.value = null
+        promptInfo.value = null
+        failure.value = t('rightPanel.context.gone')
 
-      return
+        return
+      }
+
+      loadedState.value = next
     }
 
-    state.value = next
     promptInfo.value = prompt ?? null
 
     // Prices the conversation's own models, the way the composer's popover does
