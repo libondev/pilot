@@ -3,7 +3,7 @@
  * the settings form and the run engine.
  */
 
-export const advisorTurnsDefault = 6
+export const advisorTurnsDefault = 2
 
 /** 0 sends the whole conversation. */
 export const advisorTurnsBounds = { min: 0, max: 50 } as const
