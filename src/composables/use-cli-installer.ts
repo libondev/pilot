@@ -1,3 +1,4 @@
+import { useMessage } from 'pxd/composables/use-message'
 import { onMounted, readonly, shallowRef } from 'vue'
 import { errorText } from '../i18n/errors.js'
 import { withApi } from '../ipc/action.js'
@@ -6,15 +7,13 @@ import { withApi } from '../ipc/action.js'
 export const useCliInstaller = () => {
   const installed = shallowRef(false)
   const busy = shallowRef(false)
-  const error = shallowRef('')
 
   const report = (cause: unknown) => {
-    error.value = errorText(cause)
+    useMessage(errorText(cause), { variant: 'error' })
   }
 
   const toggle = async (value: unknown) => {
     busy.value = true
-    error.value = ''
 
     installed.value = await withApi(
       async (api) => {
@@ -38,7 +37,6 @@ export const useCliInstaller = () => {
   return {
     installed: readonly(installed),
     busy: readonly(busy),
-    error: readonly(error),
     toggle,
   }
 }

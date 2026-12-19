@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings } from '../use-app-settings.js'
-import { forgetDraft } from './drafts.js'
+import { clearDraftRow, forgetDraft } from './drafts.js'
 import { requestError } from './state.js'
 
 /** Moving an unsent draft between workspaces. */
@@ -23,21 +23,9 @@ export const useDraftWorkspaceSwitch = (session: () => ChatSession | undefined) 
     return Boolean(stored?.html.trim() || images.length)
   }
 
-  /** Drops a draft row and its pictures; the mapping is removed separately. */
-  const clearDraftRow = async (id: string, containerId: string) => {
-    if (!api) {
-      return
-    }
-
-    await Promise.all([
-      api.chat.saveDraft(id, '', containerId, null, null),
-      api.chat.saveDraftImages(id, []),
-    ]).catch(() => undefined)
-  }
-
   const discardDraft = async (id: string, containerId: string) => {
     forgetDraft(id)
-    await clearDraftRow(id, containerId)
+    await clearDraftRow(id, containerId).catch(() => undefined)
   }
 
   const moveToWorkspace = async (target: string, targetId?: string) => {

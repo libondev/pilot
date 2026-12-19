@@ -7,7 +7,7 @@ import type {
 import type { ModelCostRates } from '../../../shared/providers/model-catalog.js'
 import type { MaybeRefOrGetter } from 'vue'
 import { isNil } from 'pxd/utils/is'
-import { computed, shallowRef, toValue } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, shallowRef, toValue } from 'vue'
 import {
   modelValueOf,
   promptTokensOf,
@@ -16,6 +16,7 @@ import {
   sameModel,
 } from '../../../shared/chat/chat.js'
 import { zeroModelCost } from '../../../shared/providers/model-catalog.js'
+import { electronApi as api } from '../../ipc/electron-api.js'
 import { lookupModelMeta } from '../../settings/model-limits.js'
 
 /** Only the fields read here, so a state snapshot can be passed as it is. */
@@ -142,6 +143,8 @@ export const useChatContext = (
   // per reply. A saved price wins, else the catalog.
   const catalogCosts = shallowRef(new Map<string, ModelCostRates>())
   const lookedUp = new Set<string>()
+  let catalogRequested = false
+  let catalogGeneration = 0
 
   const costKey = (model: ChatModelRef) => modelValueOf(model)
 
@@ -172,12 +175,14 @@ export const useChatContext = (
   })
 
   const loadCatalogCosts = async () => {
+    catalogRequested = true
     const source = toValue(session)
 
     if (!source) {
       return
     }
 
+    const generation = catalogGeneration
     const catalog = toValue(models)
     const wanted = new Map<string, ChatModelRef>()
 
@@ -220,6 +225,11 @@ export const useChatContext = (
         }
       }),
     )
+
+    if (generation !== catalogGeneration) {
+      return
+    }
+
     const next = new Map(catalogCosts.value)
 
     for (const [key, cost] of found) {
@@ -229,6 +239,21 @@ export const useChatContext = (
     }
 
     catalogCosts.value = next
+  }
+
+  // A refresh finishing after the lookups failed can turn them into hits, and a late reply from
+  // the old copy must not reprice the conversation.
+  const releaseCatalog = api?.models.onCatalogUpdated(() => {
+    catalogGeneration += 1
+    lookedUp.clear()
+
+    if (catalogRequested) {
+      void loadCatalogCosts()
+    }
+  })
+
+  if (getCurrentScope()) {
+    onScopeDispose(() => releaseCatalog?.())
   }
 
   return {

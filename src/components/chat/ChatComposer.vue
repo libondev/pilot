@@ -35,8 +35,8 @@ import {
 import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
 import { appActions } from '../../actions/index.js'
 import { attachmentSrc, clipboardImages, readImages } from '../../composables/chat/attachments.js'
-import { isActionEnabled } from '../../composables/chat/builtin-actions.js'
-import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
+import { isActionEnabled } from '../../composables/chat/builtin-toggles.js'
+import { isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
 import { modelVisionOf } from '../../composables/chat/catalog.js'
 import { expandComposerText, composerActionOf } from '../../composables/chat/commands.js'
 import { createScopedList } from '../../composables/chat/scoped-list.js'
@@ -177,9 +177,9 @@ let historyStep = 0
 let draftBeforeRecall = ''
 
 const composerEl = shallowRef<HTMLElement>()
+const editorSelector = '[contenteditable="true"]'
 
-const editorOf = () =>
-  composerEl.value?.querySelector<HTMLElement>('[contenteditable="true"]') ?? null
+const editorOf = () => composerEl.value?.querySelector<HTMLElement>(editorSelector) ?? null
 
 const onInput = (html: string) => {
   chat.setComposer(mentionHtmlToText(html), html)
@@ -193,6 +193,7 @@ watch(
     sentHistory.value = []
     historyStep = 0
     draftBeforeRecall = ''
+    activeAction.value = null
   },
 )
 
@@ -448,7 +449,8 @@ const attachImages = async (files: readonly File[]) => {
   }
 }
 
-const attachNotice = shallowRef({ unreadable: 0, over: 0, total: false, duplicate: 0 })
+const emptyAttachNotice = { unreadable: 0, over: 0, total: false, duplicate: 0 }
+const attachNotice = shallowRef({ ...emptyAttachNotice })
 
 const attachClipboardImages = async (clipboard: ClipboardImages) => {
   const files = [...clipboard.files]
@@ -546,23 +548,15 @@ const runAction = async (action: AppAction) => {
   }
 }
 
-watch(
-  () => activeChat.value?.session.id,
-  () => {
-    activeAction.value = null
-  },
-)
-
 const activeDialog = computed(() => activeAction.value?.dialog ?? null)
 
 const dismissAttachNotice = () => {
-  attachNotice.value = { unreadable: 0, over: 0, total: false, duplicate: 0 }
+  attachNotice.value = { ...emptyAttachNotice }
 }
 
 /** Claims images in the capture phase: the editor's own handler would insert their markup as text. */
 const onPaste = (event: ClipboardEvent) => {
-  const editor =
-    event.target instanceof Element ? event.target.closest('[contenteditable="true"]') : null
+  const editor = event.target instanceof Element ? event.target.closest(editorSelector) : null
 
   if (!editor || !composerEl.value?.contains(editor)) {
     return
@@ -581,10 +575,8 @@ const onPaste = (event: ClipboardEvent) => {
     event.preventDefault()
     event.stopPropagation()
     attachNotice.value = {
+      ...emptyAttachNotice,
       unreadable: clipboard.unreadable,
-      over: 0,
-      total: false,
-      duplicate: 0,
     }
   }
 }
@@ -623,14 +615,13 @@ const actionDescription = (action: AppAction) => {
   return te(key) ? t(key) : ''
 }
 
+const nonActionCommands = computed(() =>
+  chatCommands.value.filter((command) => !actionNames.has(command.name)),
+)
+
 const builtinOptions = (): ListOption[] =>
-  chatCommands.value
-    .filter(
-      (command) =>
-        command.source === 'builtin' &&
-        isBuiltinEnabled(command.name) &&
-        !actionNames.has(command.name),
-    )
+  expandableTemplates.value
+    .filter((command) => command.source === 'builtin')
     .map((command) => ({
       label: command.name,
       value: command.name,
@@ -641,10 +632,8 @@ const builtinOptions = (): ListOption[] =>
 
 // The switch also covers typing: a built-in turned off is plain text, not a command
 const expandableTemplates = computed(() =>
-  chatCommands.value.filter(
-    (template) =>
-      !actionNames.has(template.name) &&
-      (template.source !== 'builtin' || isBuiltinEnabled(template.name)),
+  nonActionCommands.value.filter(
+    (template) => template.source !== 'builtin' || isBuiltinEnabled(template.name),
   ),
 )
 
@@ -656,8 +645,8 @@ const commandGroups = computed<ListOptions>(() => {
     icon: mentionIcons.action,
     data: { kind: 'action' },
   }))
-  const templates = chatCommands.value
-    .filter((template) => template.source !== 'builtin' && !actionNames.has(template.name))
+  const templates = nonActionCommands.value
+    .filter((template) => template.source !== 'builtin')
     .map<ListOption>((template) => ({
       label: template.name,
       value: template.name,

@@ -8,12 +8,13 @@ import type { ToolGroup, ToolInfo, ToolMode } from '../../../shared/tools/tool-c
 import type { WebFetchProviderId } from '../../../shared/tools/web-fetch.js'
 import type { WebKeyProviderId } from '../../../shared/tools/web-keys.js'
 import type { WebSearchProviderId } from '../../../shared/tools/web-search.js'
-import { computed, markRaw, onMounted, shallowRef } from 'vue'
+import { computed, markRaw, onMounted, ref, shallowRef } from 'vue'
 import ITablerBan from '~icons/tabler/ban'
 import ITablerBolt from '~icons/tabler/bolt'
 import ITablerPackage from '~icons/tabler/package'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { chatThinkingLevels, isChatThinkingLevel, modelValueOf } from '../../../shared/chat/chat.js'
+import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 import { advisorTurnsBounds, clampAdvisorTurns } from '../../../shared/tools/advisor-context.js'
 import {
   isToolMode,
@@ -38,8 +39,10 @@ import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
+import InfoHint from '../common/InfoHint.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
+import ToolModeRow from './ToolModeRow.vue'
 import WebProviderSettings from './WebProviderSettings.vue'
 
 // Rows come from the main process's tool registry, so a new tool appears here once its copy exists
@@ -50,7 +53,8 @@ const { t, te } = useI18n()
 // Fixed order, so the page does not reshuffle when a tool is added
 const groups: ToolGroup[] = ['workspace', 'web', 'app', 'chat']
 
-const rows = shallowRef<ToolInfo[]>([])
+// The mode toggles mutate row.mode in place and the rows render it, so the list needs deep reactivity
+const rows = ref<ToolInfo[]>([])
 const error = shallowRef('')
 
 const credentialEntries = shallowRef<Record<string, CredentialInfo>>({})
@@ -112,29 +116,9 @@ const fetchKeyHint = computed(() =>
   ),
 )
 
-const grouped = computed(() =>
-  groups
-    .map((group) => ({ group, tools: rows.value.filter((row) => row.group === group) }))
-    .filter((entry) => entry.tools.length > 0),
-)
-
 const headingOf = useGroupTitle()
 
 const toolLabel = useToolLabel()
-
-const mcpServers = computed(() => {
-  const byServer = new Map<string, ToolInfo[]>()
-
-  for (const row of rows.value) {
-    if (row.group !== 'mcp' || !row.serverId) {
-      continue
-    }
-
-    byServer.set(row.serverId, [...(byServer.get(row.serverId) ?? []), row])
-  }
-
-  return [...byServer.entries()].map(([serverId, tools]) => ({ serverId, tools }))
-})
 
 const labelKey = (name: string) => `tools.${name}.label`
 const descriptionKey = (name: string) => `tools.${name}.description`
@@ -147,6 +131,44 @@ const descriptionOf = (row: ToolInfo) => {
 
   return te(key) ? t(key) : (row.description ?? '')
 }
+
+const query = shallowRef('')
+const term = computed(() => query.value.trim())
+
+const searchFieldsOf = (row: ToolInfo) => [
+  labelOf(row),
+  descriptionOf(row),
+  row.name,
+  row.serverId ?? '',
+]
+
+const visibleRows = computed(() =>
+  term.value
+    ? rows.value.filter((row) => bestFuzzyScore(term.value, searchFieldsOf(row)) > 0)
+    : rows.value,
+)
+
+const noMatch = computed(() => Boolean(term.value) && visibleRows.value.length === 0)
+
+const grouped = computed(() =>
+  groups
+    .map((group) => ({ group, tools: visibleRows.value.filter((row) => row.group === group) }))
+    .filter((entry) => entry.tools.length > 0),
+)
+
+const mcpServers = computed(() => {
+  const byServer = new Map<string, ToolInfo[]>()
+
+  for (const row of visibleRows.value) {
+    if (row.group !== 'mcp' || !row.serverId) {
+      continue
+    }
+
+    byServer.set(row.serverId, [...(byServer.get(row.serverId) ?? []), row])
+  }
+
+  return [...byServer.entries()].map(([serverId, tools]) => ({ serverId, tools }))
+})
 
 const modeOptions = computed(() =>
   toolModes.map((mode) => ({ value: mode, label: t(`settings.tools.mode.${mode}`) })),
@@ -293,7 +315,10 @@ const effortOptionsOf = (modelValue: string) => {
 
   return [
     { value: '', label: t('settings.tools.effort.auto') },
-    ...levels.map((level) => ({ value: level, label: labels[level] ?? level })),
+    ...levels.map((level) => ({
+      value: level,
+      label: labels[level] ?? level.charAt(0).toUpperCase() + level.slice(1),
+    })),
   ]
 }
 
@@ -429,14 +454,83 @@ const revoke = (rule: ApprovalRule) => {
     :title="t('settings.sections.tools.title')"
     :hint="t('settings.sections.tools.hint')"
   >
+    <template #actions>
+      <InfoHint
+        :label="t('settings.tools.bulk.label')"
+        :text="t('settings.tools.bulk.description')"
+      />
+
+      <PButton
+        icon-only
+        variant="ghost"
+        :title="t('settings.tools.bulk.always')"
+        :aria-label="t('settings.tools.bulk.always')"
+        @click="setAll('always')"
+      >
+        <ITablerBolt />
+      </PButton>
+      <PButton
+        icon-only
+        variant="ghost"
+        :title="t('settings.tools.bulk.lazy')"
+        :aria-label="t('settings.tools.bulk.lazy')"
+        @click="setAll('lazy')"
+      >
+        <ITablerPackage />
+      </PButton>
+      <PButton
+        icon-only
+        variant="ghost"
+        :title="t('settings.tools.bulk.reset')"
+        :aria-label="t('settings.tools.bulk.reset')"
+        @click="resetModes"
+      >
+        <ITablerRefresh />
+      </PButton>
+    </template>
+
+    <template #search>
+      <PInputSearch
+        v-model="query"
+        :placeholder="t('settings.tools.search')"
+        :aria-label="t('settings.tools.search')"
+      />
+    </template>
+
     <PAlert v-if="error" variant="error" :text="error" />
 
-    <div class="space-y-2">
+    <div v-if="!term" class="space-y-2">
       <h3 class="text-xs text-foreground-secondary">
         {{ t('settings.tools.models.title') }}
       </h3>
 
       <div class="divide-y rounded-lg border bg-background-100">
+        <SettingRow
+          :label="t('settings.tools.followUpSuggestions.label')"
+          :hint="t('settings.tools.followUpSuggestions.hint')"
+        >
+          <template #default="{ labelId }">
+            <div class="flex items-center gap-2">
+              <PSwitch
+                :model-value="appSettings.toolsFollowUpSuggestions"
+                :aria-labelledby="labelId"
+                @change="setFollowUpSuggestions"
+              />
+
+              <PSelect
+                class="w-40"
+                filterable
+                position="bottom-end"
+                :disabled="!appSettings.toolsFollowUpSuggestions"
+                :aria-label="t('settings.tools.followUpSuggestions.model.label')"
+                :model-value="suggestionModelValue"
+                :options="modelOptions"
+                @update:model-value="(value) => setModelSetting('toolsSuggestionModel', value)"
+              />
+            </div>
+          </template>
+        </SettingRow>
+
         <SettingRow
           :label="t('settings.tools.autoTitles.label')"
           :hint="t('settings.tools.autoTitles.hint')"
@@ -464,28 +558,19 @@ const revoke = (rule: ApprovalRule) => {
         </SettingRow>
 
         <SettingRow
-          :label="t('settings.tools.followUpSuggestions.label')"
-          :hint="t('settings.tools.followUpSuggestions.hint')"
+          :label="t('settings.tools.imageModel.label')"
+          :hint="t('settings.tools.imageModel.hint')"
         >
           <template #default="{ labelId }">
-            <div class="flex items-center gap-2">
-              <PSwitch
-                :model-value="appSettings.toolsFollowUpSuggestions"
-                :aria-labelledby="labelId"
-                @change="setFollowUpSuggestions"
-              />
-
-              <PSelect
-                class="w-40"
-                filterable
-                position="bottom-end"
-                :disabled="!appSettings.toolsFollowUpSuggestions"
-                :aria-label="t('settings.tools.followUpSuggestions.model.label')"
-                :model-value="suggestionModelValue"
-                :options="modelOptions"
-                @update:model-value="(value) => setModelSetting('toolsSuggestionModel', value)"
-              />
-            </div>
+            <PSelect
+              class="w-40"
+              filterable
+              position="bottom-end"
+              :model-value="imageModelValue"
+              :options="imageModelOptions"
+              :aria-labelledby="labelId"
+              @update:model-value="(value) => setModelSetting('toolsImageModel', value)"
+            />
           </template>
         </SettingRow>
 
@@ -554,27 +639,10 @@ const revoke = (rule: ApprovalRule) => {
             />
           </template>
         </SettingRow>
-
-        <SettingRow
-          :label="t('settings.tools.imageModel.label')"
-          :hint="t('settings.tools.imageModel.hint')"
-        >
-          <template #default="{ labelId }">
-            <PSelect
-              class="w-40"
-              filterable
-              position="bottom-end"
-              :model-value="imageModelValue"
-              :options="imageModelOptions"
-              :aria-labelledby="labelId"
-              @update:model-value="(value) => setModelSetting('toolsImageModel', value)"
-            />
-          </template>
-        </SettingRow>
       </div>
     </div>
 
-    <div class="space-y-2">
+    <div v-if="!term" class="space-y-2">
       <h3 class="text-xs text-foreground-secondary">
         {{ t('settings.tools.budget.title') }}
       </h3>
@@ -655,7 +723,7 @@ const revoke = (rule: ApprovalRule) => {
       </div>
     </div>
 
-    <div class="space-y-2">
+    <div v-if="!term" class="space-y-2">
       <h3 class="text-xs text-foreground-secondary">
         {{ t('settings.tools.web.title') }}
       </h3>
@@ -700,7 +768,7 @@ const revoke = (rule: ApprovalRule) => {
       </div>
     </div>
 
-    <div class="space-y-2">
+    <div v-if="!term" class="space-y-2">
       <h3 class="text-xs text-foreground-secondary">
         {{ t('settings.tools.approvals.title') }}
       </h3>
@@ -731,48 +799,8 @@ const revoke = (rule: ApprovalRule) => {
       </div>
     </div>
 
-    <div class="divide-y rounded-lg border bg-background-100">
-      <SettingRow
-        :label="t('settings.tools.bulk.label')"
-        :description="t('settings.tools.bulk.description')"
-      >
-        <template #default>
-          <PButton
-            icon-only
-            size="sm"
-            variant="ghost"
-            :title="t('settings.tools.bulk.always')"
-            :aria-label="t('settings.tools.bulk.always')"
-            @click="setAll('always')"
-          >
-            <ITablerBolt class="size-4" />
-          </PButton>
-          <PButton
-            icon-only
-            size="sm"
-            variant="ghost"
-            :title="t('settings.tools.bulk.lazy')"
-            :aria-label="t('settings.tools.bulk.lazy')"
-            @click="setAll('lazy')"
-          >
-            <ITablerPackage class="size-4" />
-          </PButton>
-          <PButton
-            icon-only
-            size="sm"
-            variant="ghost"
-            :title="t('settings.tools.bulk.reset')"
-            :aria-label="t('settings.tools.bulk.reset')"
-            @click="resetModes"
-          >
-            <ITablerRefresh class="size-4" />
-          </PButton>
-        </template>
-      </SettingRow>
-    </div>
-
     <PAlert
-      v-if="upFrontCount > upFrontSuggestionThreshold"
+      v-if="!term && upFrontCount > upFrontSuggestionThreshold"
       variant="warning"
       :text="
         t('settings.tools.upFrontNote', {
@@ -788,83 +816,52 @@ const revoke = (rule: ApprovalRule) => {
       </h3>
 
       <div class="divide-y rounded-lg border bg-background-100">
-        <SettingRow
+        <ToolModeRow
           v-for="row in entry.tools"
           :key="row.name"
+          :row="row"
           :label="labelOf(row)"
-          :label-suffix="`(${row.name})`"
-          :label-class="row.mode === 'off' ? 'line-through text-foreground-secondary' : ''"
           :description="descriptionOf(row)"
-          :hint="row.locked ? t('settings.tools.locked') : ''"
-        >
-          <template #default="{ labelId }">
-            <PToggleButtonGroup
-              :multiple="false"
-              size="xs"
-              :options="modeOptions"
-              :model-value="row.mode"
-              :disabled="row.locked"
-              :aria-labelledby="labelId"
-              @change="(value) => setMode(row, value)"
-            >
-              <PToggleButton
-                v-for="option in modeOptions"
-                :key="option.value"
-                :value="option.value"
-                icon-only
-                :title="option.label"
-                :aria-label="option.label"
-              >
-                <component :is="modeIcons[option.value]" class="size-3.5" />
-              </PToggleButton>
-            </PToggleButtonGroup>
-          </template>
-        </SettingRow>
+          :options="modeOptions"
+          :icons="modeIcons"
+          show-name
+          @set-mode="(value) => setMode(row, value)"
+        />
       </div>
     </div>
 
-    <div v-if="mcpServers.length" class="space-y-2">
-      <h3 class="text-xs text-foreground-secondary">
-        {{ t('settings.tools.groups.mcp') }}
-      </h3>
+    <PCollapseGroup v-if="mcpServers.length" :key="term ? 'search' : 'all'" class="border-t-0">
+      <PCollapse
+        :heading="t('settings.tools.groups.mcp')"
+        expand
+        class="border-b-0 text-xs text-foreground-secondary"
+        :style="{
+          '--collapse-padding': '0.25rem',
+          '--collapse-font-size': '0.75rem',
+          '--collapse-font-weight': '400',
+        }"
+      >
+        <div class="space-y-2 pb-2">
+          <div v-for="entry in mcpServers" :key="entry.serverId" class="space-y-2">
+            <h4 class="text-xs text-foreground-secondary">{{ entry.serverId }}</h4>
 
-      <div v-for="entry in mcpServers" :key="entry.serverId" class="space-y-2">
-        <h4 class="text-xs text-foreground-secondary">{{ entry.serverId }}</h4>
-
-        <div class="divide-y rounded-lg border bg-background-100">
-          <SettingRow
-            v-for="row in entry.tools"
-            :key="row.name"
-            :label="labelOf(row)"
-            :description="descriptionOf(row)"
-            :label-class="row.mode === 'off' ? 'line-through text-foreground-secondary' : ''"
-            :hint="row.locked ? t('settings.tools.locked') : ''"
-          >
-            <template #default="{ labelId }">
-              <PToggleButtonGroup
-                :multiple="false"
-                size="xs"
+            <div class="divide-y rounded-lg border bg-background-100">
+              <ToolModeRow
+                v-for="row in entry.tools"
+                :key="row.name"
+                :row="row"
+                :label="labelOf(row)"
+                :description="descriptionOf(row)"
                 :options="modeOptions"
-                :model-value="row.mode"
-                :disabled="row.locked"
-                :aria-labelledby="labelId"
-                @change="(value) => setMode(row, value)"
-              >
-                <PToggleButton
-                  v-for="option in modeOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  icon-only
-                  :title="option.label"
-                  :aria-label="option.label"
-                >
-                  <component :is="modeIcons[option.value]" class="size-3.5" />
-                </PToggleButton>
-              </PToggleButtonGroup>
-            </template>
-          </SettingRow>
+                :icons="modeIcons"
+                @set-mode="(value) => setMode(row, value)"
+              />
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
+      </PCollapse>
+    </PCollapseGroup>
+
+    <PAlert v-if="noMatch" :text="t('settings.tools.noMatch')" />
   </SettingsSection>
 </template>

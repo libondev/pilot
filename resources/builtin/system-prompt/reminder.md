@@ -1,5 +1,7 @@
 Read a file before you change it. Keep changes scoped to the task, and answer clearly and concisely.
 
+Before starting work, say briefly what you are about to do. Speak up again, with the conclusion first, when the direction changes, a new finding reshapes the plan, you hit a blocker, or the request turns out not to be feasible. Do not report every step in between.
+
 Other agents and the user may edit files at the same time. Work from current contents; re-read a file that changed, and if it conflicts with your work, ask before keeping, merging or reverting it.
 
 Search for existing code before writing new. Reuse existing helpers and patterns instead of duplicating them; if adapting shared code changes existing behavior or involves a trade-off, ask first.

@@ -9,6 +9,7 @@ import type {
 } from '../../../shared/providers/model-provider-schema.js'
 import type { Diagnostic } from '@codemirror/lint'
 import type { DeepReadonly } from 'vue'
+import { useMessage } from 'pxd/composables/use-message'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import {
@@ -55,19 +56,17 @@ const open = defineModel<boolean>({ required: true })
 const { t } = useI18n()
 
 const protocolLabel = useProtocolLabel()
+const showMessage = useMessage
 
 const draft = ref<ProviderDraft>(emptyDraft())
 const presetId = shallowRef('custom')
 const removeKey = shallowRef(false)
 const saving = shallowRef(false)
-const error = shallowRef('')
 
 const modelRows = shallowRef<InstanceType<typeof ProviderModelRows> | null>(null)
 
 const remoteModels = shallowRef<RemoteModel[]>([])
 const remoteLoading = shallowRef(false)
-const remoteWarning = shallowRef('')
-const remoteError = shallowRef('')
 
 // A reset or a changed endpoint invalidates whatever request is still in flight.
 let remoteRequest = 0
@@ -75,8 +74,6 @@ let remoteRequest = 0
 const clearRemote = () => {
   remoteRequest += 1
   remoteModels.value = []
-  remoteWarning.value = ''
-  remoteError.value = ''
   remoteLoading.value = false
 }
 
@@ -144,7 +141,6 @@ const reset = () => {
   draft.value = props.provider ? draftFromProvider(props.provider) : emptyDraft()
   presetId.value = 'custom'
   removeKey.value = false
-  error.value = ''
   keyAutoFetched = false
   clearRemote()
   syncHeadersText()
@@ -247,7 +243,7 @@ const fetchRemoteModels = async () => {
 
   // The listing travels the same path a chat would, so it carries the headers as edited, not as saved.
   if (headerIssue.value) {
-    remoteError.value = headerIssue.value.error
+    showMessage(headerIssue.value.error, { variant: 'error' })
     return
   }
 
@@ -255,8 +251,6 @@ const fetchRemoteModels = async () => {
   const request = ++remoteRequest
 
   remoteLoading.value = true
-  remoteError.value = ''
-  remoteWarning.value = ''
 
   try {
     const result = await api.models.list({
@@ -283,14 +277,14 @@ const fetchRemoteModels = async () => {
       remoteModels.value = models
 
       if (models.length === 0) {
-        remoteWarning.value = t('settings.providers.form.noModelsFetched')
+        showMessage(t('settings.providers.form.noModelsFetched'), { variant: 'warning' })
       }
     } else {
-      remoteError.value = remoteFailureText(result)
+      showMessage(remoteFailureText(result), { variant: 'error' })
     }
   } catch (cause) {
     if (request === remoteRequest) {
-      remoteError.value = errorText(cause)
+      showMessage(errorText(cause), { variant: 'error' })
     }
   } finally {
     if (request === remoteRequest) {
@@ -426,7 +420,6 @@ const headerDiagnostics = (text: string): Diagnostic[] => diagnosticsOf(headerIs
 // error that errorText translates, so the form does not repeat the checks.
 const save = async () => {
   saving.value = true
-  error.value = ''
 
   try {
     await modelRows.value?.flushPrefill()
@@ -460,7 +453,7 @@ const save = async () => {
 
     open.value = false
   } catch (cause) {
-    error.value = errorText(cause)
+    showMessage(errorText(cause), { variant: 'error' })
   } finally {
     saving.value = false
   }
@@ -562,8 +555,6 @@ const save = async () => {
         :base-url="draft.baseUrl"
         :remote-models="remoteModels"
         :remote-loading="remoteLoading"
-        :remote-warning="remoteWarning"
-        :remote-error="remoteError"
         @fetch-models="fetchRemoteModels"
       />
 
@@ -617,8 +608,6 @@ const save = async () => {
           />
         </div>
       </PFormItem>
-
-      <PAlert v-if="error" variant="error">{{ error }}</PAlert>
     </PForm>
 
     <template #footer>

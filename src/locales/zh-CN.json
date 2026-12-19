@@ -441,7 +441,6 @@
         "idInvalid": "服务名需要 1-64 个字符，且不能包含控制字符",
         "idRequired": "服务需要一个名称",
         "notObject": "每个服务都必须是一个 JSON 对象",
-        "transportUnsupported": "不支持这种 MCP 传输方式，请使用 stdio 或 HTTP 地址",
         "typeUnknown": "未知的连接方式：{type}",
         "urlRequired": "远程服务需要提供 URL",
         "urlScheme": "{url} 需要以 http:// 或 https:// 开头"
@@ -573,7 +572,6 @@
     "openFile": "打开文件",
     "openBrowser": "打开浏览器",
     "openStart": "打开文件或浏览器",
-    "hide": "隐藏右栏",
     "closeTab": "关闭标签",
     "wrap": "自动换行",
     "refresh": "刷新",
@@ -908,7 +906,6 @@
       "deleteConfirm": "移除",
       "deleteDescription": "将移除 {name} 及其配置，它提供的工具也会从助手中消失",
       "deleteTitle": "移除服务",
-      "hint": "为助手补充工具的 MCP 服务",
       "edit": "编辑服务",
       "editSubtitle": "以 JSON 编辑这一条。一级 key 就是服务名，同时作为工具名前缀，改 key 即重命名服务",
       "editTitle": "编辑 MCP 服务",
@@ -1089,6 +1086,8 @@
         "web": "网络",
         "workspace": "文件与命令"
       },
+      "search": "按名称或描述筛选工具",
+      "noMatch": "没有匹配的工具",
       "webSearch": {
         "provider": {
           "label": "搜索服务",

@@ -3,6 +3,17 @@ import en from '../locales/en.json'
 import zhCN from '../locales/zh-CN.json'
 import { DEFAULT_LOCALE, type AppLocale } from './locales.js'
 
+const numberFormats = {
+  tokens: { notation: 'compact', maximumFractionDigits: 1 },
+  cost: {
+    style: 'currency',
+    currency: 'USD',
+    currencyDisplay: 'narrowSymbol',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  },
+} as const
+
 // legacy: false lets the bundler tree-shake the Options API flavour; globalInjection still exposes
 // `$t` in templates. Messages are pre-compiled at build time, so the CSP needs no 'unsafe-eval'.
 export const i18n = createI18n({
@@ -15,26 +26,8 @@ export const i18n = createI18n({
     'zh-CN': zhCN,
   },
   numberFormats: {
-    en: {
-      tokens: { notation: 'compact', maximumFractionDigits: 1 },
-      cost: {
-        style: 'currency',
-        currency: 'USD',
-        currencyDisplay: 'narrowSymbol',
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 6,
-      },
-    },
-    'zh-CN': {
-      tokens: { notation: 'compact', maximumFractionDigits: 1 },
-      cost: {
-        style: 'currency',
-        currency: 'USD',
-        currencyDisplay: 'narrowSymbol',
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 6,
-      },
-    },
+    en: numberFormats,
+    'zh-CN': numberFormats,
   },
   datetimeFormats: {
     en: {

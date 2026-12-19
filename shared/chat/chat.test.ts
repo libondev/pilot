@@ -315,8 +315,8 @@ describe('outputRateOf', () => {
 describe('parseCompactionSegments', () => {
   it('reads the chain a compaction stores', () => {
     const segments = [
-      { summary: 'first', coveredSeq: 10, createdAt: '2026-01-01T00:00:00.000Z' },
-      { summary: 'second', coveredSeq: 30, createdAt: '2026-01-02T00:00:00.000Z' },
+      { summary: 'first', coveredSeq: 10, createdAt: '2026-01-01T00:00:00.000Z', tools: [] },
+      { summary: 'second', coveredSeq: 30, createdAt: '2026-01-02T00:00:00.000Z', tools: [] },
     ]
 
     expect(parseCompactionSegments(JSON.stringify(segments))).toEqual(segments)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { shallowRef } from 'vue'
+import { useMessage } from 'pxd/composables/use-message'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useCliInstaller } from '../../composables/use-cli-installer.js'
 import { defaultWorkspaceDir } from '../../composables/use-default-workspace.js'
@@ -8,14 +8,7 @@ import { electronApi as api } from '../../ipc/electron-api.js'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
-const {
-  installed: cliInstalled,
-  busy: cliBusy,
-  error: cliError,
-  toggle: toggleCli,
-} = useCliInstaller()
-
-const defaultDirError = shallowRef('')
+const { installed: cliInstalled, busy: cliBusy, toggle: toggleCli } = useCliInstaller()
 
 const chooseDefaultDir = async () => {
   try {
@@ -24,10 +17,8 @@ const chooseDefaultDir = async () => {
     if (picked) {
       await setSetting('defaultWorkspaceDir', picked)
     }
-
-    defaultDirError.value = ''
   } catch (cause) {
-    defaultDirError.value = errorText(cause)
+    useMessage(errorText(cause), { variant: 'error' })
   }
 }
 
@@ -74,8 +65,6 @@ const openLogs = () => {
           <div class="text-xs break-all -mbs-1 text-foreground-secondary">
             {{ defaultWorkspaceDir }}
           </div>
-
-          <PAlert v-if="defaultDirError" variant="error" :text="defaultDirError" />
         </template>
       </SettingRow>
 
@@ -105,11 +94,7 @@ const openLogs = () => {
           />
         </template>
 
-        <template v-if="cliError" #note>
-          <PAlert variant="error" :text="cliError" />
-        </template>
-
-        <template v-else-if="cliInstalled" #note>
+        <template v-if="cliInstalled" #note>
           <PAlert variant="success" :text="$t('settings.cli.installed')" />
         </template>
       </SettingRow>

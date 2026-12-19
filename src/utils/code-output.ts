@@ -1,3 +1,5 @@
+import { prettyJson as parseJson } from '../settings/json-text.js'
+
 /** What a code block needs for a tool's output: valid JSON is pretty-printed, anything else is text. */
 type CodeOutput = {
   text: string
@@ -5,9 +7,9 @@ type CodeOutput = {
 }
 
 export const prettyJson = (output: string): CodeOutput => {
-  try {
-    return { text: JSON.stringify(JSON.parse(output), null, 2), language: 'json' }
-  } catch {
-    return { text: output, language: undefined }
-  }
+  const formatted = parseJson(output)
+
+  return 'text' in formatted
+    ? { text: formatted.text, language: 'json' }
+    : { text: output, language: undefined }
 }

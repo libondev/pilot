@@ -40,7 +40,7 @@ const toggle = () => emit('update:open', !props.open)
       <slot name="meta" />
 
       <ITablerChevronRight
-        class="size-em shrink-0 text-foreground-secondary motion-safe:transition-transform"
+        class="size-em shrink-0 motion-safe:transition-transform"
         :class="{ 'rotate-90': isOpen }"
       />
     </summary>

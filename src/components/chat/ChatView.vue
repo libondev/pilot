@@ -2,9 +2,12 @@
 import type {
   ChatMessage,
   ChatRollbackOutcome,
+  ChatRollbackPreview,
   ChatRollbackRestore,
 } from '../../../shared/chat/chat.js'
+import type { ChatAttachment } from '../../composables/chat/session.js'
 import type { AnchorItem, BubbleGroup, VirtualListScrollSource } from 'pxd'
+import { useMessage } from 'pxd/composables/use-message'
 import { isNil } from 'pxd/utils/is'
 import { computed, onMounted, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -40,7 +43,9 @@ import {
   createMessageCapabilities,
   changesFor,
   changesSeqOf,
+  isStreaming,
   suggestionsFor,
+  type ChatListItem,
 } from './message-capabilities.js'
 
 interface ChatTocEntry {
@@ -65,17 +70,49 @@ const {
   editing: composerEditing,
 } = chat
 
-// The conversation's own failure first, then a list-level one, which has no other place to show.
-const bannerError = computed(
-  () =>
-    chatError.value ||
-    (activeChat.value?.error ? errorText(activeChat.value.error) : '') ||
-    rollbackFailure.value ||
-    requestError.value,
-)
-
 const router = useRouter()
 const { t } = useI18n()
+const showMessage = useMessage
+
+const notifyRequestError = (message: string) => {
+  if (!message) {
+    return
+  }
+
+  showMessage(message, { variant: 'error' })
+  requestError.value = ''
+}
+
+const notifyCatalogError = (error: string | null) => {
+  if (error) {
+    showMessage(errorText(error), { variant: 'error' })
+  }
+}
+
+watch(requestError, notifyRequestError)
+watch(() => chatCatalog.value.error, notifyCatalogError)
+
+watch(chatError, (message) => {
+  if (message) {
+    showMessage(message, { variant: 'error' })
+  }
+})
+
+watch(
+  () => activeChat.value?.error,
+  (error) => {
+    if (error) {
+      showMessage(errorText(error), { variant: 'error' })
+    }
+  },
+)
+
+// A failure that landed before this page mounted, such as the first catalog read, still surfaces
+// once the message host is listening.
+onMounted(() => {
+  notifyRequestError(requestError.value)
+  notifyCatalogError(chatCatalog.value.error)
+})
 
 const bubbleGroupRef = shallowRef<InstanceType<typeof BubbleGroup>>()
 const composerRef = shallowRef<InstanceType<typeof ChatComposer>>()
@@ -124,12 +161,6 @@ const modelUnavailable = computed(() => !chatCatalogLoading.value && !availableM
 // The one viewer of this window: a picture anywhere in the chat opens through it.
 const imageViewer = shallowRef<{ open: (index?: number) => void }>()
 const { items: imageViewerItems } = provideImageViewer(imageViewer)
-
-type StreamingItem = { id: string; kind: 'streaming' }
-
-type ChatListItem = ChatMessage | StreamingItem
-
-const isStreaming = (item: ChatListItem): item is StreamingItem => 'kind' in item
 
 /** The reply is still empty, so this is what says the request is alive — and when it is being repeated. */
 const waitingText = computed(() => {
@@ -191,7 +222,7 @@ const tocEntries = computed<ChatTocEntry[]>(() => {
   const entries: ChatTocEntry[] = []
 
   chatItems.value.forEach((item, index) => {
-    if (!('kind' in item) && item.role === 'user') {
+    if (!isStreaming(item) && item.role === 'user') {
       const images = imagesOf(item).length
       entries.push({
         id: item.id,
@@ -319,7 +350,6 @@ const sendSuggestion = (text: string) => {
 
 const isWritable = computed(() => !archived.value)
 
-const draftCatalogFailed = computed(() => isDraft.value && Boolean(chatCatalog.value.error))
 const draftWithoutModel = computed(() => isDraft.value && modelUnavailable.value)
 
 const {
@@ -329,7 +359,6 @@ const {
   canForkReply,
   canShowSuggestions,
   canRewind,
-  canEditPrompt,
   canCopyReply,
   hasVariants,
 } = createMessageCapabilities({
@@ -372,35 +401,72 @@ const fork = async (seq: number) => {
 
 // --- rollback ------------------------------------------------------------------------------------
 
-// Rollback cuts everything after a prompt; the files the later turns changed can come back with it
-const rollbackTarget = shallowRef<{ id: string; content: string } | null>(null)
-const rollbackFailure = shallowRef('')
+// Rollback cuts a prompt and everything after it; the files the later turns changed can come back too
+type RollbackTarget = {
+  id: string
+  message: ChatMessage
+  content: string
+  images: readonly ChatAttachment[]
+  preview: ChatRollbackPreview | null
+}
+const rollbackTarget = shallowRef<RollbackTarget | null>(null)
 
-const openRollback = (target: { id: string; content: string }) => {
-  rollbackFailure.value = ''
-  rollbackTarget.value = target
+const startEditing = (item: ChatMessage) => {
+  void chat.beginEdit(item).then(() => composerRef.value?.focus())
+}
+
+// The prompt stays in the conversation until the edited text is sent, so cancelling loses nothing
+const editFromRollback = () => {
+  const target = rollbackTarget.value
+
+  rollbackTarget.value = null
+
+  if (target) {
+    startEditing(target.message)
+  }
 }
 
 const rolledBack = (outcome: ChatRollbackOutcome, restore: ChatRollbackRestore) => {
   const target = rollbackTarget.value
 
   rollbackTarget.value = null
-  chat.dropEdit()
 
   // The prompt only left the conversation when the messages were cut
   if (restore !== 'code') {
+    chat.dropEdit()
     chat.setComposer(target?.content ?? '')
+    chat.clearAttachments()
+    chat.addAttachments(target?.images ?? [])
   }
 
-  rollbackFailure.value = outcome.failed.length
-    ? t('chat.rollbackConfirm.failed', { count: outcome.failed.length })
-    : ''
+  if (outcome.failed.length) {
+    showMessage(t('chat.rollbackConfirm.failed', { count: outcome.failed.length }), {
+      variant: 'error',
+    })
+  }
 
   composerRef.value?.focus()
 }
 
-const beginEdit = (item: ChatMessage) => {
-  void chat.beginEdit(item).then(() => composerRef.value?.focus())
+const rewind = async (item: ChatMessage) => {
+  const preview = await chat.previewRollback(item.id)
+
+  // Nothing to restore on disk: rewind is just editing the prompt, committed when it is sent
+  if (!preview?.files.length) {
+    startEditing(item)
+
+    return
+  }
+
+  const images = await chat.promptAttachments(item)
+
+  rollbackTarget.value = {
+    id: item.id,
+    message: item,
+    content: promptTextOf(item),
+    images,
+    preview,
+  }
 }
 
 const focusComposer = () => composerRef.value?.focus()
@@ -430,19 +496,13 @@ onMounted(() => {
     <div class="relative flex-1 min-h-0 overflow-hidden">
       <ChatTocRail :data="tocData" :source="scrollSource" />
 
-      <PAlert v-if="draftCatalogFailed" variant="error" class="mx-2 mbs-2">
-        {{ errorText(chatCatalog.error) }}
-      </PAlert>
-
-      <PAlert v-else-if="draftWithoutModel" variant="warning" class="mx-2 mbs-2">
+      <PAlert v-if="draftWithoutModel" variant="warning" class="mx-2 mbs-2">
         {{ t('chat.noModels') }}
 
         <template #action>
           <PLinkButton size="xs" href="/settings">{{ t('chat.configure') }}</PLinkButton>
         </template>
       </PAlert>
-
-      <PAlert v-if="bannerError" variant="error" class="mx-2 mbs-2">{{ bannerError }}</PAlert>
 
       <PBubbleGroup
         ref="bubbleGroupRef"
@@ -636,21 +696,9 @@ onMounted(() => {
                   variant="ghost"
                   class="text-gray-900"
                   :title="t('chat.rollback')"
-                  @click="openRollback({ id: item.id, content: promptTextOf(item) })"
+                  @click="rewind(item)"
                 >
                   <ITablerArrowBackUp />
-                </PButton>
-
-                <PButton
-                  v-if="canEditPrompt(item)"
-                  icon-only
-                  size="xxs"
-                  variant="ghost"
-                  class="text-gray-900"
-                  :title="t('chat.editMessage')"
-                  @click="beginEdit(item)"
-                >
-                  <ITablerPencil />
                 </PButton>
 
                 <PCopyButton
@@ -694,6 +742,7 @@ onMounted(() => {
       :target="rollbackTarget"
       @close="rollbackTarget = null"
       @applied="rolledBack"
+      @messages="editFromRollback"
     />
 
     <PLoadingMask v-if="chatLoading" :text="t('chat.loading')" />

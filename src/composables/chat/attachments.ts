@@ -81,7 +81,11 @@ const imageOf = async (file: File): Promise<ChatImage | undefined> => {
 
     const image = fits ? { mimeType: file.type, data: await base64Of(file) } : reencode(bitmap)
 
-    return image ? { ...image, ...(file.name ? { name: file.name } : {}) } : undefined
+    if (!image) {
+      return undefined
+    }
+
+    return { ...image, ...(file.name ? { name: file.name } : {}) }
   } finally {
     bitmap.close()
   }
@@ -153,7 +157,9 @@ const fileOfDataUrl = (source: string): File | undefined => {
   }
 
   const extension =
-    parsed.mimeType === 'image/jpeg' ? 'jpg' : (parsed.mimeType.split('/')[1]?.split('+')[0] ?? 'png')
+    parsed.mimeType === 'image/jpeg'
+      ? 'jpg'
+      : (parsed.mimeType.split('/')[1]?.split('+')[0] ?? 'png')
   const buffer = new ArrayBuffer(parsed.bytes.byteLength)
   new Uint8Array(buffer).set(parsed.bytes)
   const file = new File([buffer], `image.${extension}`, { type: parsed.mimeType })
@@ -200,9 +206,7 @@ export const clipboardImages = (data: DataTransfer | null): ClipboardImages => {
 
     return file && isAttachableImage(file) ? [file] : []
   })
-  const files = items.length
-    ? items
-    : Array.from(data?.files ?? []).filter(isAttachableImage)
+  const files = items.length ? items : Array.from(data?.files ?? []).filter(isAttachableImage)
 
   return files.length ? { files, urls: [], unreadable: 0 } : htmlImagesOf(data)
 }

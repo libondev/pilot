@@ -29,7 +29,7 @@ const editorOpen = shallowRef(false)
 const editing = shallowRef<ServerView | null>(null)
 
 // The section's own failures: the connection errors belong to the server row that produced them
-const { error: actionError, run: runAction } = useActionError()
+const { run: runAction } = useActionError()
 const busy = ref<Record<string, boolean>>({})
 
 const isDisabled = (server: ServerView) => server.config.disabled === true
@@ -146,7 +146,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <SettingsSection :title="t('settings.mcp.title')" :hint="t('settings.mcp.hint')">
+  <SettingsSection :title="t('settings.mcp.title')">
     <template #actions>
       <PButton class="shrink-0" variant="primary" @click="openCreate">
         {{ t('settings.mcp.add') }}
@@ -155,8 +155,6 @@ onMounted(() => {
 
     <div class="space-y-3">
       <PAlert v-if="mcpServersError" variant="error">{{ mcpServersError }}</PAlert>
-
-      <PAlert v-if="actionError" variant="error">{{ actionError }}</PAlert>
 
       <p v-if="mcpServersLoading && !mcpServers.length" class="text-xs text-foreground-secondary">
         {{ t('settings.mcp.loading') }}

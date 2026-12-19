@@ -21,6 +21,7 @@ Reflect on the conversation so far and capture what it taught as a reusable skil
    - Rejected: what you considered and why it is not reusable or is already covered.
    - Backlog: behaviour a lint, script or test should enforce instead of prose.
    A skill's description is the only text a future agent sees before loading the file: keep it one sentence under 160 characters, saying when to use the skill rather than what it contains. A rule reads as one instruction, not a story. Keep only what this session proved, and name the check that confirms it worked.
+   When you quote a file body inside a fenced block, use a fence longer than any fence inside it (four backticks around a file that contains three-backtick blocks), or the inner fence closes the block early.
    Ask for approval, then stop. Apply in the same turn only when the user already said so, for example "just write it".
 
 6. On approval, edit only the target. For `AGENTS.md`, insert into the section that already fits instead of rewriting the file. Read it back and verify: for a skill, the frontmatter parses, the name matches its directory, and every referenced path exists; for a rule, it sits under the heading you proposed and does not contradict an existing rule. Never put secrets, tokens or personal data in a file. Report the path; a new conversation will discover the skill or rule, and no index needs updating.

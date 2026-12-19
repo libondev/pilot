@@ -740,7 +740,7 @@ export const newTab = async (input: { sessionId: string; id?: string; url?: stri
     const contents = contentsOf(tab)
     const url = absoluteUrl(input.url)
 
-    void contents.loadURL(url).catch(() => undefined)
+    beginTabLoad(tab, url)
     await loaded(contents, url)
   }
 
@@ -755,14 +755,17 @@ export const selectTab = (sessionId: string, id: string) => {
   return openTabs(sessionId)
 }
 
-const startNavigation = (tab: Tab, value: string) => {
-  const url = absoluteUrl(value)
+export const beginTabLoad = (tab: Tab, url: string) => {
   const contents = contentsOf(tab)
 
   tab.popups = []
   tab.refused = ''
   tab.pendingUrl = url
   void contents.loadURL(url).catch(() => undefined)
+}
+
+const startNavigation = (tab: Tab, value: string) => {
+  beginTabLoad(tab, absoluteUrl(value))
   pushState()
 }
 
@@ -832,9 +835,7 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
 
     const sessionId = activeSessionOfHost()
     const activeId = sessionId ? activeBySession.get(sessionId) : undefined
-    const mine = sessionId
-      ? [...tabs.values()].filter((tab) => tab.sessionId === sessionId)
-      : []
+    const mine = sessionId ? [...tabs.values()].filter((tab) => tab.sessionId === sessionId) : []
     const tab =
       mine.find((entry) => entry.id === activeId) ??
       mine.find((entry) => !entry.window) ??

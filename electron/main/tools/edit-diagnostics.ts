@@ -414,18 +414,29 @@ export const repairIndentation = (
   }
 }
 
-/** The index of the edit that could not be found, for both single- and multi-edit errors. */
-export const notFoundEditIndex = (message: string): number | null => {
-  const multi = /^Could not find edits\[(\d+)\] in /.exec(message)
+const editIndexFromError = (
+  message: string,
+  multiPattern: RegExp,
+  singlePattern: RegExp,
+): number | null => {
+  const multi = multiPattern.exec(message)
 
   if (multi) {
     return Number(multi[1])
   }
 
-  return message.startsWith('Could not find the exact text in ') ? 0 : null
+  return singlePattern.test(message) ? 0 : null
 }
 
-const editsOf = (params: unknown): EditItem[] => {
+/** The index of the edit that could not be found, for both single- and multi-edit errors. */
+export const notFoundEditIndex = (message: string): number | null =>
+  editIndexFromError(
+    message,
+    /^Could not find edits\[(\d+)\] in /,
+    /^Could not find the exact text in /,
+  )
+
+export const editsOf = (params: unknown): EditItem[] => {
   const normalized = normalizeEditArgs(params)
   const edits = isRecord(normalized) ? normalized.edits : undefined
 
@@ -460,20 +471,6 @@ export const fuzzyMatchNote = (content: string, params: unknown): string | null 
   const where = lines.length === 1 ? `line ${lines[0]}` : `lines ${formatLineList(lines)}`
 
   return `[Note: matched ${where} via fuzzy matching (trailing whitespace or Unicode punctuation differences were ignored when matching).]`
-}
-
-const editIndexFromError = (
-  message: string,
-  multiPattern: RegExp,
-  singlePattern: RegExp,
-): number | null => {
-  const multi = multiPattern.exec(message)
-
-  if (multi) {
-    return Number(multi[1])
-  }
-
-  return singlePattern.test(message) ? 0 : null
 }
 
 export const rewriteEditError = (

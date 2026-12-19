@@ -29,7 +29,11 @@ import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
 import { emitConfigChange } from './hooks/emit.js'
-import { lookupCatalogModels, parseCatalogLookupRequest } from './model-catalog.js'
+import {
+  lookupCatalogModels,
+  onModelCatalogUpdated,
+  parseCatalogLookupRequest,
+} from './model-catalog.js'
 import { listProviderModels, parseModelListRequest } from './model-provider-list.js'
 import { providerFetch, lastProviderFailure } from './provider-fetch.js'
 import {
@@ -43,6 +47,7 @@ import {
 } from './provider-models-cache.js'
 
 let store: FileStore<ModelProvider[]> | undefined
+let releaseCatalogUpdates: (() => void) | undefined
 
 const requireStore = () => {
   if (!store) {
@@ -286,6 +291,11 @@ const testProviderById = async (id: string): Promise<ModelProviderTestResult> =>
 export const registerModelProviders = () => {
   const models = createFileStore(modelProvidersFile(), readModelProviders, [])
   store = models
+
+  releaseCatalogUpdates?.()
+  releaseCatalogUpdates = onModelCatalogUpdated(() => {
+    broadcastToWindows(ipcChannels.models.catalogUpdated, null)
+  })
 
   ipcMain.handle(ipcChannels.models.get, snapshot)
 

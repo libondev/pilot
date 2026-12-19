@@ -105,10 +105,12 @@ export const createPathResolver =
     }
 
     const root = roots.find((entry) => isInside(entry.path, hit))
-    const path = root ? toPosixPath(relative(root.path, hit)) : null
+    let note: string | null = null
 
-    return {
-      path: hit,
-      note: root ? `[${path ? `${root.label}/${path}` : root.label}]` : null,
+    if (root) {
+      const path = toPosixPath(relative(root.path, hit))
+      note = `[${path ? `${root.label}/${path}` : root.label}]`
     }
+
+    return { path: hit, note }
   }

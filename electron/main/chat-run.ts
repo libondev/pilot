@@ -71,7 +71,6 @@ import {
   promptTokensOf,
 } from '../../shared/chat/chat.js'
 import { sourcesOf } from '../../shared/chat/tool-sources.js'
-import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { redactSecrets } from '../../shared/core/redact.js'
@@ -102,6 +101,7 @@ import {
   contextMessages,
   estimateContextTokensFromAnchor,
   modelReadsImages,
+  type CompactionInput,
   type CompactionResult,
 } from './chat-compaction.js'
 import { createDeltaBuffer } from './chat-delta.js'
@@ -133,6 +133,7 @@ import {
   appendedTranscript,
   encodeTranscript,
   leadingReplyOf,
+  loadedToolsOf,
   promptMessageOf,
   withContext,
   type TranscriptEntry,
@@ -140,8 +141,8 @@ import {
 import { estimateToolsTokens, replyUsageOf, type PromptSizes } from './chat-usage.js'
 import { captureBefore, checkpointWindow, commitTurn, openTurn } from './checkpoints.js'
 import { credentialStore } from './credentials.js'
-import { defaultWorkspacePath } from './default-workspace.js'
-import { dispatch } from './hooks/dispatch.js'
+import { workspaceRootsOf } from './default-workspace.js'
+import { dispatch, type DispatchContext } from './hooks/dispatch.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { readHookEnv } from './hooks/env-file.js'
 import { registerFrontmatterHooks } from './hooks/frontmatter.js'
@@ -165,13 +166,7 @@ import {
   type PromptModel,
 } from './system-prompt.js'
 import { askUserName } from './tools/ask-user.js'
-import {
-  agentToolSnapshot,
-  declaredTools,
-  forgetLoadedTools,
-  resolveTools,
-  toolLimits,
-} from './tools/index.js'
+import { agentToolSnapshot, declaredTools, resolveTools, toolLimits } from './tools/index.js'
 import { createPathResolver } from './tools/paths.js'
 
 /**
@@ -249,6 +244,43 @@ const hookCtx = (
   ...(effort ? { effort } : {}),
   onNotice: (notice: HookNotice) => broadcastToWindows(ipcChannels.hooks.notice, notice),
 })
+
+type CompactionRun =
+  | { kind: 'blocked'; blocked: string; additionalContext: string[] }
+  | { kind: 'done'; additionalContext: string[]; result: CompactionResult }
+
+/**
+ * PreCompact → compactContext → PostCompact, shared by the automatic and manual paths. A block is
+ * returned rather than thrown: each caller decides whether that becomes a failed result or an error.
+ */
+const runCompaction = async (input: {
+  trigger: 'auto' | 'manual'
+  before: DispatchContext
+  after: DispatchContext
+  request: () => CompactionInput
+}): Promise<CompactionRun> => {
+  const pre = await dispatch(
+    'PreCompact',
+    { hook_event_name: 'PreCompact', trigger: input.trigger, custom_instructions: '' },
+    input.before,
+  )
+
+  if (pre.blockReason) {
+    return { kind: 'blocked', blocked: pre.blockReason, additionalContext: pre.additionalContext }
+  }
+
+  const result = await compactContext(input.request())
+
+  if (result.status === 'compacted') {
+    emitHookEvent(
+      'PostCompact',
+      { hook_event_name: 'PostCompact', trigger: input.trigger },
+      input.after,
+    )
+  }
+
+  return { kind: 'done', additionalContext: pre.additionalContext, result }
+}
 
 /** Conversation on screen per window, or parked here while minimized. */
 const viewing = new Map<number, string>()
@@ -396,7 +428,6 @@ export const dropRun = (id: string) => {
   titleTried.delete(id)
   runErrors.delete(id)
   runRetries.delete(id)
-  forgetLoadedTools(id)
 }
 
 const broadcast = (event: ChatEvent) => broadcastToWindows(ipcChannels.chat.event, event)
@@ -673,16 +704,6 @@ const failureOf = (message: string | undefined, signal: AbortSignal): ProviderFa
 // A crash costs at most one flush window of the reply. Writing on every token would commit thousands
 // of times per answer; writing less often would lose more than a sentence.
 
-const containerOf = (session: ChatSession) =>
-  listChatContainers().find((entry) => entry.id === session.containerId)
-
-/**
- * A `.code-workspace` contributes every folder it lists. The built-in container works in the
- * configured default folder, else downloads.
- */
-const workspaceOf = (session: ChatSession): NamedRoot[] =>
-  namedRootsOrHome(containerOf(session)?.roots ?? [], defaultWorkspacePath())
-
 /** Null for the built-in behaviour and for a file deleted since, which keeps a plain prompt as it was. */
 const agentOf = (session: ChatSession, roots: readonly NamedRoot[]): AgentRow | null =>
   agentFor(
@@ -791,8 +812,28 @@ const storeToolNames = (sessionId: string, names: readonly string[]) => {
 const firstPromptOf = (session: ChatSession) =>
   session.messages.find((message) => message.role === 'user')?.content ?? ''
 
-const firstReplyOf = (session: ChatSession) =>
-  session.messages.find((message) => message.role === 'assistant')?.content ?? ''
+const titleRequestOf = (
+  providers: ModelProvider[],
+  models: Models,
+  model: Model<Api>,
+  provider: ModelProvider,
+  stored: unknown,
+) => {
+  const titleModel = configuredModelOf({ providers, models, fallback: model, stored })
+  // Headers belong to the provider that actually answers, which may be the title model's own
+  const titleProvider = providers.find((entry) => entry.id === titleModel.provider) ?? provider
+
+  return { titleModel, titleProvider }
+}
+
+const refreshSession = (id: string) => {
+  const latest = readChatSession(id)
+
+  if (latest) {
+    emitSession(latest)
+    broadcastSessions()
+  }
+}
 
 /**
  * The first prompt already named the chat locally; ask the model once for a better one. A rename or a
@@ -821,14 +862,13 @@ const maybeTitle = (
     return
   }
 
-  const titleModel = configuredModelOf({
+  const { titleModel, titleProvider } = titleRequestOf(
     providers,
     models,
-    fallback: model,
-    stored: settings[settingsKeys.tools.titleModel],
-  })
-  // Headers belong to the provider that actually answers, which may be the title model's own
-  const titleProvider = providers.find((entry) => entry.id === titleModel.provider) ?? provider
+    model,
+    provider,
+    settings[settingsKeys.tools.titleModel],
+  )
   const controller = new AbortController()
 
   titling.set(session.id, controller)
@@ -876,12 +916,7 @@ const maybeTitle = (
         return
       }
 
-      const latest = readChatSession(session.id)
-
-      if (latest) {
-        emitSession(latest)
-        broadcastSessions()
-      }
+      refreshSession(session.id)
     })
     .catch((error) => {
       logError('chat', 'failed to store the generated title', error)
@@ -895,7 +930,7 @@ export const regenerateChatTitle = async (
   provider: ModelProvider,
 ): Promise<void> => {
   const prompt = firstPromptOf(session)
-  const reply = firstReplyOf(session)
+  const reply = session.messages.find((message) => message.role === 'assistant')?.content ?? ''
 
   if (!prompt.trim() && !reply.trim()) {
     throw new AppError('chat.titleFailed')
@@ -920,13 +955,13 @@ export const regenerateChatTitle = async (
 
   try {
     const { models, model } = openModel(session, providers, provider)
-    const titleModel = configuredModelOf({
+    const { titleModel, titleProvider } = titleRequestOf(
       providers,
       models,
-      fallback: model,
-      stored: currentSettings()[settingsKeys.tools.titleModel],
-    })
-    const titleProvider = providers.find((entry) => entry.id === titleModel.provider) ?? provider
+      model,
+      provider,
+      currentSettings()[settingsKeys.tools.titleModel],
+    )
     // Only a prompt too short to name its task needs the first reply in the input
     const titleReply = isThinTitlePrompt(prompt) ? reply : ''
     const title = await suggestChatTitle({
@@ -948,12 +983,7 @@ export const regenerateChatTitle = async (
     }
 
     renameChatSession(session.id, title)
-    const latest = readChatSession(session.id)
-
-    if (latest) {
-      emitSession(latest)
-      broadcastSessions()
-    }
+    refreshSession(session.id)
   } finally {
     if (titling.get(session.id) === controller) {
       titling.delete(session.id)
@@ -980,7 +1010,7 @@ const executeRun = async (
   /** Seeded in `beginTurn` with the window's epoch clock; monotonic, since system time can move. */
   const turnStartedAt = run.startedPerf ?? performance.now()
   // Everything the turn took, tools and pauses between requests included
-  let durationMs: number | undefined
+  let durationMs = 0
   // The wait before the run's first request said anything, whatever block it began with
   let ttftMs: number | undefined
   // Totals of every request this turn made; `final` carries only the last one
@@ -994,7 +1024,6 @@ const executeRun = async (
   } = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, requests: [] }
   let requests = 0
   let stopBlocks = 0
-  const displayAnnounced = new Set<string>()
   let deferredStopReason: string | undefined
   let fixedPromptTokens: PromptSizes | undefined
   let detail: string | undefined
@@ -1010,9 +1039,8 @@ const executeRun = async (
    */
   let messages: Message[] = []
 
-  // The run's own roots/cwd live inside the try block; the events emitted after it still need them
-  const hookRoots = workspaceOf(session)
-  const hookCwd = hookRoots[0].path
+  const roots = workspaceRootsOf(session.containerId)
+  const cwd = roots[0].path
 
   const setParts = (next: ChatPart[]) => {
     parts = next
@@ -1301,8 +1329,6 @@ const executeRun = async (
       maybeTitle(session, providers, models, model, provider, { delayMs: 1000 })
     }
 
-    const roots = workspaceOf(session)
-    const cwd = roots[0].path
     // Resolved before the tool host: the explore sub-agent and the advisor read the agent's own
     // instructions too, so a conversation does not change its rules when it delegates.
     const agent = agentOf(session, roots)
@@ -1374,6 +1400,7 @@ const executeRun = async (
           host,
           agent,
           models,
+          limits: toolLimits(),
           model: configuredModelOf({
             providers,
             models,
@@ -1398,6 +1425,7 @@ const executeRun = async (
           host,
           agent,
           models,
+          limits: toolLimits(),
           model: configuredModelOf({
             providers,
             models,
@@ -1555,11 +1583,58 @@ const executeRun = async (
       agentTools = agentToolSnapshot(profile)
     }
 
-    // Resolved once; only an explicit load changes it during the turn
+    const promptMessage = [...session.messages].reverse().find((message) => message.role === 'user')
+    const images = modelReadsImages(provider, model.id)
+    const reminders = takeHookReminders(id)
+
+    if (reminders.length) {
+      run.hookContext.push(...reminders)
+    }
+
+    // The date and model live in the frozen system prompt: they are the same for this conversation's
+    // whole life, and a message would be cut by compaction.
+    const contextText = run.hookContext.join('\n\n')
+
+    // The prompt's turn is written before anything is read: whatever this run sends, the row says it
+    // sent. A regenerate reuses the row and may run on another model, so it is written again rather
+    // than patched. A continue leaves it alone: rewriting bytes the provider cached costs the prefix.
+    if (promptMessage && !run.continuing) {
+      const leading = leadingReplyOf(session, promptMessage)
+
+      try {
+        savePromptTranscript(
+          promptMessage.id,
+          encodeTranscript([
+            promptMessageOf(promptMessage, {
+              images,
+              context: contextText,
+              ...(leading ? { leading } : {}),
+            }),
+          ]),
+        )
+      } catch (error) {
+        // The run reads the row: a prompt that could not store its turn sends no words at all, so this
+        // is the one write whose failure has to be visible
+        logError('chat', 'failed to store the prompt transcript', error)
+      }
+    }
+
+    // The stored boundary, not one worked out from the history: recomputing it per turn would end the
+    // provider's cached prefix every time.
+    let pruneBeforeSeq = readSessionPruneBefore(id)
+
+    /** The bytes this conversation's next request carries, boundary included. */
+    const replayOf = (live: ChatSession) =>
+      contextMessages(live, provider, Number.POSITIVE_INFINITY, pruneBeforeSeq)
+
+    messages = replayOf(session)
+
+    // Resolved once; only an explicit load changes it during the turn. Loads from earlier turns come
+    // from the replayed transcript, so a rollback that drops one makes it searchable again.
     const toolset = resolveTools(host, {
-      sessionId: session.id,
       ...(toolNames ? { frozen: toolNames } : {}),
       ...(agentTools ? { modes: agentTools.modes, allow: agentTools.allow } : {}),
+      loaded: loadedToolsOf(messages),
       onLoaded: (loaded) => {
         for (const tool of loaded) {
           byName.set(tool.name, tool)
@@ -1621,52 +1696,6 @@ const executeRun = async (
 
     const budget = contextBudgetOf(model.contextWindow, model.maxTokens)
 
-    const promptMessage = [...session.messages].reverse().find((message) => message.role === 'user')
-    const images = modelReadsImages(provider, model.id)
-    const reminders = takeHookReminders(id)
-
-    if (reminders.length) {
-      run.hookContext.push(...reminders)
-    }
-
-    // The date and model live in the frozen system prompt: they are the same for this conversation's
-    // whole life, and a message would be cut by compaction.
-    const contextText = run.hookContext.join('\n\n')
-
-    // The prompt's turn is written before anything is read: whatever this run sends, the row says it
-    // sent. A regenerate reuses the row and may run on another model, so it is written again rather
-    // than patched. A continue leaves it alone: rewriting bytes the provider cached costs the prefix.
-    if (promptMessage && !run.continuing) {
-      const leading = leadingReplyOf(session, promptMessage)
-
-      try {
-        savePromptTranscript(
-          promptMessage.id,
-          encodeTranscript([
-            promptMessageOf(promptMessage, {
-              images,
-              context: contextText,
-              ...(leading ? { leading } : {}),
-            }),
-          ]),
-        )
-      } catch (error) {
-        // The run reads the row: a prompt that could not store its turn sends no words at all, so this
-        // is the one write whose failure has to be visible
-        logError('chat', 'failed to store the prompt transcript', error)
-      }
-    }
-
-    // The stored boundary, not one worked out from the history: recomputing it per turn would end the
-    // provider's cached prefix every time.
-    let pruneBeforeSeq = readSessionPruneBefore(id)
-
-    /** The bytes this conversation's next request carries, boundary included. */
-    const replayOf = (live: ChatSession) =>
-      contextMessages(live, provider, Number.POSITIVE_INFINITY, pruneBeforeSeq)
-
-    messages = replayOf(session)
-
     // A continue has no prompt row of its own: the turn it sends rides on the reply it continues, so it
     // is recorded there and read back like every other message
     if (run.continuing && !controller.signal.aborted) {
@@ -1692,45 +1721,37 @@ const executeRun = async (
       emitState(session)
 
       try {
-        const pre = await dispatch(
-          'PreCompact',
-          {
-            trigger: 'auto',
-            custom_instructions: '',
-          },
-          runHookCtx(controller.signal, roots, host.cwd),
-        )
-
-        if (pre.blockReason) {
-          return { status: 'failed', reason: 'aborted', detail: pre.blockReason }
-        }
-
-        if (pre.additionalContext.length) {
-          run.hookContext.push(pre.additionalContext.join('\n\n'))
-        }
-
-        const result = await compactContext({
-          session,
-          provider,
-          models,
-          model,
-          systemPrompt: prompt,
-          tools,
-          fixed,
-          budget,
-          signal: controller.signal,
-          pruneBefore: pruneBeforeSeq,
-          estimateBefore,
-          automatic: true,
+        const outcome = await runCompaction({
+          trigger: 'auto',
+          before: runHookCtx(controller.signal, roots, host.cwd),
+          after: runHookCtx(controller.signal, roots, cwd),
+          request: () => ({
+            session,
+            provider,
+            models,
+            model,
+            systemPrompt: prompt,
+            tools,
+            fixed,
+            budget,
+            signal: controller.signal,
+            pruneBefore: pruneBeforeSeq,
+            estimateBefore,
+            automatic: true,
+          }),
         })
 
-        if (result.status === 'compacted') {
-          emitHookEvent(
-            'PostCompact',
-            { hook_event_name: 'PostCompact', trigger: 'auto' },
-            runHookCtx(controller.signal, roots, cwd),
-          )
+        if (outcome.kind === 'blocked') {
+          return { status: 'failed', reason: 'aborted', detail: outcome.blocked }
+        }
 
+        if (outcome.additionalContext.length) {
+          run.hookContext.push(outcome.additionalContext.join('\n\n'))
+        }
+
+        const result = outcome.result
+
+        if (result.status === 'compacted') {
           session.compaction = result.compaction
           compactionFresh = true
 
@@ -2442,17 +2463,15 @@ const executeRun = async (
   }
 
   for (const part of parts) {
-    if (part.type !== 'text' || displayAnnounced.has(part.id)) {
+    if (part.type !== 'text') {
       continue
     }
-
-    displayAnnounced.add(part.id)
 
     try {
       await dispatch(
         'MessageDisplay',
         { hook_event_name: 'MessageDisplay', message: part.text, part_id: part.id },
-        hookCtx(id, runId, controller.signal, hookRoots, hookCwd, session.effort),
+        hookCtx(id, runId, controller.signal, roots, cwd, session.effort),
       )
     } catch (hookError) {
       logError('hooks', 'MessageDisplay hook dispatch failed', hookError)
@@ -2479,7 +2498,7 @@ const executeRun = async (
     emitHookEvent(
       'StopFailure',
       { hook_event_name: 'StopFailure', error_type: 'request_error', message: error ?? '' },
-      hookCtx(id, runId, controller.signal, hookRoots, hookCwd, session.effort),
+      hookCtx(id, runId, controller.signal, roots, cwd, session.effort),
     )
   }
 
@@ -2495,7 +2514,7 @@ const executeRun = async (
       read: isBeingViewed(id),
       ...(error ? { error } : {}),
       ...(usage ? { usage } : {}),
-      ...(typeof durationMs === 'number' ? { durationMs } : {}),
+      durationMs,
       ...(responseMs > 0 ? { responseMs } : {}),
       ...(typeof ttftMs === 'number' ? { ttftMs } : {}),
     })
@@ -2704,7 +2723,7 @@ export const compactChatSession = async (
     const { models, model } = openModel(session, providers, provider)
 
     // Declarations only: a summary request must never execute a tool
-    const roots = workspaceOf(session)
+    const roots = workspaceRootsOf(session.containerId)
     const ctx = {
       signal: controller.signal,
       sessionId: id,
@@ -2712,66 +2731,58 @@ export const compactChatSession = async (
       cwd: roots[0].path,
       roots: roots.map((root) => root.path),
     }
-    const pre = await dispatch(
-      'PreCompact',
-      { hook_event_name: 'PreCompact', trigger: 'manual', custom_instructions: '' },
-      ctx,
-    )
+    const outcome = await runCompaction({
+      trigger: 'manual',
+      before: ctx,
+      after: { ...ctx, onNotice: (notice) => logInfo('hooks', notice.message) },
+      request: () => {
+        const toolset = declaredTools(
+          roots,
+          readSessionToolNames(session.id) ?? undefined,
+          readSessionAgentTools(session.id) ?? undefined,
+        )
+        // Not stored: the following run builds the same text, and this one sends no prompt
+        const prompt =
+          readSessionSystemPrompt(session.id) ??
+          composePrompt(
+            roots,
+            toolset,
+            agentOf(session, roots),
+            promptModelOf(model, provider),
+            session.id,
+          )
+        const fixed: FixedTokens = {
+          systemPrompt: estimateTextTokens(prompt),
+          tools: estimateToolsTokens(toolset.tools),
+        }
+        const pruneBefore = readSessionPruneBefore(session.id)
 
-    if (pre.blockReason) {
-      throw new AppError('hooks.compactBlocked', { reason: pre.blockReason })
-    }
-
-    const toolset = declaredTools(
-      roots,
-      session.id,
-      readSessionToolNames(session.id) ?? undefined,
-      readSessionAgentTools(session.id) ?? undefined,
-    )
-    // Not stored: the following run builds the same text, and this one sends no prompt
-    const prompt =
-      readSessionSystemPrompt(session.id) ??
-      composePrompt(
-        roots,
-        toolset,
-        agentOf(session, roots),
-        promptModelOf(model, provider),
-        session.id,
-      )
-    const fixed: FixedTokens = {
-      systemPrompt: estimateTextTokens(prompt),
-      tools: estimateToolsTokens(toolset.tools),
-    }
-
-    const pruneBefore = readSessionPruneBefore(session.id)
-    const result = await compactContext({
-      session,
-      provider,
-      models,
-      model,
-      systemPrompt: prompt,
-      tools: toolset.tools,
-      fixed,
-      budget: contextBudgetOf(model.contextWindow, model.maxTokens),
-      signal: controller.signal,
-      pruneBefore,
-      // The same bytes the run sends, boundary included: the estimate has to describe them
-      estimateBefore: estimateContextTokensFromAnchor(
-        contextMessages(session, provider, Number.POSITIVE_INFINITY, pruneBefore),
-        fixed,
-      ),
-      automatic: false,
+        return {
+          session,
+          provider,
+          models,
+          model,
+          systemPrompt: prompt,
+          tools: toolset.tools,
+          fixed,
+          budget: contextBudgetOf(model.contextWindow, model.maxTokens),
+          signal: controller.signal,
+          pruneBefore,
+          // The same bytes the run sends, boundary included: the estimate has to describe them
+          estimateBefore: estimateContextTokensFromAnchor(
+            contextMessages(session, provider, Number.POSITIVE_INFINITY, pruneBefore),
+            fixed,
+          ),
+          automatic: false,
+        }
+      },
     })
 
-    if (result.status === 'compacted') {
-      emitHookEvent(
-        'PostCompact',
-        { hook_event_name: 'PostCompact', trigger: 'manual' },
-        { ...ctx, onNotice: (notice) => logInfo('hooks', notice.message) },
-      )
+    if (outcome.kind === 'blocked') {
+      throw new AppError('hooks.compactBlocked', { reason: outcome.blocked })
     }
 
-    return result
+    return outcome.result
   } finally {
     releaseCompaction(id, controller)
     // Read back rather than patched: the point may have moved, or the write may have failed

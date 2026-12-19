@@ -18,6 +18,7 @@ import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import RemoveButton from './RemoveButton.vue'
 import RemoveConfirm from './RemoveConfirm.vue'
+import RevealButton from './RevealButton.vue'
 import SettingsSection from './SettingsSection.vue'
 
 // User files lead; each workspace's discovered chain follows, read-only because those files apply
@@ -25,7 +26,7 @@ import SettingsSection from './SettingsSection.vue'
 
 const { t, n } = useI18n()
 
-const { error, run } = useActionError()
+const { run } = useActionError()
 
 const { entries, paths, add, remove, toggle } = usePathSources(
   'instructionFiles',
@@ -70,8 +71,11 @@ const removing = shallowRef('')
 const chains = shallowRef<InstructionChain[]>([])
 
 // Only the rows and the workspace list change what has to be measured; a toggle does not.
-const { loading, refresh } = useSectionRefresh(
-  run,
+const {
+  loading,
+  error: loadError,
+  refresh,
+} = useSectionRefresh(
   () => [paths.value, workspaces.value.map((entry) => `${entry.id}:${entry.roots.join(',')}`)],
   async () => {
     if (!api) {
@@ -116,7 +120,6 @@ const priorityLine = (entry: PathSourceEntry) => {
 
 const { panel } = usePanesContext()
 
-const reveal = (path: string) => void api?.files.reveal(path)
 const preview = (path: string) => panel.open({ kind: 'file', path })
 
 /** Injection rank among the enabled files, or `null` when the row injects nothing. */
@@ -184,7 +187,7 @@ const headingOf = useGroupTitle()
       />
     </div>
 
-    <PAlert v-if="error" variant="error" :text="error" />
+    <PAlert v-if="loadError" variant="error" :text="loadError" />
 
     <div v-if="loading || entries.length || chains.length" class="flex flex-col gap-4">
       <div v-if="entries.length" class="flex flex-col gap-2">
@@ -233,16 +236,7 @@ const headingOf = useGroupTitle()
                   <ITablerEye />
                 </PButton>
 
-                <PButton
-                  icon-only
-                  size="xs"
-                  variant="ghost"
-                  :title="t('settings.instructions.reveal')"
-                  :aria-label="t('settings.instructions.reveal')"
-                  @click="reveal(entry.path)"
-                >
-                  <ITablerFolderOpen />
-                </PButton>
+                <RevealButton :label="t('settings.instructions.reveal')" :path="entry.path" />
 
                 <PSwitch
                   class="ms-1"

@@ -285,6 +285,8 @@ export type ElectronApi = {
     /** Looks up model metadata from the main-process catalog; misses may trigger a cooled-down refresh. */
     lookup: (request: ModelCatalogLookupRequest) => Promise<(ModelCatalogEntry | null)[]>
     onChange: (callback: (state: ModelProvidersState) => void) => () => void
+    /** Fires after an on-miss refresh rewrites the local copy, so rows priced as unknown can fill. */
+    onCatalogUpdated: (callback: () => void) => () => void
   }
   chat: {
     list: () => Promise<ChatSessionSummary[]>

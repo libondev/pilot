@@ -1,5 +1,5 @@
 import type { ChatMessage, ChatPicture, ChatSession } from '../../shared/chat/chat.js'
-import type { Api, Message, UserMessage } from '@earendil-works/pi-ai'
+import type { Api, Message, Tool, UserMessage } from '@earendil-works/pi-ai'
 import {
   readMessageImage,
   readPartImage,
@@ -337,3 +337,24 @@ export const replyFallbackOf = (
 /** Every stored transcript of a conversation, by message id. */
 export const transcriptsOf = (sessionId: string): Map<string, string | null> =>
   readSessionTranscript(sessionId)
+
+/** Tool declarations the replayed messages declare through earlier loads, in first-load order. */
+export const declaredToolsOf = (messages: readonly Message[]): Tool[] => {
+  const tools = new Map<string, Tool>()
+
+  for (const message of messages) {
+    if (message.role !== 'system' || !message.toolsAdded) {
+      continue
+    }
+
+    for (const tool of message.toolsAdded) {
+      tools.set(tool.name, tool)
+    }
+  }
+
+  return [...tools.values()]
+}
+
+/** Tool names the replayed transcript declares through earlier loads. */
+export const loadedToolsOf = (messages: readonly Message[]): string[] =>
+  declaredToolsOf(messages).map((tool) => tool.name)

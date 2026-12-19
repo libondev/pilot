@@ -3,10 +3,6 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 import { ipcChannels } from './channels.js'
 
-/**
- * Asserts the wiring around the channel table; a channel added on one side only fails here, not at
- * runtime.
- */
 const declared = (): string[] =>
   Object.entries(ipcChannels).flatMap(([group, keys]) =>
     Object.keys(keys).map((key) => `${group}.${key}`),

@@ -32,8 +32,7 @@ import { titleFromPrompt } from './chat-title.js'
 import {
   chatSessionIdPattern,
   defaultChatContainerId,
-  defaultChatEffort,
-  isChatEffortLevel,
+  modelValueOf,
   parseChatParts,
   parseChatTodos,
   parseChatUsageContext,
@@ -58,7 +57,7 @@ type SessionRow = {
   updated_at: string
   provider_id: string
   model_id: string
-  effort: string
+  effort: ChatEffortLevel
   agent_id: string | null
   todos: string | null
   system_prompt: string | null
@@ -81,7 +80,7 @@ type SummaryRow = {
   provider_id: string
   model_id: string
   archived_at: string | null
-  run_status: string | null
+  run_status: ChatRunStatus | null
   unread: number
 }
 
@@ -107,7 +106,7 @@ type ContainerRow = {
 type MessageRow = {
   id: string
   seq: number
-  role: string
+  role: ChatRole
   provider_id: string | null
   model_id: string | null
   parts: string | null
@@ -153,12 +152,6 @@ const assertContainerId = (id: string) => {
 
   return id
 }
-
-const roleOf = (value: string): ChatRole => (value === 'user' ? 'user' : 'assistant')
-
-// An unexpected value means a hand-edited row; `default` leaves the endpoint's preset.
-const effortOf = (value: string): ChatEffortLevel =>
-  isChatEffortLevel(value) ? value : defaultChatEffort
 
 const usageOf = (row: MessageRow): ChatUsage | undefined => {
   const stored = [
@@ -251,7 +244,7 @@ const messageOf = (row: MessageRow): ChatMessage => {
   return {
     id: row.id,
     seq: row.seq,
-    role: roleOf(row.role),
+    role: row.role,
     content: textContentOf(parts ?? []),
     ...(row.display ? { display: row.display } : {}),
     createdAt: row.created_at,
@@ -267,7 +260,7 @@ const messageOf = (row: MessageRow): ChatMessage => {
     ...(typeof row.response_ms === 'number' ? { responseMs: row.response_ms } : {}),
     ...(typeof row.ttft_ms === 'number' ? { ttftMs: row.ttft_ms } : {}),
     ...(row.role === 'assistant'
-      ? { variantIndex: row.variant_index ?? 0, variantCount: row.variant_count ?? 1 }
+      ? { variantIndex: row.variant_index, variantCount: row.variant_count }
       : {}),
   }
 }
@@ -275,14 +268,6 @@ const messageOf = (row: MessageRow): ChatMessage => {
 // A row with no parts and no note has nothing to render
 const isBlank = (message: ChatMessage) =>
   !message.parts?.length && !message.error && !message.interrupted && !message.stopped
-
-const runStatusOf = (value: string | null): ChatRunStatus | null => {
-  if (value === 'done' || value === 'error' || value === 'interrupted') {
-    return value
-  }
-
-  return null
-}
 
 const summaryOf = (row: SummaryRow): ChatSessionRecord => ({
   id: row.id,
@@ -292,7 +277,7 @@ const summaryOf = (row: SummaryRow): ChatSessionRecord => ({
   updatedAt: row.updated_at,
   model: { providerId: row.provider_id, modelId: row.model_id },
   archived: row.archived_at !== null,
-  runStatus: runStatusOf(row.run_status),
+  runStatus: row.run_status,
   unread: row.unread === 1,
 })
 
@@ -475,9 +460,7 @@ const writeRoots = (row: ContainerRow, roots: WorkspaceRoot[]): ChatContainer =>
       new Date().toISOString(),
       row.id,
     )
-    db.prepare(
-      'update sessions set system_prompt = null, prompt_stamp = null where container_id = ?',
-    ).run(row.id)
+    clearContainerFrozenContext(row.id)
 
     return containerOf(stored)
   })
@@ -667,7 +650,7 @@ export const readChatSession = (
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     model: { providerId: row.provider_id, modelId: row.model_id },
-    effort: effortOf(row.effort),
+    effort: row.effort,
     messages: messages.map(messageOf).filter((message) => !isBlank(message)),
     todos: parseChatTodos(row.todos),
     ...(compaction ? { compaction } : {}),
@@ -695,14 +678,17 @@ export const readSessionTitleAuto = (id: string): boolean | undefined => {
   return row ? row.title_auto === 1 : undefined
 }
 
-/** Its parts exist before the run ends, which is what a live window reads. */
-export const replyMessageIdOf = (runId: string): string | undefined => {
-  const row = chatDatabase().prepare('select message_id from runs where id = ?').get(runId) as
+const messageIdOfRun = (db: DatabaseSync, runId: string): string | undefined => {
+  const row = db.prepare('select message_id from runs where id = ?').get(runId) as
     | { message_id: string }
     | undefined
 
   return row?.message_id
 }
+
+/** Its parts exist before the run ends, which is what a live window reads. */
+export const replyMessageIdOf = (runId: string): string | undefined =>
+  messageIdOfRun(chatDatabase(), runId)
 
 /** How a picture reaches the screen and how the replay reads one back. */
 export const readMessageImage = (messageId: string, partId: string): ChatImage | undefined => {
@@ -913,6 +899,7 @@ export const listChatSessions = (): ChatSessionRecord[] => {
 
 export type ChatUsageRow = {
   id: string
+  containerId: string
   archived: boolean
   createdAt: string
   updatedAt: string
@@ -942,7 +929,7 @@ const usageRecords = (db: DatabaseSync, sessionId?: string) => {
         where m.role = 'assistant' and json_valid(v.snapshot)
           and json_type(v.snapshot, '$.usage.totals') = 'object' ${scope}
      )
-     select r.*, s.title, s.archived_at, s.created_at, s.updated_at,
+     select r.*, s.title, s.container_id, s.archived_at, s.created_at, s.updated_at,
             c.input, c.output, c.cache_read, c.cache_write, c.request_count
        from replies r
        join sessions s on s.id = r.session_id
@@ -956,6 +943,7 @@ const usageRecords = (db: DatabaseSync, sessionId?: string) => {
     provider_id: string | null
     model_id: string | null
     title: string
+    container_id: string
     archived_at: string | null
     created_at: string
     updated_at: string
@@ -992,6 +980,7 @@ export const listChatUsageRows = (): ChatUsageRow[] => {
 
     out.push({
       id: row.session_id,
+      containerId: row.container_id,
       archived: row.archived_at !== null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -1105,18 +1094,13 @@ export const updateSessionSystemPrompt = (id: string, prompt: string, stamp: str
     .run(prompt, stamp, assertSessionId(id))
 }
 
-/** Null when the conversation never ran, which lets the next run decide them; later turns replay this list. */
-export const readSessionToolNames = (id: string): string[] | null => {
-  const row = chatDatabase()
-    .prepare('select tool_names from sessions where id = ?')
-    .get(assertSessionId(id)) as { tool_names: string | null } | undefined
-
-  if (!row?.tool_names) {
+const parseToolNames = (raw: string | null): string[] | null => {
+  if (!raw) {
     return null
   }
 
   try {
-    const parsed: unknown = JSON.parse(row.tool_names)
+    const parsed: unknown = JSON.parse(raw)
 
     return Array.isArray(parsed)
       ? parsed.filter((name): name is string => typeof name === 'string')
@@ -1124,6 +1108,33 @@ export const readSessionToolNames = (id: string): string[] | null => {
   } catch {
     return null
   }
+}
+
+/** Null when the conversation never ran, which lets the next run decide them; later turns replay this list. */
+export const readSessionToolNames = (id: string): string[] | null => {
+  const row = chatDatabase()
+    .prepare('select tool_names from sessions where id = ?')
+    .get(assertSessionId(id)) as { tool_names: string | null } | undefined
+
+  return parseToolNames(row?.tool_names ?? null)
+}
+
+/**
+ * The frozen prompt columns without loading the conversation; undefined when the session is gone, so a
+ * stored null prompt stays distinct from a missing session.
+ */
+export const readSessionPromptParts = (
+  id: string,
+): { systemPrompt: string | null; toolNames: string[] | null } | undefined => {
+  const row = chatDatabase()
+    .prepare('select system_prompt, tool_names from sessions where id = ?')
+    .get(assertSessionId(id)) as
+    | { system_prompt: string | null; tool_names: string | null }
+    | undefined
+
+  return row
+    ? { systemPrompt: row.system_prompt, toolNames: parseToolNames(row.tool_names) }
+    : undefined
 }
 
 export const updateSessionToolNames = (id: string, names: readonly string[]) => {
@@ -1282,7 +1293,7 @@ export const saveChatDraft = (
     sessionId,
     liveContainerId(db, containerId),
     agentId,
-    model ? `${model.providerId}/${model.modelId}` : null,
+    model ? modelValueOf(model) : null,
     html,
     now,
     now,
@@ -1344,6 +1355,16 @@ const openReply = (
   })
 }
 
+const insertRunLease = (
+  db: DatabaseSync,
+  input: { runId: string; sessionId: string; messageId: string; owner: string },
+  now = new Date().toISOString(),
+) => {
+  db.prepare(
+    'insert into runs (id, session_id, message_id, owner, started_at) values (?, ?, ?, ?, ?)',
+  ).run(input.runId, input.sessionId, input.messageId, input.owner, now)
+}
+
 /** The user message and the run lease land together, so a lease never refers to an unsaved message. */
 const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
   const sessionId = assertSessionId(input.sessionId)
@@ -1381,9 +1402,11 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
       where id = ?`,
   ).run(title, provisional && title ? 1 : 0, now, sessionId)
 
-  db.prepare(
-    'insert into runs (id, session_id, message_id, owner, started_at) values (?, ?, ?, ?, ?)',
-  ).run(input.runId, sessionId, input.replyId, input.owner, now)
+  insertRunLease(
+    db,
+    { runId: input.runId, sessionId, messageId: input.replyId, owner: input.owner },
+    now,
+  )
 
   openReply(db, { id: input.replyId, sessionId, createdAt: now })
 
@@ -1395,27 +1418,35 @@ export const beginRun = (input: BeginRunInput) =>
 
 // --- regenerate and edit -------------------------------------------------------------------------
 
-/** Drops a summary covering messages the cut removed: the model would read a summary of what it cannot see. */
-const dropStaleCompaction = (db: DatabaseSync, sessionId: string) => {
-  db.prepare(
-    `update sessions set context_summary = null, context_compacted_seq = null,
+const clearCompactionSummary = (
+  db: DatabaseSync,
+  sessionId: string,
+  filter: string,
+  params: readonly (string | number)[],
+) =>
+  db
+    .prepare(
+      `update sessions set context_summary = null, context_compacted_seq = null,
         context_compacted_at = null, context_estimated_tokens = null
-      where id = ? and context_compacted_seq is not null
-        and context_compacted_seq > (select coalesce(max(seq), 0) from messages where session_id = ?)`,
-  ).run(sessionId, sessionId)
-}
+      where id = ? and context_compacted_seq is not null and ${filter}`,
+    )
+    .run(sessionId, ...params)
+
+/** Drops a summary covering messages the cut removed: the model would read a summary of what it cannot see. */
+const dropStaleCompaction = (db: DatabaseSync, sessionId: string) =>
+  clearCompactionSummary(
+    db,
+    sessionId,
+    'context_compacted_seq > (select coalesce(max(seq), 0) from messages where session_id = ?)',
+    [sessionId],
+  )
 
 /**
  * Drops a summary that ends at or above `seq`, whose text is no longer what the row holds; one ending
  * above the message describes a prefix the change never touched.
  */
-const dropCompactionCovering = (db: DatabaseSync, sessionId: string, seq: number) => {
-  db.prepare(
-    `update sessions set context_summary = null, context_compacted_seq = null,
-        context_compacted_at = null, context_estimated_tokens = null
-      where id = ? and context_compacted_seq is not null and context_compacted_seq >= ?`,
-  ).run(sessionId, seq)
-}
+const dropCompactionCovering = (db: DatabaseSync, sessionId: string, seq: number) =>
+  clearCompactionSummary(db, sessionId, 'context_compacted_seq >= ?', [seq])
 
 /** Keeps the prune boundary inside what a cut left behind. */
 const clampPruneBefore = (db: DatabaseSync, sessionId: string, seq: number) => {
@@ -1440,9 +1471,16 @@ const openRunLease = (
 ) => {
   const now = new Date().toISOString()
 
-  db.prepare(
-    'insert into runs (id, session_id, message_id, owner, started_at) values (?, ?, ?, ?, ?)',
-  ).run(input.runId, input.sessionId, input.replyId, input.owner, now)
+  insertRunLease(
+    db,
+    {
+      runId: input.runId,
+      sessionId: input.sessionId,
+      messageId: input.replyId,
+      owner: input.owner,
+    },
+    now,
+  )
 
   openReply(db, { id: input.replyId, sessionId: input.sessionId, createdAt: now })
 }
@@ -1463,19 +1501,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
     const db = chatDatabase()
     const sourceId = assertSessionId(input.sourceId)
     const source = db.prepare('select * from sessions where id = ?').get(sourceId) as
-      | (SessionRow & {
-          run_status: string | null
-          unread: number
-          archived_at: string | null
-          system_prompt: string | null
-          prompt_stamp: string | null
-          tool_names: string | null
-          agent_tools: string | null
-          context_summary: string | null
-          context_compacted_seq: number | null
-          context_compacted_at: string | null
-          context_estimated_tokens: number | null
-        })
+      | (SessionRow & { run_status: string | null; unread: number; archived_at: string | null })
       | undefined
 
     if (!source) {
@@ -1783,7 +1809,7 @@ export const exportChatSession = (sessionId: string): ChatArchive => {
 
     return {
       seq: row.seq,
-      role: roleOf(row.role),
+      role: row.role,
       ...(row.provider_id ? { providerId: row.provider_id } : {}),
       ...(row.model_id ? { modelId: row.model_id } : {}),
       parts: attachImages(parseChatParts(row.parts) ?? [], images.get(row.id)),
@@ -1797,8 +1823,8 @@ export const exportChatSession = (sessionId: string): ChatArchive => {
       ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
       ...(typeof row.response_ms === 'number' ? { responseMs: row.response_ms } : {}),
       ...(typeof row.ttft_ms === 'number' ? { ttftMs: row.ttft_ms } : {}),
-      variantIndex: row.variant_index ?? 0,
-      variantCount: row.variant_count ?? 1,
+      variantIndex: row.variant_index,
+      variantCount: row.variant_count,
     }
   })
 
@@ -1845,7 +1871,7 @@ export const exportChatSession = (sessionId: string): ChatArchive => {
       title: session.title,
       providerId: session.provider_id,
       modelId: session.model_id,
-      effort: effortOf(session.effort),
+      effort: session.effort,
       ...(session.agent_id ? { agentId: session.agent_id } : {}),
       ...(session.agent_tools ? { agentTools: session.agent_tools } : {}),
       ...(todos?.length ? { todos } : {}),
@@ -1882,7 +1908,7 @@ export const importChatSession = (archive: ChatArchive, fallbackTitle: string): 
       now,
       archive.session.providerId,
       archive.session.modelId,
-      effortOf(archive.session.effort),
+      archive.session.effort,
       archive.session.agentId ?? null,
       archive.session.agentTools ?? null,
       archive.session.todos ? JSON.stringify(archive.session.todos) : null,
@@ -1992,7 +2018,7 @@ const snapshotOf = (row: MessageRow): ReplySnapshot => {
 
   return {
     createdAt: row.created_at,
-    variantCount: row.variant_count ?? 1,
+    variantCount: row.variant_count,
     ...(row.provider_id ? { providerId: row.provider_id } : {}),
     ...(row.model_id ? { modelId: row.model_id } : {}),
     ...(row.parts ? { parts: parseChatParts(row.parts) ?? [] } : {}),
@@ -2024,8 +2050,8 @@ const archiveReply = (db: DatabaseSync, sessionId: string, promptId: string, row
   ).run(
     sessionId,
     promptId,
-    row.variant_index ?? 0,
-    row.variant_count ?? 1,
+    row.variant_index,
+    row.variant_count,
     new Date().toISOString(),
     JSON.stringify(snapshotOf(row)),
   )
@@ -2064,6 +2090,28 @@ const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnaps
   )
 }
 
+const setMessageVariant = (
+  db: DatabaseSync,
+  messageId: string,
+  variantIndex: number,
+  variantCount: number,
+) =>
+  db
+    .prepare('update messages set variant_index = ?, variant_count = ? where id = ?')
+    .run(variantIndex, variantCount, messageId)
+
+const removeArchivedVariant = (
+  db: DatabaseSync,
+  sessionId: string,
+  promptId: string,
+  variantIndex: number,
+) =>
+  db
+    .prepare(
+      'delete from reply_variants where session_id = ? and prompt_id = ? and variant_index = ?',
+    )
+    .run(sessionId, promptId, variantIndex)
+
 const restoreArchivedReply = (db: DatabaseSync, run: RunRow) => {
   const row = db
     .prepare('select id, seq from messages where id = ? and session_id = ?')
@@ -2092,14 +2140,8 @@ const restoreArchivedReply = (db: DatabaseSync, run: RunRow) => {
   }
 
   applySnapshot(db, row.id, snapshot)
-  db.prepare('update messages set variant_index = ?, variant_count = ? where id = ?').run(
-    archived.variant_index,
-    snapshot.variantCount,
-    row.id,
-  )
-  db.prepare(
-    'delete from reply_variants where session_id = ? and prompt_id = ? and variant_index = ?',
-  ).run(run.session_id, promptId, archived.variant_index)
+  setMessageVariant(db, row.id, archived.variant_index, snapshot.variantCount)
+  removeArchivedVariant(db, run.session_id, promptId, archived.variant_index)
 
   return true
 }
@@ -2126,7 +2168,7 @@ export const beginRegenerateRun = (input: { sessionId: string; runId: string; ow
       archiveReply(db, sessionId, promptId, last)
     }
 
-    const index = last.variant_count ?? 1
+    const index = last.variant_count
     const count = index + 1
     const now = new Date().toISOString()
 
@@ -2141,10 +2183,11 @@ export const beginRegenerateRun = (input: { sessionId: string; runId: string; ow
          where id = ? and session_id = ?`,
     ).run(now, index, count, sessionId, sessionId, last.id, sessionId)
 
-    db.prepare('update messages set finished = 0 where id = ?').run(last.id)
-    db.prepare(
-      'insert into runs (id, session_id, message_id, owner, started_at) values (?, ?, ?, ?, ?)',
-    ).run(input.runId, sessionId, last.id, input.owner, now)
+    insertRunLease(
+      db,
+      { runId: input.runId, sessionId, messageId: last.id, owner: input.owner },
+      now,
+    )
 
     touchSession(db, sessionId)
     dropStaleCompaction(db, sessionId)
@@ -2178,8 +2221,8 @@ export const switchReplyVariant = (input: {
       return
     }
 
-    const count = row.variant_count ?? 1
-    let index = (row.variant_index ?? 0) + input.direction
+    const count = row.variant_count
+    let index = row.variant_index + input.direction
     let snapshot: ReplySnapshot | undefined
 
     while (index >= 0 && index < count) {
@@ -2205,14 +2248,8 @@ export const switchReplyVariant = (input: {
 
     archiveReply(db, sessionId, promptId, row)
     applySnapshot(db, row.id, snapshot)
-    db.prepare('update messages set variant_index = ?, variant_count = ? where id = ?').run(
-      index,
-      count,
-      row.id,
-    )
-    db.prepare(
-      'delete from reply_variants where session_id = ? and prompt_id = ? and variant_index = ?',
-    ).run(sessionId, promptId, index)
+    setMessageVariant(db, row.id, index, count)
+    removeArchivedVariant(db, sessionId, promptId, index)
 
     // An answer inside the summarized prefix was written into the summary as it stood then
     dropCompactionCovering(db, sessionId, row.seq)
@@ -2245,9 +2282,11 @@ export const beginContinueRun = (input: { sessionId: string; runId: string; owne
     const now = new Date().toISOString()
 
     db.prepare('update messages set finished = 0 where id = ?').run(last.id)
-    db.prepare(
-      'insert into runs (id, session_id, message_id, owner, started_at) values (?, ?, ?, ?, ?)',
-    ).run(input.runId, sessionId, last.id, input.owner, now)
+    insertRunLease(
+      db,
+      { runId: input.runId, sessionId, messageId: last.id, owner: input.owner },
+      now,
+    )
 
     touchSession(db, sessionId)
 
@@ -2402,17 +2441,15 @@ export const startSession = (input: StartSessionInput) => {
 export const saveReplyParts = (runId: string, parts: readonly ChatPart[]) =>
   transaction(() => {
     const db = chatDatabase()
-    const row = db.prepare('select message_id from runs where id = ?').get(runId) as
-      | { message_id: string }
-      | undefined
+    const messageId = messageIdOfRun(db, runId)
 
-    if (!row) {
+    if (!messageId) {
       return
     }
 
     db.prepare('update messages set parts = ? where id = ?').run(
-      storeParts(db, row.message_id, parts, 'merge'),
-      row.message_id,
+      storeParts(db, messageId, parts, 'merge'),
+      messageId,
     )
   })
 
@@ -2422,15 +2459,13 @@ export const saveReplyParts = (runId: string, parts: readonly ChatPart[]) =>
  */
 export const saveReplyTranscript = (runId: string, transcript: string | null) => {
   const db = chatDatabase()
-  const row = db.prepare('select message_id from runs where id = ?').get(runId) as
-    | { message_id: string }
-    | undefined
+  const messageId = messageIdOfRun(db, runId)
 
-  if (!row) {
+  if (!messageId) {
     return
   }
 
-  db.prepare('update messages set transcript = ? where id = ?').run(transcript, row.message_id)
+  db.prepare('update messages set transcript = ? where id = ?').run(transcript, messageId)
 }
 
 export const readReplyTranscript = (runId: string): string | null => {

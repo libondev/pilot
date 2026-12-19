@@ -1,3 +1,4 @@
+import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 
 /**
@@ -43,6 +44,18 @@ export const moveDraft = async (id: string, target: string, replacedId?: string)
   await setSetting('draftIds', next)
 
   return appSettings.value.draftIds[target] === id
+}
+
+/** Drops a draft row and its pictures; the mapping is removed separately. */
+export const clearDraftRow = async (id: string, containerId: string) => {
+  if (!api) {
+    return
+  }
+
+  await Promise.all([
+    api.chat.saveDraft(id, '', containerId, null, null),
+    api.chat.saveDraftImages(id, []),
+  ])
 }
 
 /** Moves a draft id to the workspace its row was moved to, replacing that workspace's own draft. */

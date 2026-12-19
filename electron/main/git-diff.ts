@@ -188,9 +188,10 @@ const countOnDisk = async (path: string): Promise<Count> => {
   }
 
   const text = content.toString('utf8')
+  const lines = text ? text.split('\n').length : 0
 
   return {
-    added: text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0,
+    added: lines - (text.endsWith('\n') ? 1 : 0),
     removed: 0,
     binary: false,
   }
@@ -224,9 +225,13 @@ const projectOf = async (
       git(root.path, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
       numstatOf(root.path),
     ])
-    const sorted = readStatus(status).sort((left, right) =>
-      left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
-    )
+    const sorted = readStatus(status).sort((left, right) => {
+      if (left.path === right.path) {
+        return 0
+      }
+
+      return left.path < right.path ? -1 : 1
+    })
     const truncated = sorted.length > limit
     const capped = truncated ? sorted.slice(0, limit) : sorted
     const files: GitFileChange[] = await Promise.all(

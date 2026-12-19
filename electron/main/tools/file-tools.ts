@@ -1,3 +1,4 @@
+import type { IndentationRepair } from './edit-diagnostics.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import {
   createEditTool,
@@ -14,8 +15,8 @@ import {
   readFile as fsReadFile,
   writeFile as fsWriteFile,
 } from 'node:fs/promises'
-import type { IndentationRepair } from './edit-diagnostics.js'
 import {
+  editsOf,
   fuzzyMatchNote,
   normalizeEditArgs,
   notFoundEditIndex,
@@ -154,24 +155,11 @@ export const createPilotReadTool = (cwd: string): AgentTool<any> => {
   }
 }
 
-type EditEntry = { oldText: string; newText: string }
-
 type EditParams = { edits?: unknown; path?: unknown }
-
-const editEntries = (params: EditParams): EditEntry[] =>
-  Array.isArray(params.edits)
-    ? params.edits.filter(
-        (entry): entry is EditEntry =>
-          typeof entry === 'object' &&
-          entry !== null &&
-          typeof (entry as EditEntry).oldText === 'string' &&
-          typeof (entry as EditEntry).newText === 'string',
-      )
-    : []
 
 const withRepairedEdit = (params: EditParams, index: number, repair: IndentationRepair) => ({
   ...params,
-  edits: editEntries(params).map((entry, at) =>
+  edits: editsOf(params).map((entry, at) =>
     at === index ? { oldText: repair.oldText, newText: repair.newText } : entry,
   ),
 })
@@ -212,7 +200,6 @@ export const createPilotEditTool = (cwd: string): AgentTool<any> => {
   return {
     ...tool,
     description: `${tool.description} Edits are all-or-nothing: if any edit fails, the file is unchanged. UTF-8 text only; matches with LF and preserves existing CRLF line endings and UTF-8 BOM. Give the smallest unique oldText that covers the change; a leading-indentation difference still matches and newText is shifted to the file's indentation.`,
-    prepareArguments: normalizeEditArgs as typeof tool.prepareArguments,
     execute: (toolCallId, params, signal, onUpdate) => {
       const prepared = normalizeEditArgs(params) as typeof params
 
@@ -236,7 +223,7 @@ export const createPilotEditTool = (cwd: string): AgentTool<any> => {
           } catch (error) {
             const before = callCapture.getStore()?.editContent ?? null
             const index = error instanceof Error ? notFoundEditIndex(error.message) : null
-            const edit = index === null ? undefined : editEntries(current)[index]
+            const edit = index === null ? undefined : editsOf(current)[index]
 
             if (before && index !== null && edit && !attempted.has(index)) {
               attempted.add(index)

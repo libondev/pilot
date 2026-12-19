@@ -4,20 +4,18 @@ import { computed, shallowRef } from 'vue'
 
 const props = defineProps<{
   sources: readonly ChatSource[]
-  /** Grid cells per row; the last cell becomes the "more" card when sources overflow. */
-  limit?: number
 }>()
 
 const { t } = useI18n()
 
 const expanded = shallowRef(false)
 
-const limit = computed(() => Math.max(2, props.limit ?? 4))
+const limit = 4
 
-const capped = computed(() => props.sources.length > limit.value)
+const capped = computed(() => props.sources.length > limit)
 
 const shown = computed(() =>
-  expanded.value || !capped.value ? props.sources : props.sources.slice(0, limit.value - 1),
+  expanded.value || !capped.value ? props.sources : props.sources.slice(0, limit - 1),
 )
 
 const hidden = computed(() => props.sources.length - shown.value.length)

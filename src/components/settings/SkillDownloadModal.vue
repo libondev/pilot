@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { RemoteSkillCatalog, SkillInstallRequest } from '../../../shared/settings/skills.js'
+import { useMessage } from 'pxd/composables/use-message'
 import { computed, shallowRef, watch } from 'vue'
 import { errorPayload } from '../../../shared/core/app-error.js'
 import { lastChat } from '../../composables/chat/state.js'
@@ -15,6 +16,7 @@ const open = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ installed: [] }>()
 
 const { t } = useI18n()
+const showMessage = useMessage
 
 const workspaces = useSettingsWorkspaces()
 
@@ -25,7 +27,6 @@ const catalog = shallowRef<RemoteSkillCatalog | null>(null)
 const picked = shallowRef<string[]>([])
 const scanning = shallowRef(false)
 const installing = shallowRef(false)
-const error = shallowRef('')
 // The exact request the user was warned about; only a repeat of it may replace installed skills
 const overwriteFor = shallowRef('')
 
@@ -67,7 +68,6 @@ watch(open, (visible) => {
   source.value = ''
   catalog.value = null
   picked.value = []
-  error.value = ''
   overwriteFor.value = ''
   scope.value = 'global'
 
@@ -92,7 +92,6 @@ const scan = async () => {
   }
 
   scanning.value = true
-  error.value = ''
   catalog.value = null
   picked.value = []
   overwriteFor.value = ''
@@ -103,7 +102,7 @@ const scan = async () => {
     catalog.value = result
     picked.value = result.skills.map((skill) => skill.id)
   } catch (cause) {
-    error.value = errorText(cause)
+    showMessage(errorText(cause), { variant: 'error' })
   } finally {
     scanning.value = false
   }
@@ -117,7 +116,6 @@ const install = async () => {
   }
 
   installing.value = true
-  error.value = ''
 
   const request: SkillInstallRequest = {
     source: text,
@@ -137,7 +135,7 @@ const install = async () => {
       overwriteFor.value = key
     }
 
-    error.value = errorText(cause)
+    showMessage(errorText(cause), { variant: 'error' })
   } finally {
     installing.value = false
   }
@@ -209,8 +207,6 @@ const install = async () => {
           multiple
         />
       </div>
-
-      <PAlert v-if="error" variant="error" :text="error" />
     </div>
 
     <template #footer>

@@ -596,6 +596,11 @@ export type ChatCompactionSegment = {
   coveredSeq: number
   /** When the segment was made; also the timestamp of the synthetic message it becomes. */
   createdAt: string
+  /**
+   * The tool declarations loaded by transcript events up to `coveredSeq`, replayed right after the
+   * summary: a cut replaces the messages that carried them, not the machine state they left behind.
+   */
+  tools: Tool[]
 }
 
 /**
@@ -625,11 +630,19 @@ export const replyPredatesCompaction = (
   message.seq <= compaction.compactedSeq ||
   Date.parse(message.createdAt) <= Date.parse(compaction.compactedAt)
 
+const isToolDeclaration = (value: unknown): value is Tool =>
+  isRecord(value) &&
+  typeof value.name === 'string' &&
+  typeof value.description === 'string' &&
+  isRecord(value.parameters)
+
 const isCompactionSegment = (value: unknown): value is ChatCompactionSegment =>
   isRecord(value) &&
   typeof value.summary === 'string' &&
   typeof value.coveredSeq === 'number' &&
-  typeof value.createdAt === 'string'
+  typeof value.createdAt === 'string' &&
+  Array.isArray(value.tools) &&
+  value.tools.every(isToolDeclaration)
 
 /**
  * The stored record: a JSON chain. JSON that is not a chain is corrupt, so nothing is folded and the
@@ -919,6 +932,8 @@ export type ChatModelCatalog = {
 /** One conversation's token and cost totals, for the usage overview. */
 export type ChatUsageOverviewSession = {
   id: string
+  /** The workspace the conversation lives in. */
+  containerId: string
   title: string
   model: ChatModelRef
   archived: boolean
@@ -1085,7 +1100,6 @@ const requestsOf = (value: unknown): ChatUsageRequest[] | undefined => {
   return requests.length ? requests : undefined
 }
 
-/** Same rule for the summed rounds: absent means the row predates them, so the last request is read. */
 export const parseChatUsageTotals = (value: unknown): ChatUsageTotals | undefined => {
   const parsed = parseStored(value)
 

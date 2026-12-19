@@ -73,9 +73,11 @@ export const readDraftImages = async (draftId: string): Promise<ChatDraftImage[]
         path.join(dirOf(draftId), `${ref.id}.${chatImageExtensionOf[ref.mimeType]}`),
       )
 
-      return data
-        ? [{ id: ref.id, mimeType: ref.mimeType, data, ...(ref.name ? { name: ref.name } : {}) }]
-        : []
+      if (!data) {
+        return []
+      }
+
+      return [{ id: ref.id, mimeType: ref.mimeType, data, ...(ref.name ? { name: ref.name } : {}) }]
     }),
   )
 

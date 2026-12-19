@@ -39,8 +39,18 @@ const plugin: MarkdownExitPlugin = (md) => {
     // Run base scanDelims on a minimal (delim + 2) window instead of copying the full paragraph.
     const src = this.src
     const posMax = this.posMax
-    const before = start > 0 ? (fixPrev ? 'a' : src.charAt(prev)) : ''
-    const after = next < posMax ? (fixNext ? 'a' : src.charAt(next)) : ''
+    let before = ''
+
+    if (start > 0) {
+      before = fixPrev ? 'a' : src.charAt(prev)
+    }
+
+    let after = ''
+
+    if (next < posMax) {
+      after = fixNext ? 'a' : src.charAt(next)
+    }
+
     const localStart = before.length
     const windowSrc = before + src.slice(start, next) + after
 

@@ -29,9 +29,6 @@ import { instructionsHint } from './system-prompt.js'
 
 /** Unlike `runExplore` it reads what already happened, so it gets no tools and cannot touch the workspace. */
 
-/** The answer is pasted into the parent's context, so it is capped. */
-const answerLimit = 4000
-
 /** Room left for the answer when fitting the transcript to the window. */
 const answerReserve = 4000
 
@@ -55,11 +52,8 @@ const fallbackGuidanceOf = (input: {
   return 'The advisor returned no guidance.'
 }
 
-const formatGuidance = (answer: string, stopReason: AssistantMessage['stopReason']) => {
-  const noted = stopReason === 'length' ? `${answer}\n\n[output truncated at token limit]` : answer
-
-  return noted.length > answerLimit ? `${noted.slice(0, answerLimit)}… [truncated]` : noted
-}
+const formatGuidance = (answer: string, stopReason: AssistantMessage['stopReason']) =>
+  stopReason === 'length' ? `${answer}\n\n[output truncated at token limit]` : answer
 
 /** A text-only advisor would reject an image outright; the words around it carry the judgment. */
 const withoutImages = (content: (TextContent | ImageContent)[]): TextContent[] =>

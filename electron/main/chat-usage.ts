@@ -14,7 +14,7 @@ import { modelValueOf, replyCostOf, promptTokensOf } from '../../shared/chat/cha
 import { zeroModelCost, type ModelCostRates } from '../../shared/providers/model-catalog.js'
 import { lookupCatalogModels } from './model-catalog.js'
 
-export const usageOf = (message: AssistantMessage): ChatUsage => ({
+const usageOf = (message: AssistantMessage): ChatUsage => ({
   input: message.usage.input,
   output: message.usage.output,
   cacheRead: message.usage.cacheRead,
@@ -94,7 +94,7 @@ const splitOf = (prompt: number, fixed: PromptSizes, times = 1): ChatUsageContex
  * parts add up to the exact prompt the provider reported. pi-ai's adapters keep `input`, `cacheRead`
  * and `cacheWrite` disjoint, so their sum is the whole prompt.
  */
-export const withContextBreakdown = (
+const withContextBreakdown = (
   usage: ChatUsage | undefined,
   fixed: PromptSizes | undefined,
   requests = 1,
@@ -133,7 +133,7 @@ const sumContext = (a: ChatUsageContext, b: ChatUsageContext): ChatUsageContext 
   messages: a.messages + b.messages,
 })
 
-export const withEarlierTotals = (
+const withEarlierTotals = (
   usage: ChatUsage | undefined,
   earlier: ChatUsage | undefined,
 ): ChatUsage | undefined => {
@@ -212,6 +212,7 @@ export const usageOverview = async (
   for (const row of rows) {
     const entry = sessions.get(row.id) ?? {
       id: row.id,
+      containerId: row.containerId,
       title: row.title,
       model: row.model,
       archived: row.archived,

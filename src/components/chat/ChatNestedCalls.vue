@@ -4,10 +4,9 @@ import PCodeBlock from 'pxd/components/code-block'
 import PToolCall from 'pxd/components/tool-call'
 import { isNil } from 'pxd/utils/is'
 import { computed } from 'vue'
-import { isRecord } from '../../../shared/core/guards.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
 import { prettyJson } from '../../utils/code-output.js'
-import { toolStatus } from './part-rules.js'
+import { parseToolInput, toolStatus } from './part-rules.js'
 
 /** A tool whose work is its nested calls: codemode's script, or the task handed to the worker. */
 
@@ -21,27 +20,25 @@ const { t } = useI18n()
 const toolLabel = useToolLabel()
 
 const inputOf = computed(() => {
-  try {
-    const parsed: unknown = JSON.parse(props.part.input)
+  const parsed = parseToolInput(props.part.input)
 
-    if (isRecord(parsed)) {
-      if ('code' in parsed) {
-        const { code } = parsed as { code?: unknown }
+  if (parsed) {
+    if ('code' in parsed) {
+      const { code } = parsed as { code?: unknown }
 
-        if (typeof code === 'string') {
-          return { text: code, language: 'js' }
-        }
-      }
-
-      if ('prompt' in parsed) {
-        const { prompt } = parsed as { prompt?: unknown }
-
-        if (typeof prompt === 'string') {
-          return { text: prompt, language: 'markdown' }
-        }
+      if (typeof code === 'string') {
+        return { text: code, language: 'js' }
       }
     }
-  } catch {}
+
+    if ('prompt' in parsed) {
+      const { prompt } = parsed as { prompt?: unknown }
+
+      if (typeof prompt === 'string') {
+        return { text: prompt, language: 'markdown' }
+      }
+    }
+  }
 
   return { text: props.part.input, language: '' }
 })

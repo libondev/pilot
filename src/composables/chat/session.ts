@@ -36,7 +36,7 @@ import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 import { availableModels, modelEffortLabelsOf, modelEffortLevelsOf } from './catalog.js'
-import { draftContainerOf, forgetDraft, moveDraft } from './drafts.js'
+import { clearDraftRow, draftContainerOf, forgetDraft, moveDraft } from './drafts.js'
 import { ensureImage } from './images.js'
 import { rememberLastChat, requestError } from './state.js'
 
@@ -67,12 +67,13 @@ const DRAFT_SAVE_DELAY = 400
 /** How long a running conversation may go without an event before the page reads the run back. */
 const STALL_MS = 20_000
 
-const withPart = (state: ChatSessionState, part: ChatPart): ChatSessionState => ({
-  ...state,
-  parts: state.parts.some((entry) => entry.id === part.id)
-    ? state.parts.map((entry) => (entry.id === part.id ? part : entry))
-    : [...state.parts, part],
-})
+const withPart = (parts: readonly ChatPart[], part: ChatPart): ChatPart[] => {
+  if (parts.some((entry) => entry.id === part.id)) {
+    return parts.map((entry) => (entry.id === part.id ? part : entry))
+  }
+
+  return [...parts, part]
+}
 
 /**
  * A push repeats the pause the renderer already holds. Every event crosses IPC, so the clone is a new
@@ -325,6 +326,16 @@ export const createChatSession = () => {
     return save
   }
 
+  const persistDraft = (
+    id: string,
+    html: string,
+    containerId: string,
+    agentId: string | null,
+    model: ChatModelRef | null,
+  ) => {
+    void api?.chat.saveDraft(id, html, containerId, agentId, model).catch(() => undefined)
+  }
+
   const flushComposerSave = () => {
     const save = takePendingSave()
 
@@ -333,9 +344,7 @@ export const createChatSession = () => {
     }
 
     // A failed save is not worth interrupting typing for: the next keystroke queues another attempt.
-    void api.chat
-      .saveDraft(save.id, save.html, save.containerId, save.agentId, save.model)
-      .catch(() => undefined)
+    persistDraft(save.id, save.html, save.containerId, save.agentId, save.model)
   }
 
   /** A plain value is stored as escaped markup. */
@@ -485,6 +494,16 @@ export const createChatSession = () => {
     draftBeforeEdit = undefined
   }
 
+  /** Read before a rollback deletes the message that holds them; the box takes them as draft pictures. */
+  const promptAttachments = (message: ChatMessage): Promise<ChatAttachment[]> =>
+    Promise.all(
+      imagesOf(message).map(async (part) => ({
+        id: crypto.randomUUID(),
+        mimeType: part.mimeType,
+        data: (await ensureImage(message.id, part.id))?.data ?? '',
+      })),
+    ).then((images) => images.filter((image) => image.data))
+
   // --- events -------------------------------------------------------------------------------------
 
   const applyOps = (
@@ -579,7 +598,7 @@ export const createChatSession = () => {
     }
 
     if (event.type === 'part') {
-      const nextParts = withPart(current, event.part).parts
+      const nextParts = withPart(current.parts, event.part)
       current.parts = nextParts
       current.revision = event.revision
       liveParts.value = nextParts
@@ -777,22 +796,24 @@ export const createChatSession = () => {
 
   // --- sending ------------------------------------------------------------------------------------
 
-  const handOverBox = (current: ChatSessionState) => {
+  const clearBox = () => {
     composerText.value = ''
     composerHtml.value = ''
     clearAttachments(true)
+  }
+
+  const handOverBox = (current: ChatSessionState) => {
+    clearBox()
     takePendingSave()
     // The agent and model stay on the row until the session replaces it: a failed send keeps the pick,
     // and an agent's model is not the app-wide default it could be re-derived from
-    void api?.chat
-      .saveDraft(
-        current.session.id,
-        '',
-        current.session.containerId,
-        current.session.agentId,
-        current.session.model,
-      )
-      .catch(() => undefined)
+    persistDraft(
+      current.session.id,
+      '',
+      current.session.containerId,
+      current.session.agentId,
+      current.session.model,
+    )
   }
 
   /** Returns the conversation id, or null when nothing was sent. */
@@ -880,9 +901,7 @@ export const createChatSession = () => {
           shown || undefined,
         )
 
-        composerText.value = ''
-        composerHtml.value = ''
-        clearAttachments(true)
+        clearBox()
         composerEdit.value = undefined
         applySnapshot(snapshot)
 
@@ -1188,15 +1207,13 @@ export const createChatSession = () => {
         takePendingSave()
         // A draft stores no session; the draft row is kept in sync so leaving keeps the chosen model
         state.value = { ...current, session: { ...current.session, model, effort: nextEffort } }
-        void api.chat
-          .saveDraft(
-            current.session.id,
-            composerHtml.value,
-            current.session.containerId,
-            current.session.agentId,
-            model,
-          )
-          .catch(() => undefined)
+        persistDraft(
+          current.session.id,
+          composerHtml.value,
+          current.session.containerId,
+          current.session.agentId,
+          model,
+        )
       } else {
         state.value = await api.chat.setModel(current.session.id, model)
 
@@ -1252,9 +1269,7 @@ export const createChatSession = () => {
     takePendingSave()
     void setSetting('chatAgent', next ?? '')
     // Written now rather than with the next keystroke: a pick is all this draft may ever hold
-    void api?.chat
-      .saveDraft(current.session.id, composerHtml.value, current.session.containerId, next, model)
-      .catch(() => undefined)
+    persistDraft(current.session.id, composerHtml.value, current.session.containerId, next, model)
   }
 
   /**
@@ -1262,26 +1277,16 @@ export const createChatSession = () => {
    * of an error, so keeping it would show one that no longer applies.
    */
   const applyContainer = (current: ChatSessionState, containerId: string) => {
-    const agentId = null
-
     state.value = {
       ...current,
-      session: { ...current.session, containerId, agentId },
+      session: { ...current.session, containerId, agentId: null },
     }
 
     if (current.session.agentId) {
       void setSetting('chatAgent', '')
     }
 
-    void api?.chat
-      .saveDraft(
-        current.session.id,
-        composerHtml.value,
-        containerId,
-        agentId,
-        current.session.model,
-      )
-      .catch(() => undefined)
+    persistDraft(current.session.id, composerHtml.value, containerId, null, current.session.model)
   }
 
   /** Moves an unsent draft to another workspace; a started conversation keeps the one it was sent in. */
@@ -1374,10 +1379,7 @@ export const createChatSession = () => {
       api.chat.saveDraftImages(toId, draftImagesPayload(images)),
     ])
 
-    await Promise.all([
-      api.chat.saveDraft(fromId, '', current.session.containerId, null, null),
-      api.chat.saveDraftImages(fromId, []),
-    ])
+    await clearDraftRow(fromId, current.session.containerId)
   }
 
   const duplicate = async (untilSeq?: number) => {
@@ -1531,6 +1533,8 @@ export const createChatSession = () => {
     attachments: readonly(composerImages),
     addAttachments,
     removeAttachment,
+    clearAttachments,
+    promptAttachments,
     editing,
     open,
     adopt,

@@ -7,6 +7,7 @@ import type {
   HookView,
 } from '../../../shared/hooks/types.js'
 import type { DeepReadonly } from 'vue'
+import { useMessage } from 'pxd/composables/use-message'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { messageOf } from '../../../shared/core/guards.js'
 import { isHookHandlerComplete } from '../../../shared/hooks/fields.js'
@@ -32,7 +33,6 @@ const {
   untrustHookRoot,
 } = useHooks()
 const draft = ref<HookConfig>({ version: 1, hooks: {} })
-const localError = shallowRef('')
 const busy = shallowRef(false)
 const editorOpen = shallowRef(false)
 const editorIsNew = shallowRef(false)
@@ -97,7 +97,6 @@ const persist = async () => {
     return
   }
 
-  localError.value = ''
   busy.value = true
 
   try {
@@ -109,7 +108,7 @@ const persist = async () => {
       hydrate()
     }
   } catch (cause) {
-    localError.value = messageOf(cause)
+    useMessage(messageOf(cause), { variant: 'error' })
   } finally {
     busy.value = false
 
@@ -313,9 +312,7 @@ onMounted(() => {
         />
       </SettingRow>
 
-      <PAlert v-if="hooksError || localError" variant="error">{{
-        localError || hooksError
-      }}</PAlert>
+      <PAlert v-if="hooksError" variant="error">{{ hooksError }}</PAlert>
       <PAlert v-if="hookLastNotice" variant="warning">
         {{
           t('settings.hooks.notice', { kind: hookLastNotice.kind, message: hookLastNotice.message })

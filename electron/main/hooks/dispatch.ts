@@ -10,7 +10,7 @@ import type {
   HookResult,
 } from '../../../shared/hooks/types.js'
 import { randomUUID } from 'node:crypto'
-import { isRecord, messageOf } from '../../../shared/core/guards.js'
+import { isRecord, messageOf, stringOf } from '../../../shared/core/guards.js'
 import { compileMatcher, ifMatches, matcherMatches } from '../../../shared/hooks/config.js'
 import { mergeResults } from '../../../shared/hooks/protocol.js'
 import { hookPermissionMode } from '../../../shared/hooks/types.js'
@@ -53,8 +53,6 @@ const continueScopedEvents = new Set<HookEvent>([
   'SubagentStop',
 ])
 
-const textOf = (value: unknown) => (typeof value === 'string' ? value : undefined)
-
 type Job = {
   index: number
   group: HookMatcherGroup
@@ -77,9 +75,9 @@ const matcherFieldOf: Partial<Record<HookEvent, string>> = {
 
 const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
   const values = [
-    textOf(input.tool_name),
-    textOf(input.tool_name_raw),
-    textOf(input.pilot_tool_name),
+    stringOf(input.tool_name),
+    stringOf(input.tool_name_raw),
+    stringOf(input.pilot_tool_name),
   ].filter((value): value is string => value !== undefined)
 
   if (values.length) {
@@ -88,7 +86,7 @@ const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
 
   const field = matcherFieldOf[event]
 
-  const value = field ? textOf(input[field]) : undefined
+  const value = field ? stringOf(input[field]) : undefined
   return value ? [value] : []
 }
 
@@ -116,7 +114,7 @@ const collectJobs = (
   ctx: DispatchContext,
 ): Job[] => {
   const jobs: Job[] = []
-  const toolName = textOf(input.tool_name_raw) ?? textOf(input.tool_name) ?? ''
+  const toolName = stringOf(input.tool_name_raw) ?? stringOf(input.tool_name) ?? ''
   const args = isRecord(input.tool_input) ? input.tool_input : {}
 
   for (const group of groups) {

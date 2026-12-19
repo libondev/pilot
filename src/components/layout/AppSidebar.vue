@@ -43,6 +43,7 @@ import {
   togglePinned,
   useSidebarTree,
 } from '../../composables/layout/use-sidebar-tree.js'
+import { useFileDrop } from '../../composables/use-file-drop.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import SidebarNodeSuffix from './SidebarNodeSuffix.vue'
@@ -123,40 +124,6 @@ const addContainer = async (kind: 'folder' | 'workspace') => {
   }
 }
 
-// A depth rather than a flag: every child the pointer crosses sends its own enter and leave.
-const dragDepth = shallowRef(0)
-const dragActive = computed(() => dragDepth.value > 0)
-
-const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes('Files') === true
-
-const onDragEnter = (event: DragEvent) => {
-  if (!isFileDrag(event)) {
-    return
-  }
-
-  event.preventDefault()
-  dragDepth.value += 1
-}
-
-const onDragOver = (event: DragEvent) => {
-  if (!isFileDrag(event)) {
-    return
-  }
-
-  // A drop only fires over a target that cancelled the drag
-  event.preventDefault()
-
-  if (event.dataTransfer) {
-    event.dataTransfer.dropEffect = 'copy'
-  }
-}
-
-const onDragLeave = (event: DragEvent) => {
-  if (isFileDrag(event)) {
-    dragDepth.value = Math.max(0, dragDepth.value - 1)
-  }
-}
-
 // Only a folder or a workspace file is handed over: the main process would refuse the rest one by one.
 const droppedPaths = (event: DragEvent) =>
   Array.from(event.dataTransfer?.items ?? []).flatMap((item) => {
@@ -173,26 +140,20 @@ const droppedPaths = (event: DragEvent) =>
     return path && (folder || isWorkspaceFile(file.name)) ? [path] : []
   })
 
-const onDrop = async (event: DragEvent) => {
-  dragDepth.value = 0
+const { dragActive, onDragEnter, onDragOver, onDragLeave, onDrop } = useFileDrop({
+  onDrop: async (event) => {
+    let opened: ChatContainer | null = null
 
-  if (!isFileDrag(event)) {
-    return
-  }
+    for (const path of droppedPaths(event)) {
+      const container = await openChatContainerAt(path)
+      opened ??= container
+    }
 
-  event.preventDefault()
-
-  let opened: ChatContainer | null = null
-
-  for (const path of droppedPaths(event)) {
-    const container = await openChatContainerAt(path)
-    opened ??= container
-  }
-
-  if (opened) {
-    revealContainer(opened)
-  }
-}
+    if (opened) {
+      revealContainer(opened)
+    }
+  },
+})
 
 type RemovingTarget = { kind: 'workspace' | 'session'; id: string }
 
@@ -454,7 +415,7 @@ const confirmMenu = () => {
     @dragleave="onDragLeave"
     @drop="onDrop"
   >
-    <div class="border-b p-2 flex flex-col gap-1">
+    <div class="px-2 pbs-2 flex flex-col gap-1">
       <PLinkButton
         full-width
         variant="ghost"
@@ -494,7 +455,7 @@ const confirmMenu = () => {
       </PLinkButton>
     </div>
 
-    <div class="flex items-center gap-0.5 px-2 pbs-2">
+    <div class="flex items-center gap-0.5 px-2">
       <span class="text-[13px] flex-1 text-foreground-secondary">{{ $t('chat.workspace') }}</span>
 
       <PButton

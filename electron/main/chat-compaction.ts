@@ -16,6 +16,7 @@ import type {
   Message,
   Model,
   Models,
+  Tool,
   Usage,
   UserMessage,
 } from '@earendil-works/pi-ai'
@@ -36,6 +37,7 @@ import {
   providerHeaderOverride,
 } from '../../shared/providers/model-runtime.js'
 import {
+  declaredToolsOf,
   messagesOfTranscript,
   promptMessageOf,
   replyFallbackOf,
@@ -80,10 +82,14 @@ const readOptionsOf = (
   stripThinking: false,
 })
 
+type ToolEvent = { seq: number; tool: Tool }
+
 type Replay = {
   messages: Message[]
   /** Estimated tokens each stored message contributes, keyed by its seq. */
   tokensBySeq: Map<number, number>
+  /** Tool declarations carried by stored transcript events, in seq order. */
+  toolEvents: ToolEvent[]
 }
 
 /** Messages in a seq range, plus each stored message's share of the estimate: a cut needs no replay. */
@@ -96,6 +102,7 @@ const transcriptFrom = (
 ): Replay => {
   const messages: Message[] = []
   const tokensBySeq = new Map<number, number>()
+  const toolEvents: ToolEvent[] = []
   const stored = transcriptsOf(session.id)
   const read = readOptionsOf(provider, options)
   // The reply that just ended, whose pictures the prompt after it sends back
@@ -122,6 +129,14 @@ const transcriptFrom = (
       replayed = replyFallbackOf(message, provider, session.model.modelId)
     }
 
+    for (const entry of replayed) {
+      if (entry.role === 'system' && entry.toolsAdded) {
+        for (const tool of entry.toolsAdded) {
+          toolEvents.push({ seq: message.seq, tool })
+        }
+      }
+    }
+
     returned =
       message.role === 'assistant'
         ? { messageId: message.id, parts: outputImagePartsOf(message) }
@@ -134,7 +149,7 @@ const transcriptFrom = (
     messages.push(...replayed)
   }
 
-  return { messages, tokensBySeq }
+  return { messages, tokensBySeq, toolEvents }
 }
 
 /**
@@ -183,6 +198,41 @@ export const modelReadsImages = (provider: ModelProvider, modelId: string) => {
   return (declared?.length ? declared : defaultModelInput).includes('image')
 }
 
+/** The declarations the newest segment folded history left in force. */
+const boundaryToolsOf = (compaction: ChatContextCompaction | undefined): readonly Tool[] =>
+  compaction?.segments.at(-1)?.tools ?? []
+
+/**
+ * A compaction boundary re-declares the tools the summarized messages had loaded: the cut replaced
+ * the messages that carried them, not the machine state they left behind. The timestamp comes from
+ * the stored chain, so the bytes stay identical between turns.
+ */
+const boundaryToolsMessage = (tools: readonly Tool[], timestamp: number): Message[] =>
+  tools.length ? [{ role: 'system', content: '', toolsAdded: [...tools], timestamp }] : []
+
+/** The effective declarations after applying the loaded events up to `upToSeq`. */
+const toolsAt = (base: readonly Tool[], events: readonly ToolEvent[], upToSeq: number): Tool[] => {
+  const tools = new Map<string, Tool>(base.map((tool) => [tool.name, tool]))
+
+  for (const event of events) {
+    if (event.seq <= upToSeq) {
+      tools.set(event.tool.name, event.tool)
+    }
+  }
+
+  return [...tools.values()]
+}
+
+const toolsMessageTokens = (tools: readonly Tool[]) =>
+  tools.length
+    ? estimateMessageTokens({
+        role: 'system',
+        content: '',
+        toolsAdded: [...tools],
+        timestamp: 0,
+      })
+    : 0
+
 /**
  * `pruneBefore` is the stored prune boundary: everything at or below it replays its tool output as a
  * placeholder. Passing the stored value keeps a long conversation's prompt byte-identical per turn.
@@ -200,7 +250,15 @@ export const contextMessages = (
   })
   const messages = repairUnansweredPrompts(replay.messages, provider, session.model.modelId)
 
-  return compaction ? [summaryMessage(compaction), ...messages] : messages
+  if (!compaction) {
+    return messages
+  }
+
+  return [
+    summaryMessage(compaction),
+    ...boundaryToolsMessage(boundaryToolsOf(compaction), Date.parse(compaction.compactedAt) || 0),
+    ...messages,
+  ]
 }
 
 export type FixedTokens = {
@@ -244,6 +302,8 @@ type CutInput = {
   budget: ContextBudget
   /** What the summaries will cost after the cut: the chain that stays, plus the new segment. */
   summaryTokens: number
+  /** Token cost of the tool declarations a compaction boundary at `cutSeq` would carry. */
+  snapshotTokensAt: (cutSeq: number) => number
   estimateBefore: number
 }
 
@@ -277,9 +337,13 @@ const retainedTokens = (
   return total
 }
 
-/** The context a summary leaves behind: fixed prefix, summary, retained messages. */
-const afterCutTokens = (fixed: FixedTokens, summaryTokens: number, retained: number) =>
-  fixed.systemPrompt + fixed.tools + summaryTokens + retained
+/** The context a summary leaves behind: fixed prefix, summary, boundary tools, retained messages. */
+const afterCutTokens = (
+  fixed: FixedTokens,
+  summaryTokens: number,
+  snapshotTokens: number,
+  retained: number,
+) => fixed.systemPrompt + fixed.tools + summaryTokens + snapshotTokens + retained
 
 /**
  * Where to cut, in whole stored messages. The current turn and the newest finished turn are always
@@ -290,11 +354,27 @@ const afterCutTokens = (fixed: FixedTokens, summaryTokens: number, retained: num
  * would not pay for itself.
  */
 const planCut = (input: CutInput): CutPlan | null => {
-  const { messages, tokensBySeq, compactedSeq, fixed, budget, summaryTokens, estimateBefore } =
-    input
+  const {
+    messages,
+    tokensBySeq,
+    compactedSeq,
+    fixed,
+    budget,
+    summaryTokens,
+    snapshotTokensAt,
+    estimateBefore,
+  } = input
   const starts = turnStarts(messages)
-  const price = (fromIndex: number) =>
-    afterCutTokens(fixed, summaryTokens, retainedTokens(messages, tokensBySeq, fromIndex))
+  const price = (fromIndex: number) => {
+    const cutSeq = messages[fromIndex - 1].seq
+
+    return afterCutTokens(
+      fixed,
+      summaryTokens,
+      snapshotTokensAt(cutSeq),
+      retainedTokens(messages, tokensBySeq, fromIndex),
+    )
+  }
 
   // The newest turn with a complete reply; a pending prompt of a just-started run sits after it, so
   // the same cut keeps that too
@@ -351,6 +431,7 @@ const estimateAfterCompaction = (
   messages: readonly ChatMessage[],
   compaction: ChatContextCompaction,
   fixed: FixedTokens,
+  snapshotTokens: number,
 ) => {
   let retained = 0
 
@@ -360,7 +441,12 @@ const estimateAfterCompaction = (
     }
   }
 
-  return afterCutTokens(fixed, estimateMessageTokens(summaryMessage(compaction)), retained)
+  return afterCutTokens(
+    fixed,
+    estimateMessageTokens(summaryMessage(compaction)),
+    snapshotTokens,
+    retained,
+  )
 }
 
 // --- summary -------------------------------------------------------------------------------------
@@ -437,7 +523,14 @@ const hasToolCall = (message: AssistantMessage) =>
 type CompactionFailure = 'aborted' | 'error' | 'length' | 'empty' | 'toolCall' | 'overflow'
 
 type SummaryRun =
-  | { text: string; usage: Usage | undefined; attempts: number; cutSeq: number }
+  | {
+      text: string
+      usage: Usage | undefined
+      attempts: number
+      cutSeq: number
+      /** Declarations in force at `cutSeq`, kept so a later replay still sees them. */
+      tools: Tool[]
+    }
   | { failed: CompactionFailure; detail?: string }
 
 /** One summary request: the run's own prefix up to `cutSeq`, plus an instruction as the last message. */
@@ -543,7 +636,9 @@ const runSummary = async (
       const text = unwrapSummary(contentText(result.content))
 
       // The point has to be the range the model actually summarised, which a shortened retry moved
-      return text ? { text, usage: result.usage, attempts, cutSeq } : { failed: 'empty' }
+      return text
+        ? { text, usage: result.usage, attempts, cutSeq, tools: declaredToolsOf(messages) }
+        : { failed: 'empty' }
     }
 
     // A stray tool call costs one retry; the prefix, including tool declarations, stays unchanged
@@ -572,6 +667,9 @@ const runSummary = async (
     const estimateAfter = afterCutTokens(
       input.fixed,
       plan.summaryTokens,
+      toolsMessageTokens(
+        toolsAt(boundaryToolsOf(session.compaction), shorterReplay.toolEvents, shorter),
+      ),
       [...shorterReplay.tokensBySeq.values()].reduce((total, value) => total + value, 0),
     )
 
@@ -590,7 +688,7 @@ export type CompactionResult =
   | { status: 'noop'; reason: 'no-cut' | 'no-reduction' }
   | { status: 'failed'; reason: CompactionFailure; detail?: string }
 
-type CompactionInput = {
+export type CompactionInput = {
   session: ChatSession
   provider: ModelProvider
   models: Models
@@ -629,6 +727,9 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
 
   // What the chain costs today; the new segment is paid on top of it
   const { mode, summaryTokens } = summaryPlanOf(compaction, budget)
+  const baseTools = boundaryToolsOf(compaction)
+  const snapshotTokensAt = (cutSeq: number) =>
+    toolsMessageTokens(toolsAt(baseTools, replay.toolEvents, cutSeq))
   const plan = planCut({
     messages: session.messages,
     tokensBySeq: replay.tokensBySeq,
@@ -636,6 +737,7 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
     fixed: input.fixed,
     budget,
     summaryTokens,
+    snapshotTokensAt,
     estimateBefore: input.estimateBefore,
   })
 
@@ -667,6 +769,7 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
     summary: summary.text,
     coveredSeq: summary.cutSeq,
     createdAt: new Date().toISOString(),
+    tools: summary.tools,
   }
   const segments = chainAfter(compaction, segment, mode)
 
@@ -681,6 +784,7 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
     session.messages,
     next,
     input.fixed,
+    toolsMessageTokens(summary.tools),
   )
 
   // Re-measured on the real text: a summary that came back too long must not move the point

@@ -7,6 +7,7 @@ const sessions = ref(
     const createdAt = new Date(2026, 11, 15 - index, 12).toISOString()
     return {
       id: String(index),
+      containerId: 'default',
       title: '',
       createdAt,
       updatedAt: createdAt,

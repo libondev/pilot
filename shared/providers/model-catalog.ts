@@ -1,3 +1,6 @@
+// oxlint-disable-next-line typescript/triple-slash-reference -- per-file type checks do not load tsconfig ambient declarations
+/// <reference path="./virtual-catalog.d.ts" />
+
 import type { ChatThinkingLevel } from '../chat/chat.js'
 import { chatThinkingLevels } from '../chat/chat.js'
 import { isRecord } from '../core/guards.js'

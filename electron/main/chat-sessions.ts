@@ -48,8 +48,7 @@ import {
   readChatMessage,
   readChatSession,
   readMessageImage,
-  readSessionSystemPrompt,
-  readSessionToolNames,
+  readSessionPromptParts,
   addMessageUsage,
   readToolImages,
   replaceToolImages,
@@ -85,7 +84,6 @@ import {
 } from '../../shared/chat/chat.js'
 import { readDraftImages, writeDraftImages } from '../../shared/chat/draft-images.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
-import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { isBase64 } from '../../shared/core/image-bytes.js'
@@ -138,7 +136,7 @@ import {
 import { usageOverview } from './chat-usage.js'
 import { applyRollback, collectSnapshots, planRollback, turnBefore } from './checkpoints.js'
 import { credentialStore, withCredentialError } from './credentials.js'
-import { defaultWorkspacePath } from './default-workspace.js'
+import { workspaceRootsOf } from './default-workspace.js'
 import { pickPaths, pickSavePath } from './dialogs.js'
 import { copyChatImage, saveChatImage } from './downloads.js'
 import { dispatch } from './hooks/dispatch.js'
@@ -149,7 +147,6 @@ import { readMessageThumb } from './image-thumbs.js'
 import { forgetInstructionAnnouncements } from './instructions.js'
 import { logError, logInfo, logWarn } from './log.js'
 import { promptSkills } from './system-prompt.js'
-import { forgetLoadedTools } from './tools/index.js'
 import { createPathResolver } from './tools/paths.js'
 
 /**
@@ -165,25 +162,25 @@ const readSession = (id: string): ChatSession | undefined => {
   }
 }
 
-/** The folders a conversation runs in: its container's roots, or the default workspace. */
-const workspaceRootsOf = (containerId: string | undefined): NamedRoot[] =>
-  namedRootsOrHome(
-    listChatContainers().find((entry) => entry.id === containerId)?.roots ?? [],
-    defaultWorkspacePath(),
+const emitSessionEnd = (id: string, reason: 'clear' | 'other', roots: readonly NamedRoot[]) =>
+  emitHookEvent(
+    'SessionEnd',
+    { hook_event_name: 'SessionEnd', reason },
+    { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
   )
 
 /** What the conversation's next request carries as its fixed prefix, without building it. */
 const promptInfoOf = (id: string): ChatPromptInfo | null => {
-  if (!readSession(id)) {
+  const parts = readSessionPromptParts(id)
+
+  if (!parts) {
     return null
   }
 
-  const systemPrompt = readSessionSystemPrompt(id)
-
   return {
-    systemPrompt,
-    tools: readSessionToolNames(id) ?? [],
-    skills: promptSkills(systemPrompt),
+    systemPrompt: parts.systemPrompt,
+    tools: parts.toolNames ?? [],
+    skills: promptSkills(parts.systemPrompt),
   }
 }
 
@@ -338,6 +335,13 @@ const asDisplay = (value: unknown, prompt: string) => {
   const display = value.trim()
 
   return display && display !== prompt ? display : undefined
+}
+
+const readPrompt = (text: unknown, images: unknown, display?: unknown) => {
+  const attached = asImages(images)
+  const body = asPrompt(text, attached.length > 0)
+
+  return { attached, body, shown: asDisplay(display, body) }
 }
 
 /** From the renderer's clipboard, so validated here: an endpoint rejects a bad or oversized one late. */
@@ -721,6 +725,25 @@ const withRunClaim = async <T>(id: string, start: (run: ChatRun) => Promise<T>):
   }
 }
 
+const beginClaimedRun = async (options: {
+  id: string
+  run: ChatRun
+  model: ChatModelRef
+  transcript: 'append' | 'reset'
+  begin: (runId: string) => void
+}): Promise<ChatSessionState> => {
+  const { providers, provider } = await assertModel(options.model)
+  const runId = randomUUID()
+
+  try {
+    options.begin(runId)
+  } catch (error) {
+    throw failedFrom(error)
+  }
+
+  return beginTurn(load(options.id), runId, options.run, providers, provider, options.transcript)
+}
+
 const submitHooks = async (id: string, prompt: string): Promise<string> => {
   const session = readSession(id)
   const roots = workspaceRootsOf(session?.containerId)
@@ -756,9 +779,7 @@ const send = async (
   images: unknown,
   display?: unknown,
 ): Promise<ChatSessionState> => {
-  const attached = asImages(images)
-  const body = asPrompt(text, attached.length > 0)
-  const shown = asDisplay(display, body)
+  const { attached, body, shown } = readPrompt(text, images, display)
 
   return withRunClaim(id, async (run) => {
     const session = load(id)
@@ -768,25 +789,23 @@ const send = async (
       run.hookContext.push(hookContext)
     }
 
-    const { providers, provider } = await assertModel(session.model)
-    const runId = randomUUID()
-
-    try {
-      // The prompt and the lease are one transaction: a crash leaves a recoverable run, not a question
-      beginRun({
-        sessionId: id,
-        runId,
-        owner: instanceId(),
-        replyId: randomUUID(),
-        prompt: body,
-        ...(shown ? { display: shown } : {}),
-        images: attached,
-      })
-    } catch (error) {
-      throw failedFrom(error)
-    }
-
-    return beginTurn(load(id), runId, run, providers, provider, 'append')
+    return beginClaimedRun({
+      id,
+      run,
+      model: session.model,
+      transcript: 'append',
+      begin: (runId) =>
+        // The prompt and the lease are one transaction: a crash leaves a recoverable run, not a question
+        beginRun({
+          sessionId: id,
+          runId,
+          owner: instanceId(),
+          replyId: randomUUID(),
+          prompt: body,
+          ...(shown ? { display: shown } : {}),
+          images: attached,
+        }),
+    })
   })
 }
 
@@ -815,9 +834,7 @@ const drainSessionQueue = async (id: string) => {
 
 /** A prompt sent while the run streams: queued for its end, or started at once if it already ended. */
 const enqueue = async (id: string, text: unknown, images: unknown, display: unknown) => {
-  const attached = asImages(images)
-  const body = asPrompt(text, attached.length > 0)
-  const shown = asDisplay(display, body)
+  const { attached, body, shown } = readPrompt(text, images, display)
 
   if (!isBusy(id)) {
     await send(id, body, attached, shown)
@@ -841,9 +858,7 @@ const interject = async (
   images: unknown,
   display: unknown,
 ): Promise<boolean> => {
-  const attached = asImages(images)
-  const body = asPrompt(text, attached.length > 0)
-  const shown = asDisplay(display, body)
+  const { attached, body, shown } = readPrompt(text, images, display)
 
   if (!isBusy(id)) {
     await send(id, body, attached, shown)
@@ -949,9 +964,7 @@ const start = async (
   images: unknown,
   display?: unknown,
 ): Promise<ChatSessionState> => {
-  const attached = asImages(images)
-  const body = asPrompt(text, attached.length > 0)
-  const shown = asDisplay(display, body)
+  const { attached, body, shown } = readPrompt(text, images, display)
   const roots = workspaceRootsOf(containerId)
   // A file deleted between the pick and the send falls back to the built-in behaviour
   const agent = asAgentId(agentId, roots)
@@ -969,28 +982,27 @@ const start = async (
 
     const ref = asModelRef(model)
     const level = asEffort(effort)
-    const { providers, provider } = await assertModel(ref)
-    const runId = randomUUID()
 
-    try {
-      startSession({
-        id,
-        containerId,
-        agentId: agent,
-        model: ref,
-        effort: level,
-        runId,
-        owner: instanceId(),
-        replyId: randomUUID(),
-        prompt: body,
-        ...(shown ? { display: shown } : {}),
-        images: attached,
-      })
-    } catch (error) {
-      throw failedFrom(error)
-    }
-
-    return beginTurn(load(id), runId, run, providers, provider, 'append')
+    return beginClaimedRun({
+      id,
+      run,
+      model: ref,
+      transcript: 'append',
+      begin: (runId) =>
+        startSession({
+          id,
+          containerId,
+          agentId: agent,
+          model: ref,
+          effort: level,
+          runId,
+          owner: instanceId(),
+          replyId: randomUUID(),
+          prompt: body,
+          ...(shown ? { display: shown } : {}),
+          images: attached,
+        }),
+    })
   })
 }
 
@@ -1001,18 +1013,15 @@ const regenerate = async (id: string): Promise<ChatSessionState> => {
 
   const session = load(id)
 
-  return withRunClaim(id, async (run) => {
-    const { providers, provider } = await assertModel(session.model)
-    const runId = randomUUID()
-
-    try {
-      beginRegenerateRun({ sessionId: id, runId, owner: instanceId() })
-    } catch (error) {
-      throw failedFrom(error)
-    }
-
-    return beginTurn(load(id), runId, run, providers, provider, 'reset')
-  })
+  return withRunClaim(id, async (run) =>
+    beginClaimedRun({
+      id,
+      run,
+      model: session.model,
+      transcript: 'reset',
+      begin: (runId) => beginRegenerateRun({ sessionId: id, runId, owner: instanceId() }),
+    }),
+  )
 }
 
 const continueReply = async (id: string): Promise<ChatSessionState> => {
@@ -1022,36 +1031,34 @@ const continueReply = async (id: string): Promise<ChatSessionState> => {
 
   const session = load(id)
 
-  return withRunClaim(id, async (run) => {
-    const { providers, provider } = await assertModel(session.model)
-    const runId = randomUUID()
-    let begun: Awaited<ReturnType<typeof beginContinueRun>>
+  return withRunClaim(id, async (run) =>
+    beginClaimedRun({
+      id,
+      run,
+      model: session.model,
+      transcript: 'append',
+      begin: (runId) => {
+        const begun = beginContinueRun({ sessionId: id, runId, owner: instanceId() })
 
-    try {
-      begun = beginContinueRun({ sessionId: id, runId, owner: instanceId() })
-    } catch (error) {
-      throw failedFrom(error)
-    }
+        // The row is already on screen, so the run appends to its parts; follow-ups of the answer that
+        // just ended are dropped before the new text lands.
+        run.parts = begun.parts.filter((part) => part.type !== 'suggestions')
+        run.continuing = true
 
-    // The row is already on screen, so the run appends to its parts; follow-ups of the answer that just
-    // ended are dropped before the new text lands.
-    run.parts = begun.parts.filter((part) => part.type !== 'suggestions')
-    run.continuing = true
+        if (begun.usage) {
+          run.resumeUsage = begun.usage
+        }
 
-    if (begun.usage) {
-      run.resumeUsage = begun.usage
-    }
+        if (begun.responseMs) {
+          run.resumeResponseMs = begun.responseMs
+        }
 
-    if (begun.responseMs) {
-      run.resumeResponseMs = begun.responseMs
-    }
-
-    if (begun.durationMs !== undefined) {
-      run.resumeDurationMs = begun.durationMs
-    }
-
-    return beginTurn(load(id), runId, run, providers, provider, 'append')
-  })
+        if (begun.durationMs !== undefined) {
+          run.resumeDurationMs = begun.durationMs
+        }
+      },
+    }),
+  )
 }
 
 const switchVariant = (id: string, messageId: string, direction: unknown): ChatSessionState => {
@@ -1093,8 +1100,6 @@ const refreshContext = (id: string) => {
     throw failedFrom(error)
   }
 
-  // The frozen tool list is gone, so what lazy loading remembered no longer matches it
-  forgetLoadedTools(id)
   clearSessionHooks(id)
   resetSessionStart(id)
   closeTabsOfSession(id)
@@ -1102,11 +1107,7 @@ const refreshContext = (id: string) => {
   const roots = workspaceRootsOf(session.containerId)
 
   forgetInstructionAnnouncements(id)
-  emitHookEvent(
-    'SessionEnd',
-    { hook_event_name: 'SessionEnd', reason: 'clear' },
-    { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
-  )
+  emitSessionEnd(id, 'clear', roots)
 }
 
 const editResend = async (
@@ -1116,7 +1117,7 @@ const editResend = async (
   images: unknown,
   display?: unknown,
 ): Promise<ChatSessionState> => {
-  const attached = asImages(images)
+  const { attached, body, shown } = readPrompt(text, images, display)
 
   if (isBusy(id)) {
     throw new AppError('chat.busy')
@@ -1124,30 +1125,26 @@ const editResend = async (
 
   const session = load(id)
 
-  return withRunClaim(id, async (run) => {
-    const { providers, provider } = await assertModel(session.model)
-    const runId = randomUUID()
-    const body = asPrompt(text, attached.length > 0)
-    const shown = asDisplay(display, body)
-
-    try {
-      beginEditRun({
-        sessionId: id,
-        messageId,
-        runId,
-        owner: instanceId(),
-        replyId: randomUUID(),
-        // The box holds the prompt's own images too, so the edit replaces the row's parts with these
-        text: body,
-        ...(shown ? { display: shown } : {}),
-        images: attached,
-      })
-    } catch (error) {
-      throw failedFrom(error)
-    }
-
-    return beginTurn(load(id), runId, run, providers, provider, 'reset')
-  })
+  return withRunClaim(id, async (run) =>
+    beginClaimedRun({
+      id,
+      run,
+      model: session.model,
+      transcript: 'reset',
+      begin: (runId) =>
+        beginEditRun({
+          sessionId: id,
+          messageId,
+          runId,
+          owner: instanceId(),
+          replyId: randomUUID(),
+          // The box holds the prompt's own images too, so the edit replaces the row's parts with these
+          text: body,
+          ...(shown ? { display: shown } : {}),
+          images: attached,
+        }),
+    }),
+  )
 }
 
 /**
@@ -1307,7 +1304,7 @@ const isChatArchive = (value: unknown): value is ChatArchive => {
     typeof session.title !== 'string' ||
     typeof session.providerId !== 'string' ||
     typeof session.modelId !== 'string' ||
-    typeof session.effort !== 'string' ||
+    !isChatEffortLevel(session.effort) ||
     (session.agentId !== undefined && typeof session.agentId !== 'string') ||
     (session.agentTools !== undefined && typeof session.agentTools !== 'string') ||
     !Array.isArray(archive.messages) ||
@@ -1845,11 +1842,7 @@ export const registerChatSessions = () => {
 
     forgetInstructionAnnouncements(id)
     closeTabsOfSession(id)
-    emitHookEvent(
-      'SessionEnd',
-      { hook_event_name: 'SessionEnd', reason: 'other' },
-      { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
-    )
+    emitSessionEnd(id, 'other', roots)
     broadcastSessions()
   })
 
@@ -1889,11 +1882,7 @@ export const registerChatSessions = () => {
     } catch (error) {
       logError('chat', 'failed to release provider resources', error)
     }
-    emitHookEvent(
-      'SessionEnd',
-      { hook_event_name: 'SessionEnd', reason: 'other' },
-      { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
-    )
+    emitSessionEnd(id, 'other', roots)
     broadcastSessions()
   })
 }

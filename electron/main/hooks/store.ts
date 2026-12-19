@@ -173,23 +173,23 @@ export const registerStore = () => globalStore.subscribe(() => broadcastState())
 
 export const reloadUserHooks = () => globalStore.reload()
 
-export const trustRoot = (root: string) => {
-  const trusted = new Set(trustedRoots())
-  trusted.add(normalizeRoot(root))
-  writeSettings({ [settingsKeys.hooks.trustedWorkspaces]: [...trusted] })
+const setTrustedRoots = (roots: Iterable<string>) => {
+  writeSettings({ [settingsKeys.hooks.trustedWorkspaces]: [...roots] })
   // Skill frontmatter hooks are registered once per session: trust has to be able to redo that
   untrustedChecks.clear()
   clearSessionHookEntries()
   broadcastState()
 }
 
+export const trustRoot = (root: string) => {
+  const trusted = new Set(trustedRoots())
+  trusted.add(normalizeRoot(root))
+  setTrustedRoots(trusted)
+}
+
 export const untrustRoot = (root: string) => {
   const normalized = normalizeRoot(root)
-  const trusted = trustedRoots().filter((entry) => entry !== normalized)
-  writeSettings({ [settingsKeys.hooks.trustedWorkspaces]: trusted })
-  untrustedChecks.clear()
-  clearSessionHookEntries()
-  broadcastState()
+  setTrustedRoots(trustedRoots().filter((entry) => entry !== normalized))
 }
 
 export const untrustedWithHooks = (incoming: readonly string[]): string[] => {

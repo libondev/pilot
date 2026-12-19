@@ -2,7 +2,9 @@
 import type { ChatUsageOverview } from '../../../shared/chat/chat.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import PActiveGraph from 'pxd/components/active-graph'
-import { computed, onMounted, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { containerOf } from '../../composables/chat/state.js'
+import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import PanelToolbar from './PanelToolbar.vue'
@@ -12,6 +14,13 @@ defineProps<{ target: PanelTarget }>()
 
 const { t, n } = useI18n()
 const { panel } = usePanesContext()
+const containerName = useContainerName()
+
+const workspaceNameOf = (containerId: string) => {
+  const container = containerOf(containerId)
+
+  return container ? containerName(container) : ''
+}
 
 const loading = shallowRef(false)
 const failure = shallowRef('')
@@ -26,20 +35,32 @@ const rangeOptions = computed(() => [
   { label: t('rightPanel.usage.range.180d'), value: '180d' },
 ])
 
+let loadGeneration = 0
+
 const load = async () => {
   if (!electronApi?.chat?.usageOverview) {
     return
   }
 
+  const generation = ++loadGeneration
+
   loading.value = true
   failure.value = ''
 
   try {
-    data.value = await electronApi.chat.usageOverview()
+    const next = await electronApi.chat.usageOverview()
+
+    if (generation === loadGeneration) {
+      data.value = next
+    }
   } catch (error) {
-    failure.value = error instanceof Error ? error.message : String(error)
+    if (generation === loadGeneration) {
+      failure.value = error instanceof Error ? error.message : String(error)
+    }
   } finally {
-    loading.value = false
+    if (generation === loadGeneration) {
+      loading.value = false
+    }
   }
 }
 
@@ -108,7 +129,19 @@ const openSession = (id: string, title: string) => {
   panel.open({ kind: 'context', sessionId: id, title: title || t('chat.untitled') })
 }
 
-onMounted(load)
+let releaseCatalog: (() => void) | undefined
+
+onMounted(() => {
+  void load()
+
+  releaseCatalog = electronApi?.models.onCatalogUpdated(() => {
+    void load()
+  })
+})
+
+onBeforeUnmount(() => {
+  releaseCatalog?.()
+})
 </script>
 
 <template>
@@ -201,10 +234,16 @@ onMounted(load)
               </span>
               <button
                 type="button"
-                class="min-w-0 text-sm flex-1 truncate text-left outline-none self-focus-ring cursor-pointer"
+                class="min-w-0 flex-1 flex flex-col text-left outline-none self-focus-ring cursor-pointer"
                 :title="entry.title"
               >
-                {{ entry.title || t('chat.untitled') }}
+                <span class="truncate text-sm">{{ entry.title || t('chat.untitled') }}</span>
+                <span
+                  v-if="workspaceNameOf(entry.containerId)"
+                  class="truncate text-foreground-secondary"
+                >
+                  {{ workspaceNameOf(entry.containerId) }}
+                </span>
               </button>
               <ITablerArchive
                 v-if="entry.archived"

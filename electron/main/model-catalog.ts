@@ -31,6 +31,26 @@ let builtin: Promise<ModelCatalogPayload> | undefined
 let userAgent = 'Pilot (+https://github.com/libondev/pilot)'
 let inFlight: Promise<RefreshOutcome> | undefined
 let lastRefreshAttempt = 0
+const catalogListeners = new Set<() => void>()
+
+/** Runs after an on-miss refresh replaces the local copy; returns the unsubscribe. */
+export const onModelCatalogUpdated = (listener: () => void) => {
+  catalogListeners.add(listener)
+
+  return () => {
+    catalogListeners.delete(listener)
+  }
+}
+
+const announceCatalogUpdated = () => {
+  for (const listener of catalogListeners) {
+    try {
+      listener()
+    } catch (error) {
+      logWarn('models', 'a model catalog update listener failed', messageOf(error))
+    }
+  }
+}
 
 const readCache = () => {
   if (!cacheLoaded) {
@@ -88,6 +108,7 @@ const check = async (): Promise<RefreshOutcome> => {
     logInfo('models', 'the model catalog was refreshed', {
       models: Object.keys(payload.models).length,
     })
+    announceCatalogUpdated()
     return 'updated'
   } catch (error) {
     logWarn('models', 'the model catalog could not be refreshed', messageOf(error))

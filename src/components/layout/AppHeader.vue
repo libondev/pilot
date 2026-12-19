@@ -110,7 +110,7 @@ onMounted(syncChromeColors)
       <ITablerLayoutSidebarRight v-else />
     </PButton>
 
-    <PThemeSwitcher variant="ghost" data-press-ok @toggle="syncChromeColors" />
+    <PThemeSwitcher variant="ghost" data-press-ok @change="syncChromeColors" />
   </header>
 </template>
 

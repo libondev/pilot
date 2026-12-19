@@ -7,15 +7,15 @@ import type {
 import { computed, shallowRef, watch } from 'vue'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 
-/** Reads its own preview; the page only learns the outcome. */
 const props = defineProps<{
   /** The prompt to rewind to; `null` keeps the dialog closed. */
-  target: { id: string; content: string } | null
+  target: { id: string; preview: ChatRollbackPreview | null } | null
 }>()
 
 const emit = defineEmits<{
   close: []
   applied: [outcome: ChatRollbackOutcome, restore: ChatRollbackRestore]
+  messages: []
 }>()
 
 const { t } = useI18n()
@@ -37,26 +37,11 @@ const summary = computed(() =>
   }),
 )
 
-// A preview is an explanation, not a prerequisite: a failed read still leaves the plain rollback
-let previewToken = 0
-
 watch(
-  () => props.target?.id,
-  async (id) => {
-    const token = (previewToken += 1)
-    preview.value = null
+  () => props.target,
+  (target) => {
+    preview.value = target?.preview ?? null
     confirmed.value = false
-
-    if (!id) {
-      return
-    }
-
-    const next = await chat.previewRollback(id)
-
-    // The user may have picked another message while this read was in flight
-    if (token === previewToken) {
-      preview.value = next
-    }
   },
   { immediate: true },
 )
@@ -134,7 +119,7 @@ const apply = async (restore: ChatRollbackRestore) => {
         <PButton
           :variant="canRestoreFiles ? undefined : 'primary'"
           :disabled="rollingBack"
-          @click="apply('conversation')"
+          @click="emit('messages')"
         >
           {{ t('chat.rollbackConfirm.conversation') }}
         </PButton>

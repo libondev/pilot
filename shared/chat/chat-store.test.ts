@@ -349,8 +349,13 @@ it('round-trips a summary chain and refuses to move the point back', () => {
   const id = start()
   const chain = {
     segments: [
-      { summary: 'Earliest facts.', coveredSeq: 2, createdAt: '2026-01-01T00:00:00.000Z' },
-      { summary: 'Later work.', coveredSeq: 4, createdAt: '2026-01-02T00:00:00.000Z' },
+      {
+        summary: 'Earliest facts.',
+        coveredSeq: 2,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        tools: [],
+      },
+      { summary: 'Later work.', coveredSeq: 4, createdAt: '2026-01-02T00:00:00.000Z', tools: [] },
     ],
     compactedSeq: 4,
     compactedAt: '2026-01-02T00:00:00.000Z',
@@ -505,9 +510,9 @@ const replyRow = (messageId: string) =>
     .get(messageId) as { finished: number; interrupted: number } | undefined
 
 const leaseRow = (runId: string) =>
-  chatDatabase()
-    .prepare('select owner, ended_at from runs where id = ?')
-    .get(runId) as { owner: string; ended_at: string | null } | undefined
+  chatDatabase().prepare('select owner, ended_at from runs where id = ?').get(runId) as
+    | { owner: string; ended_at: string | null }
+    | undefined
 
 const errorOf = (work: () => unknown) => {
   try {
@@ -588,7 +593,9 @@ it('refuses a prompt, rollback or context refresh while another instance runs th
 
     expect(busy).toBeInstanceOf(AppError)
     expect((busy as AppError).code).toBe('chat.busy')
-    expect(errorOf(() => switchReplyVariant({ sessionId: id, messageId: replyId, direction: 1 }))).toBeInstanceOf(AppError)
+    expect(
+      errorOf(() => switchReplyVariant({ sessionId: id, messageId: replyId, direction: 1 })),
+    ).toBeInstanceOf(AppError)
     expect(errorOf(() => clearSessionFrozenContext(id))).toBeInstanceOf(AppError)
     expect(errorOf(() => assertSessionIdle(id))).toBeInstanceOf(AppError)
     expect(replyRow(replyId)).toEqual({ finished: 0, interrupted: 0 })

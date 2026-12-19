@@ -20,6 +20,7 @@ import { providerFetch } from '../provider-fetch.js'
 import { currentSettings } from '../settings-store.js'
 import { runExplore } from '../subagent.js'
 import { windowsShellConfig } from '../tools/bash-windows.js'
+import { toolLimits } from '../tools/index.js'
 import { hookModel } from './model.js'
 
 type RunContext = {
@@ -661,6 +662,7 @@ const collectModelText = async (
         },
         models,
         model,
+        limits: toolLimits(),
         signal,
         skipHooks: true,
       })

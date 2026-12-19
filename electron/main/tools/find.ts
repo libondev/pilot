@@ -31,10 +31,19 @@ const maxLimit = 10_000
 const maxScanned = 50_000
 
 const sortPaths = (paths: string[]) =>
-  paths.sort(
-    (left, right) =>
-      pathDepthOf(left) - pathDepthOf(right) || (left < right ? -1 : left > right ? 1 : 0),
-  )
+  paths.sort((left, right) => {
+    const depth = pathDepthOf(left) - pathDepthOf(right)
+
+    if (depth !== 0) {
+      return depth
+    }
+
+    if (left === right) {
+      return 0
+    }
+
+    return left < right ? -1 : 1
+  })
 
 /** The folder whose rules govern the search: the workspace folder holding it, else itself. */
 const baseOf = (roots: readonly { path: string }[], target: string) =>

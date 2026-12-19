@@ -3,6 +3,7 @@ import Tailwindcss from '@tailwindcss/vite'
 import Vue from '@vitejs/plugin-vue'
 import { readFileSync } from 'node:fs'
 import PxdResolver from 'pxd/resolver'
+import TablerIcons from 'pxd/tabler-icons'
 import AutoImport from 'unplugin-auto-import/vite'
 import IconsResolver from 'unplugin-icons/resolver'
 import Icons from 'unplugin-icons/vite'
@@ -100,6 +101,7 @@ export default defineConfig(({ command, mode }) => {
     },
     plugins: lazyPlugins(() => [
       ...(isTest ? [modelCatalog()] : []),
+      TablerIcons(),
       VueRouter({
         caseSensitive: true,
         dts: 'src/types/typed-router.d.ts',
@@ -178,6 +180,23 @@ export default defineConfig(({ command, mode }) => {
           codeSplitting: {
             minShareCount: 3,
             groups: [{ name: 'vendor', test: /node_modules/ }],
+          },
+        },
+      },
+    },
+    environments: {
+      client: {
+        build: {
+          // Deep-merges over the root build.rolldownOptions rather than replacing it: inlineChunks
+          // stays browser-only while the vendor group and minShareCount still apply.
+          rolldownOptions: {
+            output: {
+              codeSplitting: {
+                inlineChunks: {
+                  maxSize: 32 * 1024,
+                },
+              },
+            },
           },
         },
       },

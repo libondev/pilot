@@ -210,7 +210,14 @@ export const withNestedCall = (
 
   const calls = part.calls ?? []
   const at = calls.findIndex((entry) => entry.id === call.id)
-  const next = at < 0 ? [...calls, call] : calls.map((entry, i) => (i === at ? call : entry))
+  const next = [...calls]
+
+  if (at < 0) {
+    next.push(call)
+  } else {
+    next[at] = call
+  }
+
   const grown: ChatToolPart = { ...part, calls: next }
 
   return { parts: parts.map((entry, i) => (i === index ? grown : entry)), grown }

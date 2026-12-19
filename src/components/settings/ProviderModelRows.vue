@@ -7,7 +7,7 @@ import type {
   ThinkingLevelAliases,
 } from '../../../shared/providers/model-provider-schema.js'
 import { isNil } from 'pxd/utils/is'
-import { computed, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, watch } from 'vue'
 import {
   defaultModelThinkingLevels,
   isChatThinkingLevel,
@@ -20,6 +20,7 @@ import {
   modelRolesOf,
   modelUsesTokenLimits,
 } from '../../../shared/providers/model-provider-schema.js'
+import { electronApi as api } from '../../ipc/electron-api.js'
 import { fallbackModelLimits, lookupModelMeta } from '../../settings/model-limits.js'
 import { humanizeModelId } from '../../settings/model-names.js'
 import { emptyModel } from '../../settings/provider-drafts.js'
@@ -29,8 +30,6 @@ const props = defineProps<{
   baseUrl: string
   remoteModels: RemoteModel[]
   remoteLoading: boolean
-  remoteWarning: string
-  remoteError: string
 }>()
 
 const emit = defineEmits<{ fetchModels: [] }>()
@@ -94,9 +93,6 @@ const toggleIn = <T>(set: Set<T>, value: T) => {
   }
 }
 
-const catalogCost = (meta: { readonly cost?: ModelCostRates } | undefined): ModelCostRates =>
-  meta?.cost ? { ...meta.cost } : { ...zeroModelCost }
-
 /** The id decides limits, price and modalities, so a fill only completes what the row is missing. */
 const fillFromCatalog = async (model: ModelDefinition) => {
   const id = model.id.trim()
@@ -145,8 +141,8 @@ const fillFromCatalog = async (model: ModelDefinition) => {
     }
   }
 
-  if (isNil(model.cost)) {
-    model.cost = catalogCost(meta)
+  if (isNil(model.cost) && meta?.cost) {
+    model.cost = { ...meta.cost }
   }
 }
 
@@ -259,11 +255,11 @@ const fillCost = async (model: ModelDefinition) => {
     baseUrl: props.baseUrl,
   })
 
-  if (model.id.trim() !== id || !isNil(model.cost)) {
+  if (model.id.trim() !== id || !isNil(model.cost) || !meta?.cost) {
     return
   }
 
-  model.cost = catalogCost(meta)
+  model.cost = { ...meta.cost }
 }
 
 const prefillCosts = () => {
@@ -273,6 +269,56 @@ const prefillCosts = () => {
     }
   }
 }
+
+let active = true
+const backfilling = new WeakSet<ModelDefinition>()
+
+/** Fills prices left unknown by a lookup that timed out before the on-miss refresh completed. */
+const backfillCosts = async () => {
+  const providerId = props.providerId
+  const baseUrl = props.baseUrl
+  const pending = models.value.filter(
+    (model) => model.id.trim() && isNil(model.cost) && !backfilling.has(model),
+  )
+
+  await Promise.all(
+    pending.map(async (model) => {
+      const id = model.id.trim()
+      backfilling.add(model)
+
+      try {
+        const meta = await lookupModelMeta(id, { providerId, baseUrl })
+
+        if (!active || !meta?.cost) {
+          return
+        }
+
+        if (
+          props.providerId !== providerId ||
+          props.baseUrl !== baseUrl ||
+          !models.value.includes(model) ||
+          model.id.trim() !== id ||
+          !isNil(model.cost)
+        ) {
+          return
+        }
+
+        model.cost = { ...meta.cost }
+      } finally {
+        backfilling.delete(model)
+      }
+    }),
+  )
+}
+
+const releaseCatalog = api?.models.onCatalogUpdated(() => {
+  void backfillCosts()
+})
+
+onBeforeUnmount(() => {
+  active = false
+  releaseCatalog?.()
+})
 
 defineExpose({ flushPrefill, prefillCosts })
 
@@ -376,17 +422,14 @@ const costFields: CostField[] = [
   { key: 'cacheWrite', label: 'settings.providers.form.costCacheWrite' },
 ]
 
-/** An absent price reads as zero, so the fields never show a blank. */
-const costOf = (model: ModelDefinition): ModelCostRates => model.cost ?? zeroModelCost
-
-/** Prices keep their decimals; a cleared or invalid field becomes the explicit zero. */
+/** Prices keep their decimals; an edit starts an absent price from zero and a cleared field is explicit zero. */
 const setCost = (
   model: ModelDefinition,
   field: keyof ModelCostRates,
   value: number | null | undefined,
 ) => {
   model.cost = {
-    ...costOf(model),
+    ...(model.cost ?? zeroModelCost),
     [field]: Math.max(0, finiteNumber(value) ?? 0),
   }
 }
@@ -466,12 +509,6 @@ const setRoles = (model: ModelDefinition, value: unknown) => {
         </PButton>
       </div>
     </div>
-
-    <PAlert v-if="remoteError" variant="error" class="mbs-2">{{ remoteError }}</PAlert>
-
-    <PAlert v-else-if="remoteWarning" variant="warning" class="mbs-2">
-      {{ remoteWarning }}
-    </PAlert>
 
     <div v-for="(model, index) in models" :key="index" class="space-y-1 mbs-1">
       <div class="flex items-center gap-2">
@@ -560,7 +597,7 @@ const setRoles = (model: ModelDefinition, value: unknown) => {
           label-class="text-xs text-foreground-secondary"
         >
           <PInputNumber
-            :model-value="costOf(model)[field.key]"
+            :model-value="model.cost?.[field.key]"
             :min="0"
             :step="0.0001"
             :controls="false"

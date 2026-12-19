@@ -157,6 +157,7 @@ it('uses local catalog prices for past replies and tool calls while respecting s
   const tool = { providerId: 'old', modelId: 'missing' }
   const row = {
     id: 'session',
+    containerId: 'default',
     archived: true,
     title: 'Chat',
     createdAt: '',

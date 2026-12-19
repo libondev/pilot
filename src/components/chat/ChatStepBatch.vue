@@ -49,7 +49,7 @@ const title = computed(() => t('chat.steps.count', { count: props.parts.length }
       <ITablerTool v-else class="size-em shrink-0" />
     </template>
 
-    <span class="min-w-0 tabular-nums truncate">{{ title }}</span>
+    <span class="min-w-0 truncate">{{ title }}</span>
 
     <template #content>
       <slot />

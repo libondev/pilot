@@ -441,7 +441,6 @@
         "idInvalid": "The server name must be 1-64 characters without control characters.",
         "idRequired": "The server needs a name.",
         "notObject": "A server must be a JSON object.",
-        "transportUnsupported": "This MCP transport is not supported. Use stdio or an HTTP endpoint.",
         "typeUnknown": "Unknown transport: {type}.",
         "urlRequired": "A remote server needs a URL.",
         "urlScheme": "{url} must start with http:// or https://."
@@ -573,7 +572,6 @@
     "openFile": "Open a file",
     "openBrowser": "Open the browser",
     "openStart": "Open a file or the browser",
-    "hide": "Hide right panel",
     "closeTab": "Close tab",
     "wrap": "Wrap long lines",
     "refresh": "Refresh",
@@ -908,7 +906,6 @@
       "deleteConfirm": "Remove",
       "deleteDescription": "Removes {name} and its configuration. Its tools disappear from the assistant.",
       "deleteTitle": "Remove server",
-      "hint": "Servers that add tools to the assistant.",
       "edit": "Edit server",
       "editSubtitle": "Edit as JSON. The key is the server name and the prefix of its tools, so renaming it renames the server.",
       "editTitle": "Edit MCP server",
@@ -1089,6 +1086,8 @@
         "web": "Web",
         "workspace": "Files and commands"
       },
+      "search": "Filter tools by name or description",
+      "noMatch": "No tools match the search.",
       "webSearch": {
         "provider": {
           "label": "Search provider",

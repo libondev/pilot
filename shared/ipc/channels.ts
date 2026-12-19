@@ -140,6 +140,7 @@ export const ipcChannels = {
     cached: 'models:cached',
     lookup: 'models:lookup',
     changed: 'models:changed',
+    catalogUpdated: 'models:catalogUpdated',
   },
   chat: {
     list: 'chat:list',

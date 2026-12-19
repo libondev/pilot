@@ -65,7 +65,7 @@ const openEdit = (provider: ProviderView) => {
 /** Absent means enabled; flipping the flag goes through its own channel. */
 const isDisabled = (provider: ProviderView) => provider.disabled === true
 
-const { error: actionError, run } = useActionError()
+const { run } = useActionError()
 
 const toggle = (provider: ProviderView, value: unknown) => {
   if (typeof value === 'boolean') {
@@ -169,8 +169,6 @@ onMounted(() => {
 
     <div class="space-y-3">
       <PAlert v-if="modelProvidersError" variant="error">{{ modelProvidersError }}</PAlert>
-
-      <PAlert v-if="actionError" variant="error">{{ actionError }}</PAlert>
 
       <PAlert v-if="keyringMessage" variant="warning">{{ keyringMessage }}</PAlert>
 

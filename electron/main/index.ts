@@ -10,7 +10,6 @@ import {
   ipcMain,
   type BrowserWindowConstructorOptions,
   type MenuItemConstructorOptions,
-  type WebContents,
 } from 'electron'
 import path from 'node:path'
 import process from 'node:process'
@@ -218,9 +217,7 @@ app.on('web-contents-created', (_event, contents) => {
 
   contents.setZoomMode('disabled')
 
-  const noVisualZoom = contents.setVisualZoomLevelLimits(1, 1)
-
-  noVisualZoom.catch(() => {})
+  void contents.setVisualZoomLevelLimits(1, 1).catch(() => {})
 
   // Clipboard only: undo, redo and select-all would run as native commands and bypass the editors'
   // own history and selection. A menu with nothing to offer stays closed.
@@ -275,32 +272,22 @@ const RESTORE_ROUTE_KEY = settingsKeys.startup.restoreRoute
 const LAST_ROUTE_KEY = settingsKeys.startup.lastRoute
 
 const initialRoute = () => {
-  try {
-    const settings = currentSettings()
-    const route = settings[RESTORE_ROUTE_KEY] === 'last' ? settings[LAST_ROUTE_KEY] : undefined
+  const settings = currentSettings()
+  const route = settings[RESTORE_ROUTE_KEY] === 'last' ? settings[LAST_ROUTE_KEY] : undefined
 
-    return typeof route === 'string' &&
-      route.startsWith('/') &&
-      !route.startsWith('//') &&
-      route.length <= 2048
-      ? route
-      : '/'
-  } catch {
-    return '/'
-  }
+  return typeof route === 'string' &&
+    route.startsWith('/') &&
+    !route.startsWith('//') &&
+    route.length <= 2048
+    ? route
+    : '/'
 }
 
 const KEEP_IN_TRAY_KEY = settingsKeys.window.keepInTray
 
 // Read at close time rather than cached, so the switch applies to the next close without a round trip.
 // A key that was never written follows the schema's default of true, so only an explicit false quits.
-const keepsInTray = () => {
-  try {
-    return currentSettings()[KEEP_IN_TRAY_KEY] !== false
-  } catch {
-    return true
-  }
-}
+const keepsInTray = () => currentSettings()[KEEP_IN_TRAY_KEY] !== false
 
 // Set on the way out; the window's close handler must not turn a quit back into a hide
 let quitting = false
@@ -435,8 +422,6 @@ async function createWindow() {
   }
 }
 
-const senderWindow = (sender: WebContents) => BrowserWindow.fromWebContents(sender)
-
 const colorPattern = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i
 
 // `ipcMain.on` has no reply channel, so a bad payload would surface as an uncaught exception in the
@@ -463,7 +448,7 @@ ipcMain.on(ipcChannels.window.setChromeColors, ({ sender }, chrome: unknown) => 
     return
   }
 
-  const target = senderWindow(sender)
+  const target = BrowserWindow.fromWebContents(sender)
   if (!target) {
     return
   }

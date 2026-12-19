@@ -240,6 +240,62 @@ describe('lookupCatalogModels', () => {
     expect(calls).toBe(1)
   })
 
+  it('announces the refresh that lands after a miss timed out, so the row can fill later', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    vi.stubGlobal('fetch', async () => {
+      await gate
+      return answered()
+    })
+
+    const announced = new Promise<void>((resolve) => {
+      const stop = catalog.onModelCatalogUpdated(() => {
+        stop()
+        resolve()
+      })
+    })
+
+    const [missed] = await catalog.lookupCatalogModels(
+      { ids: ['x-1'], refreshOnMiss: true },
+      { waitMs: 5 },
+    )
+
+    expect(missed).toBeNull()
+
+    release()
+    await announced
+
+    const [found] = await catalog.lookupCatalogModels({ ids: ['x-1'] })
+
+    expect(found?.cost).toEqual({ input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.2 })
+  })
+
+  it('announces only a refresh that actually rewrote the local copy', async () => {
+    let notified = 0
+    const stop = catalog.onModelCatalogUpdated(() => {
+      notified += 1
+    })
+
+    vi.stubGlobal('fetch', async () => new Response('slow down', { status: 429 }))
+    expect(await catalog.refreshModelCatalog()).toBe('failed')
+
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 304 }))
+    expect(await catalog.refreshModelCatalog()).toBe('unchanged')
+    expect(notified).toBe(0)
+
+    vi.stubGlobal('fetch', async () => answered())
+    expect(await catalog.refreshModelCatalog()).toBe('updated')
+    expect(notified).toBe(1)
+
+    stop()
+    vi.stubGlobal('fetch', async () => answered(published, 'W/"two"'))
+    expect(await catalog.refreshModelCatalog()).toBe('updated')
+    expect(notified).toBe(1)
+  })
+
   it('falls back to the built-in catalog when the disk cache does not have the model', async () => {
     let calls = 0
     vi.stubGlobal('fetch', async () => {

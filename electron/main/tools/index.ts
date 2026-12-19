@@ -1,6 +1,7 @@
 import type { AgentProfile } from '../../../shared/agents/profile.js'
 import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import type { AgentToolSnapshot, ToolInfo, ToolMode } from '../../../shared/tools/tool-catalog.js'
+import type { ToolLimits } from '../../../shared/tools/tool-limits.js'
 import type { DeferredTool, ToolHost, ToolModule, Toolset } from './types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { ipcMain } from 'electron'
@@ -53,7 +54,7 @@ const readToolSettings = (): ToolSettings => {
 }
 
 /** Read per run rather than frozen with the prompt: a change applies to the next message. */
-export const toolLimits = () => {
+export const toolLimits = (): ToolLimits => {
   const { limitsEnabled, maxRounds, maxCalls, maxExtensions } = readToolSettings()
 
   return { limitsEnabled, maxRounds, maxCalls, maxExtensions }
@@ -124,24 +125,17 @@ const summaryOf = (description: string) => {
   return sentence.length > summaryLimit ? `${sentence.slice(0, summaryLimit)}…` : sentence
 }
 
-/**
- * Tools a conversation loaded earlier, so a load survives that conversation's turns. Memory only: a
- * restart starts each conversation from the tools that load up front.
- */
-const loadedBySession = new Map<string, Set<string>>()
-
-/** Drops what a deleted conversation loaded; called with the run it belonged to. */
-export const forgetLoadedTools = (sessionId: string) => {
-  loadedBySession.delete(sessionId)
-}
-
 type ResolveOptions = {
-  sessionId: string
   /**
    * The declarations the conversation sent on its first turn, `tool_search` included when it had one.
    * Later turns rebuild from this list, not the current settings: a changed prefix drops the cache.
    */
   frozen?: readonly string[]
+  /**
+   * Tools the conversation's replayed transcript already declares through an earlier load. The replay
+   * is the only memory: a rollback drops that message, so the tool becomes searchable again.
+   */
+  loaded?: readonly string[]
   /** Called with the tools a load just made available, so the run declares them on its next request. */
   onLoaded?: (tools: Toolset['tools']) => void
   /** Restricts the set to these names, enabled or not: a sub-agent's run builds its tools from this. */
@@ -168,13 +162,14 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
   )
   const frozen = options.frozen
   const byName = new Map(modules.map((module) => [module.name, module]))
-  const previouslyLoaded = loadedBySession.get(options.sessionId)
+  // Mutable for the whole run: a second load must not forget what the first one added
+  const loadedNames = new Set(options.loaded)
 
   // A sub-agent's whitelist is the whole declaration: it has no way to load anything later
   const isDeclared = (module: ToolModule) =>
     options.only !== undefined ||
     modeOf(module, toggles) === 'always' ||
-    previouslyLoaded?.has(module.name) === true
+    loadedNames.has(module.name)
 
   // A frozen list is the whole answer, disabled tools included: they stay declared so the prefix is
   // unchanged, and `disabled` refuses the call.
@@ -185,14 +180,13 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
       return module ? [module] : []
     }) ?? active.filter(isDeclared)
   const declaredNames = new Set(declared.map((module) => module.name))
-  // Built once, so the index and the load that follows share the same object
+  // Built once, so the index and the load that follows share the same object. A tool declared by the
+  // transcript replay is already declared to the model, so it stays out of the searchable pool.
   const pending = new Map(
     active
-      .filter((module) => !declaredNames.has(module.name))
+      .filter((module) => !declaredNames.has(module.name) && !loadedNames.has(module.name))
       .map((module) => [module.name, module.create(host)] as const),
   )
-  // Mutable for the whole run: a second load must not forget what the first one added
-  const loadedNames = new Set(previouslyLoaded)
 
   const load = (names: readonly string[]) => {
     const added: Toolset['tools'] = []
@@ -229,7 +223,6 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     }
 
     if (added.length) {
-      loadedBySession.set(options.sessionId, loadedNames)
       options.onLoaded?.(added)
     }
 
@@ -280,6 +273,15 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
   // transcript has to stay executable for the rest of the run
   const available = new Map<string, AgentTool<any>>(tools.map((tool) => [tool.name, tool]))
 
+  for (const module of active) {
+    if (!loadedNames.has(module.name) || declaredNames.has(module.name)) {
+      continue
+    }
+
+    const tool = module.create(host)
+    available.set(tool.name, tool)
+  }
+
   for (const tool of pending.values()) {
     available.set(tool.name, tool)
   }
@@ -319,12 +321,10 @@ const declarationHost = (roots: readonly NamedRoot[]): ToolHost => ({
  */
 export const declaredTools = (
   roots: readonly NamedRoot[],
-  sessionId: string,
   frozen?: readonly string[],
   agentTools?: AgentToolSnapshot,
 ): Toolset =>
   resolveTools(declarationHost(roots), {
-    sessionId,
     frozen,
     modes: agentTools?.modes,
     allow: agentTools?.allow,

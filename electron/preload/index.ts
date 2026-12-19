@@ -94,9 +94,6 @@ const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
   return () => ipcRenderer.off(channel, listener)
 }
 
-// `api` is annotated with the contract type; the names come from shared/ipc/channels.ts, so both
-// ends agree. The main process's handler return type is not checked by this annotation.
-// Renderer arguments are unwrapped by `src/ipc/electron-api.ts` before crossing `contextBridge`.
 const invoke = <T>(channel: string, ...args: unknown[]) =>
   ipcRenderer.invoke(channel, ...args) as Promise<T>
 
@@ -242,8 +239,7 @@ const api: ElectronApi = {
     reveal: (path: string) => invoke<void>(ipcChannels.files.reveal, path),
     pick: () => invoke<string>(ipcChannels.files.pick),
     pickMany: () => invoke<string[]>(ipcChannels.files.pickMany),
-    fetchImage: (url: string) =>
-      invoke<ChatImage | null>(ipcChannels.files.fetchImage, url),
+    fetchImage: (url: string) => invoke<ChatImage | null>(ipcChannels.files.fetchImage, url),
   },
   git: {
     changes: (containerId: string) =>
@@ -271,6 +267,8 @@ const api: ElectronApi = {
       invoke<(ModelCatalogEntry | null)[]>(ipcChannels.models.lookup, request),
     onChange: (callback: (state: ModelProvidersState) => void) =>
       subscribe(ipcChannels.models.changed, callback),
+    onCatalogUpdated: (callback: () => void) =>
+      subscribe(ipcChannels.models.catalogUpdated, callback),
   },
   chat: {
     list: () => invoke<ChatSessionSummary[]>(ipcChannels.chat.list),
