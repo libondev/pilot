@@ -200,9 +200,20 @@ const chatItems = computed<ChatListItem[]>(() => {
   return [...messages.filter((item) => item.id !== replyId), { id: replyId, kind: 'streaming' }]
 })
 
-const viewItems = computed<ChatViewItem[]>(() =>
-  hasEarlier.value ? [{ id: loadEarlierId, kind: 'earlier' }, ...chatItems.value] : chatItems.value,
-)
+type KeyedViewItem = ChatViewItem & { viewKey: string }
+
+const keyedItem = (item: ChatViewItem): KeyedViewItem => ({
+  ...item,
+  // A fork's copy keeps the key of the message it came from, so opening the fork patches the
+  // rows in place instead of remounting the conversation and resetting folds, pictures and scroll.
+  viewKey: isEarlier(item) || isStreaming(item) ? item.id : chat.rowKeyOf(item),
+})
+
+const viewItems = computed<KeyedViewItem[]>(() => {
+  const items = chatItems.value.map(keyedItem)
+
+  return hasEarlier.value ? [keyedItem({ id: loadEarlierId, kind: 'earlier' }), ...items] : items
+})
 
 const hasReply = (item: ChatListItem) =>
   isStreaming(item) ? chatParts.value.length > 0 : item.role === 'assistant'
@@ -750,7 +761,7 @@ onBeforeUnmount(() => stopEarlierTracking?.())
       <PBubbleGroup
         ref="bubbleGroupRef"
         class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
-        data-key="id"
+        data-key="viewKey"
         :data="viewItems"
       >
         <template #item="{ item }">
@@ -765,7 +776,7 @@ onBeforeUnmount(() => stopEarlierTracking?.())
             :data-message-id="item.id"
             :role="isStreaming(item) ? 'assistant' : item.role"
             :variant="!isStreaming(item) && item.role === 'user' ? 'secondary' : 'ghost'"
-            class="min-h-[4.25rem] pbe-1.5"
+            class="pbe-1.5"
           >
             <ChatReply v-if="hasReply(item)" v-bind="replyOf(item)" />
 
@@ -1020,6 +1031,10 @@ onBeforeUnmount(() => stopEarlierTracking?.())
   padding: 0;
   border-radius: 0;
   overflow: visible;
+}
+
+[data-role='assistant'] .pxd-bubble--content {
+  min-height: 3.75rem;
 }
 
 .pxd-mention--editor,

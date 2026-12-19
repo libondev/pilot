@@ -1839,7 +1839,7 @@ export const registerChatSessions = () => {
   ipcMain.handle(ipcChannels.chat.duplicate, (_event, value: unknown, untilSeq: unknown) => {
     const newId = randomUUID()
 
-    duplicateSession({
+    const { origins } = duplicateSession({
       sourceId: asId(value),
       newId,
       ...(typeof untilSeq === 'number' && Number.isFinite(untilSeq)
@@ -1854,8 +1854,19 @@ export const registerChatSessions = () => {
       throw new AppError('chat.notFound')
     }
 
-    // The copy's view travels with its id, so opening it needs no second read or loading mask
-    return { id: newId, state: stateOfWindow(view.session, view.history) }
+    // The copy's view and the origins of the rows it shows travel with its id, so opening it needs
+    // no second read and the page can keep those rows on screen instead of remounting them.
+    const originsOfView = view.session.messages.flatMap((message) => {
+      const origin = origins.get(message.id)
+
+      return origin ? [[message.id, origin] as const] : []
+    })
+
+    return {
+      id: newId,
+      state: stateOfWindow(view.session, view.history),
+      origins: Object.fromEntries(originsOfView),
+    }
   })
 
   ipcMain.handle(ipcChannels.chat.archive, (_event, value: unknown) => {

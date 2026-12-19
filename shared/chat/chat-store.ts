@@ -33,9 +33,13 @@ import { parseAgentToolSnapshot } from '../tools/tool-catalog.js'
 import { chatDatabase, messagesColumns, sessionsColumns, transaction } from './chat-db.js'
 import { titleFromPrompt } from './chat-title.js'
 import {
+  chatHistoryPageChars,
+  chatHistoryPageRawChars,
   chatSessionIdPattern,
   defaultChatContainerId,
+  imagePartChars,
   modelValueOf,
+  outputImagePartChars,
   pageStartOf,
   parseChatParts,
   historyEntryOf,
@@ -697,12 +701,13 @@ export const readChatSessionView = (
               total_tokens, context_breakdown, usage_totals,
               case when role = 'user' then parts end as parts,
               case when role = 'user' then display end as display,
-              length(parts) as parts_len
+              length(parts) as parts_len,
+              ${shownLengthSql} as shown_len
          from messages
         where session_id = ? and finished = 1 and ${visibleMessageCondition}
         order by seq`,
     )
-    .all(sessionId) as (MessageRow & { parts_len: number | null })[]
+    .all(sessionId) as HistoryRow[]
   const entries: ChatHistoryEntry[] = historyRows.map((entry) => {
     const usage = usageOf(entry)
     const parts = parseChatParts(entry.parts)
@@ -721,7 +726,13 @@ export const readChatSessionView = (
         : {}),
     })
   })
-  const start = pageStartOf(historyRows, (entry) => (entry.parts_len ?? 0) + 128)
+  const start = pageStartOf(
+    historyRows,
+    pageShownSizeOf,
+    chatHistoryPageChars,
+    pageRawSizeOf,
+    chatHistoryPageRawChars,
+  )
   const first = historyRows[start]
   const rows =
     first === undefined
@@ -759,24 +770,53 @@ export const readChatToolCalls = (sessionId: string): number => {
   return Number(row.count)
 }
 
+/** Built rows with a large tool-heavy payload count only what they show on screen. */
+const shownLengthSql = `
+  case when role = 'assistant' and length(parts) > 16384 then
+    (select coalesce(sum(
+       case json_extract(p.value, '$.type')
+         when 'text' then length(json_extract(p.value, '$.text'))
+         when 'image' then ${imagePartChars}
+         when 'output-image' then ${outputImagePartChars}
+         else 0
+       end), 0)
+       from json_each(case when json_valid(parts) then parts else '[]' end) p)
+  end`
+
+type PageRow = {
+  parts_len: number | null
+  shown_len: number | null
+}
+
+type HistoryRow = MessageRow & PageRow
+
+const pageShownSizeOf = (row: PageRow) => 128 + (row.shown_len ?? row.parts_len ?? 0)
+const pageRawSizeOf = (row: PageRow) => row.parts_len ?? 0
+
 /** The page of finished messages directly before `beforeSeq`, without reading older rows whole. */
 export const readChatMessagesBefore = (sessionId: string, beforeSeq: number): ChatMessagePage => {
   const db = chatDatabase()
   const id = assertSessionId(sessionId)
   const older = db
     .prepare(
-      `select seq, length(parts) as size
+      `select seq, length(parts) as parts_len, ${shownLengthSql} as shown_len
          from messages
         where session_id = ? and finished = 1 and seq < ? and ${visibleMessageCondition}
         order by seq`,
     )
-    .all(id, beforeSeq) as { seq: number; size: number | null }[]
+    .all(id, beforeSeq) as (PageRow & { seq: number })[]
 
   if (older.length === 0) {
     return { messages: [], hasEarlier: false }
   }
 
-  const start = pageStartOf(older, (row) => row.size ?? 0)
+  const start = pageStartOf(
+    older,
+    pageShownSizeOf,
+    chatHistoryPageChars,
+    pageRawSizeOf,
+    chatHistoryPageRawChars,
+  )
   const rows = db
     .prepare(
       `select ${messageColumns}
@@ -1635,8 +1675,14 @@ type DuplicateSessionInput = {
   untilSeq?: number
 }
 
+export type DuplicateSessionResult = {
+  id: string
+  /** Copy message id → the message it was copied from, so a view can keep its rows in place. */
+  origins: ReadonlyMap<string, string>
+}
+
 /** Messages get fresh ids (the primary key is global); a compaction point survives only if the copy owns it. */
-export const duplicateSession = (input: DuplicateSessionInput) =>
+export const duplicateSession = (input: DuplicateSessionInput): DuplicateSessionResult =>
   transaction(() => {
     const db = chatDatabase()
     const sourceId = assertSessionId(input.sourceId)
@@ -1700,11 +1746,13 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
     )
     // A variant names the prompt it answers, so the copy's snapshots have to point at copied rows
     const copied = new Map<string, string>()
+    const origins = new Map<string, string>()
 
     for (const row of rows) {
       const copyId = randomUUID()
 
       copied.set(row.id, copyId)
+      origins.set(copyId, row.id)
 
       insert.run(
         copyId,
@@ -1785,7 +1833,7 @@ export const duplicateSession = (input: DuplicateSessionInput) =>
       )
     }
 
-    return input.newId
+    return { id: input.newId, origins }
   })
 
 type ReplySnapshot = {

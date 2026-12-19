@@ -508,6 +508,13 @@ export type ChatMessagePage = {
 /** How much of the tail of a conversation opens at once, before older pages are asked for. */
 export const chatHistoryPageChars = 300_000
 
+/** Raw payload one page may still carry: folded tool output is large in bytes but small on screen. */
+export const chatHistoryPageRawChars = 2_000_000
+
+/** A picture part keeps only its id, so its raw size misses the space its thumbnail takes. */
+export const imagePartChars = 2048
+export const outputImagePartChars = 4096
+
 const stringSizeOf = (value: unknown): number => {
   if (typeof value === 'string') {
     return value.length
@@ -524,30 +531,55 @@ const stringSizeOf = (value: unknown): number => {
   return 0
 }
 
-const messageLoadSizeOf = (message: ChatMessage) => 128 + stringSizeOf(message)
+/**
+ * What a message puts on screen: its text parts, with folded tool and thinking parts counted only by
+ * their summary row. Raw parts size would cut a tool-heavy reply's page down to one message.
+ */
+const messageShownSizeOf = (message: ChatMessage) => {
+  let size = 128
 
-/** First index of the newest suffix that fits the budget; one huge item still fits alone. */
+  for (const part of message.parts ?? []) {
+    if (part.type === 'text') {
+      size += part.text.length
+    } else if (part.type === 'image') {
+      size += imagePartChars
+    } else if (part.type === 'output-image') {
+      size += outputImagePartChars
+    }
+  }
+
+  return size
+}
+
+const messageRawSizeOf = (message: ChatMessage) => 128 + stringSizeOf(message)
+
+/**
+ * First index of the newest suffix that fits both budgets; one huge item still fits alone. The raw
+ * ceiling stops a page of big folded payloads from growing without bound.
+ */
 export const pageStartOf = <T>(
   items: readonly T[],
   sizeOf: (item: T) => number,
   budget = chatHistoryPageChars,
+  rawSizeOf: (item: T) => number = () => 0,
+  rawBudget = chatHistoryPageRawChars,
 ): number => {
   let start = items.length
   let total = 0
+  let raw = 0
 
   while (start > 0) {
-    const size = sizeOf(items[start - 1]!)
+    const item = items[start - 1]!
+    const size = sizeOf(item)
+    const rawSize = rawSizeOf(item)
 
-    if (start < items.length && total + size > budget) {
+    if (start < items.length && (total + size > budget || raw + rawSize > rawBudget)) {
       break
     }
 
     total += size
+    raw += rawSize
     start -= 1
-
-    if (total >= budget) {
-      break
-    }
   }
 
   return start
@@ -556,8 +588,9 @@ export const pageStartOf = <T>(
 export const pageOfMessages = (
   messages: readonly ChatMessage[],
   budget = chatHistoryPageChars,
+  rawBudget = chatHistoryPageRawChars,
 ): ChatMessagePage => {
-  const start = pageStartOf(messages, messageLoadSizeOf, budget)
+  const start = pageStartOf(messages, messageShownSizeOf, budget, messageRawSizeOf, rawBudget)
 
   return { messages: messages.slice(start), hasEarlier: start > 0 }
 }

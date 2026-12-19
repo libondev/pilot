@@ -395,7 +395,11 @@ const api: ElectronApi = {
     regenerateTitle: (id: string) => invoke<void>(ipcChannels.chat.regenerateTitle, id),
     archive: (id: string) => invoke<void>(ipcChannels.chat.archive, id),
     duplicate: (id: string, untilSeq?: number) =>
-      invoke<{ id: string; state: ChatSessionState }>(ipcChannels.chat.duplicate, id, untilSeq),
+      invoke<{ id: string; state: ChatSessionState; origins: Record<string, string> }>(
+        ipcChannels.chat.duplicate,
+        id,
+        untilSeq,
+      ),
     unarchive: (id: string) => invoke<void>(ipcChannels.chat.unarchive, id),
     deleteChat: (id: string) => invoke<void>(ipcChannels.chat.deleteChat, id),
     onEvent: (callback: (event: ChatEvent) => void) => subscribe(ipcChannels.chat.event, callback),

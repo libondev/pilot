@@ -159,6 +159,36 @@ it('pages finished messages older than the loaded window', () => {
   expect(prompts?.[1].prompt?.text).toBe(`${'x'.repeat(120)}…`)
 })
 
+it('keeps enough messages in a page when folded tool output is large', () => {
+  const { id } = usageSession({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 })
+  const insert = chatDatabase().prepare(
+    `insert into messages (id, session_id, seq, role, created_at, parts)
+     values (?, ?, ?, ?, ?, ?)`,
+  )
+  const heavy = JSON.stringify([
+    { id: 't', type: 'text', text: 'ok' },
+    { id: 'o', type: 'tool', name: 'bash', input: '{}', output: 'x'.repeat(200_000) },
+  ])
+  const question = JSON.stringify([{ id: 'u', type: 'text', text: 'next' }])
+
+  for (const seq of [3, 4, 5, 6]) {
+    const role = seq % 2 === 1 ? 'user' : 'assistant'
+
+    insert.run(
+      randomUUID(),
+      id,
+      seq,
+      role,
+      new Date().toISOString(),
+      role === 'user' ? question : heavy,
+    )
+  }
+
+  const view = readChatSessionView(id)
+  expect(view?.session.messages.map((message) => message.seq)).toEqual([1, 2, 3, 4, 5, 6])
+  expect(view?.history.hasEarlier).toBe(false)
+})
+
 it('prices replies from their complete totals', () => {
   const usage = { input: 10, output: 5, cacheRead: 3, cacheWrite: 2, totalTokens: 20 }
   const current = usageSession({ ...usage, totals: { ...usage, input: 30 } })
@@ -205,10 +235,11 @@ it('counts every generated answer once across switches and excludes inherited ve
   expect(inputs()).toEqual([10, 100])
   switchReplyVariant({ sessionId: id, messageId: replyId, direction: -1 })
   expect(inputs()).toEqual([10, 100])
-  const fork = duplicateSession({ sourceId: id, newId: randomUUID() })
+  const { id: fork, origins } = duplicateSession({ sourceId: id, newId: randomUUID() })
   expect(usageFor(fork)).toEqual([])
   const copied = readChatSession(fork)!.messages.at(-1)!
   expect(copied.usage?.input).toBe(100)
+  expect(origins.get(copied.id)).toBe(readChatSession(id)!.messages.at(-1)!.id)
   switchReplyVariant({ sessionId: fork, messageId: copied.id, direction: 1 })
   expect(usageFor(fork)).toEqual([])
   regenerate(fork)
@@ -219,7 +250,7 @@ it('counts every generated answer once across switches and excludes inherited ve
 it('bills only new requests when continuing or redrawing a copied reply', () => {
   const first = { input: 100, output: 20, cacheRead: 4, cacheWrite: 3, totalTokens: 127 }
   const { id } = usageSession({ ...first, totals: { ...first, requests: [first] } })
-  const fork = duplicateSession({ sourceId: id, newId: randomUUID() })
+  const { id: fork } = duplicateSession({ sourceId: id, newId: randomUUID() })
   const runId = randomUUID()
   const { replyId } = beginContinueRun({ sessionId: fork, runId, owner })
   const next = { input: 12, output: 5, cacheRead: 3, cacheWrite: 1, totalTokens: 21 }
@@ -244,7 +275,7 @@ it('bills only new requests when continuing or redrawing a copied reply', () => 
       requests: [next, redraw],
     },
   ])
-  const nested = duplicateSession({ sourceId: fork, newId: randomUUID() })
+  const { id: nested } = duplicateSession({ sourceId: fork, newId: randomUUID() })
   expect(usageFor(nested)).toEqual([])
 })
 

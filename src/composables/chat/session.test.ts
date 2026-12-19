@@ -1,3 +1,4 @@
+import type { ChatMessage } from '../../../shared/chat/chat.js'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { createChatSession } from './session.js'
 
@@ -21,6 +22,7 @@ const duplicateChat = vi.hoisted(() =>
       },
       revision: 1,
     },
+    origins: { 'fork-msg': 'old-msg' },
   })),
 )
 
@@ -103,6 +105,7 @@ it('opens the fork from the state the copy came back with, without a loading mas
   expect(chat.loading.value).toBe(false)
   expect(chat.chat.value?.session.id).toBe('fork')
   expect(chat.composer.value).toBe('carry me')
+  expect(chat.rowKeyOf({ id: 'fork-msg' } as ChatMessage)).toBe('old-msg')
   await opening
   chat.release()
 })

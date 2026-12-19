@@ -379,6 +379,24 @@ describe('history pages', () => {
     expect(page.hasEarlier).toBe(false)
   })
 
+  it('counts folded tool output only by the text it shows, up to the raw ceiling', () => {
+    const toolHeavy = (seq: number, output = 240_000): ChatMessage => ({
+      ...message(seq, 'ok'),
+      parts: [
+        { id: `t${seq}`, type: 'text', text: 'ok' },
+        { id: `o${seq}`, type: 'tool', name: 'bash', input: '{}', output: 'x'.repeat(output) },
+      ],
+    })
+
+    const few = [1, 2, 3, 4].map((seq) => toolHeavy(seq))
+    expect(pageOfMessages(few, 1000).messages.map((entry) => entry.seq)).toEqual([1, 2, 3, 4])
+
+    const many = [1, 2, 3, 4, 5, 6, 7, 8].map((seq) => toolHeavy(seq))
+    const capped = pageOfMessages(many, 300_000, 1_000_000)
+    expect(capped.messages.map((entry) => entry.seq)).toEqual([5, 6, 7, 8])
+    expect(capped.hasEarlier).toBe(true)
+  })
+
   it('keeps usage and model without copying message parts', () => {
     const entry = historyEntryOf({
       ...message(1, 'answer'),

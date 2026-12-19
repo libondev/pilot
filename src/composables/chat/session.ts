@@ -199,7 +199,14 @@ export const createChatSession = () => {
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let stopTimer: ReturnType<typeof setTimeout> | undefined
   /** A fork's state read back with the copy, waiting for the route to open it without a mask. */
-  let prepared: { id: string; state: ChatSessionState; box: DraftBox } | undefined
+  let prepared:
+    | { id: string; state: ChatSessionState; box: DraftBox; origins: Record<string, string> }
+    | undefined
+  /** Fork copy message id → source message id: reused row keys keep the copied rows in place. */
+  let rowOrigins = new Map<string, string>()
+
+  /** The key a message renders under; a fork's copy keeps the key of the message it was copied from. */
+  const rowKeyOf = (message: ChatMessage) => rowOrigins.get(message.id) ?? message.id
 
   const chat = computed(() => state.value)
   const streaming = computed(() => state.value?.streaming ?? false)
@@ -676,9 +683,10 @@ export const createChatSession = () => {
     }
 
     if (prepared?.id === id) {
-      const { state: next, box } = prepared
+      const { state: next, box, origins } = prepared
 
       prepared = undefined
+      rowOrigins = new Map(Object.entries(origins))
       flushComposerSave()
       dropEdit()
       openGeneration += 1
@@ -1516,11 +1524,11 @@ export const createChatSession = () => {
         html: beforeEdit ? beforeEdit.html : composerHtml.value,
         images: beforeEdit ? beforeEdit.images : composerImages.value,
       }
-      const { id, state: fork } = await api.chat.duplicate(current.session.id, untilSeq)
+      const { id, state: fork, origins } = await api.chat.duplicate(current.session.id, untilSeq)
       error.value = ''
 
       await carryDraft(current, id, box).catch(() => undefined)
-      prepared = { id, state: fork, box }
+      prepared = { id, state: fork, box, origins }
 
       return id
     } catch (cause) {
@@ -1666,6 +1674,7 @@ export const createChatSession = () => {
     promptAttachments,
     editing,
     open,
+    rowKeyOf,
     loadEarlier,
     adopt,
     revalidate,
