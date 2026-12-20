@@ -4,11 +4,13 @@ import { LRUCache } from 'lru-cache'
 import { statSync } from 'node:fs'
 import { fuzzyMatch } from '../../shared/chat/fuzzy.js'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
+import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { pathDepthOf, toPosixPath } from '../../shared/core/path-text.js'
 import { isLocalConnectionId } from '../../shared/workspace/connections.js'
-import { listWithGit, walkFiles, SKIP_DIRS } from './file-walk.js'
+import { gitLsFilesArgs, listWithGit, parseGitLsFiles, walkFiles, SKIP_DIRS } from './file-walk.js'
 import { RemoteError } from './workspace/protocol.js'
 import { workspaceBackend } from './workspace/registry.js'
+import { createRemoteIgnoreLookup } from './workspace/remote-ignore.js'
 
 const INDEX_TTL = 15_000
 const MAX_FILES = 5000
@@ -123,20 +125,7 @@ const remoteGitFiles = async (root: NamedRoot): Promise<string[] | null> => {
       cwd: root.path,
       mode: 'argv',
       program: 'git',
-      args: [
-        '--no-optional-locks',
-        '-c',
-        'core.quotepath=false',
-        '-C',
-        root.path,
-        'ls-files',
-        '--cached',
-        '--others',
-        '--exclude-standard',
-        '-z',
-        '--',
-        '.',
-      ],
+      args: gitLsFilesArgs(root.path),
       maxBuffer: 256 * 1024 * 1024,
       timeoutMs: 10_000,
     })
@@ -145,7 +134,7 @@ const remoteGitFiles = async (root: NamedRoot): Promise<string[] | null> => {
       return null
     }
 
-    return result.stdout.toString('utf8').split('\0').filter(Boolean)
+    return parseGitLsFiles(result.stdout)
   } catch (error) {
     if (error instanceof RemoteError && (error.code === 'not_found' || error.code === 'timeout')) {
       return null
@@ -158,55 +147,65 @@ const remoteGitFiles = async (root: NamedRoot): Promise<string[] | null> => {
 const remoteWalkRoot = async (root: NamedRoot, prefixed: boolean): Promise<IndexedEntry[]> => {
   const backend = workspaceBackend(root.connectionId)
   const entries: IndexedEntry[] = []
-  const queue = [{ dir: root.path, rel: '', depth: 0 }]
+  const ignored = createRemoteIgnoreLookup(root.connectionId, remoteBaseOf(root) || '/')
+  let layer = [{ dir: root.path, rel: '', depth: 0 }]
   let emitted = 0
 
-  for (let cursor = 0; cursor < queue.length && emitted < MAX_FILES; cursor += 1) {
-    const next = queue[cursor]
-
-    if (!next) {
-      break
-    }
-
-    let listing
-
-    try {
-      listing = await backend.fs.list({ connectionId: root.connectionId, path: next.dir })
-    } catch (error) {
-      if (
-        error instanceof RemoteError &&
-        ['not_found', 'not_dir', 'permission'].includes(error.code)
-      ) {
-        continue
-      }
-
-      throw error
-    }
-
-    for (const entry of listing) {
-      if (emitted >= MAX_FILES) {
-        break
-      }
-
-      const rel = next.rel ? `${next.rel}/${entry.name}` : entry.name
-
-      if (entry.type === 'dir') {
-        if (next.depth < MAX_DEPTH && !SKIP_DIRS.has(entry.name)) {
-          queue.push({ dir: remotePathOf(root, rel), rel, depth: next.depth + 1 })
+  while (layer.length && emitted < MAX_FILES) {
+    const listings = await mapWithConcurrency(layer, 8, async (next) => {
+      try {
+        return await backend.fs.list({ connectionId: root.connectionId, path: next.dir })
+      } catch (error) {
+        if (
+          error instanceof RemoteError &&
+          ['not_found', 'not_dir', 'permission'].includes(error.code)
+        ) {
+          return null
         }
 
+        throw error
+      }
+    })
+    const nextLayer: typeof layer = []
+
+    for (const [index, next] of layer.entries()) {
+      const listing = listings[index]
+
+      if (!listing) {
         continue
       }
 
-      if (entry.type !== 'file') {
-        continue
+      for (const entry of listing) {
+        if (emitted >= MAX_FILES) {
+          break
+        }
+
+        const rel = next.rel ? `${next.rel}/${entry.name}` : entry.name
+
+        if (await ignored(remotePathOf(root, rel), entry.type === 'dir')) {
+          continue
+        }
+
+        if (entry.type === 'dir') {
+          if (next.depth < MAX_DEPTH && !SKIP_DIRS.has(entry.name)) {
+            nextLayer.push({ dir: remotePathOf(root, rel), rel, depth: next.depth + 1 })
+          }
+
+          continue
+        }
+
+        if (entry.type !== 'file') {
+          continue
+        }
+
+        emitted += 1
+        const display = prefixed ? `${root.label}/${rel}` : rel
+
+        entries.push(toIndexed(remotePathOf(root, rel), display, entry.name, false))
       }
-
-      emitted += 1
-      const display = prefixed ? `${root.label}/${rel}` : rel
-
-      entries.push(toIndexed(remotePathOf(root, rel), display, entry.name, false))
     }
+
+    layer = nextLayer
   }
 
   return entries

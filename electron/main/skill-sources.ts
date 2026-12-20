@@ -4,9 +4,10 @@ import { loadSkills } from '@earendil-works/pi-coding-agent'
 import { existsSync, statSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
+import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
 import { parseFrontmatter } from './frontmatter.js'
-import { isMissingFsError } from './workspace/locations.js'
+import { isMissingFsError, normalizeConnectionPath } from './workspace/locations.js'
 import { workspaceBackend } from './workspace/registry.js'
 
 /**
@@ -64,46 +65,6 @@ export const isSkillFolder = (path: string): boolean => {
   return existsSync(own) && statSync(own, { throwIfNoEntry: false })?.isFile() === true
 }
 
-export const resolvedSkills = (sources: readonly SkillSource[]): ResolvedSkill[] => {
-  const rows: ResolvedSkill[] = []
-  const winners = new Map<string, string>()
-
-  for (const source of sources) {
-    if (!existsSync(source.path)) {
-      continue
-    }
-
-    for (const skill of readFolder(source.path)) {
-      const path = canonicalPath(skill.filePath)
-      const winner = winners.get(skill.name)
-
-      // One file reached twice (an added folder that is also a default one) is still one skill
-      if (winner === path) {
-        continue
-      }
-
-      rows.push({
-        name: skill.name,
-        description: skill.description,
-        path,
-        folder: skill.baseDir,
-        root: canonicalPath(source.path),
-        disableModelInvocation: skill.disableModelInvocation,
-        workspace: source.workspace ?? null,
-        added: source.added === true,
-        connectionId: localConnectionId,
-        ...(winner === undefined ? {} : { shadowedBy: winner }),
-      })
-
-      if (winner === undefined) {
-        winners.set(skill.name, path)
-      }
-    }
-  }
-
-  return rows
-}
-
 type RawSkill = {
   name: string
   description: string
@@ -111,6 +72,27 @@ type RawSkill = {
   baseDir: string
   disableModelInvocation: boolean
 }
+
+const resolvedRow = (
+  skill: RawSkill,
+  source: SkillSource,
+  connectionId: ConnectionId,
+  path: string,
+  folder: string,
+  root: string,
+  winner: string | undefined,
+): ResolvedSkill => ({
+  name: skill.name,
+  description: skill.description,
+  path,
+  folder,
+  root,
+  disableModelInvocation: skill.disableModelInvocation,
+  workspace: source.workspace ?? null,
+  added: source.added === true,
+  connectionId,
+  ...(winner === undefined ? {} : { shadowedBy: winner }),
+})
 
 const parseRemoteSkill = (filePath: string, raw: string): RawSkill | null => {
   let frontmatter: Record<string, unknown>
@@ -183,13 +165,29 @@ const remoteSkillList = async (
     return []
   }
 
-  const skills: RawSkill[] = []
-  let reads = 0
   const maxReads = 500
+  type SkillRead = { skill: RawSkill; read: number }
+  type WalkResult = { items: SkillRead[]; reads: number }
 
-  const walk = async (dir: string, includeRootFiles: boolean) => {
-    if (reads >= maxReads) {
-      return
+  const readSkillFile = async (filePath: string, ordinal: number): Promise<SkillRead | null> => {
+    const raw = await remoteSkillFile(connectionId, filePath)
+
+    if (raw === null) {
+      return null
+    }
+
+    const skill = parseRemoteSkill(filePath, raw)
+
+    return skill ? { skill, read: ordinal } : null
+  }
+
+  const walk = async (
+    dir: string,
+    includeRootFiles: boolean,
+    budget: number,
+  ): Promise<WalkResult> => {
+    if (budget <= 0) {
+      return { items: [], reads: 0 }
     }
 
     let entries
@@ -198,68 +196,88 @@ const remoteSkillList = async (
       entries = await backend.fs.list({ connectionId, path: dir })
     } catch (error) {
       if (isMissingFsError(error)) {
-        return
+        return { items: [], reads: 0 }
       }
 
       throw error
     }
 
     if (entries.some((entry) => entry.name === 'SKILL.md' && entry.type === 'file')) {
-      reads += 1
-      const filePath = posix.join(dir, 'SKILL.md')
-      const raw = await remoteSkillFile(connectionId, filePath)
+      const item = await readSkillFile(posix.join(dir, 'SKILL.md'), 1)
 
-      if (raw !== null) {
-        const skill = parseRemoteSkill(filePath, raw)
-
-        if (skill) {
-          skills.push(skill)
-        }
-      }
-
-      return
+      return { items: item ? [item] : [], reads: 1 }
     }
 
+    const items: SkillRead[] = []
+    let consumed = 0
+
     if (includeRootFiles) {
-      for (const entry of entries) {
-        if (reads >= maxReads) {
-          return
+      const files = entries
+        .filter(
+          (entry) =>
+            entry.type === 'file' &&
+            !entry.name.startsWith('.') &&
+            entry.name.toLowerCase().endsWith('.md'),
+        )
+        .slice(0, budget)
+      const base = consumed + 1
+      consumed += files.length
+
+      const read = await mapWithConcurrency(files, 8, (entry, index) =>
+        readSkillFile(posix.join(dir, entry.name), base + index),
+      )
+
+      for (const item of read) {
+        if (item) {
+          items.push(item)
+        }
+      }
+    }
+
+    const remaining = budget - consumed
+    const dirs = entries.filter(
+      (entry) =>
+        entry.type === 'dir' && !entry.name.startsWith('.') && entry.name !== 'node_modules',
+    )
+
+    if (remaining > 0 && dirs.length > 0) {
+      const children = await mapWithConcurrency(dirs, 8, (entry) =>
+        walk(posix.join(dir, entry.name), false, remaining),
+      )
+      let used = consumed
+
+      for (const child of children) {
+        const allowed = budget - used
+
+        if (allowed <= 0) {
+          break
         }
 
-        if (
-          entry.type !== 'file' ||
-          entry.name.startsWith('.') ||
-          !entry.name.toLowerCase().endsWith('.md')
-        ) {
+        if (child.reads <= allowed) {
+          items.push(...child.items)
+          used += child.reads
           continue
         }
 
-        reads += 1
-        const filePath = posix.join(dir, entry.name)
-        const raw = await remoteSkillFile(connectionId, filePath)
-
-        if (raw !== null) {
-          const skill = parseRemoteSkill(filePath, raw)
-
-          if (skill) {
-            skills.push(skill)
+        for (const item of child.items) {
+          if (item.read <= allowed) {
+            items.push(item)
           }
         }
-      }
-    }
 
-    for (const entry of entries) {
-      if (entry.type !== 'dir' || entry.name.startsWith('.') || entry.name === 'node_modules') {
-        continue
+        used = budget
+        break
       }
 
-      await walk(posix.join(dir, entry.name), false)
+      return { items, reads: used }
     }
+
+    return { items, reads: consumed }
   }
 
-  await walk(normalized, true)
+  const result = await walk(normalized, true, maxReads)
 
-  return skills
+  return result.items.map((item) => item.skill)
 }
 
 /** Async discovery used by prompts and settings: each folder is read through its own connection. */
@@ -291,10 +309,10 @@ export const resolvedSkillsAsync = async (
       skills = await remoteSkillList(connectionId, source.path)
     }
 
-    const root = local ? canonicalPath(source.path) : posix.normalize(source.path)
+    const root = normalizeConnectionPath(connectionId, source.path)
 
     for (const skill of skills) {
-      const path = local ? canonicalPath(skill.filePath) : posix.normalize(skill.filePath)
+      const path = normalizeConnectionPath(connectionId, skill.filePath)
       const winner = winners.get(skill.name)
 
       if (winner === path || seenPaths.has(`${skill.name}\u0000${path}`)) {
@@ -303,18 +321,17 @@ export const resolvedSkillsAsync = async (
 
       seenPaths.add(`${skill.name}\u0000${path}`)
 
-      rows.push({
-        name: skill.name,
-        description: skill.description,
-        path,
-        folder: local ? canonicalPath(skill.baseDir) : posix.normalize(skill.baseDir),
-        root,
-        disableModelInvocation: skill.disableModelInvocation,
-        workspace: source.workspace ?? null,
-        added: source.added === true,
-        connectionId,
-        ...(winner === undefined ? {} : { shadowedBy: winner }),
-      })
+      rows.push(
+        resolvedRow(
+          skill,
+          source,
+          connectionId,
+          path,
+          normalizeConnectionPath(connectionId, skill.baseDir),
+          root,
+          winner,
+        ),
+      )
 
       if (winner === undefined) {
         winners.set(skill.name, path)
@@ -330,10 +347,10 @@ export const resolvedSkillsAsync = async (
  * may hold several, so a skill sitting at a root moves only its own file.
  */
 export const skillTrashTarget = (skill: ResolvedSkill): string => {
-  const local = isLocalConnectionId(skill.connectionId ?? localConnectionId)
-  const folder = local ? canonicalPath(skill.folder) : posix.normalize(skill.folder)
-  const root = local ? canonicalPath(skill.root) : posix.normalize(skill.root)
-  const path = local ? canonicalPath(skill.path) : posix.normalize(skill.path)
+  const connectionId = skill.connectionId ?? localConnectionId
+  const folder = normalizeConnectionPath(connectionId, skill.folder)
+  const root = normalizeConnectionPath(connectionId, skill.root)
+  const path = normalizeConnectionPath(connectionId, skill.path)
 
   return /(^|[\\/])SKILL\.md$/i.test(path) && folder !== root ? folder : path
 }

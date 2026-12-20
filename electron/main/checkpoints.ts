@@ -18,6 +18,7 @@ import {
   totalSnapshotBytes,
 } from '../../shared/chat/checkpoints.js'
 import { AppError } from '../../shared/core/app-error.js'
+import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { dataDir } from '../../shared/storage/json-file.js'
 import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
@@ -510,9 +511,13 @@ const planOf = async (entries: readonly CheckpointEntry[]) => {
 
   const conflicts = createHash('sha256')
   const files: RollbackFilePlan[] = []
+  const states = await mapWithConcurrency([...earliest.entries()], 8, async ([key, entry]) => ({
+    key,
+    entry,
+    current: await currentHashOf(locationOf(entry)),
+  }))
 
-  for (const [key, entry] of earliest) {
-    const current = await currentHashOf(locationOf(entry))
+  for (const { key, entry, current } of states) {
     const left = latest.get(key)?.afterHash ?? null
     const conflict = current.failed || (current.hash !== left && current.hash !== entry.beforeHash)
 
@@ -648,12 +653,13 @@ export const sweepSnapshots = () => {
 
   expireCheckpoints(cutoff)
 
-  for (const session of sessionSnapshots()) {
-    if (totalSnapshotBytes() <= checkpointMaxBytes) {
-      break
-    }
+  const sessions = sessionSnapshots()
 
-    dropSessionCheckpoints(session.sessionId)
+  // Dropping checkpoints leaves blob rows until collectSnapshots, so the total is constant per sweep
+  if (sessions.length && totalSnapshotBytes() > checkpointMaxBytes) {
+    for (const session of sessions) {
+      dropSessionCheckpoints(session.sessionId)
+    }
   }
 
   collectSnapshots()

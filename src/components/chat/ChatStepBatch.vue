@@ -37,8 +37,8 @@ const title = computed(() => t('chat.steps.count', { count: props.parts.length }
   <ChatFold
     :open="open"
     sticky
-    summary-class="chat-step-batch w-max text-sm"
-    content-class="flex flex-col gap-1 items-start pbs-1"
+    summary-class="chat-step-batch w-max"
+    content-class="flex flex-col gap-1 items-start pbs-2"
     @update:open="open = $event"
   >
     <template #icon>

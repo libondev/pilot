@@ -1,4 +1,5 @@
 import type {
+  CodespaceConnection,
   Connection,
   ConnectionId,
   ConnectionOverview,
@@ -6,6 +7,7 @@ import type {
   PathContext,
   WorkspaceRoot,
 } from '../../../shared/workspace/connections.js'
+import type { HelperTransport } from './transport.js'
 import type { WorkspaceBackend } from './types.js'
 import { homedir } from 'node:os'
 import { setRemoteAvailabilityResolver } from '../../../shared/workspace/availability.js'
@@ -17,6 +19,7 @@ import {
 } from '../../../shared/workspace/connection-store.js'
 import { isLocalConnectionId, localConnection } from '../../../shared/workspace/connections.js'
 import { localBackend } from './local.js'
+import { closePortForwardsForConnection } from './port-forward.js'
 import { RemoteError } from './protocol.js'
 import { createRemoteBackend } from './remote.js'
 import { launchCodespaceHelper } from './transports/codespace.js'
@@ -87,6 +90,33 @@ export const subscribeConnectionStates = (listener: () => void): (() => void) =>
   }
 }
 
+type ConnectOptions = { signal?: AbortSignal }
+
+const launcherOf = (
+  connection: Exclude<Connection, { kind: 'local' }>,
+): {
+  lostReason: 'distro_unavailable' | 'unreachable'
+  connect: (options: ConnectOptions) => Promise<HelperTransport>
+} => {
+  switch (connection.kind) {
+    case 'wsl':
+      return {
+        lostReason: 'distro_unavailable',
+        connect: (options) => launchWslHelper({ distro: connection.distro, ...options }),
+      }
+    case 'ssh':
+      return {
+        lostReason: 'unreachable',
+        connect: (options) => launchSshHelper({ connection, ...options }),
+      }
+    case 'codespace':
+      return {
+        lostReason: 'unreachable',
+        connect: (options) => launchCodespaceHelper({ connection, ...options }),
+      }
+  }
+}
+
 export const workspaceBackend = (id: ConnectionId): WorkspaceBackend => {
   if (isLocalConnectionId(id)) {
     return localBackend
@@ -100,51 +130,28 @@ export const workspaceBackend = (id: ConnectionId): WorkspaceBackend => {
 
   const connection = readWorkspaceConnection(id)
 
-  if (!connection) {
+  if (!connection || connection.kind === 'local') {
     throw new RemoteError('not_found', `Connection ${id} does not exist.`)
   }
 
-  if (connection.kind === 'wsl') {
-    const backend = createRemoteBackend({
-      connectionId: id,
-      connect: (connectOptions) =>
-        launchWslHelper({ distro: connection.distro, ...connectOptions }),
-      lostReason: 'distro_unavailable',
-      onState: (state) => setWorkspaceConnectionState(id, state),
-    })
+  const launcher = launcherOf(connection)
+  let backend: WorkspaceBackend | undefined
+  backend = createRemoteBackend({
+    connectionId: id,
+    connect: launcher.connect,
+    lostReason: launcher.lostReason,
+    onState: (state) => {
+      if (backends.get(id) !== backend) {
+        return
+      }
 
-    backends.set(id, backend)
+      setWorkspaceConnectionState(id, state)
+    },
+  })
 
-    return backend
-  }
+  backends.set(id, backend)
 
-  if (connection.kind === 'ssh') {
-    const backend = createRemoteBackend({
-      connectionId: id,
-      connect: (connectOptions) => launchSshHelper({ connection, ...connectOptions }),
-      lostReason: 'unreachable',
-      onState: (state) => setWorkspaceConnectionState(id, state),
-    })
-
-    backends.set(id, backend)
-
-    return backend
-  }
-
-  if (connection.kind === 'codespace') {
-    const backend = createRemoteBackend({
-      connectionId: id,
-      connect: (connectOptions) => launchCodespaceHelper({ connection, ...connectOptions }),
-      lostReason: 'unreachable',
-      onState: (state) => setWorkspaceConnectionState(id, state),
-    })
-
-    backends.set(id, backend)
-
-    return backend
-  }
-
-  throw new RemoteError('unsupported', 'This connection kind is not supported yet.')
+  return backend
 }
 
 export const ensureWorkspaceConnection = (
@@ -178,21 +185,26 @@ export const persistWorkspaceConnection = (
   return saved
 }
 
-/** Drops the live helper session and cached state, forcing the next call to reconnect. */
-export const resetWorkspaceConnection = (id: ConnectionId): void => {
-  if (isLocalConnectionId(id)) {
-    return
-  }
-
+const disposeBackend = (id: ConnectionId) => {
+  closePortForwardsForConnection(id)
   const backend = backends.get(id)
 
   if (backend) {
     backends.delete(id)
     void backend.dispose()
   }
+}
+
+/** Drops the live helper session and cached state, forcing the next call to reconnect. */
+export const resetWorkspaceConnection = (id: ConnectionId, nextState?: ConnectionState): void => {
+  if (isLocalConnectionId(id)) {
+    return
+  }
+
+  disposeBackend(id)
 
   if (readWorkspaceConnection(id)) {
-    states.set(id, { state: 'unknown' })
+    states.set(id, nextState ?? { state: 'unknown' })
   } else {
     states.delete(id)
   }
@@ -200,20 +212,35 @@ export const resetWorkspaceConnection = (id: ConnectionId): void => {
   notify()
 }
 
+/** Closes the helper and tunnels but keeps stored configuration; the next operation reconnects. */
+export const disconnectWorkspaceConnection = (id: ConnectionId): void => {
+  if (isLocalConnectionId(id)) {
+    return
+  }
+
+  resetWorkspaceConnection(id, { state: 'disconnected' })
+}
+
+/** Codespaces whose helper session or startup is live, for the quit confirmation. */
+export const runningCodespaceConnections = (): CodespaceConnection[] =>
+  listConnectionOverviews().flatMap((entry) => {
+    if (entry.connection.kind !== 'codespace') {
+      return []
+    }
+
+    return entry.state.state === 'ready' || entry.state.state === 'connecting'
+      ? [entry.connection]
+      : []
+  })
+
 export const removeWorkspaceConnection = (id: ConnectionId): void => {
   if (isLocalConnectionId(id)) {
     return
   }
 
   deleteStoredConnection(id)
+  disposeBackend(id)
   states.delete(id)
-  const backend = backends.get(id)
-
-  if (backend) {
-    backends.delete(id)
-    void backend.dispose()
-  }
-
   notify()
 }
 

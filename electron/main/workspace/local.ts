@@ -1,8 +1,6 @@
 import type { ConnectionState, WorkspaceLocation } from '../../../shared/workspace/connections.js'
 import type { RpcErrorCode } from './protocol.js'
 import type {
-  CaptureRequest,
-  CaptureResult,
   FsDirEntry,
   FsStat,
   ProcessExit,
@@ -36,10 +34,11 @@ import process from 'node:process'
 import { messageOf } from '../../../shared/core/guards.js'
 import { isLocalConnectionId, localConnectionId } from '../../../shared/workspace/connections.js'
 import { bashSpawnOf } from '../tools/bash-windows.js'
+import { captureProcess } from './capture.js'
+import { killProcessTree } from './process-tree.js'
 import { RemoteError } from './protocol.js'
 
 const defaultReadMaxBytes = 8 * 1024 * 1024
-const defaultCaptureMaxBuffer = 16 * 1024 * 1024
 const killGraceMs = 2000
 
 const codeOfError = (error: unknown): RpcErrorCode => {
@@ -285,38 +284,6 @@ const signalOf = (name: NodeJS.Signals | null): string | null => {
   return name.replace(/^SIG/, '')
 }
 
-const killTree = (child: ChildProcess, signal: 'TERM' | 'KILL'): void => {
-  const pid = child.pid
-
-  if (!pid) {
-    return
-  }
-
-  if (process.platform === 'win32') {
-    const killer = spawn(
-      `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\taskkill.exe`,
-      ['/F', '/T', '/PID', String(pid)],
-      { windowsHide: true, stdio: 'ignore' },
-    )
-
-    killer.once('error', () => child.kill())
-
-    return
-  }
-
-  const nativeSignal = signal === 'KILL' ? 'SIGKILL' : 'SIGTERM'
-
-  try {
-    process.kill(-pid, nativeSignal)
-  } catch {
-    try {
-      child.kill(nativeSignal)
-    } catch {
-      // Already gone.
-    }
-  }
-}
-
 const startLocalProcess = async (
   connectionId: string,
   request: ProcessStart,
@@ -426,7 +393,7 @@ const startLocalProcess = async (
     })
 
     const onAbort = () => {
-      killTree(child, 'TERM')
+      killProcessTree(child, 'TERM')
       scheduleEscalation()
     }
 
@@ -445,7 +412,7 @@ const startLocalProcess = async (
       escalation = undefined
 
       if (!exited) {
-        killTree(child, 'KILL')
+        killProcessTree(child, 'KILL')
       }
     }, killGraceMs)
     escalation.unref?.()
@@ -466,7 +433,7 @@ const startLocalProcess = async (
         return
       }
 
-      killTree(child, signal)
+      killProcessTree(child, signal)
 
       if (signal === 'TERM') {
         scheduleEscalation()
@@ -480,146 +447,13 @@ const startLocalProcess = async (
 const localExec: WorkspaceExec = {
   spawn: startLocalProcess,
 
-  capture: (connectionId, request: CaptureRequest) =>
-    new Promise<CaptureResult>((resolve, reject) => {
-      let handle: ProcessHandle | undefined
-      let pendingError: RemoteError | null = null
-      let finished = false
-      let timeout: NodeJS.Timeout | undefined
-      let unsubscribe: (() => void) | undefined
-      const maxBuffer = request.maxBuffer ?? defaultCaptureMaxBuffer
-      const stdout: Buffer[] = []
-      const stderr: Buffer[] = []
-      let stdoutBytes = 0
-      let stderrBytes = 0
-      let outputExceeded = false
-
-      const cleanup = () => {
-        if (timeout) {
-          clearTimeout(timeout)
-          timeout = undefined
-        }
-
-        unsubscribe?.()
-        unsubscribe = undefined
-        request.signal?.removeEventListener('abort', onAbort)
-      }
-
-      const stopProcess = async (current: ProcessHandle): Promise<void> => {
-        await current.kill('KILL').catch(() => undefined)
-        await Promise.race([
-          current.wait().then(
-            () => undefined,
-            () => undefined,
-          ),
-          new Promise<void>((done) => {
-            const timer = setTimeout(done, killGraceMs)
-            timer.unref?.()
-          }),
-        ])
-      }
-
-      const finishReject = (error: RemoteError) => {
-        if (finished) {
-          return
-        }
-
-        if (!handle) {
-          // The process is still starting: hold the error until it exists so it can be stopped
-          pendingError = error
-          cleanup()
-          return
-        }
-
-        finished = true
-        cleanup()
-        const current = handle
-
-        void stopProcess(current).finally(() => reject(error))
-      }
-
-      const onAbort = () => {
-        finishReject(
-          new RemoteError('aborted', `${request.command ?? request.program ?? 'command'} aborted`),
-        )
-      }
-
-      if (request.signal?.aborted) {
-        reject(new RemoteError('aborted', 'command aborted'))
-        return
-      }
-
-      request.signal?.addEventListener('abort', onAbort, { once: true })
-
-      if (request.timeoutMs !== undefined) {
-        timeout = setTimeout(() => {
-          finishReject(new RemoteError('timeout', `Command timed out after ${request.timeoutMs}ms`))
-        }, request.timeoutMs)
-        timeout.unref?.()
-      }
-
-      void startLocalProcess(connectionId, request)
-        .then((started) => {
-          handle = started
-
-          if (pendingError) {
-            finished = true
-            const error = pendingError
-
-            void stopProcess(started).finally(() => reject(error))
-            return
-          }
-
-          if (finished) {
-            void stopProcess(started)
-            return
-          }
-
-          unsubscribe = started.onOutput((stream, chunk) => {
-            if (stream === 'stdout') {
-              stdout.push(chunk)
-              stdoutBytes += chunk.length
-            } else {
-              stderr.push(chunk)
-              stderrBytes += chunk.length
-            }
-
-            if (!outputExceeded && stdoutBytes + stderrBytes > maxBuffer) {
-              outputExceeded = true
-              finishReject(new RemoteError('io', `Command output exceeded ${maxBuffer} bytes`))
-            }
-          })
-
-          void started
-            .wait()
-            .then((exit) => {
-              if (finished) {
-                return
-              }
-
-              finished = true
-              cleanup()
-              resolve({
-                stdout: Buffer.concat(stdout),
-                stderr: Buffer.concat(stderr),
-                ...exit,
-              })
-            })
-            .catch((error) => {
-              finishReject(localError(error))
-            })
-        })
-        .catch((error) => {
-          if (pendingError) {
-            finished = true
-            cleanup()
-            reject(pendingError)
-            return
-          }
-
-          finishReject(localError(error))
-        })
-    }),
+  capture: (connectionId, request) =>
+    captureProcess(
+      () => startLocalProcess(connectionId, request),
+      request,
+      request.command ?? request.program ?? 'command',
+      localError,
+    ),
 }
 
 const localState = (): ConnectionState => ({

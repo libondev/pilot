@@ -15,6 +15,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, posix, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { nameWorkspaceRoots, type NamedRoot } from '../../shared/chat/workspace-labels.js'
+import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { stripBom } from '../../shared/core/text-format.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { workspaceInstructionFile } from '../../shared/settings/instructions.js'
@@ -29,6 +30,7 @@ import { emitHookEvent } from './hooks/emit.js'
 import { pathSourceEntries } from './path-sources.js'
 import { currentSettings } from './settings-store.js'
 import { writeSettings } from './settings-write.js'
+import { normalizeConnectionPath } from './workspace/locations.js'
 import {
   isMissingFsError,
   locationOfPathInContainers,
@@ -204,33 +206,25 @@ const shadowedContextFile = (root: string): string | undefined => {
   return worktreeFile ? join(mainRepoRoot, basename(worktreeFile.path)) : undefined
 }
 
-/**
- * One root's chain, weakest first: the topmost ancestor holding a context file down to the root's own,
- * so a later file in the prompt can override the ones before it.
- */
-const rootChain = (root: string): { path: string; content: string; tier: InstructionTier }[] => {
-  const shadowed = shadowedContextFile(root)
-  const chain: { path: string; content: string; tier: InstructionTier }[] = []
-  let current = root
+type ChainFile = { path: string; content: string; tier: InstructionTier }
 
-  while (true) {
-    const file = contextFileOf(current)
+/** Walks from `start` to the filesystem root, weakest first; `readAt` supplies a directory's file. */
+const walkChain = async (
+  start: string,
+  parentOf: (dir: string) => string,
+  readAt: (dir: string) => Promise<{ path: string; content: string } | null>,
+): Promise<ChainFile[]> => {
+  const chain: ChainFile[] = []
+  let current = start
 
-    // The directory's real path, not the file's: a symlinked worktree AGENTS.md resolves to the shadowed path
-    const isShadowed =
-      shadowed !== undefined &&
-      file !== null &&
-      join(canonicalPath(current), basename(file.path)) === shadowed
+  for (;;) {
+    const file = await readAt(current)
 
-    if (file && !isShadowed) {
-      chain.unshift({
-        path: file.path,
-        content: file.content,
-        tier: current === root ? 'root' : 'ancestor',
-      })
+    if (file) {
+      chain.unshift({ ...file, tier: current === start ? 'root' : 'ancestor' })
     }
 
-    const parent = dirname(current)
+    const parent = parentOf(current)
 
     if (parent === current) {
       return chain
@@ -240,26 +234,48 @@ const rootChain = (root: string): { path: string; content: string; tier: Instruc
   }
 }
 
+/**
+ * One root's chain, weakest first: the topmost ancestor holding a context file down to the root's own,
+ * so a later file in the prompt can override the ones before it.
+ */
+const rootChain = async (root: string): Promise<ChainFile[]> => {
+  const shadowed = shadowedContextFile(root)
+
+  return walkChain(root, dirname, async (current) => {
+    const file = contextFileOf(current)
+
+    // The directory's real path, not the file's: a symlinked worktree AGENTS.md resolves to the shadowed path
+    const isShadowed =
+      shadowed !== undefined &&
+      file !== null &&
+      join(canonicalPath(current), basename(file.path)) === shadowed
+
+    return file && !isShadowed ? { path: file.path, content: file.content } : null
+  })
+}
+
 const remoteContextFile = async (connectionId: ConnectionId, dir: string) => {
   const backend = workspaceBackend(connectionId)
+  let entries
+
+  try {
+    entries = await backend.fs.list({ connectionId, path: dir })
+  } catch (error) {
+    if (isMissingFsError(error)) {
+      return null
+    }
+
+    throw error
+  }
+
+  const files = new Set(entries.filter((entry) => entry.type === 'file').map((entry) => entry.name))
 
   for (const name of contextFileCandidates) {
-    const path = posix.join(dir, name)
-    let info
-
-    try {
-      info = await backend.fs.stat({ connectionId, path })
-    } catch (error) {
-      if (isMissingFsError(error)) {
-        continue
-      }
-
-      throw error
-    }
-
-    if (info.type !== 'file') {
+    if (!files.has(name)) {
       continue
     }
+
+    const path = posix.join(dir, name)
 
     try {
       const content = (
@@ -279,33 +295,37 @@ const remoteContextFile = async (connectionId: ConnectionId, dir: string) => {
   return null
 }
 
-const remoteRootChain = async (
-  connectionId: ConnectionId,
-  root: string,
-): Promise<{ path: string; content: string; tier: InstructionTier }[]> => {
-  const chain: { path: string; content: string; tier: InstructionTier }[] = []
+const remoteRootChain = async (connectionId: ConnectionId, root: string): Promise<ChainFile[]> => {
   const normalizedRoot = posix.normalize(root)
+  const dirs: string[] = []
   let current = normalizedRoot
 
-  while (true) {
-    const file = await remoteContextFile(connectionId, current)
-
-    if (file) {
-      chain.unshift({ ...file, tier: current === normalizedRoot ? 'root' : 'ancestor' })
-    }
-
+  for (;;) {
+    dirs.push(current)
     const parent = posix.dirname(current)
 
     if (parent === current) {
-      return chain
+      break
     }
 
     current = parent
   }
-}
 
-const canonicalOf = (connectionId: ConnectionId, path: string) =>
-  isLocalConnectionId(connectionId) ? canonicalPath(path) : posix.normalize(path)
+  const files = await mapWithConcurrency(dirs, 4, (dir) => remoteContextFile(connectionId, dir))
+
+  return files
+    .flatMap((file, index) =>
+      file
+        ? [
+            {
+              ...file,
+              tier: (dirs[index] === normalizedRoot ? 'root' : 'ancestor') as InstructionTier,
+            },
+          ]
+        : [],
+    )
+    .reverse()
+}
 
 const displayNameOf = (connectionId: ConnectionId, path: string) =>
   isLocalConnectionId(connectionId) ? basename(path) : posix.basename(path)
@@ -346,7 +366,7 @@ export const instructionFiles = async (
     scope: InstructionFile['scope'],
     connectionId: ConnectionId,
   ) => {
-    const path = canonicalOf(connectionId, file.path)
+    const path = normalizeConnectionPath(connectionId, file.path)
 
     if (seen.has(path)) {
       return
@@ -368,7 +388,7 @@ export const instructionFiles = async (
 
   for (const root of roots) {
     if (isLocalConnectionId(root.connectionId)) {
-      for (const file of rootChain(root.path)) {
+      for (const file of await rootChain(root.path)) {
         add(file, 'workspace', root.connectionId)
       }
     } else {
@@ -422,11 +442,11 @@ const workspaceChain = async (
 
   for (const root of roots) {
     const chain = isLocalConnectionId(root.connectionId)
-      ? rootChain(root.path)
+      ? await rootChain(root.path)
       : await remoteRootChain(root.connectionId, root.path)
 
     for (const file of chain) {
-      const path = canonicalOf(root.connectionId, file.path)
+      const path = normalizeConnectionPath(root.connectionId, file.path)
 
       if (seen.has(path)) {
         continue

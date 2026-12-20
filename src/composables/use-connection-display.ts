@@ -90,13 +90,17 @@ export const useConnectionDisplay = () => {
           return t('chat.connection.reason.codespaceNotInstalled')
         }
 
-        return connection.kind === 'ssh'
-          ? t('chat.connection.reason.sshNotInstalled')
-          : t('chat.connection.reason.notInstalled')
+        if (connection.kind === 'ssh') {
+          return t('chat.connection.reason.sshNotInstalled')
+        }
+
+        return t('chat.connection.reason.notInstalled')
       case 'auth_failed':
-        return connection.kind === 'codespace'
-          ? t('chat.connection.reason.codespaceAuthFailed', { name })
-          : t('chat.connection.reason.authFailed', { name })
+        if (connection.kind === 'codespace') {
+          return t('chat.connection.reason.codespaceAuthFailed', { name })
+        }
+
+        return t('chat.connection.reason.authFailed', { name })
       case 'codespace_stopped':
         return t('chat.connection.reason.codespaceStopped', { name })
       case 'codespace_missing':
@@ -113,6 +117,10 @@ export const useConnectionDisplay = () => {
       return connectionProblemText(connection, state)
     }
 
+    if (state.state === 'disconnected') {
+      return t('chat.connection.reason.disconnected', { name: connectionDisplayName(connection) })
+    }
+
     if (state.state === 'unknown' || state.state === 'connecting') {
       return t('chat.connection.reason.connecting', { name: connectionDisplayName(connection) })
     }
@@ -120,54 +128,78 @@ export const useConnectionDisplay = () => {
     return ''
   }
 
-  const remoteWorkspaceTitle = (container: ChatContainer): string | undefined => {
+  const connectionEnvironmentText = (connection: Connection): string => {
+    switch (connection.kind) {
+      case 'wsl':
+        return t('chat.environment.wsl', { distro: connection.distro })
+      case 'codespace':
+        return t('chat.environment.codespace', { name: connectionDisplayName(connection) })
+      case 'ssh':
+        return t('chat.environment.ssh', { host: connectionDisplayName(connection) })
+      default:
+        return connection.name
+    }
+  }
+
+  const remoteStateOf = (container: ChatContainer) => {
     const connectionId = remoteConnectionIdOf(container.roots)
 
     if (!connectionId) {
-      return undefined
+      return null
     }
 
     const overview = connectionOverviewOf(connectionId)
 
-    if (!overview) {
+    return overview
+      ? { connectionId, connection: overview.connection, state: overview.state }
+      : { connectionId, connection: null, state: null }
+  }
+
+  const remoteWorkspaceTitle = (container: ChatContainer): string | undefined => {
+    const remote = remoteStateOf(container)
+
+    if (!remote) {
+      return undefined
+    }
+
+    if (!remote.connection) {
       return t('chat.workspaceMissing')
     }
 
-    const connection = overview.connection
-    const environment =
-      connection.kind === 'wsl'
-        ? t('chat.environment.wsl', { distro: connection.distro })
-        : connection.kind === 'codespace'
-          ? t('chat.environment.codespace', { name: connectionDisplayName(connection) })
-          : t('chat.environment.ssh', { host: connectionDisplayName(connection) })
+    const environment = connectionEnvironmentText(remote.connection)
     const paths = container.roots.map((root) => root.path).join(', ')
     const base = `${environment} · ${paths}`
-    const problem = connectionProblemText(connection, overview.state)
+    const status =
+      remote.state.state === 'disconnected'
+        ? t('chat.connection.reason.disconnected', {
+            name: connectionDisplayName(remote.connection),
+          })
+        : connectionProblemText(remote.connection, remote.state)
 
-    return problem ? `${base} — ${problem}` : base
+    return status ? `${base} — ${status}` : base
   }
 
   const remoteWorkspaceDetail = (container: ChatContainer): string | undefined => {
-    const connectionId = remoteConnectionIdOf(container.roots)
+    const remote = remoteStateOf(container)
 
-    if (!connectionId) {
+    if (!remote) {
       return undefined
     }
 
-    const overview = connectionOverviewOf(connectionId)
-
-    if (!overview) {
+    if (!remote.connection) {
       return t('chat.workspaceMissing')
     }
 
-    const status = connectionStatusText(overview.connection, overview.state)
+    const status = connectionStatusText(remote.connection, remote.state)
 
     if (status) {
       return status
     }
 
-    const name = connectionDisplayName(overview.connection)
-    const paths = container.roots.map((root) => shortPath(root.path, connectionId)).join(', ')
+    const name = connectionDisplayName(remote.connection)
+    const paths = container.roots
+      .map((root) => shortPath(root.path, remote.connectionId))
+      .join(', ')
 
     return `${name} · ${paths}`
   }
@@ -175,23 +207,17 @@ export const useConnectionDisplay = () => {
   const containerConnectionUnavailable = (
     container: ChatContainer,
   ): { connectionId: ConnectionId; name: string; text: string } | null => {
-    const connectionId = remoteConnectionIdOf(container.roots)
+    const remote = remoteStateOf(container)
 
-    if (!connectionId) {
+    if (!remote || !remote.connection || remote.state.state !== 'unavailable') {
       return null
     }
 
-    const overview = connectionOverviewOf(connectionId)
-
-    if (!overview || overview.state.state !== 'unavailable') {
-      return null
-    }
-
-    const name = connectionDisplayName(overview.connection)
-    const problem = connectionProblemText(overview.connection, overview.state)
+    const name = connectionDisplayName(remote.connection)
+    const problem = connectionProblemText(remote.connection, remote.state)
 
     return {
-      connectionId,
+      connectionId: remote.connectionId,
       name,
       text: problem || t('chat.connection.cannotConnect', { name }),
     }

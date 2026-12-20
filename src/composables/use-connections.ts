@@ -117,20 +117,10 @@ export const loadWslDistros = (refresh = false): Promise<WslDistroListing> => {
   return distrosRequest
 }
 
-export const ensureConnection = async (id: string): Promise<ConnectionOverview | undefined> => {
-  const overview = await api?.connections.ensure(id)
-
-  if (overview) {
-    applyOverview(overview)
-  }
-
-  return overview
-}
-
-export const ensureWslConnection = async (
-  distro: string,
+const applyEnsure = async (
+  call: () => Promise<ConnectionOverview | undefined> | undefined,
 ): Promise<ConnectionOverview | undefined> => {
-  const overview = await api?.connections.ensureWsl(distro)
+  const overview = await call()
 
   if (overview) {
     applyOverview(overview)
@@ -138,6 +128,15 @@ export const ensureWslConnection = async (
 
   return overview
 }
+
+export const ensureConnection = (id: string): Promise<ConnectionOverview | undefined> =>
+  applyEnsure(() => api?.connections.ensure(id))
+
+export const ensureWslConnection = (distro: string): Promise<ConnectionOverview | undefined> =>
+  applyEnsure(() => api?.connections.ensureWsl(distro))
+
+export const ensureOverview = async (id: string): Promise<ConnectionOverview | undefined> =>
+  connectionOverviewOf(id) ?? (await ensureConnection(id).catch(() => undefined))
 
 export const listRemoteDirs = async (
   location: WorkspaceLocation,

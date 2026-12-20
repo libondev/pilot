@@ -8,7 +8,8 @@ import type { ProcessHandle } from '../workspace/types.js'
 import { messageOf } from '../../../shared/core/guards.js'
 import { localConnectionId } from '../../../shared/workspace/connections.js'
 import { chatEnvironmentOf } from '../workspace/environment.js'
-import { workspaceBackend } from '../workspace/registry.js'
+import { forwardRemoteUrl } from '../workspace/port-forward.js'
+import { readWorkspaceConnection, workspaceBackend } from '../workspace/registry.js'
 
 const localUrlPattern = /(https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})\b/gi
 
@@ -28,19 +29,23 @@ const ansiPattern = new RegExp(
 )
 const stripAnsi = (text: string) => text.replace(ansiPattern, '')
 
-/** The last local address the text names, under the host a browser on this machine can open. */
-export const localUrlOf = (text: string): string | undefined => {
+const lastLocalUrl = (text: string): string | undefined => {
   let url: string | undefined
 
-  for (const match of stripAnsi(text).matchAll(localUrlPattern)) {
+  for (const match of text.matchAll(localUrlPattern)) {
     url = `${(match[1] ?? 'http://').toLowerCase()}localhost:${match[2]}`
   }
 
   return url
 }
 
+/** The last local address the text names, under the host a browser on this machine can open. */
+export const localUrlOf = (text: string): string | undefined => lastLocalUrl(stripAnsi(text))
+
 type Entry = {
   info: ChatBackgroundProcess
+  connectionId: ConnectionId
+  remoteUrl?: string
   handle: ProcessHandle
   log: string
   stopping: boolean
@@ -105,20 +110,57 @@ const appendLog = (entry: Entry, chunk: Buffer) => {
     return
   }
 
+  // A URL never exceeds the tail carried over, so rescanning the whole log each chunk is wasted
+  const tail = entry.log.slice(-64)
   entry.log = (entry.log + text).slice(-maxLogChars)
   entry.sawOutput()
+
+  if (entry.info.status !== 'running') {
+    return
+  }
+
+  const url = lastLocalUrl(tail + text)
+
+  if (!url) {
+    return
+  }
 
   const localForwarding =
     entry.info.environment.kind === 'local' || entry.info.environment.kind === 'wsl'
 
-  if (localForwarding && entry.info.status === 'running') {
-    const url = localUrlOf(entry.log)
-
-    if (url && url !== entry.info.url) {
+  if (localForwarding) {
+    if (url !== entry.info.url) {
       entry.info.url = url
       emit(entry.info.sessionId)
     }
+
+    return
   }
+
+  if (url === entry.remoteUrl) {
+    return
+  }
+
+  entry.remoteUrl = url
+
+  const connection = readWorkspaceConnection(entry.connectionId)
+
+  if (!connection || (connection.kind !== 'ssh' && connection.kind !== 'codespace')) {
+    return
+  }
+
+  void forwardRemoteUrl(connection, url)
+    .then((localUrl) => {
+      if (!entries.has(entry.info.id) || entry.remoteUrl !== url) {
+        return
+      }
+
+      if (entry.info.url !== localUrl) {
+        entry.info.url = localUrl
+        emit(entry.info.sessionId)
+      }
+    })
+    .catch(() => undefined)
 }
 
 const tailText = (text: string, lines: number) => {
@@ -212,6 +254,7 @@ export const startBackground = async ({
   }
   const entry: Entry = {
     info,
+    connectionId,
     handle,
     log: '',
     stopping: false,
@@ -334,9 +377,11 @@ export const stopAllBackground = () => stopEntries([...entries.values()])
 export const backgroundReminderOf = (sessionId: string): string => {
   const lines = listBackground(sessionId)
     .filter((process) => process.status === 'running')
-    .map(
-      (process) => `- ${process.id}: ${process.command}${process.url ? ` — ${process.url}` : ''}`,
-    )
+    .map((process) => {
+      const url = entries.get(process.id)?.remoteUrl ?? process.url
+
+      return `- ${process.id}: ${process.command}${url ? ` — ${url}` : ''}`
+    })
 
   if (!lines.length) {
     return ''

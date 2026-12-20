@@ -2,11 +2,13 @@ import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import { statSync } from 'node:fs'
 import { basename, matchesGlob, posix as pathPosix, relative } from 'node:path'
 import * as z from 'zod'
+import { mapWithConcurrency } from '../../../shared/core/concurrency.js'
 import { pathDepthOf, toPosixPath } from '../../../shared/core/path-text.js'
 import { isLocalConnectionId, type ConnectionId } from '../../../shared/workspace/connections.js'
-import { SKIP_DIRS, listWithGit, walkFiles } from '../file-walk.js'
+import { SKIP_DIRS, gitLsFilesArgs, listWithGit, parseGitLsFiles, walkFiles } from '../file-walk.js'
 import { RemoteError } from '../workspace/protocol.js'
 import { workspaceBackend, workspacePathOptions } from '../workspace/registry.js'
+import { createRemoteIgnoreLookup } from '../workspace/remote-ignore.js'
 import { defineTool, textResult } from './define.js'
 import { isInside, isInsideConnection } from './paths.js'
 
@@ -57,6 +59,36 @@ const baseOf = (roots: readonly { path: string }[], target: string) =>
  * A `git ls-files` entry is relative to the base folder the command ran in, while the pattern is
  * measured from the search folder, so the path is rebased before matching.
  */
+const fileMatchResult = (name: string, pattern: string, target: string) =>
+  matchesGlob(name, pattern)
+    ? textResult(name)
+    : textResult(`No files found matching "${pattern}" under ${target}.`)
+
+const findResultOf = (
+  found: string[],
+  options: { pattern: string; target: string; limit: number; scanned: number },
+) => {
+  const { pattern, target, limit, scanned } = options
+
+  if (!found.length) {
+    return textResult(
+      scanned >= maxScanned
+        ? `No files found matching "${pattern}" in the first ${maxScanned} files under ${target}. Narrow the path or the pattern.`
+        : `No files found matching "${pattern}" under ${target}.`,
+    )
+  }
+
+  let note = ''
+
+  if (found.length >= limit) {
+    note = `\n\n[${limit} results limit reached. Use limit=${Math.min(limit * 2, maxLimit)} for more, or narrow the path or refine the pattern]`
+  } else if (scanned >= maxScanned) {
+    note = `\n\n[Only the first ${maxScanned} files were searched. Narrow the path or the pattern for a complete answer]`
+  }
+
+  return textResult(`${found.join('\n')}${note}`)
+}
+
 const fromGit = (listed: readonly string[], prefix: string, search: string, limit: number) => {
   const found: string[] = []
 
@@ -103,11 +135,7 @@ const remoteFind = async (options: {
   }
 
   if (info.type !== 'dir') {
-    const name = pathPosix.basename(target)
-
-    return matchesGlob(name, pattern)
-      ? textResult(name)
-      : textResult(`No files found matching "${pattern}" under ${target}.`)
+    return fileMatchResult(pathPosix.basename(target), pattern, target)
   }
 
   const search = pattern.includes('/') ? pattern : `**/${pattern}`
@@ -128,26 +156,13 @@ const remoteFind = async (options: {
       cwd: base,
       mode: 'argv',
       program: 'git',
-      args: [
-        '--no-optional-locks',
-        '-c',
-        'core.quotepath=false',
-        '-C',
-        base,
-        'ls-files',
-        '--cached',
-        '--others',
-        '--exclude-standard',
-        '-z',
-        '--',
-        prefix || '.',
-      ],
+      args: gitLsFilesArgs(base, prefix || '.'),
       maxBuffer: 256 * 1024 * 1024,
       timeoutMs: 10_000,
     })
 
     if (result.exitCode === 0) {
-      listed = result.stdout.toString('utf8').split('\0').filter(Boolean)
+      listed = parseGitLsFiles(result.stdout)
     }
   } catch (error) {
     if (error instanceof RemoteError && error.code !== 'timeout' && error.code !== 'not_found') {
@@ -160,73 +175,71 @@ const remoteFind = async (options: {
   if (listed) {
     found = fromGit(listed, prefix, search, limit)
   } else {
-    const queue: { path: string; rel: string }[] = [{ path: target, rel: '' }]
+    const ignored = createRemoteIgnoreLookup(connectionId, base)
+    let layer = [{ path: target, rel: '' }]
 
-    while (queue.length > 0 && found.length < limit && scanned < maxScanned) {
-      const current = queue.shift()!
-
-      let entries
-
-      try {
-        entries = await backend.fs.list({ connectionId, path: current.path })
-      } catch (error) {
-        if (
-          error instanceof RemoteError &&
-          (error.code === 'not_found' || error.code === 'permission')
-        ) {
-          continue
-        }
-
-        throw error
-      }
-
-      for (const entry of entries) {
-        const rel = current.rel ? `${current.rel}/${entry.name}` : entry.name
-
-        if (entry.type === 'dir') {
-          if (!SKIP_DIRS.has(entry.name)) {
-            queue.push({ path: `${current.path}/${entry.name}`, rel })
+    while (layer.length > 0 && found.length < limit && scanned < maxScanned) {
+      const listings = await mapWithConcurrency(layer, 8, async (current) => {
+        try {
+          return await backend.fs.list({ connectionId, path: current.path })
+        } catch (error) {
+          if (
+            error instanceof RemoteError &&
+            (error.code === 'not_found' || error.code === 'permission')
+          ) {
+            return null
           }
 
+          throw error
+        }
+      })
+      const nextLayer: typeof layer = []
+
+      outer: for (const [index, current] of layer.entries()) {
+        const entries = listings[index]
+
+        if (!entries) {
           continue
         }
 
-        if (entry.type !== 'file' && entry.type !== 'symlink') {
-          continue
-        }
+        for (const entry of entries) {
+          const rel = current.rel ? `${current.rel}/${entry.name}` : entry.name
 
-        scanned += 1
+          if (await ignored(`${current.path}/${entry.name}`, entry.type === 'dir')) {
+            continue
+          }
 
-        if (matchesGlob(rel, search)) {
-          found.push(rel)
-        }
+          if (entry.type === 'dir') {
+            if (!SKIP_DIRS.has(entry.name)) {
+              nextLayer.push({ path: `${current.path}/${entry.name}`, rel })
+            }
 
-        if (found.length >= limit || scanned >= maxScanned) {
-          break
+            continue
+          }
+
+          if (entry.type !== 'file' && entry.type !== 'symlink') {
+            continue
+          }
+
+          scanned += 1
+
+          if (matchesGlob(rel, search)) {
+            found.push(rel)
+          }
+
+          if (found.length >= limit || scanned >= maxScanned) {
+            break outer
+          }
         }
       }
+
+      layer = nextLayer
     }
   }
 
   sortPaths(found)
 
-  if (!found.length) {
-    return textResult(
-      scanned >= maxScanned
-        ? `No files found matching "${pattern}" in the first ${maxScanned} files under ${target}. Narrow the path or the pattern.`
-        : `No files found matching "${pattern}" under ${target}.`,
-    )
-  }
-
-  let note = ''
-
-  if (found.length >= limit) {
-    note = `\n\n[${limit} results limit reached. Use limit=${Math.min(limit * 2, maxLimit)} for more, or narrow the path or refine the pattern]`
-  } else if (scanned >= maxScanned) {
-    note = `\n\n[Only the first ${maxScanned} files were searched. Narrow the path or the pattern for a complete answer]`
-  }
-
-  return textResult(`${found.join('\n')}${note}`)
+  return findResultOf(found, { pattern, target, limit, scanned })
 }
 
 export const findModule = defineTool({
@@ -282,11 +295,7 @@ export const findModule = defineTool({
 
     // A file target answers one question: does this name match? No walk, same glob engine
     if (!isDirectory) {
-      const name = basename(target)
-
-      return matchesGlob(name, pattern)
-        ? textResult(name)
-        : textResult(`No files found matching "${pattern}" under ${target}.`)
+      return fileMatchResult(basename(target), pattern, target)
     }
 
     const search = pattern.includes('/') ? pattern : `**/${pattern}`
@@ -319,22 +328,6 @@ export const findModule = defineTool({
 
     sortPaths(found)
 
-    if (!found.length) {
-      return textResult(
-        scanned >= maxScanned
-          ? `No files found matching "${pattern}" in the first ${maxScanned} files under ${target}. Narrow the path or the pattern.`
-          : `No files found matching "${pattern}" under ${target}.`,
-      )
-    }
-
-    let note = ''
-
-    if (found.length >= limit) {
-      note = `\n\n[${limit} results limit reached. Use limit=${Math.min(limit * 2, maxLimit)} for more, or narrow the path or refine the pattern]`
-    } else if (scanned >= maxScanned) {
-      note = `\n\n[Only the first ${maxScanned} files were searched. Narrow the path or the pattern for a complete answer]`
-    }
-
-    return textResult(`${found.join('\n')}${note}`)
+    return findResultOf(found, { pattern, target, limit, scanned })
   },
 })

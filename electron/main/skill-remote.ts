@@ -3,16 +3,20 @@ import type {
   RemoteSkillInfo,
   SkillInstallRequest,
 } from '../../shared/settings/skills.js'
+import type { ConnectionId } from '../../shared/workspace/connections.js'
 import type { SkillsConfig, SkillSource } from 'skills'
-import { existsSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join, posix } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
-import { isRecord } from '../../shared/core/guards.js'
+import { mapWithConcurrency } from '../../shared/core/concurrency.js'
+import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { logWarn } from './log.js'
-import { locationOfPathInContainers } from './workspace/locations.js'
+import { isMissingFsError, normalizeLocationPath } from './workspace/locations.js'
+import { workspaceBackend } from './workspace/registry.js'
 
 type SkillsSdk = typeof import('skills')
 let skillsSdkPromise: Promise<SkillsSdk> | undefined
@@ -238,9 +242,19 @@ const installRequestOf = (value: unknown): SkillInstallRequest => {
     : []
   const scope = value.scope === 'workspace' || value.scope === 'global' ? value.scope : null
   const roots = Array.isArray(value.roots)
-    ? value.roots
-        .filter((root): root is string => typeof root === 'string' && Boolean(root.trim()))
-        .map((root) => root.trim())
+    ? value.roots.flatMap((root) => {
+        if (
+          !isRecord(root) ||
+          typeof root.connectionId !== 'string' ||
+          !root.connectionId ||
+          typeof root.path !== 'string' ||
+          !root.path.trim()
+        ) {
+          return []
+        }
+
+        return [{ connectionId: root.connectionId, path: root.path.trim() }]
+      })
     : []
 
   if (!source || !ids.length || !scope) {
@@ -268,43 +282,94 @@ const globalAgentId = (sdk: SkillsSdk) => {
   return agent.id
 }
 
-type InstallTarget = {
+type LocalInstallTarget = {
+  kind: 'local'
   cwd: string
   scope: 'global' | 'project'
   agents: string[]
   dir: string
 }
 
-const targetsOf = (request: SkillInstallRequest, sdk: SkillsSdk): InstallTarget[] => {
+type RemoteInstallTarget = {
+  kind: 'remote'
+  connectionId: ConnectionId
+  root: string
+  dir: string
+}
+
+type InstallTarget = LocalInstallTarget | RemoteInstallTarget
+
+const targetsOf = async (
+  request: SkillInstallRequest,
+  sdk: SkillsSdk,
+): Promise<InstallTarget[]> => {
   if (request.scope === 'global') {
     return [
-      { cwd: homedir(), scope: 'global', agents: [globalAgentId(sdk)], dir: globalSkillsDir() },
+      {
+        kind: 'local',
+        cwd: homedir(),
+        scope: 'global',
+        agents: [globalAgentId(sdk)],
+        dir: globalSkillsDir(),
+      },
     ]
   }
 
   const targets: InstallTarget[] = []
+  const seen = new Set<string>()
 
-  for (const path of request.roots ?? []) {
-    if (!isLocalConnectionId(locationOfPathInContainers(path).connectionId)) {
-      throw new AppError('skills.remoteUnsupported')
-    }
+  for (const location of request.roots ?? []) {
+    if (isLocalConnectionId(location.connectionId)) {
+      const cwd = canonicalPath(location.path)
+      const key = `local\0${cwd}`
 
-    const cwd = canonicalPath(path)
+      if (seen.has(key) || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+        continue
+      }
 
-    if (targets.some((target) => target.cwd === cwd)) {
+      seen.add(key)
+      targets.push({
+        kind: 'local',
+        cwd,
+        scope: 'project',
+        agents: ['universal'],
+        dir: join(cwd, '.agents', 'skills'),
+      })
       continue
     }
 
-    // A root that is gone has nowhere to write; the others still get their copy
-    if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+    const root = normalizeLocationPath(location)
+    const key = `${location.connectionId}\0${root}`
+
+    if (seen.has(key)) {
       continue
     }
 
+    let info
+
+    try {
+      info = await workspaceBackend(location.connectionId).fs.stat({
+        connectionId: location.connectionId,
+        path: root,
+      })
+    } catch (error) {
+      if (isMissingFsError(error)) {
+        continue
+      }
+
+      throw error
+    }
+
+    if (info.type !== 'dir') {
+      continue
+    }
+
+    seen.add(key)
     targets.push({
-      cwd,
-      scope: 'project',
-      agents: ['universal'],
-      dir: join(cwd, '.agents', 'skills'),
+      kind: 'remote',
+      connectionId: location.connectionId,
+      root,
+      dir: posix.join(root, '.agents', 'skills'),
     })
   }
 
@@ -315,81 +380,236 @@ const targetsOf = (request: SkillInstallRequest, sdk: SkillsSdk): InstallTarget[
   return targets
 }
 
+const targetHasSkill = async (target: InstallTarget, name: string): Promise<boolean> => {
+  if (target.kind === 'local') {
+    return existsSync(join(target.dir, folderOf(name)))
+  }
+
+  return workspaceBackend(target.connectionId).fs.exists({
+    connectionId: target.connectionId,
+    path: posix.join(target.dir, folderOf(name)),
+  })
+}
+
+const localSkillFiles = (dir: string, base = ''): { path: string; mode: number }[] => {
+  const files: { path: string; mode: number }[] = []
+
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    const relativePath = base ? `${base}/${entry.name}` : entry.name
+    const stats = statSync(full)
+
+    if (stats.isDirectory()) {
+      files.push(...localSkillFiles(full, relativePath))
+    } else if (stats.isFile()) {
+      files.push({ path: relativePath, mode: stats.mode & 0o777 })
+    }
+  }
+
+  return files
+}
+
+const uploadSkillDir = async (
+  connectionId: ConnectionId,
+  sourceDir: string,
+  targetDir: string,
+): Promise<void> => {
+  const backend = workspaceBackend(connectionId)
+  const tempDir = posix.join(posix.dirname(targetDir), `.pilot-stage-${randomUUID()}`)
+  const tempLocation = { connectionId, path: tempDir }
+
+  try {
+    await backend.fs.mkdir(tempLocation, { recursive: true })
+
+    const files = localSkillFiles(sourceDir)
+    const destinations = files.map((file) => ({
+      ...file,
+      destination: posix.join(tempDir, file.path),
+    }))
+    const dirs = new Set(destinations.map((file) => posix.dirname(file.destination)))
+
+    for (const dir of dirs) {
+      await backend.fs.mkdir({ connectionId, path: dir }, { recursive: true })
+    }
+
+    const results = await mapWithConcurrency(destinations, 4, async (file) => {
+      try {
+        await backend.fs.writeFile(
+          { connectionId, path: file.destination },
+          readFileSync(join(sourceDir, file.path)),
+          { createMode: file.mode & 0o111 ? 0o755 : 0o644, preserveMode: false },
+        )
+        return { ok: true as const }
+      } catch (error) {
+        return { ok: false as const, error }
+      }
+    })
+    const failure = results.find((result) => !result.ok)
+
+    if (failure) {
+      throw failure.error
+    }
+
+    const targetLocation = { connectionId, path: targetDir }
+
+    if (await backend.fs.exists(targetLocation)) {
+      await backend.fs.remove(targetLocation, { recursive: true })
+    }
+
+    await backend.fs.rename(tempLocation, targetLocation)
+  } catch (error) {
+    await backend.fs.remove(tempLocation, { recursive: true }).catch(() => undefined)
+    throw error
+  }
+}
+
 export const installRemoteSkills = async (request: unknown): Promise<void> => {
   const sdk = await loadSkillsSdk()
   const parsed = installRequestOf(request)
-  const targets = targetsOf(parsed, sdk)
+  const targets = await targetsOf(parsed, sdk)
   const { handle } = await preparedFor(parsed.source)
-  const rows = catalogOf(handle)
-  const names = parsed.ids
-    .map((id) => rows.find((row) => row.id === id)?.name)
-    .filter((name): name is string => name !== undefined)
-
-  // Installing fewer than the dialog showed would report success for skills nobody picked
-  if (names.length !== parsed.ids.length) {
-    throw new AppError('skills.requestInvalid')
-  }
-
-  const selected = [...new Set(names)]
-  const existing = selected.filter((name) =>
-    targets.some((target) => existsSync(join(target.dir, folderOf(name)))),
-  )
-
-  // The library deletes a skill folder before writing it, so replacing one takes a second click
-  if (existing.length && parsed.overwrite !== true) {
-    throw new AppError('skills.exists', { names: existing.join(', ') })
-  }
 
   try {
-    const written = new Map<string, number>()
-    const failed = new Map<string, string>()
+    const rows = catalogOf(handle)
+    const names = parsed.ids
+      .map((id) => rows.find((row) => row.id === id)?.name)
+      .filter((name): name is string => name !== undefined)
 
-    for (const target of targets) {
-      const result = await guarded(
-        () =>
-          sdk.installSkills(handle, {
-            cwd: target.cwd,
-            scope: target.scope,
-            skills: selected,
-            agents: target.agents,
-            config,
-            // A copy that skipped a link is a skill that will half work, and nothing else says so
-            onWarning: (warning) =>
-              logWarn('skills', warning.message, { source: parsed.source, cwd: target.cwd }),
-          }),
-        parsed.source,
-      )
-
-      for (const entry of result.installed) {
-        written.set(entry.skill, (written.get(entry.skill) ?? 0) + 1)
-      }
-
-      for (const failure of result.failed) {
-        failed.set(failure.skill, failure.code)
-      }
+    // Installing fewer than the dialog showed would report success for skills nobody picked
+    if (names.length !== parsed.ids.length) {
+      throw new AppError('skills.requestInvalid')
     }
 
-    const incomplete = selected.filter(
-      (name) => written.get(name) !== targets.length || failed.has(name),
-    )
+    const selected = [...new Set(names)]
+    const existing = (
+      await mapWithConcurrency(selected, 4, async (name) => {
+        for (const target of targets) {
+          if (await targetHasSkill(target, name)) {
+            return name
+          }
+        }
 
-    if (incomplete.length) {
-      const linkOnly = incomplete.filter(
-        (name) => !written.get(name) && failed.get(name) === 'SKILLS_SKILL_MD_NOT_COPYABLE',
+        return null
+      })
+    ).filter((name): name is string => name !== null)
+
+    // The library deletes a skill folder before writing it, so replacing one takes a second click
+    if (existing.length && parsed.overwrite !== true) {
+      throw new AppError('skills.exists', { names: existing.join(', ') })
+    }
+
+    const written = new Map<string, number>()
+    const failed = new Map<string, string>()
+    const localTargets = targets.filter(
+      (target): target is LocalInstallTarget => target.kind === 'local',
+    )
+    const remoteTargets = targets.filter(
+      (target): target is RemoteInstallTarget => target.kind === 'remote',
+    )
+    const staging = remoteTargets.length ? mkdtempSync(join(tmpdir(), 'pilot-skills-')) : null
+
+    try {
+      if (staging) {
+        const staged = await guarded(
+          () =>
+            sdk.installSkills(handle, {
+              cwd: staging,
+              scope: 'project',
+              skills: selected,
+              agents: ['universal'],
+              config,
+              onWarning: (warning) =>
+                logWarn('skills', warning.message, { source: parsed.source, cwd: staging }),
+            }),
+          parsed.source,
+        )
+
+        for (const failure of staged.failed) {
+          failed.set(failure.skill, failure.code)
+        }
+      }
+
+      for (const target of localTargets) {
+        const result = await guarded(
+          () =>
+            sdk.installSkills(handle, {
+              cwd: target.cwd,
+              scope: target.scope,
+              skills: selected,
+              agents: target.agents,
+              config,
+              // A copy that skipped a link is a skill that will half work, and nothing else says so
+              onWarning: (warning) =>
+                logWarn('skills', warning.message, { source: parsed.source, cwd: target.cwd }),
+            }),
+          parsed.source,
+        )
+
+        for (const entry of result.installed) {
+          written.set(entry.skill, (written.get(entry.skill) ?? 0) + 1)
+        }
+
+        for (const failure of result.failed) {
+          failed.set(failure.skill, failure.code)
+        }
+      }
+
+      for (const target of remoteTargets) {
+        for (const name of selected) {
+          if (failed.has(name)) {
+            continue
+          }
+
+          const sourceDir = join(staging!, '.agents', 'skills', folderOf(name))
+
+          if (!existsSync(sourceDir)) {
+            failed.set(name, 'SKILLS_INSTALL_FAILED')
+            continue
+          }
+
+          try {
+            await uploadSkillDir(
+              target.connectionId,
+              sourceDir,
+              posix.join(target.dir, folderOf(name)),
+            )
+            written.set(name, (written.get(name) ?? 0) + 1)
+          } catch (error) {
+            logWarn('skills', `failed to install ${name} into ${target.root}`, {
+              source: parsed.source,
+              error: messageOf(error),
+            })
+            failed.set(name, 'SKILLS_INSTALL_FAILED')
+          }
+        }
+      }
+
+      const incomplete = selected.filter(
+        (name) => written.get(name) !== targets.length || failed.has(name),
       )
 
-      if (linkOnly.length === incomplete.length) {
-        throw new AppError('skills.skillMdNotCopyableNames', { names: linkOnly.join(', ') })
+      if (incomplete.length) {
+        const linkOnly = incomplete.filter(
+          (name) => !written.get(name) && failed.get(name) === 'SKILLS_SKILL_MD_NOT_COPYABLE',
+        )
+
+        if (linkOnly.length === incomplete.length) {
+          throw new AppError('skills.skillMdNotCopyableNames', { names: linkOnly.join(', ') })
+        }
+
+        const done = selected.length - incomplete.length
+        const failedNames = incomplete.join(', ')
+
+        if ([...written.values()].some((count) => count > 0)) {
+          throw new AppError('skills.installPartial', { done, names: failedNames })
+        }
+
+        throw new AppError('skills.installFailedNames', { names: failedNames })
       }
-
-      const done = selected.length - incomplete.length
-      const failedNames = incomplete.join(', ')
-
-      if ([...written.values()].some((count) => count > 0)) {
-        throw new AppError('skills.installPartial', { done, names: failedNames })
+    } finally {
+      if (staging) {
+        rmSync(staging, { recursive: true, force: true })
       }
-
-      throw new AppError('skills.installFailedNames', { names: failedNames })
     }
   } finally {
     await forget(parsed.source)

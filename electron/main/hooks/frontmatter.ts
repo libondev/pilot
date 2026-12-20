@@ -1,52 +1,135 @@
 import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import type { HookMatcherGroup } from '../../../shared/hooks/types.js'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, join, posix } from 'node:path'
+import { mapWithConcurrency } from '../../../shared/core/concurrency.js'
 import { isRecord } from '../../../shared/core/guards.js'
 import { parseHooksFile } from '../../../shared/hooks/config-schema.js'
-import { isLocalConnectionId } from '../../../shared/workspace/connections.js'
+import { isLocalConnectionId, localConnectionId } from '../../../shared/workspace/connections.js'
 import { parseFrontmatter } from '../frontmatter.js'
 import { logWarn } from '../log.js'
 import { markdownFilesIn } from '../markdown.js'
+import { isMissingFsError, joinLocationPath } from '../workspace/locations.js'
+import { workspaceBackend } from '../workspace/registry.js'
 import { hasSessionHooks, setSessionHooks } from './session-hooks.js'
-import { trustedRoots } from './store.js'
+import { isRootTrusted } from './store.js'
+
+type DirEntry = {
+  kind: 'commands' | 'skills'
+  dir: string
+  connectionId: ConnectionId
+}
+
+const remoteReadMaxBytes = 4 * 1024 * 1024
+
+const markdownContents = async (entry: DirEntry): Promise<{ file: string; content: string }[]> => {
+  if (isLocalConnectionId(entry.connectionId)) {
+    return markdownFilesIn(entry.dir).flatMap((file) => {
+      try {
+        return [{ file, content: readFileSync(file, 'utf8') }]
+      } catch (error) {
+        logWarn('hooks', `skipped ${file}: frontmatter could not be read`, error)
+        return []
+      }
+    })
+  }
+
+  const backend = workspaceBackend(entry.connectionId)
+  let items
+
+  try {
+    items = await backend.fs.list({ connectionId: entry.connectionId, path: entry.dir })
+  } catch (error) {
+    if (!isMissingFsError(error)) {
+      logWarn('hooks', `skipped ${entry.dir}: could not list markdown`, error)
+    }
+
+    return []
+  }
+
+  const files = items
+    .filter((item) => item.type === 'file' && item.name.toLowerCase().endsWith('.md'))
+    .map((item) => posix.join(entry.dir, item.name))
+    .sort()
+  const contents = await mapWithConcurrency(files, 8, async (file) => {
+    try {
+      const content = await backend.fs.readFile(
+        { connectionId: entry.connectionId, path: file },
+        { maxBytes: remoteReadMaxBytes },
+      )
+
+      return { file, content: content.toString('utf8') }
+    } catch (error) {
+      logWarn('hooks', `skipped ${file}: frontmatter could not be read`, error)
+      return null
+    }
+  })
+
+  return contents.filter((item): item is { file: string; content: string } => item !== null)
+}
+
+const fileBaseName = (connectionId: ConnectionId, path: string) =>
+  isLocalConnectionId(connectionId) ? basename(path) : posix.basename(path)
 
 /** Skills and commands can declare session-scoped hooks in their frontmatter. */
-export const registerFrontmatterHooks = (sessionId: string, roots: readonly NamedRoot[]) => {
+export const registerFrontmatterHooks = async (
+  sessionId: string,
+  roots: readonly NamedRoot[],
+): Promise<void> => {
   if (hasSessionHooks(sessionId)) {
     return
   }
 
-  const dirs: [string, string][] = []
+  const dirs: DirEntry[] = []
+  const seen = new Set<string>()
+  const addDir = (entry: DirEntry) => {
+    const key = `${entry.connectionId}\u0000${entry.dir}`
+
+    if (seen.has(key)) {
+      return
+    }
+
+    seen.add(key)
+    dirs.push(entry)
+  }
   const home = homedir()
 
   // The user's own layer needs no trust: it is theirs whatever workspace is open
-  dirs.push(['commands', join(home, '.agents', 'commands')])
-  dirs.push(['skills', join(home, '.agents', 'skills')])
+  addDir({
+    kind: 'commands',
+    dir: join(home, '.agents', 'commands'),
+    connectionId: localConnectionId,
+  })
+  addDir({ kind: 'skills', dir: join(home, '.agents', 'skills'), connectionId: localConnectionId })
 
-  // A workspace-declared hook is code execution, so it follows the same trust gate as project hooks
-  const trusted = new Set(trustedRoots())
-
+  // A workspace-declared hook follows the same trust gate as project hooks and runs on its connection
   for (const root of roots) {
-    if (!isLocalConnectionId(root.connectionId) || !trusted.has(resolve(root.path))) {
+    if (!isRootTrusted(root.connectionId, root.path)) {
       continue
     }
 
-    dirs.push(['commands', join(root.path, '.agents', 'commands')])
-    dirs.push(['skills', join(root.path, '.agents', 'skills')])
+    addDir({
+      kind: 'commands',
+      dir: joinLocationPath(root.connectionId, root.path, '.agents', 'commands'),
+      connectionId: root.connectionId,
+    })
+    addDir({
+      kind: 'skills',
+      dir: joinLocationPath(root.connectionId, root.path, '.agents', 'skills'),
+      connectionId: root.connectionId,
+    })
   }
 
-  const entries: { id: string; groups: HookMatcherGroup[] }[] = []
+  const entries = await mapWithConcurrency(dirs, 4, async (dirEntry) => {
+    const found: { id: string; groups: HookMatcherGroup[] }[] = []
 
-  for (const [kind, dir] of dirs) {
-    for (const file of markdownFilesIn(dir)) {
+    for (const { file, content } of await markdownContents(dirEntry)) {
       let frontmatter: Record<string, unknown>
 
       try {
-        frontmatter = parseFrontmatter<Record<string, unknown>>(
-          readFileSync(file, 'utf8'),
-        ).frontmatter
+        frontmatter = parseFrontmatter<Record<string, unknown>>(content).frontmatter
       } catch (error) {
         logWarn('hooks', `skipped ${file}: frontmatter could not be read`, error)
         continue
@@ -59,7 +142,9 @@ export const registerFrontmatterHooks = (sessionId: string, roots: readonly Name
       }
 
       const parsed = parseHooksFile({ hooks: declared }, 'skill')
-      const prefix = `${kind}:${basename(dir)}:${basename(file).replace(/[^A-Za-z0-9_.-]/g, '_')}`
+      const dirName = fileBaseName(dirEntry.connectionId, dirEntry.dir)
+      const fileName = fileBaseName(dirEntry.connectionId, file)
+      const prefix = `${dirEntry.kind}:${dirName}:${fileName.replace(/[^A-Za-z0-9_.-]/g, '_')}`
       const groups: HookMatcherGroup[] = []
 
       for (const [event, eventGroups] of Object.entries(parsed.config.hooks)) {
@@ -72,7 +157,7 @@ export const registerFrontmatterHooks = (sessionId: string, roots: readonly Name
             }
           }
 
-          groups.push({ ...group, id: groupId })
+          groups.push({ ...group, id: groupId, connectionId: dirEntry.connectionId })
         }
       }
 
@@ -81,10 +166,12 @@ export const registerFrontmatterHooks = (sessionId: string, roots: readonly Name
       }
 
       if (groups.length) {
-        entries.push({ id: prefix, groups })
+        found.push({ id: prefix, groups })
       }
     }
-  }
 
-  setSessionHooks(sessionId, entries)
+    return found
+  })
+
+  setSessionHooks(sessionId, entries.flat())
 }

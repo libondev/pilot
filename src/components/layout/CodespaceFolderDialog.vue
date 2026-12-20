@@ -4,18 +4,18 @@ import type {
   CodespaceListing,
   CodespaceSummary,
   ConnectionOverview,
-  RemoteDirectoryListing,
-  RemoteDirectoryResult,
 } from '../../../shared/workspace/connections.js'
 import { computed, shallowRef, watch } from 'vue'
-import ITablerArrowUp from '~icons/tabler/arrow-up'
-import ITablerFolder from '~icons/tabler/folder'
 import { setContainers } from '../../composables/chat/state.js'
 import {
   connectionDisplayName,
   useConnectionDisplay,
 } from '../../composables/use-connection-display.js'
-import { connectionOverviewOf, ensureConnection } from '../../composables/use-connections.js'
+import {
+  connectionOverviewOf,
+  ensureConnection,
+  listRemoteDirs,
+} from '../../composables/use-connections.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
@@ -46,38 +46,30 @@ const loadingList = shallowRef(false)
 const listingStatus = shallowRef<CodespaceListing['status'] | 'loading'>('loading')
 const codespaces = shallowRef<CodespaceSummary[]>([])
 const selectedName = shallowRef('')
+const targetFolder = shallowRef('')
+const folderLoading = shallowRef(false)
 const ensuring = shallowRef(false)
-const connected = shallowRef(false)
-const loadingPath = shallowRef(false)
 const opening = shallowRef(false)
-const starting = shallowRef(false)
-const activeConnectionId = shallowRef('')
-const inputPath = shallowRef('')
-const listing = shallowRef<RemoteDirectoryListing | null>(null)
-const pathError = shallowRef<'not_found' | 'not_dir' | 'permission' | null>(null)
 const connectionError = shallowRef('')
 const submitError = shallowRef('')
-const connectionStopped = shallowRef(false)
+const targetPathError = shallowRef<'not_found' | 'not_dir' | 'permission' | null>(null)
 
-let connectGeneration = 0
-let fetchSequence = 0
+let generation = 0
+let folderSequence = 0
+let targetFolderTouched = false
 
 const selectedSummary = computed(() =>
   codespaces.value.find((entry) => entry.name === selectedName.value),
 )
 
 const selectedLabel = computed(() => {
-  const active = activeConnectionId.value
-    ? connectionOverviewOf(activeConnectionId.value)
-    : undefined
-  const summary = selectedSummary.value
+  if (locked.value) {
+    const overview = connectionOverviewOf(lockedConnectionId.value)
 
-  return (
-    (active ? connectionDisplayName(active.connection) : undefined) ??
-    summary?.displayName ??
-    summary?.name ??
-    selectedName.value
-  )
+    return overview ? connectionDisplayName(overview.connection) : lockedConnectionId.value
+  }
+
+  return selectedSummary.value?.displayName || selectedSummary.value?.name || selectedName.value
 })
 
 const codespaceOptions = computed(() =>
@@ -88,7 +80,10 @@ const codespaceOptions = computed(() =>
 )
 
 const showEmpty = computed(
-  () => !loadingList.value && (listingStatus.value !== 'ok' || codespaces.value.length === 0),
+  () =>
+    !locked.value &&
+    !loadingList.value &&
+    (listingStatus.value !== 'ok' || codespaces.value.length === 0),
 )
 
 const emptyHeading = computed(() => {
@@ -106,8 +101,8 @@ const emptyHeading = computed(() => {
 
 const showAuthCommand = computed(() => listingStatus.value === 'auth_failed')
 
-const pathErrorText = computed(() => {
-  switch (pathError.value) {
+const targetPathErrorText = computed(() => {
+  switch (targetPathError.value) {
     case 'not_found':
       return t('chat.wsl.pathMissing')
     case 'not_dir':
@@ -119,241 +114,144 @@ const pathErrorText = computed(() => {
   }
 })
 
-const canSubmit = computed(
-  () =>
-    connected.value &&
-    !ensuring.value &&
-    !loadingPath.value &&
-    !opening.value &&
-    inputPath.value.trim().length > 0 &&
-    !connectionError.value,
+const alertText = computed(
+  () => connectionError.value || submitError.value || targetPathErrorText.value,
 )
 
-const parentOf = (path: string): string | null => {
-  if (path === '/') {
-    return null
-  }
+const canOpen = computed(
+  () =>
+    Boolean(selectedName.value) &&
+    !folderLoading.value &&
+    !ensuring.value &&
+    !opening.value &&
+    targetFolder.value.trim().length > 0,
+)
 
-  const normalized = path.replace(/\/+$/, '')
-  const index = normalized.lastIndexOf('/')
+const fallbackFolderOf = (summary: CodespaceSummary | undefined) => {
+  const repo = summary?.repository.split('/').filter(Boolean).pop()
 
-  return index <= 0 ? '/' : normalized.slice(0, index)
+  return repo ? `/workspaces/${repo}` : ''
 }
 
-const parentPath = computed(() => (listing.value ? parentOf(listing.value.path) : null))
-
-const childPath = (parent: string, name: string) =>
-  parent === '/' ? `/${name}` : `${parent}/${name}`
-
-const fetchPath = async (raw: string): Promise<boolean> => {
-  const request = ++fetchSequence
-  const current = activeConnectionId.value
-
-  if (!current) {
-    return false
-  }
-
-  loadingPath.value = true
-  pathError.value = null
+const clearErrors = () => {
+  connectionError.value = ''
   submitError.value = ''
-  listing.value = null
-
-  const result = await listRemoteDirsWrapper({ connectionId: current, path: raw })
-
-  if (request !== fetchSequence) {
-    return false
-  }
-
-  loadingPath.value = false
-
-  if (result.ok) {
-    listing.value = result.listing
-    inputPath.value = result.listing.path
-    return true
-  }
-
-  const failure = result as Extract<RemoteDirectoryResult, { ok: false }>
-
-  if (failure.reason === 'unavailable') {
-    connected.value = false
-    connectionError.value = t('chat.connection.cannotConnect', { name: selectedLabel.value })
-  } else {
-    pathError.value = failure.reason
-  }
-
-  return false
+  targetPathError.value = null
 }
 
-const listRemoteDirsWrapper = async (location: { connectionId: string; path: string }) => {
-  if (!electronApi) {
-    return { ok: false, reason: 'unavailable' } as const
-  }
+const resolveFolder = async (token: number, name: string, fallback: string) => {
+  const request = ++folderSequence
+
+  targetFolder.value = fallback
+  targetFolderTouched = false
+  folderLoading.value = true
 
   try {
-    return await electronApi.connections.listDirs(location)
+    const folder = (await electronApi?.connections.codespaceFolder(name)) ?? ''
+
+    if (token === generation && request === folderSequence && !targetFolderTouched && folder) {
+      targetFolder.value = folder
+    }
   } catch {
-    return { ok: false, reason: 'unavailable' } as const
+    // Keep the repository-based fallback when the workspace folder cannot be read up front
+  } finally {
+    if (token === generation && request === folderSequence) {
+      folderLoading.value = false
+    }
   }
 }
 
-const applyOverview = async (overview: ConnectionOverview, summary?: CodespaceSummary) => {
-  activeConnectionId.value = overview.connection.id
+const applySelection = async (summary: CodespaceSummary, token: number) => {
+  selectedName.value = summary.name
+  clearErrors()
+  await resolveFolder(token, summary.name, fallbackFolderOf(summary))
+}
 
-  if (overview.state.state !== 'ready') {
-    connected.value = false
-    connectionStopped.value =
-      overview.state.state === 'unavailable' && overview.state.reason === 'codespace_stopped'
-    connectionError.value =
-      connectionProblemText(overview.connection, overview.state) ||
-      t('chat.connection.cannotConnect', { name: connectionDisplayName(overview.connection) })
+const onSelectCodespace = (value: unknown) => {
+  if (
+    typeof value !== 'string' ||
+    value === selectedName.value ||
+    ensuring.value ||
+    opening.value
+  ) {
     return
   }
 
-  connectionError.value = ''
-  connectionStopped.value = false
-  connected.value = true
-  const home = overview.state.home
-  const repo = summary?.repository.split('/').filter(Boolean).pop()
-  const preferred = repo ? `/workspaces/${repo}` : home
-  const loaded = await fetchPath(preferred)
+  const summary = codespaces.value.find((entry) => entry.name === value)
 
-  if (!loaded && preferred !== home && !connectionError.value) {
-    await fetchPath(home)
+  if (summary) {
+    const token = ++generation
+    void applySelection(summary, token)
   }
 }
 
-const connectSummary = async (summary: CodespaceSummary) => {
-  const generation = ++connectGeneration
-  ++fetchSequence
-  selectedName.value = summary.name
-  ensuring.value = true
-  connected.value = false
-  listing.value = null
-  inputPath.value = ''
-  connectionError.value = ''
-  submitError.value = ''
-  pathError.value = null
-  connectionStopped.value = false
-  activeConnectionId.value = ''
-
-  try {
-    const overview = await electronApi?.connections.ensureCodespace({
-      codespace: summary.name,
-      displayName: summary.displayName || summary.name,
-    })
-
-    if (generation !== connectGeneration) {
-      return
-    }
-
-    if (!overview) {
-      connectionError.value = t('chat.connection.cannotConnect', {
-        name: summary.displayName || summary.name,
-      })
-      return
-    }
-
-    await applyOverview(overview, summary)
-  } catch (cause) {
-    if (generation === connectGeneration) {
-      connectionError.value = errorText(cause)
-    }
-  } finally {
-    if (generation === connectGeneration) {
-      ensuring.value = false
-    }
+const onTargetInput = (value: unknown) => {
+  if (typeof value !== 'string') {
+    return
   }
-}
 
-const connectExisting = async (id: string) => {
-  const generation = ++connectGeneration
-  ++fetchSequence
-  ensuring.value = true
-  connected.value = false
-  listing.value = null
-  inputPath.value = ''
-  connectionError.value = ''
+  targetFolderTouched = true
+  targetFolder.value = value
+  targetPathError.value = null
   submitError.value = ''
-  pathError.value = null
-  connectionStopped.value = false
-  activeConnectionId.value = id
-
-  try {
-    const overview = await ensureConnection(id)
-
-    if (generation !== connectGeneration) {
-      return
-    }
-
-    if (!overview) {
-      connectionError.value = t('chat.connection.cannotConnect', { name: id })
-      return
-    }
-
-    await applyOverview(overview)
-  } catch (cause) {
-    if (generation === connectGeneration) {
-      connectionError.value = errorText(cause)
-    }
-  } finally {
-    if (generation === connectGeneration) {
-      ensuring.value = false
-    }
-  }
 }
 
 const load = async () => {
-  ++connectGeneration
-  ++fetchSequence
+  const token = ++generation
+  ++folderSequence
   loadingList.value = false
   listingStatus.value = 'loading'
   codespaces.value = []
   selectedName.value = ''
+  targetFolder.value = ''
+  folderLoading.value = false
   ensuring.value = false
-  connected.value = false
-  loadingPath.value = false
   opening.value = false
-  starting.value = false
-  activeConnectionId.value = ''
-  inputPath.value = ''
-  listing.value = null
-  pathError.value = null
-  connectionError.value = ''
-  submitError.value = ''
-  connectionStopped.value = false
+  targetFolderTouched = false
+  clearErrors()
 
-  if (lockedConnectionId.value) {
-    await connectExisting(lockedConnectionId.value)
+  if (locked.value) {
+    const overview = connectionOverviewOf(lockedConnectionId.value)
+    const connection = overview?.connection
+
+    if (!connection || connection.kind !== 'codespace') {
+      connectionError.value = t('chat.connection.cannotConnect', {
+        name: lockedConnectionId.value,
+      })
+      return
+    }
+
+    selectedName.value = connection.codespace
+    await resolveFolder(token, connection.codespace, '')
     return
   }
 
   loadingList.value = true
-  const generation = ++connectGeneration
 
   try {
     const result = await electronApi?.connections.codespaces()
 
-    if (generation !== connectGeneration) {
+    if (token !== generation) {
       return
     }
 
     listingStatus.value = result?.status ?? 'failed'
     codespaces.value = result?.codespaces ?? []
   } catch {
-    if (generation === connectGeneration) {
+    if (token === generation) {
       listingStatus.value = 'failed'
       codespaces.value = []
     }
   } finally {
-    if (generation === connectGeneration) {
+    if (token === generation) {
       loadingList.value = false
     }
   }
 
   const first = codespaces.value[0]
 
-  if (listingStatus.value === 'ok' && first) {
-    await connectSummary(first)
+  if (token === generation && listingStatus.value === 'ok' && first) {
+    await applySelection(first, token)
   }
 }
 
@@ -362,117 +260,109 @@ watch(
   (open) => {
     if (open) {
       void load()
-      return
     }
-
-    ++connectGeneration
-    ++fetchSequence
   },
   { immediate: true },
 )
 
-const onSelectCodespace = (value: unknown) => {
-  if (typeof value !== 'string' || value === selectedName.value || ensuring.value) {
+const connectTarget = async (): Promise<ConnectionOverview | undefined> => {
+  if (locked.value) {
+    return ensureConnection(lockedConnectionId.value)
+  }
+
+  const summary = selectedSummary.value
+
+  if (!summary) {
+    return undefined
+  }
+
+  return electronApi?.connections.ensureCodespace({
+    codespace: summary.name,
+    displayName: summary.displayName || summary.name,
+  })
+}
+
+const isStoppedCodespace = (overview: ConnectionOverview) =>
+  overview.connection.kind === 'codespace' &&
+  overview.state.state === 'unavailable' &&
+  overview.state.reason === 'codespace_stopped'
+
+const applyUnavailable = (overview: ConnectionOverview) => {
+  if (overview.state.state === 'ready') {
+    connectionError.value = ''
     return
   }
 
-  const summary = codespaces.value.find((entry) => entry.name === value)
-
-  if (summary) {
-    void connectSummary(summary)
-  }
-}
-
-const startActiveCodespace = async () => {
-  if (!activeConnectionId.value || starting.value || !electronApi) {
+  if (isStoppedCodespace(overview)) {
+    connectionError.value = ''
     return
   }
 
-  starting.value = true
-  connectionError.value = ''
-
-  try {
-    await electronApi.connections.startCodespace(activeConnectionId.value)
-    const overview = await ensureConnection(activeConnectionId.value)
-
-    if (overview) {
-      await applyOverview(overview, selectedSummary.value)
-    }
-  } catch (cause) {
-    connectionError.value = errorText(cause)
-  } finally {
-    starting.value = false
-  }
+  connectionError.value =
+    connectionProblemText(overview.connection, overview.state) ||
+    t('chat.connection.cannotConnect', { name: connectionDisplayName(overview.connection) })
 }
 
-const onPathInput = (value: string) => {
-  inputPath.value = value
-  pathError.value = null
-  submitError.value = ''
-}
-
-const loadInput = async (raw: string): Promise<boolean> => {
-  if (!connected.value || loadingPath.value || ensuring.value) {
-    return false
-  }
-
-  return fetchPath(raw.trim())
-}
-
-const onPathCommit = () => {
-  void loadInput(inputPath.value)
-}
-
-const navigate = async (target: string) => {
-  if (!connected.value || loadingPath.value) {
-    return
-  }
-
-  inputPath.value = target
-  await fetchPath(target)
-}
-
-const submit = async () => {
-  if (!canSubmit.value || opening.value || !electronApi) {
+const openTarget = async () => {
+  if (!canOpen.value || !electronApi) {
     return
   }
 
   opening.value = true
-  submitError.value = ''
+  ensuring.value = true
+  clearErrors()
 
   try {
-    const current = listing.value
-    const target = inputPath.value.trim()
+    let overview = await connectTarget()
 
-    if (!current || current.path !== target) {
-      const loaded = await loadInput(target)
+    if (!overview) {
+      connectionError.value = t('chat.connection.cannotConnect', { name: selectedLabel.value })
+      return
+    }
 
-      if (!loaded) {
+    const name = connectionDisplayName(overview.connection)
+
+    if (isStoppedCodespace(overview)) {
+      await electronApi.connections.startCodespace(overview.connection.id)
+      overview = await ensureConnection(overview.connection.id)
+
+      if (!overview) {
+        connectionError.value = t('chat.connection.cannotConnect', { name })
         return
       }
     }
 
-    const targetListing = listing.value
+    applyUnavailable(overview)
 
-    if (!targetListing) {
+    if (overview.state.state !== 'ready') {
       return
     }
 
-    const location = { connectionId: targetListing.connectionId, path: targetListing.path }
+    const folder = await listRemoteDirs({
+      connectionId: overview.connection.id,
+      path: targetFolder.value.trim(),
+    })
+
+    if (!folder.ok) {
+      if (folder.reason === 'unavailable') {
+        connectionError.value = t('chat.connection.cannotConnect', { name })
+      } else {
+        targetPathError.value = folder.reason
+      }
+
+      return
+    }
+
+    const location = { connectionId: overview.connection.id, path: folder.listing.path }
+    const container = props.containerId
+      ? await electronApi.chat.addContainerRootByLocation(props.containerId, location)
+      : await electronApi.chat.addContainerByLocation({ kind: 'folder', ...location })
+
+    setContainers(await electronApi.chat.containers())
 
     if (props.containerId) {
-      const container = await electronApi.chat.addContainerRootByLocation(
-        props.containerId,
-        location,
-      )
-      setContainers(await electronApi.chat.containers())
       emit('added', container)
     } else {
-      const container = await electronApi.chat.addContainerByLocation({
-        kind: 'folder',
-        ...location,
-      })
-      setContainers(await electronApi.chat.containers())
       emit('opened', container)
     }
 
@@ -480,6 +370,7 @@ const submit = async () => {
   } catch (cause) {
     submitError.value = errorText(cause)
   } finally {
+    ensuring.value = false
     opening.value = false
   }
 }
@@ -491,27 +382,30 @@ const submit = async () => {
     width="520px"
     :heading="t('chat.codespace.title')"
     :aria-label="t('chat.codespace.title')"
+    :close-on-outside-click="false"
   >
-    <div v-if="loadingList" class="flex justify-center py-8">
+    <div v-if="loadingList" class="flex items-center justify-center py-8">
       <PSpinner />
     </div>
 
-    <PEmpty v-else-if="showEmpty" :heading="emptyHeading">
-      <div v-if="showAuthCommand" class="flex items-center justify-center gap-1 pt-2">
-        <code class="rounded border bg-background-200 px-2 py-1 font-mono text-xs">
-          gh auth refresh -s codespace
-        </code>
+    <div v-else-if="showEmpty" class="flex flex-col justify-center py-6">
+      <PEmpty :heading="emptyHeading">
+        <div v-if="showAuthCommand" class="flex items-center justify-center gap-1 pt-2">
+          <code class="rounded border bg-background-200 px-2 py-1 font-mono text-xs">
+            gh auth refresh -s codespace
+          </code>
 
-        <PCopyButton
-          icon
-          size="xs"
-          variant="ghost"
-          content="gh auth refresh -s codespace"
-          :title="t('chat.wsl.copyCommand')"
-          :aria-label="t('chat.wsl.copyCommand')"
-        />
-      </div>
-    </PEmpty>
+          <PCopyButton
+            icon
+            size="xs"
+            variant="ghost"
+            content="gh auth refresh -s codespace"
+            :title="t('chat.wsl.copyCommand')"
+            :aria-label="t('chat.wsl.copyCommand')"
+          />
+        </div>
+      </PEmpty>
+    </div>
 
     <div v-else class="flex flex-col gap-2">
       <div v-if="!locked" class="flex flex-col gap-1">
@@ -522,80 +416,32 @@ const submit = async () => {
           :aria-label="t('chat.codespace.codespace')"
           :model-value="selectedName"
           :options="codespaceOptions"
-          :disabled="ensuring || starting"
+          :disabled="opening"
           @update:model-value="onSelectCodespace"
         />
       </div>
 
-      <PAlert v-if="connectionError || submitError" variant="error" size="sm">
-        {{ connectionError || submitError }}
+      <PAlert v-if="alertText" variant="error" size="sm">
+        {{ alertText }}
       </PAlert>
 
-      <div v-if="connectionStopped" class="flex">
-        <PButton :loading="starting" :disabled="starting" @click="startActiveCodespace">
-          {{ t('chat.codespace.start') }}
-        </PButton>
-      </div>
+      <div class="flex flex-col gap-1">
+        <PLabel for="codespace-folder-path">{{ t('chat.wsl.path') }}</PLabel>
 
-      <template v-if="connected">
-        <div class="flex flex-col gap-1">
-          <PLabel for="codespace-folder-path">{{ t('chat.wsl.path') }}</PLabel>
-
-          <PInput
-            id="codespace-folder-path"
-            :aria-label="t('chat.wsl.path')"
-            :model-value="inputPath"
-            :invalid="Boolean(pathErrorText)"
-            :disabled="!connected || ensuring"
-            clearable
-            :placeholder="t('chat.wsl.pathPlaceholder')"
-            @update:model-value="onPathInput"
-            @keydown.enter="onPathCommit"
-          />
-
-          <PAlert v-if="pathErrorText" variant="error" size="sm">{{ pathErrorText }}</PAlert>
-        </div>
-
-        <div class="h-52 overflow-y-auto rounded-lg border bg-background-100">
-          <div v-if="loadingPath" class="flex h-full items-center justify-center">
-            <PSpinner />
-          </div>
-
-          <div v-else-if="listing" class="flex flex-col p-1">
-            <button
-              v-if="parentPath"
-              type="button"
-              class="flex items-center gap-2 rounded px-2 py-1 text-start text-xs text-foreground-secondary hover:bg-gray-alpha-200"
-              :title="t('chat.wsl.parent')"
-              :aria-label="t('chat.wsl.parent')"
-              @click="void navigate(parentPath)"
-            >
-              <ITablerArrowUp class="size-3.5 shrink-0" />
-              <span>..</span>
-            </button>
-
-            <button
-              v-for="name in listing.entries"
-              :key="name"
-              type="button"
-              class="flex items-center gap-2 rounded px-2 py-1 text-start hover:bg-gray-alpha-200"
-              :title="name"
-              @click="void navigate(childPath(listing.path, name))"
-            >
-              <ITablerFolder class="size-3.5 shrink-0 text-foreground-secondary" />
-              <span class="min-w-0 truncate text-xs">{{ name }}</span>
-            </button>
-          </div>
-        </div>
-      </template>
-
-      <div v-else-if="ensuring" class="flex justify-center py-8">
-        <PSpinner />
+        <PInput
+          id="codespace-folder-path"
+          :model-value="targetFolder"
+          :aria-label="t('chat.wsl.path')"
+          :placeholder="t('chat.wsl.pathPlaceholder')"
+          :disabled="folderLoading || opening || ensuring"
+          clearable
+          @update:model-value="onTargetInput"
+        />
       </div>
     </div>
 
     <template #footer>
-      <PButton :disabled="opening || starting" @click="visible = false">
+      <PButton :disabled="opening" @click="visible = false">
         {{ t('chat.cancel') }}
       </PButton>
 
@@ -603,8 +449,8 @@ const submit = async () => {
         v-if="!showEmpty && !loadingList"
         variant="primary"
         :loading="opening"
-        :disabled="!canSubmit"
-        @click="submit"
+        :disabled="!canOpen"
+        @click="openTarget"
       >
         {{ containerId ? t('chat.wsl.add') : t('chat.wsl.open') }}
       </PButton>

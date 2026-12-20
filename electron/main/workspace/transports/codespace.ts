@@ -3,18 +3,17 @@ import type {
   CodespaceListing,
   CodespaceSummary,
 } from '../../../../shared/workspace/connections.js'
-import type { HelperArch } from '../helper-binary.js'
 import type { RpcErrorCode } from '../protocol.js'
 import type { HelperTransport } from '../transport.js'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { isRecord, messageOf } from '../../../../shared/core/guards.js'
-import { helperBinaryPath } from '../helper-binary.js'
-import { RemoteError, remoteHelperVersion } from '../protocol.js'
+import { RemoteError } from '../protocol.js'
 import { childTransport } from '../transport.js'
+import { captureChild } from './child-capture.js'
+import { helperDirShell, installHelper, remoteShell } from './helper-install.js'
 
 const isWindows = process.platform === 'win32'
 
@@ -51,11 +50,56 @@ export const buildCodespaceSshArgs = (codespace: string, remoteCommand: string):
   remoteCommand,
 ]
 
+export const buildCodespacePortForwardArgs = (
+  codespace: string,
+  localPort: number,
+  remotePort: number,
+): string[] => [
+  'codespace',
+  'ssh',
+  '-c',
+  codespace,
+  '--',
+  '-N',
+  '-L',
+  `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
+]
+
+/** Opens a `gh codespace ssh` tunnel forwarding a codespace loopback port to this machine. */
+export const spawnCodespacePortForward = async (
+  connection: CodespaceConnection,
+  localPort: number,
+  remotePort: number,
+  signal?: AbortSignal,
+): Promise<ChildProcess> => {
+  if (signal?.aborted) {
+    throw new RemoteError('aborted', 'Codespace port forwarding aborted')
+  }
+
+  return spawn(
+    ghExecutable(),
+    buildCodespacePortForwardArgs(connection.codespace, localPort, remotePort),
+    {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+      env: process.env,
+    },
+  )
+}
+
 export const buildCodespaceStartArgs = (codespace: string): string[] => [
   'api',
   '--method',
   'POST',
   `/user/codespaces/${encodeURIComponent(codespace)}/start`,
+]
+
+export const buildCodespaceStopArgs = (codespace: string): string[] => [
+  'api',
+  '--method',
+  'POST',
+  `/user/codespaces/${encodeURIComponent(codespace)}/stop`,
 ]
 
 const cleanedMessage = (stderr: string, stdout: string, code: number | null) => {
@@ -133,82 +177,19 @@ const runGh = (
   args: readonly string[],
   options: CaptureOptions & { label?: string } = {},
 ): Promise<Captured> =>
-  new Promise<Captured>((resolve, reject) => {
-    if (options.signal?.aborted) {
-      reject(new RemoteError('aborted', 'GitHub CLI command aborted'))
-      return
-    }
+  captureChild(ghExecutable(), args, {
+    env: process.env,
+    timeoutMs: options.timeoutMs,
+    input: options.input,
+    signal: options.signal,
+    abortMessage: 'GitHub CLI command aborted',
+    timeoutMessage: (timeoutMs) =>
+      `gh timed out after ${timeoutMs}ms${options.label ? ` (${options.label})` : ''}`,
+    spawnFailure: (error) => {
+      const failure = classifyCodespaceFailure({ error })
 
-    const child = spawn(ghExecutable(), args, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-      env: process.env,
-    })
-    const stdout: Buffer[] = []
-    const stderr: Buffer[] = []
-    let settled = false
-
-    const finish = (fn: () => void) => {
-      if (settled) {
-        return
-      }
-
-      settled = true
-
-      if (timer) {
-        clearTimeout(timer)
-      }
-
-      options.signal?.removeEventListener('abort', onAbort)
-      fn()
-    }
-
-    const onAbort = () => {
-      finish(() => {
-        child.kill()
-        reject(new RemoteError('aborted', 'GitHub CLI command aborted'))
-      })
-    }
-
-    const timer =
-      options.timeoutMs !== undefined
-        ? setTimeout(() => {
-            finish(() => {
-              child.kill()
-              reject(
-                new RemoteError(
-                  'timeout',
-                  `gh timed out after ${options.timeoutMs}ms${options.label ? ` (${options.label})` : ''}`,
-                ),
-              )
-            })
-          }, options.timeoutMs)
-        : undefined
-
-    timer?.unref?.()
-    options.signal?.addEventListener('abort', onAbort, { once: true })
-
-    child.once('error', (error: Error) => {
-      finish(() => {
-        const failure = classifyCodespaceFailure({ error })
-
-        reject(new RemoteError(failure.code, failure.message))
-      })
-    })
-
-    child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
-    child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk))
-    child.stdin?.on('error', () => undefined)
-
-    if (options.input) {
-      child.stdin?.end(options.input)
-    } else {
-      child.stdin?.end()
-    }
-
-    child.once('close', (code) => {
-      finish(() => resolve({ code, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) }))
-    })
+      return new RemoteError(failure.code, failure.message)
+    },
   })
 
 export const parseCodespaceList = (text: string): CodespaceSummary[] => {
@@ -245,6 +226,36 @@ export const parseCodespaceList = (text: string): CodespaceSummary[] => {
   }
 
   return [...rows.values()]
+}
+
+export const codespaceWorkspaceFolder = async (
+  codespace: string,
+  signal?: AbortSignal,
+): Promise<string> => {
+  try {
+    const result = await runGh(['codespace', 'view', '-c', codespace, '--json', 'recentFolders'], {
+      timeoutMs: 15_000,
+      signal,
+    })
+
+    if (result.code !== 0) {
+      return ''
+    }
+
+    const parsed: unknown = JSON.parse(result.stdout.toString('utf8'))
+
+    if (isRecord(parsed) && Array.isArray(parsed.recentFolders)) {
+      const folder = parsed.recentFolders.find(
+        (entry): entry is string => typeof entry === 'string' && entry.trim().startsWith('/'),
+      )
+
+      return folder?.trim() ?? ''
+    }
+  } catch {
+    // The dialog falls back to /workspaces/<repo> when the folder cannot be read up front
+  }
+
+  return ''
 }
 
 export const listCodespaces = async (signal?: AbortSignal): Promise<CodespaceListing> => {
@@ -388,6 +399,62 @@ const waitForCodespaceAvailable = async (
   }
 }
 
+const waitForCodespaceStopped = async (
+  codespace: string,
+  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<void> => {
+  const deadline = Date.now() + (options.timeoutMs ?? 60_000)
+
+  for (;;) {
+    const state = await stateOf(codespace, options.signal)
+    const normalized = state.trim().toLowerCase()
+
+    if (normalized === 'shutdown' || normalized === 'stopped') {
+      return
+    }
+
+    if (Date.now() >= deadline) {
+      if (isCodespaceStoppedState(state)) {
+        return
+      }
+
+      throw new RemoteError(
+        'unreachable',
+        `Codespace ${codespace} did not stop in time (last state: ${state}).`,
+      )
+    }
+
+    await delay(2_000, options.signal)
+  }
+}
+
+export const stopCodespace = async (
+  connection: CodespaceConnection,
+  signal?: AbortSignal,
+): Promise<void> => {
+  const result = await runGh(buildCodespaceStopArgs(connection.codespace), {
+    timeoutMs: 60_000,
+    signal,
+  })
+
+  if (result.code !== 0) {
+    const failure = classifyCodespaceFailure({
+      code: result.code,
+      stderr: result.stderr.toString('utf8'),
+      stdout: result.stdout.toString('utf8'),
+    })
+
+    // Stopping an already stopped codespace is the outcome the caller asked for
+    if (failure.code !== 'codespace_stopped') {
+      throw new RemoteError(failure.code, failure.message)
+    }
+
+    return
+  }
+
+  await waitForCodespaceStopped(connection.codespace, { signal })
+}
+
 export const startCodespace = async (
   connection: CodespaceConnection,
   signal?: AbortSignal,
@@ -408,12 +475,6 @@ export const startCodespace = async (
   })
 }
 
-const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
-
-const remoteShell = (script: string) => `sh -c ${shellQuote(script)}`
-
-const helperDirShell = `"\${XDG_CACHE_HOME:-$HOME/.cache}/pilot/helper/${remoteHelperVersion}"`
-
 const captureCodespace = (
   connection: CodespaceConnection,
   remoteCommand: string,
@@ -424,89 +485,6 @@ const captureCodespace = (
     ...options,
     label: `Codespace · ${connection.name || connection.codespace}`,
   })
-
-const remoteArchOf = async (
-  connection: CodespaceConnection,
-  signal?: AbortSignal,
-): Promise<HelperArch> => {
-  let result: Captured
-
-  try {
-    result = await captureCodespace(connection, remoteShell('uname -m'), {
-      timeoutMs: 30_000,
-      signal,
-    })
-  } catch (error) {
-    if (error instanceof RemoteError && error.code === 'timeout') {
-      throw new RemoteError('unreachable', error.message)
-    }
-
-    throw error
-  }
-
-  if (result.code !== 0) {
-    throw failureFrom(result)
-  }
-
-  const raw = result.stdout.toString('utf8').trim()
-
-  if (raw === 'x86_64' || raw === 'amd64') {
-    return 'amd64'
-  }
-
-  if (raw === 'aarch64' || raw === 'arm64') {
-    return 'arm64'
-  }
-
-  throw new RemoteError(
-    'unsupported_platform',
-    `Codespace ${connection.codespace} has unsupported architecture ${raw || 'unknown'}`,
-  )
-}
-
-const ensureHelperUploaded = async (
-  connection: CodespaceConnection,
-  binaryPath: string,
-  signal?: AbortSignal,
-): Promise<void> => {
-  const check = `p=${helperDirShell}/pilot-helper; if [ -x "$p" ]; then printf present; else printf missing; fi`
-  const checked = await captureCodespace(connection, remoteShell(check), {
-    timeoutMs: 60_000,
-    signal,
-  })
-
-  if (checked.code !== 0) {
-    throw failureFrom(checked)
-  }
-
-  if (checked.stdout.toString('utf8').trim() === 'present') {
-    return
-  }
-
-  const upload = `set -e; c=${helperDirShell}; mkdir -p "$c"; t="$c/pilot-helper.$$.tmp"; cat > "$t"; chmod 755 "$t"; mv -f "$t" "$c/pilot-helper"`
-  const uploaded = await captureCodespace(connection, remoteShell(upload), {
-    timeoutMs: 60_000,
-    input: await readFile(binaryPath),
-    signal,
-  })
-
-  if (uploaded.code !== 0) {
-    const failure = classifyCodespaceFailure({
-      code: uploaded.code,
-      stderr: uploaded.stderr.toString('utf8'),
-      stdout: uploaded.stdout.toString('utf8'),
-    })
-
-    throw new RemoteError(
-      ['unreachable', 'auth_failed', 'codespace_missing', 'codespace_stopped'].includes(
-        failure.code,
-      )
-        ? failure.code
-        : 'helper_failed',
-      `Failed to upload the remote helper: ${failure.message}`,
-    )
-  }
-}
 
 export type CodespaceHelperOptions = {
   connection: CodespaceConnection
@@ -521,10 +499,27 @@ export const launchCodespaceHelper = async (
 
   await waitForCodespaceAvailable(connection.codespace, { signal })
 
-  const arch = await remoteArchOf(connection, signal)
-  const binary = helperBinaryPath(arch)
+  await installHelper({
+    label: `Codespace ${connection.codespace}`,
+    signal,
+    run: (script, request) => captureCodespace(connection, remoteShell(script), request),
+    failureOf: (result) => failureFrom(result),
+    timeoutOf: (error) => new RemoteError('unreachable', error.message),
+    uploadFailureOf: (result) => {
+      const failure = classifyCodespaceFailure({
+        code: result.code,
+        stderr: result.stderr.toString('utf8'),
+        stdout: result.stdout.toString('utf8'),
+      })
+      const code: RpcErrorCode = (
+        ['unreachable', 'auth_failed', 'codespace_missing', 'codespace_stopped'] as RpcErrorCode[]
+      ).includes(failure.code)
+        ? failure.code
+        : 'helper_failed'
 
-  await ensureHelperUploaded(connection, binary, signal)
+      return new RemoteError(code, `Failed to upload the remote helper: ${failure.message}`)
+    },
+  })
 
   const label = `Codespace · ${connection.name || connection.codespace}`
   const child = spawn(

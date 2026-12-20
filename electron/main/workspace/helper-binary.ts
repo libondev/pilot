@@ -28,44 +28,23 @@ const helperRoots = (): string[] => {
   return [...new Set(roots)]
 }
 
-export const askpassBinaryPath = (): string => {
-  const override = process.env.PILOT_ASKPASS_BINARY?.trim()
-
-  if (override) {
-    return override
-  }
-
-  const name = askpassBinaryName()
+const findBinary = (name: string, label: string): string => {
   const candidates = helperRoots().map((root) => join(root, name))
   const found = candidates.find((candidate) => existsSync(candidate))
 
   if (!found) {
     throw new RemoteError(
       'helper_failed',
-      `SSH askpass binary is missing: ${candidates[0]}. Run "pnpm helper:build" first.`,
+      `${label} is missing: ${candidates[0]}. Run "pnpm helper:build" first.`,
     )
   }
 
   return found
 }
 
-export const helperBinaryPath = (arch: HelperArch): string => {
-  const override = process.env.PILOT_HELPER_BINARY?.trim()
+export const askpassBinaryPath = (): string =>
+  process.env.PILOT_ASKPASS_BINARY?.trim() || findBinary(askpassBinaryName(), 'SSH askpass binary')
 
-  if (override) {
-    return override
-  }
-
-  const name = helperBinaryName(arch)
-  const candidates = helperRoots().map((root) => join(root, name))
-  const found = candidates.find((candidate) => existsSync(candidate))
-
-  if (!found) {
-    throw new RemoteError(
-      'helper_failed',
-      `Remote helper binary is missing: ${candidates[0]}. Run "pnpm helper:build" first.`,
-    )
-  }
-
-  return found
-}
+export const helperBinaryPath = (arch: HelperArch): string =>
+  process.env.PILOT_HELPER_BINARY?.trim() ||
+  findBinary(helperBinaryName(arch), 'Remote helper binary')

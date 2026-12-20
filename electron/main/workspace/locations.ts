@@ -13,10 +13,11 @@ export const joinLocationPath = (connectionId: ConnectionId, base: string, ...pa
 export const dirnameLocationPath = (connectionId: ConnectionId, path: string) =>
   isLocalConnectionId(connectionId) ? dirname(path) : posix.dirname(path)
 
+export const normalizeConnectionPath = (connectionId: ConnectionId, path: string): string =>
+  isLocalConnectionId(connectionId) ? canonicalPath(path) : posix.normalize(path)
+
 export const normalizeLocationPath = (location: WorkspaceLocation): string =>
-  isLocalConnectionId(location.connectionId)
-    ? canonicalPath(location.path)
-    : posix.normalize(location.path)
+  normalizeConnectionPath(location.connectionId, location.path)
 
 export const isMissingFsError = (error: unknown): boolean => {
   if (error instanceof RemoteError) {

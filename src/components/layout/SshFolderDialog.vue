@@ -3,26 +3,19 @@ import type { ChatContainer } from '../../../shared/chat/chat.js'
 import type {
   Connection,
   ConnectionOverview,
-  RemoteDirectoryListing,
-  RemoteDirectoryResult,
   SaveSshConnectionRequest,
   SshHostKeyInfo,
 } from '../../../shared/workspace/connections.js'
 import { computed, shallowRef, watch } from 'vue'
-import ITablerArrowUp from '~icons/tabler/arrow-up'
-import ITablerFolder from '~icons/tabler/folder'
-import { setContainers } from '../../composables/chat/state.js'
 import {
   connectionDisplayName,
   useConnectionDisplay,
 } from '../../composables/use-connection-display.js'
-import {
-  connectionOverviews,
-  ensureConnection,
-  listRemoteDirs,
-} from '../../composables/use-connections.js'
+import { connectionOverviews, ensureConnection } from '../../composables/use-connections.js'
+import { useFolderBrowser } from '../../composables/use-folder-browser.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
+import FolderPathBrowser from './FolderPathBrowser.vue'
 
 type SshAuthKind = 'agent' | 'key' | 'password'
 type SshConnection = Extract<Connection, { kind: 'ssh' }>
@@ -91,23 +84,45 @@ const passphrase = shallowRef('')
 const password = shallowRef('')
 const proxyCommand = shallowRef('')
 
-const ensuring = shallowRef(false)
-const connected = shallowRef(false)
-const loadingPath = shallowRef(false)
-const opening = shallowRef(false)
-const activeConnectionId = shallowRef('')
-const inputPath = shallowRef('')
-const listing = shallowRef<RemoteDirectoryListing | null>(null)
-const pathError = shallowRef<'not_found' | 'not_dir' | 'permission' | null>(null)
-const connectionError = shallowRef('')
-const submitError = shallowRef('')
 const hostKeyPending = shallowRef(false)
 const hostKeyInfo = shallowRef<SshHostKeyInfo | null>(null)
 const hostKeyBusy = shallowRef(false)
 const trustingHost = shallowRef(false)
 
-let connectGeneration = 0
-let fetchSequence = 0
+const {
+  ensuring,
+  connected,
+  loadingPath,
+  opening,
+  activeConnectionId,
+  inputPath,
+  listing,
+  pathError,
+  connectionError,
+  submitError,
+  pathErrorText,
+  canSubmit,
+  onPathInput,
+  onPathCommit,
+  navigate,
+  beginConnection,
+  finishConnection,
+  isCurrent,
+  cancelPending,
+  resetBrowser,
+  openAt,
+  submitToChat,
+} = useFolderBrowser({ nameOf: () => selectedLabel.value })
+
+const selectedLabel = computed(() => {
+  const entry = savedConnections.value.find(
+    (item) => item.connection.id === (formId.value || selectedId.value),
+  )
+
+  return entry
+    ? connectionDisplayName(entry.connection)
+    : host.value.trim() || activeConnectionId.value
+})
 
 const showFields = computed(() => editing.value)
 const keepsPassword = computed(() => Boolean(formId.value && editingAuthKind.value === 'password'))
@@ -158,45 +173,6 @@ const canConnect = computed(() => {
   return true
 })
 
-const pathErrorText = computed(() => {
-  switch (pathError.value) {
-    case 'not_found':
-      return t('chat.wsl.pathMissing')
-    case 'not_dir':
-      return t('chat.wsl.pathNotDirectory')
-    case 'permission':
-      return t('chat.wsl.pathPermission')
-    default:
-      return ''
-  }
-})
-
-const canSubmit = computed(
-  () =>
-    connected.value &&
-    !ensuring.value &&
-    !loadingPath.value &&
-    !opening.value &&
-    inputPath.value.trim().length > 0 &&
-    !connectionError.value,
-)
-
-const parentOf = (path: string): string | null => {
-  if (path === '/') {
-    return null
-  }
-
-  const normalized = path.replace(/\/+$/, '')
-  const index = normalized.lastIndexOf('/')
-
-  return index <= 0 ? '/' : normalized.slice(0, index)
-}
-
-const parentPath = computed(() => (listing.value ? parentOf(listing.value.path) : null))
-
-const childPath = (parent: string, name: string) =>
-  parent === '/' ? `/${name}` : `${parent}/${name}`
-
 const resetDraft = () => {
   host.value = ''
   user.value = ''
@@ -218,55 +194,6 @@ const clearConnectionErrors = () => {
   hostKeyPending.value = false
   hostKeyInfo.value = null
 }
-
-const fetchPath = async (raw: string): Promise<boolean> => {
-  const request = ++fetchSequence
-  const current = activeConnectionId.value
-
-  if (!current) {
-    return false
-  }
-
-  loadingPath.value = true
-  pathError.value = null
-  submitError.value = ''
-  listing.value = null
-
-  const result = await listRemoteDirs({ connectionId: current, path: raw })
-
-  if (request !== fetchSequence) {
-    return false
-  }
-
-  loadingPath.value = false
-
-  if (result.ok) {
-    listing.value = result.listing
-    inputPath.value = result.listing.path
-    return true
-  }
-
-  const failure = result as Extract<RemoteDirectoryResult, { ok: false }>
-
-  if (failure.reason === 'unavailable') {
-    connected.value = false
-    connectionError.value = t('chat.connection.cannotConnect', { name: selectedLabel.value })
-  } else {
-    pathError.value = failure.reason
-  }
-
-  return false
-}
-
-const selectedLabel = computed(() => {
-  const entry = savedConnections.value.find(
-    (item) => item.connection.id === (formId.value || selectedId.value),
-  )
-
-  return entry
-    ? connectionDisplayName(entry.connection)
-    : host.value.trim() || activeConnectionId.value
-})
 
 const applyOverview = async (overview: ConnectionOverview, keepForm: boolean) => {
   activeConnectionId.value = overview.connection.id
@@ -290,38 +217,24 @@ const applyOverview = async (overview: ConnectionOverview, keepForm: boolean) =>
   hostKeyPending.value = false
   hostKeyInfo.value = null
   editing.value = false
-  connected.value = true
-  const target = overview.state.home
-  const loaded = await fetchPath(target)
-
-  if (!loaded && target !== overview.state.home && !connectionError.value) {
-    await fetchPath(overview.state.home)
-  }
+  await openAt(overview.state.home)
 }
 
 const connectSaved = async (id: string, keepForm = false) => {
-  const generation = ++connectGeneration
-  ++fetchSequence
+  const generation = beginConnection()
 
   if (!keepForm) {
     editing.value = false
   }
 
-  ensuring.value = true
-  connected.value = false
-  listing.value = null
-  inputPath.value = ''
-  connectionError.value = ''
-  submitError.value = ''
-  pathError.value = null
+  activeConnectionId.value = id
   hostKeyPending.value = false
   hostKeyInfo.value = null
-  activeConnectionId.value = id
 
   try {
     const overview = await ensureConnection(id)
 
-    if (generation !== connectGeneration) {
+    if (!isCurrent(generation)) {
       return
     }
 
@@ -332,13 +245,11 @@ const connectSaved = async (id: string, keepForm = false) => {
 
     await applyOverview(overview, keepForm)
   } catch (cause) {
-    if (generation === connectGeneration) {
+    if (isCurrent(generation)) {
       connectionError.value = errorText(cause)
     }
   } finally {
-    if (generation === connectGeneration) {
-      ensuring.value = false
-    }
+    finishConnection(generation)
   }
 }
 
@@ -424,18 +335,10 @@ const trustHostKey = async () => {
 }
 
 const load = async () => {
-  ++connectGeneration
-  ++fetchSequence
+  resetBrowser()
   selectedId.value = ''
   editing.value = false
   formId.value = ''
-  ensuring.value = false
-  connected.value = false
-  loadingPath.value = false
-  opening.value = false
-  activeConnectionId.value = ''
-  inputPath.value = ''
-  listing.value = null
   resetDraft()
   clearConnectionErrors()
 
@@ -464,8 +367,7 @@ watch(
       return
     }
 
-    ++connectGeneration
-    ++fetchSequence
+    cancelPending()
   },
   { immediate: true },
 )
@@ -517,8 +419,7 @@ const startEditSaved = () => {
   listing.value = null
   inputPath.value = ''
   clearConnectionErrors()
-  ++connectGeneration
-  ++fetchSequence
+  cancelPending()
 }
 
 const browseKey = async () => {
@@ -543,83 +444,20 @@ const onAuthChange = (value: unknown) => {
   }
 }
 
-const onPathInput = (value: string) => {
-  inputPath.value = value
-  pathError.value = null
-  submitError.value = ''
-}
-
-const loadInput = async (raw: string): Promise<boolean> => {
-  if (!connected.value || loadingPath.value || ensuring.value) {
-    return false
-  }
-
-  return fetchPath(raw.trim())
-}
-
-const onPathCommit = () => {
-  void loadInput(inputPath.value)
-}
-
-const navigate = async (target: string) => {
-  if (!connected.value || loadingPath.value) {
-    return
-  }
-
-  inputPath.value = target
-  await fetchPath(target)
-}
-
 const submit = async () => {
-  if (!canSubmit.value || opening.value || !electronApi) {
+  const result = await submitToChat(props.containerId)
+
+  if (!result) {
     return
   }
 
-  opening.value = true
-  submitError.value = ''
-
-  try {
-    const current = listing.value
-    const target = inputPath.value.trim()
-
-    if (!current || current.path !== target) {
-      const loaded = await loadInput(target)
-
-      if (!loaded) {
-        return
-      }
-    }
-
-    const targetListing = listing.value
-
-    if (!targetListing) {
-      return
-    }
-
-    const location = { connectionId: targetListing.connectionId, path: targetListing.path }
-
-    if (props.containerId) {
-      const container = await electronApi.chat.addContainerRootByLocation(
-        props.containerId,
-        location,
-      )
-      setContainers(await electronApi.chat.containers())
-      emit('added', container)
-    } else {
-      const container = await electronApi.chat.addContainerByLocation({
-        kind: 'folder',
-        ...location,
-      })
-      setContainers(await electronApi.chat.containers())
-      emit('opened', container)
-    }
-
-    emit('update:modelValue', false)
-  } catch (cause) {
-    submitError.value = errorText(cause)
-  } finally {
-    opening.value = false
+  if (result.kind === 'added') {
+    emit('added', result.container)
+  } else {
+    emit('opened', result.container)
   }
+
+  emit('update:modelValue', false)
 }
 
 const onPrimary = () => {
@@ -673,8 +511,9 @@ const primaryDisabled = computed(() => {
     width="560px"
     :heading="t('chat.ssh.title')"
     :aria-label="t('chat.ssh.title')"
+    :close-on-outside-click="false"
   >
-    <div class="flex flex-col gap-3">
+    <div class="flex flex-col gap-3" :class="locked ? 'min-h-[18rem]' : 'min-h-[23rem]'">
       <div v-if="!locked" class="flex flex-col gap-1">
         <PLabel for="ssh-folder-connection">{{ t('chat.ssh.connection') }}</PLabel>
 
@@ -838,58 +677,20 @@ const primaryDisabled = computed(() => {
 
       <template v-else>
         <div v-if="connected" class="flex flex-col gap-2">
-          <div class="flex flex-col gap-1">
-            <PLabel for="ssh-folder-path">{{ t('chat.wsl.path') }}</PLabel>
-
-            <PInput
-              id="ssh-folder-path"
-              :aria-label="t('chat.wsl.path')"
-              :model-value="inputPath"
-              :invalid="Boolean(pathErrorText)"
-              :disabled="!connected || ensuring"
-              clearable
-              :placeholder="t('chat.wsl.pathPlaceholder')"
-              @update:model-value="onPathInput"
-              @keydown.enter="onPathCommit"
-            />
-
-            <PAlert v-if="pathErrorText" variant="error" size="sm">{{ pathErrorText }}</PAlert>
-          </div>
-
-          <div class="h-52 overflow-y-auto rounded-lg border bg-background-100">
-            <div v-if="loadingPath" class="flex h-full items-center justify-center">
-              <PSpinner />
-            </div>
-
-            <div v-else-if="listing" class="flex flex-col p-1">
-              <button
-                v-if="parentPath"
-                type="button"
-                class="flex items-center gap-2 rounded px-2 py-1 text-start text-xs text-foreground-secondary hover:bg-gray-alpha-200"
-                :title="t('chat.wsl.parent')"
-                :aria-label="t('chat.wsl.parent')"
-                @click="void navigate(parentPath)"
-              >
-                <ITablerArrowUp class="size-3.5 shrink-0" />
-                <span>..</span>
-              </button>
-
-              <button
-                v-for="name in listing.entries"
-                :key="name"
-                type="button"
-                class="flex items-center gap-2 rounded px-2 py-1 text-start hover:bg-gray-alpha-200"
-                :title="name"
-                @click="void navigate(childPath(listing.path, name))"
-              >
-                <ITablerFolder class="size-3.5 shrink-0 text-foreground-secondary" />
-                <span class="min-w-0 truncate text-xs">{{ name }}</span>
-              </button>
-            </div>
-          </div>
+          <FolderPathBrowser
+            id="ssh-folder-path"
+            :model-value="inputPath"
+            :listing="listing"
+            :loading="loadingPath"
+            :error-text="pathErrorText"
+            :disabled="!connected || ensuring"
+            @update:model-value="onPathInput"
+            @commit="onPathCommit"
+            @navigate="navigate"
+          />
         </div>
 
-        <div v-else-if="ensuring" class="flex justify-center py-8">
+        <div v-else-if="ensuring" class="flex flex-1 items-center justify-center">
           <PSpinner />
         </div>
 

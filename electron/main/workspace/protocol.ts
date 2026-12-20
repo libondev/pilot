@@ -8,7 +8,7 @@ import { messageOf } from '../../../shared/core/guards.js'
 export const remoteProtocolVersion = 1
 
 /** Keep in sync with helper/protocol.go. */
-export const remoteHelperVersion = '0.1.1'
+export const remoteHelperVersion = '0.1.2'
 
 export const maxFrameBytes = 8 * 1024 * 1024
 
@@ -128,26 +128,96 @@ export const encodeFrame = (message: unknown): Buffer => {
 
 /** Incremental parser: a chunk may end mid-frame or hold several frames. */
 export class FrameDecoder {
-  private pending: Buffer = Buffer.alloc(0)
+  private chunks: Buffer[] = []
+  private buffered = 0
+
+  private peek(count: number): Buffer | null {
+    if (this.buffered < count) {
+      return null
+    }
+
+    const head = this.chunks[0]!
+
+    if (head.length >= count) {
+      return head.subarray(0, count)
+    }
+
+    const parts: Buffer[] = []
+    let remaining = count
+
+    for (const chunk of this.chunks) {
+      if (remaining <= 0) {
+        break
+      }
+
+      const take = Math.min(chunk.length, remaining)
+      parts.push(chunk.subarray(0, take))
+      remaining -= take
+    }
+
+    return Buffer.concat(parts, count)
+  }
+
+  private take(count: number): Buffer {
+    this.buffered -= count
+    const head = this.chunks[0]!
+
+    if (head.length === count) {
+      this.chunks.shift()
+      return head
+    }
+
+    if (head.length > count) {
+      this.chunks[0] = head.subarray(count)
+      return head.subarray(0, count)
+    }
+
+    const parts: Buffer[] = []
+    let remaining = count
+
+    while (remaining > 0) {
+      const chunk = this.chunks[0]!
+      const take = Math.min(chunk.length, remaining)
+      parts.push(chunk.subarray(0, take))
+      remaining -= take
+
+      if (take === chunk.length) {
+        this.chunks.shift()
+      } else {
+        this.chunks[0] = chunk.subarray(take)
+      }
+    }
+
+    return Buffer.concat(parts, count)
+  }
 
   push(chunk: Buffer): unknown[] {
-    this.pending = this.pending.length ? Buffer.concat([this.pending, chunk]) : chunk
-    const messages: unknown[] = []
-    let offset = 0
+    if (chunk.length) {
+      this.chunks.push(chunk)
+      this.buffered += chunk.length
+    }
 
-    while (this.pending.length - offset >= 4) {
-      const length = this.pending.readUInt32BE(offset)
+    const messages: unknown[] = []
+
+    for (;;) {
+      const header = this.peek(4)
+
+      if (!header) {
+        break
+      }
+
+      const length = header.readUInt32BE(0)
 
       if (length === 0 || length > maxFrameBytes) {
         throw new RemoteError('protocol', `invalid frame length ${length}`)
       }
 
-      if (this.pending.length - offset < 4 + length) {
+      if (this.buffered < 4 + length) {
         break
       }
 
-      const payload = this.pending.subarray(offset + 4, offset + 4 + length)
-      offset += 4 + length
+      this.take(4)
+      const payload = this.take(length)
 
       try {
         messages.push(JSON.parse(payload.toString('utf8')) as unknown)
@@ -156,8 +226,20 @@ export class FrameDecoder {
       }
     }
 
-    if (offset > 0) {
-      this.pending = this.pending.subarray(offset)
+    const head = this.chunks[0]
+
+    // A tiny leftover view into a large consumed chunk would pin the whole backing buffer
+    if (
+      this.chunks.length === 1 &&
+      head &&
+      head.buffer.byteLength > 64 * 1024 &&
+      head.length * 2 < head.buffer.byteLength
+    ) {
+      this.chunks[0] = Buffer.from(head)
+    }
+
+    if (!this.chunks.length) {
+      this.buffered = 0
     }
 
     return messages

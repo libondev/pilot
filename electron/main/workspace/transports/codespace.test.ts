@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vite-plus/test'
 import {
+  buildCodespacePortForwardArgs,
   buildCodespaceSshArgs,
   buildCodespaceStartArgs,
+  buildCodespaceStopArgs,
   classifyCodespaceFailure,
   isCodespaceStoppedState,
   parseCodespaceList,
@@ -19,12 +21,34 @@ describe('codespace args', () => {
     ])
   })
 
+  it('passes ssh tunnel flags after -- for port forwarding', () => {
+    expect(buildCodespacePortForwardArgs('repo-abc', 41000, 3000)).toEqual([
+      'codespace',
+      'ssh',
+      '-c',
+      'repo-abc',
+      '--',
+      '-N',
+      '-L',
+      '127.0.0.1:41000:127.0.0.1:3000',
+    ])
+  })
+
   it('starts via the authenticated codespaces API', () => {
     expect(buildCodespaceStartArgs('repo-abc')).toEqual([
       'api',
       '--method',
       'POST',
       '/user/codespaces/repo-abc/start',
+    ])
+  })
+
+  it('stops via the authenticated codespaces API', () => {
+    expect(buildCodespaceStopArgs('repo-abc')).toEqual([
+      'api',
+      '--method',
+      'POST',
+      '/user/codespaces/repo-abc/stop',
     ])
   })
 })

@@ -16,12 +16,17 @@ import { ipcMain } from 'electron'
 import { posix, resolve } from 'node:path'
 import { readChatContainer } from '../../shared/chat/chat-store.js'
 import { namedRootsOrHome } from '../../shared/chat/workspace-roots.js'
+import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { defaultWorkspacePath } from './default-workspace.js'
-import { isInside } from './tools/paths.js'
-import { locationOfPathInContainers } from './workspace/locations.js'
+import { isInsideConnection } from './tools/paths.js'
+import {
+  isMissingFsError,
+  locationOfPathInContainers,
+  statLocation,
+} from './workspace/locations.js'
 import { RemoteError } from './workspace/protocol.js'
 import { workspaceBackend } from './workspace/registry.js'
 
@@ -174,49 +179,18 @@ const readNumstat = (stdout: string) => {
   return counts
 }
 
-const isMissing = (error: unknown) =>
-  error instanceof RemoteError
-    ? ['not_found', 'not_dir', 'is_dir', 'permission'].includes(error.code)
-    : false
-
-const statOf = async (root: NamedRoot, path: string) => {
-  try {
-    const info = await workspaceBackend(root.connectionId).fs.stat({
-      connectionId: root.connectionId,
-      path,
-    })
-
-    return info.type === 'file' ? info : undefined
-  } catch (error) {
-    if (isMissing(error)) {
-      return undefined
-    }
-
-    if (error instanceof RemoteError) {
-      throw error
-    }
-
-    return undefined
-  }
-}
-
 const readIfSmall = async (root: NamedRoot, path: string, limit: number) => {
   try {
-    const info = await workspaceBackend(root.connectionId).fs.stat({
-      connectionId: root.connectionId,
-      path,
-    })
-
-    if (info.type !== 'file' || info.size > limit) {
-      return undefined
-    }
-
     return await workspaceBackend(root.connectionId).fs.readFile(
       { connectionId: root.connectionId, path },
       { maxBytes: limit },
     )
   } catch (error) {
-    if (isMissing(error)) {
+    if (error instanceof RemoteError && error.code === 'unsupported') {
+      return undefined
+    }
+
+    if (isMissingFsError(error)) {
       return undefined
     }
 
@@ -271,24 +245,9 @@ const numstatOf = async (root: NamedRoot) => {
 }
 
 const rootExists = async (root: NamedRoot): Promise<boolean> => {
-  try {
-    const info = await workspaceBackend(root.connectionId).fs.stat({
-      connectionId: root.connectionId,
-      path: root.path,
-    })
+  const info = await statLocation({ connectionId: root.connectionId, path: root.path })
 
-    return info.type === 'dir'
-  } catch (error) {
-    if (isMissing(error)) {
-      return false
-    }
-
-    if (error instanceof RemoteError) {
-      throw error
-    }
-
-    return false
-  }
+  return info?.type === 'dir'
 }
 
 const resolveInside = (root: NamedRoot, relative: string) =>
@@ -296,15 +255,8 @@ const resolveInside = (root: NamedRoot, relative: string) =>
     ? resolve(root.path, relative)
     : posix.resolve(root.path, relative)
 
-const isInsideOf = (root: NamedRoot, target: string) => {
-  if (isLocalConnectionId(root.connectionId)) {
-    return isInside(root.path, target)
-  }
-
-  const rest = posix.relative(root.path, target)
-
-  return rest === '' || (rest !== '..' && !rest.startsWith('../') && !posix.isAbsolute(rest))
-}
+const isInsideOf = (root: NamedRoot, target: string) =>
+  isInsideConnection(root.connectionId, root.path, target)
 
 const projectOf = async (
   root: NamedRoot,
@@ -330,8 +282,10 @@ const projectOf = async (
     })
     const truncated = sorted.length > limit
     const capped = truncated ? sorted.slice(0, limit) : sorted
-    const files: GitFileChange[] = await Promise.all(
-      capped.map(async ({ path, from, status: change, conflict }) => ({
+    const files: GitFileChange[] = await mapWithConcurrency(
+      capped,
+      8,
+      async ({ path, from, status: change, conflict }) => ({
         path,
         from,
         status: change,
@@ -340,7 +294,7 @@ const projectOf = async (
           (change === 'added'
             ? await countOnDisk(root, resolveInside(root, path))
             : { added: 0, removed: 0, binary: false })),
-      })),
+      }),
     )
 
     return { project: { ...base, state: 'ok', files }, truncated }
@@ -369,7 +323,7 @@ const rootsOf = (containerId: string): NamedRoot[] => {
         (seen) =>
           seen.connectionId === root.connectionId &&
           (isLocalConnectionId(seen.connectionId)
-            ? isInside(seen.path, root.path)
+            ? isInsideConnection(seen.connectionId, seen.path, root.path)
             : isInsideOf(seen, root.path)),
       )
     ) {
@@ -514,12 +468,6 @@ export const fileOf = async (project: string, change: GitFileRequest): Promise<G
   }
 
   try {
-    const info = await statOf(root, target)
-
-    if (info && info.size > MAX_FILE_BYTES) {
-      return { ok: false, reason: 'tooLarge' }
-    }
-
     const original =
       change.status === 'added' ? '' : await showAtHead(root, change.from ?? change.path)
 
@@ -529,14 +477,18 @@ export const fileOf = async (project: string, change: GitFileRequest): Promise<G
 
     let bytes: Buffer | undefined
 
-    if (change.status !== 'deleted' && info) {
+    if (change.status !== 'deleted') {
       try {
         bytes = await workspaceBackend(root.connectionId).fs.readFile(
           { connectionId: root.connectionId, path: target },
           { maxBytes: MAX_FILE_BYTES },
         )
       } catch (error) {
-        if (!isMissing(error)) {
+        if (error instanceof RemoteError && error.code === 'unsupported') {
+          return { ok: false, reason: 'tooLarge' }
+        }
+
+        if (!isMissingFsError(error)) {
           throw error
         }
       }
@@ -557,7 +509,7 @@ export const fileOf = async (project: string, change: GitFileRequest): Promise<G
           binary: false,
         }
   } catch (error) {
-    if (error instanceof RemoteError && !isMissing(error)) {
+    if (error instanceof RemoteError && !isMissingFsError(error)) {
       return { ok: false, reason: 'unreadable' }
     }
 

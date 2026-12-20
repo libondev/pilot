@@ -116,13 +116,22 @@ func requireAbsolute(path string) error {
 	return nil
 }
 
-func (s *server) handleStat(raw json.RawMessage) (any, error, func()) {
+func decodePath(raw json.RawMessage) (*pathParams, error) {
 	var params pathParams
 	if err := decodeParams(raw, &params); err != nil {
-		return nil, err, nil
+		return nil, err
 	}
 
 	if err := requireAbsolute(params.Path); err != nil {
+		return nil, err
+	}
+
+	return &params, nil
+}
+
+func (s *server) handleStat(raw json.RawMessage) (any, error, func()) {
+	params, err := decodePath(raw)
+	if err != nil {
 		return nil, err, nil
 	}
 
@@ -140,12 +149,8 @@ func (s *server) handleStat(raw json.RawMessage) (any, error, func()) {
 }
 
 func (s *server) handleList(raw json.RawMessage) (any, error, func()) {
-	var params pathParams
-	if err := decodeParams(raw, &params); err != nil {
-		return nil, err, nil
-	}
-
-	if err := requireAbsolute(params.Path); err != nil {
+	params, err := decodePath(raw)
+	if err != nil {
 		return nil, err, nil
 	}
 
@@ -164,12 +169,8 @@ func (s *server) handleList(raw json.RawMessage) (any, error, func()) {
 }
 
 func (s *server) handleRealpath(raw json.RawMessage) (any, error, func()) {
-	var params pathParams
-	if err := decodeParams(raw, &params); err != nil {
-		return nil, err, nil
-	}
-
-	if err := requireAbsolute(params.Path); err != nil {
+	params, err := decodePath(raw)
+	if err != nil {
 		return nil, err, nil
 	}
 
@@ -219,7 +220,20 @@ func (s *server) handleRead(ctx context.Context, raw json.RawMessage) (any, erro
 
 	defer file.Close()
 
-	buf := make([]byte, params.Length)
+	length := params.Length
+	if info, err := file.Stat(); err == nil && info.Mode().IsRegular() {
+		remaining := info.Size() - params.Offset
+
+		if remaining <= 0 {
+			return readResult{Data: "", EOF: true}, nil, nil
+		}
+
+		if int64(length) > remaining {
+			length = int(remaining)
+		}
+	}
+
+	buf := make([]byte, length)
 	n, err := file.ReadAt(buf, params.Offset)
 
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -232,15 +246,6 @@ func (s *server) handleRead(ctx context.Context, raw json.RawMessage) (any, erro
 		Data: base64.StdEncoding.EncodeToString(buf[:n]),
 		EOF:  eof,
 	}, nil, nil
-}
-
-func (s *server) nextWriteID() string {
-	s.mu.Lock()
-	s.writeSeq += 1
-	id := "w" + formatUint(s.writeSeq)
-	s.mu.Unlock()
-
-	return id
 }
 
 func (s *server) handleWriteOpen(raw json.RawMessage) (any, error, func()) {
@@ -264,7 +269,7 @@ func (s *server) handleWriteOpen(raw json.RawMessage) (any, error, func()) {
 		return nil, err, nil
 	}
 
-	id := s.nextWriteID()
+	id := s.nextSeq("w", &s.writeSeq)
 
 	s.mu.Lock()
 	s.writes[id] = &openWrite{file: file, path: params.Path}
@@ -412,13 +417,7 @@ func (s *server) handleChmod(raw json.RawMessage) (any, error, func()) {
 }
 
 func (s *server) closeAllWrites() {
-	s.mu.Lock()
-	handles := make([]*openWrite, 0, len(s.writes))
-	for id, handle := range s.writes {
-		handles = append(handles, handle)
-		delete(s.writes, id)
-	}
-	s.mu.Unlock()
+	handles := drainMap(&s.mu, s.writes)
 
 	for _, handle := range handles {
 		handle.mu.Lock()

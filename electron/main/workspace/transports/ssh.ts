@@ -3,21 +3,21 @@ import type {
   SshHostKey,
   SshHostKeyInfo,
 } from '../../../../shared/workspace/connections.js'
-import type { HelperArch } from '../helper-binary.js'
 import type { RpcErrorCode } from '../protocol.js'
 import type { HelperTransport } from '../transport.js'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { messageOf } from '../../../../shared/core/guards.js'
 import { credentialStore } from '../../credentials.js'
-import { askpassBinaryPath, helperBinaryPath } from '../helper-binary.js'
-import { RemoteError, remoteHelperVersion } from '../protocol.js'
+import { askpassBinaryPath } from '../helper-binary.js'
+import { RemoteError } from '../protocol.js'
 import { childTransport } from '../transport.js'
+import { captureChild } from './child-capture.js'
+import { helperDirShell, installHelper, remoteShell } from './helper-install.js'
 
 const isWindows = process.platform === 'win32'
 
@@ -68,10 +68,6 @@ const sshTool = (name: string): string => {
   return existsSync(sibling) ? sibling : isWindows ? `${name}.exe` : name
 }
 
-const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
-
-const remoteShell = (script: string) => `sh -c ${shellQuote(script)}`
-
 const optionPath = (path: string) => {
   const normalized = isWindows ? path.replaceAll('\\', '/') : path
 
@@ -97,6 +93,12 @@ export const buildSshArgs = (
 
   if (connection.proxyCommand?.trim()) {
     args.push('-o', `ProxyCommand=${connection.proxyCommand.trim()}`)
+  }
+
+  const knownHosts = process.env.PILOT_SSH_KNOWN_HOSTS?.trim()
+
+  if (knownHosts) {
+    args.push('-o', `UserKnownHostsFile=${optionPath(knownHosts)}`)
   }
 
   if (auth.kind === 'agent') {
@@ -198,98 +200,29 @@ const captureTool = (
   executable: string,
   args: readonly string[],
   options: CaptureOptions & { label: string },
-): Promise<Captured> =>
-  new Promise<Captured>((resolve, reject) => {
-    if (options.signal?.aborted) {
-      reject(new RemoteError('aborted', `${options.label} aborted`))
-      return
-    }
+): Promise<Captured> => {
+  let env: NodeJS.ProcessEnv
 
-    let env: NodeJS.ProcessEnv
+  try {
+    env = sshSpawnEnv(options.secret)
+  } catch (error) {
+    return Promise.reject(error)
+  }
 
-    try {
-      env = sshSpawnEnv(options.secret)
-    } catch (error) {
-      reject(error)
-      return
-    }
-
-    const child = spawn(executable, args, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-      env,
-    })
-    const stdout: Buffer[] = []
-    const stderr: Buffer[] = []
-    let settled = false
-
-    const finish = (fn: () => void) => {
-      if (settled) {
-        return
-      }
-
-      settled = true
-
-      if (timer) {
-        clearTimeout(timer)
-      }
-
-      options.signal?.removeEventListener('abort', onAbort)
-      fn()
-    }
-
-    const onAbort = () => {
-      finish(() => {
-        child.kill()
-        reject(new RemoteError('aborted', `${options.label} aborted`))
-      })
-    }
-
-    const timer =
-      options.timeoutMs !== undefined
-        ? setTimeout(() => {
-            finish(() => {
-              child.kill()
-              reject(
-                new RemoteError(
-                  'timeout',
-                  `${options.label} timed out after ${options.timeoutMs}ms`,
-                ),
-              )
-            })
-          }, options.timeoutMs)
-        : undefined
-
-    timer?.unref?.()
-    options.signal?.addEventListener('abort', onAbort, { once: true })
-
-    child.once('error', (error: Error) => {
-      finish(() => {
-        const code = (error as NodeJS.ErrnoException).code
-
-        reject(
-          new RemoteError(
-            code === 'ENOENT' ? 'not_installed' : 'helper_failed',
-            `${options.label} failed to start: ${messageOf(error)}`,
-          ),
-        )
-      })
-    })
-
-    child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
-    child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk))
-    child.stdin?.on('error', () => undefined)
-
-    if (options.input) {
-      child.stdin?.end(options.input)
-    } else {
-      child.stdin?.end()
-    }
-
-    child.once('close', (code) => {
-      finish(() => resolve({ code, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) }))
-    })
+  return captureChild(executable, args, {
+    env,
+    timeoutMs: options.timeoutMs,
+    input: options.input,
+    signal: options.signal,
+    abortMessage: `${options.label} aborted`,
+    timeoutMessage: (timeoutMs) => `${options.label} timed out after ${timeoutMs}ms`,
+    spawnFailure: (error) =>
+      new RemoteError(
+        (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'not_installed' : 'helper_failed',
+        `${options.label} failed to start: ${messageOf(error)}`,
+      ),
   })
+}
 
 const captureSsh = (
   connection: SshConnection,
@@ -323,136 +256,16 @@ const failureFrom = (result: Captured, error?: unknown): RemoteError => {
 const secretOf = async (connection: SshConnection): Promise<string | undefined> => {
   const auth = connection.auth
 
-  if (auth.kind === 'password') {
-    try {
-      return await credentialStore.get(auth.credentialId)
-    } catch (error) {
-      throw new RemoteError(
-        'auth_failed',
-        `The saved SSH password could not be read: ${messageOf(error)}`,
-      )
-    }
+  if (auth.kind === 'agent' || (auth.kind === 'key' && !auth.credentialId)) {
+    return undefined
   }
 
-  if (auth.kind === 'key' && auth.credentialId) {
-    try {
-      return await credentialStore.get(auth.credentialId)
-    } catch (error) {
-      throw new RemoteError(
-        'auth_failed',
-        `The saved SSH key passphrase could not be read: ${messageOf(error)}`,
-      )
-    }
-  }
-
-  return undefined
-}
-
-const remoteArchOf = async (
-  connection: SshConnection,
-  secret: string | undefined,
-  signal?: AbortSignal,
-): Promise<HelperArch> => {
-  let result: Captured
+  const label = auth.kind === 'password' ? 'The saved SSH password' : 'The saved SSH key passphrase'
 
   try {
-    result = await captureSsh(connection, remoteShell('uname -m'), {
-      timeoutMs: 30_000,
-      secret,
-      signal,
-    })
+    return await credentialStore.get(auth.credentialId as string)
   } catch (error) {
-    if (error instanceof RemoteError && error.code === 'timeout') {
-      throw new RemoteError('unreachable', `${error.message}`)
-    }
-
-    throw error
-  }
-
-  if (result.code !== 0) {
-    throw failureFrom(result)
-  }
-
-  const raw = result.stdout.toString('utf8').trim()
-
-  if (raw === 'x86_64' || raw === 'amd64') {
-    return 'amd64'
-  }
-
-  if (raw === 'aarch64' || raw === 'arm64') {
-    return 'arm64'
-  }
-
-  throw new RemoteError(
-    'unsupported_platform',
-    `SSH host ${connection.host} has unsupported architecture ${raw || 'unknown'}`,
-  )
-}
-
-const helperDirShell = `"\${XDG_CACHE_HOME:-$HOME/.cache}/pilot/helper/${remoteHelperVersion}"`
-
-const ensureHelperUploaded = async (
-  connection: SshConnection,
-  binaryPath: string,
-  secret: string | undefined,
-  signal?: AbortSignal,
-): Promise<void> => {
-  const check = `p=${helperDirShell}/pilot-helper; if [ -x "$p" ]; then printf present; else printf missing; fi`
-  let checked: Captured
-
-  try {
-    checked = await captureSsh(connection, remoteShell(check), {
-      timeoutMs: 60_000,
-      secret,
-      signal,
-    })
-  } catch (error) {
-    if (error instanceof RemoteError && error.code === 'timeout') {
-      throw new RemoteError('unreachable', error.message)
-    }
-
-    throw error
-  }
-
-  if (checked.code !== 0) {
-    throw failureFrom(checked)
-  }
-
-  if (checked.stdout.toString('utf8').trim() === 'present') {
-    return
-  }
-
-  const upload = `set -e; c=${helperDirShell}; mkdir -p "$c"; t="$c/pilot-helper.$$.tmp"; cat > "$t"; chmod 755 "$t"; mv -f "$t" "$c/pilot-helper"`
-  let uploaded: Captured
-
-  try {
-    uploaded = await captureSsh(connection, remoteShell(upload), {
-      timeoutMs: 60_000,
-      input: await readFile(binaryPath),
-      secret,
-      signal,
-    })
-  } catch (error) {
-    if (error instanceof RemoteError) {
-      throw error
-    }
-
-    throw new RemoteError('helper_failed', messageOf(error))
-  }
-
-  if (uploaded.code !== 0) {
-    const failure = classifySshFailure({
-      code: uploaded.code,
-      stderr: uploaded.stderr.toString('utf8'),
-      stdout: uploaded.stdout.toString('utf8'),
-    })
-
-    throw new RemoteError(
-      ['unreachable', 'auth_failed', 'host_key'].includes(failure.code)
-        ? failure.code
-        : 'helper_failed',
-      `Failed to upload the remote helper: ${failure.message}`,
-    )
+    throw new RemoteError('auth_failed', `${label} could not be read: ${messageOf(error)}`)
   }
 }
 
@@ -461,14 +274,71 @@ export type SshHelperOptions = {
   signal?: AbortSignal
 }
 
+export const buildSshPortForwardArgs = (
+  connection: Pick<SshConnection, 'host' | 'port' | 'user' | 'auth' | 'proxyCommand'>,
+  localPort: number,
+  remotePort: number,
+): string[] => [
+  ...buildSshArgs(connection),
+  '-o',
+  'ExitOnForwardFailure=yes',
+  '-N',
+  '-L',
+  `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
+  connection.host,
+]
+
+/** Opens a standalone SSH tunnel forwarding a remote loopback port to this machine. */
+export const spawnSshPortForward = async (
+  connection: SshConnection,
+  localPort: number,
+  remotePort: number,
+  signal?: AbortSignal,
+): Promise<ChildProcess> => {
+  if (signal?.aborted) {
+    throw new RemoteError('aborted', 'SSH port forwarding aborted')
+  }
+
+  const secret = await secretOf(connection)
+
+  if (signal?.aborted) {
+    throw new RemoteError('aborted', 'SSH port forwarding aborted')
+  }
+
+  return spawn(sshExecutable(), buildSshPortForwardArgs(connection, localPort, remotePort), {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    windowsHide: true,
+    detached: process.platform !== 'win32',
+    env: sshSpawnEnv(secret),
+  })
+}
+
 /** Uploads the helper when missing and keeps one SSH session carrying helper protocol frames. */
 export const launchSshHelper = async (options: SshHelperOptions): Promise<HelperTransport> => {
   const { connection, signal } = options
   const secret = await secretOf(connection)
-  const arch = await remoteArchOf(connection, secret, signal)
-  const binary = helperBinaryPath(arch)
 
-  await ensureHelperUploaded(connection, binary, secret, signal)
+  await installHelper({
+    label: `SSH host ${connection.host}`,
+    signal,
+    run: (script, request) => captureSsh(connection, remoteShell(script), { ...request, secret }),
+    failureOf: (result) => failureFrom(result),
+    timeoutOf: (error) => new RemoteError('unreachable', error.message),
+    uploadFailureOf: (result) => {
+      const failure = classifySshFailure({
+        code: result.code,
+        stderr: result.stderr.toString('utf8'),
+        stdout: result.stdout.toString('utf8'),
+      })
+      const code: RpcErrorCode = (
+        ['unreachable', 'auth_failed', 'host_key'] as RpcErrorCode[]
+      ).includes(failure.code)
+        ? failure.code
+        : 'helper_failed'
+
+      return new RemoteError(code, `Failed to upload the remote helper: ${failure.message}`)
+    },
+  })
 
   const label = `SSH · ${connection.name || `${connection.user}@${connection.host}`}`
   const child = spawn(

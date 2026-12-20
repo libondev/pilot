@@ -4,15 +4,14 @@ import { ipcMain, net, protocol, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { listChatContainers } from '../../shared/chat/chat-store.js'
 import { fileNameOf } from '../../shared/core/file-name.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
+import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { fetchOutputImage } from './chat-output-images.js'
 import { pickPaths } from './dialogs.js'
-import { isInsideConnection } from './tools/paths.js'
+import { locationOfPathInContainers } from './workspace/locations.js'
 import { RemoteError } from './workspace/protocol.js'
-import { workspaceBackend, workspacePathOptions } from './workspace/registry.js'
+import { workspaceBackend } from './workspace/registry.js'
 import { revealPathOf as revealPath } from './workspace/reveal.js'
 
 // A preview is read by a person, not indexed: past this the panel says so and shows the head
@@ -158,25 +157,8 @@ const servePdf = async (request: Request): Promise<Response> => {
   }
 }
 
-/** Finds the connection a bare preview path belongs to; remote roots win over local fallback. */
-const locationOfPath = (path: string): WorkspaceLocation => {
-  const roots = listChatContainers().flatMap((container) => container.roots)
-
-  for (const root of roots) {
-    if (isLocalConnectionId(root.connectionId)) {
-      continue
-    }
-
-    if (isInsideConnection(root.connectionId, root.path, path, workspacePathOptions())) {
-      return { connectionId: root.connectionId, path }
-    }
-  }
-
-  return { connectionId: localConnectionId, path }
-}
-
 const previewOf = async (path: string): Promise<FilePreviewResult> => {
-  const location = locationOfPath(path)
+  const location = locationOfPathInContainers(path)
   const backend = workspaceBackend(location.connectionId)
 
   try {

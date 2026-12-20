@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	outputChunkBytes = 32 * 1024
+	outputChunkBytes = 64 * 1024
 	killGracePeriod  = 2 * time.Second
 	drainGracePeriod = 200 * time.Millisecond
 )
@@ -52,17 +52,30 @@ type procKillParams struct {
 	Signal string `json:"signal"`
 }
 
-func formatUint(value uint64) string {
-	return strconv.FormatUint(value, 10)
-}
-
-func (s *server) nextProcID() string {
+func (s *server) nextSeq(prefix string, seq *uint64) string {
 	s.mu.Lock()
-	s.procSeq += 1
-	id := "p" + formatUint(s.procSeq)
+	*seq += 1
+	id := prefix + strconv.FormatUint(*seq, 10)
 	s.mu.Unlock()
 
 	return id
+}
+
+func drainMap[K comparable, V any](mu *sync.Mutex, values map[K]V) []V {
+	mu.Lock()
+	defer mu.Unlock()
+
+	drained := make([]V, 0, len(values))
+	for key, value := range values {
+		drained = append(drained, value)
+		delete(values, key)
+	}
+
+	return drained
+}
+
+func (s *server) nextProcID() string {
+	return s.nextSeq("p", &s.procSeq)
 }
 
 func mergedEnv(overrides map[string]string) []string {
@@ -329,13 +342,7 @@ func (s *server) signalProcess(proc *process, signal syscall.Signal) {
 }
 
 func (s *server) stopAllProcesses() {
-	s.mu.Lock()
-	procs := make([]*process, 0, len(s.procs))
-	for id, proc := range s.procs {
-		procs = append(procs, proc)
-		delete(s.procs, id)
-	}
-	s.mu.Unlock()
+	procs := drainMap(&s.mu, s.procs)
 
 	if len(procs) == 0 {
 		return

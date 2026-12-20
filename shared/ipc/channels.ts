@@ -11,6 +11,7 @@ export const ipcChannels = {
     setChromeColors: 'window:set-chrome-colors',
     setTrayText: 'window:set-tray-text',
     setContextMenuText: 'window:set-context-menu-text',
+    setQuitText: 'window:set-quit-text',
   },
   // The right panel's browser: its toolbar is ours, the page lives in a sandboxed <webview> guest
   browser: {
@@ -43,7 +44,10 @@ export const ipcChannels = {
     ensureWsl: 'connections:ensureWsl',
     codespaces: 'connections:codespaces',
     ensureCodespace: 'connections:ensureCodespace',
+    codespaceFolder: 'connections:codespaceFolder',
     startCodespace: 'connections:startCodespace',
+    stopCodespace: 'connections:stopCodespace',
+    disconnect: 'connections:disconnect',
     saveSsh: 'connections:saveSsh',
     sshHostKey: 'connections:sshHostKey',
     trustSshHost: 'connections:trustSshHost',

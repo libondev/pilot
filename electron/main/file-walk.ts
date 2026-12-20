@@ -54,27 +54,32 @@ export const SKIP_DIRS = new Set([
   'venv',
 ])
 
+export const gitLsFilesArgs = (base: string, prefix = '.'): string[] => [
+  '--no-optional-locks',
+  '-c',
+  'core.quotepath=false',
+  '-C',
+  base,
+  'ls-files',
+  '--cached',
+  '--others',
+  '--exclude-standard',
+  '-z',
+  '--',
+  prefix,
+]
+
+export const parseGitLsFiles = (stdout: string | Buffer): string[] =>
+  (typeof stdout === 'string' ? stdout : stdout.toString('utf8')).split('\0').filter(Boolean)
+
 export const listWithGit = (dir: string, subPath = '.'): Promise<string[] | null> =>
   new Promise((resolve) => {
     execFile(
       'git',
-      [
-        '--no-optional-locks',
-        '-c',
-        'core.quotepath=false',
-        '-C',
-        dir,
-        'ls-files',
-        '--cached',
-        '--others',
-        '--exclude-standard',
-        '-z',
-        '--',
-        subPath,
-      ],
+      gitLsFilesArgs(dir, subPath),
       { timeout: GIT_TIMEOUT, maxBuffer: 256 * 1024 * 1024, windowsHide: true },
       (error, stdout) => {
-        resolve(error ? null : stdout.split('\0').filter(Boolean))
+        resolve(error ? null : parseGitLsFiles(stdout))
       },
     )
   })

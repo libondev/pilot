@@ -47,11 +47,7 @@ const toolEnvironment = computed(() =>
   props.part.type === 'tool' ? props.part.environment : undefined,
 )
 
-const toolHeading = computed(() => {
-  const base = headingOf(props.part)
-
-  return toolEnvironment.value ? `${base} · ${environmentText(toolEnvironment.value)}` : base
-})
+const toolHeading = computed(() => headingOf(props.part))
 
 /** A bash card shows its command line instead of the raw JSON arguments. */
 const commandOf = (part: ChatToolPart) => {
@@ -199,7 +195,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
         <template #input>
           <div class="flex flex-col gap-2">
             <pre
-              class="m-0 whitespace-pre-wrap break-words rounded-lg border border-gray-alpha-300 bg-gray-200 p-3 font-mono text-xs leading-tight"
+              class="m-0 whitespace-pre-wrap break-words rounded-lg border bg-background-200 p-3 font-mono text-xs leading-tight"
             >
 $ {{ toolCommand }}</pre>
 

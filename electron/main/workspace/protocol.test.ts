@@ -21,6 +21,20 @@ describe('remote protocol framing', () => {
     ])
   })
 
+  it('reassembles a large frame split across many chunks and keeps later frames', () => {
+    const decoder = new FrameDecoder()
+    const large = encodeFrame({ data: 'x'.repeat(1024 * 1024) })
+    const tail = encodeFrame({ id: 2, ok: true })
+    const merged = Buffer.concat([large, tail])
+    const messages: unknown[] = []
+
+    for (let index = 0; index < merged.length; index += 64 * 1024) {
+      messages.push(...decoder.push(merged.subarray(index, index + 64 * 1024)))
+    }
+
+    expect(messages).toEqual([{ data: 'x'.repeat(1024 * 1024) }, { id: 2, ok: true }])
+  })
+
   it('writes the payload length as a big-endian uint32 header', () => {
     const frame = encodeFrame({ id: 7 })
     const payload = Buffer.from(JSON.stringify({ id: 7 }), 'utf8')

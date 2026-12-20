@@ -4,6 +4,7 @@ import type {
   HookNotice,
   HookRunRecord,
   HookState,
+  HookTrustedRoot,
 } from '../../shared/hooks/types.js'
 import { onScopeDispose, readonly, shallowRef } from 'vue'
 import { errorText } from '../i18n/errors.js'
@@ -80,7 +81,7 @@ export const useHooks = () => {
     }
   }
 
-  const trustHookRoot = async (root: string) => {
+  const trustHookRoot = async (root: HookTrustedRoot) => {
     const next = await whenApi((client) => client.hooks.trust(root))
 
     if (next) {
@@ -88,7 +89,7 @@ export const useHooks = () => {
     }
   }
 
-  const untrustHookRoot = async (root: string) => {
+  const untrustHookRoot = async (root: HookTrustedRoot) => {
     const next = await whenApi((client) => client.hooks.untrust(root))
 
     if (next) {

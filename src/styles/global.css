@@ -41,6 +41,12 @@ pre,
   font-family: var(--font-mono);
 }
 
+.pxd-tool-call--trigger:focus-visible,
+.pxd-reasoning--trigger:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
 .pxd-splitter--handle[data-collapsed='true'] {
   pointer-events: none;
   opacity: 0;

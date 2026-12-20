@@ -257,6 +257,40 @@ describe.skipIf(!enabled)('WSL workspace tools integration', () => {
     expect(found).not.toContain('ignored.ts')
   }, 60_000)
 
+  it('honours .gitignore in a non-git remote folder for @ search and find fallback', async () => {
+    const { searchWorkspaceFiles } = await import('../file-index.js')
+    const folder = `${root}/no-git-${randomUUID()}`
+
+    await backend.fs.mkdir(location(`${folder}/sub`), { recursive: true })
+    await backend.fs.writeFile(
+      location(`${folder}/.gitignore`),
+      Buffer.from('ignored.txt\nsub/ignored-two.txt\n'),
+    )
+    await backend.fs.writeFile(location(`${folder}/kept.txt`), Buffer.from('kept'))
+    await backend.fs.writeFile(location(`${folder}/ignored.txt`), Buffer.from('ignored'))
+    await backend.fs.writeFile(location(`${folder}/sub/kept-two.txt`), Buffer.from('kept-two'))
+    await backend.fs.writeFile(
+      location(`${folder}/sub/ignored-two.txt`),
+      Buffer.from('ignored-two'),
+    )
+
+    const namedRoot: NamedRoot = { label: 'nogit', path: folder, connectionId }
+    const mentioned = await searchWorkspaceFiles([namedRoot], 'txt')
+    const names = mentioned.map((entry) => entry.display)
+
+    expect(names).toContain('kept.txt')
+    expect(names).toContain('sub/kept-two.txt')
+    expect(names).not.toContain('ignored.txt')
+    expect(names).not.toContain('sub/ignored-two.txt')
+
+    const found = textOf(await runTool('find', { pattern: '*.txt', path: folder }))
+
+    expect(found).toContain('kept.txt')
+    expect(found).toContain('sub/kept-two.txt')
+    expect(found).not.toContain('ignored.txt')
+    expect(found).not.toContain('ignored-two.txt')
+  }, 60_000)
+
   it('indexes, discovers project configs and serves git over the remote connection', async () => {
     const rootNamed: NamedRoot = { label: 'repo', path: root, connectionId }
     const gitRun = async (args: string[]) => {

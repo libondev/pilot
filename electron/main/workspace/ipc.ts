@@ -1,6 +1,6 @@
 import type {
-  CodespaceConnection,
   CodespaceListing,
+  Connection,
   ConnectionOverview,
   RemoteDirectoryResult,
   SaveSshConnectionRequest,
@@ -29,7 +29,12 @@ import {
   subscribeConnectionStates,
   workspaceBackend,
 } from './registry.js'
-import { listCodespaces, startCodespace } from './transports/codespace.js'
+import {
+  codespaceWorkspaceFolder,
+  listCodespaces,
+  startCodespace,
+  stopCodespace,
+} from './transports/codespace.js'
 import { fetchSshHostKeys, trustSshHostKeys } from './transports/ssh.js'
 import { listWslDistros } from './transports/wsl.js'
 
@@ -72,14 +77,14 @@ const ensureWslConnection = async (distro: string): Promise<ConnectionOverview> 
 
 const codespaceConnectionId = (codespace: string) => `codespace:${codespace}`
 
-const codespaceConnectionOf = (id: string): CodespaceConnection => {
+const connectionOfKind = <K extends Connection['kind']>(id: string, kind: K) => {
   const connection = readWorkspaceConnection(id)
 
-  if (!connection || connection.kind !== 'codespace') {
+  if (!connection || connection.kind !== kind) {
     throw new AppError('chat.connectionMissing')
   }
 
-  return connection
+  return connection as Extract<Connection, { kind: K }>
 }
 
 const ensureCodespaceConnection = async (value: unknown): Promise<ConnectionOverview> => {
@@ -363,16 +368,6 @@ const saveSshConnection = async (value: unknown): Promise<ConnectionOverview> =>
   return overviewOf(id)
 }
 
-const sshConnectionOf = (id: string): SshConnection => {
-  const connection = readWorkspaceConnection(id)
-
-  if (!connection || connection.kind !== 'ssh') {
-    throw new AppError('chat.connectionMissing')
-  }
-
-  return connection
-}
-
 export const registerWorkspaceConnections = () => {
   ipcMain.handle(ipcChannels.connections.list, () => listConnectionOverviews())
   ipcMain.handle(ipcChannels.connections.distros, () => listDistros())
@@ -406,13 +401,47 @@ export const registerWorkspaceConnections = () => {
   ipcMain.handle(ipcChannels.connections.ensureCodespace, (_event, value: unknown) =>
     ensureCodespaceConnection(value),
   )
+  ipcMain.handle(ipcChannels.connections.codespaceFolder, (_event, value: unknown) => {
+    if (typeof value !== 'string' || !value.trim() || /[\s\0]/.test(value)) {
+      return Promise.resolve('')
+    }
+
+    return codespaceWorkspaceFolder(value.trim())
+  })
   ipcMain.handle(ipcChannels.connections.startCodespace, async (_event, id: unknown) => {
     if (typeof id !== 'string' || !id) {
       throw new AppError('chat.connectionMissing')
     }
 
-    await startCodespace(codespaceConnectionOf(id))
+    await startCodespace(connectionOfKind(id, 'codespace'))
     resetWorkspaceConnection(id)
+  })
+  ipcMain.handle(ipcChannels.connections.stopCodespace, async (_event, id: unknown) => {
+    if (typeof id !== 'string' || !id) {
+      throw new AppError('chat.connectionMissing')
+    }
+
+    const connection = connectionOfKind(id, 'codespace')
+
+    await stopCodespace(connection)
+    resetWorkspaceConnection(id, {
+      state: 'unavailable',
+      reason: 'codespace_stopped',
+      message: `Codespace ${connection.codespace} is stopped.`,
+    })
+  })
+  ipcMain.handle(ipcChannels.connections.disconnect, (_event, id: unknown) => {
+    if (typeof id !== 'string' || !id) {
+      throw new AppError('chat.connectionMissing')
+    }
+
+    const connection = readWorkspaceConnection(id)
+
+    if (!connection || isLocalConnectionId(id)) {
+      throw new AppError('chat.connectionMissing')
+    }
+
+    resetWorkspaceConnection(id, { state: 'disconnected' })
   })
   ipcMain.handle(ipcChannels.connections.saveSsh, (_event, value: unknown) =>
     saveSshConnection(value),
@@ -422,14 +451,14 @@ export const registerWorkspaceConnections = () => {
       throw new AppError('chat.connectionMissing')
     }
 
-    return fetchSshHostKeys(sshConnectionOf(id))
+    return fetchSshHostKeys(connectionOfKind(id, 'ssh'))
   })
   ipcMain.handle(ipcChannels.connections.trustSshHost, async (_event, id: unknown) => {
     if (typeof id !== 'string' || !id) {
       throw new AppError('chat.connectionMissing')
     }
 
-    await trustSshHostKeys(sshConnectionOf(id))
+    await trustSshHostKeys(connectionOfKind(id, 'ssh'))
     resetWorkspaceConnection(id)
   })
   ipcMain.handle(ipcChannels.connections.pickKey, async () => {
@@ -443,9 +472,18 @@ export const registerWorkspaceConnections = () => {
 
   if (!subscribed) {
     subscribed = true
+    let broadcastTimer: NodeJS.Timeout | undefined
 
     subscribeConnectionStates(() => {
-      broadcastToWindows(ipcChannels.connections.changed, listConnectionOverviews())
+      if (broadcastTimer) {
+        return
+      }
+
+      broadcastTimer = setTimeout(() => {
+        broadcastTimer = undefined
+        broadcastToWindows(ipcChannels.connections.changed, listConnectionOverviews())
+      }, 0)
+      broadcastTimer.unref?.()
     })
   }
 }

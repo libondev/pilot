@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vite-plus/test'
 import { HelperClient } from './helper-client.js'
-import { RemoteError } from './protocol.js'
+import { remoteHelperVersion, RemoteError } from './protocol.js'
 import { childTransport } from './transport.js'
 
 const fixture = join(
@@ -70,7 +70,7 @@ describe('HelperClient', () => {
 
     expect(client.info).toEqual({
       protocol: 1,
-      helperVersion: '0.1.1',
+      helperVersion: remoteHelperVersion,
       os: 'linux',
       arch: 'amd64',
       home: '/home/tester',
@@ -141,6 +141,26 @@ describe('HelperClient', () => {
 
     expect(await proc.wait()).toEqual({ exitCode: 0, signal: null })
     expect(output.join('')).toBe('instant\n')
+  })
+
+  it('caps output buffered before the process handle exists', async () => {
+    const client = await connectFixture()
+    const proc = await client.startProcess({
+      cwd: '/tmp',
+      mode: 'bash-login',
+      command: 'spam-orphan',
+    })
+    let bytes = 0
+    let chunks = 0
+
+    proc.onOutput((_stream, chunk) => {
+      bytes += chunk.length
+      chunks += 1
+    })
+
+    expect(await proc.wait()).toEqual({ exitCode: 0, signal: null })
+    expect(bytes).toBe(2 * 1024 * 1024)
+    expect(chunks).toBe(8)
   })
 
   it('kills a running process and reports the termination signal', async () => {

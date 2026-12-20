@@ -11,6 +11,7 @@ import { homedir } from 'node:os'
 import { join, posix } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { nameWorkspaceRoots, type NamedRoot } from '../../shared/chat/workspace-labels.js'
+import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { settingsWorkspaceRoots } from '../../shared/settings/workspaces.js'
@@ -20,7 +21,12 @@ import { parseFrontmatter } from './frontmatter.js'
 import { markdownStem } from './markdown.js'
 import { enabledPathSources } from './path-sources.js'
 import { sourceChain } from './source-chain.js'
-import { isMissingFsError, joinLocationPath } from './workspace/locations.js'
+import {
+  isMissingFsError,
+  joinLocationPath,
+  normalizeConnectionPath,
+  readLocationText,
+} from './workspace/locations.js'
 import { workspaceBackend } from './workspace/registry.js'
 
 /**
@@ -158,87 +164,74 @@ const readSource = (path: string, scope: CommandScope, into: Map<string, Command
   walkSource(path, scope, '', into, 0)
 }
 
-const readRemoteFile = async (connectionId: ConnectionId, path: string) => {
-  try {
-    const content = await workspaceBackend(connectionId).fs.readFile(
-      { connectionId, path },
-      { maxBytes: 4 * 1024 * 1024 },
-    )
-
-    return content.toString('utf8')
-  } catch (error) {
-    if (isMissingFsError(error)) {
-      return null
-    }
-
-    throw error
-  }
-}
-
 const walkRemoteSource = async (
   connectionId: ConnectionId,
   dir: string,
   scope: CommandScope,
   namespace: string,
-  into: Map<string, CommandTemplate>,
   depth: number,
-) => {
+): Promise<CommandTemplate[]> => {
   let entries
 
   try {
     entries = await workspaceBackend(connectionId).fs.list({ connectionId, path: dir })
   } catch (error) {
     if (isMissingFsError(error)) {
-      return
+      return []
     }
 
     throw error
   }
 
-  for (const entry of entries) {
+  const groups = await mapWithConcurrency(entries, 8, async (entry) => {
     const absolute = posix.join(dir, entry.name)
 
     if (entry.type === 'dir') {
-      if (!entry.name.startsWith('.') && depth < MAX_DEPTH) {
-        await walkRemoteSource(
-          connectionId,
-          absolute,
-          scope,
-          namespace ? `${namespace}:${entry.name}` : entry.name,
-          into,
-          depth + 1,
-        )
+      if (entry.name.startsWith('.') || depth >= MAX_DEPTH) {
+        return []
       }
 
-      continue
+      return walkRemoteSource(
+        connectionId,
+        absolute,
+        scope,
+        namespace ? `${namespace}:${entry.name}` : entry.name,
+        depth + 1,
+      )
     }
 
     if (entry.type !== 'file' || !isMarkdown(entry.name)) {
-      continue
+      return []
     }
 
-    const content = await readRemoteFile(connectionId, absolute)
+    const content = await readLocationText(
+      { connectionId, path: absolute },
+      { maxBytes: 4 * 1024 * 1024 },
+    )
 
     if (content === null) {
-      continue
+      return []
     }
 
     const template = parseTemplate(absolute, content, scope)
 
-    if (template) {
-      const name = namespace ? `${namespace}:${template.name}` : template.name
-
-      into.set(name, { ...template, name })
+    if (!template) {
+      return []
     }
-  }
+
+    const name = namespace ? `${namespace}:${template.name}` : template.name
+
+    return [{ ...template, name }]
+  })
+
+  return groups.flat()
 }
 
 const readRemoteSource = async (
   connectionId: ConnectionId,
   path: string,
   scope: CommandScope,
-  into: Map<string, CommandTemplate>,
-) => {
+): Promise<CommandTemplate[]> => {
   const normalized = posix.normalize(path)
   let info
 
@@ -246,7 +239,7 @@ const readRemoteSource = async (
     info = await workspaceBackend(connectionId).fs.stat({ connectionId, path: normalized })
   } catch (error) {
     if (isMissingFsError(error)) {
-      return
+      return []
     }
 
     throw error
@@ -254,27 +247,28 @@ const readRemoteSource = async (
 
   if (info.type === 'file') {
     if (!isMarkdown(normalized)) {
-      return
+      return []
     }
 
-    const content = await readRemoteFile(connectionId, normalized)
+    const content = await readLocationText(
+      { connectionId, path: normalized },
+      { maxBytes: 4 * 1024 * 1024 },
+    )
 
     if (content === null) {
-      return
+      return []
     }
 
     const template = parseTemplate(normalized, content, scope)
 
-    if (template) {
-      into.set(template.name, template)
-    }
-
-    return
+    return template ? [template] : []
   }
 
-  if (info.type === 'dir') {
-    await walkRemoteSource(connectionId, normalized, scope, '', into, 0)
+  if (info.type !== 'dir') {
+    return []
   }
+
+  return walkRemoteSource(connectionId, normalized, scope, '', 0)
 }
 
 const enabledCommandSources = () => enabledPathSources(settingsKeys.commands.files)
@@ -310,7 +304,9 @@ export const commandRows = async (
         readSource(source.path, source.layer, found)
       }
     } else {
-      await readRemoteSource(connectionId, source.path, source.layer, found)
+      for (const template of await readRemoteSource(connectionId, source.path, source.layer)) {
+        found.set(template.name, template)
+      }
     }
   }
 
@@ -333,9 +329,7 @@ export const allCommandRows = async (
     const roots = nameWorkspaceRoots(settingsWorkspaceRoots(workspace))
 
     for (const row of await commandRows(roots)) {
-      const path = isLocalConnectionId(roots[0]?.connectionId ?? localConnectionId)
-        ? canonicalPath(row.path)
-        : posix.normalize(row.path)
+      const path = normalizeConnectionPath(roots[0]?.connectionId ?? localConnectionId, row.path)
 
       if (seen.has(path)) {
         continue

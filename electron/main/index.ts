@@ -2,6 +2,7 @@ import { cleanupSessionResources } from '@earendil-works/pi-ai/session-resources
 import {
   app,
   BrowserWindow,
+  dialog,
   Menu,
   nativeImage,
   nativeTheme,
@@ -21,6 +22,7 @@ import {
   titleBarHeight,
   type ChromeColors,
   type ContextMenuText,
+  type QuitPromptText,
   type TrayText,
 } from '../../shared/ipc/ipc-api.js'
 import { isMac, isWindows } from '../../shared/platform.js'
@@ -69,6 +71,9 @@ import { registerAgentUi } from './ui-bridge.js'
 import { registerUpdates } from './updates.js'
 import { registerWorkspaceFiles } from './workspace-files.js'
 import { registerWorkspaceConnections } from './workspace/ipc.js'
+import { closeAllPortForwards } from './workspace/port-forward.js'
+import { runningCodespaceConnections, resetWorkspaceConnection } from './workspace/registry.js'
+import { stopCodespace } from './workspace/transports/codespace.js'
 
 declare const __APP_ID__: string
 
@@ -298,6 +303,17 @@ let trayOpening: Promise<void> | null = null
 // Overwritten by the renderer as soon as it knows the locale, which is long before a tray can exist
 let trayText: TrayText = { show: app.getName(), quit: 'Quit' }
 
+// Native dialog text for quitting while Codespaces are running; the renderer updates it with locale
+let quitPromptText: QuitPromptText = {
+  title: 'Codespaces are still running',
+  message: 'These Codespaces are still running: {names}',
+  detail:
+    'Stop them to avoid billing for running time. Stopping ends their running processes and keeps files. Keeping them running leaves them active and billed.',
+  stop: 'Stop and quit',
+  keep: 'Keep running and quit',
+  cancel: 'Cancel',
+}
+
 const trayMenu = () =>
   Menu.buildFromTemplate([
     { label: trayText.show, click: () => showWindow() },
@@ -474,6 +490,20 @@ ipcMain.on(ipcChannels.window.setTrayText, (_event, text: unknown) => {
   tray?.setContextMenu(trayMenu())
 })
 
+const isQuitPromptText = (value: unknown): value is QuitPromptText =>
+  isRecord(value) &&
+  ['title', 'message', 'detail', 'stop', 'keep', 'cancel'].every(
+    (key) => typeof value[key] === 'string',
+  )
+
+ipcMain.on(ipcChannels.window.setQuitText, (_event, text: unknown) => {
+  if (!isQuitPromptText(text)) {
+    return
+  }
+
+  quitPromptText = text
+})
+
 const isContextMenuText = (value: unknown): value is ContextMenuText =>
   isRecord(value) &&
   typeof value.cut === 'string' &&
@@ -539,16 +569,11 @@ void app.whenReady().then(async () => {
 
 // Electron does not await an async listener; the wait is bounded so a hung close cannot block quit.
 let cleanedUp = false
+let quitStarting = false
 
-app.on('before-quit', (event) => {
-  quitting = true
+const startQuitCleanup = () => {
   closeTray()
-
-  if (cleanedUp) {
-    return
-  }
-
-  event.preventDefault()
+  closeAllPortForwards()
 
   void Promise.race([
     Promise.all([
@@ -600,6 +625,85 @@ app.on('before-quit', (event) => {
     } finally {
       app.quit()
     }
+  })
+}
+
+const promptStopCodespaces = async (names: string): Promise<number> => {
+  const options = {
+    type: 'warning' as const,
+    title: quitPromptText.title,
+    message: quitPromptText.message.replaceAll('{names}', names),
+    detail: quitPromptText.detail,
+    buttons: [quitPromptText.stop, quitPromptText.keep, quitPromptText.cancel],
+    defaultId: 2,
+    cancelId: 2,
+    noLink: true,
+  }
+
+  return win && win.isVisible()
+    ? (await dialog.showMessageBox(win, options)).response
+    : (await dialog.showMessageBox(options)).response
+}
+
+app.on('before-quit', (event) => {
+  quitting = true
+
+  if (cleanedUp) {
+    return
+  }
+
+  event.preventDefault()
+
+  if (quitStarting) {
+    return
+  }
+
+  quitStarting = true
+
+  void (async () => {
+    const running = runningCodespaceConnections()
+
+    if (running.length > 0) {
+      const names = running.map((connection) => connection.name || connection.codespace).join(', ')
+      const response = await promptStopCodespaces(names)
+
+      if (response === 2) {
+        quitting = false
+        quitStarting = false
+
+        if (!win) {
+          void createWindow()
+        }
+
+        return
+      }
+
+      if (response === 0) {
+        await Promise.allSettled(
+          running.map(async (connection) => {
+            try {
+              await stopCodespace(connection, AbortSignal.timeout(20_000))
+              resetWorkspaceConnection(connection.id, {
+                state: 'unavailable',
+                reason: 'codespace_stopped',
+                message: `Codespace ${connection.codespace} is stopped.`,
+              })
+            } catch (error) {
+              logError(
+                'workspace',
+                `failed to stop codespace ${connection.codespace} before quit`,
+                error,
+              )
+            }
+          }),
+        )
+      }
+    }
+
+    startQuitCleanup()
+  })().catch((error) => {
+    logError('app', 'failed to prepare quit', error)
+    startQuitCleanup()
   })
 })
 

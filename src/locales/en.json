@@ -51,7 +51,7 @@
     "defaultWorkspace": "Default workspace",
     "defaultWorkspaceHint": "A chat with no folder of its own",
     "createWorkspace": "Create workspace",
-    "importWorkspaceFile": "Import workspace file…",
+    "importWorkspaceFile": "Import workspace file",
     "dropWorkspace": "Drop a folder or .code-workspace file to add a workspace",
     "dropFiles": "Drop images to attach, files or folders to mention",
     "newSession": "New chat",
@@ -348,8 +348,8 @@
     "hookBlocked": "A hook blocked this message: {reason}",
     "moreActions": "More actions",
     "addWorkspace": "Add workspace",
-    "openFolder": "Open folder…",
-    "openWslFolder": "Open WSL folder…",
+    "openFolder": "Open folder",
+    "openWslFolder": "Open WSL folder",
     "environment": {
       "windows": "Windows",
       "macos": "macOS",
@@ -374,8 +374,21 @@
         "codespaceStopped": "{name} is stopped",
         "codespaceMissing": "Codespace {name} was not found",
         "codespaceNotInstalled": "GitHub CLI (gh) is not available",
-        "codespaceAuthFailed": "GitHub CLI sign-in failed for {name}"
-      }
+        "codespaceAuthFailed": "GitHub CLI sign-in failed for {name}",
+        "disconnected": "{name} is not connected"
+      },
+      "connected": "Connected to {name}",
+      "disconnect": "Disconnect",
+      "disconnectTitle": "Disconnect {name}?",
+      "disconnectHint": "Running remote commands and port forwards will be stopped. Files and chats stay, and the next action reconnects automatically.",
+      "disconnectConfirm": "Disconnect",
+      "disconnectedToast": "Disconnected from {name}. The next action will reconnect.",
+      "connect": "Connect",
+      "stopCodespaceTitle": "Stop Codespace “{name}”?",
+      "stopCodespaceHint": "Running processes in this Codespace will be terminated and billing stops. Files stay in the Codespace; starting it again takes a moment.",
+      "stopCodespace": "Stop Codespace",
+      "codespaceStoppedToast": "Stopped Codespace {name}",
+      "codespaceStartedToast": "Started Codespace {name}"
     },
     "wsl": {
       "title": "Open WSL folder",
@@ -392,7 +405,7 @@
       "parent": "Parent folder",
       "copyCommand": "Copy command"
     },
-    "openSshFolder": "Open SSH folder…",
+    "openSshFolder": "Open SSH folder",
     "ssh": {
       "title": "Open SSH folder",
       "connection": "Connection",
@@ -422,7 +435,7 @@
       "trustHostKey": "Trust and connect",
       "browse": "Browse…"
     },
-    "openCodespace": "Open Codespace…",
+    "openCodespace": "Open Codespace",
     "codespace": {
       "title": "Open Codespace",
       "codespace": "Codespace",
@@ -597,8 +610,7 @@
       "sourceNotFound": "No skill was found at that address. Check the repository name, the link or the local path.",
       "ssoBlocked": "HTTPS access to that source is blocked by the organization's SAML SSO. Re-authorize your GitHub credentials, or use its SSH address.",
       "unreadable": "The file for {name} could not be read, so nothing was sent.",
-      "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the skill.",
-      "remoteUnsupported": "This skill action is not supported for remote workspaces yet."
+      "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the skill."
     },
     "unknown": "Something went wrong. Try again; if it keeps happening, open the log from Settings.",
     "hooks": {
@@ -1000,7 +1012,9 @@
       "added": "Added",
       "referenceHint": "Stops reading this folder; nothing on disk changes",
       "unreadable": "Folders with no skill",
-      "refused": "Added nothing from {names}: a skill folder holds a SKILL.md. Pick the skill folders themselves."
+      "refused": "Added nothing from {names}: a skill folder holds a SKILL.md. Pick the skill folders themselves.",
+      "deleteRemoteDescription": "“{name}” is deleted from the remote workspace permanently and cannot be recovered from the system trash.",
+      "deleteRemoteConfirm": "Delete permanently"
     },
     "language": {
       "label": "Language",
@@ -1512,6 +1526,14 @@
   },
   "tray": {
     "quit": "Quit Pilot",
-    "show": "Show Pilot"
+    "show": "Show Pilot",
+    "quitPrompt": {
+      "title": "Codespaces are still running",
+      "message": "These Codespaces are still running: {names}",
+      "detail": "Stop them to avoid billing for running time. Stopping ends their running processes and keeps files. Keeping them running leaves them active and billed.",
+      "stop": "Stop and quit",
+      "keep": "Keep running and quit",
+      "cancel": "Cancel"
+    }
   }
 }

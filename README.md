@@ -27,6 +27,9 @@ Folders can also live behind WSL distributions, SSH hosts or GitHub Codespaces:
 - **SSH**: uses the system OpenSSH client and confirms the host key before first use.
 - **Codespaces**: uses GitHub CLI (`gh`) authenticated with the `codespace` scope (`gh auth refresh -h github.com -s codespace`).
 - **Remote grep**: requires `ripgrep` (`rg`) on the remote environment's login-shell `PATH`; grep reports installation instructions when it is missing.
+- **Remote ports**: background processes that print a `localhost` URL on SSH or Codespaces workspaces get an ephemeral loopback port forward for the clickable link, while the model reminder keeps the remote URL.
+- **Stop and disconnect**: the workspace menu and chat header connection button let you disconnect SSH/WSL sessions or stop a Codespace; quitting with running Codespaces prompts before exit.
+- **Remote hooks and skills**: trusted workspace hooks read and run inside the remote environment; skill downloads install into the remote `.agents/skills`, and deleting a remote skill removes it there permanently.
 - A packaged app needs neither Go nor WSL on the target machine to run (a WSL workspace still needs its distribution).
 
 ## Install

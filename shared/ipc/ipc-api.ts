@@ -37,7 +37,14 @@ import type {
   GitUnstaged,
   GitWorkspaceChanges,
 } from '../git/changes.js'
-import type { HookConfig, HookInput, HookNotice, HookRunRecord, HookState } from '../hooks/types.js'
+import type {
+  HookConfig,
+  HookInput,
+  HookNotice,
+  HookRunRecord,
+  HookState,
+  HookTrustedRoot,
+} from '../hooks/types.js'
 import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
 import type { ModelCatalogEntry, ModelCatalogLookupRequest } from '../providers/model-catalog.js'
 import type {
@@ -113,6 +120,16 @@ export type TrayText = { show: string; quit: string }
 /** The page's context menu is painted by the OS as well, so it takes the same route. */
 export type ContextMenuText = { cut: string; copy: string; paste: string }
 
+/** Native confirmation shown when quitting while Codespaces are still running. */
+export type QuitPromptText = {
+  title: string
+  message: string
+  detail: string
+  stop: string
+  keep: string
+  cancel: string
+}
+
 /** Caption strip height: the native overlay and the page that paints it must agree on it. */
 export const titleBarHeight = 40
 
@@ -132,6 +149,7 @@ export type ElectronApi = {
   setChromeColors: (colors: ChromeColors) => void
   setTrayText: (text: TrayText) => void
   setContextMenuText: (text: ContextMenuText) => void
+  setQuitText: (text: QuitPromptText) => void
   /** The real path of a dropped file: the only thing a drop hands the page is a `File`. */
   getPathForFile: (file: File) => string
   /** The browser panel; `null` from a window that is not showing it. */
@@ -175,8 +193,14 @@ export type ElectronApi = {
     codespaces: () => Promise<CodespaceListing>
     /** Finds or stores the codespace connection and connects it. */
     ensureCodespace: (target: CodespaceTarget) => Promise<ConnectionOverview>
+    /** Reads the Codespace's workspace folder without connecting; empty when unknown. */
+    codespaceFolder: (codespace: string) => Promise<string>
     /** Starts a stopped codespace and waits until it is available. */
     startCodespace: (id: string) => Promise<void>
+    /** Stops a running codespace, closes its helper/tunnels and marks it stopped. */
+    stopCodespace: (id: string) => Promise<void>
+    /** Closes a remote helper session and its tunnels without removing stored configuration. */
+    disconnect: (id: string) => Promise<void>
     /** Stores or updates an SSH connection and its secret; never returns the secret. */
     saveSsh: (request: SaveSshConnectionRequest) => Promise<ConnectionOverview>
     /** Fetches the server's public host keys and fingerprints for confirmation. */
@@ -235,8 +259,8 @@ export type ElectronApi = {
     onRecord: (callback: (records: HookRunRecord[]) => void) => () => void
     onNotice: (callback: (notice: HookNotice) => void) => () => void
     clearRecords: () => Promise<FileState<HookState>>
-    trust: (root: string) => Promise<FileState<HookState>>
-    untrust: (root: string) => Promise<FileState<HookState>>
+    trust: (root: HookTrustedRoot) => Promise<FileState<HookState>>
+    untrust: (root: HookTrustedRoot) => Promise<FileState<HookState>>
     /** Runs one already-saved handler against a sample input; never accepts a command from the renderer. */
     test: (id: string, handlerIndex: number, sample: HookInput) => Promise<HookRunRecord>
     expandPrompt: (text: string) => Promise<{ text: string; blockReason?: string }>

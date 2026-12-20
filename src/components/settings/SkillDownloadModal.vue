@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { RemoteSkillCatalog, SkillInstallRequest } from '../../../shared/settings/skills.js'
+import type { WorkspaceLocation } from '../../../shared/workspace/connections.js'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, shallowRef, watch } from 'vue'
 import { errorPayload } from '../../../shared/core/app-error.js'
+import { localConnectionId } from '../../../shared/workspace/connections.js'
 import { lastChat } from '../../composables/chat/state.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
 import { errorText } from '../../i18n/errors.js'
@@ -53,9 +55,18 @@ const workspaceOptions = computed(() =>
   workspaces.value.map((entry) => ({ value: entry.id, label: entry.name })),
 )
 
-const roots = computed(
-  () => workspaces.value.find((entry) => entry.id === workspaceId.value)?.roots ?? [],
-)
+const roots = computed<WorkspaceLocation[]>(() => {
+  const workspace = workspaces.value.find((entry) => entry.id === workspaceId.value)
+
+  if (!workspace) {
+    return []
+  }
+
+  return (
+    workspace.locations ??
+    workspace.roots.map((path) => ({ connectionId: localConnectionId, path }))
+  )
+})
 
 const workspaceMissing = computed(() => scope.value === 'workspace' && !roots.value.length)
 

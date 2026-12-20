@@ -6,7 +6,7 @@ const protocol = process.argv.includes('--protocol')
   : 1
 const versionArg = process.argv.includes('--version')
   ? process.argv[process.argv.indexOf('--version') + 1]
-  : '0.1.1'
+  : '0.1.2'
 
 const procs = new Map()
 let nextProc = 1
@@ -81,6 +81,23 @@ const handle = (request) => {
     const command = params?.command ?? ''
     const proc = { id: procId, killed: false }
     procs.set(procId, proc)
+
+    if (command === 'spam-orphan') {
+      const chunk = 'x'.repeat(256 * 1024)
+
+      for (let index = 0; index < 10; index += 1) {
+        emit('proc.output', {
+          procId,
+          stream: 'stdout',
+          data: Buffer.from(chunk).toString('base64'),
+        })
+      }
+
+      respond(id, { procId, pid: 4000 + nextProc })
+      later(5, () => emit('proc.exit', { procId, exitCode: 0, signal: null }))
+      return
+    }
+
     respond(id, { procId, pid: 4000 + nextProc })
 
     if (command === 'instant') {

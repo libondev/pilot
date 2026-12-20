@@ -232,8 +232,16 @@ const preview = (skill: SkillRow) =>
         v-if="groups.length"
         trigger="[data-remove-skill]"
         :heading="t('settings.skills.deleteTitle')"
-        :description="t('settings.skills.deleteDescription', { name: removingSkill?.name ?? '' })"
-        :confirm-text="t('settings.skills.deleteConfirm')"
+        :description="
+          removingSkill?.remote
+            ? t('settings.skills.deleteRemoteDescription', { name: removingSkill.name })
+            : t('settings.skills.deleteDescription', { name: removingSkill?.name ?? '' })
+        "
+        :confirm-text="
+          removingSkill?.remote
+            ? t('settings.skills.deleteRemoteConfirm')
+            : t('settings.skills.deleteConfirm')
+        "
         :cancel-text="t('settings.skills.deleteCancel')"
         @confirm="confirmRemoveSkill"
       >
@@ -278,7 +286,11 @@ const preview = (skill: SkillRow) =>
                     v-if="!skill.readonly"
                     data-remove-skill
                     :label="t('settings.skills.delete')"
-                    :confirm="t('settings.skills.deleteDescription', { name: skill.name })"
+                    :confirm="
+                      skill.remote
+                        ? t('settings.skills.deleteRemoteDescription', { name: skill.name })
+                        : t('settings.skills.deleteDescription', { name: skill.name })
+                    "
                     @click="removingSkill = skill"
                   />
 

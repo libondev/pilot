@@ -2,6 +2,7 @@ import type { SshConnection } from '../../../../shared/workspace/connections.js'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   buildSshArgs,
+  buildSshPortForwardArgs,
   classifySshFailure,
   parseHostKeyLines,
   sshKnownHostsSpec,
@@ -60,6 +61,17 @@ describe('buildSshArgs', () => {
     expect(password).toContain('PubkeyAuthentication=no')
     expect(key).toContain('BatchMode=no')
     expect(key).toContain('IdentitiesOnly=yes')
+  })
+})
+
+describe('buildSshPortForwardArgs', () => {
+  it('adds a loopback -N tunnel before the destination host', () => {
+    const args = buildSshPortForwardArgs(connection({ kind: 'agent' }), 41000, 3000)
+
+    expect(args).toContain('-N')
+    expect(args[args.indexOf('-L') + 1]).toBe('127.0.0.1:41000:127.0.0.1:3000')
+    expect(args).toContain('ExitOnForwardFailure=yes')
+    expect(args.at(-1)).toBe('example.com')
   })
 })
 

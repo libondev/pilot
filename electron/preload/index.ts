@@ -49,6 +49,7 @@ import type {
   HookNotice,
   HookRunRecord,
   HookState,
+  HookTrustedRoot,
 } from '../../shared/hooks/types.js'
 import type { AgentUiCall, AgentUiReply } from '../../shared/ipc/agent-ui.js'
 import type {
@@ -57,6 +58,7 @@ import type {
   ContextMenuText,
   CredentialStatus,
   ElectronApi,
+  QuitPromptText,
   TrayText,
   TurnFileBefore,
 } from '../../shared/ipc/ipc-api.js'
@@ -119,6 +121,7 @@ const api: ElectronApi = {
   setChromeColors: (colors: ChromeColors) => send(ipcChannels.window.setChromeColors, colors),
   setTrayText: (text: TrayText) => send(ipcChannels.window.setTrayText, text),
   setContextMenuText: (text: ContextMenuText) => send(ipcChannels.window.setContextMenuText, text),
+  setQuitText: (text: QuitPromptText) => send(ipcChannels.window.setQuitText, text),
   // The path has to be read here: the renderer is sandboxed and a `File` carries none it can see
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   browser: {
@@ -157,7 +160,11 @@ const api: ElectronApi = {
     codespaces: () => invoke<CodespaceListing>(ipcChannels.connections.codespaces),
     ensureCodespace: (target: CodespaceTarget) =>
       invoke<ConnectionOverview>(ipcChannels.connections.ensureCodespace, target),
+    codespaceFolder: (codespace: string) =>
+      invoke<string>(ipcChannels.connections.codespaceFolder, codespace),
     startCodespace: (id: string) => invoke<void>(ipcChannels.connections.startCodespace, id),
+    stopCodespace: (id: string) => invoke<void>(ipcChannels.connections.stopCodespace, id),
+    disconnect: (id: string) => invoke<void>(ipcChannels.connections.disconnect, id),
     saveSsh: (request: SaveSshConnectionRequest) =>
       invoke<ConnectionOverview>(ipcChannels.connections.saveSsh, request),
     sshHostKey: (id: string) => invoke<SshHostKeyInfo>(ipcChannels.connections.sshHostKey, id),
@@ -215,8 +222,9 @@ const api: ElectronApi = {
     onNotice: (callback: (notice: HookNotice) => void) =>
       subscribe(ipcChannels.hooks.notice, callback),
     clearRecords: () => invoke<FileState<HookState>>(ipcChannels.hooks.clearRecords),
-    trust: (root: string) => invoke<FileState<HookState>>(ipcChannels.hooks.trust, root),
-    untrust: (root: string) => invoke<FileState<HookState>>(ipcChannels.hooks.untrust, root),
+    trust: (root: HookTrustedRoot) => invoke<FileState<HookState>>(ipcChannels.hooks.trust, root),
+    untrust: (root: HookTrustedRoot) =>
+      invoke<FileState<HookState>>(ipcChannels.hooks.untrust, root),
     test: (id: string, handlerIndex: number, sample: HookInput) =>
       invoke<HookRunRecord>(ipcChannels.hooks.test, id, handlerIndex, sample),
     expandPrompt: (text: string) =>

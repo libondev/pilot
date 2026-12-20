@@ -52,6 +52,7 @@ import { electronApi as api } from '../../ipc/electron-api.js'
 import { lookupModelMeta } from '../../settings/model-limits.js'
 import ChatAgentSelect from './ChatAgentSelect.vue'
 import ChatApprovalSelect from './ChatApprovalSelect.vue'
+import ChatConnectionStatus from './ChatConnectionStatus.vue'
 import ChatContextUsage from './ChatContextUsage.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
 import ChatModelSwitchDialog from './ChatModelSwitchDialog.vue'
@@ -952,6 +953,8 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 <template>
   <div v-show="chatDraft" class="absolute top-1.5 inset-x-2 flex items-center gap-1">
     <ChatWorkspaceSelect />
+
+    <ChatConnectionStatus />
 
     <ChatAgentSelect />
   </div>

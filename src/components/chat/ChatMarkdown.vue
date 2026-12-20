@@ -115,9 +115,9 @@ const shown = useThrottleMarkdownRender(
     display: inline-flex;
     align-items: center;
     padding: 0 0.25rem;
-    line-height: 150%;
+    line-height: 135%;
     font-weight: 400;
-    vertical-align: 1px;
+    vertical-align: 2px;
     word-break: break-all;
     margin-inline-start: 0.125rem;
     background: var(--color-gray-100);

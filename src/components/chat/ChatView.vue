@@ -868,7 +868,7 @@ onBeforeUnmount(() => stopEarlierTracking?.())
       >
         <template #item="{ item }">
           <div v-if="isEarlier(item)" class="flex justify-center py-2">
-            <PButton size="xs" variant="ghost" :loading="chatLoadingEarlier" @click="loadEarlier">
+            <PButton variant="ghost" :loading="chatLoadingEarlier" @click="loadEarlier">
               {{ t('chat.loadEarlier') }}
             </PButton>
           </div>
@@ -1080,7 +1080,7 @@ onBeforeUnmount(() => stopEarlierTracking?.())
       </PBubbleGroup>
     </div>
 
-    <div class="relative max-w-[60rem] flex flex-col px-2 pbe-2 gap-1 mx-auto w-full">
+    <div class="relative max-w-[59rem] flex flex-col px-2 pbe-2 gap-1 mx-auto w-full">
       <PAlert v-if="archived" :text="t('chat.archivedNotice')">
         <template #action>
           <PButton size="xs" @click="restoreChat">{{ t('chat.unarchive') }}</PButton>
@@ -1172,10 +1172,6 @@ onBeforeUnmount(() => stopEarlierTracking?.())
   padding: 0;
   border-radius: 0;
   overflow: visible;
-}
-
-[data-role='assistant'] .pxd-bubble--content {
-  min-height: 3.75rem;
 }
 
 .pxd-mention--editor,

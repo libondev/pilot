@@ -9,6 +9,8 @@ export const captureProcess = (
   start: () => Promise<ProcessHandle>,
   request: CaptureRequest,
   label: string,
+  mapError: (error: unknown) => RemoteError = (error) =>
+    error instanceof RemoteError ? error : new RemoteError('io', String(error)),
 ): Promise<CaptureResult> =>
   new Promise<CaptureResult>((resolve, reject) => {
     let handle: ProcessHandle | undefined
@@ -132,13 +134,11 @@ export const captureProcess = (
             })
           })
           .catch((error) => {
-            finishReject(
-              error instanceof RemoteError ? error : new RemoteError('io', String(error)),
-            )
+            finishReject(mapError(error))
           })
       })
       .catch((error) => {
-        const failure = error instanceof RemoteError ? error : new RemoteError('io', String(error))
+        const failure = mapError(error)
 
         if (pendingError) {
           finished = true

@@ -24,7 +24,8 @@ import { HelperClient } from './helper-client.js'
 import { RemoteError } from './protocol.js'
 
 const defaultReadMaxBytes = 8 * 1024 * 1024
-const readChunkBytes = 1024 * 1024
+// 2 MiB payload stays well inside maxReadLength (4 MiB) and the 8 MiB frame cap even as base64.
+const readChunkBytes = 2 * 1024 * 1024
 const connectTimeoutMs = 30_000
 
 export type RemoteBackendOptions = {
@@ -184,6 +185,48 @@ export const createRemoteBackend = (options: RemoteBackendOptions): WorkspaceBac
     return location.path
   }
 
+  const readChunks = async (
+    ready: HelperClient,
+    path: string,
+    request: { offset: number; length: number; maxBytes?: number; signal?: AbortSignal },
+  ): Promise<Buffer> => {
+    const chunks: Buffer[] = []
+    let position = request.offset
+    let remaining = request.length
+    let total = 0
+
+    while (remaining > 0) {
+      throwIfAborted(request.signal, 'read')
+      const result = await ready.request<{ data: string; eof: boolean }>(
+        'fs.read',
+        { path, offset: position, length: Math.min(remaining, readChunkBytes) },
+        { signal: request.signal, timeoutMs: 30_000 },
+      )
+      const chunk = Buffer.from(result.data ?? '', 'base64')
+
+      if (chunk.length > 0) {
+        chunks.push(chunk)
+        total += chunk.length
+
+        if (request.maxBytes !== undefined && total > request.maxBytes) {
+          throw new RemoteError(
+            'unsupported',
+            `File is larger than ${request.maxBytes} bytes: ${path}`,
+          )
+        }
+      }
+
+      position += chunk.length
+      remaining -= chunk.length
+
+      if (result.eof || chunk.length === 0) {
+        break
+      }
+    }
+
+    return Buffer.concat(chunks)
+  }
+
   const fs: WorkspaceFs = {
     stat: async (location) => {
       const path = pathOf(location)
@@ -222,36 +265,13 @@ export const createRemoteBackend = (options: RemoteBackendOptions): WorkspaceBac
       const maxBytes = request.maxBytes ?? defaultReadMaxBytes
       throwIfAborted(request.signal, 'read')
       const ready = await connectClient(request.signal)
-      const chunks: Buffer[] = []
-      let offset = 0
-      let total = 0
 
-      for (;;) {
-        throwIfAborted(request.signal, 'read')
-        const result = await ready.request<{ data: string; eof: boolean }>(
-          'fs.read',
-          { path, offset, length: Math.min(readChunkBytes, maxBytes + 1) },
-          { signal: request.signal, timeoutMs: 30_000 },
-        )
-        const chunk = Buffer.from(result.data ?? '', 'base64')
-
-        if (chunk.length > 0) {
-          chunks.push(chunk)
-          total += chunk.length
-
-          if (total > maxBytes) {
-            throw new RemoteError('unsupported', `File is larger than ${maxBytes} bytes: ${path}`)
-          }
-        }
-
-        offset += chunk.length
-
-        if (result.eof || chunk.length === 0) {
-          break
-        }
-      }
-
-      return Buffer.concat(chunks)
+      return readChunks(ready, path, {
+        offset: 0,
+        length: maxBytes + 1,
+        maxBytes,
+        signal: request.signal,
+      })
     },
 
     readRange: async (location, offset, length, signal) => {
@@ -263,29 +283,8 @@ export const createRemoteBackend = (options: RemoteBackendOptions): WorkspaceBac
 
       throwIfAborted(signal, 'read')
       const ready = await connectClient(signal)
-      const chunks: Buffer[] = []
-      let position = offset
-      let remaining = length
 
-      while (remaining > 0) {
-        throwIfAborted(signal, 'read')
-        const result = await ready.request<{ data: string; eof: boolean }>(
-          'fs.read',
-          { path, offset: position, length: Math.min(remaining, readChunkBytes) },
-          { signal, timeoutMs: 30_000 },
-        )
-        const chunk = Buffer.from(result.data ?? '', 'base64')
-
-        chunks.push(chunk)
-        position += chunk.length
-        remaining -= chunk.length
-
-        if (result.eof || chunk.length === 0) {
-          break
-        }
-      }
-
-      return Buffer.concat(chunks)
+      return readChunks(ready, path, { offset, length, signal })
     },
 
     writeFile: async (location, content, request = {}) => {

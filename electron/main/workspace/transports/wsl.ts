@@ -1,10 +1,10 @@
 import type { HelperTransport } from '../transport.js'
 import { spawn } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
 import { messageOf } from '../../../../shared/core/guards.js'
-import { helperBinaryPath, type HelperArch } from '../helper-binary.js'
-import { RemoteError, remoteHelperVersion } from '../protocol.js'
+import { RemoteError } from '../protocol.js'
 import { childTransport } from '../transport.js'
+import { captureChild } from './child-capture.js'
+import { helperDirShell, installHelper } from './helper-install.js'
 
 const wslExe = 'wsl.exe'
 
@@ -44,77 +44,18 @@ export const decodeWslOutput = (buffer: Buffer): string => {
 }
 
 const capture = (args: string[], options: CaptureOptions = {}): Promise<Captured> =>
-  new Promise<Captured>((resolve, reject) => {
-    if (options.signal?.aborted) {
-      reject(new RemoteError('aborted', 'WSL command aborted'))
-      return
-    }
+  captureChild(wslExe, args, {
+    ...options,
+    abortMessage: 'WSL command aborted',
+    timeoutMessage: (timeoutMs) => `wsl.exe timed out after ${timeoutMs}ms`,
+    spawnFailure: (error) => {
+      const code = (error as NodeJS.ErrnoException).code
 
-    const child = spawn(wslExe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
-    const stdout: Buffer[] = []
-    const stderr: Buffer[] = []
-    let settled = false
-
-    const finish = (fn: () => void) => {
-      if (settled) {
-        return
-      }
-
-      settled = true
-
-      if (timer) {
-        clearTimeout(timer)
-      }
-
-      options.signal?.removeEventListener('abort', onAbort)
-      fn()
-    }
-
-    const onAbort = () => {
-      finish(() => {
-        child.kill()
-        reject(new RemoteError('aborted', 'WSL command aborted'))
-      })
-    }
-
-    const timer =
-      options.timeoutMs !== undefined
-        ? setTimeout(() => {
-            finish(() => {
-              child.kill()
-              reject(new RemoteError('timeout', `wsl.exe timed out after ${options.timeoutMs}ms`))
-            })
-          }, options.timeoutMs)
-        : undefined
-
-    timer?.unref?.()
-    options.signal?.addEventListener('abort', onAbort, { once: true })
-
-    child.once('error', (error: Error) => {
-      finish(() => {
-        const code = (error as NodeJS.ErrnoException).code
-        reject(
-          new RemoteError(
-            code === 'ENOENT' ? 'not_installed' : 'helper_failed',
-            `wsl.exe failed to start: ${messageOf(error)}`,
-          ),
-        )
-      })
-    })
-
-    child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
-    child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk))
-    child.stdin?.on('error', () => undefined)
-
-    if (options.input) {
-      child.stdin?.end(options.input)
-    } else {
-      child.stdin?.end()
-    }
-
-    child.once('close', (code) => {
-      finish(() => resolve({ code, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) }))
-    })
+      return new RemoteError(
+        code === 'ENOENT' ? 'not_installed' : 'helper_failed',
+        `wsl.exe failed to start: ${messageOf(error)}`,
+      )
+    },
   })
 
 const wslFailure = (
@@ -151,62 +92,6 @@ export const listWslDistros = async (options: CaptureOptions = {}): Promise<stri
     .filter(Boolean)
 }
 
-const remoteArchOf = async (distro: string, signal?: AbortSignal): Promise<HelperArch> => {
-  const result = await capture(['-d', distro, '-e', 'uname', '-m'], { timeoutMs: 30_000, signal })
-
-  if (result.code !== 0) {
-    throw wslFailure(result, 'distro_unavailable')
-  }
-
-  const raw = decodeWslOutput(result.stdout).trim()
-
-  if (raw === 'x86_64') {
-    return 'amd64'
-  }
-
-  if (raw === 'aarch64' || raw === 'arm64') {
-    return 'arm64'
-  }
-
-  throw new RemoteError(
-    'unsupported_platform',
-    `WSL distro ${distro} has unsupported architecture ${raw || 'unknown'}`,
-  )
-}
-
-const helperDirShell = `"\${XDG_CACHE_HOME:-$HOME/.cache}/pilot/helper/${remoteHelperVersion}"`
-
-const ensureHelperUploaded = async (
-  distro: string,
-  binaryPath: string,
-  signal?: AbortSignal,
-): Promise<void> => {
-  const check = `p=${helperDirShell}/pilot-helper; if [ -x "$p" ]; then printf present; else printf missing; fi`
-  const checked = await capture(['-d', distro, '-e', 'sh', '-c', check], {
-    timeoutMs: 60_000,
-    signal,
-  })
-
-  if (checked.code !== 0) {
-    throw wslFailure(checked, 'distro_unavailable')
-  }
-
-  if (decodeWslOutput(checked.stdout).trim() === 'present') {
-    return
-  }
-
-  const upload = `set -e; c=${helperDirShell}; mkdir -p "$c"; t="$c/pilot-helper.$$.tmp"; cat > "$t"; chmod 755 "$t"; mv -f "$t" "$c/pilot-helper"`
-  const uploaded = await capture(['-d', distro, '-e', 'sh', '-c', upload], {
-    timeoutMs: 60_000,
-    input: await readFile(binaryPath),
-    signal,
-  })
-
-  if (uploaded.code !== 0) {
-    throw wslFailure(uploaded, 'helper_failed')
-  }
-}
-
 export type WslHelperOptions = {
   distro: string
   signal?: AbortSignal
@@ -220,10 +105,19 @@ export const launchWslHelper = async (options: WslHelperOptions): Promise<Helper
     throw new RemoteError('distro_missing', 'No WSL distro name was given.')
   }
 
-  const arch = await remoteArchOf(distro, options.signal)
-  const binary = helperBinaryPath(arch)
+  const run = (
+    script: string,
+    request: { input?: Buffer; timeoutMs: number; signal?: AbortSignal },
+  ) => capture(['-d', distro, '-e', 'sh', '-c', script], request)
 
-  await ensureHelperUploaded(distro, binary, options.signal)
+  await installHelper({
+    label: `WSL distro ${distro}`,
+    signal: options.signal,
+    run,
+    decode: decodeWslOutput,
+    failureOf: (result) => wslFailure(result, 'distro_unavailable'),
+    uploadFailureOf: (result) => wslFailure(result, 'helper_failed'),
+  })
 
   const launch = `exec ${helperDirShell}/pilot-helper`
   const child = spawn(wslExe, ['-d', distro, '-e', 'sh', '-c', launch], {

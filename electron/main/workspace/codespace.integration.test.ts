@@ -1,9 +1,11 @@
 import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
+import type { CodespaceConnection } from '../../../shared/workspace/connections.js'
 import type { ToolHost } from '../tools/types.js'
 import type { WorkspaceBackend } from './types.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { get } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test'
@@ -12,6 +14,30 @@ import { findModule } from '../tools/find.js'
 
 const enabled = process.env.PILOT_TEST_CODESPACE === '1'
 const codespaceName = process.env.PILOT_TEST_CODESPACE_NAME?.trim() || ''
+
+const waitFor = async (check: () => boolean, timeout = 15_000) => {
+  const started = Date.now()
+
+  while (!check()) {
+    if (Date.now() - started > timeout) {
+      throw new Error('timed out waiting for the condition')
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
+const fetchText = (url: string): Promise<string> =>
+  new Promise((resolve, reject) => {
+    get(url, { agent: false }, (response) => {
+      let body = ''
+      response.setEncoding('utf8')
+      response.on('data', (chunk: string) => {
+        body += chunk
+      })
+      response.on('end', () => resolve(body))
+    }).on('error', reject)
+  })
 
 const textOf = (result: AgentToolResult<unknown>): string =>
   result.content
@@ -30,6 +56,7 @@ describe.skipIf(!enabled)('Codespace workspace integration', () => {
   let closeChatDatabase: () => void
   let removeWorkspaceConnection: (id: string) => void
   let hasRg = false
+  let connection: CodespaceConnection
 
   const location = (path: string) => ({ connectionId, path })
   const pathOf = (relative: string) => (relative ? `${root}/${relative}` : root)
@@ -46,9 +73,9 @@ describe.skipIf(!enabled)('Codespace workspace integration', () => {
 
     closeChatDatabase = db.closeChatDatabase
     removeWorkspaceConnection = registry.removeWorkspaceConnection
-    const connection = {
+    connection = {
       id: connectionId,
-      kind: 'codespace' as const,
+      kind: 'codespace',
       name: 'pilot',
       codespace: codespaceName,
     }
@@ -187,5 +214,81 @@ describe.skipIf(!enabled)('Codespace workspace integration', () => {
 
     expect(found).toContain('src/found.ts')
     expect(found).not.toContain('ignored.ts')
+  }, 120_000)
+
+  it('forwards a codespace background server URL to a reachable loopback link', async () => {
+    const { backgroundReminderOf, listBackground, startBackground, stopBackground } =
+      await import('../background/registry.js')
+    const { closePortForwardsForConnection } = await import('./port-forward.js')
+    const session = randomUUID()
+    const serverCode =
+      "const http=require('http');const s=http.createServer((q,r)=>r.end('forwarded-ok'));s.listen(0,'127.0.0.1',()=>console.log('Local: http://localhost:'+s.address().port))"
+    const started = await startBackground({
+      sessionId: session,
+      connectionId,
+      cwd: root,
+      command: `node -e "${serverCode}"`,
+    })
+
+    expect(started.process.status).toBe('running')
+
+    try {
+      await waitFor(() => {
+        const url = listBackground(session)[0]?.url
+
+        return typeof url === 'string' && /^http:\/\/127\.0\.0\.1:\d+$/.test(url)
+      }, 40_000)
+
+      const url = listBackground(session)[0]!.url!
+
+      expect(await fetchText(url)).toBe('forwarded-ok')
+      expect(backgroundReminderOf(session)).toMatch(/— http:\/\/localhost:\d+/)
+      expect(connection.id).toBe(connectionId)
+    } finally {
+      await stopBackground(started.process.id, session).catch(() => undefined)
+      closePortForwardsForConnection(connectionId)
+    }
+  }, 120_000)
+
+  it('stops a running codespace and returns a stopped state through the registry', async () => {
+    const { stopCodespace, listCodespaces, isCodespaceStoppedState } =
+      await import('./transports/codespace.js')
+    const registry = await import('./registry.js')
+
+    expect(registry.runningCodespaceConnections().map((entry) => entry.id)).toContain(connectionId)
+
+    if (root) {
+      await backend.fs.remove(location(root), { recursive: true }).catch(() => undefined)
+      root = ''
+    }
+
+    await stopCodespace(connection)
+
+    const listing = await listCodespaces()
+
+    expect(listing.status).toBe('ok')
+    expect(
+      listing.codespaces.some(
+        (entry) => entry.name === codespaceName && isCodespaceStoppedState(entry.state),
+      ),
+    ).toBe(true)
+
+    registry.resetWorkspaceConnection(connectionId, {
+      state: 'unavailable',
+      reason: 'codespace_stopped',
+      message: 'stopped',
+    })
+
+    expect(registry.workspaceConnectionState(connectionId)).toMatchObject({
+      state: 'unavailable',
+      reason: 'codespace_stopped',
+    })
+    expect(registry.runningCodespaceConnections().map((entry) => entry.id)).not.toContain(
+      connectionId,
+    )
+
+    const ensured = await registry.ensureWorkspaceConnection(connectionId)
+
+    expect(ensured).toMatchObject({ state: 'unavailable', reason: 'codespace_stopped' })
   }, 120_000)
 })

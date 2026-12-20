@@ -1381,7 +1381,7 @@ const executeRun = async (
       run.hookContext.push(sessionStart.additionalContext.join('\n\n'))
     }
 
-    registerFrontmatterHooks(id, roots)
+    await registerFrontmatterHooks(id, roots)
 
     const previousCwd = lastHookCwd.get(id)
 

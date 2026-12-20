@@ -114,6 +114,7 @@ export type ConnectionUnavailableReason =
 export type ConnectionState =
   | { state: 'unknown' }
   | { state: 'connecting' }
+  | { state: 'disconnected' }
   | {
       state: 'ready'
       home: string

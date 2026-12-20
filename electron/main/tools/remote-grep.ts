@@ -13,6 +13,7 @@ import { posix as pathPosix } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { messageOf } from '../../../shared/core/guards.js'
 import { RemoteError } from '../workspace/protocol.js'
+import { shellQuote } from '../workspace/transports/helper-install.js'
 
 const defaultLimit = 100
 const grepMaxLineLength = 500
@@ -46,7 +47,11 @@ const abortedError = () => new Error('Operation aborted')
 // Connections where rg was only found through the login shell PATH (e.g. ~/.local/bin).
 const loginPathConnections = new Set<ConnectionId>()
 
-const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
+const missingExecutable = (message: string) =>
+  /not found|executable|command not found|没有那个文件|未找到/i.test(message)
+
+const isMissingRg = (error: unknown) =>
+  error instanceof RemoteError && (error.code === 'not_found' || missingExecutable(error.message))
 
 const missingRgError = (message: string) =>
   new Error(
@@ -158,12 +163,7 @@ export const createRemoteGrepTool = (context: RemoteToolContext): AgentTool<any>
               args,
             })
           } catch (error) {
-            const missingExecutable =
-              error instanceof RemoteError &&
-              (error.code === 'not_found' ||
-                /not found|executable|没有那个文件|未找到/i.test(error.message))
-
-            if (missingExecutable && !signal?.aborted) {
+            if (isMissingRg(error) && !signal?.aborted) {
               loginPathConnections.add(connectionId)
               handle = await spawnViaLogin()
             } else {
@@ -177,7 +177,7 @@ export const createRemoteGrepTool = (context: RemoteToolContext): AgentTool<any>
             throw abortedError()
           }
 
-          if (error.code === 'not_found' || /not found|executable/i.test(error.message)) {
+          if (isMissingRg(error)) {
             throw missingRgError(error.message)
           }
         }
@@ -299,17 +299,26 @@ export const createRemoteGrepTool = (context: RemoteToolContext): AgentTool<any>
 
       const consumeText = (text: string) => {
         lineBuffer += text
+        let start = 0
 
         for (;;) {
-          const newline = lineBuffer.indexOf('\n')
+          const newline = lineBuffer.indexOf('\n', start)
 
           if (newline === -1) {
+            if (start > 0) {
+              lineBuffer = lineBuffer.slice(start)
+            }
+
             return
           }
 
-          const line = lineBuffer.slice(0, newline)
-          lineBuffer = lineBuffer.slice(newline + 1)
-          consume(line)
+          consume(lineBuffer.slice(start, newline))
+          start = newline + 1
+
+          if (done) {
+            lineBuffer = ''
+            return
+          }
         }
       }
 
@@ -359,7 +368,7 @@ export const createRemoteGrepTool = (context: RemoteToolContext): AgentTool<any>
 
       if (waitError) {
         if (waitError instanceof RemoteError) {
-          if (waitError.code === 'not_found' || /not found|executable/i.test(waitError.message)) {
+          if (isMissingRg(waitError)) {
             throw missingRgError(waitError.message)
           }
 
@@ -373,10 +382,7 @@ export const createRemoteGrepTool = (context: RemoteToolContext): AgentTool<any>
         const errorMessage =
           stderr.trim() || `ripgrep exited with code ${exit.exitCode ?? 'unknown'}`
 
-        if (
-          exit.exitCode === 127 ||
-          /not found|executable|command not found|没有那个文件|未找到/i.test(errorMessage)
-        ) {
+        if (exit.exitCode === 127 || missingExecutable(errorMessage)) {
           throw missingRgError(errorMessage)
         }
 

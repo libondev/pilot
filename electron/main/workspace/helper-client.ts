@@ -72,6 +72,7 @@ export class HelperClient {
   private readonly pending = new Map<number, Pending>()
   private readonly procs = new Map<string, InternalProcess>()
   private readonly orphanEvents = new Map<string, BufferedEvent[]>()
+  private readonly orphanBytes = new Map<string, number>()
   private nextId = 1
   private helloInfo: RemoteHello | null = null
   private closed = false
@@ -415,6 +416,16 @@ export class HelperClient {
   }
 
   private bufferEvent(procId: string, event: BufferedEvent): void {
+    if (event.type === 'output') {
+      const bytes = (this.orphanBytes.get(procId) ?? 0) + event.chunk.length
+
+      if (bytes > processBacklogLimit) {
+        return
+      }
+
+      this.orphanBytes.set(procId, bytes)
+    }
+
     const existing = this.orphanEvents.get(procId)
 
     if (existing) {
@@ -449,6 +460,7 @@ export class HelperClient {
     }
 
     this.orphanEvents.delete(proc.id)
+    this.orphanBytes.delete(proc.id)
 
     for (const event of events) {
       if (event.type === 'output') {
@@ -530,6 +542,7 @@ export class HelperClient {
 
     this.procs.clear()
     this.orphanEvents.clear()
+    this.orphanBytes.clear()
 
     for (const listener of this.closeListeners) {
       listener(error)

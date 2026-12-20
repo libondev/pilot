@@ -15,7 +15,7 @@ import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
-import { isLocalConnectionId } from '../../shared/workspace/connections.js'
+import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
 import { builtinSkillsDir } from './builtin-assets.js'
 import { pickSkillFolders } from './dialogs.js'
 import { enabledPathSources } from './path-sources.js'
@@ -24,6 +24,7 @@ import { installRemoteSkills, remoteSkillCatalog } from './skill-remote.js'
 import { isSkillFolder, resolvedSkillsAsync, skillTrashTarget } from './skill-sources.js'
 import { sourceChain, workspaceSources } from './source-chain.js'
 import {
+  isMissingFsError,
   joinLocationPath,
   locationOfPathInContainers,
   normalizeLocationPath,
@@ -164,6 +165,7 @@ const skillRows = async (workspaces: readonly SettingsWorkspace[]): Promise<Skil
     added: skill.added ? skill.root : null,
     disableModelInvocation: skill.disableModelInvocation,
     readonly: readonlySkill(skill.path),
+    remote: !isLocalConnectionId(skill.connectionId ?? localConnectionId),
     // An unnamed workspace is the composer asking about the conversation it is in: no attribution
     workspace: skill.workspace?.id ? skill.workspace : null,
     ...(skill.shadowedBy === undefined ? {} : { shadowedBy: skill.shadowedBy }),
@@ -242,24 +244,35 @@ const setSkillDiscoverable = async (path: string, discoverable: boolean) => {
 }
 
 /** The window names the skill, so the path is checked against the list rather than trusted. */
-const deleteSkill = async (workspaces: readonly SettingsWorkspace[], path: string) => {
-  const location = locationOfPathInContainers(path)
-  const target = normalizeLocationPath(location)
-  const skill = (await listedSkills(workspaces)).find((row) => row.path === target)
+export const deleteSkill = async (workspaces: readonly SettingsWorkspace[], path: string) => {
+  const target = normalizeLocationPath(locationOfPathInContainers(path))
+  const skills = await listedSkills(workspaces)
+  const skill = skills.find((row) => row.path === target) ?? skills.find((row) => row.path === path)
 
-  if (!skill || readonlySkill(target)) {
+  if (!skill || readonlySkill(skill.path)) {
     throw new Error(`${path} is not a skill this app may delete.`)
   }
 
   const victim = skillTrashTarget(skill)
-  const victimLocation = locationOfPathInContainers(victim)
+  const victimConnectionId = skill.connectionId ?? localConnectionId
 
-  if (!isLocalConnectionId(victimLocation.connectionId)) {
-    throw new AppError('skills.remoteUnsupported')
+  if (isLocalConnectionId(victimConnectionId)) {
+    if (existsSync(victim)) {
+      await shell.trashItem(victim)
+    }
+
+    return
   }
 
-  if (existsSync(victim)) {
-    await shell.trashItem(victim)
+  try {
+    await workspaceBackend(victimConnectionId).fs.remove(
+      { connectionId: victimConnectionId, path: victim },
+      { recursive: true },
+    )
+  } catch (error) {
+    if (!isMissingFsError(error)) {
+      throw error
+    }
   }
 }
 
