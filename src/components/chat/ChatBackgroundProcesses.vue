@@ -7,14 +7,12 @@ import { computed, onUnmounted, reactive, shallowRef, watch } from 'vue'
 import ITablerChevronDown from '~icons/tabler/chevron-down'
 import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
-import { useConnectionDisplay } from '../../composables/use-connection-display.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
 const props = defineProps<{ sessionId?: string }>()
 
 const { t } = useI18n()
-const { environmentText } = useConnectionDisplay()
 const { panel, browser } = usePanesContext()
 const processes = shallowRef<ChatBackgroundProcess[]>([])
 const running = computed(() => processes.value.filter((process) => process.status === 'running'))
@@ -118,43 +116,33 @@ const openUrl = async (event: MouseEvent, url: string) => {
 
     <ul v-if="!collapsed" class="m-0 list-none p-0">
       <li v-for="process in running" :key="process.id" class="not-first:border-t">
-        <div class="flex min-h-8 flex-col gap-0.5 px-2 py-1 text-sm">
-          <div class="flex items-center gap-2">
-            <span class="size-2 shrink-0 rounded-full bg-green-700" />
-            <code class="min-w-0 flex-1 truncate font-mono text-xs" :title="process.command">
-              {{ process.command }}
-            </code>
-            <a
-              v-if="process.url"
-              :href="process.url"
-              class="shrink-0 text-xs text-primary hover:underline"
-              :title="process.url"
-              @click="openUrl($event, process.url)"
-            >
-              {{ process.url.replace(/^https?:\/\//, '') }}
-            </a>
-            <PButton
-              icon-only
-              size="xxs"
-              variant="ghost"
-              class="text-red-900"
-              :loading="stopping.has(process.id)"
-              :disabled="stopping.has(process.id)"
-              :title="t('chat.background.stop')"
-              :aria-label="t('chat.background.stop')"
-              @click="stop(process)"
-            >
-              <ITablerPlayerStopFilled class="size-4" />
-            </PButton>
-          </div>
-
-          <div
-            v-if="process.environment"
-            class="flex min-w-0 items-center gap-1.5 ps-4 text-[11px] text-foreground-secondary"
+        <div class="flex min-h-8 items-center gap-2 px-2 py-1 text-sm">
+          <span class="size-2 shrink-0 rounded-full bg-green-700" />
+          <code class="min-w-0 flex-1 truncate font-mono text-xs" :title="process.command">
+            {{ process.command }}
+          </code>
+          <a
+            v-if="process.url"
+            :href="process.url"
+            class="shrink-0 text-xs text-primary hover:underline"
+            :title="process.url"
+            @click="openUrl($event, process.url)"
           >
-            <PTag size="sm" variant="blue-subtle">{{ environmentText(process.environment) }}</PTag>
-            <span class="min-w-0 truncate font-mono" :title="process.cwd">{{ process.cwd }}</span>
-          </div>
+            {{ process.url.replace(/^https?:\/\//, '') }}
+          </a>
+          <PButton
+            icon-only
+            size="xxs"
+            variant="ghost"
+            class="text-red-900"
+            :loading="stopping.has(process.id)"
+            :disabled="stopping.has(process.id)"
+            :title="t('chat.background.stop')"
+            :aria-label="t('chat.background.stop')"
+            @click="stop(process)"
+          >
+            <ITablerPlayerStopFilled class="size-4" />
+          </PButton>
         </div>
       </li>
     </ul>
