@@ -35,6 +35,7 @@ import {
   guardBrowserWebview,
   ownsBrowserContents,
   registerBrowser,
+  setBrowserBackdrop,
 } from './browser/index.js'
 import { stopInstance } from './chat-instance.js'
 import {
@@ -271,8 +272,8 @@ const titleBarOverlay = (symbolColor: string) => ({
 // mount, but the window exists before that, so a dark-theme user would otherwise see a light flash.
 const initialChrome = (): ChromeColors =>
   nativeTheme.shouldUseDarkColors
-    ? { backgroundColor: '#000000', symbolColor: '#ededed' }
-    : { backgroundColor: '#f7f7f7', symbolColor: '#171717' }
+    ? { backgroundColor: '#000000', symbolColor: '#ededed', pageBackground: '#0a0a0a' }
+    : { backgroundColor: '#f7f7f7', symbolColor: '#171717', pageBackground: '#ffffff' }
 
 const RESTORE_ROUTE_KEY = settingsKeys.startup.restoreRoute
 const LAST_ROUTE_KEY = settingsKeys.startup.lastRoute
@@ -448,13 +449,15 @@ const isChromeColors = (value: unknown): value is ChromeColors => {
     return false
   }
 
-  const { backgroundColor, symbolColor } = value
+  const { backgroundColor, symbolColor, pageBackground } = value
 
   return (
     typeof backgroundColor === 'string' &&
     colorPattern.test(backgroundColor) &&
     typeof symbolColor === 'string' &&
-    colorPattern.test(symbolColor)
+    colorPattern.test(symbolColor) &&
+    typeof pageBackground === 'string' &&
+    colorPattern.test(pageBackground)
   )
 }
 
@@ -475,6 +478,7 @@ ipcMain.on(ipcChannels.window.setChromeColors, ({ sender }, chrome: unknown) => 
   }
 
   target.setBackgroundColor(chrome.backgroundColor)
+  setBrowserBackdrop(chrome.pageBackground)
 })
 
 const isTrayText = (value: unknown): value is TrayText =>

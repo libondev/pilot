@@ -50,6 +50,7 @@ const syncChromeColors = () => {
   electronApi.setChromeColors({
     backgroundColor: toHex(tokens.getPropertyValue('--color-background-200')),
     symbolColor: toHex(tokens.getPropertyValue('--color-foreground')),
+    pageBackground: toHex(tokens.getPropertyValue('--color-background-100')),
   })
 }
 

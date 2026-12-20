@@ -80,8 +80,8 @@ import type {
 } from '../workspace/connections.js'
 import type { AgentUiCall, AgentUiReply } from './agent-ui.js'
 
-/** Colours painted outside the renderer: the caption strip glyphs and the window background. */
-export type ChromeColors = { backgroundColor: string; symbolColor: string }
+/** Colours painted outside the renderer: the caption strip glyphs, the window background, and the browser page backdrop. */
+export type ChromeColors = { backgroundColor: string; symbolColor: string; pageBackground: string }
 
 export type BrowserTabState = {
   tab: string
