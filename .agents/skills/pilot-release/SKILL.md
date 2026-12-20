@@ -90,9 +90,9 @@ git tag -a v0.1.0 -m "v0.1.0"
 git push origin main v0.1.0
 ```
 
-Watch the `Release` workflow. Two guards stop it before building: the tag must be `v` plus `package.json.version`, and no dependency may use `link:` or `file:`.
+Don't watch or poll the `Release` workflow: pushing the tag is the last blocking step, and the run continues in the background. Two guards stop it before building: the tag must be `v` plus `package.json.version`, and no dependency may use `link:` or `file:`.
 
-When it finishes, the release page carries the installers and the notes taken from the squash commit. Confirm both before calling the release done.
+When it finishes, the release page carries the installers and the notes taken from the squash commit; check the page only if asked or when you come back to it.
 
 ## 5. Back to development
 
