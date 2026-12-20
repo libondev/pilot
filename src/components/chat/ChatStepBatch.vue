@@ -64,3 +64,16 @@ const title = computed(() => t('chat.steps.count', { count: props.parts.length }
 
   <ChatToolMedia v-if="hasMedia" :message-id="messageId" :media="media ?? []" />
 </template>
+
+<style>
+.chat-fold[open] .sticky::before {
+  content: '';
+  position: absolute;
+  top: -0.5rem;
+  left: -0.5rem;
+  width: 58rem;
+  height: calc(100% + 0.75rem);
+  z-index: -1;
+  background-color: var(--color-background-100);
+}
+</style>

@@ -72,7 +72,6 @@ declare module 'vue' {
     ITablerArrowRight: typeof import('~icons/tabler/arrow-right')['default']
     ITablerBrandGithub: typeof import('~icons/tabler/brand-github')['default']
     ITablerChevronRight: typeof import('~icons/tabler/chevron-right')['default']
-    ITablerChevronUp: typeof import('~icons/tabler/chevron-up')['default']
     ITablerClearFormatting: typeof import('~icons/tabler/clear-formatting')['default']
     ITablerCodeAi: typeof import('~icons/tabler/code-ai')['default']
     ITablerCornerUpLeft: typeof import('~icons/tabler/corner-up-left')['default']

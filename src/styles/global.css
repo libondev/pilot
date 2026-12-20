@@ -50,14 +50,3 @@ pre,
 .pxd-message {
   zoom: var(--app-zoom, 1);
 }
-
-.chat-fold[open] .sticky::before {
-  content: '';
-  position: absolute;
-  top: -0.5rem;
-  left: -0.5rem;
-  width: 60rem;
-  height: calc(100% + 0.75rem);
-  z-index: -1;
-  background-color: var(--color-background-100);
-}

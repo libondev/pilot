@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 name: rolldown-inline-chunks
 description: Tune or measure Rolldown output.codeSplitting.inlineChunks for Pilot's Electron/Vite build, including baselines, size trials and browser checks.
 ---
