@@ -75,6 +75,28 @@ describe('parseChatParts', () => {
     ).toEqual([{ id: 'n', type: 'notice', code: 'hookMessage', message: 'hi' }])
   })
 
+  it('keeps a tool environment and drops an invalid one without losing the part', () => {
+    const withEnvironment = {
+      id: 'p-env',
+      type: 'tool',
+      name: 'bash',
+      input: '{"command":"go test ./..."}',
+      environment: { kind: 'wsl', distro: 'Ubuntu', cwd: '/home/user/project' },
+    }
+
+    expect(parseChatParts(JSON.stringify([withEnvironment]))).toEqual([withEnvironment])
+    expect(
+      parseChatParts(JSON.stringify([{ ...withEnvironment, environment: { kind: 'wsl' } }])),
+    ).toEqual([
+      {
+        id: 'p-env',
+        type: 'tool',
+        name: 'bash',
+        input: '{"command":"go test ./..."}',
+      },
+    ])
+  })
+
   it('drops a picture larger than an upload may be', () => {
     const big = 'A'.repeat(Math.ceil((maxChatImageBytes * 4) / 3) + 8)
     const part = { id: 'i', type: 'image', mimeType: 'image/png' }

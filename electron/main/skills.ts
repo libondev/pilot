@@ -2,10 +2,11 @@ import type { Agent } from '../../shared/agents/profile.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { SkillRow } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
+import type { ConnectionId } from '../../shared/workspace/connections.js'
 import type { SkillSource } from './skill-sources.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { ipcMain, shell } from 'electron'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
@@ -14,13 +15,21 @@ import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
+import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { builtinSkillsDir } from './builtin-assets.js'
 import { pickSkillFolders } from './dialogs.js'
 import { enabledPathSources } from './path-sources.js'
 import { skillMessageOf } from './skill-file.js'
 import { installRemoteSkills, remoteSkillCatalog } from './skill-remote.js'
-import { isSkillFolder, resolvedSkills, skillTrashTarget } from './skill-sources.js'
+import { isSkillFolder, resolvedSkillsAsync, skillTrashTarget } from './skill-sources.js'
 import { sourceChain, workspaceSources } from './source-chain.js'
+import {
+  joinLocationPath,
+  locationOfPathInContainers,
+  normalizeLocationPath,
+  readLocationText,
+} from './workspace/locations.js'
+import { workspaceBackend } from './workspace/registry.js'
 
 const globalSkillsDir = () => join(homedir(), '.agents', 'skills')
 
@@ -30,7 +39,11 @@ const globalSkillsDir = () => join(homedir(), '.agents', 'skills')
  * `/name` both read.
  */
 const skillSources = (
-  locals: readonly { path: string; workspace?: { id: string; name: string } }[],
+  locals: readonly {
+    path: string
+    connectionId?: ConnectionId
+    workspace?: { id: string; name: string }
+  }[],
 ) =>
   sourceChain({
     winner: 'first',
@@ -40,6 +53,7 @@ const skillSources = (
     imported: enabledPathSources(settingsKeys.skills.files),
   }).map((source): SkillSource => ({
     path: source.path,
+    ...(source.connectionId ? { connectionId: source.connectionId } : {}),
     ...(source.workspace ? { workspace: source.workspace } : {}),
     ...(source.layer === 'imported' ? { added: true } : {}),
   }))
@@ -92,12 +106,18 @@ const skillsPrompt = (skills: readonly { name: string; description: string; path
  * workspace's own `.agents/skills` plus the ones every workspace reads, never another workspace's.
  * Manual-only skills stay out: `/name` calls one directly, without the model choosing it.
  */
-export const skillsHint = (roots: readonly NamedRoot[], agent?: Agent | null): string => {
+export const skillsHint = async (
+  roots: readonly NamedRoot[],
+  agent?: Agent | null,
+): Promise<string> => {
   const sources = skillSources(
-    roots.map((root) => ({ path: join(root.path, '.agents', 'skills') })),
+    roots.map((root) => ({
+      path: joinLocationPath(root.connectionId, root.path, '.agents', 'skills'),
+      connectionId: root.connectionId,
+    })),
   )
   const chosen = agent?.profile.skillScope === 'isolated' ? new Set(agent.profile.skillNames) : null
-  const list = resolvedSkills(sources).filter(
+  const list = (await resolvedSkillsAsync(sources)).filter(
     (skill) =>
       skill.shadowedBy === undefined &&
       !skill.disableModelInvocation &&
@@ -111,17 +131,24 @@ export const skillsHint = (roots: readonly NamedRoot[], agent?: Agent | null): s
  * How much of the prompt the block costs. A frozen prompt is replayed without rebuilding it, so the
  * estimate is taken again wherever it is split apart.
  */
-export const estimateSkillsTokens = (roots: readonly NamedRoot[], agent?: Agent | null) => {
+export const estimateSkillsTokens = async (
+  roots: readonly NamedRoot[],
+  agent?: Agent | null,
+): Promise<number> => {
   try {
-    return estimateTextTokens(skillsHint(roots, agent))
+    return estimateTextTokens(await skillsHint(roots, agent))
   } catch {
     return 0
   }
 }
 
-const listedSkills = (workspaces: readonly SettingsWorkspace[]) =>
-  resolvedSkills(
-    skillSources(workspaceSources(workspaces, (root) => join(root, '.agents', 'skills'))),
+const listedSkills = async (workspaces: readonly SettingsWorkspace[]) =>
+  resolvedSkillsAsync(
+    skillSources(
+      workspaceSources(workspaces, (root) =>
+        joinLocationPath(root.connectionId, root.path, '.agents', 'skills'),
+      ),
+    ),
   )
 
 /**
@@ -129,8 +156,8 @@ const listedSkills = (workspaces: readonly SettingsWorkspace[]) =>
  * claims stays listed but carries `shadowedBy`, so the page can say which file `/name` really reads.
  * Read on request only, so no directory is walked before it is needed.
  */
-const skillRows = (workspaces: readonly SettingsWorkspace[]): SkillRow[] =>
-  listedSkills(workspaces).map((skill) => ({
+const skillRows = async (workspaces: readonly SettingsWorkspace[]): Promise<SkillRow[]> =>
+  (await listedSkills(workspaces)).map((skill) => ({
     name: skill.name,
     description: skill.description,
     path: skill.path,
@@ -189,38 +216,54 @@ const withModelInvocation = (content: string, discoverable: boolean): string => 
  * Writes the switch into the skill's own frontmatter rather than a settings file: the flag belongs to
  * the skill, so every reader of that file agrees on it.
  */
-const setSkillDiscoverable = (path: string, discoverable: boolean) => {
-  const target = canonicalPath(path)
+const setSkillDiscoverable = async (path: string, discoverable: boolean) => {
+  const location = locationOfPathInContainers(path)
+  const target = normalizeLocationPath(location)
 
-  if (readonlySkill(target) || !target.toLowerCase().endsWith('.md') || !existsSync(target)) {
+  if (readonlySkill(target) || !target.toLowerCase().endsWith('.md')) {
     return
   }
 
-  const content = readFileSync(target, 'utf-8')
+  const content = await readLocationText(location, { maxBytes: 4 * 1024 * 1024 })
+
+  if (content === null) {
+    return
+  }
+
   const next = withModelInvocation(content, discoverable)
 
   if (next !== content) {
-    writeFileSync(target, next, 'utf-8')
+    await workspaceBackend(location.connectionId).fs.writeFile(
+      location,
+      Buffer.from(next, 'utf8'),
+      { preserveMode: true },
+    )
   }
 }
 
 /** The window names the skill, so the path is checked against the list rather than trusted. */
 const deleteSkill = async (workspaces: readonly SettingsWorkspace[], path: string) => {
-  const target = canonicalPath(path)
-  const skill = listedSkills(workspaces).find((row) => row.path === target)
+  const location = locationOfPathInContainers(path)
+  const target = normalizeLocationPath(location)
+  const skill = (await listedSkills(workspaces)).find((row) => row.path === target)
 
   if (!skill || readonlySkill(target)) {
     throw new Error(`${path} is not a skill this app may delete.`)
   }
 
   const victim = skillTrashTarget(skill)
+  const victimLocation = locationOfPathInContainers(victim)
+
+  if (!isLocalConnectionId(victimLocation.connectionId)) {
+    throw new AppError('skills.remoteUnsupported')
+  }
 
   if (existsSync(victim)) {
     await shell.trashItem(victim)
   }
 }
 
-const expandSkill = (request: unknown) => {
+const expandSkill = async (request: unknown) => {
   if (
     !isRecord(request) ||
     typeof request.name !== 'string' ||
@@ -230,13 +273,18 @@ const expandSkill = (request: unknown) => {
     throw new AppError('skills.requestInvalid')
   }
 
-  const target = canonicalPath(request.path)
-  let text: string
+  const location = locationOfPathInContainers(request.path)
+  const target = normalizeLocationPath(location)
+  let text: string | null
 
   try {
-    text = readFileSync(target, 'utf8')
+    text = await readLocationText(location, { maxBytes: 4 * 1024 * 1024 })
   } catch (error) {
     throw new AppError('skills.unreadable', { name: request.name }, { cause: error })
+  }
+
+  if (text === null) {
+    throw new AppError('skills.unreadable', { name: request.name })
   }
 
   const message = skillMessageOf(request.name, target, text, request.args)
@@ -252,9 +300,9 @@ const expandSkill = (request: unknown) => {
 export const registerSkills = () => {
   ipcMain.handle(
     ipcChannels.skills.discoverable,
-    (_event, path: unknown, discoverable: unknown) => {
+    async (_event, path: unknown, discoverable: unknown) => {
       if (typeof path === 'string' && path && typeof discoverable === 'boolean') {
-        setSkillDiscoverable(path, discoverable)
+        await setSkillDiscoverable(path, discoverable)
       }
     },
   )

@@ -10,7 +10,7 @@ describe('sourceChain', () => {
   it('lists the nearest folder first when the first entry wins', () => {
     const sources = sourceChain({
       winner: 'first',
-      local: workspaceSources(workspaces, (root) => `${root}/.agents/agents`),
+      local: workspaceSources(workspaces, (root) => `${root.path}/.agents/agents`),
       globalDir: '/home/user/.agents/agents',
       builtinDir: '/app/resources/agents',
     })

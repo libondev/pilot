@@ -68,6 +68,7 @@ import { warmProxyEnv } from './tools/proxy-env.js'
 import { registerAgentUi } from './ui-bridge.js'
 import { registerUpdates } from './updates.js'
 import { registerWorkspaceFiles } from './workspace-files.js'
+import { registerWorkspaceConnections } from './workspace/ipc.js'
 
 declare const __APP_ID__: string
 
@@ -514,6 +515,7 @@ void app.whenReady().then(async () => {
   registerCommands()
   registerSourceTrash()
   registerWorkspaceFiles()
+  registerWorkspaceConnections()
   registerFilePreview()
   registerGitDiff()
   registerHooks()

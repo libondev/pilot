@@ -15,6 +15,7 @@ import {
   providerHeaderOverride,
 } from '../../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
+import { localConnectionId } from '../../../shared/workspace/connections.js'
 import { callHookTool, whenMcpServerReady } from '../mcp/manager.js'
 import { providerFetch } from '../provider-fetch.js'
 import { currentSettings } from '../settings-store.js'
@@ -646,14 +647,19 @@ const collectModelText = async (
     return (
       await runExplore({
         prompt,
-        roots: [{ label: 'workspace', path: cwd }],
+        roots: [{ label: 'workspace', path: cwd, connectionId: localConnectionId }],
         host: {
           cwd,
-          resolvePath: (path) => ({
-            path: isAbsolute(path) ? path : resolve(cwd, path),
-            note: null,
-          }),
-          roots: [{ label: 'workspace', path: cwd }],
+          resolvePath: (path) => {
+            const resolved = isAbsolute(path) ? path : resolve(cwd, path)
+
+            return {
+              path: resolved,
+              location: { connectionId: localConnectionId, path: resolved },
+              note: null,
+            }
+          },
+          roots: [{ label: 'workspace', path: cwd, connectionId: localConnectionId }],
           notify: () => {},
           ask: async () => {
             throw new AppError('hooks.model.noUserInput')

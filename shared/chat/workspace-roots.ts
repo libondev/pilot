@@ -1,6 +1,7 @@
 import type { WorkspaceRoot } from './chat.js'
 import { homedir } from 'node:os'
 import { basename } from 'node:path'
+import { localConnectionId } from '../workspace/connections.js'
 import { nameWorkspaceRoots, type NamedRoot } from './workspace-labels.js'
 
 /** The home folder is always `home`; another folder is named like any other root. */
@@ -16,5 +17,7 @@ export const namedRootsOrHome = (
 ): NamedRoot[] => {
   const named = nameWorkspaceRoots(roots)
 
-  return named.length ? named : [{ label: fallbackLabel(fallback), path: fallback }]
+  return named.length
+    ? named
+    : [{ label: fallbackLabel(fallback), path: fallback, connectionId: localConnectionId }]
 }

@@ -2,22 +2,27 @@
 import type { ChatContainer } from '../../../shared/chat/chat.js'
 import type { ListOptionEntry } from 'pxd'
 import PPopover from 'pxd/components/popover'
-import { computed, markRaw, shallowRef, watch } from 'vue'
+import { computed, markRaw, onMounted, shallowRef, watch } from 'vue'
 import ITablerArchive from '~icons/tabler/archive'
 import ITablerArchiveOff from '~icons/tabler/archive-off'
+import ITablerBrandGithub from '~icons/tabler/brand-github'
 import ITablerChartBar from '~icons/tabler/chart-bar'
+import ITablerFileCode from '~icons/tabler/file-code'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerFolderMinus from '~icons/tabler/folder-minus'
 import ITablerFolderPlus from '~icons/tabler/folder-plus'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPin from '~icons/tabler/pin'
 import ITablerPinnedOff from '~icons/tabler/pinned-off'
+import ITablerPlus from '~icons/tabler/plus'
 import ITablerPlusFilled from '~icons/tabler/plus-filled'
 import ITablerSettings from '~icons/tabler/settings'
+import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerTrash from '~icons/tabler/trash'
 import ITablerUsersGroup from '~icons/tabler/users-group'
 import { isWorkspaceFile } from '../../../shared/chat/chat.js'
 import { workspaceRootLabel } from '../../../shared/chat/workspace-labels.js'
+import { isLocalConnectionId } from '../../../shared/workspace/connections.js'
 import {
   addChatContainerRoot,
   deleteChat,
@@ -43,10 +48,23 @@ import {
   togglePinned,
   useSidebarTree,
 } from '../../composables/layout/use-sidebar-tree.js'
+import {
+  isRemoteContainer,
+  useConnectionDisplay,
+} from '../../composables/use-connection-display.js'
+import {
+  connectionOverviewOf,
+  ensureConnection,
+  loadWslDistros,
+  wslDistros,
+} from '../../composables/use-connections.js'
 import { useFileDrop } from '../../composables/use-file-drop.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi } from '../../ipc/electron-api.js'
+import CodespaceFolderDialog from './CodespaceFolderDialog.vue'
 import SidebarNodeSuffix from './SidebarNodeSuffix.vue'
+import SshFolderDialog from './SshFolderDialog.vue'
+import WslFolderDialog from './WslFolderDialog.vue'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -122,6 +140,219 @@ const addContainer = async (kind: 'folder' | 'workspace') => {
   if (container) {
     revealContainer(container)
   }
+}
+
+const { remoteWorkspaceTitle } = useConnectionDisplay()
+
+onMounted(() => {
+  void loadWslDistros()
+})
+
+const addOptions = computed<ListOptionEntry[]>(() => {
+  const options: ListOptionEntry[] = [
+    { label: t('chat.openFolder'), value: 'folder', icon: markRaw(ITablerFolderPlus) },
+  ]
+
+  if (wslDistros.value?.available) {
+    options.push({
+      label: t('chat.openWslFolder'),
+      value: 'wsl',
+      icon: markRaw(ITablerTerminal2),
+    })
+  }
+
+  options.push({
+    label: t('chat.openSshFolder'),
+    value: 'ssh',
+    icon: markRaw(ITablerTerminal2),
+  })
+
+  options.push({
+    label: t('chat.openCodespace'),
+    value: 'codespace',
+    icon: markRaw(ITablerBrandGithub),
+  })
+
+  options.push({
+    label: t('chat.importWorkspaceFile'),
+    value: 'workspace',
+    icon: markRaw(ITablerFileCode),
+  })
+
+  return options
+})
+
+const wslDialogOpen = shallowRef(false)
+const wslDialogContainerId = shallowRef('')
+const wslDialogDistro = shallowRef('')
+
+const sshDialogOpen = shallowRef(false)
+const sshDialogContainerId = shallowRef('')
+const sshDialogConnectionId = shallowRef('')
+
+const codespaceDialogOpen = shallowRef(false)
+const codespaceDialogContainerId = shallowRef('')
+const codespaceDialogConnectionId = shallowRef('')
+
+const openCodespaceDialog = async (target?: ChatContainer) => {
+  if (target) {
+    const root = target.roots[0]
+
+    if (!root) {
+      return
+    }
+
+    const overview =
+      connectionOverviewOf(root.connectionId) ??
+      (await ensureConnection(root.connectionId).catch(() => undefined))
+
+    if (!overview || overview.connection.kind !== 'codespace') {
+      return
+    }
+
+    codespaceDialogContainerId.value = target.id
+    codespaceDialogConnectionId.value = overview.connection.id
+  } else {
+    codespaceDialogContainerId.value = ''
+    codespaceDialogConnectionId.value = ''
+  }
+
+  codespaceDialogOpen.value = true
+}
+
+const openSshDialog = async (target?: ChatContainer) => {
+  if (target) {
+    const root = target.roots[0]
+
+    if (!root) {
+      return
+    }
+
+    const overview =
+      connectionOverviewOf(root.connectionId) ??
+      (await ensureConnection(root.connectionId).catch(() => undefined))
+
+    if (!overview || overview.connection.kind !== 'ssh') {
+      return
+    }
+
+    sshDialogContainerId.value = target.id
+    sshDialogConnectionId.value = overview.connection.id
+  } else {
+    sshDialogContainerId.value = ''
+    sshDialogConnectionId.value = ''
+  }
+
+  sshDialogOpen.value = true
+}
+
+const openWslDialog = async (target?: ChatContainer) => {
+  if (target) {
+    const root = target.roots[0]
+
+    if (!root) {
+      return
+    }
+
+    const overview =
+      connectionOverviewOf(root.connectionId) ??
+      (await ensureConnection(root.connectionId).catch(() => undefined))
+
+    if (!overview || overview.connection.kind !== 'wsl') {
+      return
+    }
+
+    wslDialogContainerId.value = target.id
+    wslDialogDistro.value = overview.connection.distro
+  } else {
+    wslDialogContainerId.value = ''
+    wslDialogDistro.value = ''
+  }
+
+  wslDialogOpen.value = true
+}
+
+const onAddAction = (value: unknown) => {
+  if (value === 'folder' || value === 'workspace') {
+    void addContainer(value)
+    return
+  }
+
+  if (value === 'wsl') {
+    void openWslDialog()
+    return
+  }
+
+  if (value === 'ssh') {
+    void openSshDialog()
+    return
+  }
+
+  if (value === 'codespace') {
+    void openCodespaceDialog()
+  }
+}
+
+const openRemoteAddDialog = async (container: ChatContainer) => {
+  const root = container.roots[0]
+
+  if (!root) {
+    return
+  }
+
+  const overview =
+    connectionOverviewOf(root.connectionId) ??
+    (await ensureConnection(root.connectionId).catch(() => undefined))
+
+  if (!overview) {
+    return
+  }
+
+  if (overview.connection.kind === 'wsl') {
+    await openWslDialog(container)
+    return
+  }
+
+  if (overview.connection.kind === 'ssh') {
+    sshDialogContainerId.value = container.id
+    sshDialogConnectionId.value = overview.connection.id
+    sshDialogOpen.value = true
+    return
+  }
+
+  if (overview.connection.kind === 'codespace') {
+    codespaceDialogContainerId.value = container.id
+    codespaceDialogConnectionId.value = overview.connection.id
+    codespaceDialogOpen.value = true
+  }
+}
+
+const onWslOpened = (container: ChatContainer) => {
+  revealContainer(container)
+}
+
+const onWslAdded = (container: ChatContainer) => {
+  expandContainers([containerValue(container.id)])
+}
+
+const isRemoteContainerOf = (value: unknown) => {
+  const container = containerOf(value)
+
+  return container ? isRemoteContainer(container) : false
+}
+
+const nodeTitleOf = (value: unknown) => {
+  const container = containerOf(value)
+
+  if (container && container.kind !== 'default' && container.kind !== 'group') {
+    const title = remoteWorkspaceTitle(container)
+
+    if (title) {
+      return title
+    }
+  }
+
+  return missingWorkspace(value) ? t('chat.workspaceMissing') : undefined
 }
 
 // Only a folder or a workspace file is handed over: the main process would refuse the rest one by one.
@@ -331,7 +562,14 @@ const runMenuAction = (value: unknown) => {
 
   if (value === 'add-root' && container) {
     void menu.value?.hide()
-    void addChatContainerRoot(container.id)
+    const root = container.roots[0]
+
+    if (root && !isLocalConnectionId(root.connectionId)) {
+      void openRemoteAddDialog(container)
+    } else {
+      void addChatContainerRoot(container.id)
+    }
+
     return
   }
 
@@ -458,29 +696,18 @@ const confirmMenu = () => {
     <div class="flex items-center gap-0.5 px-2">
       <span class="text-[13px] flex-1 text-foreground-secondary">{{ $t('chat.workspace') }}</span>
 
-      <PButton
-        icon-only
-        size="xs"
-        variant="ghost"
-        class="text-gray-900"
-        :title="t('chat.importWorkspaceFile')"
-        :aria-label="t('chat.importWorkspaceFile')"
-        @click="addContainer('workspace')"
-      >
-        <ITablerFileCode />
-      </PButton>
-
-      <PButton
-        icon-only
-        size="xs"
-        variant="ghost"
-        class="text-gray-900"
-        :title="t('chat.createWorkspace')"
-        :aria-label="t('chat.createWorkspace')"
-        @click="addContainer('folder')"
-      >
-        <ITablerFolderPlus />
-      </PButton>
+      <PDropdown :options="addOptions" position="bottom-start" @change="onAddAction">
+        <PButton
+          icon-only
+          size="xs"
+          variant="ghost"
+          class="text-gray-900"
+          :title="t('chat.addWorkspace')"
+          :aria-label="t('chat.addWorkspace')"
+        >
+          <ITablerPlus />
+        </PButton>
+      </PDropdown>
 
       <PToggleButton
         icon-only
@@ -525,7 +752,8 @@ const confirmMenu = () => {
               <ITablerStackMinus v-else class="mbs-0.5" />
             </template>
             <template v-else>
-              <ITablerFolderOpen v-if="expanded" class="mbs-0.5" />
+              <ITablerTerminal2 v-if="isRemoteContainerOf(node.value)" class="mbs-0.5" />
+              <ITablerFolderOpen v-else-if="expanded" class="mbs-0.5" />
               <ITablerFolder v-else class="mbs-0.5" />
             </template>
           </template>
@@ -557,7 +785,7 @@ const confirmMenu = () => {
             v-else
             :text="node.label"
             :class="{ 'opacity-50': missingWorkspace(node.value) }"
-            :title="missingWorkspace(node.value) ? t('chat.workspaceMissing') : undefined"
+            :title="nodeTitleOf(node.value)"
           />
         </template>
 
@@ -601,6 +829,30 @@ const confirmMenu = () => {
         <PList v-else class="sm:w-56" :options="menuOptions" @update:model-value="runMenuAction" />
       </template>
     </PPopover>
+
+    <WslFolderDialog
+      v-model="wslDialogOpen"
+      :container-id="wslDialogContainerId || undefined"
+      :distro="wslDialogDistro || undefined"
+      @opened="onWslOpened"
+      @added="onWslAdded"
+    />
+
+    <SshFolderDialog
+      v-model="sshDialogOpen"
+      :container-id="sshDialogContainerId || undefined"
+      :connection-id="sshDialogConnectionId || undefined"
+      @opened="onWslOpened"
+      @added="onWslAdded"
+    />
+
+    <CodespaceFolderDialog
+      v-model="codespaceDialogOpen"
+      :container-id="codespaceDialogContainerId || undefined"
+      :connection-id="codespaceDialogConnectionId || undefined"
+      @opened="onWslOpened"
+      @added="onWslAdded"
+    />
 
     <div
       v-if="dragActive"

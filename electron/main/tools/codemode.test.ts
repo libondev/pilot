@@ -101,7 +101,11 @@ describe('codemode execution', () => {
     callTool: (input: NestedCallInput) => Promise<NestedCallOutcome>,
   ): ToolHost => ({
     cwd: '/work',
-    resolvePath: (path) => ({ path, note: null }),
+    resolvePath: (path) => ({
+      path: path,
+      location: { connectionId: 'local', path: path },
+      note: null,
+    }),
     roots: [],
     notify: () => {},
     ask: async () => ({}),

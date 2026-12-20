@@ -60,6 +60,17 @@ import type { SettingsWorkspace } from '../settings/workspaces.js'
 import type { ToolInfo } from '../tools/tool-catalog.js'
 import type { WebFetchProviderId } from '../tools/web-fetch.js'
 import type { WebSearchProviderId } from '../tools/web-search.js'
+import type {
+  AddContainerByLocationRequest,
+  CodespaceListing,
+  CodespaceTarget,
+  ConnectionOverview,
+  RemoteDirectoryResult,
+  SaveSshConnectionRequest,
+  SshHostKeyInfo,
+  WorkspaceLocation,
+  WslDistroListing,
+} from '../workspace/connections.js'
 import type { AgentUiCall, AgentUiReply } from './agent-ui.js'
 
 /** Colours painted outside the renderer: the caption strip glyphs and the window background. */
@@ -151,6 +162,32 @@ export type ElectronApi = {
     install: () => Promise<void>
     uninstall: () => Promise<void>
   }
+  connections: {
+    list: () => Promise<ConnectionOverview[]>
+    onChange: (callback: (overviews: ConnectionOverview[]) => void) => () => void
+    /** Whether wsl.exe is available and which distributions it lists. */
+    distros: () => Promise<WslDistroListing>
+    /** Connects a stored connection; state arrives on onChange and in the reply. */
+    ensure: (id: string) => Promise<ConnectionOverview>
+    /** Finds or stores the WSL connection for a distribution, then connects it. */
+    ensureWsl: (distro: string) => Promise<ConnectionOverview>
+    /** Lists the authenticated user's codespaces and their states. */
+    codespaces: () => Promise<CodespaceListing>
+    /** Finds or stores the codespace connection and connects it. */
+    ensureCodespace: (target: CodespaceTarget) => Promise<ConnectionOverview>
+    /** Starts a stopped codespace and waits until it is available. */
+    startCodespace: (id: string) => Promise<void>
+    /** Stores or updates an SSH connection and its secret; never returns the secret. */
+    saveSsh: (request: SaveSshConnectionRequest) => Promise<ConnectionOverview>
+    /** Fetches the server's public host keys and fingerprints for confirmation. */
+    sshHostKey: (id: string) => Promise<SshHostKeyInfo>
+    /** Adds the confirmed host keys to known_hosts and reconnects afterwards. */
+    trustSshHost: (id: string) => Promise<void>
+    /** Picks a private key file on this machine. */
+    pickKey: () => Promise<string>
+    /** Lists the subdirectories of a remote folder; `~` expands to the connection home. */
+    listDirs: (location: WorkspaceLocation) => Promise<RemoteDirectoryResult>
+  }
   settings: {
     get: () => Promise<FileState<Settings>>
     update: (patch: SettingsPatch) => Promise<void>
@@ -240,7 +277,7 @@ export type ElectronApi = {
     onChange: (callback: () => void) => () => void
   }
   commands: {
-    list: (roots: string[]) => Promise<CommandTemplate[]>
+    list: (roots: readonly WorkspaceLocation[]) => Promise<CommandTemplate[]>
     all: (workspaces: SettingsWorkspace[]) => Promise<CommandRow[]>
     pick: () => Promise<string[]>
     inspect: (paths: string[]) => Promise<CommandSourceInfo[]>
@@ -298,8 +335,12 @@ export type ElectronApi = {
     addContainer: (kind: 'folder' | 'workspace') => Promise<ChatContainer | null>
     /** Null when the path names neither a folder nor a `.code-workspace` file. */
     addContainerPath: (path: string) => Promise<ChatContainer | null>
+    /** Opens a folder behind an existing connection as a workspace, without the native picker. */
+    addContainerByLocation: (request: AddContainerByLocationRequest) => Promise<ChatContainer>
     /** Opens the native folder picker and appends the folder to the container's roots. */
     addContainerRoot: (id: string) => Promise<ChatContainer | null>
+    /** Appends a folder behind the container's connection to its roots. */
+    addContainerRootByLocation: (id: string, location: WorkspaceLocation) => Promise<ChatContainer>
     /** Drops one root by its position; the folder on disk stays. */
     removeContainerRoot: (id: string, index: number) => Promise<ChatContainer>
     /** Removes the container only: its conversations move to the built-in one. */

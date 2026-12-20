@@ -3,6 +3,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { isRecord } from '../../../shared/core/guards.js'
 import { startBackground } from '../background/registry.js'
 import { textResult } from './define.js'
+import { connectionIdOfHost } from './workspace.js'
 
 const backgroundHint =
   'Run the command in the background and return at once. Use background: true for long-lived commands such as a dev server; it keeps running until stopped with the background tool.'
@@ -49,6 +50,7 @@ export const withBackgroundMode = (tool: AgentTool<any>, host: ToolHost): AgentT
       const { process: info, output } = await startBackground({
         sessionId: host.sessionId,
         cwd: host.cwd,
+        connectionId: connectionIdOfHost(host),
         command,
         env: env(),
       })

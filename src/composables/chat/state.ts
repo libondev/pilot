@@ -1,5 +1,6 @@
 import type { ChatContainer, ChatSessionSummary, WorkspaceRoot } from '../../../shared/chat/chat.js'
 import { computed, shallowRef, shallowReadonly } from 'vue'
+import { localConnectionId } from '../../../shared/workspace/connections.js'
 import { errorText } from '../../i18n/errors.js'
 import { withApi } from '../../ipc/action.js'
 import { defaultWorkspaceDir } from '../use-default-workspace.js'
@@ -44,7 +45,14 @@ export const containerRootsOf = (containerId: string | undefined): readonly Work
     return stored
   }
 
-  return [{ path: defaultWorkspaceDir.value, name: null }]
+  return [
+    {
+      id: `default:${defaultWorkspaceDir.value}`,
+      connectionId: localConnectionId,
+      path: defaultWorkspaceDir.value,
+      name: null,
+    },
+  ]
 }
 
 export const rememberLastChat = (sessionId: string, containerId: string) => {

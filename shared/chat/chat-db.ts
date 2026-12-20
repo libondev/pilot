@@ -68,11 +68,20 @@ export const messagesColumns =
   'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, response_ms, ttft_ms, finished, variant_index, variant_count, transcript, display'
 
 const schema = `
+-- Connections other than the built-in local one; credentials stay in the credential store.
+create table if not exists connections (
+  id         text not null primary key,
+  kind       text not null check (kind in ('local', 'wsl', 'ssh', 'codespace')),
+  name       text not null,
+  config     text not null,
+  created_at text not null,
+  updated_at text not null
+) strict;
+
 create table if not exists containers (${containersBody}) strict;
 
 -- The same workspace opened twice must be the same container, so the identity is the path, not the row.
 create unique index if not exists containers_by_file on containers (file) where file is not null;
-create unique index if not exists containers_by_folder on containers (roots) where kind = 'folder';
 
 create table if not exists sessions (${sessionsBody}) strict;
 
@@ -224,10 +233,12 @@ create index if not exists checkpoints_by_session on checkpoints (session_id, se
 -- something else touched it since.
 create table if not exists checkpoint_files (
   checkpoint_id text    not null references checkpoints (id) on delete cascade,
+  connection_id text    not null,
   path          text    not null,
+  mode          integer,
   before_hash   text,
   after_hash    text,
-  primary key (checkpoint_id, path)
+  primary key (checkpoint_id, connection_id, path)
 ) strict;
 
 -- Content addressed: the triggers below keep 'refs', so dropping the last checkpoint that names a blob

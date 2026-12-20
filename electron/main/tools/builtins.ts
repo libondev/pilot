@@ -4,6 +4,8 @@ import type { ToolModule } from './types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { createBashTool, createGrepTool, createLsTool } from '@earendil-works/pi-coding-agent'
 import { isRecord } from '../../../shared/core/guards.js'
+import { localConnectionId } from '../../../shared/workspace/connections.js'
+import { workspaceBackend } from '../workspace/registry.js'
 import { withBackgroundMode } from './bash-background.js'
 import { bashToolOptions } from './bash-windows.js'
 import {
@@ -12,10 +14,20 @@ import {
   createPilotReadTool,
   createPilotWriteTool,
 } from './file-tools.js'
+import { createRemoteBashTool } from './remote-bash.js'
+import {
+  createRemoteEditTool,
+  createRemoteLsTool,
+  createRemoteReadTool,
+  createRemoteWriteTool,
+} from './remote-file-tools.js'
+import { createRemoteGrepTool } from './remote-grep.js'
+import { connectionIdOfHost } from './workspace.js'
 
 /**
  * pi's file tools, one module each so they share the list and toggles of the custom ones.
  * Schemas stay pi's; `read`, `edit` and `write` add UTF-8, line-ending and error-message guards.
+ * Remote workspaces use POSIX path semantics and execute every operation through the workspace backend.
  */
 type BuiltinDefinition = {
   name: string
@@ -129,6 +141,26 @@ const withSilentFailureHint = (tool: AgentTool<any>): AgentTool<any> => {
   }
 }
 
+const remoteToolOf = (
+  name: string,
+  context: { connectionId: string; backend: ReturnType<typeof workspaceBackend>; cwd: string },
+): AgentTool<any> | null => {
+  switch (name) {
+    case 'read':
+      return createRemoteReadTool(context)
+    case 'write':
+      return createRemoteWriteTool(context)
+    case 'edit':
+      return createRemoteEditTool(context)
+    case 'grep':
+      return createRemoteGrepTool(context)
+    case 'ls':
+      return createRemoteLsTool(context)
+    default:
+      return null
+  }
+}
+
 // Declared up front by default: pi's file tools are few and almost always useful
 export const builtinModules: ToolModule[] = definitions.map((definition) => ({
   name: definition.name,
@@ -139,18 +171,30 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
   create: (host) => {
     // The run hands either a record or a function of its own; the hook reads it once per spawn
     const env = host.env
-    const syncBash =
-      definition.name === 'bash'
-        ? withSilentFailureHint(
-            createBashTool(
+    const connectionId = connectionIdOfHost(host)
+    const remote = connectionId !== localConnectionId
+    const backend = remote ? workspaceBackend(connectionId) : null
+    const envFn = typeof env === 'function' ? env : () => env ?? {}
+    let tool: AgentTool<any>
+
+    if (definition.name === 'bash') {
+      const syncBash =
+        remote && backend
+          ? createRemoteBashTool({ connectionId, backend, cwd: host.cwd, env: envFn })
+          : createBashTool(
               host.cwd,
               // Windows switches the console to UTF-8 first, so a native program's output reaches
               // the model unbroken; the command itself travels in pi's own environment variable
               bashToolOptions(typeof env === 'function' ? env : () => env ?? {}),
-            ),
-          )
-        : null
-    const tool = syncBash ? withBackgroundMode(syncBash, host) : definition.create(host.cwd)
+            )
+
+      tool = withBackgroundMode(withSilentFailureHint(syncBash), host)
+    } else {
+      tool =
+        (remote && backend
+          ? remoteToolOf(definition.name, { connectionId, backend, cwd: host.cwd })
+          : null) ?? definition.create(host.cwd)
+    }
 
     return withPreparedArguments(withResolvedPath(tool, host.resolvePath))
   },

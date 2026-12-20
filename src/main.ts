@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import { initChat } from './composables/chat/conversations.js'
 import { initAppSettings, trackLastRoute } from './composables/use-app-settings.js'
+import { initConnections } from './composables/use-connections.js'
 import { i18n } from './i18n/index.js'
 import { startAgentBridge } from './ipc/agent-bridge.js'
 import { electronApi as api } from './ipc/electron-api.js'
@@ -38,6 +39,7 @@ const bootstrap = async () => {
   // Settings decide locale and motion before first paint; chat lists hydrate without blocking mount.
   await initAppSettings()
   const chatReady = initChat()
+  const connectionsReady = initConnections()
   trackLastRoute(router)
 
   const app = createApp(App)
@@ -48,6 +50,7 @@ const bootstrap = async () => {
   await app.mount('#app').$nextTick()
   startAgentBridge()
   void chatReady
+  void connectionsReady
 }
 
 void bootstrap()

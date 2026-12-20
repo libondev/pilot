@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { isRecord } from '../../../shared/core/guards.js'
 import { parseHooksFile } from '../../../shared/hooks/config-schema.js'
+import { isLocalConnectionId } from '../../../shared/workspace/connections.js'
 import { parseFrontmatter } from '../frontmatter.js'
 import { logWarn } from '../log.js'
 import { markdownFilesIn } from '../markdown.js'
@@ -28,7 +29,7 @@ export const registerFrontmatterHooks = (sessionId: string, roots: readonly Name
   const trusted = new Set(trustedRoots())
 
   for (const root of roots) {
-    if (!trusted.has(resolve(root.path))) {
+    if (!isLocalConnectionId(root.connectionId) || !trusted.has(resolve(root.path))) {
       continue
     }
 

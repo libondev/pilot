@@ -25,11 +25,12 @@ import type {
 } from './chat.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import process from 'node:process'
 import { AppError } from '../core/app-error.js'
 import { isRecord } from '../core/guards.js'
 import { parseAgentToolSnapshot } from '../tools/tool-catalog.js'
+import { rootAvailable } from '../workspace/availability.js'
+import { sameWorkspaceLocation } from '../workspace/connections.js'
 import { chatDatabase, messagesColumns, sessionsColumns, transaction } from './chat-db.js'
 import { titleFromPrompt } from './chat-title.js'
 import {
@@ -309,7 +310,7 @@ const rootsOf = (value: string): WorkspaceRoot[] => {
 // A missing root only costs the workspace its path: the messages are in the database, so conversations
 // stay readable and are only marked as detached.
 const availableOf = ({ kind, roots }: { kind: ChatContainerKind; roots: WorkspaceRoot[] }) =>
-  kind === 'default' || kind === 'group' || roots.some((root) => existsSync(root.path))
+  kind === 'default' || kind === 'group' || roots.some(rootAvailable)
 
 const containerOf = (row: ContainerRow): ChatContainer => {
   const kind = kindOf(row.kind)
@@ -363,9 +364,18 @@ export const addChatContainer = (input: NewChatContainer): ChatContainer => {
   let existing: ContainerRow | undefined
 
   if (input.kind === 'folder') {
-    existing = db
-      .prepare(`select ${containerColumns} from containers where kind = 'folder' and roots = ?`)
-      .get(roots) as ContainerRow | undefined
+    existing = (
+      db
+        .prepare(`select ${containerColumns} from containers where kind = 'folder'`)
+        .all() as ContainerRow[]
+    ).find((row) => {
+      const current = rootsOf(row.roots)
+
+      return (
+        current.length === input.roots.length &&
+        current.every((root, index) => sameWorkspaceLocation(root, input.roots[index]!))
+      )
+    })
   } else if (input.file) {
     existing = db
       .prepare(`select ${containerColumns} from containers where file = ?`)
@@ -479,8 +489,12 @@ export const addChatContainerRoot = (id: string, root: WorkspaceRoot): ChatConta
   const row = editableContainer(id)
   const roots = rootsOf(row.roots)
 
-  if (roots.some((existing) => existing.path === root.path)) {
+  if (roots.some((existing) => sameWorkspaceLocation(existing, root))) {
     return containerOf(row)
+  }
+
+  if (roots.length > 0 && roots[0]!.connectionId !== root.connectionId) {
+    throw new AppError('chat.connectionMismatch')
   }
 
   roots.push(root)

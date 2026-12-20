@@ -1,7 +1,10 @@
 import type { ModelCostRates } from '../providers/model-catalog.js'
+import type { WorkspaceRoot } from '../workspace/connections.js'
 import type { Tool } from '@earendil-works/pi-ai'
 import { z } from 'zod'
 import { isRecord } from '../core/guards.js'
+
+export type { WorkspaceRoot } from '../workspace/connections.js'
 
 /** Becomes a database key and a file name, so nothing is looked up before it matches; a UUID, not a path. */
 export const chatSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -9,11 +12,6 @@ export const chatSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 const workspaceFileSuffix = /\.code-workspace$/i
 
 export const isWorkspaceFile = (path: string) => workspaceFileSuffix.test(path)
-
-export type WorkspaceRoot = {
-  path: string
-  name: string | null
-}
 
 export type ChatModelRef = {
   providerId: string
@@ -306,6 +304,24 @@ export type ChatSuggestion = z.infer<typeof chatSuggestionSchema>
  */
 const displayOnly = <T extends z.ZodType>(schema: T) => schema.optional().catch(undefined)
 
+/** Display-only provenance of a tool call: which environment ran it and where. */
+export type ChatToolEnvironment =
+  | { kind: 'local'; platform: 'win32' | 'darwin' | 'linux'; cwd: string }
+  | { kind: 'wsl'; distro: string; cwd: string }
+  | { kind: 'ssh'; hostLabel: string; cwd: string }
+  | { kind: 'codespace'; name: string; cwd: string }
+
+const chatToolEnvironmentSchema = z.union([
+  z.object({
+    kind: z.literal('local'),
+    platform: z.enum(['win32', 'darwin', 'linux']),
+    cwd: z.string(),
+  }),
+  z.object({ kind: z.literal('wsl'), distro: z.string(), cwd: z.string() }),
+  z.object({ kind: z.literal('ssh'), hostLabel: z.string(), cwd: z.string() }),
+  z.object({ kind: z.literal('codespace'), name: z.string(), cwd: z.string() }),
+])
+
 const chatPartSchemas = {
   text: z.looseObject({
     id: z.string(),
@@ -338,6 +354,8 @@ const chatPartSchemas = {
     sources: z.array(chatSourceSchema).optional(),
     /** Calls this tool's script made; display only, like `sources`. */
     calls: z.array(chatNestedCallSchema).optional(),
+    /** Which environment ran the call; display only, written by the main process at call start. */
+    environment: displayOnly(chatToolEnvironmentSchema),
   }),
   image: z.looseObject({
     /** An image the user attached to a prompt; the text of the prompt stays in `content`. */

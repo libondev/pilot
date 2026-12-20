@@ -19,6 +19,9 @@ export const settingsKeys = {
   workspace: {
     // A conversation without a folder of its own writes generated files here; empty is downloads
     defaultDir: 'workspace.defaultDir',
+    // Last WSL distribution and folder opened, so the dialog starts where the user left off
+    wslDistro: 'workspace.wslDistro',
+    wslPath: 'workspace.wslPath',
   },
   startup: {
     restoreRoute: 'startup.restoreRoute',

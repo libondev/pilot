@@ -1,16 +1,10 @@
 import type { ChatFileChange } from '../../shared/chat/chat.js'
 import type { CheckpointFile, CheckpointEntry } from '../../shared/chat/checkpoints.js'
+import type { ConnectionId, WorkspaceLocation } from '../../shared/workspace/connections.js'
+import type { ResolvedPath } from './tools/paths.js'
 import { createHash } from 'node:crypto'
-import {
-  chmodSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
-import { dirname, join } from 'node:path'
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, posix } from 'node:path'
 import { chatDatabase } from '../../shared/chat/chat-db.js'
 import {
   dropSessionCheckpoints,
@@ -26,7 +20,10 @@ import {
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { dataDir } from '../../shared/storage/json-file.js'
+import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
 import { logError } from './log.js'
+import { RemoteError } from './workspace/protocol.js'
+import { workspaceBackend } from './workspace/registry.js'
 
 /**
  * File snapshots behind `/rewind`: what a turn is about to change, kept until the conversation is cut
@@ -49,22 +46,122 @@ const checkpointRetentionDays = 30
 const checkpointMaxBytes = 2 * 1024 ** 3
 
 /** Concurrent turns on one conversation do not exist, so every turn owns its own buffer. */
+type TouchedFile = {
+  connectionId: ConnectionId
+  path: string
+  existed: boolean
+}
+
 type Turn = {
   sessionId: string
   seq: number
   files: Map<string, CheckpointFile>
   /** Every path a file tool named this turn, with whether it existed then; `files` is the subset
    * whose content could be captured. */
-  touched: Map<string, { existed: boolean }>
+  touched: Map<string, TouchedFile>
 }
 
 type RollbackFilePlan = {
+  connectionId: ConnectionId
   path: string
+  mode: number | null
   action: 'restore' | 'delete'
   /** The blob to write back; null when the file did not exist before the turn. */
   beforeHash: string | null
   /** The file changed after the turn that snapshotted it: restoring would drop that work too. */
   conflict: boolean
+}
+
+const fileKeyOf = (location: WorkspaceLocation) => `${location.connectionId}\u0000${location.path}`
+const locationOf = (file: Pick<CheckpointFile, 'connectionId' | 'path'>): WorkspaceLocation => ({
+  connectionId: file.connectionId,
+  path: file.path,
+})
+
+const readIfFile = (path: string, maxBytes?: number): { existed: boolean; content?: Buffer } => {
+  try {
+    const info = statSync(path)
+
+    if (!info.isFile()) {
+      return { existed: false }
+    }
+
+    if (maxBytes !== undefined && info.size > maxBytes) {
+      return { existed: true }
+    }
+
+    return { existed: true, content: readFileSync(path) }
+  } catch {
+    return { existed: false }
+  }
+}
+
+type CapturedFile = {
+  existed: boolean
+  content?: Buffer
+  mode: number | null
+}
+
+const readWorkspaceFile = async (
+  location: WorkspaceLocation,
+  maxBytes?: number,
+): Promise<CapturedFile> => {
+  const backend = workspaceBackend(location.connectionId)
+  let info
+
+  try {
+    info = await backend.fs.stat(location)
+  } catch (error) {
+    if (error instanceof RemoteError && error.code === 'not_found') {
+      return { existed: false, mode: null }
+    }
+
+    throw error
+  }
+
+  if (info.type !== 'file') {
+    return { existed: false, mode: null }
+  }
+
+  const mode = info.mode & 0o777
+
+  if (maxBytes !== undefined && info.size > maxBytes) {
+    return { existed: true, mode }
+  }
+
+  const content = await backend.fs.readFile(
+    location,
+    maxBytes !== undefined ? { maxBytes } : undefined,
+  )
+
+  return { existed: true, content, mode }
+}
+
+const stillThere = async (location: WorkspaceLocation): Promise<boolean> => {
+  try {
+    const info = await workspaceBackend(location.connectionId).fs.stat(location)
+
+    return info.type === 'file'
+  } catch (error) {
+    if (error instanceof RemoteError && error.code === 'not_found') {
+      return false
+    }
+
+    return true
+  }
+}
+
+/** Current content hash for conflict detection; `failed` keeps a connection error from looking like a deleted file. */
+const currentHashOf = async (
+  location: WorkspaceLocation,
+): Promise<{ hash: string | null; failed: boolean }> => {
+  try {
+    const { existed, content } = await readWorkspaceFile(location)
+
+    return { hash: existed && content ? hashOf(content) : null, failed: false }
+  } catch {
+    return { hash: null, failed: true }
+  }
 }
 
 type RollbackPlan = {
@@ -110,38 +207,6 @@ const unpinTurn = (turn: Turn) => {
   }
 }
 
-const readIfFile = (path: string, maxBytes?: number): { existed: boolean; content?: Buffer } => {
-  try {
-    const info = statSync(path)
-
-    if (!info.isFile()) {
-      return { existed: false }
-    }
-
-    if (maxBytes !== undefined && info.size > maxBytes) {
-      return { existed: true }
-    }
-
-    return { existed: true, content: readFileSync(path) }
-  } catch {
-    return { existed: false }
-  }
-}
-
-const contentHashOf = (path: string): string | null => {
-  const { content } = readIfFile(path)
-
-  return content ? hashOf(content) : null
-}
-
-const stillThere = (path: string) => {
-  try {
-    return statSync(path).isFile()
-  } catch {
-    return false
-  }
-}
-
 const storeBlob = (content: Buffer) => {
   const hash = hashOf(content)
   const target = blobPath(hash)
@@ -176,28 +241,28 @@ export const openTurn = (sessionId: string): Turn | null => {
  * Called before a tool runs; only the first touch of a path this turn, since the earliest content is
  * what a rollback has to restore.
  */
-export const captureBefore = (
+export const captureBefore = async (
   turn: Turn | null,
   tool: string,
   args: unknown,
-  resolvePath: (path: string) => { path: string },
-) => {
+  resolvePath: (path: string) => ResolvedPath,
+): Promise<void> => {
   if (!turn || (tool !== 'write' && tool !== 'edit')) {
     return
   }
 
   try {
-    rememberBefore(turn, args, resolvePath)
+    await rememberBefore(turn, args, resolvePath)
   } catch (error) {
     // A snapshot is a convenience: losing one must never be the reason an edit does not run
     logError('chat', 'failed to capture a file for /rewind', error)
   }
 }
 
-const rememberBefore = (
+const rememberBefore = async (
   turn: Turn,
   args: unknown,
-  resolvePath: (path: string) => { path: string },
+  resolvePath: (path: string) => ResolvedPath,
 ) => {
   const raw = args as { path?: unknown }
 
@@ -205,20 +270,30 @@ const rememberBefore = (
     return
   }
 
-  const path = resolvePath(raw.path).path
+  const resolved = resolvePath(raw.path)
+  const location = resolved.location ?? {
+    connectionId: localConnectionId,
+    path: resolved.path,
+  }
+  const key = fileKeyOf(location)
 
   // The first touch decides the before state; a later one would read the file back mid-turn
-  if (turn.touched.has(path)) {
+  if (turn.touched.has(key)) {
     return
   }
 
-  // Check stat.size before reading so large files never load into RAM just to be skipped.
-  const { existed, content } = readIfFile(path, maxBlobBytes)
+  const { existed, content, mode } = await readWorkspaceFile(location, maxBlobBytes)
 
-  turn.touched.set(path, { existed })
+  turn.touched.set(key, { connectionId: location.connectionId, path: location.path, existed })
 
   if (!existed) {
-    turn.files.set(path, { path, beforeHash: null, afterHash: null })
+    turn.files.set(key, {
+      connectionId: location.connectionId,
+      path: location.path,
+      mode: null,
+      beforeHash: null,
+      afterHash: null,
+    })
 
     return
   }
@@ -229,8 +304,10 @@ const rememberBefore = (
 
   const beforeHash = storeBlob(content)
   pinBlob(beforeHash)
-  turn.files.set(path, {
-    path,
+  turn.files.set(key, {
+    connectionId: location.connectionId,
+    path: location.path,
+    mode,
     beforeHash,
     afterHash: null,
   })
@@ -272,19 +349,19 @@ const lineStats = (before: string, after: string) => {
   return { added: toEnd - start + 1, removed: fromEnd - start + 1 }
 }
 
-const changesOf = (
+const changesOf = async (
   turn: Turn,
   files: readonly CheckpointFile[],
   afterByPath: ReadonlyMap<string, Buffer | undefined>,
-): ChatFileChange[] => {
-  const captured = new Map(files.map((file) => [file.path, file]))
+): Promise<ChatFileChange[]> => {
+  const captured = new Map(files.map((file) => [fileKeyOf(file), file]))
   const changes: ChatFileChange[] = []
 
-  for (const [path, seen] of turn.touched) {
-    const file = captured.get(path)
+  for (const [key, seen] of turn.touched) {
+    const path = seen.path
 
-    if (!file) {
-      if (!seen.existed && !stillThere(path)) {
+    if (!captured.has(key)) {
+      if (!seen.existed && !(await stillThere(locationOf(seen)))) {
         continue
       }
 
@@ -293,8 +370,9 @@ const changesOf = (
       continue
     }
 
+    const file = captured.get(key)!
     const beforeHash = file.beforeHash
-    const after = afterByPath.get(path)
+    const after = afterByPath.get(key)
 
     if (beforeHash === null && !after) {
       continue
@@ -338,22 +416,25 @@ const changesOf = (
   return changes
 }
 
-export const commitTurn = (turn: Turn | null, keep: number): ChatFileChange[] => {
+export const commitTurn = async (turn: Turn | null, keep: number): Promise<ChatFileChange[]> => {
   if (!turn) {
     return []
   }
 
   const afterByPath = new Map<string, Buffer | undefined>()
-  const files = [...turn.files.values()].map((file) => {
-    const content = readIfFile(file.path).content
-    afterByPath.set(file.path, content)
+  const files: CheckpointFile[] = []
 
-    return {
+  for (const file of turn.files.values()) {
+    const current = await readWorkspaceFile(locationOf(file))
+    const content = current.existed ? current.content : undefined
+    afterByPath.set(fileKeyOf(file), content)
+    files.push({
       ...file,
       afterHash: content ? hashOf(content) : null,
-    }
-  })
-  const changes = changesOf(turn, files, afterByPath)
+    })
+  }
+
+  const changes = await changesOf(turn, files, afterByPath)
   const changedFiles = files.filter((file) => file.beforeHash !== file.afterHash)
 
   try {
@@ -381,7 +462,7 @@ export const commitTurn = (turn: Turn | null, keep: number): ChatFileChange[] =>
 export const turnBefore = async (sessionId: string, seq: number, path: string) => {
   const row = chatDatabase()
     .prepare(
-      `select f.before_hash as beforeHash, f.after_hash as afterHash
+      `select f.connection_id as connectionId, f.before_hash as beforeHash, f.after_hash as afterHash
          from checkpoints c
          join checkpoint_files f on f.checkpoint_id = c.id
         where c.session_id = ? and c.seq = ? and f.path = ?
@@ -389,7 +470,7 @@ export const turnBefore = async (sessionId: string, seq: number, path: string) =
         limit 1`,
     )
     .get(sessionId, seq, path) as
-    | { beforeHash: string | null; afterHash: string | null }
+    | { connectionId: ConnectionId; beforeHash: string | null; afterHash: string | null }
     | undefined
 
   if (!row) {
@@ -403,44 +484,54 @@ export const turnBefore = async (sessionId: string, seq: number, path: string) =
     return null
   }
 
+  const current = await currentHashOf({ connectionId: row.connectionId, path })
+
   return {
     // A null before is a file the turn created: the diff starts from nothing
     before: before ?? null,
-    changedLater: contentHashOf(path) !== row.afterHash,
+    changedLater: current.failed || current.hash !== row.afterHash,
   }
 }
 
-/** The earliest `before` per path, plus what the last turn that touched it left there. */
-const planOf = (entries: readonly CheckpointEntry[]) => {
+/** The earliest `before` per location, plus what the last turn that touched it left there. */
+const planOf = async (entries: readonly CheckpointEntry[]) => {
   const earliest = new Map<string, CheckpointEntry>()
   const latest = new Map<string, CheckpointEntry>()
 
   for (const entry of entries) {
-    if (!earliest.has(entry.path)) {
-      earliest.set(entry.path, entry)
+    const key = fileKeyOf(entry)
+
+    if (!earliest.has(key)) {
+      earliest.set(key, entry)
     }
 
-    latest.set(entry.path, entry)
+    latest.set(key, entry)
   }
 
   const conflicts = createHash('sha256')
-  const files = [...earliest.values()].map<RollbackFilePlan>((entry) => {
-    const current = contentHashOf(entry.path)
-    const left = latest.get(entry.path)?.afterHash ?? null
+  const files: RollbackFilePlan[] = []
 
-    const conflict = current !== left && current !== entry.beforeHash
+  for (const [key, entry] of earliest) {
+    const current = await currentHashOf(locationOf(entry))
+    const left = latest.get(key)?.afterHash ?? null
+    const conflict = current.failed || (current.hash !== left && current.hash !== entry.beforeHash)
+
     if (conflict) {
-      conflicts.update(JSON.stringify([entry.path, current, entry.beforeHash]))
+      conflicts.update(
+        JSON.stringify([entry.connectionId, entry.path, current.hash, entry.beforeHash]),
+      )
     }
 
-    return {
+    files.push({
+      connectionId: entry.connectionId,
       path: entry.path,
+      mode: entry.mode,
       // A null `before` is the file the turn created, so the rollback deletes it again
       action: entry.beforeHash ? 'restore' : 'delete',
       beforeHash: entry.beforeHash,
       conflict,
-    }
-  })
+    })
+  }
 
   return {
     files,
@@ -449,7 +540,10 @@ const planOf = (entries: readonly CheckpointEntry[]) => {
 }
 
 /** What a rollback would do, without touching anything: the dialog shows these numbers. */
-export const planRollback = (sessionId: string, messageId: string): RollbackPlan | null => {
+export const planRollback = async (
+  sessionId: string,
+  messageId: string,
+): Promise<RollbackPlan | null> => {
   const db = chatDatabase()
   const row = db
     .prepare('select seq, role from messages where id = ? and session_id = ?')
@@ -467,26 +561,18 @@ export const planRollback = (sessionId: string, messageId: string): RollbackPlan
     messageId,
     seq: row.seq,
     messages: messages.count,
-    ...planOf(checkpointsFrom(sessionId, row.seq)),
+    ...(await planOf(checkpointsFrom(sessionId, row.seq))),
   }
-}
-
-const writeBytes = (path: string, content: Buffer) => {
-  mkdirSync(dirname(path), { recursive: true })
-  const pending = `${path}.${process.pid}.tmp`
-  const existing = statSync(path, { throwIfNoEntry: false })
-  writeFileSync(pending, content, { mode: existing?.mode })
-  if (existing && process.platform !== 'win32') {
-    chmodSync(pending, existing.mode & 0o777)
-  }
-  renameSync(pending, path)
 }
 
 /**
  * Files are restored first: a message cut that succeeded while a file failed would leave the
  * conversation claiming work that is still on disk.
  */
-export const applyRollback = (plan: RollbackPlan, confirmation?: string): RollbackResult => {
+export const applyRollback = async (
+  plan: RollbackPlan,
+  confirmation?: string,
+): Promise<RollbackResult> => {
   if (plan.confirmation !== confirmation) {
     throw new AppError('chat.rollbackChanged')
   }
@@ -496,9 +582,18 @@ export const applyRollback = (plan: RollbackPlan, confirmation?: string): Rollba
   const failed: { path: string; reason: string }[] = []
 
   for (const file of plan.files) {
+    const location = { connectionId: file.connectionId, path: file.path }
+
     if (file.action === 'delete') {
       try {
-        rmSync(file.path, { force: true })
+        try {
+          await workspaceBackend(file.connectionId).fs.remove(location, { recursive: false })
+        } catch (error) {
+          if (!(error instanceof RemoteError && error.code === 'not_found')) {
+            throw error
+          }
+        }
+
         deleted += 1
       } catch (error) {
         failed.push({ path: file.path, reason: messageOf(error) })
@@ -516,7 +611,21 @@ export const applyRollback = (plan: RollbackPlan, confirmation?: string): Rollba
     }
 
     try {
-      writeBytes(file.path, content)
+      const directory = isLocalConnectionId(file.connectionId)
+        ? dirname(file.path)
+        : posix.dirname(file.path)
+
+      if (directory && directory !== file.path) {
+        await workspaceBackend(file.connectionId).fs.mkdir(
+          { connectionId: file.connectionId, path: directory },
+          { recursive: true },
+        )
+      }
+
+      await workspaceBackend(file.connectionId).fs.writeFile(location, content, {
+        createMode: file.mode ?? 0o644,
+        preserveMode: false,
+      })
       restored += 1
     } catch (error) {
       failed.push({ path: file.path, reason: messageOf(error) })

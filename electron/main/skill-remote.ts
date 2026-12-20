@@ -10,7 +10,9 @@ import { join } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord } from '../../shared/core/guards.js'
+import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { logWarn } from './log.js'
+import { locationOfPathInContainers } from './workspace/locations.js'
 
 type SkillsSdk = typeof import('skills')
 let skillsSdkPromise: Promise<SkillsSdk> | undefined
@@ -283,6 +285,10 @@ const targetsOf = (request: SkillInstallRequest, sdk: SkillsSdk): InstallTarget[
   const targets: InstallTarget[] = []
 
   for (const path of request.roots ?? []) {
+    if (!isLocalConnectionId(locationOfPathInContainers(path).connectionId)) {
+      throw new AppError('skills.remoteUnsupported')
+    }
+
     const cwd = canonicalPath(path)
 
     if (targets.some((target) => target.cwd === cwd)) {

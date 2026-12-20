@@ -2,9 +2,16 @@ import type { WorkspaceRoot } from '../../../../shared/chat/chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import { filePathOfUrl, fileUrlOf, linkFilePath } from './file-link.js'
 
+const localRoot = (id: string, path: string, name: string | null): WorkspaceRoot => ({
+  id,
+  connectionId: 'local',
+  path,
+  name,
+})
+
 const roots: WorkspaceRoot[] = [
-  { path: 'E:\\work\\pilot', name: 'pilot' },
-  { path: 'E:\\work\\docs', name: 'docs' },
+  localRoot('pilot', 'E:\\work\\pilot', 'pilot'),
+  localRoot('docs', 'E:\\work\\docs', 'docs'),
 ]
 
 describe('linkFilePath', () => {
@@ -20,8 +27,8 @@ describe('linkFilePath', () => {
 
   it('numbers roots that share a label', () => {
     const duplicate: WorkspaceRoot[] = [
-      { path: 'E:\\one\\src', name: null },
-      { path: 'E:\\two\\src', name: null },
+      localRoot('one', 'E:\\one\\src', null),
+      localRoot('two', 'E:\\two\\src', null),
     ]
 
     expect(linkFilePath('src/a.ts', duplicate)).toBe('E:/one/src/a.ts')
@@ -52,7 +59,7 @@ describe('linkFilePath', () => {
   })
 
   it('keeps a posix absolute path only under posix roots', () => {
-    const posix: WorkspaceRoot[] = [{ path: '/home/me/project', name: null }]
+    const posix: WorkspaceRoot[] = [localRoot('posix', '/home/me/project', null)]
 
     expect(linkFilePath('/home/me/other/report.md', posix)).toBe('/home/me/other/report.md')
     expect(linkFilePath('/home/me/other/report.md', roots)).toBe(

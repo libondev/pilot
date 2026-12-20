@@ -9,6 +9,7 @@ import type {
   HookOutcome,
   HookResult,
 } from '../../../shared/hooks/types.js'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import { randomUUID } from 'node:crypto'
 import { isRecord, messageOf, stringOf } from '../../../shared/core/guards.js'
 import { compileMatcher, ifMatches, matcherMatches } from '../../../shared/hooks/config.js'
@@ -16,6 +17,7 @@ import { mergeResults } from '../../../shared/hooks/protocol.js'
 import { hookPermissionMode } from '../../../shared/hooks/types.js'
 import { isApprovalMode } from '../../../shared/settings/approval-mode.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
+import { isLocalConnectionId } from '../../../shared/workspace/connections.js'
 import { logError, logWarn } from '../log.js'
 import { currentSettings } from '../settings-store.js'
 import { hookEnvFileFor, readHookEnv } from './env-file.js'
@@ -33,6 +35,8 @@ export type DispatchContext = {
   runId: string
   cwd: string
   roots: readonly string[]
+  /** Absent means local; a remote root's project hooks are not read from the host filesystem. */
+  rootConnectionId?: ConnectionId
   /** The session's thinking level, exposed to hooks as `effort` and `$PILOT_EFFORT`. */
   effort?: string
   emit?: (event: ChatEvent) => void
@@ -149,11 +153,15 @@ export const dispatch = async (
   input: HookInputLike,
   ctx: DispatchContext,
 ): Promise<HookOutcome> => {
-  // Remembered for the settings UI even when nothing matches: this is a string operation, no I/O
-  rememberRoots(ctx.roots)
+  const remoteRoots = ctx.rootConnectionId ? !isLocalConnectionId(ctx.rootConnectionId) : false
 
-  for (const root of untrustedWithHooks(ctx.roots)) {
-    logWarn('hooks', `project hooks in ${root} are ignored until the workspace is trusted`)
+  if (!remoteRoots) {
+    // Remembered for the settings UI even when nothing matches: this is a string operation, no I/O
+    rememberRoots(ctx.roots)
+
+    for (const root of untrustedWithHooks(ctx.roots)) {
+      logWarn('hooks', `project hooks in ${root} are ignored until the workspace is trusted`)
+    }
   }
 
   // Cheap tests first: switched off reads no hook file, and no matching handler reads no payload
@@ -161,7 +169,10 @@ export const dispatch = async (
     return mergeResults([])
   }
 
-  const groups = [...groupsFor(event, ctx.roots), ...sessionGroupsFor(event, ctx.sessionId)]
+  const groups = [
+    ...groupsFor(event, ctx.roots, remoteRoots),
+    ...sessionGroupsFor(event, ctx.sessionId),
+  ]
 
   if (!groups.length) {
     return mergeResults([])

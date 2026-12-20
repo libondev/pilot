@@ -30,7 +30,11 @@ const makeGate = (overrides: Partial<CallGateDeps> = {}) => {
     sessionId: 'session',
     roots: [],
     cwd: '/work',
-    resolvePath: (path) => ({ path, note: null }),
+    resolvePath: (path) => ({
+      path: path,
+      location: { connectionId: 'local', path: path },
+      note: null,
+    }),
     lookup: (name) => (name === 'edit' ? editTool : undefined),
     isDisabled: () => false,
     hookCtx: (signal) => ({ signal, sessionId: 'session', runId: 'run', cwd: '/work', roots: [] }),
@@ -48,7 +52,7 @@ const makeGate = (overrides: Partial<CallGateDeps> = {}) => {
       return 'approved'
     },
     savePermissions: () => {},
-    captureBefore: () => {},
+    captureBefore: async () => {},
     ...overrides,
   }
 

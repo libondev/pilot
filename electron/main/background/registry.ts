@@ -3,9 +3,12 @@ import type {
   ChatBackgroundProcess,
   ChatBackgroundStatus,
 } from '../../../shared/background/process.js'
-import { spawn, type ChildProcess } from 'node:child_process'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
+import type { ProcessHandle } from '../workspace/types.js'
 import { messageOf } from '../../../shared/core/guards.js'
-import { bashSpawnOf } from '../tools/bash-windows.js'
+import { localConnectionId } from '../../../shared/workspace/connections.js'
+import { chatEnvironmentOf } from '../workspace/environment.js'
+import { workspaceBackend } from '../workspace/registry.js'
 
 const localUrlPattern = /(https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})\b/gi
 
@@ -38,7 +41,7 @@ export const localUrlOf = (text: string): string | undefined => {
 
 type Entry = {
   info: ChatBackgroundProcess
-  child: ChildProcess
+  handle: ProcessHandle
   log: string
   stopping: boolean
   killTimer?: NodeJS.Timeout
@@ -105,7 +108,10 @@ const appendLog = (entry: Entry, chunk: Buffer) => {
   entry.log = (entry.log + text).slice(-maxLogChars)
   entry.sawOutput()
 
-  if (entry.info.status === 'running') {
+  const localForwarding =
+    entry.info.environment.kind === 'local' || entry.info.environment.kind === 'wsl'
+
+  if (localForwarding && entry.info.status === 'running') {
     const url = localUrlOf(entry.log)
 
     if (url && url !== entry.info.url) {
@@ -127,37 +133,17 @@ const tailText = (text: string, lines: number) => {
   return tail.length > maxOutputChars ? tail.slice(-maxOutputChars) : tail
 }
 
-const signalTree = (pid: number, child: ChildProcess, signal: NodeJS.Signals) => {
-  if (process.platform === 'win32') {
-    const killer = spawn(
-      `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\taskkill.exe`,
-      ['/F', '/T', '/PID', String(pid)],
-      { windowsHide: true, stdio: 'ignore' },
-    )
+const killEntry = (entry: Entry, signal: 'TERM' | 'KILL' = 'TERM') => {
+  void entry.handle.kill(signal).catch(() => undefined)
 
-    killer.once('error', () => child.kill())
+  if (signal === 'TERM' && !entry.killTimer) {
+    entry.killTimer = setTimeout(() => {
+      entry.killTimer = undefined
 
-    return
-  }
-
-  try {
-    process.kill(-pid, signal)
-  } catch {
-    child.kill(signal)
-  }
-}
-
-const killEntry = (entry: Entry) => {
-  const pid = entry.child.pid
-
-  if (!pid) {
-    return
-  }
-
-  signalTree(pid, entry.child, 'SIGTERM')
-
-  if (process.platform !== 'win32') {
-    entry.killTimer = setTimeout(() => signalTree(pid, entry.child, 'SIGKILL'), killGraceMs)
+      if (entry.info.status === 'running') {
+        void entry.handle.kill('KILL').catch(() => undefined)
+      }
+    }, killGraceMs)
     entry.killTimer.unref?.()
   }
 }
@@ -166,6 +152,7 @@ type StartInput = {
   sessionId: string
   command: string
   cwd: string
+  connectionId?: ConnectionId
   env?: Record<string, string>
 }
 
@@ -173,6 +160,7 @@ export const startBackground = async ({
   sessionId,
   command,
   cwd,
+  connectionId = localConnectionId,
   env = {},
 }: StartInput): Promise<{ process: ChatBackgroundProcess; output: string }> => {
   const sessionEntries = entriesOf(sessionId)
@@ -196,24 +184,18 @@ export const startBackground = async ({
     entries.delete(entry.info.id)
   }
 
-  const invocation = bashSpawnOf(command, env)
-  let child: ChildProcess
+  const backend = workspaceBackend(connectionId)
+  let handle: ProcessHandle
 
   try {
-    child = spawn(invocation.shell, invocation.args, {
+    handle = await backend.exec.spawn(connectionId, {
       cwd,
-      env: invocation.env,
-      detached: process.platform !== 'win32',
-      stdio: [invocation.stdinCommand !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-      windowsHide: true,
+      mode: 'bash-login',
+      command,
+      env,
     })
   } catch (error) {
     throw new Error(`Could not start background process: ${messageOf(error)}`)
-  }
-
-  if (invocation.stdinCommand !== undefined) {
-    child.stdin?.on('error', () => undefined)
-    child.stdin?.end(invocation.stdinCommand)
   }
 
   const id = `bg-${nextId++}`
@@ -226,10 +208,11 @@ export const startBackground = async ({
     cwd,
     status: 'running',
     startedAt: Date.now(),
+    environment: chatEnvironmentOf(connectionId, cwd),
   }
   const entry: Entry = {
     info,
-    child,
+    handle,
     log: '',
     stopping: false,
     exited: exit.promise,
@@ -255,28 +238,22 @@ export const startBackground = async ({
   }
 
   entries.set(id, entry)
-  child.stdout?.on('data', (chunk: Buffer) => appendLog(entry, chunk))
-  child.stderr?.on('data', (chunk: Buffer) => appendLog(entry, chunk))
-  child.once('error', () => finish('failed'))
-  child.once('exit', (code) => {
-    info.exitCode = code ?? undefined
-    const timer = setTimeout(finish, 50)
-    timer.unref?.()
-  })
-  child.once('close', () => finish())
+  const unsubscribe = handle.onOutput((_stream, chunk) => appendLog(entry, chunk))
 
-  try {
-    await new Promise<void>((resolve, reject) => {
-      child.once('spawn', resolve)
-      child.once('error', reject)
+  void handle
+    .wait()
+    .then((result) => {
+      unsubscribe()
+      info.exitCode = result.exitCode ?? undefined
+      const timer = setTimeout(() => finish(), 50)
+      timer.unref?.()
     })
-  } catch (error) {
-    entries.delete(id)
-    emit(sessionId)
-    throw new Error(`Could not start background process: ${messageOf(error)}`)
-  }
+    .catch(() => {
+      unsubscribe()
+      finish('failed')
+    })
 
-  info.pid = child.pid ?? undefined
+  info.pid = handle.pid ?? undefined
   emit(sessionId)
 
   // Return once output appears so a starting server stays responsive; the settle window still
@@ -311,7 +288,7 @@ const stopEntry = async (entry: Entry) => {
 
   if (!entry.stopping) {
     entry.stopping = true
-    killEntry(entry)
+    killEntry(entry, 'TERM')
   }
 
   await Promise.race([entry.exited, delay(stopWaitMs)])

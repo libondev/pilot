@@ -2,7 +2,9 @@ import type { WorkspaceRoot } from '../../../../shared/chat/chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import { linkTargetOf } from './link-target.js'
 
-const roots: WorkspaceRoot[] = [{ path: 'E:\\work\\pilot', name: 'pilot' }]
+const roots: WorkspaceRoot[] = [
+  { id: 'pilot', connectionId: 'local', path: 'E:\\work\\pilot', name: 'pilot' },
+]
 
 describe('linkTargetOf', () => {
   it('opens a relative path under the workspace root', () => {

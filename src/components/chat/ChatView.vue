@@ -19,6 +19,7 @@ import { useRouter } from 'vue-router'
 import ITablerChevronLeft from '~icons/tabler/chevron-left'
 import ITablerChevronRight from '~icons/tabler/chevron-right'
 import ITablerPlayerPlay from '~icons/tabler/player-play'
+import ITablerX from '~icons/tabler/x'
 import {
   defaultChatContainerId,
   imagesOf,
@@ -28,13 +29,21 @@ import {
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
 import { setChatArchived } from '../../composables/chat/conversations.js'
 import { provideImageViewer } from '../../composables/chat/image-viewer.js'
-import { chatContainers, requestError, sessionById } from '../../composables/chat/state.js'
+import {
+  chatContainers,
+  containerOf,
+  requestError,
+  sessionById,
+} from '../../composables/chat/state.js'
 import { useChatDrop } from '../../composables/chat/use-chat-drop.js'
 import { useReplyActions } from '../../composables/chat/use-reply-actions.js'
 import { appSettings } from '../../composables/use-app-settings.js'
+import { useConnectionDisplay } from '../../composables/use-connection-display.js'
+import { connectionOverviewOf, ensureConnection } from '../../composables/use-connections.js'
 import { useMessageTime } from '../../composables/use-message-time.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
 import { errorText } from '../../i18n/errors.js'
+import { electronApi } from '../../ipc/electron-api.js'
 import ChatBackgroundProcesses from './ChatBackgroundProcesses.vue'
 import ChatComposer from './ChatComposer.vue'
 import ChatFileChanges from './ChatFileChanges.vue'
@@ -145,6 +154,99 @@ const restoreChat = () => {
 
   if (id) {
     void setChatArchived(id, false)
+  }
+}
+
+const { containerConnectionUnavailable } = useConnectionDisplay()
+
+const activeContainer = computed(() => containerOf(activeChat.value?.session.containerId))
+
+const connectionWarning = computed(() =>
+  activeContainer.value ? containerConnectionUnavailable(activeContainer.value) : null,
+)
+
+const connectionWarningKey = computed(() => {
+  const warning = connectionWarning.value
+
+  if (!warning) {
+    return ''
+  }
+
+  const state = connectionOverviewOf(warning.connectionId)?.state
+
+  return `${warning.connectionId}:${state?.state === 'unavailable' ? state.reason : ''}`
+})
+
+const dismissedConnectionKey = shallowRef('')
+
+watch(connectionWarningKey, (key) => {
+  if (key !== dismissedConnectionKey.value) {
+    dismissedConnectionKey.value = ''
+  }
+})
+
+const showConnectionWarning = computed(
+  () =>
+    Boolean(connectionWarning.value) && connectionWarningKey.value !== dismissedConnectionKey.value,
+)
+
+const dismissingConnection = () => {
+  dismissedConnectionKey.value = connectionWarningKey.value
+}
+
+const retryingConnection = shallowRef(false)
+const startingCodespace = shallowRef(false)
+
+const connectionIsStoppedCodespace = computed(() => {
+  const warning = connectionWarning.value
+
+  if (!warning) {
+    return false
+  }
+
+  const overview = connectionOverviewOf(warning.connectionId)
+
+  return (
+    overview?.connection.kind === 'codespace' &&
+    overview.state.state === 'unavailable' &&
+    overview.state.reason === 'codespace_stopped'
+  )
+})
+
+const startCodespaceConnection = async () => {
+  const warning = connectionWarning.value
+
+  if (!warning || startingCodespace.value) {
+    return
+  }
+
+  startingCodespace.value = true
+
+  try {
+    await electronApi?.connections.startCodespace(warning.connectionId)
+    await ensureConnection(warning.connectionId)
+  } catch (cause) {
+    showMessage(errorText(cause), { variant: 'error' })
+  } finally {
+    startingCodespace.value = false
+  }
+}
+
+const retryConnection = async () => {
+  const warning = connectionWarning.value
+
+  if (!warning || retryingConnection.value) {
+    return
+  }
+
+  retryingConnection.value = true
+
+  try {
+    await ensureConnection(warning.connectionId)
+  } catch {
+    // The backend broadcasts the state that follows; a failed retry leaves the banner up
+  } finally {
+    retryingConnection.value = false
   }
 }
 
@@ -985,6 +1087,45 @@ onBeforeUnmount(() => stopEarlierTracking?.())
         </template>
       </PAlert>
       <template v-else>
+        <PAlert v-if="showConnectionWarning" variant="warning">
+          <template #action>
+            <PButton
+              v-if="connectionIsStoppedCodespace"
+              size="xs"
+              variant="primary"
+              :loading="startingCodespace"
+              :disabled="startingCodespace"
+              @click="startCodespaceConnection"
+            >
+              {{ t('chat.codespace.start') }}
+            </PButton>
+
+            <PButton
+              v-else
+              size="xs"
+              :loading="retryingConnection"
+              :disabled="retryingConnection"
+              @click="retryConnection"
+            >
+              {{ t('chat.connection.retry') }}
+            </PButton>
+
+            <PButton
+              icon-only
+              size="xxs"
+              variant="ghost"
+              class="text-foreground-secondary"
+              :title="t('chat.connection.dismiss')"
+              :aria-label="t('chat.connection.dismiss')"
+              @click="dismissingConnection"
+            >
+              <ITablerX />
+            </PButton>
+          </template>
+
+          {{ connectionWarning?.text }}
+        </PAlert>
+
         <ChatRunPanels />
 
         <ChatBackgroundProcesses :session-id="activeChat?.session.id" />

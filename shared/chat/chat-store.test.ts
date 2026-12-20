@@ -460,16 +460,26 @@ it('keeps workspace roots in the database and refuses to drop the last one', () 
   const container = addChatContainer({
     kind: 'workspace',
     name: 'Test workspace',
-    roots: [{ path: join(home, 'one'), name: null }],
+    roots: [{ id: 'one', connectionId: 'local', path: join(home, 'one'), name: null }],
     file: join(home, 'test.code-workspace'),
   })
 
-  const added = addChatContainerRoot(container.id, { path: join(home, 'two'), name: null })
+  const added = addChatContainerRoot(container.id, {
+    id: 'two',
+    connectionId: 'local',
+    path: join(home, 'two'),
+    name: null,
+  })
 
   expect(added.roots.map((root) => root.path)).toEqual([join(home, 'one'), join(home, 'two')])
   // A folder already listed is not duplicated
   expect(
-    addChatContainerRoot(container.id, { path: join(home, 'two'), name: null }).roots,
+    addChatContainerRoot(container.id, {
+      id: 'two',
+      connectionId: 'local',
+      path: join(home, 'two'),
+      name: null,
+    }).roots,
   ).toHaveLength(2)
 
   const removed = removeChatContainerRoot(container.id, 0)
@@ -487,7 +497,7 @@ it('refills the roots of a workspace file stored with none when it is imported a
   const filled = addChatContainer({
     kind: 'workspace',
     name: 'Reimport',
-    roots: [{ path: join(home, 'one'), name: null }],
+    roots: [{ id: 'one', connectionId: 'local', path: join(home, 'one'), name: null }],
     file,
   })
 
@@ -500,7 +510,9 @@ it('moves a stored draft to the workspace it was saved under last', () => {
   const container = addChatContainer({
     kind: 'folder',
     name: 'Draft target',
-    roots: [{ path: join(home, 'draft-target'), name: null }],
+    roots: [
+      { id: 'draft-target', connectionId: 'local', path: join(home, 'draft-target'), name: null },
+    ],
     file: null,
   })
 
@@ -773,4 +785,40 @@ it('prunes settled leases only for dead instances so post-finish writes still la
   } finally {
     unregisterInstance(live)
   }
+})
+
+it('reuses a folder container regardless of root ids', () => {
+  const path = join(home, 'same-folder')
+  const first = addChatContainer({
+    kind: 'folder',
+    name: 'Same',
+    roots: [{ id: 'first-id', connectionId: 'local', path, name: null }],
+    file: null,
+  })
+  const second = addChatContainer({
+    kind: 'folder',
+    name: 'Same again',
+    roots: [{ id: 'second-id', connectionId: 'local', path, name: null }],
+    file: null,
+  })
+
+  expect(second.id).toBe(first.id)
+})
+
+it('refuses to mix connections in one workspace', () => {
+  const container = addChatContainer({
+    kind: 'workspace',
+    name: 'Mixed',
+    roots: [{ id: 'local-root', connectionId: 'local', path: join(home, 'mixed'), name: null }],
+    file: join(home, 'mixed.code-workspace'),
+  })
+
+  expect(() =>
+    addChatContainerRoot(container.id, {
+      id: 'wsl-root',
+      connectionId: 'wsl-ubuntu',
+      path: '/home/dev/project',
+      name: null,
+    }),
+  ).toThrow()
 })

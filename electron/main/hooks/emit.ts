@@ -1,4 +1,5 @@
 import type { HookEvent, HookInputLike, HookNotice } from '../../../shared/hooks/types.js'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import process from 'node:process'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { dataDir } from '../../../shared/storage/json-file.js'
@@ -12,6 +13,7 @@ type EmitContext = {
   runId?: string
   cwd?: string
   roots?: readonly string[]
+  rootConnectionId?: ConnectionId
   onNotice?: (notice: HookNotice) => void
 }
 
@@ -29,6 +31,7 @@ export const emitHookEvent = (event: HookEvent, input: HookInputLike, ctx: EmitC
     runId: ctx.runId ?? '',
     cwd: ctx.cwd ?? process.cwd(),
     roots: ctx.roots ?? [],
+    rootConnectionId: ctx.rootConnectionId,
     onNotice: ctx.onNotice ?? ((notice) => broadcastToWindows(ipcChannels.hooks.notice, notice)),
   }).catch((error: unknown) => {
     logError('hooks', `failed to emit ${event}`, error)

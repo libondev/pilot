@@ -5,7 +5,10 @@ import { statSync } from 'node:fs'
 import { fuzzyMatch } from '../../shared/chat/fuzzy.js'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { pathDepthOf, toPosixPath } from '../../shared/core/path-text.js'
-import { listWithGit, walkFiles } from './file-walk.js'
+import { isLocalConnectionId } from '../../shared/workspace/connections.js'
+import { listWithGit, walkFiles, SKIP_DIRS } from './file-walk.js'
+import { RemoteError } from './workspace/protocol.js'
+import { workspaceBackend } from './workspace/registry.js'
 
 const INDEX_TTL = 15_000
 const MAX_FILES = 5000
@@ -28,7 +31,7 @@ const indexes = new LRUCache<string, IndexedEntry[]>({
 const running = new Map<string, Promise<IndexedEntry[]>>()
 
 const keyOf = (roots: readonly NamedRoot[]) =>
-  roots.map((root) => `${root.label}\u0000${root.path}`).join('\u0001')
+  roots.map((root) => `${root.connectionId}\u0000${root.label}\u0000${root.path}`).join('\u0001')
 
 const toIndexed = (path: string, display: string, name: string, dir: boolean): IndexedEntry => ({
   path,
@@ -104,10 +107,126 @@ const dirsOf = (
   return [...dirs.values()]
 }
 
+const remoteBaseOf = (root: NamedRoot) => toPosixPath(root.path).replace(/\/+$/, '')
+
+const remotePathOf = (root: NamedRoot, rel: string) => {
+  const base = remoteBaseOf(root)
+
+  return base ? `${base}/${rel}` : `/${rel}`
+}
+
+const remoteGitFiles = async (root: NamedRoot): Promise<string[] | null> => {
+  const backend = workspaceBackend(root.connectionId)
+
+  try {
+    const result = await backend.exec.capture(root.connectionId, {
+      cwd: root.path,
+      mode: 'argv',
+      program: 'git',
+      args: [
+        '--no-optional-locks',
+        '-c',
+        'core.quotepath=false',
+        '-C',
+        root.path,
+        'ls-files',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        '-z',
+        '--',
+        '.',
+      ],
+      maxBuffer: 256 * 1024 * 1024,
+      timeoutMs: 10_000,
+    })
+
+    if (result.exitCode !== 0) {
+      return null
+    }
+
+    return result.stdout.toString('utf8').split('\0').filter(Boolean)
+  } catch (error) {
+    if (error instanceof RemoteError && (error.code === 'not_found' || error.code === 'timeout')) {
+      return null
+    }
+
+    throw error
+  }
+}
+
+const remoteWalkRoot = async (root: NamedRoot, prefixed: boolean): Promise<IndexedEntry[]> => {
+  const backend = workspaceBackend(root.connectionId)
+  const entries: IndexedEntry[] = []
+  const queue = [{ dir: root.path, rel: '', depth: 0 }]
+  let emitted = 0
+
+  for (let cursor = 0; cursor < queue.length && emitted < MAX_FILES; cursor += 1) {
+    const next = queue[cursor]
+
+    if (!next) {
+      break
+    }
+
+    let listing
+
+    try {
+      listing = await backend.fs.list({ connectionId: root.connectionId, path: next.dir })
+    } catch (error) {
+      if (
+        error instanceof RemoteError &&
+        ['not_found', 'not_dir', 'permission'].includes(error.code)
+      ) {
+        continue
+      }
+
+      throw error
+    }
+
+    for (const entry of listing) {
+      if (emitted >= MAX_FILES) {
+        break
+      }
+
+      const rel = next.rel ? `${next.rel}/${entry.name}` : entry.name
+
+      if (entry.type === 'dir') {
+        if (next.depth < MAX_DEPTH && !SKIP_DIRS.has(entry.name)) {
+          queue.push({ dir: remotePathOf(root, rel), rel, depth: next.depth + 1 })
+        }
+
+        continue
+      }
+
+      if (entry.type !== 'file') {
+        continue
+      }
+
+      emitted += 1
+      const display = prefixed ? `${root.label}/${rel}` : rel
+
+      entries.push(toIndexed(remotePathOf(root, rel), display, entry.name, false))
+    }
+  }
+
+  return entries
+}
+
+const remoteRootEntries = async (root: NamedRoot, prefixed: boolean): Promise<IndexedEntry[]> => {
+  const listed = await remoteGitFiles(root)
+  const files = listed ? fromGit(root, listed, prefixed) : await remoteWalkRoot(root, prefixed)
+
+  return [...files, ...dirsOf(files, root, prefixed)]
+}
+
 const load = async (roots: readonly NamedRoot[]): Promise<IndexedEntry[]> => {
   const prefixed = roots.length > 1
   const perRoot = await Promise.all(
     roots.map(async (root) => {
+      if (!isLocalConnectionId(root.connectionId)) {
+        return remoteRootEntries(root, prefixed)
+      }
+
       const listed = await listWithGit(root.path)
       const files = listed ? fromGit(root, listed, prefixed) : await walkRoot(root, prefixed)
 

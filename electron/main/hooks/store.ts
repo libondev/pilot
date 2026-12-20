@@ -122,16 +122,17 @@ const workspaceSources = (
 }
 
 /** `roots` scopes project/local layers to the session issuing the event; user hooks always apply. */
-const mergedConfig = (roots: readonly string[]): HookConfig =>
+const mergedConfig = (roots: readonly string[], remote = false): HookConfig =>
   mergeHookSources([
     { source: 'user', config: globalStore.get().value.config },
-    ...workspaceSources(roots),
+    ...(remote ? [] : workspaceSources(roots)),
   ])
 
 export const groupsFor = (
   event: keyof HookConfig['hooks'],
   roots: readonly string[],
-): HookMatcherGroup[] => mergedConfig(roots).hooks[event] ?? []
+  remote = false,
+): HookMatcherGroup[] => mergedConfig(roots, remote).hooks[event] ?? []
 
 export const hookState = (): FileState<HookState> => {
   const state = globalStore.get()

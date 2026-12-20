@@ -168,9 +168,9 @@ const streamOf = (message: AssistantMessage) => ({
 
 const savedLimits = { limitsEnabled: true, maxRounds: 12, maxCalls: 24, maxExtensions: 0 }
 
-const baseHost = (roots = [{ label: 'repo', path: '/repo' }]) => ({
+const baseHost = (roots = [{ label: 'repo', path: '/repo', connectionId: 'local' }]) => ({
   cwd: roots[0].path,
-  resolvePath: (path: string) => ({ path, note: null }),
+  resolvePath: (path: string) => ({ path, location: { connectionId: 'local', path }, note: null }),
   roots,
   notify: () => undefined,
   ask: async () => ({}),
@@ -208,7 +208,7 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'find it',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,
@@ -266,7 +266,7 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'deep search',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits,
@@ -328,7 +328,7 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'read many files',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,
@@ -378,7 +378,7 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'read everything',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: { ...savedLimits, limitsEnabled: false },
@@ -406,7 +406,7 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'summarize',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,
@@ -435,7 +435,7 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'aborted',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,
@@ -478,7 +478,7 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'check files',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,
@@ -506,8 +506,8 @@ describe('subagent prompt stability and execution', () => {
     } as unknown as Models
 
     const roots = [
-      { label: 'frontend', path: '/ws/frontend' },
-      { label: 'backend', path: '/ws/backend' },
+      { label: 'frontend', path: '/ws/frontend', connectionId: 'local' },
+      { label: 'backend', path: '/ws/backend', connectionId: 'local' },
     ]
 
     await runExplore({
@@ -568,7 +568,7 @@ describe('subagent prompt stability and execution', () => {
 
     await runExplore({
       prompt: 'check',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,
@@ -622,7 +622,7 @@ describe('subagent prompt stability and execution', () => {
 
     await runExplore({
       prompt: 'check',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,
@@ -674,7 +674,7 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'parallel reads',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,
@@ -706,7 +706,7 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runWorker({
       prompt: 'update app',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,
@@ -740,7 +740,7 @@ describe('subagent prompt stability and execution', () => {
 
     const explored = await runExplore({
       prompt: 'long report',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,
@@ -753,7 +753,7 @@ describe('subagent prompt stability and execution', () => {
 
     const worked = await runWorker({
       prompt: 'long report',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,
@@ -777,7 +777,7 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'long report',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,
@@ -808,7 +808,7 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'long report',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
       limits: savedLimits,

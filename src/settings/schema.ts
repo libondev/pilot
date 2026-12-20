@@ -152,6 +152,8 @@ export const settings = {
   zoom: define(settingsKeys.appearance.zoom, z.literal(zoomPercents), 100),
   // Where a conversation without a folder of its own writes generated files; empty is downloads
   defaultWorkspaceDir: define(settingsKeys.workspace.defaultDir, z.string().max(4096), ''),
+  wslDistro: define(settingsKeys.workspace.wslDistro, z.string().max(200), ''),
+  wslPath: define(settingsKeys.workspace.wslPath, z.string().max(4096), ''),
   // A CSS font stack typed by the user; empty keeps the stack global.css falls back to
   uiFont: define(settingsKeys.appearance.uiFont, z.string().max(200), ''),
   codeFont: define(settingsKeys.appearance.codeFont, z.string().max(200), ''),

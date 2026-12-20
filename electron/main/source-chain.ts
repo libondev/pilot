@@ -1,28 +1,46 @@
+import type { ConnectionId, WorkspaceLocation } from '../../shared/workspace/connections.js'
+import { localConnectionId } from '../../shared/workspace/connections.js'
+
 type SourceLayer = 'workspace' | 'global' | 'imported' | 'builtin'
 
 type DiscoverySource = {
   path: string
   layer: SourceLayer
+  /** Absent means local. */
+  connectionId?: ConnectionId
   /** The workspace a folder belongs to; absent for global, imported and built-in folders. */
   workspace?: { id: string; name: string }
 }
 
-type LocalSource = {
+export type LocalSource = {
   path: string
+  connectionId?: ConnectionId
   workspace?: { id: string; name: string }
 }
 
 /** A workspace's own folders, in the order the workspaces were given. */
 export const workspaceSources = (
-  workspaces: readonly { id: string; name: string; roots: readonly string[] }[],
-  dirOf: (root: string) => string,
+  workspaces: readonly {
+    id: string
+    name: string
+    roots: readonly string[]
+    locations?: readonly WorkspaceLocation[]
+  }[],
+  dirOf: (root: WorkspaceLocation) => string,
 ): LocalSource[] =>
-  workspaces.flatMap((workspace) =>
-    workspace.roots.map((root) => ({
+  workspaces.flatMap((workspace) => {
+    const roots: readonly WorkspaceLocation[] = workspace.locations?.length
+      ? workspace.locations
+      : workspace.roots.map((path) => ({ connectionId: localConnectionId, path }))
+
+    return roots.map((root) => ({
       path: dirOf(root),
+      ...(root.connectionId && root.connectionId !== localConnectionId
+        ? { connectionId: root.connectionId }
+        : {}),
       workspace: { id: workspace.id, name: workspace.name },
-    })),
-  )
+    }))
+  })
 
 type FirstInput = {
   winner: 'first'

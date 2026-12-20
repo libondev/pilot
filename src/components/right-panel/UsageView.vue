@@ -343,22 +343,28 @@ onBeforeUnmount(() => {
               <h2 class="mbe-2 text-xs text-foreground-secondary">
                 {{ t('rightPanel.usage.activity') }}
               </h2>
-              <!-- The graph sizes itself; its tooltip is absolutely positioned and clipped by any scroll
-                   box, so the padding keeps a tooltip on the first row or the last column inside it. -->
-              <div class="overflow-x-auto scrollbar-none p-4 -m-4">
-                <PActiveGraph
-                  :key="graphKey"
-                  class="mx-auto w-fit"
-                  :data="activityData"
-                  :colors="graphColors"
-                  :legend="true"
-                  :transpose="false"
-                  :start-date="graphBounds.start"
-                  :end-date="graphBounds.end"
-                  @change="toggleDay"
-                >
-                  <template #tooltip="{ data }">{{ activityText(data.date) }}</template>
-                </PActiveGraph>
+
+              <div class="overflow-x-auto scrollbar-none">
+                <div class="mx-auto w-fit">
+                  <PTooltip position="top" trigger-selector="[data-date]" max-width="320">
+                    <PActiveGraph
+                      :key="graphKey"
+                      class="w-fit"
+                      :data="activityData"
+                      :colors="graphColors"
+                      :legend="true"
+                      :transpose="false"
+                      :tooltip="false"
+                      :start-date="graphBounds.start"
+                      :end-date="graphBounds.end"
+                      @change="toggleDay"
+                    />
+
+                    <template #content="{ activeTrigger }">
+                      {{ activeTrigger ? activityText(activeTrigger.dataset.date ?? '') : '' }}
+                    </template>
+                  </PTooltip>
+                </div>
               </div>
             </div>
           </section>

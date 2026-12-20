@@ -1,3 +1,4 @@
+import type { ConnectionId } from '../workspace/connections.js'
 import { randomUUID } from 'node:crypto'
 import { chatDatabase, transaction } from './chat-db.js'
 
@@ -9,7 +10,10 @@ import { chatDatabase, transaction } from './chat-db.js'
  */
 
 export type CheckpointFile = {
+  connectionId: ConnectionId
   path: string
+  /** POSIX permission bits of the file before the turn, when it existed. */
+  mode: number | null
   /** The content before the turn, or null when the file did not exist then. */
   beforeHash: string | null
   /** The content the turn left behind, or null when it could not be read back. */
@@ -50,12 +54,12 @@ export const insertCheckpoint = (input: CheckpointInput) =>
     )
 
     const file = db.prepare(
-      `insert into checkpoint_files (checkpoint_id, path, before_hash, after_hash)
-       values (?, ?, ?, ?)`,
+      `insert into checkpoint_files (checkpoint_id, connection_id, path, mode, before_hash, after_hash)
+       values (?, ?, ?, ?, ?, ?)`,
     )
 
     for (const entry of input.files) {
-      file.run(id, entry.path, entry.beforeHash, entry.afterHash)
+      file.run(id, entry.connectionId, entry.path, entry.mode, entry.beforeHash, entry.afterHash)
     }
   })
 
@@ -66,7 +70,8 @@ export const insertCheckpoint = (input: CheckpointInput) =>
 export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry[] => {
   const rows = chatDatabase()
     .prepare(
-      `select f.path, f.before_hash as beforeHash, f.after_hash as afterHash,
+      `select f.connection_id as connectionId, f.path, f.mode,
+              f.before_hash as beforeHash, f.after_hash as afterHash,
               c.seq, c.created_at as createdAt
          from checkpoints c
          join checkpoint_files f on f.checkpoint_id = c.id
@@ -74,7 +79,9 @@ export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry
         order by c.seq asc, c.created_at asc`,
     )
     .all(sessionId, seq) as {
+    connectionId: ConnectionId
     path: string
+    mode: number | null
     beforeHash: string | null
     afterHash: string | null
     seq: number
@@ -82,7 +89,9 @@ export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry
   }[]
 
   return rows.map((row) => ({
+    connectionId: row.connectionId,
     path: row.path,
+    mode: row.mode,
     beforeHash: row.beforeHash,
     afterHash: row.afterHash,
     seq: row.seq,

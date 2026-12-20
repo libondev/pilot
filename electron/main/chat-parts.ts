@@ -3,6 +3,7 @@ import type {
   ChatPart,
   ChatPicture,
   ChatSource,
+  ChatToolEnvironment,
   ChatToolPart,
 } from '../../shared/chat/chat.js'
 import type { ToolCall } from '@earendil-works/pi-ai'
@@ -147,12 +148,17 @@ export const withThinkingDuration = (parts: readonly ChatPart[], durationMs: num
 }
 
 /** A call the model made; its id is the provider's, which a replayed transcript must name. */
-export const withToolCall = (parts: readonly ChatPart[], call: ToolCall): Folded => {
+export const withToolCall = (
+  parts: readonly ChatPart[],
+  call: ToolCall,
+  environment?: ChatToolEnvironment,
+): Folded => {
   const added: ChatPart = {
     id: call.id,
     type: 'tool',
     name: call.name,
     input: JSON.stringify(call.arguments, null, 2),
+    ...(environment ? { environment } : {}),
   }
 
   return { parts: [...parts, added], added }

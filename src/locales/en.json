@@ -51,7 +51,7 @@
     "defaultWorkspace": "Default workspace",
     "defaultWorkspaceHint": "A chat with no folder of its own",
     "createWorkspace": "Create workspace",
-    "importWorkspaceFile": "Import workspace file",
+    "importWorkspaceFile": "Import workspace file…",
     "dropWorkspace": "Drop a folder or .code-workspace file to add a workspace",
     "dropFiles": "Drop images to attach, files or folders to mention",
     "newSession": "New chat",
@@ -346,7 +346,93 @@
       "stopFailed": "Could not stop the process: {message}"
     },
     "hookBlocked": "A hook blocked this message: {reason}",
-    "moreActions": "More actions"
+    "moreActions": "More actions",
+    "addWorkspace": "Add workspace",
+    "openFolder": "Open folder…",
+    "openWslFolder": "Open WSL folder…",
+    "environment": {
+      "windows": "Windows",
+      "macos": "macOS",
+      "linux": "Linux",
+      "wsl": "WSL · {distro}",
+      "ssh": "SSH · {host}",
+      "codespace": "Codespace · {name}"
+    },
+    "connection": {
+      "cannotConnect": "Cannot connect to {name}",
+      "retry": "Retry",
+      "dismiss": "Dismiss",
+      "reason": {
+        "connecting": "Connecting to {name}…",
+        "distroUnavailable": "{name} is not running",
+        "distroMissing": "WSL distribution {name} was not found",
+        "notInstalled": "WSL is not available",
+        "unreachable": "Cannot connect to {name}",
+        "authFailed": "SSH sign-in failed for {name}",
+        "hostKey": "Host key must be confirmed for {name}",
+        "sshNotInstalled": "OpenSSH is not available",
+        "codespaceStopped": "{name} is stopped",
+        "codespaceMissing": "Codespace {name} was not found",
+        "codespaceNotInstalled": "GitHub CLI (gh) is not available",
+        "codespaceAuthFailed": "GitHub CLI sign-in failed for {name}"
+      }
+    },
+    "wsl": {
+      "title": "Open WSL folder",
+      "distro": "Distribution",
+      "path": "Folder",
+      "selectDistro": "Select a distribution",
+      "pathPlaceholder": "~/project",
+      "noDistros": "No WSL distribution detected",
+      "pathMissing": "That folder does not exist",
+      "pathNotDirectory": "That path is not a folder",
+      "pathPermission": "Cannot read that folder",
+      "open": "Open",
+      "add": "Add",
+      "parent": "Parent folder",
+      "copyCommand": "Copy command"
+    },
+    "openSshFolder": "Open SSH folder…",
+    "ssh": {
+      "title": "Open SSH folder",
+      "connection": "Connection",
+      "newConnection": "New SSH connection",
+      "editConnection": "Edit connection",
+      "host": "Host",
+      "hostPlaceholder": "server.example.com",
+      "user": "User",
+      "port": "Port",
+      "auth": "Authentication",
+      "authAgent": "SSH agent / default keys",
+      "authKey": "Private key",
+      "authPassword": "Password",
+      "keyPath": "Key file",
+      "keyPathPlaceholder": "~/.ssh/id_ed25519",
+      "keyPassphrase": "Key passphrase",
+      "keyPassphrasePlaceholder": "Only for an encrypted key",
+      "password": "Password",
+      "passwordPlaceholder": "Stored encrypted on this computer",
+      "passwordKeepPlaceholder": "Leave empty to keep the saved password",
+      "passphraseKeepPlaceholder": "Leave empty to keep the saved passphrase",
+      "proxyCommand": "ProxyCommand",
+      "proxyPlaceholder": "ssh -W %h:%p bastion",
+      "connect": "Connect",
+      "hostKeyAction": "Confirm host key",
+      "hostKeyHint": "Only continue if these fingerprints match the server.",
+      "trustHostKey": "Trust and connect",
+      "browse": "Browse…"
+    },
+    "openCodespace": "Open Codespace…",
+    "codespace": {
+      "title": "Open Codespace",
+      "codespace": "Codespace",
+      "noCodespaces": "No codespaces found",
+      "noGh": "GitHub CLI (gh) is not installed",
+      "notAuthed": "GitHub CLI needs the codespace scope",
+      "authCommand": "gh auth refresh -s codespace",
+      "listFailed": "Could not load codespaces",
+      "start": "Start codespace"
+    }
   },
   "editor": {
     "search": {
@@ -371,7 +457,9 @@
       "compactionFailed": "The history could not be compacted. Nothing was changed.",
       "containerInvalid": "That workspace id is not valid.",
       "containerMissing": "That workspace no longer exists.",
+      "connectionMismatch": "A workspace can only hold folders from one connection.",
       "lastWorkspaceRoot": "A workspace needs at least one folder.",
+      "connectionMissing": "That connection no longer exists.",
       "editMissingPrompt": "That message is not a prompt, so it cannot be edited.",
       "imageFailed": "The image model could not draw that picture. Try again.",
       "imageMissing": "That image is no longer part of the conversation.",
@@ -392,7 +480,8 @@
       "sessionIdInvalid": "That chat id is not valid.",
       "storeFailed": "Pilot could not save that change. Try again; if it keeps happening, open the log from Settings.",
       "titleFailed": "The title could not be generated. Try again.",
-      "toolLimit": "This reply hit its tool budget with no continuations left, so it stopped."
+      "toolLimit": "This reply hit its tool budget with no continuations left, so it stopped.",
+      "connectionUnavailable": "Cannot connect to {name}, so nothing was sent. Retry once it is running."
     },
     "cli": {
       "entry": {
@@ -508,7 +597,8 @@
       "sourceNotFound": "No skill was found at that address. Check the repository name, the link or the local path.",
       "ssoBlocked": "HTTPS access to that source is blocked by the organization's SAML SSO. Re-authorize your GitHub credentials, or use its SSH address.",
       "unreadable": "The file for {name} could not be read, so nothing was sent.",
-      "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the skill."
+      "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the skill.",
+      "remoteUnsupported": "This skill action is not supported for remote workspaces yet."
     },
     "unknown": "Something went wrong. Try again; if it keeps happening, open the log from Settings.",
     "hooks": {

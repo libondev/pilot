@@ -19,6 +19,16 @@ Pilot is a desktop coding agent for Windows, macOS and Linux. Point it at a prov
 - **Bilingual.** English and 简体中文, following the system language by default.
 - **Lives in the tray.** Closing the window can leave a reply running in the background.
 
+## Remote workspaces
+
+Folders can also live behind WSL distributions, SSH hosts or GitHub Codespaces:
+
+- **WSL**: requires a WSL distribution on Windows; the helper runs inside that distribution.
+- **SSH**: uses the system OpenSSH client and confirms the host key before first use.
+- **Codespaces**: uses GitHub CLI (`gh`) authenticated with the `codespace` scope (`gh auth refresh -h github.com -s codespace`).
+- **Remote grep**: requires `ripgrep` (`rg`) on the remote environment's login-shell `PATH`; grep reports installation instructions when it is missing.
+- A packaged app needs neither Go nor WSL on the target machine to run (a WSL workspace still needs its distribution).
+
 ## Install
 
 Download the installer for your platform from [Releases](https://github.com/libondev/pilot/releases):
@@ -44,7 +54,7 @@ Conversations, settings and logs stay in `~/.config/pilot`. API keys live in the
 
 ## Development
 
-Requires Node `^22.18.0 || ^24.11.0 || >=26.0.0` (what Vite+ supports) and pnpm.
+Requires Node `^22.18.0 || ^24.11.0 || >=26.0.0` (what Vite+ supports) and pnpm. Running the app, tests, type checks and lint does not need Go.
 
 ```sh
 pnpm install
@@ -54,10 +64,22 @@ pnpm dev
 | command | what it does |
 | --- | --- |
 | `pnpm dev` | dev server + Electron |
-| `pnpm build` | type checks, bundles and a local installer in `release/<version>/` |
+| `pnpm build:helper` | compiles the remote Linux helpers and host askpass into `resources/remote-helper/` when sources changed or artifacts are missing |
+| `pnpm build:app` | validates existing helper artifacts, then bundles the app (`vp pack && vp build`) |
+| `pnpm build` | bundles and builds a local installer in `release/<version>/` after validating helper artifacts |
+| `pnpm release` | rebuilds helper artifacts, then builds and publishes the release installers |
 | `pnpm test` | unit tests |
 | `pnpm typecheck` | type checks only |
 | `pnpm exec vp check` | format, lint and typecheck (`--fix` writes) |
+
+### Remote helper binaries
+
+WSL, SSH and Codespaces workspaces use Go helper binaries from `resources/remote-helper/`: two static Linux helpers (amd64/arm64) plus a host-platform askpass executable. The directory is generated, gitignored and copied into packaged installers through `extraResources`; binaries and `manifest.json` are never committed. The manifest records the helper version, a hash of the Go sources and each target's digest.
+
+- Building or rebuilding them requires Go 1.22+ (`helper/go.mod`) via `pnpm build:helper`. It skips compilation when the manifest matches the current Go sources and binaries; pass `--force` or set `PILOT_FORCE_HELPER_BUILD=1` to force a rebuild. On Windows this uses host Go when available and otherwise falls back to Go inside a WSL distribution (`PILOT_WSL_DISTRO` selects the distro); macOS and Linux require Go on the host to rebuild.
+- `pnpm build:app` and `pnpm build` validate `manifest.json` and the host's helper files, then fail with instructions when artifacts are missing or stale, without invoking Go. `pnpm release` forces a helper rebuild. `pnpm dev`, `pnpm test`, `pnpm typecheck` and lint do not invoke Go.
+- Packaged apps already contain the binaries, so target machines do not need Go or WSL to run the app. To build a local patch on another machine without Go/WSL, copy the matching `resources/remote-helper/` folder (including `manifest.json`) from a build of the same helper sources and run `pnpm build:app`.
+- Changing helper code requires a version bump and rebuilt binaries (plus updated manifest) before packaging; see [AGENTS.md](AGENTS.md).
 
 Releases are tag-driven: `pnpm version patch` (or `minor`/`major`) and `git push --follow-tags` builds the installers on GitHub and publishes them to a Release.
 

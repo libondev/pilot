@@ -171,6 +171,8 @@ import {
 import { askUserName } from './tools/ask-user.js'
 import { agentToolSnapshot, declaredTools, resolveTools, toolLimits } from './tools/index.js'
 import { createPathResolver } from './tools/paths.js'
+import { hostEnvironmentOf } from './workspace/environment.js'
+import { workspacePathOptions } from './workspace/registry.js'
 
 /**
  * In-memory run state: claims, streamed parts and revisions. The store keeps the durable half.
@@ -244,6 +246,7 @@ const hookCtx = (
   runId,
   cwd,
   roots: roots.map((root) => root.path),
+  rootConnectionId: roots[0]?.connectionId,
   ...(effort ? { effort } : {}),
   onNotice: (notice: HookNotice) => broadcastToWindows(ipcChannels.hooks.notice, notice),
 })
@@ -260,7 +263,7 @@ const runCompaction = async (input: {
   trigger: 'auto' | 'manual'
   before: DispatchContext
   after: DispatchContext
-  request: () => CompactionInput
+  request: () => CompactionInput | Promise<CompactionInput>
 }): Promise<CompactionRun> => {
   const pre = await dispatch(
     'PreCompact',
@@ -272,7 +275,7 @@ const runCompaction = async (input: {
     return { kind: 'blocked', blocked: pre.blockReason, additionalContext: pre.additionalContext }
   }
 
-  const result = await compactContext(input.request())
+  const result = await compactContext(await input.request())
 
   if (result.status === 'compacted') {
     emitHookEvent(
@@ -736,11 +739,8 @@ const failureOf = (message: string | undefined, signal: AbortSignal): ProviderFa
 // of times per answer; writing less often would lose more than a sentence.
 
 /** Null for the built-in behaviour and for a file deleted since, which keeps a plain prompt as it was. */
-const agentOf = (session: ChatSession, roots: readonly NamedRoot[]): AgentRow | null =>
-  agentFor(
-    roots.map((root) => root.path),
-    session.agentId,
-  )
+const agentOf = (session: ChatSession, roots: readonly NamedRoot[]): Promise<AgentRow | null> =>
+  agentFor(roots, session.agentId)
 
 /** Its runtime resolves the key from the credential store; sending and compacting both need the pair. */
 const openModel = (session: ChatSession, providers: ModelProvider[], provider: ModelProvider) => {
@@ -765,7 +765,7 @@ const promptModelOf = (model: Model<Api>, provider: ModelProvider): PromptModel 
 })
 
 /** Everything the prompt is composed from, read fresh: a conversation frozen before this ran keeps its own. */
-const composePrompt = (
+const composePrompt = async (
   roots: readonly NamedRoot[],
   toolset: Toolset,
   agent: Agent | null,
@@ -776,8 +776,8 @@ const composePrompt = (
   buildSystemPrompt({
     blocks,
     roots,
-    instructions: instructionFiles(roots, agent, sessionId),
-    skills: skillsHint(roots, agent),
+    instructions: await instructionFiles(roots, agent, sessionId),
+    skills: await skillsHint(roots, agent),
     toolset,
     model,
     customPrompt: readCustomPrompt(),
@@ -796,13 +796,13 @@ const composePrompt = (
  * edited, say — throws that cache away and re-bills the whole conversation. An edit reaches the next
  * new conversation; `chat:refreshContext` is how a user asks for it in the open one.
  */
-const promptFor = (
+const promptFor = async (
   session: ChatSession,
   roots: readonly NamedRoot[],
   toolset: Toolset,
   agent: Agent | null,
   model: PromptModel,
-) => {
+): Promise<string> => {
   // Read once and reused: the stamp catches an edited packaged block without bumping a version number
   const blocks = readPromptBlocks()
   const frozen = readSessionSystemPrompt(session.id)
@@ -819,7 +819,7 @@ const promptFor = (
     }
   }
 
-  const prompt = composePrompt(roots, toolset, agent, model, session.id, blocks)
+  const prompt = await composePrompt(roots, toolset, agent, model, session.id, blocks)
 
   try {
     // The stale path lands here too: the row is overwritten, so the next turn reads the new text
@@ -1362,7 +1362,7 @@ const executeRun = async (
 
     // Resolved before the tool host: the explore sub-agent and the advisor read the agent's own
     // instructions too, so a conversation does not change its rules when it delegates.
-    const agent = agentOf(session, roots)
+    const agent = await agentOf(session, roots)
     const profile = agent?.profile ?? null
     // Once per session per process: what it injects is read back from the transcript, so a per-turn
     // dispatch would only stack the same text again
@@ -1418,7 +1418,7 @@ const executeRun = async (
       cwd,
       sessionId: id,
       env: () => readHookEnv(id),
-      resolvePath: createPathResolver(roots),
+      resolvePath: createPathResolver(roots, workspacePathOptions()),
       roots,
       notify: () => emitState(session),
       ask: (questions) => askUser(session.id, questions, controller.signal, notifyPause),
@@ -1718,12 +1718,12 @@ const executeRun = async (
       byName.set(name, tool)
     }
 
-    const prompt = promptFor(session, roots, toolset, agent, promptModelOf(model, provider))
+    const prompt = await promptFor(session, roots, toolset, agent, promptModelOf(model, provider))
     const fixed: FixedTokens = {
       systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(tools),
     }
-    fixedPromptTokens = { ...fixed, skills: estimateSkillsTokens(roots, agent) }
+    fixedPromptTokens = { ...fixed, skills: await estimateSkillsTokens(roots, agent) }
 
     const budget = contextBudgetOf(model.contextWindow, model.maxTokens)
 
@@ -2121,7 +2121,13 @@ const executeRun = async (
         if (event.type === 'toolcall_end') {
           closeThinking()
 
-          commit(withToolCall(parts, event.toolCall))
+          commit(
+            withToolCall(
+              parts,
+              event.toolCall,
+              event.toolCall.name === 'bash' ? hostEnvironmentOf(host) : undefined,
+            ),
+          )
           calls.push(event.toolCall)
 
           continue
@@ -2564,7 +2570,7 @@ const executeRun = async (
   let changed: ChatFileChange[] = []
 
   try {
-    changed = commitTurn(turn, checkpointWindow)
+    changed = await commitTurn(turn, checkpointWindow)
   } catch (checkpointError) {
     logError('chat', 'failed to store the checkpoint', checkpointError)
   }
@@ -2761,12 +2767,13 @@ export const compactChatSession = async (
       runId: '',
       cwd: roots[0].path,
       roots: roots.map((root) => root.path),
+      rootConnectionId: roots[0]?.connectionId,
     }
     const outcome = await runCompaction({
       trigger: 'manual',
       before: ctx,
       after: { ...ctx, onNotice: (notice) => logInfo('hooks', notice.message) },
-      request: () => {
+      request: async () => {
         const toolset = declaredTools(
           roots,
           readSessionToolNames(session.id) ?? undefined,
@@ -2775,13 +2782,13 @@ export const compactChatSession = async (
         // Not stored: the following run builds the same text, and this one sends no prompt
         const prompt =
           readSessionSystemPrompt(session.id) ??
-          composePrompt(
+          (await composePrompt(
             roots,
             toolset,
-            agentOf(session, roots),
+            await agentOf(session, roots),
             promptModelOf(model, provider),
             session.id,
-          )
+          ))
         const fixed: FixedTokens = {
           systemPrompt: estimateTextTokens(prompt),
           tools: estimateToolsTokens(toolset.tools),

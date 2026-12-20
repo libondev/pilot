@@ -3,6 +3,7 @@ import type { ChatModelRef } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
+import type { WorkspaceLocation } from '../../../shared/workspace/connections.js'
 import type { ActionContext, ActionMessage, AppAction } from '../../actions/types.js'
 import type { ClipboardImages } from '../../composables/chat/attachments.js'
 import type { ChatAttachment } from '../../composables/chat/session.js'
@@ -357,22 +358,33 @@ const onComposerKeydown = (event: KeyboardEvent) => {
   }
 }
 
-const { rows: chatCommands, read: loadChatCommands } = createScopedList<CommandTemplate>(
-  (roots) => api?.commands.list([...roots]) ?? Promise.resolve([]),
-)
-const { rows: chatSkills, read: loadChatSkills } = createScopedList<SkillRow>(
-  (roots) => api?.skills.list([{ id: '', name: '', roots: [...roots] }]) ?? Promise.resolve([]),
+const { rows: chatCommands, read: loadChatCommands } = createScopedList<
+  CommandTemplate,
+  readonly WorkspaceLocation[]
+>((roots) => api?.commands.list(roots) ?? Promise.resolve([]))
+const { rows: chatSkills, read: loadChatSkills } = createScopedList<
+  SkillRow,
+  readonly WorkspaceLocation[]
+>(
+  (roots) =>
+    api?.skills.list([
+      { id: '', name: '', roots: roots.map((root) => root.path), locations: [...roots] },
+    ]) ?? Promise.resolve([]),
 )
 
 const containerRoots = computed(() => containerRootsOf(activeChat.value?.session.containerId))
 
+const rootLocations = computed(() =>
+  containerRoots.value.map((root) => ({ connectionId: root.connectionId, path: root.path })),
+)
+
 const rootPaths = computed(() => containerRoots.value.map((root) => root.path))
 
 watch(
-  () => rootPaths.value.join('\n'),
+  () => rootLocations.value.map((root) => `${root.connectionId}\0${root.path}`).join('\n'),
   () => {
-    void loadChatCommands(rootPaths.value)
-    void loadChatSkills(rootPaths.value)
+    void loadChatCommands(rootLocations.value)
+    void loadChatSkills(rootLocations.value)
   },
   { immediate: true },
 )
@@ -703,9 +715,13 @@ const fileOption = (file: MentionFile, range = ''): ListOption => {
 
 const searchFiles = (query: string, range = ''): Promise<ListOptions> =>
   withApi(
-    (client) => client.files.search([...containerRoots.value], query),
+    (client) =>
+      client.files.search(
+        containerRoots.value.map((root) => ({ ...root })),
+        query,
+      ),
     [],
-    () => undefined,
+    (cause) => api?.log.error('files:search failed', String(cause)),
   ).then((rows) => rows.map((row) => fileOption(row, range)))
 
 const composerHint = computed(() =>

@@ -17,6 +17,7 @@ import {
 } from '../../../shared/tools/tool-catalog.js'
 import { readToolLimit, readToolLimitsEnabled } from '../../../shared/tools/tool-limits.js'
 import { currentSettings } from '../settings-store.js'
+import { workspacePathOptions } from '../workspace/registry.js'
 import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
 import { createToolSearchModule, toolSearchName, type SearchableTool } from './tool-search.js'
@@ -306,7 +307,7 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
 /** A host for the callers that only need declarations: nothing may ask or notify through it. */
 const declarationHost = (roots: readonly NamedRoot[]): ToolHost => ({
   cwd: roots[0]?.path ?? process.cwd(),
-  resolvePath: createPathResolver(roots),
+  resolvePath: createPathResolver(roots, workspacePathOptions()),
   roots,
   notify: () => undefined,
   ask: () => {

@@ -73,8 +73,8 @@ describe('buildSystemPrompt', () => {
 
   it('tells a multi-folder workspace where bash starts', () => {
     const text = prompt('inherit', '', baseToolset, [
-      { label: 'frontend', path: '/work/frontend' },
-      { label: 'backend', path: '/work/backend' },
+      { label: 'frontend', path: '/work/frontend', connectionId: 'local' },
+      { label: 'backend', path: '/work/backend', connectionId: 'local' },
     ])
 
     expect(text).toContain('bash starts in the primary folder')

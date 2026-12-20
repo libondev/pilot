@@ -9,13 +9,15 @@ import { arch, homedir, platform } from 'node:os'
 import { join, sep } from 'node:path'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { dataDir } from '../../shared/storage/json-file.js'
+import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { builtinSystemPromptDir } from './builtin-assets.js'
 import { currentSettings } from './settings-store.js'
 import { windowsShellConfig } from './tools/bash-windows.js'
+import { readWorkspaceConnection } from './workspace/registry.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-const systemPromptVersion = 11
+const systemPromptVersion = 12
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -86,7 +88,26 @@ export const shellPathHint = (gitBash: boolean) =>
     : ''
 
 /** Exported because sub-agents share the same OS and path conventions in their own prompts. */
-export const environmentHint = () => {
+export const environmentHint = (roots: readonly NamedRoot[] = []) => {
+  const connectionId = roots[0]?.connectionId
+
+  if (connectionId && !isLocalConnectionId(connectionId)) {
+    const connection = readWorkspaceConnection(connectionId)
+    const label =
+      connection?.kind === 'wsl'
+        ? `WSL (${connection.distro})`
+        : (connection?.name ?? 'a remote host')
+
+    return tag(
+      'environment',
+      [
+        `You run on Linux inside ${label}; paths use "/" and are POSIX.`,
+        'Tools and shell commands run in that remote environment, not on the host machine.',
+        'Answer in the language the user writes in.',
+      ].join(' '),
+    )
+  }
+
   const shell = windowsShellConfig()
 
   return tag(
@@ -284,7 +305,7 @@ export const buildSystemPrompt = (input: {
   if (input.agent?.instructionScope === 'isolated') {
     return [
       input.agent.prompt.trim(),
-      environmentHint(),
+      environmentHint(input.roots),
       contextHint(input.model),
       priorityHint(),
       dataBoundaryHint(),
@@ -299,7 +320,7 @@ export const buildSystemPrompt = (input: {
 
   return [
     tag('identity', input.blocks.identity),
-    environmentHint(),
+    environmentHint(input.roots),
     contextHint(input.model),
     priorityHint(),
     dataBoundaryHint(),

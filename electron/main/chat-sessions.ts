@@ -29,7 +29,7 @@ import { cleanupSessionResources } from '@earendil-works/pi-ai/session-resources
 import { ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
-import { basename } from 'node:path'
+import { basename, posix } from 'node:path'
 import { isAgentId } from '../../shared/agents/profile.js'
 import { reclaimSpace } from '../../shared/chat/chat-db.js'
 import {
@@ -88,6 +88,7 @@ import {
 import { readDraftImages, writeDraftImages } from '../../shared/chat/draft-images.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
+import { fileNameOf } from '../../shared/core/file-name.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { isBase64 } from '../../shared/core/image-bytes.js'
 import { redactSecrets } from '../../shared/core/redact.js'
@@ -98,6 +99,11 @@ import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
 import { generateImageParamsOf } from '../../shared/tools/generate-image-params.js'
 import { pictureToolOf } from '../../shared/tools/generate-image.js'
+import {
+  isLocalConnectionId,
+  localConnectionId,
+  type WorkspaceLocation,
+} from '../../shared/workspace/connections.js'
 import { agentFor } from './agents.js'
 import { stopSessionBackground } from './background/registry.js'
 import { closeTabsOfSession, pushState } from './browser/index.js'
@@ -152,6 +158,12 @@ import { forgetInstructionAnnouncements } from './instructions.js'
 import { logError, logInfo, logWarn } from './log.js'
 import { promptSkills } from './system-prompt.js'
 import { createPathResolver } from './tools/paths.js'
+import {
+  ensureWorkspaceConnection,
+  readWorkspaceConnection,
+  subscribeConnectionStates,
+  workspaceConnectionState,
+} from './workspace/registry.js'
 
 /**
  * The IPC surface of the chat: one handler per channel, validating its input and calling the store or
@@ -306,14 +318,13 @@ const asText = (value: unknown, field: string) => {
 }
 
 /** An agent id from the window, valid only while that file is visible from the conversation's folders. */
-const asAgentId = (value: unknown, roots: readonly NamedRoot[]): string | null =>
-  isAgentId(value) &&
-  agentFor(
-    roots.map((root) => root.path),
-    value,
-  )
-    ? value
-    : null
+const asAgentId = async (value: unknown, roots: readonly NamedRoot[]): Promise<string | null> => {
+  if (!isAgentId(value)) {
+    return null
+  }
+
+  return (await agentFor(roots, value)) ? value : null
+}
 
 const asPrompt = (value: unknown, withImages: boolean) => {
   if (typeof value !== 'string' || (!value.trim() && !withImages)) {
@@ -453,7 +464,14 @@ const containerFromPath = (kind: 'folder' | 'workspace', target: string): ChatCo
       ? addChatContainer({
           kind: 'folder',
           name: basename(target) || target,
-          roots: [{ path: canonicalPath(target), name: null }],
+          roots: [
+            {
+              id: randomUUID(),
+              connectionId: localConnectionId,
+              path: canonicalPath(target),
+              name: null,
+            },
+          ],
           file: null,
         })
       : addChatContainer({
@@ -537,13 +555,120 @@ const addContainerRoot = async (value: unknown): Promise<ChatContainer | null> =
   try {
     const added = canonicalPath(picked)
     const before = listChatContainers().find((entry) => entry.id === id)?.roots.length ?? 0
-    container = addChatContainerRoot(id, { path: added, name: null })
+    container = addChatContainerRoot(id, {
+      id: randomUUID(),
+      connectionId: localConnectionId,
+      path: added,
+      name: null,
+    })
 
     if (container.roots.length > before) {
       emitHookEvent(
         'DirectoryAdded',
         { hook_event_name: 'DirectoryAdded', source: 'workspace_add', path: added },
         { cwd: added, roots: container.roots.map((root) => root.path) },
+      )
+    }
+  } catch (error) {
+    throw failedFrom(error)
+  }
+
+  broadcastContainers()
+
+  return container
+}
+
+const parseLocation = (value: unknown): WorkspaceLocation => {
+  if (!isRecord(value)) {
+    throw invalidRequest('workspace location')
+  }
+
+  const connectionId = typeof value.connectionId === 'string' ? value.connectionId.trim() : ''
+  const path = typeof value.path === 'string' ? value.path.trim() : ''
+
+  if (!connectionId || !path) {
+    throw invalidRequest('workspace location')
+  }
+
+  return { connectionId, path }
+}
+
+/** A local folder must exist and resolves through symlinks; a remote path is POSIX and stays as given. */
+const resolvedLocation = (location: WorkspaceLocation): WorkspaceLocation => {
+  if (!readWorkspaceConnection(location.connectionId)) {
+    throw new AppError('chat.connectionMissing')
+  }
+
+  if (isLocalConnectionId(location.connectionId)) {
+    const target = canonicalPath(location.path)
+    let isDirectory = false
+
+    try {
+      isDirectory = statSync(target).isDirectory()
+    } catch {
+      isDirectory = false
+    }
+
+    if (!isDirectory) {
+      throw invalidRequest('workspace folder')
+    }
+
+    return { connectionId: location.connectionId, path: target }
+  }
+
+  if (!posix.isAbsolute(location.path)) {
+    throw invalidRequest('workspace path')
+  }
+
+  return { connectionId: location.connectionId, path: posix.normalize(location.path) }
+}
+
+const containerFromLocation = (request: unknown): ChatContainer => {
+  if (!isRecord(request) || request.kind !== 'folder') {
+    throw invalidRequest('container kind')
+  }
+
+  const location = resolvedLocation(parseLocation(request))
+  const container = addChatContainer({
+    kind: 'folder',
+    name: isLocalConnectionId(location.connectionId)
+      ? basename(location.path) || location.path
+      : fileNameOf(location.path) || location.path,
+    roots: [
+      { id: randomUUID(), connectionId: location.connectionId, path: location.path, name: null },
+    ],
+    file: null,
+  })
+
+  broadcastContainers()
+  emitHookEvent(
+    'DirectoryAdded',
+    { hook_event_name: 'DirectoryAdded', source: 'workspace_add', path: location.path },
+    { cwd: location.path, roots: container.roots.map((root) => root.path) },
+  )
+
+  return container
+}
+
+const addContainerRootByLocation = (idValue: unknown, locationValue: unknown): ChatContainer => {
+  const id = asId(idValue, 'container id')
+  const location = resolvedLocation(parseLocation(locationValue))
+  const before = listChatContainers().find((entry) => entry.id === id)?.roots.length ?? 0
+  let container: ChatContainer
+
+  try {
+    container = addChatContainerRoot(id, {
+      id: randomUUID(),
+      connectionId: location.connectionId,
+      path: location.path,
+      name: null,
+    })
+
+    if (container.roots.length > before) {
+      emitHookEvent(
+        'DirectoryAdded',
+        { hook_event_name: 'DirectoryAdded', source: 'workspace_add', path: location.path },
+        { cwd: location.path, roots: container.roots.map((root) => root.path) },
       )
     }
   } catch (error) {
@@ -761,6 +886,7 @@ const submitHooks = async (id: string, prompt: string): Promise<string> => {
       runId: '',
       cwd,
       roots: roots.map((root) => root.path),
+      rootConnectionId: roots[0]?.connectionId,
       ...(session?.effort ? { effort: session.effort } : {}),
       onNotice: (notice) => logInfo('hooks', notice.message),
     },
@@ -777,6 +903,36 @@ const submitHooks = async (id: string, prompt: string): Promise<string> => {
   return outcome.additionalContext.join('\n\n')
 }
 
+const assertWorkspaceConnection = async (containerId: string): Promise<void> => {
+  const roots = workspaceRootsOf(containerId)
+  const remoteRoot = roots.find((root) => !isLocalConnectionId(root.connectionId))
+
+  if (!remoteRoot) {
+    return
+  }
+
+  const connection = readWorkspaceConnection(remoteRoot.connectionId)
+
+  if (!connection) {
+    throw new AppError('chat.connectionMissing')
+  }
+
+  const name = connection.kind === 'wsl' ? connection.distro : connection.name
+  let state = workspaceConnectionState(remoteRoot.connectionId)
+
+  if (state.state === 'unavailable') {
+    throw new AppError('chat.connectionUnavailable', { name })
+  }
+
+  if (state.state !== 'ready') {
+    state = await ensureWorkspaceConnection(remoteRoot.connectionId)
+
+    if (state.state !== 'ready') {
+      throw new AppError('chat.connectionUnavailable', { name })
+    }
+  }
+}
+
 const send = async (
   id: string,
   text: unknown,
@@ -787,6 +943,9 @@ const send = async (
 
   return withRunClaim(id, async (run) => {
     const session = load(id)
+
+    await assertWorkspaceConnection(session.containerId)
+
     const hookContext = await submitHooks(id, body)
 
     if (hookContext) {
@@ -971,11 +1130,13 @@ const start = async (
   const { attached, body, shown } = readPrompt(text, images, display)
   const roots = workspaceRootsOf(containerId)
   // A file deleted between the pick and the send falls back to the built-in behaviour
-  const agent = asAgentId(agentId, roots)
+  const agent = await asAgentId(agentId, roots)
 
   if (readSession(id)) {
     return send(id, body, attached, shown)
   }
+
+  await assertWorkspaceConnection(containerId)
 
   return withRunClaim(id, async (run) => {
     const hookContext = await submitHooks(id, body)
@@ -1129,6 +1290,8 @@ const editResend = async (
 
   const session = load(id)
 
+  await assertWorkspaceConnection(session.containerId)
+
   return withRunClaim(id, async (run) =>
     beginClaimedRun({
       id,
@@ -1155,19 +1318,19 @@ const editResend = async (
  * The two halves are independent: files back while reading on, or messages cut with the disk untouched.
  * Files are restored first, so a failed restore cannot lose messages while the broken work stays.
  */
-const rollback = (
+const rollback = async (
   id: string,
   messageId: string,
   restore: unknown,
   confirmation?: string,
-): ChatRollbackOutcome => {
+): Promise<ChatRollbackOutcome> => {
   if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
 
   const mode: ChatRollbackRestore =
     restore === 'code' || restore === 'both' ? restore : 'conversation'
-  const plan = planRollback(id, messageId)
+  const plan = await planRollback(id, messageId)
 
   if (!plan) {
     throw new AppError('chat.rollbackMissingPrompt')
@@ -1176,7 +1339,7 @@ const rollback = (
   const applied =
     mode === 'conversation'
       ? { restored: 0, deleted: 0, failed: [] }
-      : applyRollback(plan, confirmation)
+      : await applyRollback(plan, confirmation)
 
   if (mode !== 'code' && applied.failed.length === 0) {
     try {
@@ -1198,8 +1361,11 @@ const rollback = (
   return { state: stateOf(next), ...applied }
 }
 
-const rollbackPreview = (id: string, messageId: string): ChatRollbackPreview | null => {
-  const plan = planRollback(id, messageId)
+const rollbackPreview = async (
+  id: string,
+  messageId: string,
+): Promise<ChatRollbackPreview | null> => {
+  const plan = await planRollback(id, messageId)
 
   return plan
     ? {
@@ -1242,6 +1408,7 @@ const setModel = async (id: string, ref: ChatModelRef): Promise<ChatSessionState
       runId: '',
       cwd: roots[0].path,
       roots: roots.map((root) => root.path),
+      rootConnectionId: roots[0]?.connectionId,
       ...(session.effort ? { effort: session.effort } : {}),
     },
   )
@@ -1415,6 +1582,10 @@ const importChat = async (fallbackTitle: unknown): Promise<string | null> => {
 }
 
 export const registerChatSessions = () => {
+  subscribeConnectionStates(() => {
+    broadcastContainers()
+  })
+
   setQueueDrain((id) => void drainSessionQueue(id))
 
   // Before any window exists: a lease left open by a dead process becomes an interrupted reply, so the
@@ -1456,6 +1627,15 @@ export const registerChatSessions = () => {
   )
 
   ipcMain.handle(ipcChannels.chat.addContainerRoot, (_event, id: unknown) => addContainerRoot(id))
+
+  ipcMain.handle(ipcChannels.chat.addContainerByLocation, (_event, request: unknown) =>
+    containerFromLocation(request),
+  )
+
+  ipcMain.handle(
+    ipcChannels.chat.addContainerRootByLocation,
+    (_event, id: unknown, location: unknown) => addContainerRootByLocation(id, location),
+  )
 
   ipcMain.handle(ipcChannels.chat.removeContainerRoot, (_event, id: unknown, index: unknown) =>
     removeContainerRoot(id, index),

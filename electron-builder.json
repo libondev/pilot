@@ -27,6 +27,10 @@
     {
       "from": "build/icons",
       "to": "icons"
+    },
+    {
+      "from": "resources/remote-helper",
+      "to": "remote-helper"
     }
   ],
   "mac": {

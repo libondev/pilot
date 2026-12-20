@@ -85,6 +85,17 @@ import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
 import type { WebFetchProviderId } from '../../shared/tools/web-fetch.js'
 import type { WebSearchProviderId } from '../../shared/tools/web-search.js'
+import type {
+  AddContainerByLocationRequest,
+  CodespaceListing,
+  CodespaceTarget,
+  ConnectionOverview,
+  RemoteDirectoryResult,
+  SaveSshConnectionRequest,
+  SshHostKeyInfo,
+  WorkspaceLocation,
+  WslDistroListing,
+} from '../../shared/workspace/connections.js'
 import { ipcRenderer, contextBridge, webUtils, type IpcRendererEvent } from 'electron'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 
@@ -134,6 +145,26 @@ const api: ElectronApi = {
     status: () => invoke<boolean>(ipcChannels.cli.status),
     install: () => invoke<void>(ipcChannels.cli.install),
     uninstall: () => invoke<void>(ipcChannels.cli.uninstall),
+  },
+  connections: {
+    list: () => invoke<ConnectionOverview[]>(ipcChannels.connections.list),
+    onChange: (callback: (overviews: ConnectionOverview[]) => void) =>
+      subscribe(ipcChannels.connections.changed, callback),
+    distros: () => invoke<WslDistroListing>(ipcChannels.connections.distros),
+    ensure: (id: string) => invoke<ConnectionOverview>(ipcChannels.connections.ensure, id),
+    ensureWsl: (distro: string) =>
+      invoke<ConnectionOverview>(ipcChannels.connections.ensureWsl, distro),
+    codespaces: () => invoke<CodespaceListing>(ipcChannels.connections.codespaces),
+    ensureCodespace: (target: CodespaceTarget) =>
+      invoke<ConnectionOverview>(ipcChannels.connections.ensureCodespace, target),
+    startCodespace: (id: string) => invoke<void>(ipcChannels.connections.startCodespace, id),
+    saveSsh: (request: SaveSshConnectionRequest) =>
+      invoke<ConnectionOverview>(ipcChannels.connections.saveSsh, request),
+    sshHostKey: (id: string) => invoke<SshHostKeyInfo>(ipcChannels.connections.sshHostKey, id),
+    trustSshHost: (id: string) => invoke<void>(ipcChannels.connections.trustSshHost, id),
+    pickKey: () => invoke<string>(ipcChannels.connections.pickKey),
+    listDirs: (location: WorkspaceLocation) =>
+      invoke<RemoteDirectoryResult>(ipcChannels.connections.listDirs, location),
   },
   settings: {
     get: () => invoke<FileState<Settings>>(ipcChannels.settings.get),
@@ -226,7 +257,8 @@ const api: ElectronApi = {
     onChange: (callback: () => void) => subscribe(ipcChannels.agents.changed, callback),
   },
   commands: {
-    list: (roots: string[]) => invoke<CommandTemplate[]>(ipcChannels.commands.list, roots),
+    list: (roots: readonly WorkspaceLocation[]) =>
+      invoke<CommandTemplate[]>(ipcChannels.commands.list, roots),
     all: (workspaces: SettingsWorkspace[]) =>
       invoke<CommandRow[]>(ipcChannels.commands.all, workspaces),
     pick: () => invoke<string[]>(ipcChannels.commands.pick),
@@ -279,8 +311,12 @@ const api: ElectronApi = {
       invoke<ChatContainer | null>(ipcChannels.chat.addContainer, kind),
     addContainerPath: (path: string) =>
       invoke<ChatContainer | null>(ipcChannels.chat.addContainerPath, path),
+    addContainerByLocation: (request: AddContainerByLocationRequest) =>
+      invoke<ChatContainer>(ipcChannels.chat.addContainerByLocation, request),
     addContainerRoot: (id: string) =>
       invoke<ChatContainer | null>(ipcChannels.chat.addContainerRoot, id),
+    addContainerRootByLocation: (id: string, location: WorkspaceLocation) =>
+      invoke<ChatContainer>(ipcChannels.chat.addContainerRootByLocation, id, location),
     removeContainerRoot: (id: string, index: number) =>
       invoke<ChatContainer>(ipcChannels.chat.removeContainerRoot, id, index),
     removeContainer: (id: string) => invoke<void>(ipcChannels.chat.removeContainer, id),

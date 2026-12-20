@@ -51,7 +51,7 @@
     "defaultWorkspace": "默认工作区",
     "defaultWorkspaceHint": "不属于任何文件夹的对话",
     "createWorkspace": "创建工作区",
-    "importWorkspaceFile": "导入工作区文件",
+    "importWorkspaceFile": "导入工作区文件…",
     "dropWorkspace": "拖入文件夹或 .code-workspace 文件以添加工作区",
     "dropFiles": "拖入图片添加附件，拖入文件或文件夹以提及",
     "newSession": "新建对话",
@@ -346,7 +346,93 @@
       "stopFailed": "停止失败：{message}"
     },
     "hookBlocked": "hook 阻止了这条消息：{reason}",
-    "moreActions": "更多操作"
+    "moreActions": "更多操作",
+    "addWorkspace": "添加工作区",
+    "openFolder": "打开文件夹…",
+    "openWslFolder": "打开 WSL 文件夹…",
+    "environment": {
+      "windows": "Windows",
+      "macos": "macOS",
+      "linux": "Linux",
+      "wsl": "WSL · {distro}",
+      "ssh": "SSH · {host}",
+      "codespace": "Codespace · {name}"
+    },
+    "connection": {
+      "cannotConnect": "无法连接 {name}",
+      "retry": "重试",
+      "dismiss": "关闭",
+      "reason": {
+        "connecting": "正在连接 {name}…",
+        "distroUnavailable": "{name} 未运行",
+        "distroMissing": "找不到 WSL 发行版 {name}",
+        "notInstalled": "未检测到 WSL",
+        "unreachable": "无法连接 {name}",
+        "authFailed": "无法登录 {name}",
+        "hostKey": "需要确认 {name} 的主机密钥",
+        "sshNotInstalled": "未安装 OpenSSH",
+        "codespaceStopped": "{name} 已停止",
+        "codespaceMissing": "未找到 Codespace {name}",
+        "codespaceNotInstalled": "未安装 GitHub CLI（gh）",
+        "codespaceAuthFailed": "GitHub CLI 登录失败：{name}"
+      }
+    },
+    "wsl": {
+      "title": "打开 WSL 文件夹",
+      "distro": "发行版",
+      "path": "文件夹",
+      "selectDistro": "选择发行版",
+      "pathPlaceholder": "~/project",
+      "noDistros": "未检测到 WSL 发行版",
+      "pathMissing": "该文件夹不存在",
+      "pathNotDirectory": "该路径不是文件夹",
+      "pathPermission": "无法读取该文件夹",
+      "open": "打开",
+      "add": "添加",
+      "parent": "上级文件夹",
+      "copyCommand": "复制命令"
+    },
+    "openSshFolder": "打开 SSH 文件夹…",
+    "ssh": {
+      "title": "打开 SSH 文件夹",
+      "connection": "连接",
+      "newConnection": "新建 SSH 连接",
+      "editConnection": "编辑连接",
+      "host": "主机",
+      "hostPlaceholder": "server.example.com",
+      "user": "用户名",
+      "port": "端口",
+      "auth": "认证方式",
+      "authAgent": "SSH Agent / 默认密钥",
+      "authKey": "私钥文件",
+      "authPassword": "密码",
+      "keyPath": "密钥文件",
+      "keyPathPlaceholder": "~/.ssh/id_ed25519",
+      "keyPassphrase": "密钥口令",
+      "keyPassphrasePlaceholder": "仅加密密钥需要",
+      "password": "密码",
+      "passwordPlaceholder": "加密保存在本机",
+      "passwordKeepPlaceholder": "留空则保留已保存的密码",
+      "passphraseKeepPlaceholder": "留空则保留已保存的口令",
+      "proxyCommand": "ProxyCommand",
+      "proxyPlaceholder": "ssh -W %h:%p bastion",
+      "connect": "连接",
+      "hostKeyAction": "确认主机密钥",
+      "hostKeyHint": "仅在以下指纹与服务器一致时继续。",
+      "trustHostKey": "信任并连接",
+      "browse": "浏览…"
+    },
+    "openCodespace": "打开 Codespace…",
+    "codespace": {
+      "title": "打开 Codespace",
+      "codespace": "Codespace",
+      "noCodespaces": "没有可用的 Codespace",
+      "noGh": "未安装 GitHub CLI（gh）",
+      "notAuthed": "GitHub CLI 需要 codespace 权限",
+      "authCommand": "gh auth refresh -s codespace",
+      "listFailed": "无法加载 Codespace 列表",
+      "start": "启动 Codespace"
+    }
   },
   "editor": {
     "search": {
@@ -371,7 +457,9 @@
       "compactionFailed": "历史压缩失败，未做任何改动",
       "containerInvalid": "工作区 ID 无效",
       "containerMissing": "这个工作区已不存在",
+      "connectionMismatch": "一个工作区只能包含同一个连接下的文件夹",
       "lastWorkspaceRoot": "工作区至少需要保留一个文件夹",
+      "connectionMissing": "该连接不存在",
       "editMissingPrompt": "这条消息不是提问，无法编辑重发",
       "imageFailed": "图片模型没能画出这张图，请重试",
       "imageMissing": "这张图片已不在对话里了",
@@ -392,7 +480,8 @@
       "sessionIdInvalid": "对话 ID 无效",
       "storeFailed": "Pilot 无法保存这次改动。请重试；如果反复出现，请从设置里打开日志",
       "titleFailed": "标题生成失败，请重试",
-      "toolLimit": "本次回复用尽工具预算且没有继续次数，已停止"
+      "toolLimit": "本次回复用尽工具预算且没有继续次数，已停止",
+      "connectionUnavailable": "无法连接 {name}，消息未发送；恢复后重试"
     },
     "cli": {
       "entry": {
@@ -508,7 +597,8 @@
       "sourceNotFound": "没有从该地址找到技能。请检查仓库名、链接或本地路径",
       "ssoBlocked": "该来源所在组织启用了 SAML SSO，HTTPS 访问被拒绝。请重新授权 GitHub 凭据，或改用 SSH 地址",
       "unreadable": "无法读取 {name} 的文件，消息没有发送",
-      "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入技能"
+      "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入技能",
+      "remoteUnsupported": "暂不支持对远程工作区执行此技能操作"
     },
     "unknown": "出了点问题。请重试；如果反复出现，请从设置里打开日志",
     "hooks": {

@@ -52,6 +52,7 @@ declare module 'vue' {
     ChatView: typeof import('./../components/chat/ChatView.vue')['default']
     ChatWorkspaceSelect: typeof import('./../components/chat/ChatWorkspaceSelect.vue')['default']
     CodeEditor: typeof import('./../components/editor/CodeEditor.vue')['default']
+    CodespaceFolderDialog: typeof import('./../components/layout/CodespaceFolderDialog.vue')['default']
     CommandsSection: typeof import('./../components/settings/CommandsSection.vue')['default']
     ContextView: typeof import('./../components/right-panel/ContextView.vue')['default']
     ConversationBar: typeof import('./../components/layout/ConversationBar.vue')['default']
@@ -76,7 +77,6 @@ declare module 'vue' {
     ITablerCornerUpLeft: typeof import('~icons/tabler/corner-up-left')['default']
     ITablerEye: typeof import('~icons/tabler/eye')['default']
     ITablerFile: typeof import('~icons/tabler/file')['default']
-    ITablerFileCode: typeof import('~icons/tabler/file-code')['default']
     ITablerFileDiff: typeof import('~icons/tabler/file-diff')['default']
     ITablerFileSearch: typeof import('~icons/tabler/file-search')['default']
     ITablerFolder: typeof import('~icons/tabler/folder')['default']
@@ -141,6 +141,7 @@ declare module 'vue' {
     PInput: typeof import('pxd/components/input')['default']
     PInputNumber: typeof import('pxd/components/input-number')['default']
     PInputSearch: typeof import('pxd/components/input-search')['default']
+    PLabel: typeof import('pxd/components/label')['default']
     PLinkButton: typeof import('pxd/components/link-button')['default']
     PList: typeof import('pxd/components/list')['default']
     PLoadingMask: typeof import('pxd/components/loading-mask')['default']
@@ -181,6 +182,7 @@ declare module 'vue' {
     SidebarNodeSuffix: typeof import('./../components/layout/SidebarNodeSuffix.vue')['default']
     SkillDownloadModal: typeof import('./../components/settings/SkillDownloadModal.vue')['default']
     SkillsSection: typeof import('./../components/settings/SkillsSection.vue')['default']
+    SshFolderDialog: typeof import('./../components/layout/SshFolderDialog.vue')['default']
     StartView: typeof import('./../components/right-panel/StartView.vue')['default']
     TimeSeriesChart: typeof import('./../components/common/TimeSeriesChart.vue')['default']
     ToolModeRow: typeof import('./../components/settings/ToolModeRow.vue')['default']
@@ -188,5 +190,6 @@ declare module 'vue' {
     TurnDiffView: typeof import('./../components/right-panel/TurnDiffView.vue')['default']
     UsageView: typeof import('./../components/right-panel/UsageView.vue')['default']
     WebProviderSettings: typeof import('./../components/settings/WebProviderSettings.vue')['default']
+    WslFolderDialog: typeof import('./../components/layout/WslFolderDialog.vue')['default']
   }
 }

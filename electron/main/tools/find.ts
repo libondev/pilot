@@ -1,10 +1,14 @@
+import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import { statSync } from 'node:fs'
-import { basename, matchesGlob, relative } from 'node:path'
+import { basename, matchesGlob, posix as pathPosix, relative } from 'node:path'
 import * as z from 'zod'
 import { pathDepthOf, toPosixPath } from '../../../shared/core/path-text.js'
-import { listWithGit, walkFiles } from '../file-walk.js'
+import { isLocalConnectionId, type ConnectionId } from '../../../shared/workspace/connections.js'
+import { SKIP_DIRS, listWithGit, walkFiles } from '../file-walk.js'
+import { RemoteError } from '../workspace/protocol.js'
+import { workspaceBackend, workspacePathOptions } from '../workspace/registry.js'
 import { defineTool, textResult } from './define.js'
-import { isInside } from './paths.js'
+import { isInside, isInsideConnection } from './paths.js'
 
 /**
  * Find files by glob, without `fd`.
@@ -77,6 +81,154 @@ const fromGit = (listed: readonly string[], prefix: string, search: string, limi
   return found
 }
 
+const remoteFind = async (options: {
+  connectionId: ConnectionId
+  target: string
+  pattern: string
+  limit: number
+  roots: readonly NamedRoot[]
+}) => {
+  const { connectionId, target, pattern, limit, roots } = options
+  const backend = workspaceBackend(connectionId)
+  let info
+
+  try {
+    info = await backend.fs.stat({ connectionId, path: target })
+  } catch (error) {
+    if (error instanceof RemoteError && error.code === 'not_found') {
+      return textResult(`The path "${target}" does not exist.`)
+    }
+
+    throw error
+  }
+
+  if (info.type !== 'dir') {
+    const name = pathPosix.basename(target)
+
+    return matchesGlob(name, pattern)
+      ? textResult(name)
+      : textResult(`No files found matching "${pattern}" under ${target}.`)
+  }
+
+  const search = pattern.includes('/') ? pattern : `**/${pattern}`
+  const base =
+    roots.find(
+      (root) =>
+        root.connectionId === connectionId &&
+        isInsideConnection(connectionId, root.path, target, workspacePathOptions()),
+    )?.path ?? target
+  const rawPrefix = base === target ? '' : pathPosix.relative(base, target)
+  const prefix = rawPrefix === '.' ? '' : rawPrefix
+  let found: string[] = []
+  let scanned = 0
+  let listed: string[] | null = null
+
+  try {
+    const result = await backend.exec.capture(connectionId, {
+      cwd: base,
+      mode: 'argv',
+      program: 'git',
+      args: [
+        '--no-optional-locks',
+        '-c',
+        'core.quotepath=false',
+        '-C',
+        base,
+        'ls-files',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        '-z',
+        '--',
+        prefix || '.',
+      ],
+      maxBuffer: 256 * 1024 * 1024,
+      timeoutMs: 10_000,
+    })
+
+    if (result.exitCode === 0) {
+      listed = result.stdout.toString('utf8').split('\0').filter(Boolean)
+    }
+  } catch (error) {
+    if (error instanceof RemoteError && error.code !== 'timeout' && error.code !== 'not_found') {
+      throw error
+    }
+
+    listed = null
+  }
+
+  if (listed) {
+    found = fromGit(listed, prefix, search, limit)
+  } else {
+    const queue: { path: string; rel: string }[] = [{ path: target, rel: '' }]
+
+    while (queue.length > 0 && found.length < limit && scanned < maxScanned) {
+      const current = queue.shift()!
+
+      let entries
+
+      try {
+        entries = await backend.fs.list({ connectionId, path: current.path })
+      } catch (error) {
+        if (
+          error instanceof RemoteError &&
+          (error.code === 'not_found' || error.code === 'permission')
+        ) {
+          continue
+        }
+
+        throw error
+      }
+
+      for (const entry of entries) {
+        const rel = current.rel ? `${current.rel}/${entry.name}` : entry.name
+
+        if (entry.type === 'dir') {
+          if (!SKIP_DIRS.has(entry.name)) {
+            queue.push({ path: `${current.path}/${entry.name}`, rel })
+          }
+
+          continue
+        }
+
+        if (entry.type !== 'file' && entry.type !== 'symlink') {
+          continue
+        }
+
+        scanned += 1
+
+        if (matchesGlob(rel, search)) {
+          found.push(rel)
+        }
+
+        if (found.length >= limit || scanned >= maxScanned) {
+          break
+        }
+      }
+    }
+  }
+
+  sortPaths(found)
+
+  if (!found.length) {
+    return textResult(
+      scanned >= maxScanned
+        ? `No files found matching "${pattern}" in the first ${maxScanned} files under ${target}. Narrow the path or the pattern.`
+        : `No files found matching "${pattern}" under ${target}.`,
+    )
+  }
+
+  let note = ''
+
+  if (found.length >= limit) {
+    note = `\n\n[${limit} results limit reached. Use limit=${Math.min(limit * 2, maxLimit)} for more, or narrow the path or refine the pattern]`
+  } else if (scanned >= maxScanned) {
+    note = `\n\n[Only the first ${maxScanned} files were searched. Narrow the path or the pattern for a complete answer]`
+  }
+
+  return textResult(`${found.join('\n')}${note}`)
+}
+
 export const findModule = defineTool({
   name: 'find',
   label: 'Find files',
@@ -106,8 +258,19 @@ export const findModule = defineTool({
       return textResult('Pass a glob pattern, for example "*.ts" or "src/**/*.test.ts".')
     }
 
-    const target = host.resolvePath(params.path ?? '.').path
+    const resolved = host.resolvePath(params.path ?? '.')
+    const target = resolved.path
     const limit = Math.min(params.limit ?? defaultLimit, maxLimit)
+
+    if (!isLocalConnectionId(resolved.location.connectionId)) {
+      return remoteFind({
+        connectionId: resolved.location.connectionId,
+        target,
+        pattern,
+        limit,
+        roots: host.roots,
+      })
+    }
 
     let isDirectory = true
 
