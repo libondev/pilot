@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { ChatPart } from '../../../shared/chat/chat.js'
-import { computed, shallowRef } from 'vue'
-import ChatFold from './ChatFold.vue'
+import { computed } from 'vue'
 import ChatToolMedia from './ChatToolMedia.vue'
 import { toolStatus, type ToolMedia } from './part-rules.js'
 
@@ -14,8 +13,6 @@ const props = defineProps<{
   media?: readonly ToolMedia[]
   messageId: string
 }>()
-
-const open = shallowRef(false)
 
 const { t } = useI18n()
 
@@ -34,27 +31,36 @@ const title = computed(() => t('chat.steps.count', { count: props.parts.length }
 </script>
 
 <template>
-  <ChatFold
-    :open="open"
-    sticky
-    summary-class="chat-step-batch w-max"
-    content-class="flex flex-col gap-1 items-start pbs-2"
-    @update:open="open = $event"
+  <PDisclosure
+    class="chat-fold"
+    variant="simple"
+    :expand="false"
+    unmount
+    summary-class="min-h-5 max-w-full bg-background-100 sticky top-2 z-1"
   >
-    <template #icon>
+    <template #header>
       <ITablerLoader
         v-if="running"
         class="size-em shrink-0 text-blue-900 motion-safe:animate-spin"
       />
       <ITablerTool v-else class="size-em shrink-0" />
+
+      <span class="min-w-0 truncate">{{ title }}</span>
     </template>
 
-    <span class="min-w-0 truncate">{{ title }}</span>
-
-    <template #content>
-      <slot />
+    <template #toggle="{ isOpen }">
+      <ITablerChevronRight
+        class="size-em shrink-0 motion-safe:transition-transform"
+        :class="{ 'rotate-90': isOpen }"
+      />
     </template>
-  </ChatFold>
+
+    <template #default>
+      <div class="min-w-0 flex flex-col gap-1 items-start pbs-2">
+        <slot />
+      </div>
+    </template>
+  </PDisclosure>
 
   <ChatToolMedia v-if="hasMedia" :message-id="messageId" :media="media ?? []" />
 </template>

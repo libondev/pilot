@@ -1,21 +1,18 @@
 <script setup lang="ts">
 import type { ChatFileChange } from '../../../shared/chat/chat.js'
 import { isNil } from 'pxd/utils/is'
-import { computed, shallowRef } from 'vue'
+import { computed } from 'vue'
 import { workspaceRootLabel } from '../../../shared/chat/workspace-labels.js'
 import { stripTrailingSeparators, toPosixPath } from '../../../shared/core/path-text.js'
 import { containerRootsOf } from '../../composables/chat/state.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { usePanesContext } from '../../contexts/panes.js'
-import ChatFold from './ChatFold.vue'
 
 const props = defineProps<{ files: readonly ChatFileChange[]; seq: number }>()
 
 const chat = useChatSessionContext()
 const { panel } = usePanesContext()
 const { t } = useI18n()
-
-const expanded = shallowRef(false)
 
 const sessionId = computed(() => chat.chat.value?.session.id ?? '')
 
@@ -76,53 +73,65 @@ const open = (file: ChatFileChange) => {
 </script>
 
 <template>
-  <ChatFold
-    :open="expanded"
-    summary-class="w-max"
-    content-class="pbs-1.5"
-    @update:open="expanded = $event"
+  <PDisclosure
+    class="chat-fold"
+    variant="simple"
+    :expand="false"
+    unmount
+    summary-class="min-h-5 max-w-full bg-background-100"
   >
-    <template #icon>
+    <template #header>
       <ITablerFileDiff class="size-3.5 shrink-0" />
-    </template>
 
-    <span class="me-1 text-sm">{{ t('chat.changes.title', { count: files.length }) }}</span>
+      <span class="me-1 text-sm">{{ t('chat.changes.title', { count: files.length }) }}</span>
 
-    <template #meta>
       <span v-if="measured" class="shrink-0 text-xs">
         <span class="text-green-900">+{{ total.added }}</span>
         <span class="ms-1 text-red-900">−{{ total.removed }}</span>
       </span>
     </template>
 
-    <template #content>
-      <div class="rounded-lg border bg-background-100 overflow-hidden px-1 pbs-1">
-        <button
-          v-for="file in files"
-          :key="file.path"
-          type="button"
-          class="w-full min-w-0 flex cursor-pointer outline-none self-focus-ring rounded-sm items-center gap-1 px-2 py-1.5 text-start text-xs hover:bg-background-hover"
-          :title="t('chat.changes.open', { path: file.path })"
-          @click="open(file)"
-        >
-          <span class="w-3 shrink-0 font-medium" :class="markClass[file.status]" aria-hidden="true">
-            {{ mark[file.status] }}
-          </span>
-          <span class="sr-only">{{ t(`chat.changes.status.${file.status}`) }}</span>
-          <span class="min-w-0 flex-1 truncate font-mono text-foreground">
-            {{ pathOf(file.path) }}
-          </span>
+    <template #toggle="{ isOpen }">
+      <ITablerChevronRight
+        class="size-em shrink-0 motion-safe:transition-transform"
+        :class="{ 'rotate-90': isOpen }"
+      />
+    </template>
 
-          <template v-if="!isNil(file.added)">
-            <span class="text-green-900 text-xs">+{{ file.added }}</span>
-            <span class="ms-1 text-red-900 text-xs">−{{ file.removed ?? 0 }}</span>
-          </template>
-        </button>
+    <template #default>
+      <div class="min-w-0 pbs-1.5">
+        <div class="rounded-lg border bg-background-100 overflow-hidden px-1 pbs-1">
+          <button
+            v-for="file in files"
+            :key="file.path"
+            type="button"
+            class="w-full min-w-0 flex cursor-pointer outline-none self-focus-ring rounded-sm items-center gap-1 px-2 py-1.5 text-start text-xs hover:bg-background-hover"
+            :title="t('chat.changes.open', { path: file.path })"
+            @click="open(file)"
+          >
+            <span
+              class="w-3 shrink-0 font-medium"
+              :class="markClass[file.status]"
+              aria-hidden="true"
+            >
+              {{ mark[file.status] }}
+            </span>
+            <span class="sr-only">{{ t(`chat.changes.status.${file.status}`) }}</span>
+            <span class="min-w-0 flex-1 truncate font-mono text-foreground">
+              {{ pathOf(file.path) }}
+            </span>
 
-        <div class="border-t mbs-1 -mx-1 px-2 py-1 text-[11px] text-foreground-secondary">
-          {{ t('chat.changes.scope') }}
+            <template v-if="!isNil(file.added)">
+              <span class="text-green-900 text-xs">+{{ file.added }}</span>
+              <span class="ms-1 text-red-900 text-xs">−{{ file.removed ?? 0 }}</span>
+            </template>
+          </button>
+
+          <div class="border-t mbs-1 -mx-1 px-2 py-1 text-[11px] text-foreground-secondary">
+            {{ t('chat.changes.scope') }}
+          </div>
         </div>
       </div>
     </template>
-  </ChatFold>
+  </PDisclosure>
 </template>
