@@ -147,11 +147,6 @@
       "confirm": "刷新"
     },
     "copy": "复制回复",
-    "sources": {
-      "title": "来源",
-      "more": "还有 {count} 条",
-      "less": "收起"
-    },
     "prompt": {
       "more": "展开",
       "less": "收起"

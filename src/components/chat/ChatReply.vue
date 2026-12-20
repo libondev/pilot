@@ -4,7 +4,6 @@ import { computed } from 'vue'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import ChatImageGallery from './ChatImageGallery.vue'
 import ChatPartRow from './ChatPartRow.vue'
-import ChatSources from './ChatSources.vue'
 import ChatStepBatch from './ChatStepBatch.vue'
 import ChatToolMedia from './ChatToolMedia.vue'
 import { groupParts, mediaOf, partsOf, sourcesOfParts, type PartEntry } from './part-rules.js'
@@ -102,6 +101,6 @@ const galleryProps = (entries: readonly PartEntry[]) => {
       </template>
     </template>
 
-    <ChatSources v-if="sources.length" :sources="sources" />
+    <PSources v-if="sources.length" variant="simple" :expand="false" :data="sources" />
   </div>
 </template>

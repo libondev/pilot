@@ -147,11 +147,6 @@
       "confirm": "Refresh"
     },
     "copy": "Copy reply",
-    "sources": {
-      "title": "Sources",
-      "more": "+{count} more",
-      "less": "Show less"
-    },
     "prompt": {
       "more": "Show more",
       "less": "Show less"
