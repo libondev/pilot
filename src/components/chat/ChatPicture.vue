@@ -34,25 +34,25 @@ const failed = shallowRef(false)
 
 // One counter, not a cleanup: a retry cancels the read it replaces even when nothing else changed
 let generation = 0
-let shownKey = ''
+let shownIdentity = ''
 
 const read = () => {
   failed.value = false
 
   if (!props.messageId || !props.image) {
-    shownKey = ''
+    shownIdentity = ''
     shown.value = props.src ?? ''
 
     return
   }
 
   const current = (generation += 1)
-  const key = `${props.messageId}:${props.image.id}:${props.layout ?? 'inline'}`
+  const identity = `${props.image.id}:${props.layout ?? 'inline'}`
 
-  // The stored part drops its bytes while the picture stays the same: keep the picture on screen
-  // until the cached read resolves instead of flashing the placeholder.
-  if (key !== shownKey) {
-    shownKey = key
+  // A fork copies the picture under a new message id; the bytes are the same, so the shown copy
+  // stays on screen until the read for the new key resolves instead of flashing the placeholder.
+  if (identity !== shownIdentity) {
+    shownIdentity = identity
     shown.value = ''
   }
 
@@ -86,7 +86,7 @@ watch(
 )
 
 const retry = () => {
-  shownKey = ''
+  shownIdentity = ''
   shown.value = ''
   read()
 }

@@ -56,7 +56,7 @@ export const registerHooks = () => {
   ipcMain.handle(ipcChannels.hooks.get, () => hookState())
   ipcMain.handle(ipcChannels.hooks.clearRecords, () => {
     clearHookRecords()
-    broadcastState()
+    void broadcastState()
     return hookState()
   })
 
@@ -64,23 +64,35 @@ export const registerHooks = () => {
     const config = parseHooksDraft(value)
     saveHooks(config)
     reloadUserHooks()
-    broadcastState()
+    void broadcastState()
     configChanged()
     return hookState()
   })
 
-  ipcMain.handle(ipcChannels.hooks.trust, (_event, root: unknown) => {
-    if (typeof root === 'string' && root.trim()) {
-      trustRoot(root)
+  ipcMain.handle(ipcChannels.hooks.trust, (_event, value: unknown) => {
+    if (
+      isRecord(value) &&
+      typeof value.connectionId === 'string' &&
+      value.connectionId &&
+      typeof value.path === 'string' &&
+      value.path.trim()
+    ) {
+      trustRoot({ connectionId: value.connectionId, path: value.path })
       configChanged()
     }
 
     return hookState()
   })
 
-  ipcMain.handle(ipcChannels.hooks.untrust, (_event, root: unknown) => {
-    if (typeof root === 'string' && root.trim()) {
-      untrustRoot(root)
+  ipcMain.handle(ipcChannels.hooks.untrust, (_event, value: unknown) => {
+    if (
+      isRecord(value) &&
+      typeof value.connectionId === 'string' &&
+      value.connectionId &&
+      typeof value.path === 'string' &&
+      value.path.trim()
+    ) {
+      untrustRoot({ connectionId: value.connectionId, path: value.path })
       configChanged()
     }
 
@@ -99,9 +111,13 @@ export const registerHooks = () => {
         typeof handlerIndex === 'number' && Number.isInteger(handlerIndex) && handlerIndex >= 0
           ? handlerIndex
           : 0
-      const found = hookState()
-        .value.hooks.filter((view) => view.id === id && view.event === input.hook_event_name)
-        .map((view) => ({ handler: view.handler, source: view.source }))
+      const found = (await hookState()).value.hooks
+        .filter((view) => view.id === id && view.event === input.hook_event_name)
+        .map((view) => ({
+          handler: view.handler,
+          source: view.source,
+          connectionId: view.connectionId,
+        }))
         .at(index)
 
       if (!found) {
@@ -111,6 +127,7 @@ export const registerHooks = () => {
       const result = await runHookHandler(input, found.handler, found.source, {
         signal: new AbortController().signal,
         cwd: input.cwd,
+        ...(found.connectionId ? { connectionId: found.connectionId } : {}),
       })
       const capped = capHookOutput(result, input.session_id)
       const record = hookRunRecordOf(capped, input.hook_event_name)

@@ -4,8 +4,10 @@ import type {
   ChatAnswers,
   ChatApprovalDecision,
   ChatCompactionOutcome,
+  ChatDraftImage,
   ChatEffortLevel,
   ChatEvent,
+  ChatHistory,
   ChatImage,
   ChatLimitDecision,
   ChatMessage,
@@ -23,6 +25,7 @@ import { computed, readonly, shallowRef, watch } from 'vue'
 import {
   clampEffortLevel,
   defaultChatEffort,
+  historyEntryOf,
   imagesOf,
   maxChatImages,
   modelValueOf,
@@ -35,7 +38,7 @@ import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 import { availableModels, modelEffortLabelsOf, modelEffortLevelsOf } from './catalog.js'
-import { draftContainerOf, forgetDraft, moveDraft } from './drafts.js'
+import { clearDraftRow, draftContainerOf, forgetDraft, moveDraft } from './drafts.js'
 import { ensureImage } from './images.js'
 import { rememberLastChat, requestError } from './state.js'
 
@@ -66,12 +69,13 @@ const DRAFT_SAVE_DELAY = 400
 /** How long a running conversation may go without an event before the page reads the run back. */
 const STALL_MS = 20_000
 
-const withPart = (state: ChatSessionState, part: ChatPart): ChatSessionState => ({
-  ...state,
-  parts: state.parts.some((entry) => entry.id === part.id)
-    ? state.parts.map((entry) => (entry.id === part.id ? part : entry))
-    : [...state.parts, part],
-})
+const withPart = (parts: readonly ChatPart[], part: ChatPart): ChatPart[] => {
+  if (parts.some((entry) => entry.id === part.id)) {
+    return parts.map((entry) => (entry.id === part.id ? part : entry))
+  }
+
+  return [...parts, part]
+}
 
 /**
  * A push repeats the pause the renderer already holds. Every event crosses IPC, so the clone is a new
@@ -87,6 +91,21 @@ const keepPauses = (before: ChatSessionState, after: ChatSessionState): ChatSess
   approval:
     before.approval?.requestId === after.approval?.requestId ? before.approval : after.approval,
 })
+
+/** A read generation: only the newest read a page started may apply its result. */
+const createGeneration = () => {
+  let value = 0
+
+  return {
+    current: () => value,
+    next: () => {
+      value += 1
+
+      return value
+    },
+    isCurrent: (token: number) => token === value,
+  }
+}
 
 /** A remembered model whose provider is gone is dropped; one that lost its key still comes back. */
 const rememberedChatModel = (): ChatModelRef | null => {
@@ -136,6 +155,7 @@ const draftState = (
     model,
     effort: rememberedChatEffort(model),
     messages: [],
+    history: { hasEarlier: false, entries: [] },
     todos: [],
   },
   revision: 0,
@@ -160,11 +180,14 @@ export const createChatSession = () => {
   /** The open conversation has no stored session yet; its first message creates one. */
   const draft = shallowRef(false)
   const loading = shallowRef(false)
+  const loadingEarlier = shallowRef(false)
   /** A draft is being moved to another workspace, so its id must not be sent yet. */
   const switching = shallowRef(false)
-  /** A stop was sent and its end has not reached this page yet. */
-  const stopping = shallowRef(false)
-  const stopMode = shallowRef<ChatAbortMode>('now')
+  /**
+   * The stop this page asked for and has not seen the run end for; null while none is in flight.
+   * `afterThinking` waits for the open thought block, `now` cuts at once.
+   */
+  const stopRequest = shallowRef<ChatAbortMode | null>(null)
   // A failure of the call itself (transport, IPC), not of the run: the run reports inside `state`.
   const error = shallowRef('')
   const composerText = shallowRef('')
@@ -175,8 +198,10 @@ export const createChatSession = () => {
   /** The conversation reported to the main process as on screen; `state` outlives navigation. */
   const focusedId = shallowRef<string | null>(null)
 
-  // The newest open wins: a slow reply must not replace the conversation the user switched to.
-  let openGeneration = 0
+  /** The newest open wins: a slow reply must not replace the conversation the user switched to. */
+  const openEpoch = createGeneration()
+  /** A page load of earlier messages is applied only while it is the newest one asked for. */
+  const earlierEpoch = createGeneration()
   let draftBeforeEdit: { text: string; html: string; images: readonly ChatAttachment[] } | undefined
   /** Reads back the images of the message being edited; sending waits for it first. */
   let editImagesReady: Promise<void> = Promise.resolve()
@@ -191,6 +216,15 @@ export const createChatSession = () => {
     | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let stopTimer: ReturnType<typeof setTimeout> | undefined
+  /** A fork's state read back with the copy, waiting for the route to open it without a mask. */
+  let prepared:
+    | { id: string; state: ChatSessionState; box: DraftBox; origins: Record<string, string> }
+    | undefined
+  /** Fork copy message id → source message id: reused row keys keep the copied rows in place. */
+  let rowOrigins = new Map<string, string>()
+
+  /** The key a message renders under; a fork's copy keeps the key of the message it was copied from. */
+  const rowKeyOf = (message: ChatMessage) => rowOrigins.get(message.id) ?? message.id
 
   const chat = computed(() => state.value)
   const streaming = computed(() => state.value?.streaming ?? false)
@@ -213,7 +247,8 @@ export const createChatSession = () => {
   const effortLevels = computed(() => modelEffortLevelsOf(state.value?.session.model))
   const effortLabels = computed(() => modelEffortLabelsOf(state.value?.session.model))
   /** A pending stop waits for the thought being written, so the next click has to force it. */
-  const waitingForThought = computed(() => stopping.value && stopMode.value === 'afterThinking')
+  const stopping = computed(() => stopRequest.value !== null)
+  const waitingForThought = computed(() => stopRequest.value === 'afterThinking')
 
   const fail = (cause: unknown) => {
     error.value = errorText(cause)
@@ -252,7 +287,7 @@ export const createChatSession = () => {
       return
     }
 
-    const generation = openGeneration
+    const generation = openEpoch.current()
     const next = await api.chat.get(current.session.id).catch(() => undefined)
 
     // A reply that landed during the read is newer than a state assembled before it; the id alone
@@ -261,7 +296,7 @@ export const createChatSession = () => {
 
     if (
       !next ||
-      generation !== openGeneration ||
+      !openEpoch.isCurrent(generation) ||
       !latest ||
       latest.session.id !== next.session.id
     ) {
@@ -324,6 +359,16 @@ export const createChatSession = () => {
     return save
   }
 
+  const persistDraft = (
+    id: string,
+    html: string,
+    containerId: string,
+    agentId: string | null,
+    model: ChatModelRef | null,
+  ) => {
+    void api?.chat.saveDraft(id, html, containerId, agentId, model).catch(() => undefined)
+  }
+
   const flushComposerSave = () => {
     const save = takePendingSave()
 
@@ -332,9 +377,7 @@ export const createChatSession = () => {
     }
 
     // A failed save is not worth interrupting typing for: the next keystroke queues another attempt.
-    void api.chat
-      .saveDraft(save.id, save.html, save.containerId, save.agentId, save.model)
-      .catch(() => undefined)
+    persistDraft(save.id, save.html, save.containerId, save.agentId, save.model)
   }
 
   /** A plain value is stored as escaped markup. */
@@ -369,6 +412,14 @@ export const createChatSession = () => {
     saveTimer = setTimeout(flushComposerSave, DRAFT_SAVE_DELAY)
   }
 
+  const draftImagesPayload = (images: readonly ChatAttachment[]): ChatDraftImage[] =>
+    images.map((image) => ({
+      id: image.id,
+      mimeType: image.mimeType,
+      data: image.data,
+      ...(image.name ? { name: image.name } : {}),
+    }))
+
   const persistAttachments = () => {
     const id = state.value?.session.id
 
@@ -377,15 +428,7 @@ export const createChatSession = () => {
     }
 
     void api.chat
-      .saveDraftImages(
-        id,
-        composerImages.value.map((image) => ({
-          id: image.id,
-          mimeType: image.mimeType,
-          data: image.data,
-          ...(image.name ? { name: image.name } : {}),
-        })),
-      )
+      .saveDraftImages(id, draftImagesPayload(composerImages.value))
       .catch(() => undefined)
   }
 
@@ -484,6 +527,16 @@ export const createChatSession = () => {
     draftBeforeEdit = undefined
   }
 
+  /** Read before a rollback deletes the message that holds them; the box takes them as draft pictures. */
+  const promptAttachments = (message: ChatMessage): Promise<ChatAttachment[]> =>
+    Promise.all(
+      imagesOf(message).map(async (part) => ({
+        id: crypto.randomUUID(),
+        mimeType: part.mimeType,
+        data: (await ensureImage(message.id, part.id))?.data ?? '',
+      })),
+    ).then((images) => images.filter((image) => image.data))
+
   // --- events -------------------------------------------------------------------------------------
 
   const applyOps = (
@@ -515,6 +568,31 @@ export const createChatSession = () => {
     return next
   }
 
+  const applyHistoryOps = (history: ChatHistory, ops: readonly ChatMessageOp[]): ChatHistory => {
+    let entries = [...history.entries]
+    let hasEarlier = history.hasEarlier
+
+    for (const op of ops) {
+      if (op.op === 'reset') {
+        entries = [...op.history.entries]
+        hasEarlier = op.history.hasEarlier
+      } else if (op.op === 'remove') {
+        entries = entries.filter((entry) => entry.id !== op.id)
+      } else {
+        const entry = historyEntryOf(op.message)
+        const index = entries.findIndex((item) => item.id === entry.id || item.seq === entry.seq)
+
+        if (index < 0) {
+          entries.push(entry)
+        } else {
+          entries[index] = entry
+        }
+      }
+    }
+
+    return { hasEarlier, entries }
+  }
+
   const applySnapshot = (snapshot: ChatSessionState) => {
     const latest = state.value
 
@@ -542,7 +620,11 @@ export const createChatSession = () => {
     if (event.type === 'session') {
       state.value = {
         ...current,
-        session: { ...event.session, messages: current.session.messages },
+        session: {
+          ...event.session,
+          messages: current.session.messages,
+          history: current.session.history,
+        },
         revision: event.revision,
       }
 
@@ -555,6 +637,7 @@ export const createChatSession = () => {
         session: {
           ...current.session,
           messages: applyOps(current.session.messages, event.ops),
+          history: applyHistoryOps(current.session.history, event.ops),
         },
         revision: event.revision,
       }
@@ -578,7 +661,7 @@ export const createChatSession = () => {
     }
 
     if (event.type === 'part') {
-      const nextParts = withPart(current, event.part).parts
+      const nextParts = withPart(current.parts, event.part)
       current.parts = nextParts
       current.revision = event.revision
       liveParts.value = nextParts
@@ -618,12 +701,39 @@ export const createChatSession = () => {
       return
     }
 
+    if (prepared?.id === id) {
+      const { state: next, box, origins } = prepared
+
+      prepared = undefined
+      rowOrigins = new Map(Object.entries(origins))
+      flushComposerSave()
+      dropEdit()
+      openEpoch.next()
+      earlierEpoch.next()
+      loading.value = false
+      loadingEarlier.value = false
+      draft.value = false
+      error.value = ''
+      requestError.value = ''
+      state.value = next
+      composerText.value = box.text
+      composerHtml.value = box.html
+      composerImages.value = [...box.images]
+      focus(id)
+
+      return
+    }
+
+    prepared = undefined
+
     // Whatever is in the box belongs to the conversation being left
     flushComposerSave()
     dropEdit()
     clearAttachments()
 
-    const generation = (openGeneration += 1)
+    const generation = openEpoch.next()
+    earlierEpoch.next()
+    loadingEarlier.value = false
     const draftContainer = draftContainerOf(id)
 
     // A draft is drawn from its id alone, without a loading mask; its stored row only refines it later
@@ -648,7 +758,7 @@ export const createChatSession = () => {
         api.chat.draft(id),
       ])
 
-      if (generation !== openGeneration) {
+      if (!openEpoch.isCurrent(generation)) {
         return
       }
 
@@ -682,7 +792,7 @@ export const createChatSession = () => {
       // Whatever the user attached in the meantime wins over the stored draft
       void images.then((value) => {
         if (
-          generation !== openGeneration ||
+          !openEpoch.isCurrent(generation) ||
           !state.value ||
           composerEdit.value ||
           composerImages.value.length
@@ -693,7 +803,7 @@ export const createChatSession = () => {
         composerImages.value = value
       })
     } catch (cause) {
-      if (generation === openGeneration) {
+      if (openEpoch.isCurrent(generation)) {
         state.value = null
         draft.value = false
         composerText.value = ''
@@ -701,16 +811,65 @@ export const createChatSession = () => {
         fail(cause)
       }
     } finally {
-      if (generation === openGeneration) {
+      if (openEpoch.isCurrent(generation)) {
         loading.value = false
+      }
+    }
+  }
+
+  /** Loads the page immediately before the loaded window, keeping the current view intact. */
+  const loadEarlier = async () => {
+    const current = state.value
+    const first = current?.session.messages[0]
+
+    if (!api || !current || !first || !current.session.history.hasEarlier || loadingEarlier.value) {
+      return
+    }
+
+    const id = current.session.id
+    const beforeSeq = first.seq
+    const request = earlierEpoch.next()
+
+    loadingEarlier.value = true
+
+    try {
+      const page = await api.chat.earlier(id, beforeSeq)
+      const latest = state.value
+
+      if (
+        !earlierEpoch.isCurrent(request) ||
+        !latest ||
+        latest.session.id !== id ||
+        latest.session.messages[0]?.seq !== beforeSeq
+      ) {
+        return
+      }
+
+      state.value = {
+        ...latest,
+        session: {
+          ...latest.session,
+          messages: [...page.messages, ...latest.session.messages],
+          history: { ...latest.session.history, hasEarlier: page.hasEarlier },
+        },
+      }
+    } catch (cause) {
+      if (earlierEpoch.isCurrent(request)) {
+        fail(cause)
+      }
+    } finally {
+      if (earlierEpoch.isCurrent(request)) {
+        loadingEarlier.value = false
       }
     }
   }
 
   /** Adopts the conversation in memory and invalidates any open still in flight. */
   const adopt = (id: string) => {
-    openGeneration += 1
+    openEpoch.next()
+    earlierEpoch.next()
     loading.value = false
+    loadingEarlier.value = false
     error.value = ''
     requestError.value = ''
     focus(id)
@@ -721,7 +880,13 @@ export const createChatSession = () => {
       return
     }
 
-    const generation = openGeneration
+    const current = state.value
+
+    if (!current || current.session.id !== id || current.streaming || draft.value) {
+      return
+    }
+
+    const generation = openEpoch.current()
     let next: ChatSessionState | null
 
     try {
@@ -730,13 +895,13 @@ export const createChatSession = () => {
       return
     }
 
-    const current = state.value
+    const latest = state.value
 
     if (
-      generation !== openGeneration ||
-      !current ||
-      current.session.id !== id ||
-      current.streaming ||
+      !openEpoch.isCurrent(generation) ||
+      !latest ||
+      latest.session.id !== id ||
+      latest.streaming ||
       draft.value
     ) {
       return
@@ -749,11 +914,11 @@ export const createChatSession = () => {
       return
     }
 
-    if (next.revision < current.revision) {
+    if (next.revision < latest.revision) {
       return
     }
 
-    if (next.revision > current.revision || next.session.updatedAt !== current.session.updatedAt) {
+    if (next.revision > latest.revision || next.session.updatedAt !== latest.session.updatedAt) {
       state.value = next
     }
   }
@@ -776,22 +941,24 @@ export const createChatSession = () => {
 
   // --- sending ------------------------------------------------------------------------------------
 
-  const handOverBox = (current: ChatSessionState) => {
+  const clearBox = () => {
     composerText.value = ''
     composerHtml.value = ''
     clearAttachments(true)
+  }
+
+  const handOverBox = (current: ChatSessionState) => {
+    clearBox()
     takePendingSave()
     // The agent and model stay on the row until the session replaces it: a failed send keeps the pick,
     // and an agent's model is not the app-wide default it could be re-derived from
-    void api?.chat
-      .saveDraft(
-        current.session.id,
-        '',
-        current.session.containerId,
-        current.session.agentId,
-        current.session.model,
-      )
-      .catch(() => undefined)
+    persistDraft(
+      current.session.id,
+      '',
+      current.session.containerId,
+      current.session.agentId,
+      current.session.model,
+    )
   }
 
   /** Returns the conversation id, or null when nothing was sent. */
@@ -845,8 +1012,7 @@ export const createChatSession = () => {
 
           // The stop waits for the thought; the run's end clears this through `streaming`
           if (stoppingRun && streaming.value) {
-            stopping.value = true
-            stopMode.value = 'afterThinking'
+            stopRequest.value = 'afterThinking'
           }
         } else {
           await api.chat.enqueue(current.session.id, value.trim(), images, shown || undefined)
@@ -879,9 +1045,7 @@ export const createChatSession = () => {
           shown || undefined,
         )
 
-        composerText.value = ''
-        composerHtml.value = ''
-        clearAttachments(true)
+        clearBox()
         composerEdit.value = undefined
         applySnapshot(snapshot)
 
@@ -953,19 +1117,18 @@ export const createChatSession = () => {
       return false
     }
 
-    if (stopping.value && mode === 'afterThinking') {
+    if (stopRequest.value !== null && mode === 'afterThinking') {
       return true
     }
 
-    stopping.value = true
-    stopMode.value = mode
+    stopRequest.value = mode
 
     clearTimeout(stopTimer)
 
     // An immediate stop is expected to land at once; one waiting on a thought has its own clock
     if (mode === 'now') {
       stopTimer = setTimeout(() => {
-        stopping.value = false
+        stopRequest.value = null
       }, 10_000)
     }
 
@@ -986,7 +1149,7 @@ export const createChatSession = () => {
       return false
     } finally {
       if (!streaming.value) {
-        stopping.value = false
+        stopRequest.value = null
       }
     }
   }
@@ -1187,15 +1350,13 @@ export const createChatSession = () => {
         takePendingSave()
         // A draft stores no session; the draft row is kept in sync so leaving keeps the chosen model
         state.value = { ...current, session: { ...current.session, model, effort: nextEffort } }
-        void api.chat
-          .saveDraft(
-            current.session.id,
-            composerHtml.value,
-            current.session.containerId,
-            current.session.agentId,
-            model,
-          )
-          .catch(() => undefined)
+        persistDraft(
+          current.session.id,
+          composerHtml.value,
+          current.session.containerId,
+          current.session.agentId,
+          model,
+        )
       } else {
         state.value = await api.chat.setModel(current.session.id, model)
 
@@ -1251,9 +1412,7 @@ export const createChatSession = () => {
     takePendingSave()
     void setSetting('chatAgent', next ?? '')
     // Written now rather than with the next keystroke: a pick is all this draft may ever hold
-    void api?.chat
-      .saveDraft(current.session.id, composerHtml.value, current.session.containerId, next, model)
-      .catch(() => undefined)
+    persistDraft(current.session.id, composerHtml.value, current.session.containerId, next, model)
   }
 
   /**
@@ -1261,65 +1420,118 @@ export const createChatSession = () => {
    * of an error, so keeping it would show one that no longer applies.
    */
   const applyContainer = (current: ChatSessionState, containerId: string) => {
-    const agentId = null
-
     state.value = {
       ...current,
-      session: { ...current.session, containerId, agentId },
+      session: { ...current.session, containerId, agentId: null },
     }
 
     if (current.session.agentId) {
       void setSetting('chatAgent', '')
     }
 
-    void api?.chat
-      .saveDraft(
-        current.session.id,
-        composerHtml.value,
-        containerId,
-        agentId,
-        current.session.model,
-      )
-      .catch(() => undefined)
+    persistDraft(current.session.id, composerHtml.value, containerId, null, current.session.model)
   }
 
-  /** Moves an unsent draft to another workspace; a started conversation keeps the one it was sent in. */
-  const setContainer = async (containerId: string, replacedDraftId?: string) => {
-    const current = state.value
-
-    if (!current || !draft.value || streaming.value || switching.value) {
+  /** Whether the target draft holds something the user would lose if the move overwrote it. */
+  const draftHasContent = async (id: string) => {
+    if (!api) {
       return false
     }
 
-    if (current.session.containerId === containerId) {
+    const [stored, images] = await Promise.all([api.chat.draft(id), api.chat.draftImages(id)])
+
+    return Boolean(stored?.html.trim() || images.length)
+  }
+
+  /** Writes a draft's new workspace; the caller holds the switch lock. */
+  const moveContainer = async (
+    current: ChatSessionState,
+    containerId: string,
+    replacedDraftId?: string,
+  ) => {
+    // The pending save still belongs to the old workspace, so it lands before the mapping moves
+    flushComposerSave()
+
+    if (!(await moveDraft(current.session.id, containerId, replacedDraftId))) {
+      return false
+    }
+
+    // The page moved on while the mapping was written; a draft that became a stored conversation
+    // in the meantime must not keep a draft mapping, or reopening it would show an empty box
+    if (state.value !== current) {
+      if (state.value?.session.id === current.session.id && !draft.value) {
+        forgetDraft(current.session.id)
+
+        return false
+      }
+
       return true
+    }
+
+    applyContainer(current, containerId)
+
+    return true
+  }
+
+  /**
+   * Moves an unsent draft to another workspace. One lock covers the target-content read and the
+   * mapping write; returns the target draft's id when that one should be opened instead.
+   */
+  const switchDraftWorkspace = async (target: string): Promise<{ openId?: string }> => {
+    const current = state.value
+
+    if (!current || !draft.value || streaming.value || switching.value) {
+      return {}
+    }
+
+    if (target === current.session.containerId) {
+      return {}
     }
 
     switching.value = true
 
     try {
-      // The pending save still belongs to the old workspace, so it lands before the mapping moves
-      flushComposerSave()
+      requestError.value = ''
 
-      if (!(await moveDraft(current.session.id, containerId, replacedDraftId))) {
-        return false
-      }
+      const mapped = appSettings.value.draftIds[target]
+      const targetId = mapped && mapped !== current.session.id ? mapped : undefined
+      const currentHasContent = Boolean(composerText.value.trim() || composerImages.value.length)
 
-      // The page moved on while the mapping was written; a draft that became a stored conversation
-      // in the meantime must not keep a draft mapping, or reopening it would show an empty box
-      if (state.value !== current) {
-        if (state.value?.session.id === current.session.id && !draft.value) {
-          forgetDraft(current.session.id)
+      let targetHasContent = false
 
-          return false
+      if (targetId) {
+        try {
+          targetHasContent = await draftHasContent(targetId)
+        } catch (cause) {
+          // Deleting a draft whose text could not be read would lose it without asking
+          requestError.value = errorText(cause)
+
+          return {}
         }
-
-        return true
       }
 
-      applyContainer(current, containerId)
+      // The read above takes a while; a send that started during it wins, and the workspace stays put
+      if (!draft.value || streaming.value || state.value?.session.id !== current.session.id) {
+        return {}
+      }
 
-      return true
+      if (!currentHasContent && targetId && targetHasContent) {
+        forgetDraft(current.session.id)
+        await clearDraftRow(current.session.id, current.session.containerId).catch(() => undefined)
+
+        return { openId: targetId }
+      }
+
+      if (!(await moveContainer(current, target, targetId))) {
+        return {}
+      }
+
+      // The mapping lands first; the target's old row is cleared only once it did
+      if (targetId) {
+        await clearDraftRow(targetId, target)
+      }
+
+      return {}
     } finally {
       switching.value = false
     }
@@ -1347,6 +1559,36 @@ export const createChatSession = () => {
     applyContainer(current, containerId)
   }
 
+  type DraftBox = { text: string; html: string; images: readonly ChatAttachment[] }
+
+  /** Moves the unsent draft to the copy so the box carries on in the conversation the fork opens. */
+  const carryDraft = async (current: ChatSessionState, toId: string, box: DraftBox) => {
+    if (!api) {
+      return
+    }
+
+    if (!box.html.trim() && box.images.length === 0) {
+      return
+    }
+
+    await Promise.all([
+      api.chat.saveDraft(
+        toId,
+        box.html,
+        current.session.containerId,
+        current.session.agentId,
+        current.session.model,
+      ),
+      api.chat.saveDraftImages(toId, draftImagesPayload(box.images)),
+    ])
+
+    await clearDraftRow(current.session.id, current.session.containerId)
+  }
+
+  /**
+   * The fork's view comes back with the copy, so opening it takes that state instead of showing the
+   * loading mask for a second read of what the main process just copied.
+   */
   const duplicate = async (untilSeq?: number) => {
     const current = state.value
 
@@ -1355,8 +1597,18 @@ export const createChatSession = () => {
     }
 
     try {
-      const { id } = await api.chat.duplicate(current.session.id, untilSeq)
+      takePendingSave()
+      const beforeEdit = composerEdit.value ? draftBeforeEdit : undefined
+      const box: DraftBox = {
+        text: beforeEdit ? beforeEdit.text : composerText.value,
+        html: beforeEdit ? beforeEdit.html : composerHtml.value,
+        images: beforeEdit ? beforeEdit.images : composerImages.value,
+      }
+      const { id, state: fork, origins } = await api.chat.duplicate(current.session.id, untilSeq)
       error.value = ''
+
+      await carryDraft(current, id, box).catch(() => undefined)
+      prepared = { id, state: fork, box, origins }
 
       return id
     } catch (cause) {
@@ -1414,8 +1666,7 @@ export const createChatSession = () => {
 
       // Sending it stops the run in the main process; this only mirrors the stop on the button
       if (stoppingRun && streaming.value) {
-        stopping.value = true
-        stopMode.value = 'afterThinking'
+        stopRequest.value = 'afterThinking'
       }
     } catch (cause) {
       fail(cause)
@@ -1445,13 +1696,15 @@ export const createChatSession = () => {
       } else {
         disarmWatchdog()
         clearTimeout(stopTimer)
-        stopping.value = false
+        stopRequest.value = null
       }
     },
     { immediate: true },
   )
 
   const release = () => {
+    earlierEpoch.next()
+    loadingEarlier.value = false
     instances.delete(session)
 
     if (current.value === session) {
@@ -1474,7 +1727,8 @@ export const createChatSession = () => {
     chat,
     draft: readonly(draft),
     loading: readonly(loading),
-    stopping: readonly(stopping),
+    loadingEarlier: readonly(loadingEarlier),
+    stopping,
     switching: readonly(switching),
     waitingForThought,
     error: readonly(error),
@@ -1495,8 +1749,12 @@ export const createChatSession = () => {
     attachments: readonly(composerImages),
     addAttachments,
     removeAttachment,
+    clearAttachments,
+    promptAttachments,
     editing,
     open,
+    rowKeyOf,
+    loadEarlier,
     adopt,
     revalidate,
     send,
@@ -1515,7 +1773,7 @@ export const createChatSession = () => {
     setEffort,
     setModel,
     setAgent,
-    setContainer,
+    switchDraftWorkspace,
     rehomeContainer,
     duplicate,
     beginEdit,

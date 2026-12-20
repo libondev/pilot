@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { GitUnstaged } from '../../../shared/git/changes.js'
 import type { ActionContext } from '../../actions/types.js'
+import { useMessage } from 'pxd/composables/use-message'
 import { computed, onMounted, shallowRef } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
@@ -15,11 +16,12 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const showMessage = useMessage
 
 const preview = shallowRef<GitUnstaged | null>(null)
 const loading = shallowRef(false)
 const discarding = shallowRef(false)
-const failure = shallowRef('')
+const loadFailure = shallowRef('')
 
 const total = computed(() => preview.value?.files ?? 0)
 
@@ -29,13 +31,13 @@ const projects = computed(() =>
 
 const load = async () => {
   loading.value = true
-  failure.value = ''
+  loadFailure.value = ''
   preview.value = null
 
   try {
     preview.value = (await electronApi?.git.unstaged(props.ctx.containerId)) ?? null
   } catch (cause) {
-    failure.value = errorText(cause)
+    loadFailure.value = errorText(cause)
   } finally {
     loading.value = false
   }
@@ -49,7 +51,6 @@ const apply = async () => {
   }
 
   discarding.value = true
-  failure.value = ''
 
   try {
     const result = await electronApi?.git.discardUnstaged(props.ctx.containerId)
@@ -74,7 +75,7 @@ const apply = async () => {
       emit('done')
     }
   } catch (cause) {
-    failure.value = errorText(cause)
+    showMessage(errorText(cause), { variant: 'error' })
   } finally {
     discarding.value = false
   }
@@ -91,7 +92,7 @@ const apply = async () => {
     @update:model-value="emit('done')"
   >
     <div class="flex flex-col gap-2">
-      <PAlert v-if="failure" variant="error" :text="failure" />
+      <PAlert v-if="loadFailure" variant="error" :text="loadFailure" />
 
       <p v-else-if="total === 0" class="text-xs text-foreground-secondary">
         {{ t('chat.discard.none') }}

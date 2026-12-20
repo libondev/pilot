@@ -33,7 +33,7 @@ describe('readReferenceImages', () => {
     writeFileSync(join(dir, 'a.png'), pngHeader)
     writeFileSync(join(dir, 'b.jpg'), jpegHeader)
 
-    const resolvePath = createPathResolver([{ label: 'ws', path: dir }])
+    const resolvePath = createPathResolver([{ label: 'ws', path: dir, connectionId: 'local' }])
     const images = await readReferenceImages(['a.png', 'b.jpg'], resolvePath)
 
     expect(images).toEqual([
@@ -46,7 +46,7 @@ describe('readReferenceImages', () => {
     const dir = createTempWorkspace()
     writeFileSync(join(dir, 'notes.txt'), 'not an image')
 
-    const resolvePath = createPathResolver([{ label: 'ws', path: dir }])
+    const resolvePath = createPathResolver([{ label: 'ws', path: dir, connectionId: 'local' }])
 
     await expect(readReferenceImages(['notes.txt'], resolvePath)).rejects.toThrow(
       /not a supported PNG, JPEG, WebP or GIF image/,

@@ -3,7 +3,7 @@ import { messageOf } from '../../../shared/core/guards.js'
 import { generateImageParameters } from '../../../shared/tools/generate-image-params.js'
 import { generateImageName } from '../../../shared/tools/generate-image.js'
 import { readReferenceImages } from '../image-draw.js'
-import { defineTool } from './define.js'
+import { defineTool, textResult } from './define.js'
 
 /**
  * The picture itself is the result: it reaches the reply as a tool image, so the user sees it where
@@ -23,13 +23,7 @@ export const generateImageModule = defineTool({
   schema: generateImageParameters,
   execute: async (params, host, { signal }) => {
     if (!host.generateImage) {
-      return {
-        content: [
-          { type: 'text', text: 'Image generation is not available in this conversation.' },
-        ],
-        details: {},
-        isError: true,
-      }
+      return textResult('Image generation is not available in this conversation.', true)
     }
 
     let images: ReferenceImage[] = []
@@ -38,11 +32,7 @@ export const generateImageModule = defineTool({
       try {
         images = await readReferenceImages(params.images, host.resolvePath)
       } catch (error) {
-        return {
-          content: [{ type: 'text', text: messageOf(error) }],
-          details: {},
-          isError: true,
-        }
+        return textResult(messageOf(error), true)
       }
     }
 
@@ -55,11 +45,7 @@ export const generateImageModule = defineTool({
 
     // A picture is the result: words beside it explain a refusal, they do not stand for one
     if (result.images.length === 0) {
-      return {
-        content: [{ type: 'text', text: result.text || 'The image model returned no picture.' }],
-        details: {},
-        isError: true,
-      }
+      return textResult(result.text || 'The image model returned no picture.', true)
     }
 
     return {

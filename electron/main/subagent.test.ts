@@ -11,7 +11,6 @@ import type {
 } from '@earendil-works/pi-ai'
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { createModelRuntime } from '../../shared/providers/model-runtime.js'
-import { subagentProfiles } from '../../shared/tools/subagent-profiles.js'
 import { maxSubagentToolResultChars } from './chat-prune.js'
 import { runExplore, runWorker } from './subagent.js'
 
@@ -24,6 +23,18 @@ const reviewMock = vi.fn<() => ApprovalVerdict>(() => ({
   command: [],
 }))
 const logWarnMock = vi.fn()
+const dispatchMock = vi.fn<
+  (
+    event: string,
+    input: unknown,
+    ctx: unknown,
+  ) => Promise<{
+    results: unknown[]
+    additionalContext: string[]
+    notices: unknown[]
+    blockReason?: string
+  }>
+>()
 const readExecuteMock = vi.fn<
   (
     id: string,
@@ -45,6 +56,10 @@ vi.mock('./chat-approval.js', () => ({
 
 vi.mock('./log.js', () => ({
   logWarn: (...args: unknown[]) => logWarnMock(...args),
+}))
+
+vi.mock('./hooks/dispatch.js', () => ({
+  dispatch: (event: string, input: unknown, ctx: unknown) => dispatchMock(event, input, ctx),
 }))
 
 vi.mock('./tools/index.js', () => ({
@@ -151,9 +166,11 @@ const streamOf = (message: AssistantMessage) => ({
   result: async () => message,
 })
 
-const baseHost = (roots = [{ label: 'repo', path: '/repo' }]) => ({
+const savedLimits = { limitsEnabled: true, maxRounds: 12, maxCalls: 24, maxExtensions: 0 }
+
+const baseHost = (roots = [{ label: 'repo', path: '/repo', connectionId: 'local' }]) => ({
   cwd: roots[0].path,
-  resolvePath: (path: string) => ({ path, note: null }),
+  resolvePath: (path: string) => ({ path, location: { connectionId: 'local', path }, note: null }),
   roots,
   notify: () => undefined,
   ask: async () => ({}),
@@ -164,6 +181,8 @@ beforeEach(() => {
   reviewMock.mockReset()
   reviewMock.mockReturnValue({ action: 'allow', reason: 'default', scope: null, command: [] })
   logWarnMock.mockReset()
+  dispatchMock.mockReset()
+  dispatchMock.mockResolvedValue({ results: [], additionalContext: [], notices: [] })
   readExecuteMock.mockReset()
   readExecuteMock.mockImplementation(async () => ({
     content: [{ type: 'text', text: bigOutput }],
@@ -189,9 +208,10 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'find it',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
+      limits: savedLimits,
       model,
       signal: new AbortController().signal,
       skipHooks: true,
@@ -219,7 +239,8 @@ describe('subagent prompt stability and execution', () => {
     expect(text.length).toBeLessThan(maxSubagentToolResultChars + 500)
   })
 
-  it('runs a toolChoice=none wrap-up turn when hitting maxSteps instead of discarding findings', async () => {
+  it('runs a toolChoice=none wrap-up turn when hitting the saved step limit instead of discarding findings', async () => {
+    const limits = { ...savedLimits, maxRounds: 3 }
     const choices: (ToolChoice | undefined)[] = []
     const contexts: Context[] = []
     let turn = 0
@@ -235,7 +256,7 @@ describe('subagent prompt stability and execution', () => {
         choices.push(options?.toolChoice)
         turn += 1
 
-        if (turn <= subagentProfiles.explore.maxSteps) {
+        if (turn <= limits.maxRounds) {
           return streamOf(toolCallMessage(`call-${turn}`))
         }
 
@@ -245,16 +266,17 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'deep search',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
+      limits,
       model,
       signal: new AbortController().signal,
       skipHooks: true,
     })
 
     expect(result.text).toBe('Synthesized after max steps.')
-    expect(result.steps).toBe(subagentProfiles.explore.maxSteps + 1)
+    expect(result.steps).toBe(limits.maxRounds + 1)
     expect(choices.at(-1)).toBe('none')
 
     // Wrap-up attaches its reminder to the last toolResult rather than adding a consecutive user turn
@@ -306,16 +328,17 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'read many files',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
+      limits: savedLimits,
       model,
       signal: new AbortController().signal,
       skipHooks: true,
     })
 
-    // 5 calls/step hits maxToolCalls (24) on step 5, then 1 wrap-up turn -> 6 steps total
-    expect(readExecuteMock).toHaveBeenCalledTimes(subagentProfiles.explore.maxToolCalls)
+    // 5 calls/step hits maxCalls (24) on step 5, then 1 wrap-up turn -> 6 steps total
+    expect(readExecuteMock).toHaveBeenCalledTimes(savedLimits.maxCalls)
     expect(result.steps).toBe(6)
     expect(choices.at(-1)).toBe('none')
     expect(result.text).toBe('Wrapped up at tool cap.')
@@ -325,6 +348,49 @@ describe('subagent prompt stability and execution', () => {
     const overflowResult = step5Results.at(-1)
 
     expect(overflowResult?.role === 'toolResult' ? overflowResult.isError : false).toBe(true)
+  })
+
+  it('runs past the old fixed caps when the saved tool budget is turned off', async () => {
+    let turn = 0
+    const choices: (ToolChoice | undefined)[] = []
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (
+        _model: Model<Api>,
+        _context: Context,
+        options?: { toolChoice?: ToolChoice },
+      ) => {
+        choices.push(options?.toolChoice)
+        turn += 1
+
+        if (turn <= 15) {
+          return streamOf(
+            toolCallsMessage([
+              { type: 'toolCall', id: `call-${turn}-a`, name: 'read', arguments: { path: 'a.ts' } },
+              { type: 'toolCall', id: `call-${turn}-b`, name: 'read', arguments: { path: 'b.ts' } },
+            ]),
+          )
+        }
+
+        return streamOf(finalMessage('Finished without caps.'))
+      },
+    } as unknown as Models
+
+    const result = await runExplore({
+      prompt: 'read everything',
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
+      host: baseHost(),
+      models,
+      limits: { ...savedLimits, limitsEnabled: false },
+      model,
+      signal: new AbortController().signal,
+      skipHooks: true,
+    })
+
+    expect(readExecuteMock).toHaveBeenCalledTimes(30)
+    expect(result.steps).toBe(16)
+    expect(result.text).toBe('Finished without caps.')
+    expect(choices).not.toContain('none')
   })
 
   it('recovers from an empty length-truncated turn with a wrap-up call, and reports a specific fallback if still empty', async () => {
@@ -340,9 +406,10 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'summarize',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
+      limits: savedLimits,
       model,
       signal: new AbortController().signal,
       skipHooks: true,
@@ -368,9 +435,10 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'aborted',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
+      limits: savedLimits,
       model,
       signal: controller.signal,
       skipHooks: true,
@@ -410,9 +478,10 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'check files',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
+      limits: savedLimits,
       model,
       signal: new AbortController().signal,
       skipHooks: true,
@@ -437,8 +506,8 @@ describe('subagent prompt stability and execution', () => {
     } as unknown as Models
 
     const roots = [
-      { label: 'frontend', path: '/ws/frontend' },
-      { label: 'backend', path: '/ws/backend' },
+      { label: 'frontend', path: '/ws/frontend', connectionId: 'local' },
+      { label: 'backend', path: '/ws/backend', connectionId: 'local' },
     ]
 
     await runExplore({
@@ -446,6 +515,7 @@ describe('subagent prompt stability and execution', () => {
       roots,
       host: baseHost(roots),
       models,
+      limits: savedLimits,
       model,
       signal: new AbortController().signal,
       skipHooks: true,
@@ -498,9 +568,10 @@ describe('subagent prompt stability and execution', () => {
 
     await runExplore({
       prompt: 'check',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
+      limits: savedLimits,
       model: qwen,
       signal: new AbortController().signal,
       skipHooks: true,
@@ -510,6 +581,58 @@ describe('subagent prompt stability and execution', () => {
     expect((sentModel as { compat?: { thinkingFormat?: string } })?.compat?.thinkingFormat).toBe(
       'qwen',
     )
+  })
+
+  it('uses a configured thinking level, clamped to what the model declares', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'dashscope',
+          name: 'DashScope',
+          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [
+            {
+              id: 'qwen3-coder',
+              contextWindow: 128_000,
+              maxTokens: 4096,
+              thinkingLevels: ['off', 'low', 'high'],
+            },
+          ],
+        },
+      ],
+      () => 'test-key',
+    )
+    const qwen = runtime.getModel('dashscope', 'qwen3-coder')!
+    let sentReasoning: string | undefined
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (
+        _requestModel: Model<Api>,
+        _context: Context,
+        options?: { reasoning?: string },
+      ) => {
+        sentReasoning = options?.reasoning
+
+        return streamOf(finalMessage('ok'))
+      },
+    } as unknown as Models
+
+    await runExplore({
+      prompt: 'check',
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
+      host: baseHost(),
+      models,
+      limits: savedLimits,
+      model: qwen,
+      effort: 'max',
+      signal: new AbortController().signal,
+      skipHooks: true,
+    })
+
+    expect(sentReasoning).toBe('high')
   })
 
   it('executes a batch concurrently and preserves call order in tool results', async () => {
@@ -551,9 +674,10 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runExplore({
       prompt: 'parallel reads',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
+      limits: savedLimits,
       model,
       signal: new AbortController().signal,
       skipHooks: true,
@@ -582,9 +706,10 @@ describe('subagent prompt stability and execution', () => {
 
     const result = await runWorker({
       prompt: 'update app',
-      roots: [{ label: 'repo', path: '/repo' }],
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
       host: baseHost(),
       models,
+      limits: savedLimits,
       model,
       signal: new AbortController().signal,
       skipHooks: true,
@@ -604,5 +729,94 @@ describe('subagent prompt stability and execution', () => {
     expect(result.files).toEqual(['src/app.ts'])
     expect(result.text).toContain('Updated app.ts.')
     expect(result.text).toContain('Files changed: src/app.ts')
+  })
+
+  it('returns a conclusion longer than 4000 characters intact for explore and worker', async () => {
+    const conclusion = `${'a'.repeat(4500)}TAIL-MARKER`
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: () => streamOf(finalMessage(conclusion)),
+    } as unknown as Models
+
+    const explored = await runExplore({
+      prompt: 'long report',
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
+      host: baseHost(),
+      models,
+      limits: savedLimits,
+      model,
+      signal: new AbortController().signal,
+      skipHooks: true,
+    })
+
+    expect(explored.text).toBe(conclusion)
+
+    const worked = await runWorker({
+      prompt: 'long report',
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
+      host: baseHost(),
+      models,
+      limits: savedLimits,
+      model,
+      signal: new AbortController().signal,
+      skipHooks: true,
+      parentId: 'parent-1',
+      callTool: async () => ({ output: 'ok', isError: false }),
+    })
+
+    expect(worked.text).toContain(conclusion)
+    expect(worked.text).not.toContain('[truncated]')
+  })
+
+  it('keeps the token-limit note on a long conclusion instead of cutting it', async () => {
+    const answer = `${'b'.repeat(4500)}TAIL-MARKER`
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: () => streamOf(finalMessage(answer, 'length')),
+    } as unknown as Models
+
+    const result = await runExplore({
+      prompt: 'long report',
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
+      host: baseHost(),
+      models,
+      limits: savedLimits,
+      model,
+      signal: new AbortController().signal,
+      skipHooks: true,
+    })
+
+    expect(result.text).toBe(`${answer}\n\n[output truncated at token limit]`)
+  })
+
+  it('appends SubagentStop feedback after a long conclusion', async () => {
+    const conclusion = `${'c'.repeat(4500)}TAIL-MARKER`
+    dispatchMock.mockImplementation(async (event) =>
+      event === 'SubagentStop'
+        ? {
+            results: [],
+            additionalContext: ['Hook context'],
+            notices: [],
+            blockReason: 'Hook stop',
+          }
+        : { results: [], additionalContext: [], notices: [] },
+    )
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: () => streamOf(finalMessage(conclusion)),
+    } as unknown as Models
+
+    const result = await runExplore({
+      prompt: 'long report',
+      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
+      host: baseHost(),
+      models,
+      limits: savedLimits,
+      model,
+      signal: new AbortController().signal,
+      skipHooks: false,
+    })
+
+    expect(result.text).toBe(`${conclusion}\n\nHook stop\n\nHook context`)
   })
 })

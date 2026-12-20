@@ -15,6 +15,10 @@
     "untitled": "Untitled chat",
     "noSessions": "No chats yet",
     "pickModel": "Pick a model to start the chat.",
+    "welcome": {
+      "heading": "What are we making?",
+      "description": "Drop in a snippet, an error, or a half-formed idea."
+    },
     "send": "Send",
     "sendConfirm": "Sends what is typed, or stops the reply that is streaming.",
     "sendNowConfirm": "Stops the reply that is streaming and sends this message first.",
@@ -28,6 +32,7 @@
       "label": "Thinking effort"
     },
     "model": "Model",
+    "showBrowser": "Show browser",
     "modelSwitch": {
       "title": "Switching models rebuilds the cache",
       "description": "Caches are kept per model, so switching to {model} rebuilds it and the next turn may bill the full input again. Switching back can still hit the old cache while it is warm.",
@@ -36,6 +41,7 @@
       "cancel": "Cancel"
     },
     "loading": "Loading…",
+    "loadEarlier": "Load earlier messages",
     "archive": "Archive chat",
     "unarchive": "Restore chat",
     "archivedNotice": "This chat is archived. Restore it to reply again.",
@@ -58,6 +64,7 @@
     "regeneratingTitle": "Generating title…",
     "renameWorkspace": "Rename workspace",
     "pinWorkspace": "Pin workspace",
+    "repinWorkspace": "Pin workspace to top",
     "unpinWorkspace": "Unpin workspace",
     "removeWorkspace": "Remove workspace",
     "removeWorkspaceHint": "Removes it from the sidebar; its chats move to the default workspace.",
@@ -140,9 +147,8 @@
       "confirm": "Refresh"
     },
     "copy": "Copy reply",
-    "sources": {
-      "title": "Sources",
-      "more": "+{count} more",
+    "prompt": {
+      "more": "Show more",
       "less": "Show less"
     },
     "nested": {
@@ -165,7 +171,7 @@
         "deleted": "Deleted"
       }
     },
-    "stopShortcut": "Stop (Esc)",
+    "stop": "Stop",
     "queueShortcut": "Queue message ({mod}+Enter to send now)",
     "stoppingThought": "Waiting for the thought to finish; click to stop now",
     "hint": {
@@ -203,7 +209,7 @@
     "builtin": {
       "browser": "Verify a UI flow in the browser and report it with evidence",
       "commit": "Commit the changes, with a message in the style of the repository's history",
-      "continue": "Carry the current task through what is left: take stock, then finish it without asking again",
+      "ok": "Carry the current task through what is left: take stock, then finish it without asking again",
       "customizations": "Reference for Pilot's commands, skills, agents, hooks and MCP servers; use when creating or fixing one",
       "debug": "Work from evidence: reproduce, hypothesize, verify, then state the root cause",
       "feat": "Look for an existing implementation first: reuse the repository or the community before writing new code",
@@ -213,7 +219,6 @@
       "learn": "Turn what this session taught into a reusable skill or rule",
       "migrate": "Bring rules, commands, skills and agents over from another agent tool",
       "plan": "Research the workspace and design a plan without changing anything",
-      "ping": "Check that the selected model can be called, with a minimal probe",
       "refactor": "Audit a feature for contract drift, over-design, legacy debt and duplication",
       "pull": "Pull the latest changes from the remote",
       "push": "Push the current branch to its remote",
@@ -339,7 +344,106 @@
       "stopFailed": "Could not stop the process: {message}"
     },
     "hookBlocked": "A hook blocked this message: {reason}",
-    "moreActions": "More actions"
+    "moreActions": "More actions",
+    "addWorkspace": "Add workspace",
+    "openFolder": "Open folder",
+    "openWslFolder": "Open WSL folder",
+    "environment": {
+      "windows": "Windows",
+      "macos": "macOS",
+      "linux": "Linux",
+      "wsl": "WSL · {distro}",
+      "ssh": "SSH · {host}",
+      "codespace": "Codespace · {name}"
+    },
+    "connection": {
+      "cannotConnect": "Cannot connect to {name}",
+      "retry": "Retry",
+      "dismiss": "Dismiss",
+      "reason": {
+        "connecting": "Connecting to {name}…",
+        "distroUnavailable": "{name} is not running",
+        "distroMissing": "WSL distribution {name} was not found",
+        "notInstalled": "WSL is not available",
+        "unreachable": "Cannot connect to {name}",
+        "authFailed": "SSH sign-in failed for {name}",
+        "hostKey": "Host key must be confirmed for {name}",
+        "sshNotInstalled": "OpenSSH is not available",
+        "codespaceStopped": "{name} is stopped",
+        "codespaceMissing": "Codespace {name} was not found",
+        "codespaceNotInstalled": "GitHub CLI (gh) is not available",
+        "codespaceAuthFailed": "GitHub CLI sign-in failed for {name}",
+        "disconnected": "{name} is not connected"
+      },
+      "connected": "Connected to {name}",
+      "disconnect": "Disconnect",
+      "disconnectTitle": "Disconnect {name}?",
+      "disconnectHint": "Running remote commands and port forwards will be stopped. Files and chats stay, and the next action reconnects automatically.",
+      "disconnectConfirm": "Disconnect",
+      "disconnectedToast": "Disconnected from {name}. The next action will reconnect.",
+      "connect": "Connect",
+      "stopCodespaceTitle": "Stop Codespace “{name}”?",
+      "stopCodespaceHint": "Running processes in this Codespace will be terminated and billing stops. Files stay in the Codespace; starting it again takes a moment.",
+      "stopCodespace": "Stop Codespace",
+      "codespaceStoppedToast": "Stopped Codespace {name}",
+      "codespaceStartedToast": "Started Codespace {name}"
+    },
+    "wsl": {
+      "title": "Open WSL folder",
+      "distro": "Distribution",
+      "path": "Folder",
+      "selectDistro": "Select a distribution",
+      "pathPlaceholder": "~/project",
+      "noDistros": "No WSL distribution detected",
+      "pathMissing": "That folder does not exist",
+      "pathNotDirectory": "That path is not a folder",
+      "pathPermission": "Cannot read that folder",
+      "open": "Open",
+      "add": "Add",
+      "parent": "Parent folder",
+      "copyCommand": "Copy command"
+    },
+    "openSshFolder": "Open SSH folder",
+    "ssh": {
+      "title": "Open SSH folder",
+      "connection": "Connection",
+      "newConnection": "New SSH connection",
+      "editConnection": "Edit connection",
+      "host": "Host",
+      "hostPlaceholder": "server.example.com",
+      "user": "User",
+      "port": "Port",
+      "auth": "Authentication",
+      "authAgent": "SSH agent / default keys",
+      "authKey": "Private key",
+      "authPassword": "Password",
+      "keyPath": "Key file",
+      "keyPathPlaceholder": "~/.ssh/id_ed25519",
+      "keyPassphrase": "Key passphrase",
+      "keyPassphrasePlaceholder": "Only for an encrypted key",
+      "password": "Password",
+      "passwordPlaceholder": "Stored encrypted on this computer",
+      "passwordKeepPlaceholder": "Leave empty to keep the saved password",
+      "passphraseKeepPlaceholder": "Leave empty to keep the saved passphrase",
+      "proxyCommand": "ProxyCommand",
+      "proxyPlaceholder": "ssh -W %h:%p bastion",
+      "connect": "Connect",
+      "hostKeyAction": "Confirm host key",
+      "hostKeyHint": "Only continue if these fingerprints match the server.",
+      "trustHostKey": "Trust and connect",
+      "browse": "Browse…"
+    },
+    "openCodespace": "Open Codespace",
+    "codespace": {
+      "title": "Open Codespace",
+      "codespace": "Codespace",
+      "noCodespaces": "No codespaces found",
+      "noGh": "GitHub CLI (gh) is not installed",
+      "notAuthed": "GitHub CLI needs the codespace scope",
+      "authCommand": "gh auth refresh -s codespace",
+      "listFailed": "Could not load codespaces",
+      "start": "Start codespace"
+    }
   },
   "editor": {
     "search": {
@@ -364,7 +468,9 @@
       "compactionFailed": "The history could not be compacted. Nothing was changed.",
       "containerInvalid": "That workspace id is not valid.",
       "containerMissing": "That workspace no longer exists.",
+      "connectionMismatch": "A workspace can only hold folders from one connection.",
       "lastWorkspaceRoot": "A workspace needs at least one folder.",
+      "connectionMissing": "That connection no longer exists.",
       "editMissingPrompt": "That message is not a prompt, so it cannot be edited.",
       "imageFailed": "The image model could not draw that picture. Try again.",
       "imageMissing": "That image is no longer part of the conversation.",
@@ -385,7 +491,8 @@
       "sessionIdInvalid": "That chat id is not valid.",
       "storeFailed": "Pilot could not save that change. Try again; if it keeps happening, open the log from Settings.",
       "titleFailed": "The title could not be generated. Try again.",
-      "toolLimit": "This reply hit its tool budget with no continuations left, so it stopped."
+      "toolLimit": "This reply hit its tool budget with no continuations left, so it stopped.",
+      "connectionUnavailable": "Cannot connect to {name}, so nothing was sent. Retry once it is running."
     },
     "cli": {
       "entry": {
@@ -435,7 +542,6 @@
         "idInvalid": "The server name must be 1-64 characters without control characters.",
         "idRequired": "The server needs a name.",
         "notObject": "A server must be a JSON object.",
-        "transportUnsupported": "This MCP transport is not supported. Use stdio or an HTTP endpoint.",
         "typeUnknown": "Unknown transport: {type}.",
         "urlRequired": "A remote server needs a URL.",
         "urlScheme": "{url} must start with http:// or https://."
@@ -464,6 +570,7 @@
         "idRequired": "Every model needs a non-empty id.",
         "maxTokensInvalid": "Maximum output must be a positive number.",
         "modalitiesInvalid": "Modalities must give non-empty string lists for \"input\" and \"output\"; {field} is not one.",
+        "rolesInvalid": "Model roles must be a non-empty list of \"chat\", \"image\" or \"decision\"; {role} is not one of them.",
         "thinkingLevelAliasesInvalid": "The \"{level}\" thinking level has no valid custom name or sent value.",
         "thinkingLevelsInvalid": "Thinking levels must be a list of \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\"; {level} is not one of them."
       },
@@ -566,7 +673,6 @@
     "openFile": "Open a file",
     "openBrowser": "Open the browser",
     "openStart": "Open a file or the browser",
-    "hide": "Hide right panel",
     "closeTab": "Close tab",
     "wrap": "Wrap long lines",
     "refresh": "Refresh",
@@ -624,9 +730,26 @@
       },
       "totalCost": "Total cost",
       "totalTokens": "Total tokens",
+      "cacheHit": "Cache hit rate",
       "sessions": "Chats",
-      "activity": "Activity by day",
-      "leaderboard": "Most expensive chats",
+      "tokens": {
+        "input": "Input",
+        "output": "Output",
+        "cacheRead": "Cache read",
+        "cacheWrite": "Cache write"
+      },
+      "activity": "Daily cost",
+      "dayTooltip": "{date} · {cost} · {tokens}",
+      "trend": "Cost trend",
+      "costSeries": "Cost",
+      "models": "Cost by model",
+      "workspaces": "Cost by workspace",
+      "unknownModel": "Unknown model",
+      "leaderboard": "Chats by usage",
+      "sort": {
+        "cost": "Cost",
+        "tokens": "Tokens"
+      },
       "clearDay": "Clear filter",
       "archived": "Archived"
     },
@@ -887,7 +1010,9 @@
       "added": "Added",
       "referenceHint": "Stops reading this folder; nothing on disk changes",
       "unreadable": "Folders with no skill",
-      "refused": "Added nothing from {names}: a skill folder holds a SKILL.md. Pick the skill folders themselves."
+      "refused": "Added nothing from {names}: a skill folder holds a SKILL.md. Pick the skill folders themselves.",
+      "deleteRemoteDescription": "“{name}” is deleted from the remote workspace permanently and cannot be recovered from the system trash.",
+      "deleteRemoteConfirm": "Delete permanently"
     },
     "language": {
       "label": "Language",
@@ -901,7 +1026,6 @@
       "deleteConfirm": "Remove",
       "deleteDescription": "Removes {name} and its configuration. Its tools disappear from the assistant.",
       "deleteTitle": "Remove server",
-      "hint": "Servers that add tools to the assistant.",
       "edit": "Edit server",
       "editSubtitle": "Edit as JSON. The key is the server name and the prefix of its tools, so renaming it renames the server.",
       "editTitle": "Edit MCP server",
@@ -1001,9 +1125,11 @@
         "costOutput": "Output (USD per 1M tokens)",
         "costCacheRead": "Cache read",
         "costCacheWrite": "Cache write",
-        "imageModel": "Image model",
-        "thinking": "Supports thinking",
-        "modelParams": "Model parameters",
+        "roleChat": "Text",
+        "roleImage": "Image",
+        "roleDecision": "Decision",
+        "modelRoles": "Model roles",
+        "modelRolesPlaceholder": "Choose roles",
         "thinkingLevel": "Thinking level",
         "thinkingLevels": "Thinking levels",
         "toggleLimits": "Limits and pricing",
@@ -1080,6 +1206,8 @@
         "web": "Web",
         "workspace": "Files and commands"
       },
+      "search": "Filter tools by name or description",
+      "noMatch": "No tools match the search.",
       "webSearch": {
         "provider": {
           "label": "Search provider",
@@ -1105,6 +1233,9 @@
       "models": {
         "title": "Feature models"
       },
+      "budget": {
+        "title": "Advisor and tool budget"
+      },
       "autoTitles": {
         "label": "Auto title",
         "hint": "Adds one short model request per new chat; a title you rename is never overwritten."
@@ -1119,13 +1250,24 @@
           "label": "Suggestion model"
         }
       },
+      "effort": {
+        "auto": "Automatic"
+      },
       "subagentModel": {
         "label": "Sub-agent model",
         "hint": "The model the explore and worker sub-agents run on; a missing model falls back to the chat's."
       },
+      "subagentEffort": {
+        "label": "Sub-agent thinking",
+        "hint": "Thinking level for explore and worker. Automatic uses the cheapest stop the selected model declares; a level that model does not declare clamps to the nearest it supports."
+      },
       "advisorModel": {
         "label": "Advisor model",
         "hint": "The model the advisor consults; empty uses the chat's. Every call resends the turns it reads."
+      },
+      "advisorEffort": {
+        "label": "Advisor thinking",
+        "hint": "Thinking level for the advisor. Automatic follows the chat's level when the advisor shares its model and the model's own default otherwise; a level the advisor model does not declare clamps to the nearest it supports."
       },
       "imageModel": {
         "label": "Image model",
@@ -1151,7 +1293,6 @@
       "upFrontNote": "{count} tools are always loaded. Past about {limit} schemas a model starts to pick worse, so moving the ones you rarely use to delayed usually helps.",
       "locked": "Required by Pilot itself, so it is always available and cannot be turned off.",
       "limitsEnabled": {
-        "hint": "Off, the three numbers below stop applying and a run never pauses to ask whether to continue.",
         "label": "Limit the tool budget"
       },
       "maxCalls": {
@@ -1383,6 +1524,14 @@
   },
   "tray": {
     "quit": "Quit Pilot",
-    "show": "Show Pilot"
+    "show": "Show Pilot",
+    "quitPrompt": {
+      "title": "Codespaces are still running",
+      "message": "These Codespaces are still running: {names}",
+      "detail": "Stop them to avoid billing for running time. Stopping ends their running processes and keeps files. Keeping them running leaves them active and billed.",
+      "stop": "Stop and quit",
+      "keep": "Keep running and quit",
+      "cancel": "Cancel"
+    }
   }
 }

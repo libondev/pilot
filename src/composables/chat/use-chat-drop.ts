@@ -1,5 +1,5 @@
-import { computed, shallowRef } from 'vue'
 import { electronApi } from '../../ipc/electron-api.js'
+import { useFileDrop } from '../use-file-drop.js'
 import { isAttachableImage } from './attachments.js'
 
 type ChatDropContext = {
@@ -9,75 +9,29 @@ type ChatDropContext = {
   addPaths: (paths: readonly string[]) => void
 }
 
-const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes('Files') === true
-
 /** A picture drops in as itself, anything else as a mention: the same split a paste makes. */
-export const useChatDrop = ({ disabled, addImages, addPaths }: ChatDropContext) => {
-  // Drops are counted rather than flagged: every child the pointer crosses sends its own enter/leave
-  const dragDepth = shallowRef(0)
-  const dragActive = computed(() => dragDepth.value > 0)
+export const useChatDrop = ({ disabled, addImages, addPaths }: ChatDropContext) =>
+  useFileDrop({
+    disabled,
+    onDrop: (event) => {
+      const dropped = Array.from(event.dataTransfer?.items ?? []).flatMap((item) => {
+        const file = item.kind === 'file' ? item.getAsFile() : null
 
-  const onDragEnter = (event: DragEvent) => {
-    if (disabled() || !isFileDrag(event)) {
-      return
-    }
+        return file ? [file] : []
+      })
 
-    event.preventDefault()
-    dragDepth.value += 1
-  }
+      // The path has to be read while the drop is handled: a File in the sandboxed renderer carries none
+      const paths = dropped.flatMap((file) => {
+        if (isAttachableImage(file)) {
+          return []
+        }
 
-  const onDragOver = (event: DragEvent) => {
-    if (!isFileDrag(event)) {
-      return
-    }
+        const path = electronApi?.getPathForFile(file) ?? ''
 
-    // Only a target that cancelled the drag receives the drop
-    event.preventDefault()
+        return path ? [path] : []
+      })
 
-    if (event.dataTransfer) {
-      event.dataTransfer.dropEffect = 'copy'
-    }
-  }
-
-  const onDragLeave = (event: DragEvent) => {
-    if (isFileDrag(event)) {
-      dragDepth.value = Math.max(0, dragDepth.value - 1)
-    }
-  }
-
-  const onDrop = (event: DragEvent) => {
-    dragDepth.value = 0
-
-    if (!isFileDrag(event)) {
-      return
-    }
-
-    event.preventDefault()
-
-    if (disabled()) {
-      return
-    }
-
-    const dropped = Array.from(event.dataTransfer?.items ?? []).flatMap((item) => {
-      const file = item.kind === 'file' ? item.getAsFile() : null
-
-      return file ? [file] : []
-    })
-
-    // The path has to be read while the drop is handled: a File in the sandboxed renderer carries none
-    const paths = dropped.flatMap((file) => {
-      if (isAttachableImage(file)) {
-        return []
-      }
-
-      const path = electronApi?.getPathForFile(file) ?? ''
-
-      return path ? [path] : []
-    })
-
-    addImages(dropped.filter(isAttachableImage))
-    addPaths(paths)
-  }
-
-  return { dragActive, onDragEnter, onDragOver, onDragLeave, onDrop }
-}
+      addImages(dropped.filter(isAttachableImage))
+      addPaths(paths)
+    },
+  })

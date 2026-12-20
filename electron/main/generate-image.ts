@@ -26,8 +26,8 @@ const imageModelOf = (models: Models, stored: string | undefined) => {
 
 /**
  * Asks the configured image model for a picture, or the first one on offer when none is picked. Only
- * models marked `type: 'image'` are registered for this, and the provider key and endpoint travel with
- * the model.
+ * models carrying the `image` role are registered for this, and the provider key and endpoint travel
+ * with the model.
  */
 export const generateImage = async (
   models: Models,

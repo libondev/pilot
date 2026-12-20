@@ -102,13 +102,29 @@ const selected = computed(() => {
 })
 
 // Unmerged wins over the letter: it says why the file looks the way it does below
-const markOf = (file?: GitFileChange) =>
-  file ? (file.conflict ? 'U' : statusMark[file.status]) : ''
-const markClass = (file?: GitFileChange) =>
-  file ? (file.conflict ? 'text-purple-700' : statusClass[file.status]) : ''
+const markOf = (file?: GitFileChange) => {
+  if (!file) {
+    return ''
+  }
 
-const titleOf = (file?: GitFileChange) =>
-  file ? (file.from ? `${file.from} → ${file.path}` : file.path) : ''
+  return file.conflict ? 'U' : statusMark[file.status]
+}
+
+const markClass = (file?: GitFileChange) => {
+  if (!file) {
+    return ''
+  }
+
+  return file.conflict ? 'text-purple-700' : statusClass[file.status]
+}
+
+const titleOf = (file?: GitFileChange) => {
+  if (!file) {
+    return ''
+  }
+
+  return file.from ? `${file.from} → ${file.path}` : file.path
+}
 
 const nodeText = (node: ChangesNode) =>
   node.file ? fileNameOf(node.label) : `${node.label}(${node.project?.files.length ?? 0})`

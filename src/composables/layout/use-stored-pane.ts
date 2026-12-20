@@ -57,30 +57,37 @@ export const useStoredPane = (options: {
     }
   }
 
-  watch([sizes, collapsed], () => {
-    const size = sizes.value[index]
-
-    // A narrow window makes pxd drop its own floors and the fold threshold with them; both are put
-    // back synchronously: below half the floor folds, below the floor settles on the floor.
-    if (size <= options.min / 2) {
-      if (!collapsed.value) {
-        collapsed.value = true
-      }
-    } else if (size > 0) {
-      const next = Math.max(Math.round(size), options.min)
-
-      if (next !== width.value) {
-        width.value = next
-      }
-
-      if (next !== size) {
-        sizes.value = toSizes(next)
-      }
-    }
-
+  const schedulePersist = () => {
     clearTimeout(saveTimer)
     saveTimer = setTimeout(persist, SAVE_DELAY)
-  })
+  }
+
+  // The splitter commits only user gestures (drag settle, keyboard step, reset); the collapse prop
+  // alone never rewrites the sizes.
+  const commitSize = (value?: readonly number[] | null) => {
+    if (!value || collapsed.value) {
+      return
+    }
+
+    const size = value[index]
+
+    if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) {
+      return
+    }
+
+    const next = Math.max(Math.round(size), options.min)
+
+    if (next !== size) {
+      sizes.value = toSizes(next)
+    }
+
+    if (next !== width.value) {
+      width.value = next
+      schedulePersist()
+    }
+  }
+
+  watch(collapsed, schedulePersist)
 
   // The file is shared with the CLI, so a change made outside the window lands here too
   watch(
@@ -112,5 +119,5 @@ export const useStoredPane = (options: {
     }
   })
 
-  return { sizes, collapsed, width, defaultSizes: toSizes(fallback), fit }
+  return { sizes, collapsed, width, defaultSizes: toSizes(fallback), fit, commitSize }
 }

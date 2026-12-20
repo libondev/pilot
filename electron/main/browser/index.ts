@@ -31,5 +31,6 @@ export {
   pushState,
   registerBrowser,
   selectTab,
+  setBrowserBackdrop,
   showTab,
 } from './tabs.js'

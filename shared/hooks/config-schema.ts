@@ -7,7 +7,7 @@ import type {
 } from './types.js'
 import { z } from 'zod'
 import { AppError } from '../core/app-error.js'
-import { describeValue, omitUndefined } from '../core/guards.js'
+import { describeValue, isRecord, omitUndefined } from '../core/guards.js'
 import { isHookEvent } from './types.js'
 
 export type ParsedHooks = {
@@ -75,9 +75,6 @@ const modifierSchemas = {
 
 type Modifier = keyof typeof modifierSchemas
 
-const isRecordValue = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
 const readHandler = (
   value: unknown,
   where: (field: string) => string,
@@ -137,7 +134,7 @@ const parseGroups = (
 
     if (!group.success) {
       warnings.push(
-        isRecordValue(groupValue)
+        isRecord(groupValue)
           ? `${event}[${groupIndex}]: hooks must be an array`
           : `${event}[${groupIndex}]: group is not an object`,
       )
@@ -145,8 +142,7 @@ const parseGroups = (
     }
 
     const handlers = group.data.hooks.flatMap((entry, handlerIndex) => {
-      const where = (field: string) =>
-        `${event}[${groupIndex}][${handlerIndex}].${field}`
+      const where = (field: string) => `${event}[${groupIndex}][${handlerIndex}].${field}`
       const handler = readHandler(entry, where, warnings)
 
       if (!handler) {
@@ -189,7 +185,7 @@ export const parseHooksFile = (value: unknown, source: HookSource = 'user'): Par
   const file = hooksFileSchema.safeParse(value)
 
   if (!file.success) {
-    if (!isRecordValue(value)) {
+    if (!isRecord(value)) {
       throw new AppError('hooks.config.notObject', { source })
     }
 
@@ -240,7 +236,7 @@ const withoutBookkeeping = (config: HookConfig): HookConfig => {
 }
 
 export const parseHooksDraft = (value: unknown): HookConfig => {
-  if (!isRecordValue(value)) {
+  if (!isRecord(value)) {
     throw new AppError('hooks.draft.notObject')
   }
 

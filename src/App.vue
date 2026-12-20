@@ -32,7 +32,8 @@ const inSettings = computed(() => route.meta.sidebar === 'settings')
     :locale="pxdLocale"
     class="h-full flex flex-col"
   >
-    <AppHeader :in-settings="inSettings" />
+    <PMessage />
+    <AppHeader />
 
     <div class="app-content flex-1 min-h-0 flex border-t">
       <PSplitter
@@ -41,6 +42,8 @@ const inSettings = computed(() => route.meta.sidebar === 'settings')
         :min-size="sidebarMinSize"
         :default-value="sidebarDefaults"
         unit="px"
+        @change="sidebar.commitSize($event)"
+        @reset="sidebar.commitSize($event)"
       >
         <template #leading>
           <aside class="flex size-full flex-col bg-background-200">
@@ -60,6 +63,8 @@ const inSettings = computed(() => route.meta.sidebar === 'settings')
             class="secondary-sidebar"
             :min-size="rightMinSize"
             :default-value="rightDefaults"
+            @change="right.commitSize($event)"
+            @reset="right.commitSize($event)"
           >
             <template #leading>
               <main class="h-full overflow-x-clip bg-background-100">

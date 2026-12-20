@@ -7,7 +7,7 @@ import {
   webSearchNeedsKey,
 } from '../../../shared/tools/web-search.js'
 import { currentSettings } from '../settings-store.js'
-import { truncate } from '../web/http.js'
+import { hitOf, snippetOf, truncate } from '../web/http.js'
 import { webKeyOf } from '../web/key.js'
 import { cachedHits, rememberHits } from './cache.js'
 import { searchAdapters } from './providers/index.js'
@@ -30,19 +30,14 @@ const normalize = (hits: SearchHit[], limit: number): SearchHit[] => {
   const out: SearchHit[] = []
 
   for (const hit of hits) {
-    const url = hit.url.trim()
+    const clean = hitOf(hit.title, hit.url, snippetOf(hit.snippet), hit.publishedAt)
 
-    if (!/^https?:\/\//i.test(url) || seen.has(url)) {
+    if (!clean || seen.has(clean.url)) {
       continue
     }
 
-    seen.add(url)
-    out.push({
-      title: (hit.title || url).replace(/\s+/g, ' ').trim().slice(0, 200) || url,
-      url,
-      snippet: hit.snippet.replace(/\s+/g, ' ').trim().slice(0, 500),
-      ...(hit.publishedAt ? { publishedAt: hit.publishedAt.slice(0, 40) } : {}),
-    })
+    seen.add(clean.url)
+    out.push(clean)
 
     if (out.length >= limit) {
       break

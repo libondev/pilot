@@ -1,6 +1,6 @@
 {
   "name": "pilot",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "An agent that runs on your computer, on the models you bring.",
   "keywords": [
@@ -22,9 +22,11 @@
   "scripts": {
     "dev": "vp dev",
     "test": "vp test run",
-    "build:app": "vp pack && vp build",
+    "debug": "DEBUG_MODE=true vp dev",
+    "build:app": "node scripts/build-remote-helper.mjs --check && vp pack && vp build",
+    "build:helper": "node scripts/build-remote-helper.mjs",
     "build": "pnpm build:app && electron-builder",
-    "release": "pnpm build:app && electron-builder --publish always",
+    "release": "node scripts/build-remote-helper.mjs --force && pnpm build:app && electron-builder --publish always",
     "typecheck": "vue-tsc --noEmit && tsc --build tsconfig.node.json",
     "preview": "vp preview",
     "prepare": "vp config",

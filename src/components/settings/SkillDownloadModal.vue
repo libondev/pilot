@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import type { RemoteSkillCatalog, SkillInstallRequest } from '../../../shared/settings/skills.js'
+import type { WorkspaceLocation } from '../../../shared/workspace/connections.js'
+import { useMessage } from 'pxd/composables/use-message'
 import { computed, shallowRef, watch } from 'vue'
 import { errorPayload } from '../../../shared/core/app-error.js'
+import { localConnectionId } from '../../../shared/workspace/connections.js'
 import { lastChat } from '../../composables/chat/state.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
 import { errorText } from '../../i18n/errors.js'
@@ -15,6 +18,7 @@ const open = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ installed: [] }>()
 
 const { t } = useI18n()
+const showMessage = useMessage
 
 const workspaces = useSettingsWorkspaces()
 
@@ -25,7 +29,6 @@ const catalog = shallowRef<RemoteSkillCatalog | null>(null)
 const picked = shallowRef<string[]>([])
 const scanning = shallowRef(false)
 const installing = shallowRef(false)
-const error = shallowRef('')
 // The exact request the user was warned about; only a repeat of it may replace installed skills
 const overwriteFor = shallowRef('')
 
@@ -52,9 +55,18 @@ const workspaceOptions = computed(() =>
   workspaces.value.map((entry) => ({ value: entry.id, label: entry.name })),
 )
 
-const roots = computed(
-  () => workspaces.value.find((entry) => entry.id === workspaceId.value)?.roots ?? [],
-)
+const roots = computed<WorkspaceLocation[]>(() => {
+  const workspace = workspaces.value.find((entry) => entry.id === workspaceId.value)
+
+  if (!workspace) {
+    return []
+  }
+
+  return (
+    workspace.locations ??
+    workspace.roots.map((path) => ({ connectionId: localConnectionId, path }))
+  )
+})
 
 const workspaceMissing = computed(() => scope.value === 'workspace' && !roots.value.length)
 
@@ -67,7 +79,6 @@ watch(open, (visible) => {
   source.value = ''
   catalog.value = null
   picked.value = []
-  error.value = ''
   overwriteFor.value = ''
   scope.value = 'global'
 
@@ -92,7 +103,6 @@ const scan = async () => {
   }
 
   scanning.value = true
-  error.value = ''
   catalog.value = null
   picked.value = []
   overwriteFor.value = ''
@@ -103,7 +113,7 @@ const scan = async () => {
     catalog.value = result
     picked.value = result.skills.map((skill) => skill.id)
   } catch (cause) {
-    error.value = errorText(cause)
+    showMessage(errorText(cause), { variant: 'error' })
   } finally {
     scanning.value = false
   }
@@ -117,7 +127,6 @@ const install = async () => {
   }
 
   installing.value = true
-  error.value = ''
 
   const request: SkillInstallRequest = {
     source: text,
@@ -137,7 +146,7 @@ const install = async () => {
       overwriteFor.value = key
     }
 
-    error.value = errorText(cause)
+    showMessage(errorText(cause), { variant: 'error' })
   } finally {
     installing.value = false
   }
@@ -156,10 +165,7 @@ const install = async () => {
     :close-on-press-escape="!installing && !scanning"
   >
     <div class="space-y-4">
-      <PFormItem
-        :label="t('settings.skills.download.source')"
-        label-class="text-xs font-medium text-foreground"
-      >
+      <PFormItem :label="t('settings.skills.download.source')" label-class="text-xs font-medium">
         <div class="flex items-center gap-2">
           <PInput
             v-model.trim="source"
@@ -176,17 +182,14 @@ const install = async () => {
       </PFormItem>
 
       <div class="grid gap-2 sm:grid-cols-2">
-        <PFormItem
-          :label="t('settings.skills.download.scope')"
-          label-class="text-xs font-medium text-foreground"
-        >
+        <PFormItem :label="t('settings.skills.download.scope')" label-class="text-xs font-medium">
           <PSelect v-model="scope" class="w-full" :options="scopeOptions" />
         </PFormItem>
 
         <PFormItem
           v-if="scope === 'workspace'"
           :label="t('settings.skills.download.workspace')"
-          label-class="text-xs font-medium text-foreground"
+          label-class="text-xs font-medium"
         >
           <PSelect v-model="workspaceId" class="w-full" :options="workspaceOptions" />
         </PFormItem>
@@ -215,8 +218,6 @@ const install = async () => {
           multiple
         />
       </div>
-
-      <PAlert v-if="error" variant="error" :text="error" />
     </div>
 
     <template #footer>

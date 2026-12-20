@@ -4,9 +4,9 @@ import { namedRootsOfPaths, rootNamedBy } from './workspace-labels.js'
 describe('namedRootsOfPaths', () => {
   it('labels roots by folder name and keeps repeated names apart', () => {
     expect(namedRootsOfPaths(['E:\\one\\src', 'E:\\two\\src', 'E:\\two\\docs'])).toEqual([
-      { label: 'src', path: 'E:\\one\\src' },
-      { label: 'src-2', path: 'E:\\two\\src' },
-      { label: 'docs', path: 'E:\\two\\docs' },
+      { label: 'src', path: 'E:\\one\\src', connectionId: 'local' },
+      { label: 'src-2', path: 'E:\\two\\src', connectionId: 'local' },
+      { label: 'docs', path: 'E:\\two\\docs', connectionId: 'local' },
     ])
   })
 })
@@ -16,7 +16,7 @@ describe('rootNamedBy', () => {
 
   it('splits a path its first segment labels', () => {
     expect(rootNamedBy(roots, 'docs/readme.md')).toEqual({
-      root: { label: 'docs', path: 'E:\\two\\docs' },
+      root: { label: 'docs', path: 'E:\\two\\docs', connectionId: 'local' },
       rest: ['readme.md'],
     })
   })

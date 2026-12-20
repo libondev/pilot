@@ -77,5 +77,9 @@ export const inlineImageOf = (value: unknown): InlineImage | undefined => {
   const match = /^data:([^;,]+);base64,([\s\S]+)$/.exec(value)
   const data = (match?.[2] ?? value).replace(/\s/g, '')
 
-  return data ? { ...(match ? { mimeType: match[1] } : {}), data } : undefined
+  if (!data) {
+    return undefined
+  }
+
+  return { ...(match ? { mimeType: match[1] } : {}), data }
 }

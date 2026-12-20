@@ -1,4 +1,5 @@
 import type { ApprovalMode } from '../settings/approval-mode.js'
+import type { ConnectionId } from '../workspace/connections.js'
 
 const hookEvents = [
   'SessionStart',
@@ -87,6 +88,8 @@ export type HookMatcherGroup = {
   hooks: CommonHookHandler[]
   source: HookSource
   id: string
+  /** Execution connection for session-scoped frontmatter hooks; workspace hooks use dispatch context. */
+  connectionId?: ConnectionId
 }
 
 export type HookConfig = {
@@ -230,13 +233,22 @@ export type HookView = {
   /** Where the handler sits inside its group's `hooks` list; the test action runs this one. */
   handlerIndex: number
   handler: CommonHookHandler
+  /** Remote workspace hooks run through this connection in `cwd`; absent means the host. */
+  connectionId?: ConnectionId
+  cwd?: string
+}
+
+/** A workspace root trusted for project/local hooks; the connection keeps same paths apart. */
+export type HookTrustedRoot = {
+  connectionId: ConnectionId
+  path: string
 }
 
 /** The renderer's mirror: every layer's hooks, trust state and latest run records. */
 export type HookState = {
   hooks: HookView[]
   warnings: string[]
-  trustedRoots: string[]
+  trustedRoots: HookTrustedRoot[]
   records: HookRunRecord[]
 }
 

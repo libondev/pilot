@@ -5,8 +5,12 @@ import { todoListModule } from './todo-list.js'
 
 const stubHost = (setTodos: (todos: ChatTodo[]) => void | Promise<void>): ToolHost => ({
   cwd: '/repo',
-  roots: [{ label: 'repo', path: '/repo' }],
-  resolvePath: (value) => ({ path: value, note: null }),
+  roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
+  resolvePath: (value) => ({
+    path: value,
+    location: { connectionId: 'local', path: value },
+    note: null,
+  }),
   notify: () => {},
   ask: async () => ({}),
   setTodos,

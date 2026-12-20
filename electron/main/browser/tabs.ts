@@ -5,12 +5,12 @@ import type {
   WebContents,
   WebPreferences,
 } from 'electron'
-import { app, BrowserWindow, ipcMain, session, webContents } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, session, webContents } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { isRecord } from '../../../shared/core/guards.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
-import { activeSessionOf } from '../chat-run.js'
+import { activeSessionOf } from '../chat-broadcast.js'
 import { logError } from '../log.js'
 import { collect, createConsoleCapture, createNetworkCapture, redactUrl } from './capture.js'
 import { absoluteUrl, attached, detachDebugger, isHttpUrl, loaded, send } from './cdp.js'
@@ -123,6 +123,61 @@ export const contentsOf = (tab: Tab) => {
   }
 
   return contents
+}
+
+// Matches the right panel (--color-background-100) so a blank guest never flashes white in a dark theme.
+const fallbackBackdrop = () => (nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#ffffff')
+let backdrop: string | null = null
+
+const rgbaOf = (value: string) => {
+  const hex = value.replace(/^#/, '')
+  const full = hex.length === 3 ? hex.replace(/./g, '$&$&') : hex
+
+  if (!/^[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(full)) {
+    return null
+  }
+
+  return {
+    r: parseInt(full.slice(0, 2), 16),
+    g: parseInt(full.slice(2, 4), 16),
+    b: parseInt(full.slice(4, 6), 16),
+    a: 1,
+  }
+}
+
+const backdropColor = () => backdrop ?? fallbackBackdrop()
+
+const paintBackdrop = (contents: WebContents) => {
+  const color = rgbaOf(backdropColor())
+
+  if (!color || contents.isDestroyed()) {
+    return
+  }
+
+  void send(contents, 'Emulation.setDefaultBackgroundColorOverride', { color }).catch((error) =>
+    logError('browser', 'failed to set the page backdrop', error),
+  )
+}
+
+/** Repaints blank guest pages and popup windows with the app's panel colour. */
+export const setBrowserBackdrop = (color: string) => {
+  if (!rgbaOf(color) || color === backdrop) {
+    return
+  }
+
+  backdrop = color
+
+  for (const tab of tabs.values()) {
+    const contents = liveContents(tab)
+
+    if (contents) {
+      paintBackdrop(contents)
+    }
+
+    if (tab.window && !tab.window.isDestroyed()) {
+      tab.window.setBackgroundColor(color)
+    }
+  }
 }
 
 export const isPanelBackground = (tab: Tab) => !tab.window && (!panelVisible || selected !== tab.id)
@@ -459,11 +514,11 @@ const guardContents = (tab: Tab) => {
       overrideBrowserWindowOptions: {
         width: popupViewport.width,
         height: popupViewport.height,
-        minWidth: 420,
+        minWidth: 375,
         minHeight: 480,
         show: true,
         title: 'Pilot browser',
-        backgroundColor: '#ffffff',
+        backgroundColor: backdropColor(),
         webPreferences: browserPreferences,
       },
     }
@@ -524,7 +579,9 @@ const guardContents = (tab: Tab) => {
 }
 
 const wire = (tab: Tab) => {
-  contentsOf(tab).debugger.on('message', (_event, method, params) => {
+  const contents = contentsOf(tab)
+
+  contents.debugger.on('message', (_event, method, params) => {
     try {
       collect(tab, method, params as Record<string, unknown>)
     } catch (error) {
@@ -533,7 +590,8 @@ const wire = (tab: Tab) => {
   })
 
   guardContents(tab)
-  attached(contentsOf(tab))
+  attached(contents)
+  paintBackdrop(contents)
 }
 
 const adopt = (
@@ -740,7 +798,7 @@ export const newTab = async (input: { sessionId: string; id?: string; url?: stri
     const contents = contentsOf(tab)
     const url = absoluteUrl(input.url)
 
-    void contents.loadURL(url).catch(() => undefined)
+    beginTabLoad(tab, url)
     await loaded(contents, url)
   }
 
@@ -755,14 +813,17 @@ export const selectTab = (sessionId: string, id: string) => {
   return openTabs(sessionId)
 }
 
-const startNavigation = (tab: Tab, value: string) => {
-  const url = absoluteUrl(value)
+export const beginTabLoad = (tab: Tab, url: string) => {
   const contents = contentsOf(tab)
 
   tab.popups = []
   tab.refused = ''
   tab.pendingUrl = url
   void contents.loadURL(url).catch(() => undefined)
+}
+
+const startNavigation = (tab: Tab, value: string) => {
+  beginTabLoad(tab, absoluteUrl(value))
   pushState()
 }
 
@@ -822,6 +883,25 @@ export const registerBrowser = (options: { host: () => BrowserWindowType | null 
     }
 
     pushState()
+
+    return panelState()
+  })
+
+  // The conversation's own tab stays hidden until asked for, then comes to the panel for the user
+  ipcMain.handle(ipcChannels.browser.show, (event) => {
+    adoptHost(event.sender)
+
+    const sessionId = activeSessionOfHost()
+    const activeId = sessionId ? activeBySession.get(sessionId) : undefined
+    const mine = sessionId ? [...tabs.values()].filter((tab) => tab.sessionId === sessionId) : []
+    const tab =
+      mine.find((entry) => entry.id === activeId) ??
+      mine.find((entry) => !entry.window) ??
+      mine.at(-1)
+
+    if (sessionId && tab) {
+      showTab(sessionId, tab.id)
+    }
 
     return panelState()
   })

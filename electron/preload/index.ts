@@ -16,6 +16,7 @@ import type {
   ChatEvent,
   ChatImage,
   ChatLimitDecision,
+  ChatMessagePage,
   ChatModelRef,
   ChatPromptInfo,
   ChatQueuedPromptContent,
@@ -48,6 +49,7 @@ import type {
   HookNotice,
   HookRunRecord,
   HookState,
+  HookTrustedRoot,
 } from '../../shared/hooks/types.js'
 import type { AgentUiCall, AgentUiReply } from '../../shared/ipc/agent-ui.js'
 import type {
@@ -56,6 +58,7 @@ import type {
   ContextMenuText,
   CredentialStatus,
   ElectronApi,
+  QuitPromptText,
   TrayText,
   TurnFileBefore,
 } from '../../shared/ipc/ipc-api.js'
@@ -84,6 +87,17 @@ import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
 import type { WebFetchProviderId } from '../../shared/tools/web-fetch.js'
 import type { WebSearchProviderId } from '../../shared/tools/web-search.js'
+import type {
+  AddContainerByLocationRequest,
+  CodespaceListing,
+  CodespaceTarget,
+  ConnectionOverview,
+  RemoteDirectoryResult,
+  SaveSshConnectionRequest,
+  SshHostKeyInfo,
+  WorkspaceLocation,
+  WslDistroListing,
+} from '../../shared/workspace/connections.js'
 import { ipcRenderer, contextBridge, webUtils, type IpcRendererEvent } from 'electron'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 
@@ -94,9 +108,6 @@ const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
   return () => ipcRenderer.off(channel, listener)
 }
 
-// `api` is annotated with the contract type; the names come from shared/ipc/channels.ts, so both
-// ends agree. The main process's handler return type is not checked by this annotation.
-// Renderer arguments are unwrapped by `src/ipc/electron-api.ts` before crossing `contextBridge`.
 const invoke = <T>(channel: string, ...args: unknown[]) =>
   ipcRenderer.invoke(channel, ...args) as Promise<T>
 
@@ -110,11 +121,13 @@ const api: ElectronApi = {
   setChromeColors: (colors: ChromeColors) => send(ipcChannels.window.setChromeColors, colors),
   setTrayText: (text: TrayText) => send(ipcChannels.window.setTrayText, text),
   setContextMenuText: (text: ContextMenuText) => send(ipcChannels.window.setContextMenuText, text),
+  setQuitText: (text: QuitPromptText) => send(ipcChannels.window.setQuitText, text),
   // The path has to be read here: the renderer is sandboxed and a `File` carries none it can see
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   browser: {
     current: () => invoke<BrowserPanelState>(ipcChannels.browser.current),
     open: () => invoke<BrowserPanelState>(ipcChannels.browser.open),
+    show: () => invoke<BrowserPanelState>(ipcChannels.browser.show),
     go: (url: string, options?: { own?: boolean }) =>
       invoke<BrowserPanelState>(ipcChannels.browser.go, url, options),
     back: () => invoke<BrowserPanelState>(ipcChannels.browser.back),
@@ -135,6 +148,30 @@ const api: ElectronApi = {
     status: () => invoke<boolean>(ipcChannels.cli.status),
     install: () => invoke<void>(ipcChannels.cli.install),
     uninstall: () => invoke<void>(ipcChannels.cli.uninstall),
+  },
+  connections: {
+    list: () => invoke<ConnectionOverview[]>(ipcChannels.connections.list),
+    onChange: (callback: (overviews: ConnectionOverview[]) => void) =>
+      subscribe(ipcChannels.connections.changed, callback),
+    distros: () => invoke<WslDistroListing>(ipcChannels.connections.distros),
+    ensure: (id: string) => invoke<ConnectionOverview>(ipcChannels.connections.ensure, id),
+    ensureWsl: (distro: string) =>
+      invoke<ConnectionOverview>(ipcChannels.connections.ensureWsl, distro),
+    codespaces: () => invoke<CodespaceListing>(ipcChannels.connections.codespaces),
+    ensureCodespace: (target: CodespaceTarget) =>
+      invoke<ConnectionOverview>(ipcChannels.connections.ensureCodespace, target),
+    codespaceFolder: (codespace: string) =>
+      invoke<string>(ipcChannels.connections.codespaceFolder, codespace),
+    startCodespace: (id: string) => invoke<void>(ipcChannels.connections.startCodespace, id),
+    stopCodespace: (id: string) => invoke<void>(ipcChannels.connections.stopCodespace, id),
+    disconnect: (id: string) => invoke<void>(ipcChannels.connections.disconnect, id),
+    saveSsh: (request: SaveSshConnectionRequest) =>
+      invoke<ConnectionOverview>(ipcChannels.connections.saveSsh, request),
+    sshHostKey: (id: string) => invoke<SshHostKeyInfo>(ipcChannels.connections.sshHostKey, id),
+    trustSshHost: (id: string) => invoke<void>(ipcChannels.connections.trustSshHost, id),
+    pickKey: () => invoke<string>(ipcChannels.connections.pickKey),
+    listDirs: (location: WorkspaceLocation) =>
+      invoke<RemoteDirectoryResult>(ipcChannels.connections.listDirs, location),
   },
   settings: {
     get: () => invoke<FileState<Settings>>(ipcChannels.settings.get),
@@ -185,8 +222,9 @@ const api: ElectronApi = {
     onNotice: (callback: (notice: HookNotice) => void) =>
       subscribe(ipcChannels.hooks.notice, callback),
     clearRecords: () => invoke<FileState<HookState>>(ipcChannels.hooks.clearRecords),
-    trust: (root: string) => invoke<FileState<HookState>>(ipcChannels.hooks.trust, root),
-    untrust: (root: string) => invoke<FileState<HookState>>(ipcChannels.hooks.untrust, root),
+    trust: (root: HookTrustedRoot) => invoke<FileState<HookState>>(ipcChannels.hooks.trust, root),
+    untrust: (root: HookTrustedRoot) =>
+      invoke<FileState<HookState>>(ipcChannels.hooks.untrust, root),
     test: (id: string, handlerIndex: number, sample: HookInput) =>
       invoke<HookRunRecord>(ipcChannels.hooks.test, id, handlerIndex, sample),
     expandPrompt: (text: string) =>
@@ -227,7 +265,8 @@ const api: ElectronApi = {
     onChange: (callback: () => void) => subscribe(ipcChannels.agents.changed, callback),
   },
   commands: {
-    list: (roots: string[]) => invoke<CommandTemplate[]>(ipcChannels.commands.list, roots),
+    list: (roots: readonly WorkspaceLocation[]) =>
+      invoke<CommandTemplate[]>(ipcChannels.commands.list, roots),
     all: (workspaces: SettingsWorkspace[]) =>
       invoke<CommandRow[]>(ipcChannels.commands.all, workspaces),
     pick: () => invoke<string[]>(ipcChannels.commands.pick),
@@ -241,6 +280,7 @@ const api: ElectronApi = {
     reveal: (path: string) => invoke<void>(ipcChannels.files.reveal, path),
     pick: () => invoke<string>(ipcChannels.files.pick),
     pickMany: () => invoke<string[]>(ipcChannels.files.pickMany),
+    fetchImage: (url: string) => invoke<ChatImage | null>(ipcChannels.files.fetchImage, url),
   },
   git: {
     changes: (containerId: string) =>
@@ -268,6 +308,8 @@ const api: ElectronApi = {
       invoke<(ModelCatalogEntry | null)[]>(ipcChannels.models.lookup, request),
     onChange: (callback: (state: ModelProvidersState) => void) =>
       subscribe(ipcChannels.models.changed, callback),
+    onCatalogUpdated: (callback: () => void) =>
+      subscribe(ipcChannels.models.catalogUpdated, callback),
   },
   chat: {
     list: () => invoke<ChatSessionSummary[]>(ipcChannels.chat.list),
@@ -277,8 +319,12 @@ const api: ElectronApi = {
       invoke<ChatContainer | null>(ipcChannels.chat.addContainer, kind),
     addContainerPath: (path: string) =>
       invoke<ChatContainer | null>(ipcChannels.chat.addContainerPath, path),
+    addContainerByLocation: (request: AddContainerByLocationRequest) =>
+      invoke<ChatContainer>(ipcChannels.chat.addContainerByLocation, request),
     addContainerRoot: (id: string) =>
       invoke<ChatContainer | null>(ipcChannels.chat.addContainerRoot, id),
+    addContainerRootByLocation: (id: string, location: WorkspaceLocation) =>
+      invoke<ChatContainer>(ipcChannels.chat.addContainerRootByLocation, id, location),
     removeContainerRoot: (id: string, index: number) =>
       invoke<ChatContainer>(ipcChannels.chat.removeContainerRoot, id, index),
     removeContainer: (id: string) => invoke<void>(ipcChannels.chat.removeContainer, id),
@@ -286,6 +332,9 @@ const api: ElectronApi = {
       invoke<ChatContainer>(ipcChannels.chat.renameContainer, id, name),
     catalog: () => invoke<ChatModelCatalog>(ipcChannels.chat.catalog),
     get: (id: string) => invoke<ChatSessionState | null>(ipcChannels.chat.get, id),
+    earlier: (id: string, beforeSeq: number) =>
+      invoke<ChatMessagePage>(ipcChannels.chat.earlier, id, beforeSeq),
+    toolCalls: (id: string) => invoke<number>(ipcChannels.chat.toolCalls, id),
     prompt: (id: string) => invoke<ChatPromptInfo | null>(ipcChannels.chat.prompt, id),
     image: (messageId: string, partId: string) =>
       invoke<ChatImage | null>(ipcChannels.chat.image, messageId, partId),
@@ -390,7 +439,11 @@ const api: ElectronApi = {
     regenerateTitle: (id: string) => invoke<void>(ipcChannels.chat.regenerateTitle, id),
     archive: (id: string) => invoke<void>(ipcChannels.chat.archive, id),
     duplicate: (id: string, untilSeq?: number) =>
-      invoke<{ id: string }>(ipcChannels.chat.duplicate, id, untilSeq),
+      invoke<{ id: string; state: ChatSessionState; origins: Record<string, string> }>(
+        ipcChannels.chat.duplicate,
+        id,
+        untilSeq,
+      ),
     unarchive: (id: string) => invoke<void>(ipcChannels.chat.unarchive, id),
     deleteChat: (id: string) => invoke<void>(ipcChannels.chat.deleteChat, id),
     onEvent: (callback: (event: ChatEvent) => void) => subscribe(ipcChannels.chat.event, callback),

@@ -1,0 +1,190 @@
+import type {
+  ChatEffortLevel,
+  ChatModelRef,
+  ChatSession,
+  ChatSessionState,
+} from '../../shared/chat/chat.js'
+import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
+import type { ChatQueueActions, PromptInput } from './chat-queue-actions.js'
+import { randomUUID } from 'node:crypto'
+import {
+  beginContinueRun,
+  beginEditRun,
+  beginRegenerateRun,
+  startSession,
+} from '../../shared/chat/chat-store.js'
+import { AppError } from '../../shared/core/app-error.js'
+import { instanceId } from './chat-instance.js'
+import { isBusy } from './chat-runtime.js'
+import { workspaceRootsOf } from './default-workspace.js'
+
+export type ChatSessionActionsDeps = {
+  readPrompt: (text: unknown, images: unknown, display?: unknown) => PromptInput
+  readSession: (id: string) => ChatSession | undefined
+  load: (id: string) => ChatSession
+  asAgentId: (value: unknown, roots: readonly NamedRoot[]) => Promise<string | null>
+  asModelRef: (value: unknown) => ChatModelRef
+  asEffort: (value: unknown) => ChatEffortLevel
+  queue: Pick<
+    ChatQueueActions,
+    'send' | 'withRunClaim' | 'beginClaimedRun' | 'submitHooks' | 'assertWorkspaceConnection'
+  >
+}
+
+export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
+  const { queue } = deps
+
+  /**
+   * First message of a draft: the session row is created in the same transaction, so an
+   * opened-but-unused conversation never exists as a session.
+   */
+  const start = async (
+    id: string,
+    containerId: string,
+    agentId: unknown,
+    model: unknown,
+    effort: unknown,
+    text: unknown,
+    images: unknown,
+    display?: unknown,
+  ): Promise<ChatSessionState> => {
+    const { attached, body, shown } = deps.readPrompt(text, images, display)
+    const roots = workspaceRootsOf(containerId)
+    // A file deleted between the pick and the send falls back to the built-in behaviour
+    const agent = await deps.asAgentId(agentId, roots)
+
+    if (deps.readSession(id)) {
+      return queue.send(id, body, attached, shown)
+    }
+
+    await queue.assertWorkspaceConnection(containerId)
+
+    return queue.withRunClaim(id, async (run) => {
+      const hookContext = await queue.submitHooks(id, body)
+
+      if (hookContext) {
+        run.hookContext.push(hookContext)
+      }
+
+      const ref = deps.asModelRef(model)
+      const level = deps.asEffort(effort)
+
+      return queue.beginClaimedRun({
+        id,
+        run,
+        model: ref,
+        transcript: 'append',
+        begin: (runId) =>
+          startSession({
+            id,
+            containerId,
+            agentId: agent,
+            model: ref,
+            effort: level,
+            runId,
+            owner: instanceId(),
+            replyId: randomUUID(),
+            prompt: body,
+            ...(shown ? { display: shown } : {}),
+            images: attached,
+          }),
+      })
+    })
+  }
+
+  const regenerate = async (id: string): Promise<ChatSessionState> => {
+    if (isBusy(id)) {
+      throw new AppError('chat.busy')
+    }
+
+    const session = deps.load(id)
+
+    return queue.withRunClaim(id, async (run) =>
+      queue.beginClaimedRun({
+        id,
+        run,
+        model: session.model,
+        transcript: 'reset',
+        begin: (runId) => beginRegenerateRun({ sessionId: id, runId, owner: instanceId() }),
+      }),
+    )
+  }
+
+  const continueReply = async (id: string): Promise<ChatSessionState> => {
+    if (isBusy(id)) {
+      throw new AppError('chat.busy')
+    }
+
+    const session = deps.load(id)
+
+    return queue.withRunClaim(id, async (run) =>
+      queue.beginClaimedRun({
+        id,
+        run,
+        model: session.model,
+        transcript: 'append',
+        begin: (runId) => {
+          const begun = beginContinueRun({ sessionId: id, runId, owner: instanceId() })
+
+          // The row is already on screen, so the run appends to its parts; follow-ups of the answer that
+          // just ended are dropped before the new text lands.
+          run.parts = begun.parts.filter((part) => part.type !== 'suggestions')
+          run.continuing = true
+
+          if (begun.usage) {
+            run.resumeUsage = begun.usage
+          }
+
+          if (begun.responseMs) {
+            run.resumeResponseMs = begun.responseMs
+          }
+
+          if (begun.durationMs !== undefined) {
+            run.resumeDurationMs = begun.durationMs
+          }
+        },
+      }),
+    )
+  }
+
+  const editResend = async (
+    id: string,
+    messageId: string,
+    text: unknown,
+    images: unknown,
+    display?: unknown,
+  ): Promise<ChatSessionState> => {
+    const { attached, body, shown } = deps.readPrompt(text, images, display)
+
+    if (isBusy(id)) {
+      throw new AppError('chat.busy')
+    }
+
+    const session = deps.load(id)
+
+    await queue.assertWorkspaceConnection(session.containerId)
+
+    return queue.withRunClaim(id, async (run) =>
+      queue.beginClaimedRun({
+        id,
+        run,
+        model: session.model,
+        transcript: 'reset',
+        begin: (runId) =>
+          beginEditRun({
+            sessionId: id,
+            messageId,
+            runId,
+            owner: instanceId(),
+            replyId: randomUUID(),
+            // The box holds the prompt's own images too, so the edit replaces the row's parts with these
+            text: body,
+            ...(shown ? { display: shown } : {}),
+            images: attached,
+          }),
+      }),
+    )
+  }
+
+  return { start, regenerate, continueReply, editResend }
+}

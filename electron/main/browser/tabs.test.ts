@@ -3,7 +3,15 @@ import type { BrowserWindow } from 'electron'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { createConsoleCapture, createNetworkCapture } from './capture.js'
-import { disposeBrowser, openTabs, registerBrowser, showTab, sweepIdleTabs, tabs } from './tabs.js'
+import {
+  disposeBrowser,
+  openTabs,
+  registerBrowser,
+  setBrowserBackdrop,
+  showTab,
+  sweepIdleTabs,
+  tabs,
+} from './tabs.js'
 import { idleTabMs } from './types.js'
 
 type Handler = (event: unknown, value: unknown) => void
@@ -29,7 +37,7 @@ vi.mock('electron', () => ({
     on: (channel: string, handler: Handler) => handlers.set(channel, handler),
   },
 }))
-vi.mock('../chat-run.js', () => ({ activeSessionOf: () => mocks.active }))
+vi.mock('../chat-broadcast.js', () => ({ activeSessionOf: () => mocks.active }))
 
 const stubTab = (id: string, sessionId: string, listed = false) => {
   tabs.set(id, {
@@ -132,4 +140,49 @@ it('keeps background agent tabs out of the panel strip until shown', () => {
 
   showTab('a', 'agent')
   expect(tabs.get('agent')?.listed).toBe(true)
+})
+
+it('reveals the conversation’s background tab when the composer asks', () => {
+  registerBrowser({ host })
+  stubTab('agent', 'a')
+  mocks.active = 'a'
+  mocks.host.webContents.send.mockClear()
+
+  call(ipcChannels.browser.show)
+
+  expect(tabs.get('agent')?.listed).toBe(true)
+  expect(mocks.host.webContents.send).toHaveBeenCalledWith(ipcChannels.browser.reveal, 'agent')
+})
+
+it('paints open guest pages and popup windows with the new backdrop', () => {
+  const sendCommand = vi.fn().mockResolvedValue(undefined)
+  const setBackgroundColor = vi.fn()
+  const page = {
+    window: {
+      isDestroyed: () => false,
+      destroy: vi.fn(),
+      setBackgroundColor,
+      webContents: { isDestroyed: () => false, debugger: { isAttached: () => true, sendCommand } },
+    },
+  }
+
+  tabs.set('popup', {
+    id: 'popup',
+    sessionId: 'panel',
+    listed: false,
+    touchedAt: Date.now(),
+    popups: [],
+    refused: '',
+    console: createConsoleCapture(),
+    network: createNetworkCapture(),
+    downloads: [],
+    ...page,
+  } as never)
+
+  setBrowserBackdrop('#123456')
+
+  expect(setBackgroundColor).toHaveBeenCalledWith('#123456')
+  expect(sendCommand).toHaveBeenCalledWith('Emulation.setDefaultBackgroundColorOverride', {
+    color: { r: 0x12, g: 0x34, b: 0x56, a: 1 },
+  })
 })

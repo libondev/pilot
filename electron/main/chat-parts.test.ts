@@ -1,9 +1,11 @@
+import type { ToolCall } from '@earendil-works/pi-ai'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   withTextDelta,
   withThinkingDelta,
   withThinkingDuration,
   withThinkingEnd,
+  withToolCall,
 } from './chat-parts.js'
 
 describe('thinking parts', () => {
@@ -125,5 +127,31 @@ describe('thinking parts', () => {
       text: 'streamed thought',
       durationMs: 55,
     })
+  })
+})
+
+describe('tool parts', () => {
+  it('attaches the display-only environment only when one is given', () => {
+    const call = {
+      type: 'toolCall',
+      id: 'call-1',
+      name: 'bash',
+      arguments: { command: 'go test ./...' },
+    } as ToolCall
+
+    const local = withToolCall([], call)
+
+    expect(local.added).toEqual({
+      id: 'call-1',
+      type: 'tool',
+      name: 'bash',
+      input: JSON.stringify({ command: 'go test ./...' }, null, 2),
+    })
+    expect(local.added && 'environment' in local.added).toBe(false)
+
+    const environment = { kind: 'wsl' as const, distro: 'Ubuntu', cwd: '/home/user/project' }
+    const remote = withToolCall([], call, environment)
+
+    expect(remote.added).toMatchObject({ environment })
   })
 })

@@ -3,6 +3,7 @@ import type {
   CredentialInfo,
   ProtectorAvailability,
 } from '../../../shared/credentials/credentials.js'
+import { useMessage } from 'pxd/composables/use-message'
 import { computed, shallowRef } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 import SettingRow from './SettingRow.vue'
@@ -36,7 +37,6 @@ const { t } = useI18n()
 
 const draft = shallowRef('')
 const saving = shallowRef(false)
-const error = shallowRef('')
 
 const placeholder = computed(() => props.credential?.hint ?? props.keyPlaceholder)
 
@@ -60,19 +60,17 @@ const changeProvider = (value: unknown) => {
   }
 
   draft.value = ''
-  error.value = ''
   emit('update:provider', value)
 }
 
 const run = async (action: () => Promise<void>) => {
   saving.value = true
-  error.value = ''
 
   try {
     await action()
     draft.value = ''
   } catch (cause) {
-    error.value = errorText(cause)
+    useMessage(errorText(cause), { variant: 'error' })
   } finally {
     saving.value = false
   }
@@ -136,7 +134,6 @@ const run = async (action: () => Promise<void>) => {
       </div>
 
       <PAlert v-if="keyringMessage" variant="warning" :text="keyringMessage" />
-      <PAlert v-if="error" variant="error" :text="error" />
     </div>
   </div>
 </template>

@@ -19,6 +19,9 @@ export const settingsKeys = {
   workspace: {
     // A conversation without a folder of its own writes generated files here; empty is downloads
     defaultDir: 'workspace.defaultDir',
+    // Last WSL distribution and folder opened, so the dialog starts where the user left off
+    wslDistro: 'workspace.wslDistro',
+    wslPath: 'workspace.wslPath',
   },
   startup: {
     restoreRoute: 'startup.restoreRoute',
@@ -62,8 +65,12 @@ export const settingsKeys = {
     titleModel: 'tools.titleModel',
     // The model the explore and worker sub-agents run on, encoded "provider/model"; empty is "inherit"
     subagentModel: 'tools.subagentModel',
+    // The thinking level explore and worker request; empty keeps the cheapest declared stop
+    subagentEffort: 'tools.subagentEffort',
     // The model the advisor tool consults, same encoding; empty consults the chat's own model
     advisorModel: 'tools.advisorModel',
+    // The thinking level the advisor requests; empty follows the chat's effort or the model's default
+    advisorEffort: 'tools.advisorEffort',
     // The model generate_image draws with; empty draws with the first image model on offer
     imageModel: 'tools.imageModel',
     advisorTurns: 'tools.advisorTurns',

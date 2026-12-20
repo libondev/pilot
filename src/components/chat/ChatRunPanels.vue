@@ -78,48 +78,46 @@ const answerLimit = async (decision: ChatLimitDecision) => {
           <li
             v-for="item in queue"
             :key="item.id"
-            class="flex min-h-10 items-center gap-2 py-1 pe-2 ps-2.5 text-sm not-first:border-t"
+            class="flex min-h-10 items-center gap-1 py-1 pe-2 ps-2.5 text-sm not-first:border-t"
           >
             <ITablerMessage2Pause class="size-em shrink-0 text-foreground-secondary" />
 
-            <span class="min-w-0 flex-1 truncate">
+            <span class="min-w-0 flex-1 truncate px-1">
               {{ item.display || item.text || $t('chat.imageCount', { count: item.imageCount }) }}
             </span>
 
-            <div class="flex shrink-0 items-center gap-0.5">
-              <PButton
-                icon-only
-                size="xxs"
-                variant="ghost"
-                class="text-foreground-secondary"
-                :title="$t('chat.queueSendNow')"
-                @click="chat.sendQueuedNow(item.id)"
-              >
-                <ITablerSend />
-              </PButton>
+            <PButton
+              icon-only
+              size="xxs"
+              variant="ghost"
+              class="text-foreground-secondary"
+              :title="$t('chat.queueSendNow')"
+              @click="chat.sendQueuedNow(item.id)"
+            >
+              <ITablerSend />
+            </PButton>
 
-              <PButton
-                icon-only
-                size="xxs"
-                variant="ghost"
-                class="text-foreground-secondary"
-                :title="$t('chat.queueEdit')"
-                @click="chat.editQueued(item.id)"
-              >
-                <ITablerPencil />
-              </PButton>
+            <PButton
+              icon-only
+              size="xxs"
+              variant="ghost"
+              class="text-foreground-secondary"
+              :title="$t('chat.queueEdit')"
+              @click="chat.editQueued(item.id)"
+            >
+              <ITablerPencil />
+            </PButton>
 
-              <PButton
-                icon-only
-                size="xxs"
-                variant="ghost"
-                class="text-foreground-secondary"
-                :title="$t('chat.queueRemove')"
-                @click="chat.removeQueued(item.id)"
-              >
-                <ITablerX />
-              </PButton>
-            </div>
+            <PButton
+              icon-only
+              size="xxs"
+              variant="ghost"
+              class="text-foreground-secondary"
+              :title="$t('chat.queueRemove')"
+              @click="chat.removeQueued(item.id)"
+            >
+              <ITablerX />
+            </PButton>
           </li>
         </ul>
       </section>

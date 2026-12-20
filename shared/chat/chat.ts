@@ -1,8 +1,10 @@
 import type { ModelCostRates } from '../providers/model-catalog.js'
+import type { WorkspaceRoot } from '../workspace/connections.js'
 import type { Tool } from '@earendil-works/pi-ai'
 import { z } from 'zod'
 import { isRecord } from '../core/guards.js'
-import { parseAll } from '../core/schema.js'
+
+export type { WorkspaceRoot } from '../workspace/connections.js'
 
 /** Becomes a database key and a file name, so nothing is looked up before it matches; a UUID, not a path. */
 export const chatSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -10,11 +12,6 @@ export const chatSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 const workspaceFileSuffix = /\.code-workspace$/i
 
 export const isWorkspaceFile = (path: string) => workspaceFileSuffix.test(path)
-
-export type WorkspaceRoot = {
-  path: string
-  name: string | null
-}
 
 export type ChatModelRef = {
   providerId: string
@@ -307,15 +304,33 @@ export type ChatSuggestion = z.infer<typeof chatSuggestionSchema>
  */
 const displayOnly = <T extends z.ZodType>(schema: T) => schema.optional().catch(undefined)
 
-const chatPartSchema = z.union([
-  z.looseObject({
+/** Display-only provenance of a tool call: which environment ran it and where. */
+export type ChatToolEnvironment =
+  | { kind: 'local'; platform: 'win32' | 'darwin' | 'linux'; cwd: string }
+  | { kind: 'wsl'; distro: string; cwd: string }
+  | { kind: 'ssh'; hostLabel: string; cwd: string }
+  | { kind: 'codespace'; name: string; cwd: string }
+
+const chatToolEnvironmentSchema = z.union([
+  z.object({
+    kind: z.literal('local'),
+    platform: z.enum(['win32', 'darwin', 'linux']),
+    cwd: z.string(),
+  }),
+  z.object({ kind: z.literal('wsl'), distro: z.string(), cwd: z.string() }),
+  z.object({ kind: z.literal('ssh'), hostLabel: z.string(), cwd: z.string() }),
+  z.object({ kind: z.literal('codespace'), name: z.string(), cwd: z.string() }),
+])
+
+const chatPartSchemas = {
+  text: z.looseObject({
     id: z.string(),
     type: z.literal('text'),
     text: z.string(),
     /** Hook-provided display override; never stored in the transcript or sent to the model. */
     displayText: displayOnly(z.string()),
   }),
-  z.looseObject({
+  thinking: z.looseObject({
     id: z.string(),
     type: z.literal('thinking'),
     text: z.string(),
@@ -323,7 +338,7 @@ const chatPartSchema = z.union([
     /** True when safety filtering replaced the content with an encrypted payload. */
     redacted: z.boolean().optional(),
   }),
-  z.looseObject({
+  tool: z.looseObject({
     id: z.string(),
     type: z.literal('tool'),
     name: z.string(),
@@ -339,8 +354,10 @@ const chatPartSchema = z.union([
     sources: z.array(chatSourceSchema).optional(),
     /** Calls this tool's script made; display only, like `sources`. */
     calls: z.array(chatNestedCallSchema).optional(),
+    /** Which environment ran the call; display only, written by the main process at call start. */
+    environment: displayOnly(chatToolEnvironmentSchema),
   }),
-  z.looseObject({
+  image: z.looseObject({
     /** An image the user attached to a prompt; the text of the prompt stays in `content`. */
     id: z.string(),
     type: z.literal('image'),
@@ -349,43 +366,45 @@ const chatPartSchema = z.union([
     mimeType: z.string(),
     name: z.string().optional(),
   }),
-  z.looseObject({
+  'output-image': z.looseObject({
     /** A picture the model returned beside its words; the provider has no block to replay it as. */
     id: z.string(),
     type: z.literal('output-image'),
     data: pictureData,
     mimeType: z.string(),
   }),
-  z.looseObject({
-    /** Something about the reply itself rather than the answer; never replayed. */
-    id: z.string(),
-    type: z.literal('notice'),
-    code: z.literal('imageOmitted'),
-    count: z.number(),
-  }),
-  z.looseObject({
-    id: z.string(),
-    type: z.literal('notice'),
-    code: z.literal('hookMessage'),
-    message: z.string(),
-    /** Present when Pilot wrote the text itself; a hook's own output has no key. */
-    translation: displayOnly(
-      z.object({ key: z.string(), params: z.record(z.string(), z.string()).optional() }),
-    ),
-  }),
-  z.looseObject({
+  notice: z.union([
+    z.looseObject({
+      /** Something about the reply itself rather than the answer; never replayed. */
+      id: z.string(),
+      type: z.literal('notice'),
+      code: z.literal('imageOmitted'),
+      count: z.number(),
+    }),
+    z.looseObject({
+      id: z.string(),
+      type: z.literal('notice'),
+      code: z.literal('hookMessage'),
+      message: z.string(),
+      /** Present when Pilot wrote the text itself; a hook's own output has no key. */
+      translation: displayOnly(
+        z.object({ key: z.string(), params: z.record(z.string(), z.string()).optional() }),
+      ),
+    }),
+  ]),
+  tools: z.looseObject({
     /** They travel in the transcript because the `tools` list is part of the cached prefix. */
     id: z.string(),
     type: z.literal('tools'),
     declarations: z.array(z.custom<Tool>()),
   }),
-  z.looseObject({
+  suggestions: z.looseObject({
     /** Follow-ups for a finished reply; written after the run, never replayed to the model. */
     id: z.string(),
     type: z.literal('suggestions'),
     items: z.array(chatSuggestionSchema),
   }),
-  z.looseObject({
+  changes: z.looseObject({
     /** What the turn changed on disk, written after the run and never replayed. */
     id: z.string(),
     type: z.literal('changes'),
@@ -393,9 +412,11 @@ const chatPartSchema = z.union([
     seq: z.number(),
     files: z.array(chatFileChangeSchema),
   }),
-])
+}
 
-export type ChatPart = z.infer<typeof chatPartSchema>
+type ChatPartSchema = (typeof chatPartSchemas)[keyof typeof chatPartSchemas]
+
+export type ChatPart = z.infer<ChatPartSchema>
 
 export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
 export type ChatOutputImagePart = Extract<ChatPart, { type: 'output-image' }>
@@ -476,6 +497,148 @@ export type ChatMessage = {
   variantCount?: number
 }
 
+/** One stored message's lightweight history for counts, cost and token-speed charts. */
+export type ChatHistoryEntry = Pick<
+  ChatMessage,
+  'id' | 'seq' | 'role' | 'createdAt' | 'model' | 'usage'
+> & {
+  /** Only a user message carries it: the outline label for a question that may not be loaded yet. */
+  prompt?: ChatHistoryPrompt
+}
+
+/** What the TOC needs from a question without loading its message. */
+export type ChatHistoryPrompt = {
+  /** One line of prompt text, cut to a fixed length. */
+  text: string
+  images: number
+}
+
+export type ChatHistory = {
+  hasEarlier: boolean
+  entries: readonly ChatHistoryEntry[]
+}
+
+export type ChatMessagePage = {
+  messages: ChatMessage[]
+  hasEarlier: boolean
+}
+
+/** How much of the tail of a conversation opens at once, before older pages are asked for. */
+export const chatHistoryPageChars = 300_000
+
+/** Raw payload one page may still carry: folded tool output is large in bytes but small on screen. */
+export const chatHistoryPageRawChars = 2_000_000
+
+/** A picture part keeps only its id, so its raw size misses the space its thumbnail takes. */
+export const imagePartChars = 2048
+export const outputImagePartChars = 4096
+
+const stringSizeOf = (value: unknown): number => {
+  if (typeof value === 'string') {
+    return value.length
+  }
+
+  if (Array.isArray(value)) {
+    return value.reduce((sum, item) => sum + stringSizeOf(item), 0)
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.values(value).reduce((sum, item) => sum + stringSizeOf(item), 0)
+  }
+
+  return 0
+}
+
+/**
+ * What a message puts on screen: its text parts, with folded tool and thinking parts counted only by
+ * their summary row. Raw parts size would cut a tool-heavy reply's page down to one message.
+ */
+const messageShownSizeOf = (message: ChatMessage) => {
+  let size = 128
+
+  for (const part of message.parts ?? []) {
+    if (part.type === 'text') {
+      size += part.text.length
+    } else if (part.type === 'image') {
+      size += imagePartChars
+    } else if (part.type === 'output-image') {
+      size += outputImagePartChars
+    }
+  }
+
+  return size
+}
+
+const messageRawSizeOf = (message: ChatMessage) => 128 + stringSizeOf(message)
+
+/**
+ * First index of the newest suffix that fits both budgets; one huge item still fits alone. The raw
+ * ceiling stops a page of big folded payloads from growing without bound.
+ */
+export const pageStartOf = <T>(
+  items: readonly T[],
+  sizeOf: (item: T) => number,
+  budget = chatHistoryPageChars,
+  rawSizeOf: (item: T) => number = () => 0,
+  rawBudget = chatHistoryPageRawChars,
+): number => {
+  let start = items.length
+  let total = 0
+  let raw = 0
+
+  while (start > 0) {
+    const item = items[start - 1]!
+    const size = sizeOf(item)
+    const rawSize = rawSizeOf(item)
+
+    if (start < items.length && (total + size > budget || raw + rawSize > rawBudget)) {
+      break
+    }
+
+    total += size
+    raw += rawSize
+    start -= 1
+  }
+
+  return start
+}
+
+export const pageOfMessages = (
+  messages: readonly ChatMessage[],
+  budget = chatHistoryPageChars,
+  rawBudget = chatHistoryPageRawChars,
+): ChatMessagePage => {
+  const start = pageStartOf(messages, messageShownSizeOf, budget, messageRawSizeOf, rawBudget)
+
+  return { messages: messages.slice(start), hasEarlier: start > 0 }
+}
+
+/** Long enough for a tooltip, short enough that every question stays a one-line entry. */
+const outlinePromptChars = 120
+
+const outlinePromptOf = (message: ChatMessage): ChatHistoryPrompt => {
+  const text = promptTextOf(message).replace(/\s+/g, ' ').trim()
+
+  return {
+    text: text.length > outlinePromptChars ? `${text.slice(0, outlinePromptChars)}…` : text,
+    images: imagesOf(message).length,
+  }
+}
+
+export const historyEntryOf = (message: ChatMessage): ChatHistoryEntry => {
+  const { id, seq, role, createdAt, model, usage } = message
+
+  return {
+    id,
+    seq,
+    role,
+    createdAt,
+    ...(model ? { model } : {}),
+    ...(usage ? { usage } : {}),
+    ...(role === 'user' ? { prompt: outlinePromptOf(message) } : {}),
+  }
+}
+
 /**
  * Fresh tokens plus the cache reads and writes. pi's adapters keep the three disjoint, so their sum is
  * the whole prompt.
@@ -552,7 +715,7 @@ const minDecodeWindowMs = 50
  * Output generation speed (tokens/s) for the chat model's own requests, measured across each
  * request's streamed decode window (TTFT, tool runs and side-agent calls excluded).
  */
-export const outputRateOf = (message: ChatMessage) => {
+export const outputRateOf = (message: Pick<ChatMessage, 'usage'>) => {
   const requests = message.usage?.totals?.requests
 
   if (!requests?.length) {
@@ -596,6 +759,11 @@ export type ChatCompactionSegment = {
   coveredSeq: number
   /** When the segment was made; also the timestamp of the synthetic message it becomes. */
   createdAt: string
+  /**
+   * The tool declarations loaded by transcript events up to `coveredSeq`, replayed right after the
+   * summary: a cut replaces the messages that carried them, not the machine state they left behind.
+   */
+  tools: Tool[]
 }
 
 /**
@@ -625,11 +793,19 @@ export const replyPredatesCompaction = (
   message.seq <= compaction.compactedSeq ||
   Date.parse(message.createdAt) <= Date.parse(compaction.compactedAt)
 
+const isToolDeclaration = (value: unknown): value is Tool =>
+  isRecord(value) &&
+  typeof value.name === 'string' &&
+  typeof value.description === 'string' &&
+  isRecord(value.parameters)
+
 const isCompactionSegment = (value: unknown): value is ChatCompactionSegment =>
   isRecord(value) &&
   typeof value.summary === 'string' &&
   typeof value.coveredSeq === 'number' &&
-  typeof value.createdAt === 'string'
+  typeof value.createdAt === 'string' &&
+  Array.isArray(value.tools) &&
+  value.tools.every(isToolDeclaration)
 
 /**
  * The stored record: a JSON chain. JSON that is not a chain is corrupt, so nothing is folded and the
@@ -832,11 +1008,11 @@ export type ChatMessageOp =
   | { op: 'append'; message: ChatMessage }
   | { op: 'replace'; message: ChatMessage }
   | { op: 'remove'; id: string }
-  | { op: 'reset'; messages: ChatMessage[] }
+  | { op: 'reset'; messages: ChatMessage[]; history: ChatHistory }
 
 export type ChatSessionState = {
   /** The renderer's copy: image bytes are fetched by part id instead. */
-  session: ChatSessionMeta & { messages: ChatMessage[] }
+  session: ChatSessionMeta & { messages: ChatMessage[]; history: ChatHistory }
   /** Monotonic; orders a snapshot against the events sent while it was read. */
   revision: number
 } & ChatRunState
@@ -911,19 +1087,30 @@ export type ModelChoice = {
 /** Distinct from `shared/providers/model-catalog.ts`, which describes model *limits*, not choices. */
 export type ChatModelCatalog = {
   models: ModelChoice[]
-  /** The models marked `type: 'image'`: `generate_image` draws with one of these. */
+  /** The models carrying the `image` role: `generate_image` draws with one of these. */
   imageModels: ModelChoice[]
   error: string | null
 }
 
-/** One conversation's token and cost totals, for the usage overview. */
+/** One conversation's identity in the usage overview, kept apart from what it spent. */
 export type ChatUsageOverviewSession = {
   id: string
+  /** The workspace the conversation lives in. */
+  containerId: string
   title: string
-  model: ChatModelRef
   archived: boolean
   createdAt: string
   updatedAt: string
+}
+
+/** What one model cost on one reply, so the page can slice by day, model, workspace or chat. */
+export type ChatUsageEntry = {
+  sessionId: string
+  /** The reply's timestamp: when the usage was billed. */
+  usedAt: string
+  model: ChatModelRef
+  providerName: string
+  modelName: string
   input: number
   output: number
   cacheRead: number
@@ -933,9 +1120,7 @@ export type ChatUsageOverviewSession = {
 
 export type ChatUsageOverview = {
   sessions: ChatUsageOverviewSession[]
-  /** Total cost of every conversation in this overview, in USD. */
-  totalCost: number
-  totalTokens: number
+  entries: ChatUsageEntry[]
 }
 
 export type ChatEvent =
@@ -950,6 +1135,17 @@ export type ChatEvent =
   | { type: 'containers'; containers: ChatContainer[] }
 
 /** JSON, so a hand-edited or truncated value falls back to the plain text. */
+const parseChatPart = (value: unknown): ChatPart | undefined => {
+  if (!isRecord(value) || typeof value.type !== 'string') {
+    return undefined
+  }
+
+  const schema = chatPartSchemas[value.type as keyof typeof chatPartSchemas]
+  const parsed = schema?.safeParse(value)
+
+  return parsed?.success ? parsed.data : undefined
+}
+
 export const parseChatParts = (value: unknown): ChatPart[] | undefined => {
   if (typeof value !== 'string' || !value) {
     return undefined
@@ -958,7 +1154,15 @@ export const parseChatParts = (value: unknown): ChatPart[] | undefined => {
   try {
     const parsed: unknown = JSON.parse(value)
 
-    return Array.isArray(parsed) ? parseAll(chatPartSchema, parsed) : undefined
+    if (!Array.isArray(parsed)) {
+      return undefined
+    }
+
+    return parsed.flatMap((entry) => {
+      const part = parseChatPart(entry)
+
+      return part ? [part] : []
+    })
   } catch {
     return undefined
   }
@@ -1085,7 +1289,6 @@ const requestsOf = (value: unknown): ChatUsageRequest[] | undefined => {
   return requests.length ? requests : undefined
 }
 
-/** Same rule for the summed rounds: absent means the row predates them, so the last request is read. */
 export const parseChatUsageTotals = (value: unknown): ChatUsageTotals | undefined => {
   const parsed = parseStored(value)
 

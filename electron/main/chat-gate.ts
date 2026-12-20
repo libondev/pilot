@@ -54,7 +54,7 @@ export type CallGateDeps = {
   askApproval: typeof import('./chat-approval.js').askApproval
   savePermissions: typeof import('./chat-approval.js').saveHookPermissions
   /** The caller closes over its turn and path resolver; the gate never sees either. */
-  captureBefore: (tool: string, args: unknown) => void
+  captureBefore: (tool: string, args: unknown) => Promise<void>
 }
 
 const toolHookInput = (
@@ -306,7 +306,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
 
     try {
       // Before the call, never after: the earlier content is what a rollback restores
-      deps.captureBefore(entry.call.name, entry.call.arguments)
+      await deps.captureBefore(entry.call.name, entry.call.arguments)
 
       const outcome = await untilAborted(
         entry.tool.execute(entry.call.id, entry.call.arguments, options.signal),

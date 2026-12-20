@@ -204,57 +204,52 @@ const limited = <T>(entries: readonly T[], limit?: number) => {
   return { entries: entries.slice(-size), cut: Math.max(0, entries.length - size) }
 }
 
-export const readConsoleEntries = (tab: Tab, input: CaptureRead & { errorsOnly?: boolean }) => {
-  const errorsOnly = input.errorsOnly === true
-  const filter = input.filter?.toLowerCase() ?? ''
+const readCapture = <T extends { seq: number }>(
+  tab: Tab,
+  capture: Capture<T>,
+  match: (entry: T) => boolean,
+  input: CaptureRead,
+) => {
   const since = input.since ?? 0
-  const matched = tab.console.entries.filter((entry) => {
-    if (entry.seq <= since) {
-      return false
-    }
-
-    if (errorsOnly && entry.level !== 'error' && entry.level !== 'assert') {
-      return false
-    }
-
-    return !filter || entry.text.toLowerCase().includes(filter)
-  })
+  const matched = capture.entries.filter((entry) => entry.seq > since && match(entry))
   const { entries, cut } = limited(matched, input.limit)
 
   if (input.clear === true) {
-    tab.console.entries = []
+    capture.entries = []
   }
 
   return {
     tab: tab.id,
-    capturing: tab.console.enabled,
-    seq: tab.console.seq,
-    dropped: tab.console.dropped,
+    capturing: capture.enabled,
+    seq: capture.seq,
+    dropped: capture.dropped,
     count: entries.length,
     ...(cut > 0 ? { truncated: cut } : {}),
     entries,
   }
 }
 
-export const readNetworkEntries = (tab: Tab, input: CaptureRead) => {
-  const since = input.since ?? 0
+export const readConsoleEntries = (tab: Tab, input: CaptureRead & { errorsOnly?: boolean }) => {
+  const errorsOnly = input.errorsOnly === true
   const filter = input.filter?.toLowerCase() ?? ''
-  const matched = tab.network.entries.filter(
-    (entry) => entry.seq > since && (!filter || entry.url.toLowerCase().includes(filter)),
+
+  return readCapture(
+    tab,
+    tab.console,
+    (entry) =>
+      (!errorsOnly || entry.level === 'error' || entry.level === 'assert') &&
+      (!filter || entry.text.toLowerCase().includes(filter)),
+    input,
   )
-  const { entries, cut } = limited(matched, input.limit)
+}
 
-  if (input.clear === true) {
-    tab.network.entries = []
-  }
+export const readNetworkEntries = (tab: Tab, input: CaptureRead) => {
+  const filter = input.filter?.toLowerCase() ?? ''
 
-  return {
-    tab: tab.id,
-    capturing: tab.network.enabled,
-    seq: tab.network.seq,
-    dropped: tab.network.dropped,
-    count: entries.length,
-    ...(cut > 0 ? { truncated: cut } : {}),
-    entries,
-  }
+  return readCapture(
+    tab,
+    tab.network,
+    (entry) => !filter || entry.url.toLowerCase().includes(filter),
+    input,
+  )
 }

@@ -5,18 +5,24 @@ import { computed, markRaw } from 'vue'
 import ITablerFileCode from '~icons/tabler/file-code'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerMessageCircle from '~icons/tabler/message-circle'
+import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerUsersGroup from '~icons/tabler/users-group'
 import { defaultChatContainerId } from '../../../shared/chat/chat.js'
 import { chatContainers } from '../../composables/chat/state.js'
 import { useDraftWorkspaceSwitch } from '../../composables/chat/use-draft-workspace-switch.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
+import {
+  isRemoteContainer,
+  useConnectionDisplay,
+} from '../../composables/use-connection-display.js'
 import { defaultWorkspaceDir } from '../../composables/use-default-workspace.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 
 const { t } = useI18n()
 const nameOf = useContainerName()
 const chat = useChatSessionContext()
-const { switchTo, switching } = useDraftWorkspaceSwitch(() => chat)
+const { remoteWorkspaceDetail } = useConnectionDisplay()
+const { switchTo } = useDraftWorkspaceSwitch(() => chat)
 
 const icons = {
   default: markRaw(ITablerMessageCircle),
@@ -39,11 +45,33 @@ const currentContainerId = computed(() => {
   return known ? containerId : defaultChatContainerId
 })
 
-const disabled = computed(
-  () => !chat.draft.value || chat.streaming.value || chat.switching.value || switching.value,
+const currentContainer = computed(() =>
+  chatContainers.value.find((container) => container.id === currentContainerId.value),
 )
 
+const prefixIcon = computed(() => {
+  const container = currentContainer.value
+
+  return container && isRemoteContainer(container)
+    ? markRaw(ITablerTerminal2)
+    : markRaw(ITablerFolder)
+})
+
+const disabled = computed(() => !chat.draft.value || chat.streaming.value || chat.switching.value)
+
+const iconOf = (container: ChatContainer) =>
+  isRemoteContainer(container) ? markRaw(ITablerTerminal2) : icons[container.kind]
+
+const isDisabled = (container: ChatContainer) =>
+  !container.available && !isRemoteContainer(container)
+
 const detailOf = (container: ChatContainer) => {
+  const remote = remoteWorkspaceDetail(container)
+
+  if (remote !== undefined) {
+    return remote
+  }
+
   if (!container.available) {
     return t('chat.workspaceMissing')
   }
@@ -64,8 +92,8 @@ const options = computed<ListOptionEntry[]>(() =>
     value: container.id,
     label: nameOf(container),
     description: detailOf(container),
-    icon: icons[container.kind],
-    disabled: !container.available,
+    icon: iconOf(container),
+    disabled: isDisabled(container),
   })),
 )
 
@@ -94,7 +122,7 @@ const change = (value: unknown) => {
     @update:model-value="change"
   >
     <template #prefix>
-      <ITablerFolder />
+      <component :is="prefixIcon" />
     </template>
   </PSelect>
 </template>

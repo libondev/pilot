@@ -1,3 +1,4 @@
+import type { WorkspaceLocation } from '../workspace/connections.js'
 import type { SkillInfo, SourceInfo } from 'skills'
 
 /** A skill as the settings page lists it, wherever it came from. */
@@ -19,6 +20,8 @@ export type SkillRow = {
   disableModelInvocation: boolean
   /** Shared `readonly` because the build ships these inside the app bundle. */
   readonly: boolean
+  /** `true` when deleting removes files from a remote workspace rather than the system trash. */
+  remote: boolean
   /** Set when a nearer folder already claims this name; that file is the one every reader gets. */
   shadowedBy?: string
 }
@@ -50,7 +53,7 @@ export type SkillInstallRequest = {
   ids: string[]
   scope: SkillInstallScope
   /** The workspace folders to write into when the scope is `workspace`: every one gets a copy. */
-  roots?: string[]
+  roots?: WorkspaceLocation[]
   /** Set only after the dialog showed which installed skills the same request would replace. */
   overwrite?: boolean
 }

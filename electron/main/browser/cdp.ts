@@ -1,5 +1,6 @@
 import type { WebContents } from 'electron'
 import { messageOf } from '../../../shared/core/guards.js'
+import { withTimeout } from '../../../shared/core/timeout.js'
 import { logError } from '../log.js'
 import { browserWorldId, watchScript } from './page-script.js'
 import { navigationTimeoutMs, settleTimeoutMs } from './types.js'
@@ -69,26 +70,6 @@ export const send = async <T>(
 
 export const runInPage = async <T>(contents: WebContents, code: string) =>
   (await contents.executeJavaScriptInIsolatedWorld(browserWorldId, [{ code }])) as T
-
-export const withTimeout = async <T>(task: Promise<T>, ms: number, message: string): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined
-
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms)
-    timer.unref()
-  })
-
-  // Prevent an unhandled rejection if the underlying task settles after timing out.
-  void task.catch(() => undefined)
-
-  try {
-    return await Promise.race([task, timeout])
-  } finally {
-    if (timer) {
-      clearTimeout(timer)
-    }
-  }
-}
 
 /** Rejects when the run is stopped; the raced work is discarded, not cancelled. */
 export const withStop = <T>(task: Promise<T>, signal?: AbortSignal): Promise<T> => {
@@ -227,7 +208,7 @@ export const loaded = async (contents: WebContents, url: string) => {
     await withTimeout(
       Promise.race([settle(contents, navigationTimeoutMs), failure]),
       navigationTimeoutMs,
-      `Loading ${url} timed out after ${navigationTimeoutMs / 1000} seconds.`,
+      () => new Error(`Loading ${url} timed out after ${navigationTimeoutMs / 1000} seconds.`),
     )
   } finally {
     contents.off('did-fail-load', onFail!)

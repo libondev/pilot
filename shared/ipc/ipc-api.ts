@@ -13,6 +13,7 @@ import type {
   ChatEvent,
   ChatImage,
   ChatLimitDecision,
+  ChatMessagePage,
   ChatModelRef,
   ChatPromptInfo,
   ChatQueuedPromptContent,
@@ -36,7 +37,14 @@ import type {
   GitUnstaged,
   GitWorkspaceChanges,
 } from '../git/changes.js'
-import type { HookConfig, HookInput, HookNotice, HookRunRecord, HookState } from '../hooks/types.js'
+import type {
+  HookConfig,
+  HookInput,
+  HookNotice,
+  HookRunRecord,
+  HookState,
+  HookTrustedRoot,
+} from '../hooks/types.js'
 import type { McpServerDraft, McpState } from '../mcp/mcp-schema.js'
 import type { ModelCatalogEntry, ModelCatalogLookupRequest } from '../providers/model-catalog.js'
 import type {
@@ -59,10 +67,21 @@ import type { SettingsWorkspace } from '../settings/workspaces.js'
 import type { ToolInfo } from '../tools/tool-catalog.js'
 import type { WebFetchProviderId } from '../tools/web-fetch.js'
 import type { WebSearchProviderId } from '../tools/web-search.js'
+import type {
+  AddContainerByLocationRequest,
+  CodespaceListing,
+  CodespaceTarget,
+  ConnectionOverview,
+  RemoteDirectoryResult,
+  SaveSshConnectionRequest,
+  SshHostKeyInfo,
+  WorkspaceLocation,
+  WslDistroListing,
+} from '../workspace/connections.js'
 import type { AgentUiCall, AgentUiReply } from './agent-ui.js'
 
-/** Colours painted outside the renderer: the caption strip glyphs and the window background. */
-export type ChromeColors = { backgroundColor: string; symbolColor: string }
+/** Colours painted outside the renderer: the caption strip glyphs, the window background, and the browser page backdrop. */
+export type ChromeColors = { backgroundColor: string; symbolColor: string; pageBackground: string }
 
 export type BrowserTabState = {
   tab: string
@@ -101,6 +120,16 @@ export type TrayText = { show: string; quit: string }
 /** The page's context menu is painted by the OS as well, so it takes the same route. */
 export type ContextMenuText = { cut: string; copy: string; paste: string }
 
+/** Native confirmation shown when quitting while Codespaces are still running. */
+export type QuitPromptText = {
+  title: string
+  message: string
+  detail: string
+  stop: string
+  keep: string
+  cancel: string
+}
+
 /** Caption strip height: the native overlay and the page that paints it must agree on it. */
 export const titleBarHeight = 40
 
@@ -120,6 +149,7 @@ export type ElectronApi = {
   setChromeColors: (colors: ChromeColors) => void
   setTrayText: (text: TrayText) => void
   setContextMenuText: (text: ContextMenuText) => void
+  setQuitText: (text: QuitPromptText) => void
   /** The real path of a dropped file: the only thing a drop hands the page is a `File`. */
   getPathForFile: (file: File) => string
   /** The browser panel; `null` from a window that is not showing it. */
@@ -127,6 +157,8 @@ export type ElectronApi = {
     current: () => Promise<BrowserPanelState>
     /** Opens an empty tab of the user's own and selects it. */
     open: () => Promise<BrowserPanelState>
+    /** Reveals the tab of the conversation on screen, if it has one. */
+    show: () => Promise<BrowserPanelState>
     /** `own` opens a page of the user's own: a chat link must not replace the conversation's page. */
     go: (url: string, options?: { own?: boolean }) => Promise<BrowserPanelState>
     back: () => Promise<BrowserPanelState>
@@ -147,6 +179,38 @@ export type ElectronApi = {
     status: () => Promise<boolean>
     install: () => Promise<void>
     uninstall: () => Promise<void>
+  }
+  connections: {
+    list: () => Promise<ConnectionOverview[]>
+    onChange: (callback: (overviews: ConnectionOverview[]) => void) => () => void
+    /** Whether wsl.exe is available and which distributions it lists. */
+    distros: () => Promise<WslDistroListing>
+    /** Connects a stored connection; state arrives on onChange and in the reply. */
+    ensure: (id: string) => Promise<ConnectionOverview>
+    /** Finds or stores the WSL connection for a distribution, then connects it. */
+    ensureWsl: (distro: string) => Promise<ConnectionOverview>
+    /** Lists the authenticated user's codespaces and their states. */
+    codespaces: () => Promise<CodespaceListing>
+    /** Finds or stores the codespace connection and connects it. */
+    ensureCodespace: (target: CodespaceTarget) => Promise<ConnectionOverview>
+    /** Reads the Codespace's workspace folder without connecting; empty when unknown. */
+    codespaceFolder: (codespace: string) => Promise<string>
+    /** Starts a stopped codespace and waits until it is available. */
+    startCodespace: (id: string) => Promise<void>
+    /** Stops a running codespace, closes its helper/tunnels and marks it stopped. */
+    stopCodespace: (id: string) => Promise<void>
+    /** Closes a remote helper session and its tunnels without removing stored configuration. */
+    disconnect: (id: string) => Promise<void>
+    /** Stores or updates an SSH connection and its secret; never returns the secret. */
+    saveSsh: (request: SaveSshConnectionRequest) => Promise<ConnectionOverview>
+    /** Fetches the server's public host keys and fingerprints for confirmation. */
+    sshHostKey: (id: string) => Promise<SshHostKeyInfo>
+    /** Adds the confirmed host keys to known_hosts and reconnects afterwards. */
+    trustSshHost: (id: string) => Promise<void>
+    /** Picks a private key file on this machine. */
+    pickKey: () => Promise<string>
+    /** Lists the subdirectories of a remote folder; `~` expands to the connection home. */
+    listDirs: (location: WorkspaceLocation) => Promise<RemoteDirectoryResult>
   }
   settings: {
     get: () => Promise<FileState<Settings>>
@@ -195,8 +259,8 @@ export type ElectronApi = {
     onRecord: (callback: (records: HookRunRecord[]) => void) => () => void
     onNotice: (callback: (notice: HookNotice) => void) => () => void
     clearRecords: () => Promise<FileState<HookState>>
-    trust: (root: string) => Promise<FileState<HookState>>
-    untrust: (root: string) => Promise<FileState<HookState>>
+    trust: (root: HookTrustedRoot) => Promise<FileState<HookState>>
+    untrust: (root: HookTrustedRoot) => Promise<FileState<HookState>>
     /** Runs one already-saved handler against a sample input; never accepts a command from the renderer. */
     test: (id: string, handlerIndex: number, sample: HookInput) => Promise<HookRunRecord>
     expandPrompt: (text: string) => Promise<{ text: string; blockReason?: string }>
@@ -237,7 +301,7 @@ export type ElectronApi = {
     onChange: (callback: () => void) => () => void
   }
   commands: {
-    list: (roots: string[]) => Promise<CommandTemplate[]>
+    list: (roots: readonly WorkspaceLocation[]) => Promise<CommandTemplate[]>
     all: (workspaces: SettingsWorkspace[]) => Promise<CommandRow[]>
     pick: () => Promise<string[]>
     inspect: (paths: string[]) => Promise<CommandSourceInfo[]>
@@ -253,6 +317,8 @@ export type ElectronApi = {
     reveal: (path: string) => Promise<void>
     pick: () => Promise<string>
     pickMany: () => Promise<string[]>
+    /** Downloads a picture whose clipboard markup pointed at a remote URL. */
+    fetchImage: (url: string) => Promise<ChatImage | null>
   }
   git: {
     /** Every changed file of the container's roots, grouped per root, as HEAD sees the worktree. */
@@ -281,6 +347,8 @@ export type ElectronApi = {
     /** Looks up model metadata from the main-process catalog; misses may trigger a cooled-down refresh. */
     lookup: (request: ModelCatalogLookupRequest) => Promise<(ModelCatalogEntry | null)[]>
     onChange: (callback: (state: ModelProvidersState) => void) => () => void
+    /** Fires after an on-miss refresh rewrites the local copy, so rows priced as unknown can fill. */
+    onCatalogUpdated: (callback: () => void) => () => void
   }
   chat: {
     list: () => Promise<ChatSessionSummary[]>
@@ -291,8 +359,12 @@ export type ElectronApi = {
     addContainer: (kind: 'folder' | 'workspace') => Promise<ChatContainer | null>
     /** Null when the path names neither a folder nor a `.code-workspace` file. */
     addContainerPath: (path: string) => Promise<ChatContainer | null>
+    /** Opens a folder behind an existing connection as a workspace, without the native picker. */
+    addContainerByLocation: (request: AddContainerByLocationRequest) => Promise<ChatContainer>
     /** Opens the native folder picker and appends the folder to the container's roots. */
     addContainerRoot: (id: string) => Promise<ChatContainer | null>
+    /** Appends a folder behind the container's connection to its roots. */
+    addContainerRootByLocation: (id: string, location: WorkspaceLocation) => Promise<ChatContainer>
     /** Drops one root by its position; the folder on disk stays. */
     removeContainerRoot: (id: string, index: number) => Promise<ChatContainer>
     /** Removes the container only: its conversations move to the built-in one. */
@@ -301,6 +373,10 @@ export type ElectronApi = {
     renameContainer: (id: string, name: string) => Promise<ChatContainer>
     catalog: () => Promise<ChatModelCatalog>
     get: (id: string) => Promise<ChatSessionState | null>
+    /** The finished page just before `beforeSeq`, so the loaded window can grow upward. */
+    earlier: (id: string, beforeSeq: number) => Promise<ChatMessagePage>
+    /** Tool calls across all finished messages, independent of the loaded window. */
+    toolCalls: (id: string) => Promise<number>
     /** The frozen prompt prefix; null for an unknown conversation. */
     prompt: (id: string) => Promise<ChatPromptInfo | null>
     /** The state carries an image part without its bytes; this fills a bubble on first draw. */
@@ -438,7 +514,10 @@ export type ElectronApi = {
     archive: (id: string) => Promise<void>
     unarchive: (id: string) => Promise<void>
     /** Copies a conversation — whole, or up to a message when `untilSeq` is given (a fork). */
-    duplicate: (id: string, untilSeq?: number) => Promise<{ id: string }>
+    duplicate: (
+      id: string,
+      untilSeq?: number,
+    ) => Promise<{ id: string; state: ChatSessionState; origins: Record<string, string> }>
     deleteChat: (id: string) => Promise<void>
     onEvent: (callback: (event: ChatEvent) => void) => () => void
   }

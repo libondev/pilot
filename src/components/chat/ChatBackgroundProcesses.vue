@@ -13,7 +13,7 @@ import { electronApi } from '../../ipc/electron-api.js'
 const props = defineProps<{ sessionId?: string }>()
 
 const { t } = useI18n()
-const { panel } = usePanesContext()
+const { panel, browser } = usePanesContext()
 const processes = shallowRef<ChatBackgroundProcess[]>([])
 const running = computed(() => processes.value.filter((process) => process.status === 'running'))
 const collapsed = shallowRef(false)
@@ -83,7 +83,7 @@ const stop = async (process: ChatBackgroundProcess) => {
 /** The page belongs to the panel, not to the conversation: a page the agent is on keeps its place. */
 const openUrl = async (event: MouseEvent, url: string) => {
   event.preventDefault()
-  const state = await electronApi?.browser.go(url, { own: true })
+  const state = await browser.go(url, { own: true })
 
   if (state?.active) {
     panel.open({ kind: 'browser', tab: state.active })

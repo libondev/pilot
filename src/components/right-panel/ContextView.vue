@@ -4,11 +4,12 @@ import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { isNil, isUndefined } from 'pxd/utils/is'
-import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { outputRateOf, sameModel } from '../../../shared/chat/chat.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { chatCatalog } from '../../composables/chat/catalog.js'
+import { useCurrentChatSession } from '../../composables/chat/session.js'
 import { containerOf, containerRootsOf } from '../../composables/chat/state.js'
 import { useChatContext } from '../../composables/chat/use-chat-context.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
@@ -30,7 +31,25 @@ const { nameOf: agentNameOf } = useAgentCopy()
 
 const sessionId = computed(() => (props.target.kind === 'context' ? props.target.sessionId : ''))
 
-const state = shallowRef<ChatSessionState | null>(null)
+const currentChat = useCurrentChatSession()
+const liveState = computed(() => {
+  const live = currentChat.value?.chat.value
+
+  return live?.session.id === sessionId.value ? live : null
+})
+const loadedState = shallowRef<ChatSessionState | null>(null)
+const state = computed(() => liveState.value ?? loadedState.value)
+
+// The chat page already holds the open conversation; keep the last snapshot when navigating away
+// so an open tab does not fetch the whole history again.
+watch(liveState, (live, previous) => {
+  if (live) {
+    loadedState.value = null
+  } else if (previous) {
+    loadedState.value = previous
+  }
+})
+
 const promptInfo = shallowRef<ChatPromptInfo | null>(null)
 /** The live catalog, only for the copy a frozen tool name no longer carries. */
 const catalogTools = shallowRef<ToolInfo[]>([])
@@ -38,9 +57,9 @@ const loading = shallowRef(false)
 const failure = shallowRef('')
 
 const session = computed(() => state.value?.session)
-const messages = computed(() => session.value?.messages ?? [])
+const entries = computed(() => session.value?.history.entries ?? [])
 
-const { limit, used, percent, usage, cachePercent, cost, loadCatalogCosts, estimated } =
+const { limit, used, percent, usage, cachePercentText, cost, loadCatalogCosts, estimated } =
   useChatContext(
     () => session.value,
     () => chatCatalog.value.models,
@@ -88,25 +107,31 @@ const agentName = computed(() => {
 
 const promptBuilt = computed(() => Boolean(promptInfo.value?.systemPrompt))
 
-const userCount = computed(() => messages.value.filter((message) => message.role === 'user').length)
+const userCount = computed(() => entries.value.filter((message) => message.role === 'user').length)
 const assistantCount = computed(
-  () => messages.value.filter((message) => message.role === 'assistant').length,
+  () => entries.value.filter((message) => message.role === 'assistant').length,
 )
-const toolCallCount = computed(() =>
-  messages.value.reduce(
-    (total, message) => total + (message.parts ?? []).filter((part) => part.type === 'tool').length,
-    0,
-  ),
-)
+const toolCallCount = shallowRef<number | null>(null)
+let toolCallsToken = 0
+
+const refreshToolCalls = async () => {
+  const id = sessionId.value
+  const token = (toolCallsToken += 1)
+  const count = id && electronApi ? await electronApi.chat.toolCalls(id).catch(() => null) : null
+
+  if (token === toolCallsToken) {
+    toolCallCount.value = count
+  }
+}
 
 const foldedCount = computed(() => {
   const point = session.value?.compaction
 
-  return point ? messages.value.filter((message) => message.seq <= point.compactedSeq).length : 0
+  return point ? entries.value.filter((message) => message.seq <= point.compactedSeq).length : 0
 })
 
 const inContextCount = computed(() =>
-  session.value?.compaction ? messages.value.length - foldedCount.value : messages.value.length,
+  session.value?.compaction ? entries.value.length - foldedCount.value : entries.value.length,
 )
 
 /** An absent count shows as an em dash; a provider reports whole tokens, so nothing is rounded here. */
@@ -190,7 +215,7 @@ const overview = computed<Stat[]>(() => {
       value: agentName.value,
       title: agentName.value,
     },
-    { label: t('rightPanel.context.messages'), value: n(messages.value.length) },
+    { label: t('rightPanel.context.messages'), value: n(entries.value.length) },
     { label: t('rightPanel.context.provider'), value: providerName.value || '—' },
     { label: t('rightPanel.context.model'), value: modelName.value || '—' },
     { label: t('rightPanel.context.limit'), value: limit.value ? n(limit.value) : '—' },
@@ -207,17 +232,20 @@ const overview = computed<Stat[]>(() => {
     },
   ]
 
-  if (!isNil(cachePercent.value)) {
+  if (!isNil(cachePercentText.value)) {
     stats.push({
       label: t('rightPanel.context.cacheHit'),
-      value: `${cachePercent.value.toFixed(1)}%`,
+      value: `${cachePercentText.value}%`,
     })
   }
 
   stats.push(
     { label: t('rightPanel.context.userMessages'), value: n(userCount.value) },
     { label: t('rightPanel.context.assistantMessages'), value: n(assistantCount.value) },
-    { label: t('rightPanel.context.toolCalls'), value: n(toolCallCount.value) },
+    {
+      label: t('rightPanel.context.toolCalls'),
+      value: countText(toolCallCount.value ?? undefined),
+    },
     { label: t('rightPanel.context.createdAt'), value: timeText(current.createdAt) },
     { label: t('rightPanel.context.updatedAt'), value: timeText(current.updatedAt) },
   )
@@ -259,7 +287,7 @@ const rateSeries = computed(() => [
 const rateChart = computed(() => {
   const buckets = new Map<number, { total: number; count: number }>()
 
-  for (const message of messages.value) {
+  for (const message of entries.value) {
     const rate = outputRateOf(message)
     const second = Math.floor(Date.parse(message.createdAt) / 1000)
 
@@ -304,18 +332,20 @@ const load = async () => {
   const token = ++generation
 
   if (!id) {
-    state.value = null
+    loadedState.value = null
     promptInfo.value = null
 
     return
   }
 
-  loading.value = !state.value
+  const live = liveState.value
+
+  loading.value = !live && !loadedState.value
   failure.value = ''
 
   try {
     const [next, prompt] = await Promise.all([
-      electronApi?.chat.get(id),
+      live ? Promise.resolve(null) : electronApi?.chat.get(id),
       electronApi?.chat.prompt(id),
     ])
 
@@ -323,15 +353,18 @@ const load = async () => {
       return
     }
 
-    if (!next) {
-      state.value = null
-      promptInfo.value = null
-      failure.value = t('rightPanel.context.gone')
+    if (!live && !liveState.value) {
+      if (!next) {
+        loadedState.value = null
+        promptInfo.value = null
+        failure.value = t('rightPanel.context.gone')
 
-      return
+        return
+      }
+
+      loadedState.value = next
     }
 
-    state.value = next
     promptInfo.value = prompt ?? null
 
     // Prices the conversation's own models, the way the composer's popover does
@@ -349,6 +382,7 @@ const load = async () => {
 
 let stopEvents: (() => void) | undefined
 let refreshTimer: ReturnType<typeof setTimeout> | undefined
+let toolCallsPending = false
 
 /** A run reports every delta; the numbers only change when a message or the session does. */
 const scheduleRefresh = () => {
@@ -359,12 +393,18 @@ const scheduleRefresh = () => {
   refreshTimer = setTimeout(() => {
     refreshTimer = undefined
     void load()
+
+    if (toolCallsPending) {
+      toolCallsPending = false
+      void refreshToolCalls()
+    }
   }, 400)
 }
 
 onMounted(() => {
   void load()
   void loadTools()
+  void refreshToolCalls()
 
   stopEvents = electronApi?.chat.onEvent((event) => {
     if (event.type !== 'session' && event.type !== 'messages' && event.type !== 'run') {
@@ -372,6 +412,10 @@ onMounted(() => {
     }
 
     if (event.sessionId === sessionId.value) {
+      if (event.type === 'messages') {
+        toolCallsPending = true
+      }
+
       scheduleRefresh()
     }
   })
@@ -379,6 +423,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   generation += 1
+  toolCallsToken += 1
+  toolCallsPending = false
   clearTimeout(refreshTimer)
   stopEvents?.()
 })
@@ -390,7 +436,10 @@ onBeforeUnmount(() => {
       :title="session ? session.title || t('chat.untitled') : ''"
       :busy="loading"
       :wrap="false"
-      @refresh="load()"
+      @refresh="
+        load();
+        refreshToolCalls()
+      "
     />
 
     <div v-if="loading && !session" class="flex-1 flex items-center justify-center">
@@ -446,7 +495,7 @@ onBeforeUnmount(() => {
                   class="font-normal cursor-default"
                 >
                   {{ row.label
-                  }}<span v-if="row.label !== row.name" class="text-foreground-secondary"
+                  }}<span v-if="row.label !== row.name" class="text-foreground-secondary font-mono"
                     >({{ row.name }})</span
                   >
                 </PTag>

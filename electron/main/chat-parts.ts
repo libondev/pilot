@@ -3,6 +3,7 @@ import type {
   ChatPart,
   ChatPicture,
   ChatSource,
+  ChatToolEnvironment,
   ChatToolPart,
 } from '../../shared/chat/chat.js'
 import type { ToolCall } from '@earendil-works/pi-ai'
@@ -147,12 +148,17 @@ export const withThinkingDuration = (parts: readonly ChatPart[], durationMs: num
 }
 
 /** A call the model made; its id is the provider's, which a replayed transcript must name. */
-export const withToolCall = (parts: readonly ChatPart[], call: ToolCall): Folded => {
+export const withToolCall = (
+  parts: readonly ChatPart[],
+  call: ToolCall,
+  environment?: ChatToolEnvironment,
+): Folded => {
   const added: ChatPart = {
     id: call.id,
     type: 'tool',
     name: call.name,
     input: JSON.stringify(call.arguments, null, 2),
+    ...(environment ? { environment } : {}),
   }
 
   return { parts: [...parts, added], added }
@@ -210,7 +216,14 @@ export const withNestedCall = (
 
   const calls = part.calls ?? []
   const at = calls.findIndex((entry) => entry.id === call.id)
-  const next = at < 0 ? [...calls, call] : calls.map((entry, i) => (i === at ? call : entry))
+  const next = [...calls]
+
+  if (at < 0) {
+    next.push(call)
+  } else {
+    next[at] = call
+  }
+
   const grown: ChatToolPart = { ...part, calls: next }
 
   return { parts: parts.map((entry, i) => (i === index ? grown : entry)), grown }

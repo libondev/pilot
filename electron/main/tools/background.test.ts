@@ -12,7 +12,11 @@ const hostOf = (sessionId: string): ToolHost => ({
   cwd,
   env: {},
   roots: [],
-  resolvePath: (path) => ({ path, note: null }),
+  resolvePath: (path) => ({
+    path: path,
+    location: { connectionId: 'local', path: path },
+    note: null,
+  }),
   notify: () => {},
   ask: async () => ({}),
   setTodos: () => {},

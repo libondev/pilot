@@ -1,5 +1,5 @@
 import { object, string } from 'zod'
-import { defineTool } from './define.js'
+import { defineTool, textResult } from './define.js'
 
 /**
  * The escalation tool: a stronger model reads the recent turns of this conversation and answers one
@@ -26,15 +26,9 @@ export const advisorModule = defineTool({
   }),
   execute: async (params, host, { signal }) => {
     if (!host.advise) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'The advisor is not available in this conversation: no model is configured to consult.',
-          },
-        ],
-        details: {},
-      }
+      return textResult(
+        'The advisor is not available in this conversation: no model is configured to consult.',
+      )
     }
 
     const result = await host.advise(params.question, signal)

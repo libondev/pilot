@@ -1,8 +1,10 @@
 import type { WorkspaceRoot } from './chat.js'
 import { parse, type ParseError } from 'jsonc-parser'
+import { randomUUID } from 'node:crypto'
 import { realpathSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { isRecord } from '../core/guards.js'
+import { localConnectionId } from '../workspace/connections.js'
 
 /**
  * `native` also resolves the 8.3 name and the real case on Windows, so one folder cannot become two
@@ -25,8 +27,13 @@ const rootOf = (entry: unknown): WorkspaceRoot | undefined => {
   }
 
   const name = typeof entry.name === 'string' ? entry.name.trim() : ''
+  const id = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : randomUUID()
+  const connectionId =
+    typeof entry.connectionId === 'string' && entry.connectionId.trim()
+      ? entry.connectionId.trim()
+      : localConnectionId
 
-  return { path: entry.path.trim(), name: name || null }
+  return { id, connectionId, path: entry.path.trim(), name: name || null }
 }
 
 export const parseWorkspaceRoots = (value: unknown): WorkspaceRoot[] => {
@@ -65,6 +72,7 @@ export const readWorkspaceRoots = (file: string): WorkspaceRoot[] | null => {
 
     return parseWorkspaceRoots(folders).map((root) => ({
       ...root,
+      connectionId: localConnectionId,
       path: canonicalPath(resolve(dirname(file), root.path)),
     }))
   } catch {

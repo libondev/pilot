@@ -14,6 +14,8 @@ import ITablerWebhook from '~icons/tabler/webhook'
 import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
 import {
   isSettingsSection,
+  sectionTitleKeyOf,
+  settingsSections,
   settingsSectionEntries,
   type SettingsSection,
 } from '../../settings/sections.js'
@@ -60,19 +62,9 @@ const sectionNode = (section: SettingsSection, label: string): SettingsNavNode =
   return children.length ? { value: section, label, children } : { value: section, label }
 }
 
-const navNodes = computed<SettingsNavNode[]>(() => [
-  sectionNode('general', t('settings.sections.general.title')),
-  sectionNode('appearance', t('settings.sections.appearance.title')),
-  sectionNode('agents', t('settings.sections.agents.title')),
-  sectionNode('mcp', t('settings.sections.mcp.title')),
-  sectionNode('tools', t('settings.sections.tools.title')),
-  sectionNode('instructions', t('settings.sections.instructions.title')),
-  sectionNode('skills', t('settings.sections.skills.title')),
-  sectionNode('commands', t('settings.sections.commands.title')),
-  sectionNode('hooks', t('settings.sections.hooks.title')),
-  sectionNode('providers', t('settings.providers.title')),
-  sectionNode('about', t('settings.sections.about.title')),
-])
+const navNodes = computed<SettingsNavNode[]>(() =>
+  settingsSections.map((section) => sectionNode(section, t(sectionTitleKeyOf(section)))),
+)
 
 const goBack = () => {
   const previous = router.options.history.state.back

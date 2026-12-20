@@ -1,11 +1,18 @@
 import type { FilePreviewResult } from '../../shared/files/file-preview.js'
+import type { WorkspaceLocation } from '../../shared/workspace/connections.js'
 import { ipcMain, net, protocol, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { open, readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { fileNameOf } from '../../shared/core/file-name.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
+import { isLocalConnectionId } from '../../shared/workspace/connections.js'
+import { fetchOutputImage } from './chat-output-images.js'
 import { pickPaths } from './dialogs.js'
+import { locationOfPathInContainers } from './workspace/locations.js'
+import { RemoteError } from './workspace/protocol.js'
+import { workspaceBackend } from './workspace/registry.js'
+import { revealPathOf as revealPath } from './workspace/reveal.js'
 
 // A preview is read by a person, not indexed: past this the panel says so and shows the head
 const MAX_BYTES = 512 * 1024
@@ -18,7 +25,13 @@ const maxTokens = 64
 
 const MISSING: FilePreviewResult = { ok: false, reason: 'missing' }
 
-const authorizedPdfs = new Map<string, string>()
+type PreviewTarget = {
+  location: WorkspaceLocation
+  name: string
+  size: number | null
+}
+
+const authorizedPdfs = new Map<string, PreviewTarget>()
 
 const isPdfBytes = (head: Buffer) =>
   head.length >= 5 &&
@@ -28,10 +41,10 @@ const isPdfBytes = (head: Buffer) =>
   head[3] === 0x46 &&
   head[4] === 0x2d
 
-const grantPdfUrl = (path: string) => {
+const grantPdfUrl = (location: WorkspaceLocation, path: string, size: number | null) => {
   const token = randomUUID()
 
-  authorizedPdfs.set(token, path)
+  authorizedPdfs.set(token, { location, name: fileNameOf(path), size })
 
   if (authorizedPdfs.size > maxTokens) {
     const oldest = authorizedPdfs.keys().next().value
@@ -41,7 +54,42 @@ const grantPdfUrl = (path: string) => {
     }
   }
 
-  return `${previewScheme}://${previewHost}/${token}/${encodeURIComponent(basename(path))}`
+  return `${previewScheme}://${previewHost}/${token}/${encodeURIComponent(fileNameOf(path))}`
+}
+
+const remotePdfStream = (
+  location: WorkspaceLocation,
+  contentLength: number | null,
+): ReadableStream<Uint8Array> => {
+  let offset = 0
+  const chunkSize = 256 * 1024
+
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        if (contentLength !== null && offset >= contentLength) {
+          controller.close()
+          return
+        }
+
+        const chunk = await workspaceBackend(location.connectionId).fs.readRange(
+          location,
+          offset,
+          chunkSize,
+        )
+
+        if (chunk.length === 0) {
+          controller.close()
+          return
+        }
+
+        offset += chunk.length
+        controller.enqueue(new Uint8Array(chunk))
+      } catch (error) {
+        controller.error(error)
+      }
+    },
+  })
 }
 
 const servePdf = async (request: Request): Promise<Response> => {
@@ -63,58 +111,67 @@ const servePdf = async (request: Request): Promise<Response> => {
     return new Response(null, { status: 400 })
   }
 
-  const filePath = authorizedPdfs.get(token)
+  const target = authorizedPdfs.get(token)
 
-  if (!filePath) {
+  if (!target) {
     return new Response(null, { status: 404 })
   }
 
   try {
-    const response = await net.fetch(pathToFileURL(filePath).href, {
-      method: request.method,
-      headers: request.headers,
-    })
-    const headers = new Headers(response.headers)
+    if (isLocalConnectionId(target.location.connectionId)) {
+      const response = await net.fetch(pathToFileURL(target.location.path).href, {
+        method: request.method,
+        headers: request.headers,
+      })
+      const headers = new Headers(response.headers)
 
-    headers.set('content-type', 'application/pdf')
-    headers.set('content-disposition', 'inline')
+      headers.set('content-type', 'application/pdf')
+      headers.set('content-disposition', 'inline')
 
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      })
+    }
+
+    const headers = new Headers({
+      'content-type': 'application/pdf',
+      'content-disposition': 'inline',
+      'accept-ranges': 'none',
     })
+
+    if (target.size !== null) {
+      headers.set('content-length', String(target.size))
+    }
+
+    return new Response(
+      request.method === 'HEAD' ? null : remotePdfStream(target.location, target.size),
+      {
+        status: 200,
+        headers,
+      },
+    )
   } catch {
     return new Response(null, { status: 404 })
   }
 }
 
-const readHead = async (path: string, size: number) => {
-  if (size <= MAX_BYTES) {
-    return readFile(path)
-  }
-
-  const handle = await open(path, 'r')
-
-  try {
-    const buffer = Buffer.alloc(MAX_BYTES)
-    const { bytesRead } = await handle.read(buffer, 0, MAX_BYTES, 0)
-
-    return buffer.subarray(0, bytesRead)
-  } finally {
-    await handle.close()
-  }
-}
-
 const previewOf = async (path: string): Promise<FilePreviewResult> => {
-  try {
-    const info = await stat(path)
+  const location = locationOfPathInContainers(path)
+  const backend = workspaceBackend(location.connectionId)
 
-    if (info.isDirectory()) {
+  try {
+    const info = await backend.fs.stat(location)
+
+    if (info.type === 'dir') {
       return { ok: false, reason: 'directory' }
     }
 
-    const head = await readHead(path, info.size)
+    const head =
+      info.size <= MAX_BYTES
+        ? await backend.fs.readFile(location, { maxBytes: MAX_BYTES })
+        : await backend.fs.readRange(location, 0, MAX_BYTES)
 
     if (isPdfBytes(head)) {
       return {
@@ -126,7 +183,7 @@ const previewOf = async (path: string): Promise<FilePreviewResult> => {
           size: info.size,
           truncated: false,
           binary: true,
-          pdfUrl: grantPdfUrl(path),
+          pdfUrl: grantPdfUrl(location, path, info.size),
         },
       }
     }
@@ -146,9 +203,12 @@ const previewOf = async (path: string): Promise<FilePreviewResult> => {
       },
     }
   } catch (cause) {
-    const code = (cause as NodeJS.ErrnoException).code
+    const code = cause instanceof RemoteError ? cause.code : (cause as NodeJS.ErrnoException).code
 
-    return { ok: false, reason: code === 'ENOENT' ? 'missing' : 'unreadable' }
+    return {
+      ok: false,
+      reason: code === 'not_found' || code === 'ENOENT' ? 'missing' : 'unreadable',
+    }
   }
 }
 
@@ -176,7 +236,11 @@ export const registerFilePreview = () => {
 
   ipcMain.handle(ipcChannels.files.reveal, (_event, path: unknown) => {
     if (typeof path === 'string' && path) {
-      shell.showItemInFolder(path)
+      const target = revealPath(path)
+
+      if (target) {
+        shell.showItemInFolder(target)
+      }
     }
   })
 
@@ -189,4 +253,12 @@ export const registerFilePreview = () => {
   ipcMain.handle(ipcChannels.files.pickMany, () =>
     pickPaths({ properties: ['openFile', 'multiSelections'] }),
   )
+
+  ipcMain.handle(ipcChannels.files.fetchImage, async (_event, url: unknown) => {
+    if (typeof url !== 'string') {
+      return null
+    }
+
+    return (await fetchOutputImage(url).catch(() => undefined)) ?? null
+  })
 }

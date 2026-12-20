@@ -5,8 +5,8 @@ import ITablerRefresh from '~icons/tabler/refresh'
 import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 import { fileNameOf } from '../../../shared/core/file-name.js'
 import { appActions } from '../../actions/index.js'
-import { isActionEnabled } from '../../composables/chat/builtin-actions.js'
-import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
+import { isActionEnabled } from '../../composables/chat/builtin-toggles.js'
+import { isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
 import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
@@ -16,6 +16,7 @@ import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import RemoveButton from './RemoveButton.vue'
 import RemoveConfirm from './RemoveConfirm.vue'
+import RevealButton from './RevealButton.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
@@ -26,7 +27,7 @@ const { t, te } = useI18n()
 
 const actionNames = new Set(appActions.map((action) => action.name))
 
-const { error, run } = useActionError()
+const { run } = useActionError()
 
 const { entries, paths, add, remove, toggle } = usePathSources(
   'commandSources',
@@ -130,8 +131,7 @@ const noMatch = computed(
 )
 
 // A source's switch changes which files are read, so the key includes it beside the rows and workspaces.
-const { refresh } = useSectionRefresh(
-  run,
+const { error: loadError, refresh } = useSectionRefresh(
   () => [
     paths.value,
     entries.value.map((entry) => `${entry.path}:${entry.enabled}`),
@@ -197,10 +197,6 @@ const sourceMetaOf = (path: string) => {
 
   return count > 0 ? t('settings.commands.sourceNames', count) : t('settings.commands.none')
 }
-
-const reveal = (path: string) => {
-  void api?.files.reveal(path)
-}
 </script>
 
 <template>
@@ -231,7 +227,7 @@ const reveal = (path: string) => {
       />
     </template>
 
-    <PAlert v-if="error" variant="error" :text="error" />
+    <PAlert v-if="loadError" variant="error" :text="loadError" />
 
     <div v-if="actionMatches.length" class="flex flex-col gap-1">
       <p class="text-xs text-foreground-secondary">{{ t('settings.commands.actions') }}</p>
@@ -301,16 +297,7 @@ const reveal = (path: string) => {
             <template #default>
               <PSwitch :model-value="entry.enabled" @change="toggle(entry.path, $event)" />
 
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                :title="t('settings.commands.reveal')"
-                :aria-label="t('settings.commands.reveal')"
-                @click="reveal(entry.path)"
-              >
-                <ITablerFolderOpen />
-              </PButton>
+              <RevealButton :label="t('settings.commands.reveal')" :path="entry.path" />
 
               <RemoveButton
                 data-remove-source
@@ -344,16 +331,7 @@ const reveal = (path: string) => {
             </template>
 
             <template #default>
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                :title="t('settings.commands.reveal')"
-                :aria-label="t('settings.commands.reveal')"
-                @click="reveal(row.path)"
-              >
-                <ITablerFolderOpen />
-              </PButton>
+              <RevealButton :label="t('settings.commands.reveal')" :path="row.path" />
             </template>
 
             <template #note>

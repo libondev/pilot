@@ -28,7 +28,7 @@ const { nameOf, descriptionOf: agentDescriptionOf } = useAgentCopy()
 
 const workspaces = useSettingsWorkspaces()
 const { rows, error, refresh } = useAgents(workspaces)
-const { error: actionError, run } = useActionError()
+const { run } = useActionError()
 
 const headingOf = useGroupTitle()
 
@@ -182,7 +182,7 @@ const groups = computed<AgentGroup[]>(() => {
       />
     </template>
 
-    <PAlert v-if="error || actionError" variant="error" :text="error || actionError" />
+    <PAlert v-if="error" variant="error" :text="error" />
 
     <div class="divide-y rounded-lg border bg-background-100">
       <SettingRow :label="t('chat.agent.default')" :description="t('chat.agent.defaultHint')" />

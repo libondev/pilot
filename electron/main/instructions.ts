@@ -7,23 +7,36 @@ import type {
 } from '../../shared/settings/instructions.js'
 import type { PathSourceEntry } from '../../shared/settings/path-source.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
+import type { ConnectionId } from '../../shared/workspace/connections.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { ipcMain } from 'electron'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, sep } from 'node:path'
+import { basename, dirname, join, posix, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
-import { namedRootsOfPaths, type NamedRoot } from '../../shared/chat/workspace-labels.js'
+import { nameWorkspaceRoots, type NamedRoot } from '../../shared/chat/workspace-labels.js'
+import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { stripBom } from '../../shared/core/text-format.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { workspaceInstructionFile } from '../../shared/settings/instructions.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { parseSettingsWorkspaces } from '../../shared/settings/workspaces.js'
+import {
+  parseSettingsWorkspaces,
+  settingsWorkspaceRoots,
+} from '../../shared/settings/workspaces.js'
+import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { pickMarkdownSources } from './dialogs.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { pathSourceEntries } from './path-sources.js'
 import { currentSettings } from './settings-store.js'
 import { writeSettings } from './settings-write.js'
+import { normalizeConnectionPath } from './workspace/locations.js'
+import {
+  isMissingFsError,
+  locationOfPathInContainers,
+  readLocationText,
+} from './workspace/locations.js'
+import { workspaceBackend } from './workspace/registry.js'
 
 /**
  * The enabled files the user added (the machine-wide `~/.agents` one among them) plus each root's chain
@@ -193,33 +206,25 @@ const shadowedContextFile = (root: string): string | undefined => {
   return worktreeFile ? join(mainRepoRoot, basename(worktreeFile.path)) : undefined
 }
 
-/**
- * One root's chain, weakest first: the topmost ancestor holding a context file down to the root's own,
- * so a later file in the prompt can override the ones before it.
- */
-const rootChain = (root: string): { path: string; content: string; tier: InstructionTier }[] => {
-  const shadowed = shadowedContextFile(root)
-  const chain: { path: string; content: string; tier: InstructionTier }[] = []
-  let current = root
+type ChainFile = { path: string; content: string; tier: InstructionTier }
 
-  while (true) {
-    const file = contextFileOf(current)
+/** Walks from `start` to the filesystem root, weakest first; `readAt` supplies a directory's file. */
+const walkChain = async (
+  start: string,
+  parentOf: (dir: string) => string,
+  readAt: (dir: string) => Promise<{ path: string; content: string } | null>,
+): Promise<ChainFile[]> => {
+  const chain: ChainFile[] = []
+  let current = start
 
-    // The directory's real path, not the file's: a symlinked worktree AGENTS.md resolves to the shadowed path
-    const isShadowed =
-      shadowed !== undefined &&
-      file !== null &&
-      join(canonicalPath(current), basename(file.path)) === shadowed
+  for (;;) {
+    const file = await readAt(current)
 
-    if (file && !isShadowed) {
-      chain.unshift({
-        path: file.path,
-        content: file.content,
-        tier: current === root ? 'root' : 'ancestor',
-      })
+    if (file) {
+      chain.unshift({ ...file, tier: current === start ? 'root' : 'ancestor' })
     }
 
-    const parent = dirname(current)
+    const parent = parentOf(current)
 
     if (parent === current) {
       return chain
@@ -228,6 +233,102 @@ const rootChain = (root: string): { path: string; content: string; tier: Instruc
     current = parent
   }
 }
+
+/**
+ * One root's chain, weakest first: the topmost ancestor holding a context file down to the root's own,
+ * so a later file in the prompt can override the ones before it.
+ */
+const rootChain = async (root: string): Promise<ChainFile[]> => {
+  const shadowed = shadowedContextFile(root)
+
+  return walkChain(root, dirname, async (current) => {
+    const file = contextFileOf(current)
+
+    // The directory's real path, not the file's: a symlinked worktree AGENTS.md resolves to the shadowed path
+    const isShadowed =
+      shadowed !== undefined &&
+      file !== null &&
+      join(canonicalPath(current), basename(file.path)) === shadowed
+
+    return file && !isShadowed ? { path: file.path, content: file.content } : null
+  })
+}
+
+const remoteContextFile = async (connectionId: ConnectionId, dir: string) => {
+  const backend = workspaceBackend(connectionId)
+  let entries
+
+  try {
+    entries = await backend.fs.list({ connectionId, path: dir })
+  } catch (error) {
+    if (isMissingFsError(error)) {
+      return null
+    }
+
+    throw error
+  }
+
+  const files = new Set(entries.filter((entry) => entry.type === 'file').map((entry) => entry.name))
+
+  for (const name of contextFileCandidates) {
+    if (!files.has(name)) {
+      continue
+    }
+
+    const path = posix.join(dir, name)
+
+    try {
+      const content = (
+        await backend.fs.readFile({ connectionId, path }, { maxBytes: 16 * 1024 * 1024 })
+      ).toString('utf8')
+
+      return { path, content: stripBom(content) }
+    } catch (error) {
+      if (isMissingFsError(error)) {
+        continue
+      }
+
+      throw error
+    }
+  }
+
+  return null
+}
+
+const remoteRootChain = async (connectionId: ConnectionId, root: string): Promise<ChainFile[]> => {
+  const normalizedRoot = posix.normalize(root)
+  const dirs: string[] = []
+  let current = normalizedRoot
+
+  for (;;) {
+    dirs.push(current)
+    const parent = posix.dirname(current)
+
+    if (parent === current) {
+      break
+    }
+
+    current = parent
+  }
+
+  const files = await mapWithConcurrency(dirs, 4, (dir) => remoteContextFile(connectionId, dir))
+
+  return files
+    .flatMap((file, index) =>
+      file
+        ? [
+            {
+              ...file,
+              tier: (dirs[index] === normalizedRoot ? 'root' : 'ancestor') as InstructionTier,
+            },
+          ]
+        : [],
+    )
+    .reverse()
+}
+
+const displayNameOf = (connectionId: ConnectionId, path: string) =>
+  isLocalConnectionId(connectionId) ? basename(path) : posix.basename(path)
 
 /** The list as stored. A run only pays for the enabled ones, the settings page for all of them. */
 const instructionEntries = (): PathSourceEntry[] =>
@@ -246,11 +347,11 @@ export const forgetInstructionAnnouncements = (sessionId: string) => {
  * Deduplicated by real path. Order is the user's list first, then each root's chain weakest to
  * strongest, so a workspace file overrides a global rule by coming later in the prompt.
  */
-export const instructionFiles = (
+export const instructionFiles = async (
   roots: readonly NamedRoot[],
   agent?: Agent | null,
   sessionId?: string,
-): InstructionFile[] => {
+): Promise<InstructionFile[]> => {
   // `isolated` is the agent's portable mode: the body is the whole instruction set, so nothing from the
   // user's list or a workspace chain reaches the prompt
   if (agent?.profile.instructionScope === 'isolated') {
@@ -260,8 +361,12 @@ export const instructionFiles = (
   const files: InstructionFile[] = []
   const seen = new Set<string>()
 
-  const add = (file: { path: string; content: string }, scope: InstructionFile['scope']) => {
-    const path = canonicalPath(file.path)
+  const add = (
+    file: { path: string; content: string },
+    scope: InstructionFile['scope'],
+    connectionId: ConnectionId,
+  ) => {
+    const path = normalizeConnectionPath(connectionId, file.path)
 
     if (seen.has(path)) {
       return
@@ -276,14 +381,20 @@ export const instructionFiles = (
       const content = readText(entry.path)
 
       if (content !== null) {
-        add({ path: entry.path, content: stripBom(content) }, 'user')
+        add({ path: entry.path, content: stripBom(content) }, 'user', 'local')
       }
     }
   }
 
   for (const root of roots) {
-    for (const file of rootChain(root.path)) {
-      add(file, 'workspace')
+    if (isLocalConnectionId(root.connectionId)) {
+      for (const file of await rootChain(root.path)) {
+        add(file, 'workspace', root.connectionId)
+      }
+    } else {
+      for (const file of await remoteRootChain(root.connectionId, root.path)) {
+        add(file, 'workspace', root.connectionId)
+      }
     }
   }
 
@@ -306,7 +417,12 @@ export const instructionFiles = (
           file_path: file.path,
           scope: file.scope,
         },
-        { sessionId, cwd: roots[0]?.path, roots: roots.map((root) => root.path) },
+        {
+          sessionId,
+          cwd: roots[0]?.path,
+          roots: roots.map((root) => root.path),
+          rootConnectionId: roots[0]?.connectionId,
+        },
       )
     }
   }
@@ -318,13 +434,19 @@ export const instructionFiles = (
  * One workspace's chain, weakest first. Dedup mirrors `instructionFiles`, so a file the user listed
  * is not shown twice.
  */
-const workspaceChain = (roots: readonly NamedRoot[]): DiscoveredInstructionFile[] => {
+const workspaceChain = async (
+  roots: readonly NamedRoot[],
+): Promise<DiscoveredInstructionFile[]> => {
   const seen = new Set<string>()
   const rows: DiscoveredInstructionFile[] = []
 
   for (const root of roots) {
-    for (const file of rootChain(root.path)) {
-      const path = canonicalPath(file.path)
+    const chain = isLocalConnectionId(root.connectionId)
+      ? await rootChain(root.path)
+      : await remoteRootChain(root.connectionId, root.path)
+
+    for (const file of chain) {
+      const path = normalizeConnectionPath(root.connectionId, file.path)
 
       if (seen.has(path)) {
         continue
@@ -333,9 +455,9 @@ const workspaceChain = (roots: readonly NamedRoot[]): DiscoveredInstructionFile[
       seen.add(path)
       rows.push({
         path,
-        name: basename(path),
+        name: displayNameOf(root.connectionId, path),
         tier: file.tier,
-        available: existsSync(path),
+        available: isLocalConnectionId(root.connectionId) ? existsSync(path) : true,
       })
     }
   }
@@ -348,25 +470,35 @@ const workspaceChain = (roots: readonly NamedRoot[]): DiscoveredInstructionFile[
  * Listing all of them keeps the page the same whichever workspace the window was opened from, and a
  * workspace with nothing of its own is left out.
  */
-const discoveredInstructionFiles = (workspaces: readonly SettingsWorkspace[]): InstructionChain[] =>
-  workspaces.flatMap((workspace) => {
-    const files = workspaceChain(namedRootsOfPaths(workspace.roots))
+const discoveredInstructionFiles = async (
+  workspaces: readonly SettingsWorkspace[],
+): Promise<InstructionChain[]> => {
+  const chains = await Promise.all(
+    workspaces.map(async (workspace) => {
+      const files = await workspaceChain(nameWorkspaceRoots(settingsWorkspaceRoots(workspace)))
 
-    return files.length ? [{ workspace: { id: workspace.id, name: workspace.name }, files }] : []
-  })
+      return files.length ? [{ workspace: { id: workspace.id, name: workspace.name }, files }] : []
+    }),
+  )
 
-const inspectInstructionFiles = (paths: readonly string[]): InstructionFileInfo[] =>
-  paths.map((path) => {
-    const content = readText(path)
+  return chains.flat()
+}
 
-    return {
-      path,
-      name: basename(path),
-      bytes: content === null ? 0 : Buffer.byteLength(content, 'utf8'),
-      tokens: content === null ? 0 : estimateTextTokens(content),
-      available: content !== null,
-    }
-  })
+const inspectInstructionFiles = async (paths: readonly string[]): Promise<InstructionFileInfo[]> =>
+  Promise.all(
+    paths.map(async (path) => {
+      const content = await readLocationText(locationOfPathInContainers(path))
+      const name = basename(path)
+
+      return {
+        path,
+        name,
+        bytes: content === null ? 0 : Buffer.byteLength(content, 'utf8'),
+        tokens: content === null ? 0 : estimateTextTokens(content),
+        available: content !== null,
+      }
+    }),
+  )
 
 const pickInstructionFiles = () =>
   pickMarkdownSources({ directories: false, extensions: ['md', 'markdown', 'mdx'] })

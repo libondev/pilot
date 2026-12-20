@@ -1,6 +1,12 @@
 import type { WebContents } from 'electron'
 import { existsSync, statSync } from 'node:fs'
-import { readConsoleEntries, readNetworkEntries } from './capture.js'
+import { withTimeout } from '../../../shared/core/timeout.js'
+import {
+  createConsoleCapture,
+  createNetworkCapture,
+  readConsoleEntries,
+  readNetworkEntries,
+} from './capture.js'
 import {
   absoluteUrl,
   afterAction,
@@ -11,7 +17,6 @@ import {
   settle,
   sleep,
   withStop,
-  withTimeout,
 } from './cdp.js'
 import {
   bodyTextScript,
@@ -30,6 +35,7 @@ import {
   unmarkScript,
 } from './page-script.js'
 import {
+  beginTabLoad,
   contentsOf,
   ensureActiveTab,
   ensureTab,
@@ -134,10 +140,7 @@ export const navigate = async (input: {
     : await ensureActiveTab(input.sessionId)
   const contents = contentsOf(tab)
 
-  tab.popups = []
-  tab.refused = ''
-  tab.pendingUrl = url
-  void contents.loadURL(url).catch(() => undefined)
+  beginTabLoad(tab, url)
 
   const stopLoad = () => {
     try {
@@ -555,7 +558,7 @@ const pngOf = async (
   const image = await withTimeout(
     contents.capturePage(rect, { stayHidden: true }),
     screenshotTimeoutMs,
-    'Timed out capturing the page surface.',
+    () => new Error('Timed out capturing the page surface.'),
   )
 
   if (image.isEmpty()) {
@@ -628,7 +631,8 @@ export const screenshot = async (input: {
       clip: { x: 0, y: 0, width: Math.ceil(metrics.cssContentSize.width), height, scale: 1 },
     }),
     screenshotTimeoutMs,
-    'Timed out capturing the full page: try without fullPage or call action "show".',
+    () =>
+      new Error('Timed out capturing the full page: try without fullPage or call action "show".'),
   )
 
   return {
@@ -679,7 +683,7 @@ export const startConsole = async (input: { sessionId: string; tab?: string }) =
   const tab = targetOf(input.sessionId, input.tab)
   const contents = contentsOf(tab)
 
-  tab.console = { entries: [], seq: 0, enabled: true, dropped: 0 }
+  tab.console = { ...createConsoleCapture(), enabled: true }
   await send(contents, 'Runtime.enable')
 
   return { tab: tab.id, capturing: 'console', entries: 0 }
@@ -702,7 +706,7 @@ export const startNetwork = async (input: { sessionId: string; tab?: string }) =
   const tab = targetOf(input.sessionId, input.tab)
   const contents = contentsOf(tab)
 
-  tab.network = { entries: [], seq: 0, enabled: true, dropped: 0, pending: new Map() }
+  tab.network = { ...createNetworkCapture(), enabled: true }
   await send(contents, 'Network.enable')
 
   return { tab: tab.id, capturing: 'network', entries: 0 }

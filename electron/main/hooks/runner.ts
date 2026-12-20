@@ -1,8 +1,10 @@
 import type { HookEvent, HookInput, HookResult, HookStatus } from '../../../shared/hooks/types.js'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
+import type { ProcessExit, ProcessHandle } from '../workspace/types.js'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute, posix, resolve } from 'node:path'
 import process from 'node:process'
 import { AppError } from '../../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
@@ -15,58 +17,33 @@ import {
   providerHeaderOverride,
 } from '../../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
+import { isLocalConnectionId, localConnectionId } from '../../../shared/workspace/connections.js'
 import { callHookTool, whenMcpServerReady } from '../mcp/manager.js'
 import { providerFetch } from '../provider-fetch.js'
 import { currentSettings } from '../settings-store.js'
 import { runExplore } from '../subagent.js'
 import { windowsShellConfig } from '../tools/bash-windows.js'
+import { toolLimits } from '../tools/index.js'
+import { killProcessTree } from '../workspace/process-tree.js'
+import { workspaceBackend } from '../workspace/registry.js'
 import { hookModel } from './model.js'
 
 type RunContext = {
   signal: AbortSignal
   cwd: string
+  /** Host directory used when a local user hook needs a cwd but the session workspace is remote. */
+  spawnCwd?: string
   env?: Record<string, string>
   background?: boolean
+  connectionId?: ConnectionId
 }
 
 const children = new Set<ChildProcess>()
 
-const forceKill = (child: ChildProcess) => {
-  if (!child.pid) {
-    child.kill('SIGKILL')
-    return
-  }
-
-  if (isWindows) {
-    execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], () => {})
-    return
-  }
-
-  try {
-    process.kill(-child.pid, 'SIGKILL')
-  } catch {
-    child.kill('SIGKILL')
-  }
-}
+const forceKill = (child: ChildProcess) => killProcessTree(child, 'KILL')
 
 const killChild = (child: ChildProcess) => {
-  if (!child.pid) {
-    child.kill()
-    return
-  }
-
-  if (isWindows) {
-    execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], () => {})
-    return
-  }
-
-  const pid = child.pid
-
-  try {
-    process.kill(-pid, 'SIGTERM')
-  } catch {
-    child.kill()
-  }
+  killProcessTree(child, 'TERM')
 
   // SIGTERM can be ignored; the escalation must not keep the process alive on its own
   setTimeout(() => {
@@ -111,6 +88,23 @@ const raceSignal = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> => 
       },
     )
   })
+}
+
+const handlerSignal = (ctx: RunContext, timeoutMs: number): AbortSignal =>
+  ctx.background ? ctx.signal : AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)])
+
+const expandCommand = (
+  input: HookInput,
+  handler: Extract<HookResult['handler'], { type: 'command' }>,
+  ctx: RunContext,
+) => {
+  const vars = hookVarsOf(input, ctx.cwd)
+
+  return {
+    vars,
+    expandedCommand: expandPlaceholders(handler.command, vars),
+    expandedArgs: (handler.args ?? []).map((arg) => expandPlaceholders(arg, vars)),
+  }
 }
 
 const defaultTimeout = (event: HookEvent, type: string): number => {
@@ -250,6 +244,169 @@ const resolveShell = (declared: 'bash' | 'powershell' | 'cmd' | undefined) => {
 const quoteWindowsArg = (arg: string) =>
   /^[\w./:=@\\-]+$/.test(arg) ? arg : `"${arg.replaceAll('"', '""')}"`
 
+const finishCommand = (params: {
+  id: string
+  source: HookResult['source']
+  handler: Extract<HookResult['handler'], { type: 'command' }>
+  input: HookInput
+  startedAt: number
+  stdout: string
+  stderr: string
+  exitCode: number | null
+  timedOut: boolean
+  aborted: boolean
+  spawnError?: string
+}): HookResult => {
+  const { id, source, handler, input, startedAt, stdout, stderr, exitCode, timedOut, aborted } =
+    params
+  const parsed = parseStdout(stdout, input.hook_event_name)
+  const output =
+    parsed.output ??
+    (parsed.plainText && plainTextEvents.has(input.hook_event_name)
+      ? {
+          hookSpecificOutput: {
+            hookEventName: input.hook_event_name,
+            additionalContext: parsed.plainText,
+          },
+        }
+      : undefined)
+  const status = statusFor(
+    {
+      exitCode,
+      ...(parsed.error ? { parseError: parsed.error } : {}),
+      timedOut,
+      aborted,
+      ...(params.spawnError !== undefined ? { failure: true } : {}),
+    },
+    handler.onFailure,
+  )
+  const cappedOut = capOutput(stdout)
+  const cappedErr = capOutput(stderr)
+  const timeoutMs = safeTimeoutMs(handler.timeout, input.hook_event_name, 'command')
+
+  return resultOf(id, source, handler, status, startedAt, {
+    ...(exitCode !== null ? { exitCode } : {}),
+    stdout: cappedOut.text,
+    stderr: cappedErr.text,
+    ...(params.spawnError ? { error: params.spawnError } : {}),
+    ...(timedOut ? { error: `timed out after ${timeoutMs}ms` } : {}),
+    ...(parsed.error ? { error: parsed.error } : {}),
+    ...(output ? { output } : {}),
+  })
+}
+
+const remoteQuoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
+
+const runRemoteCommand = async (
+  input: HookInput,
+  handler: Extract<HookResult['handler'], { type: 'command' }>,
+  source: HookResult['source'],
+  ctx: RunContext & { connectionId: ConnectionId },
+): Promise<HookResult> => {
+  const id = randomUUID()
+  const startedAt = performance.now()
+
+  if (handler.shell && handler.shell !== 'bash') {
+    return resultOf(
+      id,
+      source,
+      handler,
+      statusFor({ failure: true }, handler.onFailure),
+      startedAt,
+      {
+        error: `Hook shell '${handler.shell}' is not supported in remote workspaces.`,
+      },
+    )
+  }
+
+  const { vars, expandedCommand, expandedArgs } = expandCommand(input, handler, ctx)
+  const command =
+    handler.args !== undefined
+      ? [expandedCommand, ...expandedArgs].map(remoteQuoted).join(' ')
+      : expandedCommand
+  const env: Record<string, string> = { ...ctx.env, ...vars }
+  let handle: ProcessHandle
+
+  try {
+    handle = await workspaceBackend(ctx.connectionId).exec.spawn(ctx.connectionId, {
+      cwd: ctx.cwd,
+      mode: 'bash-login',
+      command,
+      env,
+    })
+  } catch (error) {
+    return resultOf(
+      id,
+      source,
+      handler,
+      statusFor({ failure: true }, handler.onFailure),
+      startedAt,
+      { error: messageOf(error) },
+    )
+  }
+
+  let stdout = ''
+  let stderr = ''
+  let timedOut = false
+  let aborted = false
+  let spawnError: string | undefined
+  const timeoutMs = safeTimeoutMs(handler.timeout, input.hook_event_name, 'command')
+  const timer = ctx.background
+    ? undefined
+    : setTimeout(() => {
+        timedOut = true
+        void handle.kill('TERM').catch(() => undefined)
+      }, timeoutMs)
+  const onAbort = () => {
+    aborted = true
+    void handle.kill('TERM').catch(() => undefined)
+  }
+  const unsubscribe = handle.onOutput((stream, chunk) => {
+    if (stream === 'stdout') {
+      stdout = appendLimited(stdout, chunk)
+    } else {
+      stderr = appendLimited(stderr, chunk)
+    }
+  })
+
+  if (ctx.signal.aborted) {
+    onAbort()
+  } else {
+    ctx.signal.addEventListener('abort', onAbort, { once: true })
+  }
+
+  let exit: ProcessExit | undefined
+
+  try {
+    exit = await handle.wait()
+  } catch (error) {
+    if (!aborted && !timedOut) {
+      spawnError = messageOf(error)
+    }
+  }
+
+  unsubscribe()
+  ctx.signal.removeEventListener('abort', onAbort)
+
+  if (timer) {
+    clearTimeout(timer)
+  }
+
+  return finishCommand({
+    id,
+    source,
+    handler,
+    input,
+    startedAt,
+    stdout,
+    stderr,
+    exitCode: exit?.exitCode ?? null,
+    timedOut,
+    aborted,
+    ...(spawnError ? { spawnError } : {}),
+  })
+}
+
 const runCommand = async (
   input: HookInput,
   handler: Extract<HookResult['handler'], { type: 'command' }>,
@@ -258,12 +415,10 @@ const runCommand = async (
 ): Promise<HookResult> => {
   const id = randomUUID()
   const startedAt = performance.now()
-  const vars = hookVarsOf(input, ctx.cwd)
   const hasArgs = handler.args !== undefined
   const shell = resolveShell(handler.shell)
   const scriptShell = windowsScriptShell(handler.command)
-  const expandedCommand = expandPlaceholders(handler.command, vars)
-  const expandedArgs = (handler.args ?? []).map((arg) => expandPlaceholders(arg, vars))
+  const { vars, expandedCommand, expandedArgs } = expandCommand(input, handler, ctx)
   // Expand placeholders before Windows quoting so substituted values cannot break out of cmd.exe quotes.
   const command =
     scriptShell && hasArgs
@@ -281,7 +436,7 @@ const runCommand = async (
 
   const envFile = input.PILOT_HOOK_ENV_FILE
   const options: SpawnOptions = {
-    cwd: ctx.cwd,
+    cwd: ctx.spawnCwd ?? ctx.cwd,
     // The hook's own env file sits between the inherited base and the paths Pilot guarantees
     env: {
       ...baseEnv(ctx.env),
@@ -388,38 +543,18 @@ const runCommand = async (
   ctx.signal.removeEventListener('abort', onAbort)
   children.delete(child)
 
-  const parsed = parseStdout(stdout, input.hook_event_name)
-  const output =
-    parsed.output ??
-    (parsed.plainText && plainTextEvents.has(input.hook_event_name)
-      ? {
-          hookSpecificOutput: {
-            hookEventName: input.hook_event_name,
-            additionalContext: parsed.plainText,
-          },
-        }
-      : undefined)
-  const status = statusFor(
-    {
-      exitCode,
-      ...(parsed.error ? { parseError: parsed.error } : {}),
-      timedOut,
-      aborted,
-      ...(spawnError !== undefined ? { failure: true } : {}),
-    },
-    handler.onFailure,
-  )
-  const cappedOut = capOutput(stdout)
-  const cappedErr = capOutput(stderr)
-
-  return resultOf(id, source, handler, status, startedAt, {
-    ...(exitCode !== null ? { exitCode } : {}),
-    stdout: cappedOut.text,
-    stderr: cappedErr.text,
-    ...(spawnError ? { error: spawnError } : {}),
-    ...(timedOut ? { error: `timed out after ${timeoutMs}ms` } : {}),
-    ...(parsed.error ? { error: parsed.error } : {}),
-    ...(output ? { output } : {}),
+  return finishCommand({
+    id,
+    source,
+    handler,
+    input,
+    startedAt,
+    stdout,
+    stderr,
+    exitCode,
+    timedOut,
+    aborted,
+    ...(spawnError !== undefined ? { spawnError } : {}),
   })
 }
 
@@ -432,12 +567,9 @@ const runHttp = async (
   const id = randomUUID()
   const startedAt = performance.now()
   const timeoutMs = safeTimeoutMs(handler.timeout, input.hook_event_name, 'http')
-  let signal: AbortSignal = ctx.signal
+  const signal = handlerSignal(ctx, timeoutMs)
 
   try {
-    signal = ctx.background
-      ? ctx.signal
-      : AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)])
     const settings = currentSettings()
     const urls = settings[settingsKeys.hooks.allowedHttpHookUrls]
     const allowedUrls = Array.isArray(urls)
@@ -569,12 +701,9 @@ const runMcpTool = async (
   const id = randomUUID()
   const startedAt = performance.now()
   const timeoutMs = safeTimeoutMs(handler.timeout, input.hook_event_name, 'mcp_tool')
-  let signal: AbortSignal = ctx.signal
+  const signal = handlerSignal(ctx, timeoutMs)
 
   try {
-    signal = ctx.background
-      ? ctx.signal
-      : AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)])
     await whenMcpServerReady(handler.server, 15_000, signal)
     const result = await raceSignal(
       callHookTool(
@@ -638,21 +767,33 @@ const collectModelText = async (
   tools: boolean | undefined,
   sessionId: string,
   cwd: string,
+  connectionId: ConnectionId = localConnectionId,
 ): Promise<string> => {
   const { models, model, provider } = await hookModel()
 
   if (tools) {
+    const roots = [{ label: 'workspace', path: cwd, connectionId }]
+
     return (
       await runExplore({
         prompt,
-        roots: [{ label: 'workspace', path: cwd }],
+        roots,
         host: {
           cwd,
-          resolvePath: (path) => ({
-            path: isAbsolute(path) ? path : resolve(cwd, path),
-            note: null,
-          }),
-          roots: [{ label: 'workspace', path: cwd }],
+          resolvePath: (path) => {
+            const resolved = isLocalConnectionId(connectionId)
+              ? isAbsolute(path)
+                ? path
+                : resolve(cwd, path)
+              : posix.resolve(cwd, path)
+
+            return {
+              path: resolved,
+              location: { connectionId, path: resolved },
+              note: null,
+            }
+          },
+          roots,
           notify: () => {},
           ask: async () => {
             throw new AppError('hooks.model.noUserInput')
@@ -661,6 +802,7 @@ const collectModelText = async (
         },
         models,
         model,
+        limits: toolLimits(),
         signal,
         skipHooks: true,
       })
@@ -705,18 +847,18 @@ const runModelHandler = async (
   const id = randomUUID()
   const startedAt = performance.now()
   const timeoutMs = safeTimeoutMs(handler.timeout, input.hook_event_name, handler.type)
-  let signal: AbortSignal = ctx.signal
+  const signal = handlerSignal(ctx, timeoutMs)
 
   try {
-    signal = ctx.background
-      ? ctx.signal
-      : AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)])
+    const hookConnectionId = ctx.connectionId ?? localConnectionId
+    const hookCwd = isLocalConnectionId(hookConnectionId) ? (ctx.spawnCwd ?? ctx.cwd) : ctx.cwd
     const text = await collectModelText(
       promptTextOf(input, handler.prompt),
       signal,
       handler.type === 'agent',
       id,
-      ctx.cwd,
+      hookCwd,
+      hookConnectionId,
     )
     const parsed = parseStdout(text, input.hook_event_name)
 
@@ -757,7 +899,11 @@ export const runHookHandler = (
   ctx: RunContext,
 ): Promise<HookResult> => {
   if (handler.type === 'command') {
-    return runCommand(input, handler, source, ctx)
+    const connectionId = ctx.connectionId ?? localConnectionId
+
+    return isLocalConnectionId(connectionId)
+      ? runCommand(input, handler, source, ctx)
+      : runRemoteCommand(input, handler, source, { ...ctx, connectionId })
   }
 
   if (handler.type === 'http') {

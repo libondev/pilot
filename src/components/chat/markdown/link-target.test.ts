@@ -2,7 +2,9 @@ import type { WorkspaceRoot } from '../../../../shared/chat/chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import { linkTargetOf } from './link-target.js'
 
-const roots: WorkspaceRoot[] = [{ path: 'E:\\work\\pilot', name: 'pilot' }]
+const roots: WorkspaceRoot[] = [
+  { id: 'pilot', connectionId: 'local', path: 'E:\\work\\pilot', name: 'pilot' },
+]
 
 describe('linkTargetOf', () => {
   it('opens a relative path under the workspace root', () => {
@@ -41,7 +43,27 @@ describe('linkTargetOf', () => {
     expect(linkTargetOf('/E:/work/pilot/electron/main.ts:545', roots)).toEqual({
       kind: 'file',
       path: 'E:/work/pilot/electron/main.ts',
+      line: 545,
       href: 'file:///E:/work/pilot/electron/main.ts',
+    })
+  })
+
+  it('keeps the line and column of a file link', () => {
+    expect(linkTargetOf('src/app.ts:12:3', roots)).toEqual({
+      kind: 'file',
+      path: 'E:/work/pilot/src/app.ts',
+      line: 12,
+      column: 3,
+      href: 'file:///E:/work/pilot/src/app.ts',
+    })
+  })
+
+  it('decodes the percent-encoded href a markdown parser produces', () => {
+    expect(linkTargetOf('E:/work/My%20Files/a%5Cb.ts:7', [])).toEqual({
+      kind: 'file',
+      path: 'E:/work/My Files/a/b.ts',
+      line: 7,
+      href: 'file:///E:/work/My%20Files/a/b.ts',
     })
   })
 

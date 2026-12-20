@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { SkillRow } from '../../../shared/settings/skills.js'
-import { computed, shallowRef } from 'vue'
+import { useMessage } from 'pxd/composables/use-message'
+import { computed, shallowRef, watch } from 'vue'
 import ITablerHandFinger from '~icons/tabler/hand-finger'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { useActionError } from '../../composables/settings/use-action-error.js'
@@ -12,13 +13,14 @@ import { usePanesContext } from '../../contexts/panes.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import RemoveButton from './RemoveButton.vue'
 import RemoveConfirm from './RemoveConfirm.vue'
+import RevealButton from './RevealButton.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 import SkillDownloadModal from './SkillDownloadModal.vue'
 
 const { t, te } = useI18n()
 
-const { error, run } = useActionError()
+const { run } = useActionError()
 
 // Each added entry is one skill's own folder, so the list stays the skills themselves: there is no
 // folder of skills to keep as a second thing to maintain.
@@ -29,9 +31,15 @@ const { entries, add, unlist, refused } = usePathSources(
   { trash: false, run },
 )
 
-const refusedNames = computed(() =>
-  refused.value.map((path) => path.split(/[\\/]/).pop()).join(', '),
-)
+watch(refused, (paths) => {
+  if (!paths.length) {
+    return
+  }
+
+  const names = paths.map((path) => path.split(/[\\/]/).pop()).join(', ')
+  useMessage(t('settings.skills.refused', { names }), { variant: 'warning' })
+  refused.value = []
+})
 
 const rows = shallowRef<SkillRow[]>([])
 const query = shallowRef('')
@@ -121,8 +129,11 @@ const groups = computed<SkillGroup[]>(() => {
 })
 
 // A folder's switch changes which files are read, so the key includes it beside the rows.
-const { loading, refresh } = useSectionRefresh(
-  run,
+const {
+  loading,
+  error: loadError,
+  refresh,
+} = useSectionRefresh(
   () => [
     entries.value.map((entry) => `${entry.path}:${entry.enabled}`),
     workspaces.value.map((entry) => `${entry.id}:${entry.roots.join(',')}`),
@@ -176,10 +187,6 @@ const confirmRemoveSkill = async () => {
   await refresh()
 }
 
-const reveal = (path: string) => {
-  void api?.files.reveal(path)
-}
-
 const preview = (skill: SkillRow) =>
   panel.open({ kind: 'file', path: skill.path, internal: skill.readonly })
 </script>
@@ -216,13 +223,7 @@ const preview = (skill: SkillRow) =>
       />
     </template>
 
-    <PAlert v-if="error" variant="error" :text="error" />
-
-    <PAlert
-      v-if="refused.length"
-      variant="warning"
-      :text="t('settings.skills.refused', { names: refusedNames })"
-    />
+    <PAlert v-if="loadError" variant="error" :text="loadError" />
 
     <PAlert v-if="!loading && !entries.length && !rows.length" :text="t('settings.skills.empty')" />
 
@@ -231,8 +232,16 @@ const preview = (skill: SkillRow) =>
         v-if="groups.length"
         trigger="[data-remove-skill]"
         :heading="t('settings.skills.deleteTitle')"
-        :description="t('settings.skills.deleteDescription', { name: removingSkill?.name ?? '' })"
-        :confirm-text="t('settings.skills.deleteConfirm')"
+        :description="
+          removingSkill?.remote
+            ? t('settings.skills.deleteRemoteDescription', { name: removingSkill.name })
+            : t('settings.skills.deleteDescription', { name: removingSkill?.name ?? '' })
+        "
+        :confirm-text="
+          removingSkill?.remote
+            ? t('settings.skills.deleteRemoteConfirm')
+            : t('settings.skills.deleteConfirm')
+        "
         :cancel-text="t('settings.skills.deleteCancel')"
         @confirm="confirmRemoveSkill"
       >
@@ -277,7 +286,11 @@ const preview = (skill: SkillRow) =>
                     v-if="!skill.readonly"
                     data-remove-skill
                     :label="t('settings.skills.delete')"
-                    :confirm="t('settings.skills.deleteDescription', { name: skill.name })"
+                    :confirm="
+                      skill.remote
+                        ? t('settings.skills.deleteRemoteDescription', { name: skill.name })
+                        : t('settings.skills.deleteDescription', { name: skill.name })
+                    "
                     @click="removingSkill = skill"
                   />
 
@@ -292,17 +305,11 @@ const preview = (skill: SkillRow) =>
                     <ITablerEye />
                   </PButton>
 
-                  <PButton
+                  <RevealButton
                     v-if="!skill.readonly"
-                    icon-only
-                    size="xs"
-                    variant="ghost"
-                    :title="t('settings.skills.reveal')"
-                    :aria-label="t('settings.skills.reveal')"
-                    @click="reveal(skill.path)"
-                  >
-                    <ITablerFolderOpen />
-                  </PButton>
+                    :label="t('settings.skills.reveal')"
+                    :path="skill.path"
+                  />
 
                   <PSwitch
                     :model-value="!skill.disableModelInvocation"
@@ -338,16 +345,7 @@ const preview = (skill: SkillRow) =>
             :description="t('settings.skills.none')"
           >
             <template #default>
-              <PButton
-                icon-only
-                size="xs"
-                variant="ghost"
-                :title="t('settings.skills.reveal')"
-                :aria-label="t('settings.skills.reveal')"
-                @click="reveal(entry.path)"
-              >
-                <ITablerFolderOpen />
-              </PButton>
+              <RevealButton :label="t('settings.skills.reveal')" :path="entry.path" />
 
               <PButton size="xs" variant="ghost" @click="unlist(entry.path)">
                 {{ t('settings.skills.remove') }}

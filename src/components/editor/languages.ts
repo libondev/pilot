@@ -23,7 +23,8 @@ export const languages: Record<LanguageName, () => Extension | Promise<Extension
     import('@codemirror/legacy-modes/mode/diff').then((module) =>
       StreamLanguage.define(module.diff),
     ),
-  html: () => import('@codemirror/lang-html').then((module) => module.html()),
+  html: () =>
+    import('@codemirror/lang-html').then((module) => module.html({ selfClosingTags: true })),
   javascript: () => import('@codemirror/lang-javascript').then((module) => module.javascript()),
   jsx: () =>
     import('@codemirror/lang-javascript').then((module) => module.javascript({ jsx: true })),

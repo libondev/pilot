@@ -1,4 +1,5 @@
 import type {
+  ChatHistory,
   ChatModelRef,
   ChatUsage,
   ChatUsageContext,
@@ -7,7 +8,7 @@ import type {
 import type { ModelCostRates } from '../../../shared/providers/model-catalog.js'
 import type { MaybeRefOrGetter } from 'vue'
 import { isNil } from 'pxd/utils/is'
-import { computed, shallowRef, toValue } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, shallowRef, toValue } from 'vue'
 import {
   modelValueOf,
   promptTokensOf,
@@ -16,6 +17,7 @@ import {
   sameModel,
 } from '../../../shared/chat/chat.js'
 import { zeroModelCost } from '../../../shared/providers/model-catalog.js'
+import { electronApi as api } from '../../ipc/electron-api.js'
 import { lookupModelMeta } from '../../settings/model-limits.js'
 
 /** Only the fields read here, so a state snapshot can be passed as it is. */
@@ -32,6 +34,7 @@ type ChatContextSource = {
     readonly compactedAt: string
     readonly estimatedTokens: number
   }
+  readonly history?: Pick<ChatHistory, 'entries'>
 }
 
 const emptyContext = (): ChatUsageContext => ({
@@ -44,9 +47,13 @@ const emptyContext = (): ChatUsageContext => ({
 const hasMeasuredPrompt = (usage: ChatUsage | undefined) =>
   usage !== undefined && promptTokensOf(usage) > 0
 
+const messagesOf = (source: ChatContextSource) => source.history?.entries ?? source.messages
+
 const latestUsageOf = (source: ChatContextSource) => {
-  for (let index = source.messages.length - 1; index >= 0; index -= 1) {
-    const message = source.messages[index]
+  const messages = messagesOf(source)
+
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
 
     if (hasMeasuredPrompt(message.usage)) {
       return message
@@ -122,7 +129,10 @@ export const useChatContext = (
       return undefined
     }
 
-    const first = toValue(session)?.messages.find((message) => hasMeasuredPrompt(message.usage))
+    const source = toValue(session)
+    const first = source
+      ? messagesOf(source).find((message) => hasMeasuredPrompt(message.usage))
+      : undefined
 
     if (totals.cacheRead === 0 && latest.value?.seq === first?.seq) {
       return undefined
@@ -131,10 +141,19 @@ export const useChatContext = (
     return (totals.cacheRead / prompt) * 100
   })
 
+  const cachePercentText = computed(() => {
+    const value = cachePercent.value
+
+    // Truncated to one decimal, so a below-100 hit rate never reads as 100.0
+    return value === undefined ? undefined : (Math.floor(value * 10 + 1e-9) / 10).toFixed(1)
+  })
+
   // Each reply remembers the model that wrote it, so a conversation that switched models is priced
   // per reply. A saved price wins, else the catalog.
   const catalogCosts = shallowRef(new Map<string, ModelCostRates>())
   const lookedUp = new Set<string>()
+  let releaseCatalog: (() => void) | undefined
+  let catalogGeneration = 0
 
   const costKey = (model: ChatModelRef) => modelValueOf(model)
 
@@ -152,7 +171,7 @@ export const useChatContext = (
       return 0
     }
 
-    return source.messages.reduce((total, message) => {
+    return messagesOf(source).reduce((total, message) => {
       const totals = message.usage?.totals
       const model = message.model
 
@@ -165,12 +184,21 @@ export const useChatContext = (
   })
 
   const loadCatalogCosts = async () => {
+    // A refresh finishing after the lookups failed can turn them into hits, and a late reply from
+    // the old copy must not reprice the conversation.
+    releaseCatalog ??= api?.models.onCatalogUpdated(() => {
+      catalogGeneration += 1
+      lookedUp.clear()
+      void loadCatalogCosts()
+    })
+
     const source = toValue(session)
 
     if (!source) {
       return
     }
 
+    const generation = catalogGeneration
     const catalog = toValue(models)
     const wanted = new Map<string, ChatModelRef>()
 
@@ -184,7 +212,7 @@ export const useChatContext = (
       }
     }
 
-    for (const message of source.messages) {
+    for (const message of messagesOf(source)) {
       if (message.model) {
         want(message.model)
       }
@@ -213,6 +241,11 @@ export const useChatContext = (
         }
       }),
     )
+
+    if (generation !== catalogGeneration) {
+      return
+    }
+
     const next = new Map(catalogCosts.value)
 
     for (const [key, cost] of found) {
@@ -224,6 +257,10 @@ export const useChatContext = (
     catalogCosts.value = next
   }
 
+  if (getCurrentScope()) {
+    onScopeDispose(() => releaseCatalog?.())
+  }
+
   return {
     limit,
     used,
@@ -232,6 +269,7 @@ export const useChatContext = (
     breakdown: computed(() => usage.value?.context ?? emptyContext()),
     output,
     cachePercent,
+    cachePercentText,
     cost,
     loadCatalogCosts,
     estimated,

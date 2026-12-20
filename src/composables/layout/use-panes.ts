@@ -1,11 +1,10 @@
 import { useHotkey } from '@tanstack/vue-hotkeys'
-import { computed } from 'vue'
+import { useBrowserPanel } from './use-browser-panel.js'
 import { useRightPanel } from './use-right-panel.js'
 import { useStoredPane } from './use-stored-pane.js'
 
 const SIDEBAR_MIN = 180
 const RIGHT_MIN = 320
-const MIDDLE_MIN = 420
 
 export const usePanes = () => {
   const sidebar = useStoredPane({
@@ -39,11 +38,8 @@ export const usePanes = () => {
 
   useHotkey('Mod+B', toggleSidebar)
 
-  // A folded third column keeps no floor, or a narrow window squeezes the sidebar for nothing
-  const sidebarMinSize = computed(() => [
-    SIDEBAR_MIN,
-    MIDDLE_MIN + (right.collapsed.value ? 0 : RIGHT_MIN),
-  ])
+  const sidebarMinSize = [SIDEBAR_MIN, 0]
+  const rightMinSize = [0, RIGHT_MIN]
 
   const panel = useRightPanel({
     reveal: () => {
@@ -55,6 +51,8 @@ export const usePanes = () => {
       fitAll()
     },
   })
+
+  const browser = useBrowserPanel()
 
   // Showing the panel always lands on the start page: the tabs are kept, the empty state is the start tab.
   const showRight = () => {
@@ -78,8 +76,9 @@ export const usePanes = () => {
     sidebar,
     right,
     panel,
+    browser,
     sidebarMinSize,
-    rightMinSize: [MIDDLE_MIN, RIGHT_MIN],
+    rightMinSize,
     toggleSidebar,
     toggleRight,
   }

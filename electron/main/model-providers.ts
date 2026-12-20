@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf, omitUndefined } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
+import { modelHasRole } from '../../shared/providers/model-provider-schema.js'
 import {
   createProviderId,
   deleteModelProvider,
@@ -28,7 +29,11 @@ import { broadcastToWindows } from './broadcast.js'
 import { credentialStore, withCredentialErrorAsync } from './credentials.js'
 import { createFileStore, type FileStore } from './file-store.js'
 import { emitConfigChange } from './hooks/emit.js'
-import { lookupCatalogModels, parseCatalogLookupRequest } from './model-catalog.js'
+import {
+  lookupCatalogModels,
+  onModelCatalogUpdated,
+  parseCatalogLookupRequest,
+} from './model-catalog.js'
 import { listProviderModels, parseModelListRequest } from './model-provider-list.js'
 import { providerFetch, lastProviderFailure } from './provider-fetch.js'
 import {
@@ -42,6 +47,7 @@ import {
 } from './provider-models-cache.js'
 
 let store: FileStore<ModelProvider[]> | undefined
+let releaseCatalogUpdates: (() => void) | undefined
 
 const requireStore = () => {
   if (!store) {
@@ -202,8 +208,8 @@ const testProviderById = async (id: string): Promise<ModelProviderTestResult> =>
     throw new AppError('models.provider.notFound', { id })
   }
 
-  // The probe is a chat request: an image model has no reply to test it with
-  const definition = provider.models.find((model) => model.type !== 'image')
+  // The probe is a chat request: a model without the chat role has no reply to test it with
+  const definition = provider.models.find((model) => modelHasRole(model, 'chat'))
 
   if (!definition) {
     return { ok: false, message: 'This provider has no chat model to test.' }
@@ -285,6 +291,11 @@ const testProviderById = async (id: string): Promise<ModelProviderTestResult> =>
 export const registerModelProviders = () => {
   const models = createFileStore(modelProvidersFile(), readModelProviders, [])
   store = models
+
+  releaseCatalogUpdates?.()
+  releaseCatalogUpdates = onModelCatalogUpdated(() => {
+    broadcastToWindows(ipcChannels.models.catalogUpdated, null)
+  })
 
   ipcMain.handle(ipcChannels.models.get, snapshot)
 

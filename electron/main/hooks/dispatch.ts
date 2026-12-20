@@ -9,13 +9,16 @@ import type {
   HookOutcome,
   HookResult,
 } from '../../../shared/hooks/types.js'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import { randomUUID } from 'node:crypto'
-import { isRecord, messageOf } from '../../../shared/core/guards.js'
+import { homedir } from 'node:os'
+import { isRecord, messageOf, stringOf } from '../../../shared/core/guards.js'
 import { compileMatcher, ifMatches, matcherMatches } from '../../../shared/hooks/config.js'
 import { mergeResults } from '../../../shared/hooks/protocol.js'
 import { hookPermissionMode } from '../../../shared/hooks/types.js'
 import { isApprovalMode } from '../../../shared/settings/approval-mode.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
+import { isLocalConnectionId, localConnectionId } from '../../../shared/workspace/connections.js'
 import { logError, logWarn } from '../log.js'
 import { currentSettings } from '../settings-store.js'
 import { hookEnvFileFor, readHookEnv } from './env-file.js'
@@ -33,6 +36,8 @@ export type DispatchContext = {
   runId: string
   cwd: string
   roots: readonly string[]
+  /** Absent means local; remote project/local hooks are read and run through this connection. */
+  rootConnectionId?: ConnectionId
   /** The session's thinking level, exposed to hooks as `effort` and `$PILOT_EFFORT`. */
   effort?: string
   emit?: (event: ChatEvent) => void
@@ -53,13 +58,12 @@ const continueScopedEvents = new Set<HookEvent>([
   'SubagentStop',
 ])
 
-const textOf = (value: unknown) => (typeof value === 'string' ? value : undefined)
-
 type Job = {
   index: number
   group: HookMatcherGroup
   handler: CommonHookHandler
   background: boolean
+  connectionId: ConnectionId
 }
 
 /** The input field an event's matcher compares against when the call names no tool. */
@@ -77,9 +81,9 @@ const matcherFieldOf: Partial<Record<HookEvent, string>> = {
 
 const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
   const values = [
-    textOf(input.tool_name),
-    textOf(input.tool_name_raw),
-    textOf(input.pilot_tool_name),
+    stringOf(input.tool_name),
+    stringOf(input.tool_name_raw),
+    stringOf(input.pilot_tool_name),
   ].filter((value): value is string => value !== undefined)
 
   if (values.length) {
@@ -88,7 +92,7 @@ const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
 
   const field = matcherFieldOf[event]
 
-  const value = field ? textOf(input[field]) : undefined
+  const value = field ? stringOf(input[field]) : undefined
   return value ? [value] : []
 }
 
@@ -114,9 +118,10 @@ const collectJobs = (
   groups: readonly HookMatcherGroup[],
   input: HookInputLike,
   ctx: DispatchContext,
+  workspaceConnectionId: ConnectionId,
 ): Job[] => {
   const jobs: Job[] = []
-  const toolName = textOf(input.tool_name_raw) ?? textOf(input.tool_name) ?? ''
+  const toolName = stringOf(input.tool_name_raw) ?? stringOf(input.tool_name) ?? ''
   const args = isRecord(input.tool_input) ? input.tool_input : {}
 
   for (const group of groups) {
@@ -138,6 +143,10 @@ const collectJobs = (
         group,
         handler,
         background: handler.async === true || handler.asyncRewake === true,
+        connectionId:
+          group.source === 'project' || group.source === 'local'
+            ? workspaceConnectionId
+            : (group.connectionId ?? localConnectionId),
       })
     }
   }
@@ -151,11 +160,11 @@ export const dispatch = async (
   input: HookInputLike,
   ctx: DispatchContext,
 ): Promise<HookOutcome> => {
-  // Remembered for the settings UI even when nothing matches: this is a string operation, no I/O
-  rememberRoots(ctx.roots)
+  const connectionId = ctx.rootConnectionId ?? localConnectionId
 
-  for (const root of untrustedWithHooks(ctx.roots)) {
-    logWarn('hooks', `project hooks in ${root} are ignored until the workspace is trusted`)
+  if (isLocalConnectionId(connectionId)) {
+    // Remembered for the settings UI even when nothing matches: this is a string operation, no I/O
+    rememberRoots(ctx.roots)
   }
 
   // Cheap tests first: switched off reads no hook file, and no matching handler reads no payload
@@ -163,13 +172,20 @@ export const dispatch = async (
     return mergeResults([])
   }
 
-  const groups = [...groupsFor(event, ctx.roots), ...sessionGroupsFor(event, ctx.sessionId)]
+  for (const root of await untrustedWithHooks(ctx.roots, connectionId)) {
+    logWarn('hooks', `project hooks in ${root} are ignored until the workspace is trusted`)
+  }
+
+  const groups = [
+    ...(await groupsFor(event, ctx.roots, connectionId)),
+    ...sessionGroupsFor(event, ctx.sessionId),
+  ]
 
   if (!groups.length) {
     return mergeResults([])
   }
 
-  const jobs = collectJobs(event, groups, input, ctx)
+  const jobs = collectJobs(event, groups, input, ctx, connectionId)
 
   // Configured but nothing matches this call: no payload and no environment read
   if (!jobs.length) {
@@ -178,7 +194,7 @@ export const dispatch = async (
 
   const approval = currentSettings()[settingsKeys.tools.approvalMode]
 
-  const payload: HookInput = {
+  const basePayload: HookInput = {
     ...input,
     hook_event_name: event,
     session_id: ctx.sessionId,
@@ -186,20 +202,25 @@ export const dispatch = async (
     ...(ctx.effort ? { effort: { level: ctx.effort } } : {}),
     permission_mode: hookPermissionMode(isApprovalMode(approval) ? approval : undefined),
   }
-
-  if (ctx.sessionId) {
-    lazyField(payload, 'PILOT_HOOK_ENV_FILE', () => hookEnvFileFor(ctx.sessionId))
-  }
-
+  const remoteWorkspace = !isLocalConnectionId(connectionId)
   const hookEnv = ctx.sessionId ? readHookEnv(ctx.sessionId) : undefined
 
   const runJob = async (job: Job): Promise<HookResult> => {
     try {
+      const payload: HookInput = { ...basePayload }
+      const localExecution = isLocalConnectionId(job.connectionId)
+
+      if (ctx.sessionId && localExecution) {
+        lazyField(payload, 'PILOT_HOOK_ENV_FILE', () => hookEnvFileFor(ctx.sessionId))
+      }
+
       const captured = await runHookHandler(payload, job.handler, job.group.source, {
         signal: ctx.signal,
         cwd: ctx.cwd,
         env: hookEnv,
         background: job.background,
+        connectionId: job.connectionId,
+        ...(localExecution && remoteWorkspace ? { spawnCwd: homedir() } : {}),
       })
       const result = capHookOutput(captured, ctx.sessionId)
 

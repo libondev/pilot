@@ -1,6 +1,6 @@
 /**
  * Unwraps Vue proxies and deep-copies plain containers before `contextBridge` structured-clones IPC
- * arguments. Rejects cycles with the offending path without allocating path strings on the happy path.
+ * arguments. Rejects cycles with the offending path.
  */
 const isPlainObject = (value: object) => {
   const prototype: unknown = Object.getPrototypeOf(value)

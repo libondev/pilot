@@ -1,6 +1,6 @@
 import { object, string } from 'zod'
 import { subagentProfiles } from '../../../shared/tools/subagent-profiles.js'
-import { defineTool } from './define.js'
+import { defineTool, textResult } from './define.js'
 
 /**
  * A writable sub-agent in a context of its own. Unlike `explore`, its file changes go through the
@@ -28,15 +28,9 @@ export const workerModule = defineTool({
   }),
   execute: async (params, host, { signal, toolCallId }) => {
     if (!host.work) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'The worker is not available in this conversation: no model is configured to run it on.',
-          },
-        ],
-        details: {},
-      }
+      return textResult(
+        'The worker is not available in this conversation: no model is configured to run it on.',
+      )
     }
 
     const result = await host.work(params.prompt, signal, toolCallId)

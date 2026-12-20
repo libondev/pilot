@@ -9,7 +9,7 @@ import ITablerReload from '~icons/tabler/reload'
 import ITablerUpload from '~icons/tabler/upload'
 import ITablerWand from '~icons/tabler/wand'
 import { defaultChatContainerId } from '../../../shared/chat/chat.js'
-import { regenerateChatTitle } from '../../composables/chat/conversations.js'
+import { regenerateChatTitle, renameChatSession } from '../../composables/chat/conversations.js'
 import { useCurrentChatSession } from '../../composables/chat/session.js'
 import {
   chatContainers,
@@ -18,6 +18,7 @@ import {
   sessionById,
 } from '../../composables/chat/state.js'
 import { useChatTransfer } from '../../composables/chat/use-chat-transfer.js'
+import { useInlineRename } from '../../composables/layout/use-inline-rename.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import ChatRefreshContextDialog from '../chat/ChatRefreshContextDialog.vue'
@@ -81,6 +82,19 @@ const { exporting, importing, copySessionId, exportChat, importChat } = useChatT
 
 const retitling = shallowRef(false)
 
+const { renaming, renameText, renameInput, beginRename, commitRename } = useInlineRename({
+  nameOf: (id) => sessionById.value.get(id)?.title ?? '',
+  commit: (id, next) => void renameChatSession(id, next),
+})
+
+const canRename = computed(() => Boolean(sessionId.value && stored.value))
+
+const startRename = () => {
+  if (canRename.value) {
+    beginRename(sessionId.value)
+  }
+}
+
 const regenerateTitle = async () => {
   const id = open.value?.id ?? sessionId.value
 
@@ -101,6 +115,14 @@ const regenerateTitle = async () => {
 /** One header menu for the occasional actions, so a new one costs an entry, not an icon. */
 const headerActions = computed<ListOptionEntry[]>(() => {
   const entries: ListOptionEntry[] = []
+
+  if (!stored.value?.archived) {
+    entries.push({
+      label: t('chat.viewChanges'),
+      value: 'changes',
+      icon: markRaw(ITablerFileDiff),
+    })
+  }
 
   if (stored.value && !stored.value.archived) {
     entries.push({
@@ -146,7 +168,9 @@ const headerActions = computed<ListOptionEntry[]>(() => {
 const refreshConfirm = shallowRef(false)
 
 const runHeaderAction = (value: unknown) => {
-  if (value === 'regenerate-title') {
+  if (value === 'changes') {
+    openChanges()
+  } else if (value === 'regenerate-title') {
     void regenerateTitle()
   } else if (value === 'refresh') {
     refreshConfirm.value = true
@@ -163,28 +187,37 @@ const runHeaderAction = (value: unknown) => {
 <template>
   <div class="min-w-0 flex flex-1 items-center bg-inherit">
     <div
-      class="min-w-0 flex flex-1 items-center px-1 text-sm font-medium whitespace-nowrap truncate text-foreground"
+      class="min-w-0 flex flex-1 items-center text-sm font-medium whitespace-nowrap truncate text-foreground"
     >
-      <span v-if="workspaceName" class="min-w-0 text-foreground-secondary"
-        >{{ workspaceName }}/</span
+      <template v-if="workspaceName">
+        <span class="min-w-0 max-sm:hidden">{{ workspaceName }}</span>
+        <span class="min-w-0 max-sm:hidden text-foreground-secondary ms-1.5 me-0.5">/</span>
+      </template>
+
+      <input
+        v-if="renaming === sessionId"
+        ref="renameInput"
+        v-model="renameText"
+        spellcheck="false"
+        class="header-session-title min-w-0 w-max appearance-none px-1 bg-transparent truncate outline-none"
+        @click.stop
+        @keydown.stop
+        @blur.stop="renaming = ''"
+        @change="commitRename"
+        @keydown.escape="renaming = ''"
+        @keydown.enter="commitRename"
+      />
+      <h1
+        v-else
+        class="min-w-0 truncate px-1 py-1 rounded-sm hover:bg-gray-alpha-100"
+        :class="{ 'header-session-title': canRename }"
+        @dblclick="startRename"
       >
-      <h1 class="min-w-0 truncate">{{ title }}</h1>
+        {{ title }}
+      </h1>
     </div>
 
     <div v-if="sessionId" class="bg-inherit flex gap-1 flex-nowrap items-center">
-      <PButton
-        v-if="!stored?.archived"
-        icon-only
-        size="xs"
-        variant="ghost"
-        data-press-ok
-        :title="t('chat.viewChanges')"
-        :aria-label="t('chat.viewChanges')"
-        @click="openChanges"
-      >
-        <ITablerFileDiff class="text-sm" />
-      </PButton>
-
       <PDropdown position="bottom-end" :options="headerActions" @change="runHeaderAction">
         <PButton
           icon-only

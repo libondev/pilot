@@ -5,8 +5,12 @@ import { askUserModule } from './ask-user.js'
 
 const stubHost = (ask: ToolHost['ask']): ToolHost => ({
   cwd: '/repo',
-  roots: [{ label: 'repo', path: '/repo' }],
-  resolvePath: (value) => ({ path: value, note: null }),
+  roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
+  resolvePath: (value) => ({
+    path: value,
+    location: { connectionId: 'local', path: value },
+    note: null,
+  }),
   notify: () => {},
   ask,
   setTodos: async () => {},

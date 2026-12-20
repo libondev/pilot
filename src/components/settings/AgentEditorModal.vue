@@ -3,6 +3,7 @@ import type { Agent, AgentRow } from '../../../shared/agents/profile.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
+import { useMessage } from 'pxd/composables/use-message'
 import { isNil } from 'pxd/utils/is'
 import { computed, shallowRef, watch } from 'vue'
 import { agentToolModeValues, emptyAgentProfile } from '../../../shared/agents/profile.js'
@@ -35,11 +36,11 @@ const emits = defineEmits<{
 const open = defineModel<boolean>('open', { required: true })
 
 const { t, te } = useI18n()
+const showMessage = useMessage
 
 // Every edit replaces the draft; shallow keeps what PForm clones free of nested proxies
 const draft = shallowRef<Agent | null>(null)
 const saving = shallowRef(false)
-const error = shallowRef('')
 
 const scope = shallowRef<'global' | 'workspace'>('global')
 const workspaceId = shallowRef('')
@@ -111,8 +112,6 @@ const prepare = async () => {
         },
       }
     : blank()
-
-  error.value = ''
 
   // The conversation last opened is the workspace the user means; the first saved one is the fallback
   const recent = lastChat.value?.containerId
@@ -193,7 +192,6 @@ const commit = async () => {
   }
 
   saving.value = true
-  error.value = ''
 
   try {
     const agent = { ...current, name: current.name.trim() || t('settings.agents.defaultName') }
@@ -205,7 +203,7 @@ const commit = async () => {
     emits('saved', row)
     open.value = false
   } catch (cause) {
-    error.value = errorText(cause)
+    showMessage(errorText(cause), { variant: 'error' })
   } finally {
     saving.value = false
   }
@@ -219,14 +217,13 @@ const remove = async () => {
   }
 
   saving.value = true
-  error.value = ''
 
   try {
     await api.agents.delete(agent.path)
     emits('deleted')
     open.value = false
   } catch (cause) {
-    error.value = errorText(cause)
+    showMessage(errorText(cause), { variant: 'error' })
   } finally {
     saving.value = false
   }
@@ -447,17 +444,14 @@ const setInstructionScope = (value: unknown) => {
   >
     <PForm v-if="draft" :model="draft" :disabled="!writable" class="space-y-4 -me-1.5">
       <div v-if="isNew" class="grid gap-2 sm:grid-cols-2">
-        <PFormItem
-          :label="t('settings.agents.target.label')"
-          label-class="text-xs font-medium text-foreground"
-        >
+        <PFormItem :label="t('settings.agents.target.label')" label-class="text-xs font-medium">
           <PSelect v-model="scope" class="w-full" :options="scopeOptions" />
         </PFormItem>
 
         <PFormItem
           v-if="scope === 'workspace'"
           :label="t('settings.agents.target.workspaceLabel')"
-          label-class="text-xs font-medium text-foreground"
+          label-class="text-xs font-medium"
         >
           <PSelect v-model="workspaceId" class="w-full" :options="workspaceOptions" />
         </PFormItem>
@@ -473,7 +467,7 @@ const setInstructionScope = (value: unknown) => {
       <PAlert v-if="workspaceMissing" :text="t('settings.agents.target.workspaceMissing')" />
 
       <div class="grid gap-2 sm:grid-cols-2">
-        <PFormItem label-class="text-xs font-medium text-foreground">
+        <PFormItem label-class="text-xs font-medium">
           <template #label>
             <span class="flex items-center gap-1">
               {{ t('settings.agents.name.label') }}
@@ -492,7 +486,7 @@ const setInstructionScope = (value: unknown) => {
           />
         </PFormItem>
 
-        <PFormItem label-class="text-xs font-medium text-foreground">
+        <PFormItem label-class="text-xs font-medium">
           <template #label>
             <span class="flex items-center gap-1">
               {{ t('settings.agents.model.label') }}
@@ -512,7 +506,7 @@ const setInstructionScope = (value: unknown) => {
         </PFormItem>
       </div>
 
-      <PFormItem label-class="text-xs font-medium text-foreground">
+      <PFormItem label-class="text-xs font-medium">
         <template #label>
           <span class="flex items-center gap-1">
             {{ t('settings.agents.description.label') }}
@@ -531,7 +525,7 @@ const setInstructionScope = (value: unknown) => {
         />
       </PFormItem>
 
-      <PFormItem label-class="text-xs font-medium text-foreground">
+      <PFormItem label-class="text-xs font-medium">
         <template #label>
           <span class="flex items-center gap-1">
             {{ t('settings.agents.prompt.label') }}
@@ -554,7 +548,7 @@ const setInstructionScope = (value: unknown) => {
       </PFormItem>
 
       <div class="grid gap-2 sm:grid-cols-2">
-        <PFormItem label-class="text-xs font-medium text-foreground">
+        <PFormItem label-class="text-xs font-medium">
           <template #label>
             <span class="flex items-center gap-1">
               {{ t('settings.agents.instructions.label') }}
@@ -572,7 +566,7 @@ const setInstructionScope = (value: unknown) => {
           />
         </PFormItem>
 
-        <PFormItem label-class="text-xs font-medium text-foreground">
+        <PFormItem label-class="text-xs font-medium">
           <template #label>
             <span class="flex items-center gap-1">
               {{ t('settings.agents.skills.label') }}
@@ -694,8 +688,6 @@ const setInstructionScope = (value: unknown) => {
           />
         </div>
       </PFormItem>
-
-      <PAlert v-if="error" variant="error" :text="error" />
     </PForm>
 
     <template #footer>

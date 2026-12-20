@@ -2,7 +2,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
-import { diagnoseNotFound, findOccurrenceLines, normalizeEditArgs } from './edit-diagnostics.js'
+import {
+  diagnoseNotFound,
+  findOccurrenceLines,
+  normalizeEditArgs,
+  notFoundEditIndex,
+  repairIndentation,
+} from './edit-diagnostics.js'
 import { ByteSample, inspectTextBytes, preserveExistingFormat } from './file-encoding.js'
 import { createPilotEditTool, createPilotReadTool, createPilotWriteTool } from './file-tools.js'
 
@@ -132,6 +138,41 @@ describe('edit-diagnostics', () => {
     const content = 'const alpha = 1\nconst beta = 2\n'
 
     expect(diagnoseNotFound(content, 'completely unrelated zzzzz')).toBeNull()
+  })
+
+  it('repairs a unique indentation mismatch and shifts newText to the file indentation', () => {
+    expect(
+      repairIndentation(
+        'function f() {\n    const x = 1\n    return x\n}\n',
+        '  const x = 1\n  return x',
+        '  const x = 2\n  return x + 1',
+      ),
+    ).toEqual({
+      oldText: '    const x = 1\n    return x',
+      newText: '    const x = 2\n    return x + 1',
+      line: 2,
+    })
+
+    expect(repairIndentation('  const x = 1\n', '      const x = 1', '      const x = 2')).toEqual({
+      oldText: '  const x = 1',
+      newText: '  const x = 2',
+      line: 1,
+    })
+  })
+
+  it('leaves ambiguous matches and incompatible whitespace to the diagnostics', () => {
+    expect(
+      repairIndentation('  const x = 1\n    const x = 1\n', '    const x = 1', '    const x = 2'),
+    ).toBeNull()
+    expect(
+      repairIndentation('function f() {\n\tconst x = 1\n}\n', '  const x = 1', '  const x = 2'),
+    ).toBeNull()
+  })
+
+  it('finds the failing edit index in both error shapes', () => {
+    expect(notFoundEditIndex('Could not find edits[1] in a.ts.')).toBe(1)
+    expect(notFoundEditIndex('Could not find the exact text in a.ts.')).toBe(0)
+    expect(notFoundEditIndex('Found 2 occurrences of the text in a.ts.')).toBeNull()
   })
 })
 
@@ -276,30 +317,57 @@ describe('pilot file tools', () => {
     expect(readFileSync(file, 'utf-8')).toBe('A\nB\nC\n')
   })
 
-  it('attaches indentation and closest-match diagnostics when edit cannot find oldText', async () => {
-    const file = join(dir, 'indent.ts')
+  it('edits text whose leading indentation differs from the file and re-indents newText', async () => {
+    const file = join(dir, 'auto-indent.ts')
     writeFileSync(file, 'function f() {\n    const x = 1\n    return x + 1\n}\n', 'utf-8')
 
     const edit = createPilotEditTool(dir)
+    const result = await edit.execute('call-1', {
+      path: file,
+      edits: [
+        {
+          oldText: '  const x = 1\n  return x + 1',
+          newText: '  const x = 2\n  return x + 2',
+        },
+      ],
+    })
 
-    await expect(
-      edit.execute('call-1', {
+    expect(readFileSync(file, 'utf-8')).toBe(
+      'function f() {\n    const x = 2\n    return x + 2\n}\n',
+    )
+    expect(textOf(result)).toContain('line 2 after ignoring leading indentation')
+    expect(textOf(result)).toContain('re-indented to the file')
+  })
+
+  it('attaches indentation and closest-match diagnostics when edit cannot find oldText', async () => {
+    const file = join(dir, 'indent.ts')
+    writeFileSync(
+      file,
+      'function a() {\n    const x = 1\n}\nfunction b() {\n   const x = 1\n}\n',
+      'utf-8',
+    )
+
+    const edit = createPilotEditTool(dir)
+    const indented = await edit
+      .execute('call-1', {
         path: file,
-        edits: [
-          {
-            oldText: '  const x = 1\n  return x + 1',
-            newText: '  const x = 2\n  return x + 2',
-          },
-        ],
-      }),
-    ).rejects.toThrow(/different indentation at line\(s\) 2.*4 spaces.*2 spaces/)
+        edits: [{ oldText: '      const x = 1', newText: '  const x = 2' }],
+      })
+      .then(
+        () => '',
+        (error: Error) => error.message,
+      )
+
+    expect(indented).toMatch(/different indentation at line\(s\) 2, 5/)
+    expect(indented).toContain('line 2: file has 4 spaces, oldText has 6 spaces')
+    expect(indented).toContain('2:     const x = 1')
 
     await expect(
       edit.execute('call-2', {
         path: file,
-        edits: [{ oldText: '    return x + 9', newText: '    return x + 2' }],
+        edits: [{ oldText: '    const x = 99', newText: '    const x = 2' }],
       }),
-    ).rejects.toThrow(/Closest match at line 3/)
+    ).rejects.toThrow(/Closest match at line 2/)
   })
 
   it('includes line numbers for single, multi-edit, and concurrent duplicate errors', async () => {

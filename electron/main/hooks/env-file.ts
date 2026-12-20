@@ -6,7 +6,6 @@ const cache = new Map<
   string,
   { mtimeMs: number; size: number; ino: number; vars: Record<string, string> }
 >()
-const namePattern = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 export const hookEnvFileFor = (sessionId: string): string => {
   const dir = dataPath('hook-env')
@@ -36,7 +35,7 @@ export const readHookEnv = (sessionId: string): Record<string, string> => {
     for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
       const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line.trim())
 
-      if (!match || !namePattern.test(match[1]!)) {
+      if (!match) {
         continue
       }
 

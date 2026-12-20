@@ -8,6 +8,7 @@ import {
   lowestThinkingLevel,
   lowestThinkingRequest,
   preferredThinkingRequest,
+  sideThinkingRequest,
 } from './model-runtime.js'
 
 const model = (api: Api, thinkingLevelMap?: Model<Api>['thinkingLevelMap']) =>
@@ -45,7 +46,7 @@ const provider = (models: ModelDefinition[]): ModelProvider => ({
 describe('createModelRuntime', () => {
   it('keeps an image model out of the chat list and registers it for generation', () => {
     const models = createModelRuntime(
-      [provider([{ id: 'chat-model' }, { id: 'image-model', type: 'image' }])],
+      [provider([{ id: 'chat-model' }, { id: 'image-model', roles: ['image'] }])],
       () => 'key',
     )
 
@@ -53,6 +54,28 @@ describe('createModelRuntime', () => {
     expect(models.getModelsOfType('image', 'openrouter').map((entry) => entry.id)).toEqual([
       'image-model',
     ])
+  })
+
+  it('registers a model carrying chat and image roles in both lists', () => {
+    const models = createModelRuntime(
+      [provider([{ id: 'multimodal', roles: ['chat', 'image'] }])],
+      () => 'key',
+    )
+
+    expect(models.getModels('openrouter').map((entry) => entry.id)).toEqual(['multimodal'])
+    expect(models.getModelsOfType('image', 'openrouter').map((entry) => entry.id)).toEqual([
+      'multimodal',
+    ])
+  })
+
+  it('registers a decision-only model in neither list', () => {
+    const models = createModelRuntime(
+      [provider([{ id: 'chooser', roles: ['decision'] }])],
+      () => 'key',
+    )
+
+    expect(models.getModels('openrouter')).toEqual([])
+    expect(models.getModelsOfType('image', 'openrouter')).toEqual([])
   })
 
   it('registers nothing for a provider that declares no model yet', () => {
@@ -65,18 +88,18 @@ describe('createModelRuntime', () => {
     const models = createModelRuntime(
       [
         {
-          ...provider([{ id: 'from-provider', type: 'image' }]),
+          ...provider([{ id: 'from-provider', roles: ['image'] }]),
           id: 'gateway',
           imageApi: 'openrouter-chat-images',
         },
         {
-          ...provider([{ id: 'from-model', type: 'image', imageApi: 'openrouter-chat-images' }]),
+          ...provider([{ id: 'from-model', roles: ['image'], imageApi: 'openrouter-chat-images' }]),
           id: 'mixed',
           imageApi: 'openai-images',
         },
         // A host that happens to serve chat-shaped pictures still gets the images endpoint when
         // nothing names a protocol: the address is never read
-        { ...provider([{ id: 'default', type: 'image' }]), id: 'legacy' },
+        { ...provider([{ id: 'default', roles: ['image'] }]), id: 'legacy' },
       ],
       () => 'key',
     )
@@ -110,7 +133,7 @@ describe('createModelRuntime', () => {
     const models = createModelRuntime(
       [
         {
-          ...provider([{ id: 'image-model', type: 'image' }]),
+          ...provider([{ id: 'image-model', roles: ['image'] }]),
           imageApi: 'openrouter-chat-images',
         },
       ],
@@ -141,7 +164,7 @@ describe('createModelRuntime', () => {
     }
 
     const models = createModelRuntime(
-      [{ ...provider([{ id: 'image-model', type: 'image' }]), imageApi: 'openrouter-images' }],
+      [{ ...provider([{ id: 'image-model', roles: ['image'] }]), imageApi: 'openrouter-images' }],
       () => 'key',
     )
     const model = models.getModelsOfType('image', 'openrouter')[0]!
@@ -155,6 +178,60 @@ describe('createModelRuntime', () => {
     expect(urls).toEqual(['https://openrouter.ai/api/v1/images'])
     expect(result.stopReason).toBe('stop')
     expect(result.output).toContainEqual({ type: 'image', data, mimeType: 'image/png' })
+  })
+
+  it('passes the image model thinking default through OpenRouter chat images', async () => {
+    const data = Buffer.from('picture').toString('base64')
+    const bodies: Record<string, unknown>[] = []
+    const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(
+        JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>,
+      )
+
+      return new Response(
+        JSON.stringify({
+          id: 'generation-1',
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: '',
+                images: [{ image_url: `data:image/png;base64,${data}` }],
+              },
+              finish_reason: 'stop',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+
+    const models = createModelRuntime(
+      [
+        {
+          ...provider([
+            {
+              id: 'image-model',
+              roles: ['image'],
+              thinkingLevels: ['off', 'low', 'high'],
+              defaultThinkingLevel: 'high',
+            },
+          ]),
+          imageApi: 'openrouter-chat-images',
+        },
+      ],
+      () => 'key',
+    )
+    const model = models.getModelsOfType('image', 'openrouter')[0]!
+
+    const result = await models.generateImages(
+      model,
+      { input: [{ type: 'text', text: 'a cat' }] },
+      { fetch },
+    )
+
+    expect(result.stopReason).toBe('stop')
+    expect(bodies[0]?.reasoning).toEqual({ effort: 'high' })
   })
 
   it('defaults google-generative-ai providers to google-images and draws through :generateContent', async () => {
@@ -185,7 +262,7 @@ describe('createModelRuntime', () => {
           baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
           protocol: 'google-generative-ai',
           auth: 'api-key',
-          models: [{ id: 'gemini-2.5-flash-image', type: 'image' }],
+          models: [{ id: 'gemini-2.5-flash-image', roles: ['image'] }],
         },
       ],
       () => 'key',
@@ -224,7 +301,7 @@ describe('createModelRuntime', () => {
     const models = createModelRuntime(
       [
         {
-          ...provider([{ id: 'pi-image-model', type: 'image' }]),
+          ...provider([{ id: 'pi-image-model', roles: ['image'] }]),
           id: 'pi-backend',
           baseUrl: 'https://backend.test/v1',
           imageApi: 'pi-image',
@@ -259,7 +336,7 @@ describe('createModelRuntime', () => {
     const models = createModelRuntime(
       [
         {
-          ...provider([{ id: 'pi-image-model', type: 'image' }]),
+          ...provider([{ id: 'pi-image-model', roles: ['image'] }]),
           id: 'pi-backend',
           baseUrl: 'https://backend.test/v1',
           imageApi: 'pi-image',
@@ -311,7 +388,7 @@ describe('createModelRuntime', () => {
           protocol: 'openai-completions',
           auth: 'none',
           imageApi: 'sd-webui',
-          models: [{ id: 'flux1-dev.safetensors', type: 'image' }],
+          models: [{ id: 'flux1-dev.safetensors', roles: ['image'] }],
         },
       ],
       () => undefined,
@@ -727,5 +804,23 @@ describe('thinking request strategies', () => {
 
     const preset = lowestThinkingRequest(plain)
     expect(preset.reasoning).toBeUndefined()
+  })
+
+  it('sideThinkingRequest clamps a configured level to the model and stays undefined when unset', () => {
+    const models = dashscope([
+      { id: 'tiered', thinkingLevels: ['low', 'high'], defaultThinkingLevel: 'low' },
+      { id: 'switchable', thinkingLevels: ['off', 'low', 'high'] },
+      { id: 'plain' },
+    ])
+    const tiered = models.getModel('dashscope', 'tiered')!
+    const switchable = models.getModel('dashscope', 'switchable')!
+    const plain = models.getModel('dashscope', 'plain')!
+
+    expect(sideThinkingRequest(tiered)).toBeUndefined()
+    expect(sideThinkingRequest(tiered, 'high')?.reasoning).toBe('high')
+    expect(sideThinkingRequest(tiered, 'max')?.reasoning).toBe('high')
+    expect(sideThinkingRequest(tiered, 'off')?.reasoning).toBe('low')
+    expect(sideThinkingRequest(switchable, 'off')?.reasoning).toBeUndefined()
+    expect(sideThinkingRequest(plain, 'high')?.reasoning).toBeUndefined()
   })
 })

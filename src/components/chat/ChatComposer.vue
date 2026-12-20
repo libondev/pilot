@@ -3,7 +3,9 @@ import type { ChatModelRef } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
+import type { WorkspaceLocation } from '../../../shared/workspace/connections.js'
 import type { ActionContext, ActionMessage, AppAction } from '../../actions/types.js'
+import type { ClipboardImages } from '../../composables/chat/attachments.js'
 import type { ChatAttachment } from '../../composables/chat/session.js'
 import type { ListOption, ListOptions } from 'pxd'
 import type { Component } from 'vue'
@@ -18,14 +20,15 @@ import ITablerCornerDownLeft from '~icons/tabler/corner-down-left'
 import ITablerFile from '~icons/tabler/file'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerHourglass from '~icons/tabler/hourglass'
-import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
 import ITablerPlus from '~icons/tabler/plus'
 import ITablerSend from '~icons/tabler/send'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerTool from '~icons/tabler/tool'
+import ITablerWorld from '~icons/tabler/world'
 import {
   chatImageBytesOf,
+  chatImageExtensionOf,
   maxChatImages,
   maxChatImagesTotalBytes,
   sameModel,
@@ -33,14 +36,15 @@ import {
 import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
 import { appActions } from '../../actions/index.js'
 import { attachmentSrc, clipboardImages, readImages } from '../../composables/chat/attachments.js'
-import { isActionEnabled } from '../../composables/chat/builtin-actions.js'
-import { isBuiltinEnabled } from '../../composables/chat/builtin-commands.js'
+import { isActionEnabled } from '../../composables/chat/builtin-toggles.js'
+import { isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
 import { modelVisionOf } from '../../composables/chat/catalog.js'
 import { expandComposerText, composerActionOf } from '../../composables/chat/commands.js'
 import { createScopedList } from '../../composables/chat/scoped-list.js'
 import { containerRootsOf } from '../../composables/chat/state.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
 import { hasModKey, modKey } from '../../i18n/shortcut.js'
 import { withApi } from '../../ipc/action.js'
@@ -48,6 +52,7 @@ import { electronApi as api } from '../../ipc/electron-api.js'
 import { lookupModelMeta } from '../../settings/model-limits.js'
 import ChatAgentSelect from './ChatAgentSelect.vue'
 import ChatApprovalSelect from './ChatApprovalSelect.vue'
+import ChatConnectionStatus from './ChatConnectionStatus.vue'
 import ChatContextUsage from './ChatContextUsage.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
 import ChatModelSwitchDialog from './ChatModelSwitchDialog.vue'
@@ -63,6 +68,7 @@ const emit = defineEmits<{
 const { t, te } = useI18n()
 
 const chat = useChatSessionContext()
+const { browser } = usePanesContext()
 const {
   chat: activeChat,
   draft: chatDraft,
@@ -77,6 +83,13 @@ const {
 } = chat
 
 const currentModel = computed(() => activeChat.value?.session.model)
+
+// The conversation's own tabs run unseen in the background until the panel shows them
+const hasConversationBrowser = computed(() => browser.state.value.tabs.some((tab) => tab.shared))
+
+const showConversationBrowser = () => {
+  void browser.show()
+}
 
 const pendingModel = shallowRef<ChatModelRef | null>(null)
 
@@ -97,7 +110,7 @@ const onModelChange = (value: ChatModelRef) => {
     return
   }
 
-  if (!current.session.messages.length) {
+  if (!current.session.history.entries.length) {
     void chat.setModel(value)
     return
   }
@@ -166,9 +179,9 @@ let historyStep = 0
 let draftBeforeRecall = ''
 
 const composerEl = shallowRef<HTMLElement>()
+const editorSelector = '[contenteditable="true"]'
 
-const editorOf = () =>
-  composerEl.value?.querySelector<HTMLElement>('[contenteditable="true"]') ?? null
+const editorOf = () => composerEl.value?.querySelector<HTMLElement>(editorSelector) ?? null
 
 const onInput = (html: string) => {
   chat.setComposer(mentionHtmlToText(html), html)
@@ -182,6 +195,7 @@ watch(
     sentHistory.value = []
     historyStep = 0
     draftBeforeRecall = ''
+    activeAction.value = null
   },
 )
 
@@ -327,7 +341,7 @@ const onEditorKeydown = (event: KeyboardEvent) => {
   }
 }
 
-/** An Esc the suggest popover did not claim still reaches the composer, where it stops the run. */
+/** An Esc the suggest popover did not claim cancels editing a queued message. */
 const onComposerKeydown = (event: KeyboardEvent) => {
   if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) {
     return
@@ -342,33 +356,36 @@ const onComposerKeydown = (event: KeyboardEvent) => {
   if (composerEditing.value) {
     event.preventDefault()
     emit('cancelEdit')
-
-    return
-  }
-
-  // Focus sits in the box while a run streams, so Esc doubles as the stop button
-  if (chatStreaming.value || chatCompacting.value) {
-    event.preventDefault()
-    void chat.abort()
   }
 }
 
-const { rows: chatCommands, read: loadChatCommands } = createScopedList<CommandTemplate>(
-  (roots) => api?.commands.list([...roots]) ?? Promise.resolve([]),
-)
-const { rows: chatSkills, read: loadChatSkills } = createScopedList<SkillRow>(
-  (roots) => api?.skills.list([{ id: '', name: '', roots: [...roots] }]) ?? Promise.resolve([]),
+const { rows: chatCommands, read: loadChatCommands } = createScopedList<
+  CommandTemplate,
+  readonly WorkspaceLocation[]
+>((roots) => api?.commands.list(roots) ?? Promise.resolve([]))
+const { rows: chatSkills, read: loadChatSkills } = createScopedList<
+  SkillRow,
+  readonly WorkspaceLocation[]
+>(
+  (roots) =>
+    api?.skills.list([
+      { id: '', name: '', roots: roots.map((root) => root.path), locations: [...roots] },
+    ]) ?? Promise.resolve([]),
 )
 
 const containerRoots = computed(() => containerRootsOf(activeChat.value?.session.containerId))
 
+const rootLocations = computed(() =>
+  containerRoots.value.map((root) => ({ connectionId: root.connectionId, path: root.path })),
+)
+
 const rootPaths = computed(() => containerRoots.value.map((root) => root.path))
 
 watch(
-  () => rootPaths.value.join('\n'),
+  () => rootLocations.value.map((root) => `${root.connectionId}\0${root.path}`).join('\n'),
   () => {
-    void loadChatCommands(rootPaths.value)
-    void loadChatSkills(rootPaths.value)
+    void loadChatCommands(rootLocations.value)
+    void loadChatSkills(rootLocations.value)
   },
   { immediate: true },
 )
@@ -445,7 +462,44 @@ const attachImages = async (files: readonly File[]) => {
   }
 }
 
-const attachNotice = shallowRef({ unreadable: 0, over: 0, total: false, duplicate: 0 })
+const emptyAttachNotice = { unreadable: 0, over: 0, total: false, duplicate: 0 }
+const attachNotice = shallowRef({ ...emptyAttachNotice })
+
+const attachClipboardImages = async (clipboard: ClipboardImages) => {
+  const files = [...clipboard.files]
+  let unreadable = clipboard.unreadable
+
+  for (const url of clipboard.urls) {
+    const image = await (api?.files.fetchImage(url).catch(() => null) ?? null)
+
+    if (!image) {
+      unreadable += 1
+      continue
+    }
+
+    const binary = atob(image.data)
+    const bytes = new Uint8Array(binary.length)
+
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index)
+    }
+
+    const extension = chatImageExtensionOf[image.mimeType] ?? 'png'
+
+    files.push(new File([bytes], image.name ?? `image.${extension}`, { type: image.mimeType }))
+  }
+
+  if (files.length) {
+    await attachImages(files)
+  }
+
+  if (unreadable) {
+    attachNotice.value = {
+      ...attachNotice.value,
+      unreadable: attachNotice.value.unreadable + unreadable,
+    }
+  }
+}
 const hookNotice = shallowRef('')
 
 // An action the composer runs without a model; its dialog, when it has one, is owned by the action.
@@ -471,7 +525,7 @@ const actionContext: ActionContext = {
   get hasConversation() {
     const current = activeChat.value
 
-    return !!current && !chat.draft.value && current.session.messages.length > 0
+    return !!current && !chat.draft.value && current.session.history.entries.length > 0
   },
   get editing() {
     return composerEditing.value
@@ -507,37 +561,37 @@ const runAction = async (action: AppAction) => {
   }
 }
 
-watch(
-  () => activeChat.value?.session.id,
-  () => {
-    activeAction.value = null
-  },
-)
-
 const activeDialog = computed(() => activeAction.value?.dialog ?? null)
 
 const dismissAttachNotice = () => {
-  attachNotice.value = { unreadable: 0, over: 0, total: false, duplicate: 0 }
+  attachNotice.value = { ...emptyAttachNotice }
 }
 
 /** Claims images in the capture phase: the editor's own handler would insert their markup as text. */
 const onPaste = (event: ClipboardEvent) => {
-  const editor =
-    event.target instanceof Element ? event.target.closest('[contenteditable="true"]') : null
+  const editor = event.target instanceof Element ? event.target.closest(editorSelector) : null
 
   if (!editor || !composerEl.value?.contains(editor)) {
     return
   }
 
-  const files = clipboardImages(event.clipboardData)
+  const clipboard = clipboardImages(event.clipboardData)
 
-  if (!files.length) {
+  if (clipboard.files.length || clipboard.urls.length) {
+    event.preventDefault()
+    event.stopPropagation()
+    void attachClipboardImages(clipboard)
     return
   }
 
-  event.preventDefault()
-  event.stopPropagation()
-  void attachImages(files)
+  if (clipboard.unreadable) {
+    event.preventDefault()
+    event.stopPropagation()
+    attachNotice.value = {
+      ...emptyAttachNotice,
+      unreadable: clipboard.unreadable,
+    }
+  }
 }
 
 /** A shipped command or skill is app copy, so its translated description wins over its own text. */
@@ -574,14 +628,13 @@ const actionDescription = (action: AppAction) => {
   return te(key) ? t(key) : ''
 }
 
+const nonActionCommands = computed(() =>
+  chatCommands.value.filter((command) => !actionNames.has(command.name)),
+)
+
 const builtinOptions = (): ListOption[] =>
-  chatCommands.value
-    .filter(
-      (command) =>
-        command.source === 'builtin' &&
-        isBuiltinEnabled(command.name) &&
-        !actionNames.has(command.name),
-    )
+  expandableTemplates.value
+    .filter((command) => command.source === 'builtin')
     .map((command) => ({
       label: command.name,
       value: command.name,
@@ -592,10 +645,8 @@ const builtinOptions = (): ListOption[] =>
 
 // The switch also covers typing: a built-in turned off is plain text, not a command
 const expandableTemplates = computed(() =>
-  chatCommands.value.filter(
-    (template) =>
-      !actionNames.has(template.name) &&
-      (template.source !== 'builtin' || isBuiltinEnabled(template.name)),
+  nonActionCommands.value.filter(
+    (template) => template.source !== 'builtin' || isBuiltinEnabled(template.name),
   ),
 )
 
@@ -607,8 +658,8 @@ const commandGroups = computed<ListOptions>(() => {
     icon: mentionIcons.action,
     data: { kind: 'action' },
   }))
-  const templates = chatCommands.value
-    .filter((template) => template.source !== 'builtin' && !actionNames.has(template.name))
+  const templates = nonActionCommands.value
+    .filter((template) => template.source !== 'builtin')
     .map<ListOption>((template) => ({
       label: template.name,
       value: template.name,
@@ -665,9 +716,13 @@ const fileOption = (file: MentionFile, range = ''): ListOption => {
 
 const searchFiles = (query: string, range = ''): Promise<ListOptions> =>
   withApi(
-    (client) => client.files.search([...containerRoots.value], query),
+    (client) =>
+      client.files.search(
+        containerRoots.value.map((root) => ({ ...root })),
+        query,
+      ),
     [],
-    () => undefined,
+    (cause) => api?.log.error('files:search failed', String(cause)),
   ).then((rows) => rows.map((row) => fileOption(row, range)))
 
 const composerHint = computed(() =>
@@ -791,7 +846,7 @@ const mainButtonTitle = computed(() => {
   }
 
   if (mainIsStop.value) {
-    return t('chat.stopShortcut')
+    return t('chat.stop')
   }
 
   if (chatStreaming.value && hasContent.value) {
@@ -899,6 +954,8 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
   <div v-show="chatDraft" class="absolute top-1.5 inset-x-2 flex items-center gap-1">
     <ChatWorkspaceSelect />
 
+    <ChatConnectionStatus />
+
     <ChatAgentSelect />
   </div>
 
@@ -999,7 +1056,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         :filter-debounce="false"
         :close-on-invisible="false"
         :remote-filter="filterOptions"
-        content-class="min-h-40"
+        content-class="h-68"
         :search-placeholder="t('chat.mention.search')"
         :editor-attrs="{ onKeydown: onEditorKeydown }"
         @update:model-value="onInput"
@@ -1011,7 +1068,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
               <span
                 v-for="(segment, index) in segmentsOf(String(item.display ?? item.label ?? ''))"
                 :key="index"
-                :class="segment.hit ? 'text-blue-900' : 'text-foreground'"
+                :class="segment.hit ? 'text-blue-900 font-medium' : 'text-foreground'"
                 >{{ segment.text }}</span
               >
             </div>
@@ -1051,7 +1108,21 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
         <ChatApprovalSelect />
 
-        <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
+        <div class="flex min-w-0 items-center gap-1 me-auto">
+          <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
+
+          <PButton
+            v-if="hasConversationBrowser"
+            icon-only
+            variant="ghost"
+            data-press-ok
+            :aria-label="t('chat.showBrowser')"
+            :title="t('chat.showBrowser')"
+            @click="showConversationBrowser"
+          >
+            <ITablerWorld class="text-blue-900" />
+          </PButton>
+        </div>
 
         <PButton
           v-if="canSendNow"
@@ -1097,7 +1168,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
     <ChatModelSwitchDialog
       :target="pendingModel"
-      :message-count="activeChat?.session.messages.length ?? 0"
+      :message-count="activeChat?.session.history.entries.length ?? 0"
       @close="pendingModel = null"
       @confirm="confirmModelSwitch"
     />

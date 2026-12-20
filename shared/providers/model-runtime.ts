@@ -21,6 +21,7 @@ import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generati
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models'
+import { clampEffortLevel } from '../chat/chat.js'
 import { omitUndefined } from '../core/guards.js'
 import { createImageApiProviders } from './image-apis.js'
 import { zeroModelCost } from './model-catalog.js'
@@ -29,9 +30,11 @@ import {
   defaultModelInput,
   isRequestModality,
   keylessApiKeyPlaceholder,
+  modelHasRole,
   modelLimitsOf,
 } from './model-provider-schema.js'
 import { mergeProviderHeaders } from './provider-headers.js'
+import { modelThinkingMeta, setModelThinkingMeta } from './thinking-meta.js'
 
 export type ProviderKeyResolver = (
   provider: ModelProvider,
@@ -70,12 +73,6 @@ const compatThinkingFormatOf = (host: string) => {
 
   return host.includes('dashscope.aliyuncs.com') ? ('qwen' as const) : undefined
 }
-
-/** Carries declared stops and default level because pi's `thinkingLevelMap` only stores wire overrides. */
-const thinkingMeta = new WeakMap<
-  Model<Api>,
-  { levels: readonly ChatThinkingLevel[]; defaultLevel?: ChatThinkingLevel }
->()
 
 const toPiModel = (provider: ModelProvider, model: ModelDefinition): Model<Api> => {
   const levels = model.thinkingLevels ?? []
@@ -135,7 +132,11 @@ const toPiModel = (provider: ModelProvider, model: ModelDefinition): Model<Api> 
     thinkingLevelMap: Object.keys(thinkingLevelMap).length > 0 ? thinkingLevelMap : undefined,
   }
 
-  thinkingMeta.set(runtimeModel, { levels, defaultLevel: model.defaultThinkingLevel })
+  setModelThinkingMeta(runtimeModel, {
+    levels,
+    aliases: model.thinkingLevelAliases,
+    defaultLevel: model.defaultThinkingLevel,
+  })
 
   return runtimeModel
 }
@@ -150,9 +151,9 @@ export const atEndpointPreset = (model: Model<Api>): Model<Api> => {
 }
 
 export const declaredDefaultThinkingLevel = (model: Model<Api>) =>
-  thinkingMeta.get(model)?.defaultLevel
+  modelThinkingMeta(model)?.defaultLevel
 export const lowestThinkingLevel = (model: Model<Api>): ThinkingLevel | undefined =>
-  thinkingMeta.get(model)?.levels.find((level) => level !== 'off')
+  modelThinkingMeta(model)?.levels.find((level) => level !== 'off')
 
 export type ThinkingRequest = { model: Model<Api>; reasoning?: ThinkingLevel }
 
@@ -181,6 +182,21 @@ export const lowestThinkingRequest = (
   return reasoning ? { model, reasoning } : { model: atEndpointPreset(model) }
 }
 
+/**
+ * A configured side-job level resolved against the model it will run on: clamped to the model's
+ * declared stops, and absent when none was configured so each job keeps its own default.
+ */
+export const sideThinkingRequest = (
+  model: Model<Api>,
+  effort?: ChatThinkingLevel,
+): ThinkingRequest | undefined =>
+  effort
+    ? preferredThinkingRequest(
+        model,
+        clampEffortLevel(effort, modelThinkingMeta(model)?.levels ?? []),
+      )
+    : undefined
+
 const toImageModel = (
   provider: ModelProvider,
   model: ModelDefinition,
@@ -189,8 +205,7 @@ const toImageModel = (
   const output = (model.modalities?.output ?? []).filter(
     (m): m is 'text' | 'image' => m === 'text' || m === 'image',
   )
-
-  return {
+  const imageModel: ImageModel<ModelImageApi> = {
     id: model.id,
     name: model.name ?? model.id,
     type: 'image',
@@ -201,6 +216,14 @@ const toImageModel = (
     output: output.length > 0 ? output : ['image'],
     cost: model.cost ? { ...model.cost } : zeroModelCost,
   }
+
+  setModelThinkingMeta(imageModel, {
+    levels: model.thinkingLevels ?? [],
+    aliases: model.thinkingLevelAliases,
+    defaultLevel: model.defaultThinkingLevel,
+  })
+
+  return imageModel
 }
 
 export const modelRetryOptions = { maxRetries: 5 } as const
@@ -223,8 +246,14 @@ export const createModelRuntime = (
       continue
     }
 
-    const chatModels = provider.models.filter((model) => model.type !== 'image')
-    const imageModels = provider.models.filter((model) => model.type === 'image')
+    const chatModels = provider.models.filter((model) => modelHasRole(model, 'chat'))
+    const imageModels = provider.models.filter((model) => modelHasRole(model, 'image'))
+
+    // A provider carrying only roles this runtime does not register (e.g. decision) has nothing to add
+    if (chatModels.length === 0 && imageModels.length === 0) {
+      continue
+    }
+
     const config = protocolConfig[provider.protocol]
 
     models.setProvider(

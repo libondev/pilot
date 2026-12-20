@@ -2,10 +2,14 @@ import type { ChatMessage } from '../../../shared/chat/chat.js'
 import type { Ref } from 'vue'
 import { computed } from 'vue'
 
-type ListedMessage = ChatMessage | { id: string; kind: 'streaming' }
+export type StreamingItem = { id: string; kind: 'streaming' }
+
+export type ChatListItem = ChatMessage | StreamingItem
+
+export const isStreaming = (item: ChatListItem): item is StreamingItem => 'kind' in item
 
 type CapabilityContext = {
-  items: Readonly<Ref<readonly ListedMessage[]>>
+  items: Readonly<Ref<readonly ChatListItem[]>>
   streaming: Readonly<Ref<boolean>>
   writable: Readonly<Ref<boolean>>
   editing: Readonly<Ref<boolean>>
@@ -39,15 +43,7 @@ export const createMessageCapabilities = ({
 
     const last = items.value.at(-1)
 
-    return last && !('kind' in last) && last.role === 'assistant' ? last.id : undefined
-  })
-
-  const lastPromptId = computed(() => {
-    if (streaming.value) {
-      return undefined
-    }
-
-    return items.value.findLast((item) => !('kind' in item) && item.role === 'user')?.id
+    return last && !isStreaming(last) && last.role === 'assistant' ? last.id : undefined
   })
 
   const isLastReply = (item: ChatMessage) => lastReplyId.value === item.id
@@ -85,11 +81,8 @@ export const createMessageCapabilities = ({
   /** A reply still streaming is writing the tail a rewind would cut. */
   const canRewind = computed(() => !streaming.value && writable.value)
 
-  const canEditPrompt = (item: ChatMessage) => lastPromptId.value === item.id && writable.value
-
   return {
     lastReplyId,
-    lastPromptId,
     isLastReply,
     hasReplyText,
     canCopyReply,
@@ -99,6 +92,5 @@ export const createMessageCapabilities = ({
     canForkReply,
     canShowSuggestions,
     canRewind,
-    canEditPrompt,
   }
 }

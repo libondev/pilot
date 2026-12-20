@@ -6,7 +6,7 @@ import { withApi } from '../../ipc/action.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings } from '../use-app-settings.js'
 import { refreshChatCatalog } from './catalog.js'
-import { adoptDraftOf } from './drafts.js'
+import { adoptDraftOf, clearDraftRow } from './drafts.js'
 import { dispatchChatEvent, dispatchSessionsChanged } from './session.js'
 import { refreshChatState, requestError, sessions, setContainers } from './state.js'
 
@@ -126,11 +126,8 @@ export const removeChatContainer = async (id: string) => {
 
   if (source && target && target !== source) {
     await withApi(
-      async (api) => {
-        await Promise.all([
-          api.chat.saveDraft(target, '', defaultChatContainerId, null, null),
-          api.chat.saveDraftImages(target, []),
-        ])
+      async () => {
+        await clearDraftRow(target, defaultChatContainerId)
       },
       undefined,
       reportRequestError,

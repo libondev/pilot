@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
-import { resolvedSkills, isSkillFolder, skillTrashTarget } from './skill-sources.js'
+import { resolvedSkillsAsync, isSkillFolder, skillTrashTarget } from './skill-sources.js'
 
 const skillDoc = (description: string) =>
   ['---', 'description: ' + description, '---', '', '# Body'].join('\n')
@@ -19,14 +19,14 @@ const skillDir = (root: string, name: string, description = 'A skill.') => {
 
 const tempRoot = () => mkdtempSync(join(tmpdir(), 'pilot-skills-'))
 
-describe('resolvedSkills', () => {
-  it('gives a name to the nearest folder and marks the farther one as shadowed', () => {
+describe('resolvedSkillsAsync', async () => {
+  it('gives a name to the nearest folder and marks the farther one as shadowed', async () => {
     const workspace = tempRoot()
     const global = tempRoot()
     const nearest = skillDir(workspace, 'review', 'The workspace one.')
     const farther = skillDir(global, 'review', 'The global one.')
 
-    const rows = resolvedSkills([
+    const rows = await resolvedSkillsAsync([
       { path: workspace, workspace: { id: 'w1', name: 'app' } },
       { path: global },
     ])
@@ -41,43 +41,46 @@ describe('resolvedSkills', () => {
     expect(rows[1]?.folder).toBe(farther)
   })
 
-  it('keeps a folder that cannot be read from hiding the ones below it', () => {
+  it('keeps a folder that cannot be read from hiding the ones below it', async () => {
     const global = tempRoot()
 
     skillDir(global, 'customizations')
 
-    const rows = resolvedSkills([{ path: join(global, 'missing') }, { path: global }])
+    const rows = await resolvedSkillsAsync([{ path: join(global, 'missing') }, { path: global }])
 
     expect(rows.map((row) => row.name)).toEqual(['customizations'])
     expect(rows[0]?.shadowedBy).toBeUndefined()
   })
 
-  it('marks the rows the user added as their own folder', () => {
+  it('marks the rows the user added as their own folder', async () => {
     const added = tempRoot()
 
     skillDir(added, 'modern-web-guidance')
 
-    expect(resolvedSkills([{ path: added, added: true }])).toMatchObject([
+    expect(await resolvedSkillsAsync([{ path: added, added: true }])).toMatchObject([
       { name: 'modern-web-guidance', added: true },
     ])
   })
 
-  it('lists a file reached by two sources once', () => {
+  it('lists a file reached by two sources once', async () => {
     const both = tempRoot()
 
     skillDir(both, 'review')
 
-    expect(resolvedSkills([{ path: both }, { path: both, added: true }])).toMatchObject([
+    expect(await resolvedSkillsAsync([{ path: both }, { path: both, added: true }])).toMatchObject([
       { name: 'review', added: false },
     ])
   })
 
-  it('reads one skill from an added folder and reports that folder as its root', () => {
+  it('reads one skill from an added folder and reports that folder as its root', async () => {
     const parent = tempRoot()
     const one = skillDir(parent, 'pdf-tools')
     const two = skillDir(parent, 'review')
 
-    const rows = resolvedSkills([{ path: one, added: true }, { path: two, added: true }])
+    const rows = await resolvedSkillsAsync([
+      { path: one, added: true },
+      { path: two, added: true },
+    ])
 
     expect(rows.map((row) => [row.name, row.added, row.root])).toEqual([
       ['pdf-tools', true, canonicalPath(one)],
@@ -86,8 +89,8 @@ describe('resolvedSkills', () => {
   })
 })
 
-describe('isSkillFolder', () => {
-  it('takes a folder holding SKILL.md and refuses a folder of skills', () => {
+describe('isSkillFolder', async () => {
+  it('takes a folder holding SKILL.md and refuses a folder of skills', async () => {
     const parent = tempRoot()
     const skill = skillDir(parent, 'review')
 
@@ -95,34 +98,38 @@ describe('isSkillFolder', () => {
     expect(isSkillFolder(parent)).toBe(false)
   })
 
-  it('refuses a path that is not there', () => {
+  it('refuses a path that is not there', async () => {
     expect(isSkillFolder(join(tempRoot(), 'missing'))).toBe(false)
   })
 })
 
-describe('skillTrashTarget', () => {
-  it('takes the whole skill folder for a skill that sits inside its source', () => {
+describe('skillTrashTarget', async () => {
+  it('takes the whole skill folder for a skill that sits inside its source', async () => {
     const root = tempRoot()
     const folder = skillDir(root, 'review')
 
-    expect(skillTrashTarget(resolvedSkills([{ path: root }])[0]!)).toBe(canonicalPath(folder))
+    expect(skillTrashTarget((await resolvedSkillsAsync([{ path: root }]))[0]!)).toBe(
+      canonicalPath(folder),
+    )
   })
 
-  it('takes only the file for a skill the source root holds beside others', () => {
+  it('takes only the file for a skill the source root holds beside others', async () => {
     const root = tempRoot()
     const file = join(root, 'notes.md')
 
     writeFileSync(file, skillDoc('Notes.'), 'utf8')
 
-    expect(skillTrashTarget(resolvedSkills([{ path: root }])[0]!)).toBe(canonicalPath(file))
+    expect(skillTrashTarget((await resolvedSkillsAsync([{ path: root }]))[0]!)).toBe(
+      canonicalPath(file),
+    )
   })
 
-  it('takes only the file when the source root is itself the skill folder', () => {
+  it('takes only the file when the source root is itself the skill folder', async () => {
     const root = tempRoot()
 
     writeFileSync(join(root, 'SKILL.md'), skillDoc('A source that is one skill.'), 'utf8')
 
-    expect(skillTrashTarget(resolvedSkills([{ path: root }])[0]!)).toBe(
+    expect(skillTrashTarget((await resolvedSkillsAsync([{ path: root }]))[0]!)).toBe(
       canonicalPath(join(root, 'SKILL.md')),
     )
   })

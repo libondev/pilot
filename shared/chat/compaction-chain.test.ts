@@ -7,6 +7,7 @@ const segmentOf = (summary: string, coveredSeq: number): ChatCompactionSegment =
   summary,
   coveredSeq,
   createdAt: '2026-01-01T00:00:00.000Z',
+  tools: [],
 })
 
 const chainOf = (...segments: ChatCompactionSegment[]): ChatContextCompaction => ({

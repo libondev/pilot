@@ -1,10 +1,10 @@
 import type { ChatSession } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
-import type { Api, AssistantMessage, Context, Model, Models } from '@earendil-works/pi-ai'
+import type { Api, AssistantMessage, Context, Model, Models, Tool } from '@earendil-works/pi-ai'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
 import { compactContext, contextMessages } from './chat-compaction.js'
-import { encodeTranscript } from './chat-transcript.js'
+import { declaredToolsOf, encodeTranscript } from './chat-transcript.js'
 
 const transcripts = new Map<string, string | null>()
 
@@ -12,6 +12,9 @@ vi.mock('../../shared/chat/chat-store.js', () => ({
   readSessionTranscript: () => transcripts,
   readMessageImage: () => undefined,
   readPartImage: () => undefined,
+}))
+
+vi.mock('../../shared/chat/chat-compaction-store.js', () => ({
   updateSessionCompaction: () => true,
 }))
 
@@ -237,5 +240,208 @@ describe('contextMessages', () => {
       thinking: '',
       thinkingSignature: signature,
     })
+  })
+})
+
+describe('compaction tool snapshots', () => {
+  const paintTool: Tool = {
+    name: 'mcp_paint',
+    description: 'Paint a shape',
+    parameters: { type: 'object', properties: {} },
+  }
+  const searchTool: Tool = {
+    name: 'mcp_search',
+    description: 'Search rows',
+    parameters: { type: 'object', properties: {} },
+  }
+
+  const sessionOf = (
+    messages: ChatSession['messages'],
+    compaction?: NonNullable<ChatSession['compaction']>,
+  ): ChatSession => ({
+    id: 'sess-tools',
+    title: 'test',
+    titleAuto: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    containerId: 'c1',
+    agentId: null,
+    model: { providerId: 'openai', modelId: 'gpt-5' },
+    effort: 'default',
+    todos: [],
+    messages,
+    ...(compaction ? { compaction } : {}),
+  })
+
+  const turn = (seq: number, role: 'user' | 'assistant', content: string) => ({
+    id: `m${seq}`,
+    seq,
+    role,
+    content,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  })
+
+  const modelsOf = (seen: Context[]) =>
+    ({
+      streamSimple: (_model: Model<Api>, context: Context) => {
+        seen.push(context)
+        const reply = summaryReply('short summary')
+
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { type: 'done', message: reply }
+          },
+          result: async () => reply,
+        }
+      },
+    }) as unknown as Models
+
+  it('re-declares the tool snapshot after the summary and keeps retained declarations', () => {
+    transcripts.clear()
+    transcripts.set(
+      'm4',
+      encodeTranscript([
+        { message: { role: 'system', content: '', toolsAdded: [searchTool], timestamp: 1 } },
+        { message: summaryReply('latest answer') },
+      ]),
+    )
+
+    const session = sessionOf(
+      [
+        turn(1, 'user', 'first'),
+        turn(2, 'assistant', 'old answer'),
+        turn(3, 'user', 'second'),
+        turn(4, 'assistant', 'latest answer'),
+      ],
+      {
+        segments: [
+          {
+            summary: 'early',
+            coveredSeq: 2,
+            createdAt: '2026-01-01T00:00:00.000Z',
+            tools: [paintTool],
+          },
+        ],
+        compactedSeq: 2,
+        compactedAt: '2026-01-01T00:00:00.000Z',
+        estimatedTokens: 1,
+      },
+    )
+
+    const replayed = contextMessages(session, provider)
+
+    expect(replayed[0]?.role).toBe('user')
+    expect(replayed[1]).toMatchObject({ role: 'system', toolsAdded: [paintTool] })
+    expect(declaredToolsOf(replayed).map((tool) => tool.name)).toEqual(['mcp_paint', 'mcp_search'])
+  })
+
+  it('stores the tools declared up to the cut in the new segment snapshot', async () => {
+    transcripts.clear()
+    transcripts.set(
+      'm2',
+      encodeTranscript([
+        { message: { role: 'system', content: '', toolsAdded: [paintTool], timestamp: 1 } },
+        { message: summaryReply('first answer') },
+      ]),
+    )
+
+    const session = sessionOf([
+      turn(1, 'user', 'first'),
+      turn(2, 'assistant', 'first answer'),
+      turn(3, 'user', 'second'),
+      turn(4, 'assistant', 'latest answer'),
+    ])
+    const seen: Context[] = []
+
+    const result = await compactContext({
+      session,
+      provider,
+      models: modelsOf(seen),
+      model,
+      systemPrompt: 'sys',
+      tools: [],
+      fixed: { systemPrompt: 10, tools: 0 },
+      budget: contextBudgetOf(100_000, 4096),
+      signal: new AbortController().signal,
+      pruneBefore: 0,
+      estimateBefore: 90_000,
+      automatic: true,
+    })
+
+    expect(result.status).toBe('compacted')
+
+    if (result.status !== 'compacted') {
+      return
+    }
+
+    expect(result.compaction.segments[0]?.tools.map((tool) => tool.name)).toEqual(['mcp_paint'])
+
+    const replayed = contextMessages({ ...session, compaction: result.compaction }, provider)
+
+    expect(replayed[1]).toMatchObject({ role: 'system', toolsAdded: [paintTool] })
+  })
+
+  it('carries an existing boundary snapshot into an appended segment', async () => {
+    transcripts.clear()
+    transcripts.set(
+      'm4',
+      encodeTranscript([
+        { message: { role: 'system', content: '', toolsAdded: [searchTool], timestamp: 1 } },
+        { message: summaryReply('second answer') },
+      ]),
+    )
+
+    const compaction: NonNullable<ChatSession['compaction']> = {
+      segments: [
+        {
+          summary: 'early',
+          coveredSeq: 2,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          tools: [paintTool],
+        },
+      ],
+      compactedSeq: 2,
+      compactedAt: '2026-01-01T00:00:00.000Z',
+      estimatedTokens: 1,
+    }
+    const session = sessionOf(
+      [
+        turn(1, 'user', 'first'),
+        turn(2, 'assistant', 'old answer'),
+        turn(3, 'user', 'second'),
+        turn(4, 'assistant', 'second answer'),
+        turn(5, 'user', 'latest'),
+        turn(6, 'assistant', 'latest answer'),
+      ],
+      compaction,
+    )
+    const seen: Context[] = []
+
+    const result = await compactContext({
+      session,
+      provider,
+      models: modelsOf(seen),
+      model,
+      systemPrompt: 'sys',
+      tools: [],
+      fixed: { systemPrompt: 10, tools: 0 },
+      budget: contextBudgetOf(100_000, 4096),
+      signal: new AbortController().signal,
+      pruneBefore: 0,
+      estimateBefore: 90_000,
+      automatic: true,
+    })
+
+    expect(result.status).toBe('compacted')
+
+    if (result.status !== 'compacted') {
+      return
+    }
+
+    expect(result.compaction.segments.at(-1)?.tools.map((tool) => tool.name)).toEqual([
+      'mcp_paint',
+      'mcp_search',
+    ])
+    expect(seen[0]?.messages[1]).toMatchObject({ role: 'system', toolsAdded: [paintTool] })
   })
 })

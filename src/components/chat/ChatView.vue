@@ -2,15 +2,25 @@
 import type {
   ChatMessage,
   ChatRollbackOutcome,
+  ChatRollbackPreview,
   ChatRollbackRestore,
 } from '../../../shared/chat/chat.js'
-import type { AnchorItem, BubbleGroup, VirtualListScrollSource } from 'pxd'
+import type { ChatAttachment } from '../../composables/chat/session.js'
+import type {
+  AnchorItem,
+  BubbleGroup,
+  VirtualListScrollSource,
+  VirtualListScrollToOptions,
+} from 'pxd'
+import { useMessage } from 'pxd/composables/use-message'
 import { isNil } from 'pxd/utils/is'
-import { computed, onMounted, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ITablerChevronLeft from '~icons/tabler/chevron-left'
 import ITablerChevronRight from '~icons/tabler/chevron-right'
 import ITablerPlayerPlay from '~icons/tabler/player-play'
+import ITablerSparkles from '~icons/tabler/sparkles'
+import ITablerX from '~icons/tabler/x'
 import {
   defaultChatContainerId,
   imagesOf,
@@ -20,17 +30,26 @@ import {
 import { availableModels, chatCatalog, chatCatalogLoading } from '../../composables/chat/catalog.js'
 import { setChatArchived } from '../../composables/chat/conversations.js'
 import { provideImageViewer } from '../../composables/chat/image-viewer.js'
-import { chatContainers, requestError, sessionById } from '../../composables/chat/state.js'
+import {
+  chatContainers,
+  containerOf,
+  requestError,
+  sessionById,
+} from '../../composables/chat/state.js'
 import { useChatDrop } from '../../composables/chat/use-chat-drop.js'
 import { useReplyActions } from '../../composables/chat/use-reply-actions.js'
 import { appSettings } from '../../composables/use-app-settings.js'
+import { useConnectionDisplay } from '../../composables/use-connection-display.js'
+import { connectionOverviewOf, ensureConnection } from '../../composables/use-connections.js'
 import { useMessageTime } from '../../composables/use-message-time.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
 import { errorText } from '../../i18n/errors.js'
+import { electronApi } from '../../ipc/electron-api.js'
 import ChatBackgroundProcesses from './ChatBackgroundProcesses.vue'
 import ChatComposer from './ChatComposer.vue'
 import ChatFileChanges from './ChatFileChanges.vue'
 import ChatImageChips from './ChatImageChips.vue'
+import ChatPromptText from './ChatPromptText.vue'
 import ChatReply from './ChatReply.vue'
 import ChatRollbackDialog from './ChatRollbackDialog.vue'
 import ChatRunPanels from './ChatRunPanels.vue'
@@ -39,13 +58,15 @@ import {
   createMessageCapabilities,
   changesFor,
   changesSeqOf,
+  isStreaming,
   suggestionsFor,
+  type ChatListItem,
 } from './message-capabilities.js'
 
 interface ChatTocEntry {
   id: string
   label: string
-  index: number
+  seq: number
 }
 
 const props = defineProps<{ sessionId?: string }>()
@@ -59,24 +80,67 @@ const {
   parts: chatParts,
   replyId: chatReplyId,
   loading: chatLoading,
+  loadingEarlier: chatLoadingEarlier,
   error: chatError,
   draft: isDraft,
   editing: composerEditing,
 } = chat
 
-// The conversation's own failure first, then a list-level one, which has no other place to show.
-const bannerError = computed(
-  () =>
-    chatError.value ||
-    (activeChat.value?.error ? errorText(activeChat.value.error) : '') ||
-    rollbackFailure.value ||
-    requestError.value,
-)
-
 const router = useRouter()
 const { t } = useI18n()
+const showMessage = useMessage
+
+const notifyRequestError = (message: string) => {
+  if (!message) {
+    return
+  }
+
+  showMessage(message, { variant: 'error' })
+  requestError.value = ''
+}
+
+const notifyCatalogError = (error: string | null) => {
+  if (error) {
+    showMessage(errorText(error), { variant: 'error' })
+  }
+}
+
+watch(requestError, notifyRequestError)
+watch(() => chatCatalog.value.error, notifyCatalogError)
+
+watch(chatError, (message) => {
+  if (message) {
+    showMessage(message, { variant: 'error' })
+  }
+})
+
+watch(
+  () => activeChat.value?.error,
+  (error) => {
+    if (error) {
+      showMessage(errorText(error), { variant: 'error' })
+    }
+  },
+)
+
+// A failure that landed before this page mounted, such as the first catalog read, still surfaces
+// once the message host is listening.
+onMounted(() => {
+  notifyRequestError(requestError.value)
+  notifyCatalogError(chatCatalog.value.error)
+})
 
 const bubbleGroupRef = shallowRef<InstanceType<typeof BubbleGroup>>()
+
+const loadEarlierId = '__loadEarlier__'
+
+type EarlierItem = { id: typeof loadEarlierId; kind: 'earlier' }
+type ChatViewItem = ChatListItem | EarlierItem
+
+const isEarlier = (item: ChatViewItem): item is EarlierItem =>
+  'kind' in item && item.kind === 'earlier'
+
+const hasEarlier = computed(() => activeChat.value?.session.history.hasEarlier === true)
 const composerRef = shallowRef<InstanceType<typeof ChatComposer>>()
 
 // An archived conversation is read-only: no composer, no action that cuts or extends it
@@ -91,6 +155,99 @@ const restoreChat = () => {
 
   if (id) {
     void setChatArchived(id, false)
+  }
+}
+
+const { containerConnectionUnavailable } = useConnectionDisplay()
+
+const activeContainer = computed(() => containerOf(activeChat.value?.session.containerId))
+
+const connectionWarning = computed(() =>
+  activeContainer.value ? containerConnectionUnavailable(activeContainer.value) : null,
+)
+
+const connectionWarningKey = computed(() => {
+  const warning = connectionWarning.value
+
+  if (!warning) {
+    return ''
+  }
+
+  const state = connectionOverviewOf(warning.connectionId)?.state
+
+  return `${warning.connectionId}:${state?.state === 'unavailable' ? state.reason : ''}`
+})
+
+const dismissedConnectionKey = shallowRef('')
+
+watch(connectionWarningKey, (key) => {
+  if (key !== dismissedConnectionKey.value) {
+    dismissedConnectionKey.value = ''
+  }
+})
+
+const showConnectionWarning = computed(
+  () =>
+    Boolean(connectionWarning.value) && connectionWarningKey.value !== dismissedConnectionKey.value,
+)
+
+const dismissingConnection = () => {
+  dismissedConnectionKey.value = connectionWarningKey.value
+}
+
+const retryingConnection = shallowRef(false)
+const startingCodespace = shallowRef(false)
+
+const connectionIsStoppedCodespace = computed(() => {
+  const warning = connectionWarning.value
+
+  if (!warning) {
+    return false
+  }
+
+  const overview = connectionOverviewOf(warning.connectionId)
+
+  return (
+    overview?.connection.kind === 'codespace' &&
+    overview.state.state === 'unavailable' &&
+    overview.state.reason === 'codespace_stopped'
+  )
+})
+
+const startCodespaceConnection = async () => {
+  const warning = connectionWarning.value
+
+  if (!warning || startingCodespace.value) {
+    return
+  }
+
+  startingCodespace.value = true
+
+  try {
+    await electronApi?.connections.startCodespace(warning.connectionId)
+    await ensureConnection(warning.connectionId)
+  } catch (cause) {
+    showMessage(errorText(cause), { variant: 'error' })
+  } finally {
+    startingCodespace.value = false
+  }
+}
+
+const retryConnection = async () => {
+  const warning = connectionWarning.value
+
+  if (!warning || retryingConnection.value) {
+    return
+  }
+
+  retryingConnection.value = true
+
+  try {
+    await ensureConnection(warning.connectionId)
+  } catch {
+    // The backend broadcasts the state that follows; a failed retry leaves the banner up
+  } finally {
+    retryingConnection.value = false
   }
 }
 
@@ -124,12 +281,6 @@ const modelUnavailable = computed(() => !chatCatalogLoading.value && !availableM
 const imageViewer = shallowRef<{ open: (index?: number) => void }>()
 const { items: imageViewerItems } = provideImageViewer(imageViewer)
 
-type StreamingItem = { id: string; kind: 'streaming' }
-
-type ChatListItem = ChatMessage | StreamingItem
-
-const isStreaming = (item: ChatListItem): item is StreamingItem => 'kind' in item
-
 /** The reply is still empty, so this is what says the request is alive — and when it is being repeated. */
 const waitingText = computed(() => {
   const retrying = activeChat.value?.retrying
@@ -150,6 +301,21 @@ const chatItems = computed<ChatListItem[]>(() => {
 
   // The finished reply can land one event before `streaming` clears; hide it until then
   return [...messages.filter((item) => item.id !== replyId), { id: replyId, kind: 'streaming' }]
+})
+
+type KeyedViewItem = ChatViewItem & { viewKey: string }
+
+const keyedItem = (item: ChatViewItem): KeyedViewItem => ({
+  ...item,
+  // A fork's copy keeps the key of the message it came from, so opening the fork patches the
+  // rows in place instead of remounting the conversation and resetting folds, pictures and scroll.
+  viewKey: isEarlier(item) || isStreaming(item) ? item.id : chat.rowKeyOf(item),
+})
+
+const viewItems = computed<KeyedViewItem[]>(() => {
+  const items = chatItems.value.map(keyedItem)
+
+  return hasEarlier.value ? [keyedItem({ id: loadEarlierId, kind: 'earlier' }), ...items] : items
 })
 
 const hasReply = (item: ChatListItem) =>
@@ -186,26 +352,73 @@ const filesOf = (item: ChatListItem) =>
 const changesSeqOfItem = (item: ChatListItem) =>
   isStreaming(item) || item.role !== 'assistant' ? 0 : changesSeqOf(item)
 
-const tocEntries = computed<ChatTocEntry[]>(() => {
-  const entries: ChatTocEntry[] = []
-
-  chatItems.value.forEach((item, index) => {
-    if (!('kind' in item) && item.role === 'user') {
-      const images = imagesOf(item).length
-      entries.push({
-        id: item.id,
-        label: promptTextOf(item) || t('chat.imageCount', { count: images }),
-        index,
-      })
-    }
-  })
-
-  return entries
-})
+const tocEntries = computed<ChatTocEntry[]>(() =>
+  (activeChat.value?.session.history.entries ?? []).flatMap((entry) =>
+    entry.role === 'user'
+      ? [
+          {
+            id: entry.id,
+            label: entry.prompt?.text || t('chat.imageCount', { count: entry.prompt?.images ?? 0 }),
+            seq: entry.seq,
+          },
+        ]
+      : [],
+  ),
+)
 
 const tocData = computed<AnchorItem[]>(() =>
   tocEntries.value.map((entry) => ({ id: entry.id, label: entry.label, level: 1 })),
 )
+
+const viewIndexById = computed(() => {
+  const indexes = new Map<string, number>()
+
+  viewItems.value.forEach((item, index) => {
+    if (!isEarlier(item)) {
+      indexes.set(item.id, index)
+    }
+  })
+
+  return indexes
+})
+
+let revealRequest = 0
+
+/** Brings a question into the loaded window, then scrolls the list to it. */
+const revealTocEntry = async (entry: ChatTocEntry, options?: VirtualListScrollToOptions) => {
+  const request = (revealRequest += 1)
+  const sessionId = activeChat.value?.session.id
+
+  while (
+    viewIndexById.value.get(entry.id) === undefined &&
+    activeChat.value?.session.history.hasEarlier
+  ) {
+    const count = activeChat.value?.session.messages.length ?? 0
+
+    await loadEarlier()
+
+    if (request !== revealRequest || activeChat.value?.session.id !== sessionId) {
+      return
+    }
+
+    if ((activeChat.value?.session.messages.length ?? 0) <= count) {
+      break
+    }
+  }
+
+  await nextTick()
+
+  if (request !== revealRequest) {
+    return
+  }
+
+  const source = bubbleGroupRef.value?.scrollSource
+  const index = viewIndexById.value.get(entry.id)
+
+  if (source && index !== undefined) {
+    source.scrollToIndex(index, options)
+  }
+}
 
 // The outline lists only the questions, so its row indexes are remapped onto the list's.
 const scrollSource = computed<VirtualListScrollSource | null>(() => {
@@ -215,21 +428,25 @@ const scrollSource = computed<VirtualListScrollSource | null>(() => {
     return null
   }
 
-  const indexes = tocEntries.value.map((entry) => entry.index)
+  const entries = tocEntries.value
+  const indexes = viewIndexById.value
 
   return {
     getOffsetForIndex: (index) => {
-      const itemIndex = indexes[index]
+      const entry = entries[index]
+      const itemIndex = entry ? indexes.get(entry.id) : undefined
 
-      return isNil(itemIndex) ? undefined : source.getOffsetForIndex(itemIndex)
+      // An unloaded question sits before the loaded window; 0 keeps PAnchor's bisect on a loaded
+      // entry instead of a question that has no position yet.
+      return itemIndex === undefined ? 0 : source.getOffsetForIndex(itemIndex)
     },
     getScrollOffset: () => source.getScrollOffset(),
     getMaxScrollOffset: () => source.getMaxScrollOffset(),
     scrollToIndex: (index, options) => {
-      const itemIndex = indexes[index]
+      const entry = entries[index]
 
-      if (!isNil(itemIndex)) {
-        source.scrollToIndex(itemIndex, options)
+      if (entry) {
+        void revealTocEntry(entry, options)
       }
     },
   }
@@ -318,7 +535,6 @@ const sendSuggestion = (text: string) => {
 
 const isWritable = computed(() => !archived.value)
 
-const draftCatalogFailed = computed(() => isDraft.value && Boolean(chatCatalog.value.error))
 const draftWithoutModel = computed(() => isDraft.value && modelUnavailable.value)
 
 const {
@@ -328,7 +544,6 @@ const {
   canForkReply,
   canShowSuggestions,
   canRewind,
-  canEditPrompt,
   canCopyReply,
   hasVariants,
 } = createMessageCapabilities({
@@ -371,35 +586,241 @@ const fork = async (seq: number) => {
 
 // --- rollback ------------------------------------------------------------------------------------
 
-// Rollback cuts everything after a prompt; the files the later turns changed can come back with it
-const rollbackTarget = shallowRef<{ id: string; content: string } | null>(null)
-const rollbackFailure = shallowRef('')
+// Rollback cuts a prompt and everything after it; the files the later turns changed can come back too
+type RollbackTarget = {
+  id: string
+  message: ChatMessage
+  content: string
+  images: readonly ChatAttachment[]
+  preview: ChatRollbackPreview | null
+}
+const rollbackTarget = shallowRef<RollbackTarget | null>(null)
 
-const openRollback = (target: { id: string; content: string }) => {
-  rollbackFailure.value = ''
-  rollbackTarget.value = target
+const startEditing = (item: ChatMessage) => {
+  void chat.beginEdit(item).then(() => composerRef.value?.focus())
+}
+
+// The prompt stays in the conversation until the edited text is sent, so cancelling loses nothing
+const editFromRollback = () => {
+  const target = rollbackTarget.value
+
+  rollbackTarget.value = null
+
+  if (target) {
+    startEditing(target.message)
+  }
 }
 
 const rolledBack = (outcome: ChatRollbackOutcome, restore: ChatRollbackRestore) => {
   const target = rollbackTarget.value
 
   rollbackTarget.value = null
-  chat.dropEdit()
 
   // The prompt only left the conversation when the messages were cut
   if (restore !== 'code') {
+    chat.dropEdit()
     chat.setComposer(target?.content ?? '')
+    chat.clearAttachments()
+    chat.addAttachments(target?.images ?? [])
   }
 
-  rollbackFailure.value = outcome.failed.length
-    ? t('chat.rollbackConfirm.failed', { count: outcome.failed.length })
-    : ''
+  if (outcome.failed.length) {
+    showMessage(t('chat.rollbackConfirm.failed', { count: outcome.failed.length }), {
+      variant: 'error',
+    })
+  }
 
   composerRef.value?.focus()
 }
 
-const beginEdit = (item: ChatMessage) => {
-  void chat.beginEdit(item).then(() => composerRef.value?.focus())
+const rewind = async (item: ChatMessage) => {
+  const preview = await chat.previewRollback(item.id)
+
+  // Nothing to restore on disk: rewind is just editing the prompt, committed when it is sent
+  if (!preview?.files.length) {
+    startEditing(item)
+
+    return
+  }
+
+  const images = await chat.promptAttachments(item)
+
+  rollbackTarget.value = {
+    id: item.id,
+    message: item,
+    content: promptTextOf(item),
+    images,
+    preview,
+  }
+}
+
+let stopEarlierTracking: (() => void) | undefined
+
+const scrollContainer = () => {
+  const root = bubbleGroupRef.value?.$el as HTMLElement | undefined
+
+  return root?.querySelector<HTMLElement>('.pxd-stick-to-bottom--wrapper') ?? null
+}
+
+const messageElement = (container: HTMLElement, id: string) =>
+  container.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`)
+
+const messageOffsetIn = (container: HTMLElement, element: HTMLElement) =>
+  element.getBoundingClientRect().top - container.getBoundingClientRect().top
+
+const scrollKeys = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']
+const editableTags = ['INPUT', 'TEXTAREA', 'SELECT']
+
+// Markdown, prompt folds and pictures keep changing heights above the old first message after the
+// page lands; hold that message at its viewport offset until the content settles.
+const loadEarlierOnce = async () => {
+  stopEarlierTracking?.()
+
+  const first = activeChat.value?.session.messages[0]
+  const container = scrollContainer()
+  const content = container?.querySelector<HTMLElement>('.pxd-stick-to-bottom--content')
+  const anchorId = first?.id
+  const anchor = container && anchorId ? messageElement(container, anchorId) : null
+  const anchorOffset = container && anchor ? messageOffsetIn(container, anchor) : undefined
+  const abort = new AbortController()
+
+  let stopped = false
+  let observer: ResizeObserver | undefined
+  let quietTimer: ReturnType<typeof setTimeout> | undefined
+  let maxTimer: ReturnType<typeof setTimeout> | undefined
+
+  const stop = () => {
+    if (stopped) {
+      return
+    }
+
+    stopped = true
+    clearTimeout(quietTimer)
+    clearTimeout(maxTimer)
+    observer?.disconnect()
+    abort.abort()
+
+    if (stopEarlierTracking === stop) {
+      stopEarlierTracking = undefined
+    }
+  }
+
+  stopEarlierTracking = stop
+
+  if (!container) {
+    try {
+      await chat.loadEarlier()
+    } finally {
+      stop()
+    }
+
+    return
+  }
+
+  const { signal } = abort
+
+  container.addEventListener('wheel', stop, { passive: true, signal })
+  container.addEventListener('touchmove', stop, { passive: true, signal })
+  container.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.target === container) {
+        stop()
+      }
+    },
+    { signal },
+  )
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      const { key, target } = event as KeyboardEvent
+      const editable =
+        target instanceof HTMLElement &&
+        (target.isContentEditable || editableTags.includes(target.tagName))
+
+      if (scrollKeys.includes(key) && !editable) {
+        stop()
+      }
+    },
+    { signal },
+  )
+
+  try {
+    await chat.loadEarlier()
+
+    if (stopped) {
+      return
+    }
+
+    await nextTick()
+
+    if (stopped) {
+      return
+    }
+
+    if (activeChat.value?.session.messages[0]?.id === anchorId) {
+      stop()
+
+      return
+    }
+
+    const quiet = () => {
+      clearTimeout(quietTimer)
+      quietTimer = setTimeout(stop, 1200)
+    }
+
+    const settle = () => {
+      if (stopped) {
+        return
+      }
+
+      const element = anchorId ? messageElement(container, anchorId) : null
+
+      if (!element || isNil(anchorOffset)) {
+        stop()
+
+        return
+      }
+
+      const delta = messageOffsetIn(container, element) - anchorOffset
+
+      if (Math.abs(delta) > 0.5) {
+        container.scrollTop += delta
+        quiet()
+      }
+    }
+
+    settle()
+
+    if (content && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        settle()
+
+        if (!stopped) {
+          quiet()
+        }
+      })
+      observer.observe(content)
+    }
+
+    quiet()
+    maxTimer = setTimeout(stop, 10_000)
+  } catch {
+    stop()
+  }
+}
+
+/** One page at a time: a second caller joins the load in flight instead of starting another. */
+let earlierLoad: Promise<void> | null = null
+
+const loadEarlier = () => {
+  if (!earlierLoad) {
+    earlierLoad = loadEarlierOnce().finally(() => {
+      earlierLoad = null
+    })
+  }
+
+  return earlierLoad
 }
 
 const focusComposer = () => composerRef.value?.focus()
@@ -407,6 +828,7 @@ const focusComposer = () => composerRef.value?.focus()
 watch(
   () => props.sessionId,
   (id) => {
+    stopEarlierTracking?.()
     bubbleGroupRef.value?.forceStickToBottom()
 
     void open(id).then(focusComposer)
@@ -416,6 +838,8 @@ watch(
 onMounted(() => {
   void open(props.sessionId).then(focusComposer)
 })
+
+onBeforeUnmount(() => stopEarlierTracking?.())
 </script>
 
 <template>
@@ -429,11 +853,7 @@ onMounted(() => {
     <div class="relative flex-1 min-h-0 overflow-hidden">
       <ChatTocRail :data="tocData" :source="scrollSource" />
 
-      <PAlert v-if="draftCatalogFailed" variant="error" class="mx-2 mbs-2">
-        {{ errorText(chatCatalog.error) }}
-      </PAlert>
-
-      <PAlert v-else-if="draftWithoutModel" variant="warning" class="mx-2 mbs-2">
+      <PAlert v-if="draftWithoutModel" variant="warning" class="mx-2 mbs-2">
         {{ t('chat.noModels') }}
 
         <template #action>
@@ -441,20 +861,34 @@ onMounted(() => {
         </template>
       </PAlert>
 
-      <PAlert v-if="bannerError" variant="error" class="mx-2 mbs-2">{{ bannerError }}</PAlert>
+      <div v-if="isDraft" class="h-full flex items-center justify-center px-6 pbe-10">
+        <PWelcome :heading="t('chat.welcome.heading')" :description="t('chat.welcome.description')">
+          <template #icon>
+            <ITablerSparkles class="size-10 text-foreground-secondary" aria-hidden="true" />
+          </template>
+        </PWelcome>
+      </div>
 
       <PBubbleGroup
+        v-else
         ref="bubbleGroupRef"
         class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
-        data-key="id"
-        :data="chatItems"
+        data-key="viewKey"
+        :data="viewItems"
       >
         <template #item="{ item }">
+          <div v-if="isEarlier(item)" class="flex justify-center py-2">
+            <PButton variant="ghost" :loading="chatLoadingEarlier" @click="loadEarlier">
+              {{ t('chat.loadEarlier') }}
+            </PButton>
+          </div>
+
           <PBubble
+            v-else
+            :data-message-id="item.id"
             :role="isStreaming(item) ? 'assistant' : item.role"
             :variant="!isStreaming(item) && item.role === 'user' ? 'secondary' : 'ghost'"
-            class="min-h-[4.25rem] pbe-1"
-            :class="item.role === 'assistant' ? 'ps-1' : 'pe-1'"
+            class="pbe-1.5"
           >
             <ChatReply v-if="hasReply(item)" v-bind="replyOf(item)" />
 
@@ -466,15 +900,15 @@ onMounted(() => {
               />
             </div>
 
-            <div v-else class="flex flex-col gap-1">
-              <template v-if="promptTextOf(item)">{{ promptTextOf(item) }}</template>
+            <template v-else>
+              <ChatPromptText v-if="promptTextOf(item)" :text="promptTextOf(item)" />
 
               <ChatImageChips
                 v-if="imagesOf(item).length"
                 :message-id="item.id"
                 :parts="imagesOf(item)"
               />
-            </div>
+            </template>
 
             <PAlert
               v-if="stoppedText(item)"
@@ -531,7 +965,7 @@ onMounted(() => {
                 </div>
 
                 <div
-                  class="flex min-h-6 min-w-0 max-w-full items-center gap-1 text-foreground-secondary -ms-0.75"
+                  class="flex min-h-6 min-w-0 max-w-full items-center gap-1 text-foreground-secondary [&>button:first-child]:-ms-0.75"
                 >
                   <template v-if="hasVariants(item)">
                     <PButton
@@ -636,21 +1070,9 @@ onMounted(() => {
                   variant="ghost"
                   class="text-gray-900"
                   :title="t('chat.rollback')"
-                  @click="openRollback({ id: item.id, content: promptTextOf(item) })"
+                  @click="rewind(item)"
                 >
                   <ITablerArrowBackUp />
-                </PButton>
-
-                <PButton
-                  v-if="canEditPrompt(item)"
-                  icon-only
-                  size="xxs"
-                  variant="ghost"
-                  class="text-gray-900"
-                  :title="t('chat.editMessage')"
-                  @click="beginEdit(item)"
-                >
-                  <ITablerPencil />
                 </PButton>
 
                 <PCopyButton
@@ -668,13 +1090,52 @@ onMounted(() => {
       </PBubbleGroup>
     </div>
 
-    <div class="relative max-w-[60rem] flex flex-col px-2 pbe-2 gap-1 mx-auto w-full">
+    <div class="relative max-w-[59rem] flex flex-col px-2 pbe-2 gap-1 mx-auto w-full">
       <PAlert v-if="archived" :text="t('chat.archivedNotice')">
         <template #action>
           <PButton size="xs" @click="restoreChat">{{ t('chat.unarchive') }}</PButton>
         </template>
       </PAlert>
       <template v-else>
+        <PAlert v-if="showConnectionWarning" variant="warning">
+          <template #action>
+            <PButton
+              v-if="connectionIsStoppedCodespace"
+              size="xs"
+              variant="primary"
+              :loading="startingCodespace"
+              :disabled="startingCodespace"
+              @click="startCodespaceConnection"
+            >
+              {{ t('chat.codespace.start') }}
+            </PButton>
+
+            <PButton
+              v-else
+              size="xs"
+              :loading="retryingConnection"
+              :disabled="retryingConnection"
+              @click="retryConnection"
+            >
+              {{ t('chat.connection.retry') }}
+            </PButton>
+
+            <PButton
+              icon-only
+              size="xxs"
+              variant="ghost"
+              class="text-foreground-secondary"
+              :title="t('chat.connection.dismiss')"
+              :aria-label="t('chat.connection.dismiss')"
+              @click="dismissingConnection"
+            >
+              <ITablerX />
+            </PButton>
+          </template>
+
+          {{ connectionWarning?.text }}
+        </PAlert>
+
         <ChatRunPanels />
 
         <ChatBackgroundProcesses :session-id="activeChat?.session.id" />
@@ -694,6 +1155,7 @@ onMounted(() => {
       :target="rollbackTarget"
       @close="rollbackTarget = null"
       @applied="rolledBack"
+      @messages="editFromRollback"
     />
 
     <PLoadingMask v-if="chatLoading" :text="t('chat.loading')" />
@@ -725,11 +1187,6 @@ onMounted(() => {
 .pxd-mention--editor,
 .pxd-bubble--content {
   font-size: 0.9375rem;
-}
-
-.pxd-bubble-group--item:has(.chat-fold[open] > .sticky) {
-  content-visibility: visible;
-  z-index: 1;
 }
 
 .pxd-bubble-group--item {

@@ -1,0 +1,232 @@
+import type {
+  ChatEvent,
+  ChatHistory,
+  ChatMessage,
+  ChatMessageOp,
+  ChatRunState,
+  ChatSession,
+  ChatSessionMeta,
+  ChatSessionState,
+  ChatSessionSummary,
+} from '../../shared/chat/chat.js'
+import {
+  listChatContainers,
+  listChatSessions,
+  readChatSession,
+} from '../../shared/chat/chat-store.js'
+import { historyEntryOf, pageOfMessages, partRefOf } from '../../shared/chat/chat.js'
+import { ipcChannels } from '../../shared/ipc/channels.js'
+import { broadcastToWindows } from './broadcast.js'
+import { approvalPauseOf } from './chat-approval.js'
+import { limitPauseOf } from './chat-limits.js'
+import { questionnaireOf } from './chat-questions.js'
+import { queuedPromptsOf } from './chat-queue.js'
+import { bumpRevision, findRuntime, revisionOf, runOf } from './chat-runtime.js'
+import { logError } from './log.js'
+import { pauseKindOf } from './pause-registry.js'
+
+/** Conversation on screen per window, or parked here while minimized. */
+const viewing = new Map<number, string>()
+const suspended = new Map<number, string>()
+
+export const setActiveSession = (windowId: number, sessionId: string | null) => {
+  suspended.delete(windowId)
+
+  if (sessionId) {
+    viewing.set(windowId, sessionId)
+  } else {
+    viewing.delete(windowId)
+  }
+}
+
+export const activeSessionOf = (windowId: number) =>
+  viewing.get(windowId) ?? suspended.get(windowId) ?? null
+
+/** Stops counting a window as a viewer; the reply that lands meanwhile stays unread. */
+export const suspendActiveSession = (windowId: number) => {
+  const sessionId = viewing.get(windowId)
+
+  if (sessionId) {
+    viewing.delete(windowId)
+    suspended.set(windowId, sessionId)
+  }
+}
+
+/** Puts the page back only when the renderer has not reported a newer one already. */
+export const resumeActiveSession = (windowId: number) => {
+  const sessionId = suspended.get(windowId)
+
+  if (sessionId) {
+    suspended.delete(windowId)
+
+    if (!viewing.has(windowId)) {
+      viewing.set(windowId, sessionId)
+    }
+  }
+}
+
+export const isBeingViewed = (sessionId: string) => [...viewing.values()].includes(sessionId)
+
+export const broadcastChatEvent = (event: ChatEvent) =>
+  broadcastToWindows(ipcChannels.chat.event, event)
+
+// `running` and `waiting` are live claims and pauses of this process, which exist before the run's
+// lease row does; the store only holds what has landed in the database.
+export const listSummaries = (): ChatSessionSummary[] =>
+  listChatSessions().map((session) => ({
+    ...session,
+    running: runOf(session.id) !== undefined,
+    waiting: pauseKindOf(session.id) ?? null,
+  }))
+
+export const broadcastSessions = () => {
+  try {
+    broadcastChatEvent({ type: 'sessions', sessions: listSummaries() })
+  } catch (error) {
+    logError('chat', 'failed to list sessions', error)
+  }
+}
+
+export const broadcastContainers = () => {
+  try {
+    broadcastChatEvent({ type: 'containers', containers: listChatContainers() })
+  } catch (error) {
+    logError('chat', 'failed to list containers', error)
+  }
+}
+
+/** Drops an image's bytes: the renderer asks for them by part id when it first draws the picture. */
+export const messageRefOf = (message: ChatMessage): ChatMessage => ({
+  ...message,
+  ...(message.parts ? { parts: message.parts.map(partRefOf) } : {}),
+})
+
+const metaOf = (session: ChatSession): ChatSessionMeta => {
+  const { messages: _messages, ...meta } = session
+
+  return meta
+}
+
+const runStateOf = (sessionId: string): ChatRunState => {
+  const run = runOf(sessionId)
+  const runtime = findRuntime(sessionId)
+
+  return {
+    streaming: Boolean(run),
+    compacting: run?.compacting === true || runtime?.claim?.kind === 'compaction',
+    queue: queuedPromptsOf(sessionId),
+    replyId: run?.replyId,
+    // Explicit, so a settled run drops the previous turn's clock instead of the renderer merging it
+    // into the next one.
+    startedAt: run?.startedAt,
+    resumeDurationMs: run?.resumeDurationMs,
+    durationMs: run?.durationMs,
+    parts: (run?.parts ?? []).map(partRefOf),
+    error: runtime?.error,
+    retrying: runtime?.retry,
+    questionnaire: questionnaireOf(sessionId),
+    pause: limitPauseOf(sessionId),
+    approval: approvalPauseOf(sessionId),
+  }
+}
+
+/** Any event carrying the full parts must go out after the chunk those parts already contain. */
+export const flushRunDeltas = (id: string) => {
+  runOf(id)?.flushDeltas?.()
+}
+
+const historyOf = (session: ChatSession, hasEarlier: boolean): ChatHistory => ({
+  hasEarlier,
+  entries: session.messages.map(historyEntryOf),
+})
+
+const stateWith = (
+  session: ChatSession,
+  messages: ChatSession['messages'],
+  history: ChatHistory,
+): ChatSessionState => {
+  flushRunDeltas(session.id)
+
+  // Stored parts already hold image refs; only the live run's parts still carry bytes.
+  return {
+    session: { ...session, messages, history },
+    revision: revisionOf(session.id),
+    ...runStateOf(session.id),
+  }
+}
+
+export const stateOf = (session: ChatSession): ChatSessionState => {
+  const page = pageOfMessages(session.messages)
+
+  return stateWith(session, page.messages, historyOf(session, page.hasEarlier))
+}
+
+/** The store already split the window and history; no message is parsed twice here. */
+export const stateOfWindow = (session: ChatSession, history: ChatHistory): ChatSessionState =>
+  stateWith(session, session.messages, history)
+
+/** The durable half changed; the transcript is not part of this event. */
+export const emitSession = (session: ChatSession) => {
+  flushRunDeltas(session.id)
+
+  broadcastChatEvent({
+    type: 'session',
+    sessionId: session.id,
+    revision: bumpRevision(session.id),
+    session: metaOf(session),
+  })
+}
+
+export const emitRun = (session: ChatSession) => {
+  flushRunDeltas(session.id)
+
+  broadcastChatEvent({
+    type: 'run',
+    sessionId: session.id,
+    revision: bumpRevision(session.id),
+    run: runStateOf(session.id),
+  })
+}
+
+/** The queue is part of the run's transient state, so a queue change re-sends only that half. */
+export const emitQueue = (id: string) => {
+  const session = readChatSession(id)
+
+  if (session) {
+    emitRun(session)
+  }
+}
+
+export const emitMessages = (sessionId: string, ops: ChatMessageOp[]) => {
+  flushRunDeltas(sessionId)
+
+  broadcastChatEvent({ type: 'messages', sessionId, revision: bumpRevision(sessionId), ops })
+}
+
+/** The transcript was cut or replaced whole; the renderer starts its copy from this list. */
+export const emitMessagesReset = (session: ChatSession) => {
+  const page = pageOfMessages(session.messages)
+
+  emitMessages(session.id, [
+    {
+      op: 'reset',
+      messages: page.messages.map(messageRefOf),
+      history: historyOf(session, page.hasEarlier),
+    },
+  ])
+}
+
+export const emitState = (session: ChatSession) => {
+  emitSession(session)
+  emitRun(session)
+}
+
+/** Reads the session back and re-emits it, for work that wrote rows outside the turn runner. */
+export const refreshSession = (id: string) => {
+  const latest = readChatSession(id)
+
+  if (latest) {
+    emitSession(latest)
+    broadcastSessions()
+  }
+}

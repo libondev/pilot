@@ -9,13 +9,15 @@ import { arch, homedir, platform } from 'node:os'
 import { join, sep } from 'node:path'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { dataDir } from '../../shared/storage/json-file.js'
+import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { builtinSystemPromptDir } from './builtin-assets.js'
 import { currentSettings } from './settings-store.js'
 import { windowsShellConfig } from './tools/bash-windows.js'
+import { readWorkspaceConnection } from './workspace/registry.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-const systemPromptVersion = 11
+const systemPromptVersion = 13
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -86,7 +88,26 @@ export const shellPathHint = (gitBash: boolean) =>
     : ''
 
 /** Exported because sub-agents share the same OS and path conventions in their own prompts. */
-export const environmentHint = () => {
+export const environmentHint = (roots: readonly NamedRoot[] = []) => {
+  const connectionId = roots[0]?.connectionId
+
+  if (connectionId && !isLocalConnectionId(connectionId)) {
+    const connection = readWorkspaceConnection(connectionId)
+    const label =
+      connection?.kind === 'wsl'
+        ? `WSL (${connection.distro})`
+        : (connection?.name ?? 'a remote host')
+
+    return tag(
+      'environment',
+      [
+        `You run on Linux inside ${label}; paths use "/" and are POSIX.`,
+        'Tools and shell commands run in that remote environment, not on the host machine.',
+        'Answer in the language the user writes in.',
+      ].join(' '),
+    )
+  }
+
   const shell = windowsShellConfig()
 
   return tag(
@@ -161,6 +182,18 @@ export const workspaceHint = (roots: readonly NamedRoot[]) => {
 
   return tag('workspace', text)
 }
+
+const fileLinkHint = () =>
+  tag(
+    'file-links',
+    [
+      'Reference existing files, folders, and lines as Markdown links so the reader can open them: [use-mention.ts](src/composables/_internal/use-mention.ts:436).',
+      'Use the full path from a workspace folder, or an absolute path with forward slashes; in a multi-folder workspace start with the folder label when it is not the primary folder.',
+      'Use the path exactly as your tools report it — never shorten it to a package-relative or bare filename.',
+      'Add :line or :line:column to open at a location, and wrap the path in <...> when it contains spaces.',
+      'Do not use file:// URLs: code spans render as code, not links.',
+    ].join(' '),
+  )
 
 const customPromptHint = (custom: string) => {
   const text = custom.trim()
@@ -284,12 +317,13 @@ export const buildSystemPrompt = (input: {
   if (input.agent?.instructionScope === 'isolated') {
     return [
       input.agent.prompt.trim(),
-      environmentHint(),
+      environmentHint(input.roots),
       contextHint(input.model),
       priorityHint(),
       dataBoundaryHint(),
       guidelinesHint(input.toolset.guidelines),
       workspaceHint(input.roots),
+      fileLinkHint(),
       skillsHint(input.skills),
       searchableHint(input.toolset.deferred),
     ]
@@ -299,13 +333,14 @@ export const buildSystemPrompt = (input: {
 
   return [
     tag('identity', input.blocks.identity),
-    environmentHint(),
+    environmentHint(input.roots),
     contextHint(input.model),
     priorityHint(),
     dataBoundaryHint(),
     tag('behaviour', input.blocks.reminder),
     guidelinesHint(input.toolset.guidelines),
     workspaceHint(input.roots),
+    fileLinkHint(),
     customPromptHint(input.customPrompt),
     agentHint(input.agent),
     instructionsHint(input.instructions),

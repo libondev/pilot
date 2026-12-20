@@ -23,6 +23,7 @@ const skillRow = (name: string): SkillRow => ({
   workspace: null,
   disableModelInvocation: false,
   readonly: false,
+  remote: false,
 })
 
 const skill = skillRow('pilot-release')

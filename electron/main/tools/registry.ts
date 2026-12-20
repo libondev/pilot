@@ -22,8 +22,8 @@ import { workerModule } from './worker.js'
  * connecting contributes nothing.
  */
 const builtinToolModules: readonly ToolModule[] = [
-  ...builtinModules,
   backgroundModule,
+  ...builtinModules,
   findModule,
   webFetchModule,
   webSearchModule,

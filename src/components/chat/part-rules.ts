@@ -7,6 +7,7 @@ import type {
 } from '../../../shared/chat/chat.js'
 import { isNil } from 'pxd/utils/is'
 import { sourcesOf } from '../../../shared/chat/tool-sources.js'
+import { isRecord } from '../../../shared/core/guards.js'
 import { splitFrontmatter } from '../../../shared/core/text-format.js'
 import { pictureToolOf } from '../../../shared/tools/generate-image.js'
 
@@ -21,14 +22,20 @@ export const toolStatus = (part: ChatToolPart, streaming?: boolean): ToolStatus 
   return part.isError === true ? 'error' : 'completed'
 }
 
-const pathOf = (input: string): string => {
+export const parseToolInput = (input: string): Record<string, unknown> | undefined => {
   try {
-    const parsed = JSON.parse(input) as { path?: unknown }
+    const parsed: unknown = JSON.parse(input)
 
-    return typeof parsed.path === 'string' ? parsed.path : ''
+    return isRecord(parsed) ? parsed : undefined
   } catch {
-    return ''
+    return undefined
   }
+}
+
+const pathOf = (input: string): string => {
+  const path = parseToolInput(input)?.path
+
+  return typeof path === 'string' ? path : ''
 }
 
 const fieldOf = (head: string, key: string): string => {

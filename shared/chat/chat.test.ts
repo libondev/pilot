@@ -1,8 +1,10 @@
 import type { ChatPart } from './chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import {
+  historyEntryOf,
   maxChatImageBytes,
   outputRateOf,
+  pageOfMessages,
   parseChatParts,
   parseChatUsageTotals,
   parseCompactionSegments,
@@ -71,6 +73,28 @@ describe('parseChatParts', () => {
         ]),
       ),
     ).toEqual([{ id: 'n', type: 'notice', code: 'hookMessage', message: 'hi' }])
+  })
+
+  it('keeps a tool environment and drops an invalid one without losing the part', () => {
+    const withEnvironment = {
+      id: 'p-env',
+      type: 'tool',
+      name: 'bash',
+      input: '{"command":"go test ./..."}',
+      environment: { kind: 'wsl', distro: 'Ubuntu', cwd: '/home/user/project' },
+    }
+
+    expect(parseChatParts(JSON.stringify([withEnvironment]))).toEqual([withEnvironment])
+    expect(
+      parseChatParts(JSON.stringify([{ ...withEnvironment, environment: { kind: 'wsl' } }])),
+    ).toEqual([
+      {
+        id: 'p-env',
+        type: 'tool',
+        name: 'bash',
+        input: '{"command":"go test ./..."}',
+      },
+    ])
   })
 
   it('drops a picture larger than an upload may be', () => {
@@ -315,8 +339,8 @@ describe('outputRateOf', () => {
 describe('parseCompactionSegments', () => {
   it('reads the chain a compaction stores', () => {
     const segments = [
-      { summary: 'first', coveredSeq: 10, createdAt: '2026-01-01T00:00:00.000Z' },
-      { summary: 'second', coveredSeq: 30, createdAt: '2026-01-02T00:00:00.000Z' },
+      { summary: 'first', coveredSeq: 10, createdAt: '2026-01-01T00:00:00.000Z', tools: [] },
+      { summary: 'second', coveredSeq: 30, createdAt: '2026-01-02T00:00:00.000Z', tools: [] },
     ]
 
     expect(parseCompactionSegments(JSON.stringify(segments))).toEqual(segments)
@@ -349,5 +373,82 @@ describe('replyPredatesCompaction', () => {
     const stored = { seq: 8, createdAt: '2026-01-01T10:01:00.000Z' }
 
     expect(replyPredatesCompaction(stored, cut)).toBe(true)
+  })
+})
+
+describe('history pages', () => {
+  const message = (seq: number, text: string): ChatMessage => ({
+    id: `m${seq}`,
+    seq,
+    role: 'assistant',
+    content: text,
+    createdAt: '2026-01-01T10:00:00.000Z',
+    parts: [{ id: `p${seq}`, type: 'text', text }],
+  })
+
+  it('keeps the newest messages within the budget and flags older ones', () => {
+    const messages = [1, 2, 3, 4].map((seq) => message(seq, 'x'.repeat(40)))
+    const page = pageOfMessages(messages, 500)
+
+    expect(page.messages.map((entry) => entry.seq)).toEqual([3, 4])
+    expect(page.hasEarlier).toBe(true)
+  })
+
+  it('still opens a single message larger than the whole budget', () => {
+    const page = pageOfMessages([message(1, 'x'.repeat(400))], 300)
+
+    expect(page.messages.map((entry) => entry.seq)).toEqual([1])
+    expect(page.hasEarlier).toBe(false)
+  })
+
+  it('counts folded tool output only by the text it shows, up to the raw ceiling', () => {
+    const toolHeavy = (seq: number, output = 240_000): ChatMessage => ({
+      ...message(seq, 'ok'),
+      parts: [
+        { id: `t${seq}`, type: 'text', text: 'ok' },
+        { id: `o${seq}`, type: 'tool', name: 'bash', input: '{}', output: 'x'.repeat(output) },
+      ],
+    })
+
+    const few = [1, 2, 3, 4].map((seq) => toolHeavy(seq))
+    expect(pageOfMessages(few, 1000).messages.map((entry) => entry.seq)).toEqual([1, 2, 3, 4])
+
+    const many = [1, 2, 3, 4, 5, 6, 7, 8].map((seq) => toolHeavy(seq))
+    const capped = pageOfMessages(many, 300_000, 1_000_000)
+    expect(capped.messages.map((entry) => entry.seq)).toEqual([5, 6, 7, 8])
+    expect(capped.hasEarlier).toBe(true)
+  })
+
+  it('keeps usage and model without copying message parts', () => {
+    const entry = historyEntryOf({
+      ...message(1, 'answer'),
+      model: { providerId: 'p', modelId: 'm' },
+      usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3 },
+    })
+
+    expect(entry).toMatchObject({
+      id: 'm1',
+      seq: 1,
+      model: { providerId: 'p', modelId: 'm' },
+      usage: { output: 2 },
+    })
+    expect('parts' in entry).toBe(false)
+  })
+
+  it('gives a user question one outline line and its picture count', () => {
+    const entry = historyEntryOf({
+      ...message(1, 'Fix\n  the   login'),
+      role: 'user',
+      parts: [
+        { id: 'p1', type: 'text', text: 'Fix\n  the   login' },
+        { id: 'p2', type: 'image', mimeType: 'image/png' },
+      ],
+    })
+
+    expect(entry.prompt).toEqual({ text: 'Fix the login', images: 1 })
+
+    const long = historyEntryOf({ ...message(2, 'x'.repeat(200)), role: 'user' })
+
+    expect(long.prompt?.text).toBe(`${'x'.repeat(120)}…`)
   })
 })

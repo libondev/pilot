@@ -1,6 +1,6 @@
 import { object, string } from 'zod'
 import { subagentProfiles } from '../../../shared/tools/subagent-profiles.js'
-import { defineTool } from './define.js'
+import { defineTool, textResult } from './define.js'
 
 /**
  * The one tool that hands work to a context of its own, to keep the conversation small: a search that
@@ -29,15 +29,9 @@ export const exploreModule = defineTool({
   }),
   execute: async (params, host, { signal }) => {
     if (!host.explore) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'The explore tool is not available in this conversation: there is no model configured to run its sub-agent on.',
-          },
-        ],
-        details: {},
-      }
+      return textResult(
+        'The explore tool is not available in this conversation: there is no model configured to run its sub-agent on.',
+      )
     }
 
     const result = await host.explore(params.prompt, signal)

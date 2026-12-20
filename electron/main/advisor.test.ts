@@ -250,6 +250,111 @@ describe('runAdvisor', () => {
     )
   })
 
+  it('prefers a configured level over the session effort and clamps it to the model', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'dashscope',
+          name: 'DashScope',
+          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [
+            {
+              id: 'qwen3-coder',
+              contextWindow: 128_000,
+              maxTokens: 16_384,
+              thinkingLevels: ['off', 'low', 'high'],
+            },
+          ],
+        },
+      ],
+      () => 'test-key',
+    )
+    const qwen = runtime.getModel('dashscope', 'qwen3-coder')!
+    let sentReasoning: string | undefined
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (
+        _requestModel: Model<Api>,
+        _context: Context,
+        options?: { reasoning?: string },
+      ) => {
+        sentReasoning = options?.reasoning
+
+        return streamOf(reply('Use high.'))
+      },
+    } as unknown as Models
+
+    await runAdvisor({
+      question: 'Check?',
+      transcript: [{ role: 'user', content: 'hello', timestamp: 1 }],
+      turns: 0,
+      roots: [],
+      models,
+      model: qwen,
+      effort: 'max',
+      sessionEffort: 'low',
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(sentReasoning).toBe('high')
+  })
+
+  it('inherits the session effort when no advisor level is configured', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'dashscope',
+          name: 'DashScope',
+          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [
+            {
+              id: 'qwen3-coder',
+              contextWindow: 128_000,
+              maxTokens: 16_384,
+              thinkingLevels: ['off', 'low', 'high', 'max'],
+            },
+          ],
+        },
+      ],
+      () => 'test-key',
+    )
+    const qwen = runtime.getModel('dashscope', 'qwen3-coder')!
+    let sentReasoning: string | undefined
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (
+        _requestModel: Model<Api>,
+        _context: Context,
+        options?: { reasoning?: string },
+      ) => {
+        sentReasoning = options?.reasoning
+
+        return streamOf(reply('Use max.'))
+      },
+    } as unknown as Models
+
+    await runAdvisor({
+      question: 'Check?',
+      transcript: [{ role: 'user', content: 'hello', timestamp: 1 }],
+      turns: 0,
+      roots: [],
+      models,
+      model: qwen,
+      sessionEffort: 'max',
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(sentReasoning).toBe('max')
+  })
+
   it('retries once with a wrap-up reminder when the first reply hits length with no text', async () => {
     const runtime = createModelRuntime(
       [
@@ -340,5 +445,75 @@ describe('runAdvisor', () => {
     expect(result.text).toBe(
       'The advisor hit the model output token limit before producing guidance.',
     )
+  })
+
+  it('returns an answer longer than 4000 characters intact', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'gemini',
+          name: 'Gemini',
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [{ id: 'models/gemini-4-neon', contextWindow: 1_048_576, maxTokens: 65_536 }],
+        },
+      ],
+      () => 'test-key',
+    )
+    const gemini = runtime.getModel('gemini', 'models/gemini-4-neon')!
+    const answer = `${'a'.repeat(4500)}TAIL-MARKER`
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: () => streamOf(reply(answer)),
+    } as unknown as Models
+
+    const result = await runAdvisor({
+      question: 'Any hidden pitfall?',
+      transcript: [{ role: 'user', content: 'Review this change', timestamp: 1 }],
+      turns: 6,
+      roots: [],
+      models,
+      model: gemini,
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(result.text).toBe(answer)
+  })
+
+  it('keeps the token-limit note on an answer longer than 4000 characters', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'gemini',
+          name: 'Gemini',
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [{ id: 'models/gemini-4-neon', contextWindow: 1_048_576, maxTokens: 65_536 }],
+        },
+      ],
+      () => 'test-key',
+    )
+    const gemini = runtime.getModel('gemini', 'models/gemini-4-neon')!
+    const answer = `${'b'.repeat(4500)}TAIL-MARKER`
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: () => streamOf(reply(answer, 'length')),
+    } as unknown as Models
+
+    const result = await runAdvisor({
+      question: 'Any hidden pitfall?',
+      transcript: [{ role: 'user', content: 'Review this change', timestamp: 1 }],
+      turns: 6,
+      roots: [],
+      models,
+      model: gemini,
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(result.text).toBe(`${answer}\n\n[output truncated at token limit]`)
   })
 })

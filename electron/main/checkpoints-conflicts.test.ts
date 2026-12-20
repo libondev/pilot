@@ -5,53 +5,53 @@ import { applyRollback, commitTurn, openTurn, planRollback } from './checkpoints
 
 const session = checkpointSession()
 
-it('requires confirmation before deleting a created file with later edits', () => {
+it('requires confirmation before deleting a created file with later edits', async () => {
   const { sessionId, messageId, path } = session()
   const turn = openTurn(sessionId)
-  capture(turn, path)
+  await capture(turn, path)
   writeFileSync(path, 'created')
-  commitTurn(turn, 1)
+  await commitTurn(turn, 1)
   writeFileSync(path, 'manual')
 
-  const plan = planRollback(sessionId, messageId)
+  const plan = await planRollback(sessionId, messageId)
   assert(plan)
   expect(plan.files).toMatchObject([{ action: 'delete', conflict: true }])
-  expect(() => applyRollback(plan)).toThrow('chat.rollbackChanged')
+  await expect(applyRollback(plan)).rejects.toThrow('chat.rollbackChanged')
   expect(readFileSync(path, 'utf8')).toBe('manual')
-  expect(applyRollback(plan, plan.confirmation).deleted).toBe(1)
+  expect((await applyRollback(plan, plan.confirmation)).deleted).toBe(1)
 })
 
-it('rejects a stale confirmation before touching any file', () => {
+it('rejects a stale confirmation before touching any file', async () => {
   const { sessionId, messageId, path } = session()
   const other = path + '.other'
   writeFileSync(path, 'original')
   const turn = openTurn(sessionId)
-  capture(turn, other)
+  await capture(turn, other)
   writeFileSync(other, 'created')
-  capture(turn, path)
+  await capture(turn, path)
   writeFileSync(path, 'edited')
-  commitTurn(turn, 1)
+  await commitTurn(turn, 1)
   writeFileSync(path, 'manual')
-  const preview = planRollback(sessionId, messageId)
+  const preview = await planRollback(sessionId, messageId)
   assert(preview?.confirmation)
 
   writeFileSync(path, 'new edit')
-  const plan = planRollback(sessionId, messageId)
+  const plan = await planRollback(sessionId, messageId)
   assert(plan)
-  expect(() => applyRollback(plan, preview.confirmation)).toThrow('chat.rollbackChanged')
+  await expect(applyRollback(plan, preview.confirmation)).rejects.toThrow('chat.rollbackChanged')
   expect(readFileSync(other, 'utf8')).toBe('created')
   expect(readFileSync(path, 'utf8')).toBe('new edit')
-  expect(applyRollback(plan, plan.confirmation).restored).toBe(1)
+  expect((await applyRollback(plan, plan.confirmation)).restored).toBe(1)
   expect(readFileSync(path, 'utf8')).toBe('original')
 })
 
-it('does not flag a manually restored file as a conflict', () => {
+it('does not flag a manually restored file as a conflict', async () => {
   const { sessionId, messageId, path } = session()
   writeFileSync(path, 'original')
   const turn = openTurn(sessionId)
-  capture(turn, path)
+  await capture(turn, path)
   writeFileSync(path, 'edited')
-  commitTurn(turn, 1)
+  await commitTurn(turn, 1)
   writeFileSync(path, 'original')
-  expect(planRollback(sessionId, messageId)?.confirmation).toBeUndefined()
+  expect((await planRollback(sessionId, messageId))?.confirmation).toBeUndefined()
 })

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { BrowserPanelState, BrowserTabState } from '../../../shared/ipc/ipc-api.js'
+import type { BrowserTabState } from '../../../shared/ipc/ipc-api.js'
 import { browserPartition } from '../../../shared/ipc/ipc-api.js'
-import { electronApi } from '../../ipc/electron-api.js'
+import { usePanesContext } from '../../contexts/panes.js'
 
 // The browser's own toolbar; each page lives in a sandboxed <webview> guest so Chromium composites
 // it inside the DOM's z-order beneath dropdowns, modals and popovers.
@@ -15,30 +15,27 @@ const props = defineProps<{
 type WebviewNode = HTMLElement & { getWebContentsId: () => number }
 
 const { t } = useI18n()
-const api = electronApi?.browser
+const { browser } = usePanesContext()
 
-const state = shallowRef<BrowserPanelState>({ active: null, tabs: [], canShare: false })
+const state = browser.state
 const address = shallowRef('')
 const typing = shallowRef(false)
 
-let stopWatching: (() => void) | undefined
 const attached = new WeakMap<WebviewNode, string>()
 
 const current = computed<BrowserTabState | undefined>(() =>
   state.value.tabs.find((tab) => tab.tab === props.tab),
 )
 
-const apply = (next: BrowserPanelState | undefined) => {
-  if (!next) {
-    return
-  }
-
-  state.value = next
-
-  if (!typing.value) {
-    address.value = current.value?.url ?? ''
-  }
-}
+watch(
+  state,
+  () => {
+    if (!typing.value) {
+      address.value = current.value?.url ?? ''
+    }
+  },
+  { immediate: true },
+)
 
 const attachGuest = (tabId: string, event: Event) => {
   const node = event.currentTarget as WebviewNode | null
@@ -52,7 +49,7 @@ const attachGuest = (tabId: string, event: Event) => {
 
     if (typeof wcId === 'number' && wcId > 0) {
       attached.set(node, tabId)
-      api?.attach(tabId, wcId)
+      browser.attach(tabId, wcId)
     }
   } catch {
     // Guest is not attached yet; `dom-ready` retries once it is.
@@ -65,17 +62,15 @@ const go = async () => {
   }
 
   typing.value = false
-  apply(await api?.go(address.value))
+  await browser.go(address.value)
 }
 
-const back = async () => apply(await api?.back())
-const forward = async () => apply(await api?.forward())
-const reload = async () => apply(await api?.reload())
-const stop = async () => {
-  await api?.stop()
-}
-const select = async (tab: string) => apply(await api?.select(tab))
-const share = async (tab: string) => apply(await api?.share(tab))
+const back = () => browser.back()
+const forward = () => browser.forward()
+const reload = () => browser.reload()
+const stop = () => browser.stop()
+const select = (tab: string) => browser.select(tab)
+const share = (tab: string) => browser.share(tab)
 
 const isShown = (tabId: string) => props.visible && tabId === props.tab
 
@@ -109,7 +104,7 @@ function onKeydown(event: KeyboardEvent) {
 watch(
   () => props.visible,
   (next) => {
-    api?.setVisible(next)
+    browser.setVisible(next)
   },
   { immediate: true },
 )
@@ -124,17 +119,13 @@ watch(
 )
 
 onMounted(async () => {
-  stopWatching = api?.onState((next) => apply(next))
-  apply(await api?.current())
-
   if (props.tab) {
     await select(props.tab)
   }
 })
 
 onBeforeUnmount(() => {
-  stopWatching?.()
-  api?.setVisible(false)
+  browser.setVisible(false)
 })
 </script>
 
@@ -220,11 +211,12 @@ onBeforeUnmount(() => {
         webpreferences="sandbox=yes,contextIsolation=yes,nodeIntegration=no,backgroundThrottling=no"
         :tabindex="isShown(tab.tab) ? undefined : -1"
         :inert="!isShown(tab.tab)"
-        :class="
+        :class="[
           isShown(tab.tab)
             ? 'flex size-full visible'
-            : 'fixed left-0 top-0 flex w-[1024px] h-[760px] visible -z-10 opacity-[0.001] pointer-events-none'
-        "
+            : 'fixed left-0 top-0 flex w-[1024px] h-[760px] visible -z-10 opacity-[0.001] pointer-events-none',
+          'bg-background-100',
+        ]"
         @did-attach="attachGuest(tab.tab, $event)"
         @dom-ready="attachGuest(tab.tab, $event)"
       />

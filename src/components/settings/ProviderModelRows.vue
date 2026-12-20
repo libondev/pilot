@@ -2,30 +2,39 @@
 import type { ChatThinkingLevel } from '../../../shared/chat/chat.js'
 import type {
   ModelDefinition,
+  ModelRole,
   RemoteModel,
   ThinkingLevelAliases,
 } from '../../../shared/providers/model-provider-schema.js'
 import { isNil } from 'pxd/utils/is'
-import { computed, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, watch } from 'vue'
 import {
   defaultModelThinkingLevels,
   isChatThinkingLevel,
   modelThinkingLevels,
 } from '../../../shared/chat/chat.js'
 import { zeroModelCost, type ModelCostRates } from '../../../shared/providers/model-catalog.js'
+import {
+  isModelRole,
+  modelRoles,
+  modelRolesOf,
+  modelUsesTokenLimits,
+} from '../../../shared/providers/model-provider-schema.js'
+import { electronApi as api } from '../../ipc/electron-api.js'
 import { fallbackModelLimits, lookupModelMeta } from '../../settings/model-limits.js'
 import { humanizeModelId } from '../../settings/model-names.js'
+import { emptyModel } from '../../settings/provider-drafts.js'
 
 const props = defineProps<{
   providerId: string
   baseUrl: string
   remoteModels: RemoteModel[]
   remoteLoading: boolean
-  remoteWarning: string
-  remoteError: string
 }>()
 
 const emit = defineEmits<{ fetchModels: [] }>()
+
+const { t } = useI18n()
 
 // The draft's own array: the parent reads it when it builds the ProviderDraft payload.
 const models = defineModel<ModelDefinition[]>({ required: true })
@@ -41,16 +50,6 @@ const modelOptions = computed(() =>
 const remoteById = computed(
   () => new Map(props.remoteModels.map((model) => [model.id, model] as const)),
 )
-
-/** The endpoint has not answered yet, so a new row would have nothing to pick from. */
-const listingMissing = () => {
-  return (
-    props.remoteModels.length === 0 &&
-    !props.remoteLoading &&
-    !props.remoteWarning &&
-    !props.remoteError
-  )
-}
 
 /** A saved or typed id stays visible before the endpoint has been asked for anything. */
 const optionsFor = (model: ModelDefinition) => {
@@ -72,27 +71,25 @@ watch(
 )
 
 const addModel = () => {
-  // First model of an endpoint that was never asked: the fetch saves the user a click on the picker.
-  if (listingMissing() && props.baseUrl.trim()) {
-    emit('fetchModels')
-  }
-
-  models.value.push({ id: '', name: '', thinkingLevels: [...defaultModelThinkingLevels] })
+  models.value.push(emptyModel())
 }
 
 const removeModel = (index: number) => {
   const [removed] = models.value.splice(index, 1)
 
-  if (removed) {
-    expanded.delete(removed)
+  if (!removed) {
+    return
   }
+
+  expanded.delete(removed)
+  aliasOpen.delete(removed)
 }
 
-const toggleLimits = (model: ModelDefinition) => {
-  if (expanded.has(model)) {
-    expanded.delete(model)
+const toggleIn = <T>(set: Set<T>, value: T) => {
+  if (set.has(value)) {
+    set.delete(value)
   } else {
-    expanded.add(model)
+    set.add(value)
   }
 }
 
@@ -119,11 +116,11 @@ const fillFromCatalog = async (model: ModelDefinition) => {
     model.modalities = meta?.modalities
   }
 
-  if (meta?.modalities?.output.includes('image') && !isImageModel(model)) {
-    setImageModel(model, true)
+  if (meta?.modalities?.output.includes('image')) {
+    addRole(model, 'image')
   }
 
-  if (!isImageModel(model)) {
+  if (modelUsesTokenLimits(model)) {
     if (isNil(model.contextWindow)) {
       model.contextWindow = meta?.context ?? fallbackModelLimits.contextWindow
     }
@@ -131,29 +128,29 @@ const fillFromCatalog = async (model: ModelDefinition) => {
     if (isNil(model.maxTokens)) {
       model.maxTokens = meta?.output ?? fallbackModelLimits.maxTokens
     }
+  }
 
-    // Remote `/models` wins when present; otherwise use models.dev thinking options, else defaults.
-    if (isNil(model.thinkingLevels)) {
-      const levels = meta?.thinkingLevels ?? defaultModelThinkingLevels
+  // Remote `/models` wins when present; otherwise use models.dev thinking options, else defaults.
+  if (isNil(model.thinkingLevels)) {
+    const levels = meta?.thinkingLevels ?? defaultModelThinkingLevels
 
-      model.thinkingLevels = levels.length > 0 ? [...levels] : undefined
+    model.thinkingLevels = levels.length > 0 ? [...levels] : undefined
 
-      if (model.defaultThinkingLevel && !levels.includes(model.defaultThinkingLevel)) {
-        model.defaultThinkingLevel = undefined
-      }
+    if (model.defaultThinkingLevel && !levels.includes(model.defaultThinkingLevel)) {
+      model.defaultThinkingLevel = undefined
     }
   }
 
-  if (isNil(model.cost)) {
-    model.cost = meta?.cost ? { ...meta.cost } : { ...zeroModelCost }
+  if (isNil(model.cost) && meta?.cost) {
+    model.cost = { ...meta.cost }
   }
 }
 
 // Saving waits for the queue, so a model picked and saved in one motion still carries the catalog values.
 let pendingPrefill = Promise.resolve()
 
-const prefillModel = (model: ModelDefinition) => {
-  pendingPrefill = pendingPrefill.then(() => fillFromCatalog(model))
+const enqueuePrefill = (task: () => Promise<void>) => {
+  pendingPrefill = pendingPrefill.then(task)
 }
 
 /** Fetched names are normalized; a typed id still gets a readable fallback. */
@@ -177,18 +174,13 @@ const fillModelName = (model: ModelDefinition) => {
   model.name = nameOf(id)
 }
 
-/** The picked model's own price from the listing, when the listing carries one. */
-const applyRemoteCost = (model: ModelDefinition) => {
-  const cost = remoteById.value.get(model.id.trim())?.cost
+/** Applies whatever the listing declares for this id; absent fields are left for the catalog. */
+const applyRemoteModel = (model: ModelDefinition, id: string) => {
+  const remote = remoteById.value.get(id)
 
-  if (cost) {
-    model.cost = { ...cost }
+  if (remote?.cost) {
+    model.cost = { ...remote.cost }
   }
-}
-
-/** The limits the listing declares, field by field; an absent figure is left for the catalog. */
-const applyRemoteLimits = (model: ModelDefinition) => {
-  const remote = remoteById.value.get(model.id.trim())
 
   if (!isNil(remote?.contextWindow)) {
     model.contextWindow = remote.contextWindow
@@ -197,11 +189,6 @@ const applyRemoteLimits = (model: ModelDefinition) => {
   if (!isNil(remote?.maxTokens)) {
     model.maxTokens = remote.maxTokens
   }
-}
-
-/** Applies gateway-declared thinking stops when present; keeps the row's defaults otherwise. */
-const applyRemoteThinking = (model: ModelDefinition) => {
-  const remote = remoteById.value.get(model.id.trim())
 
   if (remote?.thinkingLevels?.length) {
     model.thinkingLevels = [...remote.thinkingLevels]
@@ -238,17 +225,15 @@ const setModelId = (model: ModelDefinition, value: unknown) => {
   delete model.contextWindow
   delete model.maxTokens
   delete model.modalities
-  delete model.type
+  model.roles = undefined
   delete model.thinkingLevels
   model.thinkingLevelAliases = undefined
   model.defaultThinkingLevel = undefined
 
-  applyRemoteCost(model)
-  applyRemoteLimits(model)
-  applyRemoteThinking(model)
+  applyRemoteModel(model, next.trim())
 
   if (model.id.trim()) {
-    prefillModel(model)
+    enqueuePrefill(() => fillFromCatalog(model))
   } else {
     model.thinkingLevels = [...defaultModelThinkingLevels]
   }
@@ -270,34 +255,75 @@ const fillCost = async (model: ModelDefinition) => {
     baseUrl: props.baseUrl,
   })
 
-  if (model.id.trim() !== id || !isNil(model.cost)) {
+  if (model.id.trim() !== id || !isNil(model.cost) || !meta?.cost) {
     return
   }
 
-  model.cost = meta?.cost ? { ...meta.cost } : { ...zeroModelCost }
+  model.cost = { ...meta.cost }
 }
 
 const prefillCosts = () => {
   for (const model of models.value) {
     if (model.id.trim() && isNil(model.cost)) {
-      pendingPrefill = pendingPrefill.then(() => fillCost(model))
+      enqueuePrefill(() => fillCost(model))
     }
   }
 }
+
+let active = true
+const backfilling = new WeakSet<ModelDefinition>()
+
+/** Fills prices left unknown by a lookup that timed out before the on-miss refresh completed. */
+const backfillCosts = async () => {
+  const providerId = props.providerId
+  const baseUrl = props.baseUrl
+  const pending = models.value.filter(
+    (model) => model.id.trim() && isNil(model.cost) && !backfilling.has(model),
+  )
+
+  await Promise.all(
+    pending.map(async (model) => {
+      const id = model.id.trim()
+      backfilling.add(model)
+
+      try {
+        const meta = await lookupModelMeta(id, { providerId, baseUrl })
+
+        if (!active || !meta?.cost) {
+          return
+        }
+
+        if (
+          props.providerId !== providerId ||
+          props.baseUrl !== baseUrl ||
+          !models.value.includes(model) ||
+          model.id.trim() !== id ||
+          !isNil(model.cost)
+        ) {
+          return
+        }
+
+        model.cost = { ...meta.cost }
+      } finally {
+        backfilling.delete(model)
+      }
+    }),
+  )
+}
+
+const releaseCatalog = api?.models.onCatalogUpdated(() => {
+  void backfillCosts()
+})
+
+onBeforeUnmount(() => {
+  active = false
+  releaseCatalog?.()
+})
 
 defineExpose({ flushPrefill, prefillCosts })
 
 // An empty level list means the model cannot think at all, which hides the chat's effort slider.
 const thinks = (model: ModelDefinition) => (model.thinkingLevels?.length ?? 0) > 0
-
-const setThinks = (model: ModelDefinition, value: unknown) => {
-  model.thinkingLevels = value === true ? [...defaultModelThinkingLevels] : undefined
-
-  if (value !== true) {
-    model.thinkingLevelAliases = undefined
-    model.defaultThinkingLevel = undefined
-  }
-}
 
 /** An alias for a stop the model no longer offers would contradict the level list, and the parser rejects it. */
 const keptAliases = (
@@ -326,14 +352,6 @@ const setThinkingLevels = (model: ModelDefinition, value: unknown) => {
   // Unchecking the stop a default names leaves that default unreachable, and the parser rejects it
   if (model.defaultThinkingLevel && !levels.includes(model.defaultThinkingLevel)) {
     model.defaultThinkingLevel = undefined
-  }
-}
-
-const toggleAliases = (model: ModelDefinition) => {
-  if (aliasOpen.has(model)) {
-    aliasOpen.delete(model)
-  } else {
-    aliasOpen.add(model)
   }
 }
 
@@ -372,20 +390,24 @@ const setAlias = (
 const checkedLevels = (model: ModelDefinition): string[] => [...(model.thinkingLevels ?? [])]
 
 const thinkingLevelOptions = computed(() =>
-  modelThinkingLevels.map((level: ChatThinkingLevel) => ({
+  modelThinkingLevels.map((level) => ({
     value: level,
     label: level.charAt(0).toUpperCase() + level.slice(1),
   })),
 )
 
 // `null` is what an emptied number field reports; the parser only understands absent or a count.
+const finiteNumber = (value: number | null | undefined) =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined
+
 const setLimit = (
   model: ModelDefinition,
   field: 'contextWindow' | 'maxTokens',
   value: number | null | undefined,
 ) => {
-  model[field] =
-    typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : undefined
+  const number = finiteNumber(value)
+
+  model[field] = number === undefined ? undefined : Math.max(1, Math.floor(number))
 }
 
 type CostField = {
@@ -400,34 +422,67 @@ const costFields: CostField[] = [
   { key: 'cacheWrite', label: 'settings.providers.form.costCacheWrite' },
 ]
 
-/** An absent price reads as zero, so the fields never show a blank. */
-const costOf = (model: ModelDefinition): ModelCostRates => model.cost ?? zeroModelCost
-
-/** Prices keep their decimals; a cleared or invalid field becomes the explicit zero. */
+/** Prices keep their decimals; an edit starts an absent price from zero and a cleared field is explicit zero. */
 const setCost = (
   model: ModelDefinition,
   field: keyof ModelCostRates,
   value: number | null | undefined,
 ) => {
   model.cost = {
-    ...costOf(model),
-    [field]: typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0,
+    ...(model.cost ?? zeroModelCost),
+    [field]: Math.max(0, finiteNumber(value) ?? 0),
   }
 }
 
-/** An image model answers `generate_image`, so the reply-shaping controls do not apply to it. */
-const isImageModel = (model: ModelDefinition) => model.type === 'image'
+/** Role ids in canonical order, with the default `chat` when none were stored. */
+const rolesOf = (model: ModelDefinition): ModelRole[] => {
+  const roles = modelRolesOf(model)
 
-const setImageModel = (model: ModelDefinition, value: unknown) => {
-  if (value === true) {
-    model.type = 'image'
-    delete model.contextWindow
-    delete model.maxTokens
-    delete model.thinkingLevels
-    delete model.thinkingLevelAliases
-    delete model.defaultThinkingLevel
-  } else {
-    delete model.type
+  return modelRoles.filter((role) => roles.includes(role))
+}
+
+/** The default chat-only shape stays unstored, so `roles` never holds a redundant value. */
+const storeRoles = (model: ModelDefinition, roles: readonly ModelRole[]) => {
+  const ordered = modelRoles.filter((role) => roles.includes(role))
+
+  model.roles = ordered.some((role) => role !== 'chat') ? ordered : undefined
+}
+
+const addRole = (model: ModelDefinition, role: ModelRole) => {
+  const roles = modelRolesOf(model)
+
+  if (!roles.includes(role)) {
+    storeRoles(model, [...roles, role])
+  }
+}
+
+const roleLabelKeys: Record<ModelRole, string> = {
+  chat: 'settings.providers.form.roleChat',
+  image: 'settings.providers.form.roleImage',
+  decision: 'settings.providers.form.roleDecision',
+}
+
+/** The last remaining role stays locked so a model always serves at least one purpose. */
+const roleOptionsFor = (model: ModelDefinition) => {
+  const selected = rolesOf(model)
+
+  return Object.entries(roleLabelKeys).map(([role, labelKey]) => ({
+    label: t(labelKey),
+    value: role,
+    disabled: selected.length === 1 && role === selected[0],
+  }))
+}
+
+/** PSelect multiple needs a mutable array; role order is canonical. */
+const checkedRoles = (model: ModelDefinition): string[] => [...rolesOf(model)]
+
+const setRoles = (model: ModelDefinition, value: unknown) => {
+  const selected = Array.isArray(value)
+    ? value.filter((entry): entry is ModelRole => isModelRole(entry))
+    : []
+
+  if (selected.length > 0) {
+    storeRoles(model, selected)
   }
 }
 </script>
@@ -455,13 +510,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
       </div>
     </div>
 
-    <PAlert v-if="remoteError" variant="error" class="mbs-2">{{ remoteError }}</PAlert>
-
-    <PAlert v-else-if="remoteWarning" variant="warning" class="mbs-2">
-      {{ remoteWarning }}
-    </PAlert>
-
-    <div v-for="(model, index) in models" :key="index" class="space-y-1 mbs-2">
+    <div v-for="(model, index) in models" :key="index" class="space-y-1 mbs-1">
       <div class="flex items-center gap-2">
         <PButton
           icon-only
@@ -469,7 +518,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
           :aria-label="$t('settings.providers.form.toggleLimits')"
           :aria-expanded="expanded.has(model)"
           :title="$t('settings.providers.form.toggleLimits')"
-          @click="toggleLimits(model)"
+          @click="toggleIn(expanded, model)"
         >
           <ITablerChevronRight
             class="motion-safe:transition-transform"
@@ -513,13 +562,13 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
       <div v-if="expanded.has(model)" class="grid gap-2 pt-1 sm:grid-cols-2 sm:ps-10 sm:pe-10">
         <PFormItem
           :label="$t('settings.providers.form.contextWindow')"
-          label-class="text-xs text-foreground-secondary!"
+          label-class="text-xs text-foreground-secondary"
         >
           <PInputNumber
-            :model-value="isImageModel(model) ? undefined : model.contextWindow"
+            :model-value="modelUsesTokenLimits(model) ? model.contextWindow : undefined"
             :min="1"
             :controls="false"
-            :disabled="isImageModel(model)"
+            :disabled="!modelUsesTokenLimits(model)"
             thousands
             align="left"
             @update:model-value="setLimit(model, 'contextWindow', $event)"
@@ -528,13 +577,13 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
 
         <PFormItem
           :label="$t('settings.providers.form.maxTokens')"
-          label-class="text-xs text-foreground-secondary!"
+          label-class="text-xs text-foreground-secondary"
         >
           <PInputNumber
-            :model-value="isImageModel(model) ? undefined : model.maxTokens"
+            :model-value="modelUsesTokenLimits(model) ? model.maxTokens : undefined"
             :min="1"
             :controls="false"
-            :disabled="isImageModel(model)"
+            :disabled="!modelUsesTokenLimits(model)"
             thousands
             align="left"
             @update:model-value="setLimit(model, 'maxTokens', $event)"
@@ -545,10 +594,10 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
           v-for="field in costFields"
           :key="field.key"
           :label="$t(field.label)"
-          label-class="text-xs text-foreground-secondary!"
+          label-class="text-xs text-foreground-secondary"
         >
           <PInputNumber
-            :model-value="costOf(model)[field.key]"
+            :model-value="model.cost?.[field.key]"
             :min="0"
             :step="0.0001"
             :controls="false"
@@ -558,37 +607,28 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
         </PFormItem>
 
         <PFormItem
-          :label="$t('settings.providers.form.modelParams')"
-          label-class="text-xs text-foreground-secondary!"
+          :label="$t('settings.providers.form.modelRoles')"
+          label-class="text-xs text-foreground-secondary"
         >
-          <div class="flex flex-wrap items-center min-h-8 gap-x-4 gap-y-2">
-            <PSwitch
-              :model-value="isImageModel(model)"
-              :aria-label="$t('settings.providers.form.imageModel')"
-              :active-label="$t('settings.providers.form.imageModel')"
-              @change="setImageModel(model, $event)"
-            />
-
-            <PSwitch
-              v-if="!isImageModel(model)"
-              :model-value="thinks(model)"
-              :aria-label="$t('settings.providers.form.thinking')"
-              :active-label="$t('settings.providers.form.thinking')"
-              @change="setThinks(model, $event)"
-            />
-          </div>
+          <PSelect
+            class="w-full"
+            multiple
+            :model-value="checkedRoles(model)"
+            :options="roleOptionsFor(model)"
+            :placeholder="$t('settings.providers.form.modelRolesPlaceholder')"
+            :aria-label="$t('settings.providers.form.modelRoles')"
+            @update:model-value="setRoles(model, $event)"
+          />
         </PFormItem>
 
         <PFormItem
-          v-if="!isImageModel(model)"
           :label="$t('settings.providers.form.thinkingLevel')"
-          label-class="text-xs text-foreground-secondary!"
+          label-class="text-xs text-foreground-secondary"
         >
           <div class="flex min-w-0 items-center gap-1">
             <PSelect
               class="min-w-0 flex-1"
               multiple
-              :disabled="!thinks(model)"
               :model-value="checkedLevels(model)"
               :options="thinkingLevelOptions"
               :placeholder="$t('settings.providers.form.thinkingLevels')"
@@ -602,7 +642,7 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
               :model-value="aliasOpen.has(model)"
               :aria-label="$t('settings.providers.form.thinkingAlias')"
               :title="$t('settings.providers.form.thinkingAlias')"
-              @update:model-value="toggleAliases(model)"
+              @update:model-value="toggleIn(aliasOpen, model)"
             >
               <ITablerSettings />
             </PToggleButton>
@@ -641,6 +681,6 @@ const setImageModel = (model: ModelDefinition, value: unknown) => {
       </div>
     </div>
 
-    <div v-if="!models.length" class="provider-model-placeholder h-10" aria-hidden="true" />
+    <div v-if="!models.length" class="provider-model-placeholder h-9" aria-hidden="true" />
   </div>
 </template>

@@ -19,9 +19,10 @@ import { McpOAuthAuthorizationRequiredError } from '@earendil-works/pi-mcp/oauth
 import { app, ipcMain } from 'electron'
 import { backoffRetry } from 'pxd/utils/backoff-retry'
 import { AppError } from '../../../shared/core/app-error.js'
-import { isRecord, messageOf } from '../../../shared/core/guards.js'
+import { isRecord, messageOf, stringOf } from '../../../shared/core/guards.js'
 import { redactSecrets } from '../../../shared/core/redact.js'
 import { capMiddleText, truncateText } from '../../../shared/core/text.js'
+import { withTimeout } from '../../../shared/core/timeout.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import {
   mcpToolName,
@@ -132,23 +133,6 @@ export const snapshot = (): McpState => {
   }
 }
 
-const withTimeout = async <T>(task: Promise<T>, ms: number, label: string): Promise<T> => {
-  let timer: NodeJS.Timeout | undefined
-
-  // The loser of the race keeps running; its rejection must not surface as unhandled
-  void task.catch(() => undefined)
-
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new AppError('mcp.connection.timeout', { label, ms })), ms)
-  })
-
-  try {
-    return await Promise.race([task, timeout])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 const failureText = (cause: unknown, tail: readonly string[]) => {
   const message = redactSecrets(messageOf(cause))
 
@@ -168,12 +152,6 @@ const transportOf = (server: McpServer, tail: string[]): McpTransport => {
       ...(server.headers ? { headers: server.headers } : {}),
       authProvider: silentProvider(server.id, server.url),
     })
-  }
-
-  // A configuration file may name any transport; saying which one is missing beats a spawn error
-  // about an empty command
-  if (server.type !== 'stdio') {
-    throw new AppError('mcp.server.transportUnsupported')
   }
 
   return new StdioTransport({
@@ -209,7 +187,11 @@ const open = async (server: McpServer, tail: string[]) => {
   })
 
   try {
-    await withTimeout(client.connect(transport), connectTimeoutMs, 'connect')
+    await withTimeout(
+      client.connect(transport),
+      connectTimeoutMs,
+      () => new AppError('mcp.connection.timeout', { label: 'connect', ms: connectTimeoutMs }),
+    )
   } catch (error) {
     // A half-open transport would keep the child process alive after a failed handshake
     await client.close().catch(() => undefined)
@@ -218,7 +200,11 @@ const open = async (server: McpServer, tail: string[]) => {
   }
 
   try {
-    const listed = await withTimeout(client.listTools(), connectTimeoutMs, 'tools/list')
+    const listed = await withTimeout(
+      client.listTools(),
+      connectTimeoutMs,
+      () => new AppError('mcp.connection.timeout', { label: 'tools/list', ms: connectTimeoutMs }),
+    )
 
     return { client, tools: toolEntries(server.id, listed) }
   } catch (error) {
@@ -413,8 +399,6 @@ const capOutput = (text: string) =>
  * MCP content is richer than a tool result: audio, resource links and embedded resources are
  * flattened to text, and a long block is cut so one call cannot flood the conversation.
  */
-const textOf = (value: unknown) => (typeof value === 'string' ? value : '')
-
 const contentOf = (blocks: readonly { type: string; [key: string]: unknown }[]) => {
   const content: AgentToolResult<unknown>['content'] = []
 
@@ -431,18 +415,18 @@ const contentOf = (blocks: readonly { type: string; [key: string]: unknown }[]) 
       content.push({
         type: 'image',
         data: block.data,
-        mimeType: textOf(block.mimeType) || 'image/png',
+        mimeType: stringOf(block.mimeType) || 'image/png',
       })
       continue
     }
 
     if (block.type === 'resource' && isRecord(block.resource)) {
       const resource = block.resource
-      const text = textOf(resource.text)
+      const text = stringOf(resource.text)
 
       content.push({
         type: 'text',
-        text: text ? capOutput(text) : `[resource: ${textOf(resource.uri)}]`,
+        text: text ? capOutput(text) : `[resource: ${stringOf(resource.uri) ?? ''}]`,
       })
       continue
     }
@@ -450,7 +434,7 @@ const contentOf = (blocks: readonly { type: string; [key: string]: unknown }[]) 
     if (block.type === 'resource_link') {
       content.push({
         type: 'text',
-        text: `[link: ${textOf(block.name) || textOf(block.uri)} ${textOf(block.uri)}]`,
+        text: `[link: ${stringOf(block.name) ?? stringOf(block.uri) ?? ''} ${stringOf(block.uri) ?? ''}]`,
       })
       continue
     }

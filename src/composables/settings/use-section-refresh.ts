@@ -1,26 +1,28 @@
 import { onMounted, shallowRef, watch } from 'vue'
-
-type Run = (action: () => Promise<void>) => Promise<boolean>
+import { errorText } from '../../i18n/errors.js'
 
 /**
- * The load cycle every source section runs: on mount, and again whenever `deps` changes. `deps` is
- * compared through its JSON form, so a section lists its dependencies in one place.
+ * The load cycle every source section runs: on mount, and again whenever `deps` changes. A read
+ * failure stays in `error` so an empty list is explained; `deps` is compared through its JSON form.
  */
-export const useSectionRefresh = (
-  run: Run,
-  deps: () => readonly unknown[],
-  load: () => Promise<void>,
-) => {
+export const useSectionRefresh = (deps: () => readonly unknown[], load: () => Promise<void>) => {
   // The empty state waits for the first answer: a list that has not been read yet is not empty
   const loading = shallowRef(true)
+  const error = shallowRef('')
 
   const refresh = async () => {
-    await run(load)
-    loading.value = false
+    try {
+      await load()
+      error.value = ''
+    } catch (cause) {
+      error.value = errorText(cause)
+    } finally {
+      loading.value = false
+    }
   }
 
   onMounted(refresh)
   watch(() => JSON.stringify(deps()), refresh)
 
-  return { loading, refresh }
+  return { loading, error, refresh }
 }

@@ -169,7 +169,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
   <!-- A hook is a shell command or a prompt that runs on its own, so no field here is a preference -->
   <div class="space-y-3" :data-agent-confirm="t('settings.hooks.form.confirm')">
     <div class="grid gap-2 sm:grid-cols-2">
-      <PFormItem :label="t(label('event'))" label-class="text-xs font-medium text-foreground">
+      <PFormItem :label="t(label('event'))" label-class="text-xs font-medium">
         <PSelect
           class="w-full"
           position="bottom-end"
@@ -180,10 +180,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
         />
       </PFormItem>
 
-      <PFormItem
-        :label="fieldLabel('group.matcher')"
-        label-class="text-xs font-medium text-foreground"
-      >
+      <PFormItem :label="fieldLabel('group.matcher')" label-class="text-xs font-medium">
         <PInput
           v-model="model.group.matcher"
           class="w-full"
@@ -220,7 +217,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
             v-if="handler.type === 'command'"
             required
             :label="fieldLabel('command.command')"
-            label-class="text-xs font-medium text-foreground"
+            label-class="text-xs font-medium"
           >
             <PInput
               v-model="handler.command"
@@ -233,7 +230,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
             v-if="handler.type === 'http'"
             required
             :label="fieldLabel('http.url')"
-            label-class="text-xs font-medium text-foreground"
+            label-class="text-xs font-medium"
           >
             <PInput v-model="handler.url" class="w-full" :aria-label="fieldLabel('http.url')" />
           </PFormItem>
@@ -242,7 +239,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
             <PFormItem
               required
               :label="fieldLabel('mcp_tool.server')"
-              label-class="text-xs font-medium text-foreground"
+              label-class="text-xs font-medium"
             >
               <PInput
                 v-model="handler.server"
@@ -254,7 +251,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
             <PFormItem
               required
               :label="fieldLabel('mcp_tool.tool')"
-              label-class="text-xs font-medium text-foreground"
+              label-class="text-xs font-medium"
             >
               <PInput
                 v-model="handler.tool"
@@ -267,7 +264,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
           <PFormItem
             v-if="handler.type === 'prompt' || handler.type === 'agent'"
             :label="fieldLabel('model.model')"
-            label-class="text-xs font-medium text-foreground"
+            label-class="text-xs font-medium"
           >
             <PInput
               v-model="handler.model"
@@ -276,17 +273,11 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
             />
           </PFormItem>
 
-          <PFormItem
-            :label="fieldLabel('common.if')"
-            label-class="text-xs font-medium text-foreground"
-          >
+          <PFormItem :label="fieldLabel('common.if')" label-class="text-xs font-medium">
             <PInput v-model="handler.if" class="w-full" :aria-label="fieldLabel('common.if')" />
           </PFormItem>
 
-          <PFormItem
-            :label="fieldLabel('common.timeout')"
-            label-class="text-xs font-medium text-foreground"
-          >
+          <PFormItem :label="fieldLabel('common.timeout')" label-class="text-xs font-medium">
             <PInputNumber
               :model-value="handler.timeout"
               :min="0"
@@ -298,10 +289,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
             />
           </PFormItem>
 
-          <PFormItem
-            :label="fieldLabel('common.statusMessage')"
-            label-class="text-xs font-medium text-foreground"
-          >
+          <PFormItem :label="fieldLabel('common.statusMessage')" label-class="text-xs font-medium">
             <PInput
               v-model="handler.statusMessage"
               class="w-full"
@@ -309,10 +297,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
             />
           </PFormItem>
 
-          <PFormItem
-            :label="fieldLabel('common.onFailure')"
-            label-class="text-xs font-medium text-foreground"
-          >
+          <PFormItem :label="fieldLabel('common.onFailure')" label-class="text-xs font-medium">
             <PSelect
               class="w-full"
               position="bottom-end"
@@ -326,7 +311,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
           <PFormItem
             v-if="handler.type === 'command'"
             :label="fieldLabel('command.shell')"
-            label-class="text-xs font-medium text-foreground"
+            label-class="text-xs font-medium"
           >
             <PSelect
               class="w-full"
@@ -370,7 +355,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
           <PFormItem
             v-if="handler.type === 'command'"
             :label="fieldLabel('command.args')"
-            label-class="text-xs font-medium text-foreground"
+            label-class="text-xs font-medium"
           >
             <PTextarea
               :model-value="linesOf(handler.args)"
@@ -383,7 +368,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
           <PFormItem
             v-if="handler.type === 'http'"
             :label="fieldLabel('http.headers')"
-            label-class="text-xs font-medium text-foreground"
+            label-class="text-xs font-medium"
           >
             <PTextarea
               :model-value="headersOf(handler)"
@@ -397,7 +382,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
           <PFormItem
             v-if="handler.type === 'http'"
             :label="fieldLabel('http.allowedEnvVars')"
-            label-class="text-xs font-medium text-foreground"
+            label-class="text-xs font-medium"
           >
             <PTextarea
               :model-value="linesOf(handler.allowedEnvVars)"
@@ -410,7 +395,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
           <PFormItem
             v-if="handler.type === 'mcp_tool'"
             :label="fieldLabel('mcp_tool.input')"
-            label-class="text-xs font-medium text-foreground"
+            label-class="text-xs font-medium"
           >
             <PTextarea
               :model-value="inputOf(handler)"
@@ -424,7 +409,7 @@ const setShell = (handler: CommonHookHandler, value: unknown) => {
             v-if="handler.type === 'prompt' || handler.type === 'agent'"
             required
             :label="fieldLabel('model.prompt')"
-            label-class="text-xs font-medium text-foreground"
+            label-class="text-xs font-medium"
           >
             <PTextarea
               v-model="handler.prompt"

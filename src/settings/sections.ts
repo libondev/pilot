@@ -19,6 +19,22 @@ export type SettingsSection = (typeof settingsSections)[number]
 export const isSettingsSection = (value: unknown): value is SettingsSection =>
   settingsSections.includes(value as SettingsSection)
 
+const sectionTitleKeys: Record<SettingsSection, string> = {
+  general: 'settings.sections.general.title',
+  appearance: 'settings.sections.appearance.title',
+  agents: 'settings.sections.agents.title',
+  mcp: 'settings.sections.mcp.title',
+  tools: 'settings.sections.tools.title',
+  instructions: 'settings.sections.instructions.title',
+  skills: 'settings.sections.skills.title',
+  commands: 'settings.sections.commands.title',
+  hooks: 'settings.sections.hooks.title',
+  providers: 'settings.providers.title',
+  about: 'settings.sections.about.title',
+}
+
+export const sectionTitleKeyOf = (section: SettingsSection) => sectionTitleKeys[section]
+
 // Fixed rows a section's page renders, as their label keys; list pages (mcp, instructions, skills,
 // commands, providers) show data-driven rows only, so they carry no static entries.
 export const settingsSectionEntries: Partial<Record<SettingsSection, readonly string[]>> = {
@@ -40,7 +56,9 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
     'settings.tools.autoTitles.label',
     'settings.tools.followUpSuggestions.label',
     'settings.tools.subagentModel.label',
+    'settings.tools.subagentEffort.label',
     'settings.tools.advisorModel.label',
+    'settings.tools.advisorEffort.label',
     'settings.tools.imageModel.label',
     'settings.tools.limitsEnabled.label',
     'settings.tools.maxRounds.label',

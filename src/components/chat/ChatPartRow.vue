@@ -1,14 +1,13 @@
 <script setup lang="ts">
-import type { ChatApprovalDecision, ChatPart } from '../../../shared/chat/chat.js'
-import PCodeBlock from 'pxd/components/code-block'
+import type { ChatApprovalDecision, ChatPart, ChatToolPart } from '../../../shared/chat/chat.js'
 import { computed, shallowRef } from 'vue'
 import ITablerBrain from '~icons/tabler/brain'
 import { codemodeName } from '../../../shared/tools/codemode.js'
 import { pictureToolOf } from '../../../shared/tools/generate-image.js'
 import { workerName } from '../../../shared/tools/worker.js'
+import { useConnectionDisplay } from '../../composables/use-connection-display.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
-import { prettyJson } from '../../utils/code-output.js'
 import ChatGeneratedImage from './ChatGeneratedImage.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 import ChatNestedCalls from './ChatNestedCalls.vue'
@@ -29,6 +28,7 @@ const { t } = useI18n()
 const chat = useChatSessionContext()
 
 const toolLabel = useToolLabel()
+const { environmentText } = useConnectionDisplay()
 
 const thinkingTitle = computed(() => (props.live ? t('chat.thinking') : t('chat.thought')))
 
@@ -43,10 +43,35 @@ const headingOf = (part: ChatPart) => {
   return skill ? t('chat.skillCall', { name: skill }) : toolLabel(part.name)
 }
 
+const toolEnvironment = computed(() =>
+  props.part.type === 'tool' ? props.part.environment : undefined,
+)
+
 const toolHeading = computed(() => headingOf(props.part))
 
+/** A bash card shows its command line instead of the raw JSON arguments. */
+const commandOf = (part: ChatToolPart) => {
+  try {
+    const parsed: unknown = JSON.parse(part.input)
+
+    if (parsed && typeof parsed === 'object' && 'command' in parsed) {
+      const command = (parsed as { command?: unknown }).command
+
+      if (typeof command === 'string') {
+        return command
+      }
+    }
+  } catch {
+    // Not JSON; show the stored text as it is
+  }
+
+  return part.input
+}
+
+const toolCommand = computed(() => (props.part.type === 'tool' ? commandOf(props.part) : ''))
+
 /** The ask the run is holding; the card renders in the tool part it names. */
-const approval = computed(() => chat.approval.value)
+const approval = computed(() => (props.streaming ? chat.approval.value : undefined))
 
 /** This row is the card, not the call: the answer arrives before the call has an output. */
 const pendingApproval = computed(() => heldForApproval(props.part, approval.value, props.streaming))
@@ -58,12 +83,6 @@ const approvalTitle = computed(() =>
         via: toolLabel(approval.value.via),
       })
     : t('chat.approval.title'),
-)
-
-const outputCode = computed(() =>
-  props.part.type === 'tool'
-    ? prettyJson(props.part.output ?? '')
-    : { text: '', language: undefined },
 )
 
 const noticeText = (part: NoticePart) => {
@@ -126,14 +145,29 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
     :aria-label="approvalTitle"
     :heading="approvalTitle"
     :description="t(`chat.approval.reasons.${approval!.reason}`)"
-    :command="approval!.command"
     :variant="approval!.reason === 'dangerous' ? 'error' : 'warning'"
     :loading="answering"
     :rememberable="approval!.rememberable"
     :remember-label="t('chat.approval.always')"
     :data-agent-confirm="t('chat.approval.confirm')"
     @decide="onDecide"
-  />
+  >
+    <div class="flex flex-col gap-2">
+      <div
+        v-if="toolEnvironment"
+        class="flex min-w-0 items-center gap-1.5 text-xs text-foreground-secondary"
+      >
+        <PTag size="sm" variant="blue-subtle">{{ environmentText(toolEnvironment) }}</PTag>
+        <span class="min-w-0 truncate font-mono" :title="toolEnvironment.cwd">
+          {{ toolEnvironment.cwd }}
+        </span>
+      </div>
+
+      <pre
+        class="m-0 overflow-x-auto rounded-lg border border-gray-alpha-300 bg-gray-200 p-3 font-mono text-xs leading-tight whitespace-pre-wrap break-words"
+        >{{ approval!.command.join('\n') }}</pre>
+    </div>
+  </PApprovalCard>
 
   <template v-else-if="part.type === 'tool'">
     <ChatGeneratedImage
@@ -149,6 +183,33 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
       :streaming="streaming"
     />
 
+    <template v-else-if="toolEnvironment">
+      <PToolCall
+        variant="simple"
+        :heading="toolHeading"
+        :status="toolStatus(part, streaming)"
+        :input="part.input"
+        :output="part.output"
+        :expand="false"
+      >
+        <template #input>
+          <div class="flex flex-col gap-2">
+            <pre
+              class="m-0 whitespace-pre-wrap break-words rounded-lg border bg-background-200 p-3 font-mono text-xs leading-tight"
+            >
+$ {{ toolCommand }}</pre>
+
+            <div class="flex min-w-0 items-center gap-1.5 text-xs text-foreground-secondary">
+              <PTag size="sm" variant="blue-subtle">{{ environmentText(toolEnvironment) }}</PTag>
+              <span class="min-w-0 truncate font-mono" :title="toolEnvironment.cwd">
+                {{ toolEnvironment.cwd }}
+              </span>
+            </div>
+          </div>
+        </template>
+      </PToolCall>
+    </template>
+
     <PToolCall
       v-else
       variant="simple"
@@ -157,11 +218,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
       :input="part.input"
       :output="part.output"
       :expand="false"
-    >
-      <template v-if="part.output" #output>
-        <PCodeBlock :content="outputCode.text" :language="outputCode.language" copy-btn="hidden" />
-      </template>
-    </PToolCall>
+    />
   </template>
 
   <p v-else-if="part.type === 'notice'" class="text-sm text-foreground-secondary">

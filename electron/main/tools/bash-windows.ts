@@ -22,12 +22,7 @@ import { withSystemProxy } from './proxy-env.js'
 /** Resolved once: the probes hit the disk and PATH. */
 let cachedShell: ShellConfig | null | undefined
 
-/** Null when no bash is found, so pi's own exec reports the paths it searched. */
-export const windowsShellConfig = (): ShellConfig | null => {
-  if (!isWindows) {
-    return null
-  }
-
+const shellConfig = (): ShellConfig | null => {
   if (cachedShell === undefined) {
     try {
       cachedShell = getShellConfig()
@@ -39,25 +34,8 @@ export const windowsShellConfig = (): ShellConfig | null => {
   return cachedShell
 }
 
-let cachedNonWindows: ShellConfig | null | undefined
-
-const shellConfigOf = (): ShellConfig | null => {
-  const windows = windowsShellConfig()
-
-  if (windows !== null) {
-    return windows
-  }
-
-  if (cachedNonWindows === undefined) {
-    try {
-      cachedNonWindows = getShellConfig()
-    } catch {
-      cachedNonWindows = null
-    }
-  }
-
-  return cachedNonWindows
-}
+/** Null when no bash is found, so pi's own exec reports the paths it searched. */
+export const windowsShellConfig = (): ShellConfig | null => (isWindows ? shellConfig() : null)
 
 const codePagePrefix = 'chcp.com 65001 >/dev/null 2>&1'
 
@@ -87,7 +65,7 @@ export type BashSpawn = {
 
 /** The shell, argv and environment one bash command runs with, shared by pi's sync tool and a background process. */
 export const bashSpawnOf = (command: string, env: Record<string, string>): BashSpawn => {
-  const config = shellConfigOf()
+  const config = shellConfig()
 
   if (!config) {
     throw new Error('No shell is available to run bash commands.')

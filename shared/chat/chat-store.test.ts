@@ -1,17 +1,30 @@
-import type { ChatUsage } from './chat.js'
+import type { ChatPart, ChatUsage } from './chat.js'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import process from 'node:process'
 import { afterAll, expect, it } from 'vite-plus/test'
+import { AppError } from '../core/app-error.js'
 import { setDataDirForTest } from '../storage/json-file.js'
 
 const home = mkdtempSync(join(tmpdir(), 'pilot-chat-store-'))
+const owner = 'test-instance'
 setDataDirForTest(home)
 
 const { readDraftImages, writeDraftImages } = await import('./draft-images.js')
 const { chatDatabase, closeChatDatabase } = await import('./chat-db.js')
-const { defaultChatContainerId } = await import('./chat.js')
+const { chatHistoryPageChars, defaultChatContainerId } = await import('./chat.js')
+const { switchReplyVariant } = await import('./chat-variant-store.js')
+const { updateSessionCompaction } = await import('./chat-compaction-store.js')
+const {
+  assertSessionIdle,
+  heartbeatInstance,
+  recoverInterruptedRuns,
+  registerInstance,
+  unregisterInstance,
+} = await import('./chat-lease.js')
 const {
   addChatContainer,
   clearSessionFrozenContext,
@@ -26,13 +39,16 @@ const {
   autoTitleChatSession,
   beginRegenerateRun,
   beginContinueRun,
+  beginRun,
   duplicateSession,
-  switchReplyVariant,
   finishRun,
   pruneChatDrafts,
   listChatSessions,
   readChatDraft,
+  readChatMessagesBefore,
   readChatSession,
+  readChatSessionView,
+  readChatToolCalls,
   listChatUsageRows,
   readMessageImage,
   readReplyTranscript,
@@ -45,7 +61,6 @@ const {
   saveReplyParts,
   saveReplyTranscript,
   startSession,
-  updateSessionCompaction,
 } = await import('./chat-store.js')
 
 afterAll(() => {
@@ -64,6 +79,7 @@ const start = () => {
     effort: 'off',
     prompt: 'Fix the login redirect',
     runId: randomUUID(),
+    owner,
     replyId: randomUUID(),
   })
 
@@ -81,16 +97,100 @@ const usageSession = (usage: ChatUsage) => {
     effort: 'off',
     prompt: 'Hello',
     runId,
+    owner,
     replyId,
   })
   finishRun({
     runId,
+    owner,
     outcome: 'done',
     parts: [{ id: randomUUID(), type: 'text', text: 'Hello' }],
     usage,
   })
   return { id, replyId }
 }
+
+it('pages finished messages older than the loaded window', () => {
+  const { id } = usageSession({
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 2,
+  })
+  const insert = chatDatabase().prepare(
+    `insert into messages (id, session_id, seq, role, created_at, parts)
+     values (?, ?, ?, 'user', ?, ?)`,
+  )
+  const fill = 'x'.repeat(chatHistoryPageChars + 10)
+
+  for (const [seq, text] of [
+    [3, fill],
+    [4, fill],
+  ] as const) {
+    const parts: ChatPart[] = [{ id: randomUUID(), type: 'text', text }]
+
+    if (seq === 4) {
+      parts.push({ id: randomUUID(), type: 'tool', name: 'read', input: '{}' })
+    }
+
+    insert.run(randomUUID(), id, seq, new Date().toISOString(), JSON.stringify(parts))
+  }
+
+  const newest = readChatMessagesBefore(id, 5)
+  expect(newest.messages.map((message) => message.seq)).toEqual([4])
+  expect(newest.hasEarlier).toBe(true)
+
+  const middle = readChatMessagesBefore(id, 4)
+  expect(middle.messages.map((message) => message.seq)).toEqual([3])
+  expect(middle.hasEarlier).toBe(true)
+
+  const first = readChatMessagesBefore(id, 3)
+  expect(first.messages.map((message) => message.seq)).toEqual([1, 2])
+  expect(first.hasEarlier).toBe(false)
+  expect(readChatMessagesBefore(id, 1)).toEqual({ messages: [], hasEarlier: false })
+
+  const view = readChatSessionView(id)
+  expect(view?.history.entries.map((entry) => entry.seq)).toEqual([1, 2, 3, 4])
+  expect(view?.history.hasEarlier).toBe(true)
+  expect(view?.session.messages.map((message) => message.seq)).toEqual([4])
+  expect(readChatToolCalls(id)).toBe(1)
+
+  const prompts = view?.history.entries.filter((entry) => entry.role === 'user')
+  expect(prompts?.map((entry) => entry.prompt?.images)).toEqual([0, 0, 0])
+  expect(prompts?.[0].prompt?.text).toBe('Hello')
+  expect(prompts?.[1].prompt?.text).toBe(`${'x'.repeat(120)}…`)
+})
+
+it('keeps enough messages in a page when folded tool output is large', () => {
+  const { id } = usageSession({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 })
+  const insert = chatDatabase().prepare(
+    `insert into messages (id, session_id, seq, role, created_at, parts)
+     values (?, ?, ?, ?, ?, ?)`,
+  )
+  const heavy = JSON.stringify([
+    { id: 't', type: 'text', text: 'ok' },
+    { id: 'o', type: 'tool', name: 'bash', input: '{}', output: 'x'.repeat(200_000) },
+  ])
+  const question = JSON.stringify([{ id: 'u', type: 'text', text: 'next' }])
+
+  for (const seq of [3, 4, 5, 6]) {
+    const role = seq % 2 === 1 ? 'user' : 'assistant'
+
+    insert.run(
+      randomUUID(),
+      id,
+      seq,
+      role,
+      new Date().toISOString(),
+      role === 'user' ? question : heavy,
+    )
+  }
+
+  const view = readChatSessionView(id)
+  expect(view?.session.messages.map((message) => message.seq)).toEqual([1, 2, 3, 4, 5, 6])
+  expect(view?.history.hasEarlier).toBe(false)
+})
 
 it('prices replies from their complete totals', () => {
   const usage = { input: 10, output: 5, cacheRead: 3, cacheWrite: 2, totalTokens: 20 }
@@ -120,9 +220,10 @@ it('counts every generated answer once across switches and excludes inherited ve
   const { id, replyId } = usageSession(first)
   const regenerate = (sessionId: string) => {
     const runId = randomUUID()
-    beginRegenerateRun({ sessionId, runId })
+    beginRegenerateRun({ sessionId, runId, owner })
     finishRun({
       runId,
+      owner,
       outcome: 'done',
       usage: { ...second, totals: second },
       parts: [{ type: 'text', text: 'Again', id: randomUUID() }],
@@ -137,10 +238,11 @@ it('counts every generated answer once across switches and excludes inherited ve
   expect(inputs()).toEqual([10, 100])
   switchReplyVariant({ sessionId: id, messageId: replyId, direction: -1 })
   expect(inputs()).toEqual([10, 100])
-  const fork = duplicateSession({ sourceId: id, newId: randomUUID() })
+  const { id: fork, origins } = duplicateSession({ sourceId: id, newId: randomUUID() })
   expect(usageFor(fork)).toEqual([])
   const copied = readChatSession(fork)!.messages.at(-1)!
   expect(copied.usage?.input).toBe(100)
+  expect(origins.get(copied.id)).toBe(readChatSession(id)!.messages.at(-1)!.id)
   switchReplyVariant({ sessionId: fork, messageId: copied.id, direction: 1 })
   expect(usageFor(fork)).toEqual([])
   regenerate(fork)
@@ -151,12 +253,13 @@ it('counts every generated answer once across switches and excludes inherited ve
 it('bills only new requests when continuing or redrawing a copied reply', () => {
   const first = { input: 100, output: 20, cacheRead: 4, cacheWrite: 3, totalTokens: 127 }
   const { id } = usageSession({ ...first, totals: { ...first, requests: [first] } })
-  const fork = duplicateSession({ sourceId: id, newId: randomUUID() })
+  const { id: fork } = duplicateSession({ sourceId: id, newId: randomUUID() })
   const runId = randomUUID()
-  const { replyId } = beginContinueRun({ sessionId: fork, runId })
+  const { replyId } = beginContinueRun({ sessionId: fork, runId, owner })
   const next = { input: 12, output: 5, cacheRead: 3, cacheWrite: 1, totalTokens: 21 }
   finishRun({
     runId,
+    owner,
     outcome: 'done',
     parts: [{ type: 'text', text: 'Continued', id: randomUUID() }],
     usage: {
@@ -175,7 +278,7 @@ it('bills only new requests when continuing or redrawing a copied reply', () => 
       requests: [next, redraw],
     },
   ])
-  const nested = duplicateSession({ sourceId: fork, newId: randomUUID() })
+  const { id: nested } = duplicateSession({ sourceId: fork, newId: randomUUID() })
   expect(usageFor(nested)).toEqual([])
 })
 
@@ -190,6 +293,7 @@ it('replaces a generated picture everywhere it is referenced', () => {
     effort: 'off',
     prompt: 'Draw a cat',
     runId,
+    owner,
     replyId,
   })
 
@@ -260,10 +364,12 @@ it('adds a regeneration to the reply its picture belongs to', () => {
     effort: 'off',
     prompt: 'Draw a cat',
     runId,
+    owner,
     replyId,
   })
   finishRun({
     runId,
+    owner,
     outcome: 'done',
     read: true,
     parts: [{ id: randomUUID(), type: 'text', text: 'Generated 1 image.' }],
@@ -332,8 +438,13 @@ it('round-trips a summary chain and refuses to move the point back', () => {
   const id = start()
   const chain = {
     segments: [
-      { summary: 'Earliest facts.', coveredSeq: 2, createdAt: '2026-01-01T00:00:00.000Z' },
-      { summary: 'Later work.', coveredSeq: 4, createdAt: '2026-01-02T00:00:00.000Z' },
+      {
+        summary: 'Earliest facts.',
+        coveredSeq: 2,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        tools: [],
+      },
+      { summary: 'Later work.', coveredSeq: 4, createdAt: '2026-01-02T00:00:00.000Z', tools: [] },
     ],
     compactedSeq: 4,
     compactedAt: '2026-01-02T00:00:00.000Z',
@@ -352,16 +463,26 @@ it('keeps workspace roots in the database and refuses to drop the last one', () 
   const container = addChatContainer({
     kind: 'workspace',
     name: 'Test workspace',
-    roots: [{ path: join(home, 'one'), name: null }],
+    roots: [{ id: 'one', connectionId: 'local', path: join(home, 'one'), name: null }],
     file: join(home, 'test.code-workspace'),
   })
 
-  const added = addChatContainerRoot(container.id, { path: join(home, 'two'), name: null })
+  const added = addChatContainerRoot(container.id, {
+    id: 'two',
+    connectionId: 'local',
+    path: join(home, 'two'),
+    name: null,
+  })
 
   expect(added.roots.map((root) => root.path)).toEqual([join(home, 'one'), join(home, 'two')])
   // A folder already listed is not duplicated
   expect(
-    addChatContainerRoot(container.id, { path: join(home, 'two'), name: null }).roots,
+    addChatContainerRoot(container.id, {
+      id: 'two',
+      connectionId: 'local',
+      path: join(home, 'two'),
+      name: null,
+    }).roots,
   ).toHaveLength(2)
 
   const removed = removeChatContainerRoot(container.id, 0)
@@ -379,7 +500,7 @@ it('refills the roots of a workspace file stored with none when it is imported a
   const filled = addChatContainer({
     kind: 'workspace',
     name: 'Reimport',
-    roots: [{ path: join(home, 'one'), name: null }],
+    roots: [{ id: 'one', connectionId: 'local', path: join(home, 'one'), name: null }],
     file,
   })
 
@@ -392,7 +513,9 @@ it('moves a stored draft to the workspace it was saved under last', () => {
   const container = addChatContainer({
     kind: 'folder',
     name: 'Draft target',
-    roots: [{ path: join(home, 'draft-target'), name: null }],
+    roots: [
+      { id: 'draft-target', connectionId: 'local', path: join(home, 'draft-target'), name: null },
+    ],
     file: null,
   })
 
@@ -459,4 +582,246 @@ it('keeps old attachments while a draft is active and prunes abandoned images', 
 
   expect(await readDraftImages(active)).toEqual([image])
   expect(await readDraftImages(abandoned)).toEqual([])
+})
+
+// --- instances sharing the database -----------------------------------------------------------------
+
+const startWith = (runOwner: string) => {
+  const id = randomUUID()
+  const runId = randomUUID()
+  const replyId = randomUUID()
+
+  startSession({
+    id,
+    containerId: defaultChatContainerId,
+    model: { providerId: 'test', modelId: 'test' },
+    effort: 'off',
+    prompt: 'Draw a cat',
+    runId,
+    owner: runOwner,
+    replyId,
+  })
+
+  return { id, runId, replyId }
+}
+
+const replyRow = (messageId: string) =>
+  chatDatabase()
+    .prepare('select finished, interrupted from messages where id = ?')
+    .get(messageId) as { finished: number; interrupted: number } | undefined
+
+const leaseRow = (runId: string) =>
+  chatDatabase().prepare('select owner, ended_at from runs where id = ?').get(runId) as
+    | { owner: string; ended_at: string | null }
+    | undefined
+
+const errorOf = (work: () => unknown) => {
+  try {
+    work()
+
+    return undefined
+  } catch (error) {
+    return error
+  }
+}
+
+it('leaves a live instance’s run alone when another instance recovers at startup', () => {
+  const live = randomUUID()
+  const other = randomUUID()
+  registerInstance(live, process.pid)
+  registerInstance(other, process.pid)
+
+  try {
+    const { id, runId, replyId } = startWith(live)
+
+    expect(recoverInterruptedRuns()).not.toContain(id)
+    expect(replyRow(replyId)).toEqual({ finished: 0, interrupted: 0 })
+    expect(leaseRow(runId)).toEqual({ owner: live, ended_at: null })
+  } finally {
+    unregisterInstance(live)
+    unregisterInstance(other)
+  }
+})
+
+it('recovers an open run whose owner has exited, stopped heartbeating, or was never registered', () => {
+  const crashed = startWith(randomUUID())
+
+  expect(recoverInterruptedRuns()).toContain(crashed.id)
+  expect(replyRow(crashed.replyId)).toEqual({ finished: 1, interrupted: 1 })
+  expect(leaseRow(crashed.runId)).toBeUndefined()
+
+  const exited = randomUUID()
+  const child = spawnSync(process.execPath, ['-e', '0'])
+  registerInstance(exited, child.pid ?? 0)
+  const exitedRun = startWith(exited)
+
+  expect(recoverInterruptedRuns()).toContain(exitedRun.id)
+  expect(replyRow(exitedRun.replyId)).toEqual({ finished: 1, interrupted: 1 })
+
+  const stalled = randomUUID()
+  registerInstance(stalled, process.pid)
+  try {
+    const run = startWith(stalled)
+    chatDatabase()
+      .prepare('update instances set heartbeat_at = ? where id = ?')
+      .run(new Date(Date.now() - 10 * 60 * 1000).toISOString(), stalled)
+
+    expect(recoverInterruptedRuns()).toContain(run.id)
+    expect(replyRow(run.replyId)).toEqual({ finished: 1, interrupted: 1 })
+    expect(leaseRow(run.runId)).toBeUndefined()
+  } finally {
+    unregisterInstance(stalled)
+  }
+})
+
+it('refuses a prompt, rollback or context refresh while another instance runs the session', () => {
+  const live = randomUUID()
+  const other = randomUUID()
+  registerInstance(live, process.pid)
+  registerInstance(other, process.pid)
+
+  try {
+    const { id, runId, replyId } = startWith(live)
+    const busy = errorOf(() =>
+      beginRun({
+        sessionId: id,
+        runId: randomUUID(),
+        owner: other,
+        replyId: randomUUID(),
+        prompt: 'Second',
+      }),
+    )
+
+    expect(busy).toBeInstanceOf(AppError)
+    expect((busy as AppError).code).toBe('chat.busy')
+    expect(
+      errorOf(() => switchReplyVariant({ sessionId: id, messageId: replyId, direction: 1 })),
+    ).toBeInstanceOf(AppError)
+    expect(errorOf(() => clearSessionFrozenContext(id))).toBeInstanceOf(AppError)
+    expect(errorOf(() => assertSessionIdle(id))).toBeInstanceOf(AppError)
+    expect(replyRow(replyId)).toEqual({ finished: 0, interrupted: 0 })
+    expect(leaseRow(runId)).toEqual({ owner: live, ended_at: null })
+  } finally {
+    unregisterInstance(live)
+    unregisterInstance(other)
+  }
+})
+
+it('takes over a dead instance’s run when the next prompt starts', () => {
+  const next = randomUUID()
+  registerInstance(next, process.pid)
+
+  try {
+    const old = startWith(randomUUID())
+    const runId = randomUUID()
+    const replyId = randomUUID()
+
+    beginRun({ sessionId: old.id, runId, owner: next, replyId, prompt: 'Next' })
+
+    expect(replyRow(old.replyId)).toEqual({ finished: 1, interrupted: 1 })
+    expect(leaseRow(old.runId)).toBeUndefined()
+    expect(leaseRow(runId)).toEqual({ owner: next, ended_at: null })
+    expect(replyRow(replyId)).toEqual({ finished: 0, interrupted: 0 })
+  } finally {
+    unregisterInstance(next)
+  }
+})
+
+it('ignores a finish from an instance whose lease another took over', () => {
+  const reclaimed = randomUUID()
+  const taker = randomUUID()
+  registerInstance(taker, process.pid)
+
+  try {
+    const old = startWith(reclaimed)
+    const runId = randomUUID()
+    const replyId = randomUUID()
+    beginRun({ sessionId: old.id, runId, owner: taker, replyId, prompt: 'Next' })
+
+    finishRun({
+      runId: old.runId,
+      owner: reclaimed,
+      outcome: 'done',
+      parts: [{ id: randomUUID(), type: 'text', text: 'late' }],
+    })
+
+    expect(replyRow(old.replyId)).toEqual({ finished: 1, interrupted: 1 })
+    expect(leaseRow(runId)?.ended_at).toBeNull()
+    expect(replyRow(replyId)).toEqual({ finished: 0, interrupted: 0 })
+  } finally {
+    unregisterInstance(taker)
+  }
+})
+
+it('prunes settled leases only for dead instances so post-finish writes still land', () => {
+  const live = randomUUID()
+  registerInstance(live, process.pid)
+
+  try {
+    const liveRun = startWith(live)
+    finishRun({
+      runId: liveRun.runId,
+      owner: live,
+      outcome: 'done',
+      parts: [{ id: randomUUID(), type: 'text', text: 'First' }],
+    })
+
+    const deadOwner = randomUUID()
+    const deadRun = startWith(deadOwner)
+    finishRun({
+      runId: deadRun.runId,
+      owner: deadOwner,
+      outcome: 'done',
+      parts: [{ id: randomUUID(), type: 'text', text: 'Dead' }],
+    })
+
+    recoverInterruptedRuns()
+
+    expect(leaseRow(liveRun.runId)).toBeDefined()
+    expect(leaseRow(deadRun.runId)).toBeUndefined()
+
+    const later = [{ id: randomUUID(), type: 'text' as const, text: 'Later' }]
+    saveReplyParts(liveRun.runId, later)
+    expect(readChatSession(liveRun.id)?.messages.at(-1)?.content).toBe('Later')
+    saveReplyParts(deadRun.runId, later)
+    expect(readChatSession(deadRun.id)?.messages.at(-1)?.content).toBe('Dead')
+  } finally {
+    unregisterInstance(live)
+  }
+})
+
+it('reuses a folder container regardless of root ids', () => {
+  const path = join(home, 'same-folder')
+  const first = addChatContainer({
+    kind: 'folder',
+    name: 'Same',
+    roots: [{ id: 'first-id', connectionId: 'local', path, name: null }],
+    file: null,
+  })
+  const second = addChatContainer({
+    kind: 'folder',
+    name: 'Same again',
+    roots: [{ id: 'second-id', connectionId: 'local', path, name: null }],
+    file: null,
+  })
+
+  expect(second.id).toBe(first.id)
+})
+
+it('refuses to mix connections in one workspace', () => {
+  const container = addChatContainer({
+    kind: 'workspace',
+    name: 'Mixed',
+    roots: [{ id: 'local-root', connectionId: 'local', path: join(home, 'mixed'), name: null }],
+    file: join(home, 'mixed.code-workspace'),
+  })
+
+  expect(() =>
+    addChatContainerRoot(container.id, {
+      id: 'wsl-root',
+      connectionId: 'wsl-ubuntu',
+      path: '/home/dev/project',
+      name: null,
+    }),
+  ).toThrow()
 })

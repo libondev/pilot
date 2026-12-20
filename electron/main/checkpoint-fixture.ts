@@ -31,6 +31,7 @@ export const checkpointSession = () => {
       effort: 'off',
       prompt: 'edit',
       runId: randomUUID(),
+      owner: 'checkpoint-test',
       replyId: randomUUID(),
     })
     const row = chatDatabase()
@@ -41,4 +42,8 @@ export const checkpointSession = () => {
 }
 
 export const capture = (turn: ReturnType<typeof openTurn>, file: string) =>
-  captureBefore(turn, 'write', { path: file }, (path) => ({ path }))
+  captureBefore(turn, 'write', { path: file }, (path) => ({
+    path,
+    location: { connectionId: 'local', path },
+    note: null,
+  }))

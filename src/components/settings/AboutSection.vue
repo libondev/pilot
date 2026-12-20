@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMessage } from 'pxd/composables/use-message'
 import { onMounted, shallowRef } from 'vue'
 import { pilotRepoUrl } from '../../../shared/app/updates.js'
 import { errorText } from '../../i18n/errors.js'
@@ -6,12 +7,13 @@ import { withApi } from '../../ipc/action.js'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
+const { t } = useI18n()
+
 const version = shallowRef('')
 const checking = shallowRef(false)
-const status = shallowRef<'idle' | 'failed' | 'current' | 'newer'>('idle')
+const status = shallowRef<'idle' | 'newer'>('idle')
 const latestVersion = shallowRef('')
 const releaseUrl = shallowRef('')
-const error = shallowRef('')
 
 onMounted(async () => {
   version.value = await withApi((api) => api.app.version(), '', errorText)
@@ -19,23 +21,24 @@ onMounted(async () => {
 
 const checkUpdate = async () => {
   checking.value = true
-  error.value = ''
   status.value = 'idle'
 
   const check = await withApi(
     (api) => api.app.checkUpdate(),
     { status: 'failed' as const },
     (cause) => {
-      error.value = errorText(cause)
+      useMessage(errorText(cause), { variant: 'error' })
     },
   )
 
-  if (check.status !== 'failed') {
+  if (check.status === 'current') {
+    useMessage(t('settings.about.version.current'), { variant: 'success' })
+  } else if (check.status === 'newer') {
     latestVersion.value = check.version
-    releaseUrl.value = check.status === 'newer' ? check.url : ''
+    releaseUrl.value = check.url
+    status.value = 'newer'
   }
 
-  status.value = check.status
   checking.value = false
 }
 </script>
@@ -49,21 +52,7 @@ const checkUpdate = async () => {
         </PButton>
 
         <template #note>
-          <PAlert v-if="error" variant="error" :text="error" />
-
-          <PAlert
-            v-else-if="status === 'failed'"
-            variant="error"
-            :text="$t('settings.about.version.failed')"
-          />
-
-          <PAlert
-            v-else-if="status === 'current'"
-            variant="success"
-            :text="$t('settings.about.version.current')"
-          />
-
-          <PAlert v-else-if="status === 'newer'" variant="primary">
+          <PAlert v-if="status === 'newer'" variant="primary">
             {{ $t('settings.about.version.newer', { version: latestVersion }) }}
 
             <template #action>

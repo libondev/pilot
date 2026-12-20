@@ -257,8 +257,9 @@ export const diagnoseNotFound = (content: string, oldText: string): string | nul
     }
 
     const atLines = formatLineList(indentMatches.map((index) => index + 1))
+    const snippet = formatSnippet(fileLines.slice(first, first + oldLines.length), first + 1)
 
-    return `Hint: the same text exists with different indentation at line(s) ${atLines}${diffDetail}.`
+    return `Hint: the same text exists with different indentation at line(s) ${atLines}${diffDetail}.\n${snippet}`
   }
 
   if (fileLines.length > maxClosestScanLines || oldLines.length > maxClosestOldLines) {
@@ -315,7 +316,127 @@ export const diagnoseNotFound = (content: string, oldText: string): string | nul
   return `Closest match at ${range} (${Math.round(bestScore * 100)}% similar):\n${snippet}`
 }
 
-const editsOf = (params: unknown): EditItem[] => {
+/** The body lines of a text and whether it ended with a line break. */
+const bodyOf = (text: string) => {
+  const normalized = normalizeLineEndings(text)
+  const trailing = normalized.endsWith('\n')
+
+  return { lines: (trailing ? normalized.slice(0, -1) : normalized).split('\n'), trailing }
+}
+
+/** Maps newText's leading whitespace from oldText's indentation to the file's. */
+const shiftNewText = (newText: string, oldBase: string, fileBase: string): string | null => {
+  const { lines, trailing } = bodyOf(newText)
+  let shifted: string[]
+
+  if (fileBase.startsWith(oldBase)) {
+    const extra = fileBase.slice(oldBase.length)
+
+    shifted = lines.map((line) => (line.trim() === '' ? line : extra + line))
+  } else if (oldBase.startsWith(fileBase)) {
+    const strip = oldBase.length - fileBase.length
+
+    if (
+      lines.some((line) => {
+        if (line.trim() === '') {
+          return false
+        }
+
+        const whitespace = /^[ \t]*/.exec(line)?.[0].length ?? 0
+
+        return whitespace < strip
+      })
+    ) {
+      return null
+    }
+
+    shifted = lines.map((line) => (line.trim() === '' ? line : line.slice(strip)))
+  } else {
+    return null
+  }
+
+  return shifted.join('\n') + (trailing ? '\n' : '')
+}
+
+export type IndentationRepair = { oldText: string; newText: string; line: number }
+
+/**
+ * Finds `oldText` in the file when only its leading indentation differs; a single match is rewritten
+ * to the file's exact text and newText is re-indented to the same base. Ambiguous matches are left
+ * to the error diagnostics.
+ */
+export const repairIndentation = (
+  content: string,
+  oldText: string,
+  newText: string,
+): IndentationRepair | null => {
+  const fileLines = normalizeLineEndings(content).split('\n')
+  const old = bodyOf(oldText)
+
+  if (old.lines.every((line) => line.trim() === '')) {
+    return null
+  }
+
+  const fileKeys = fileLines.map((line) => normalizeForFuzzyMatch(line).trim())
+  const oldKeys = old.lines.map((line) => normalizeForFuzzyMatch(line).trim())
+  let matchStart = -1
+
+  for (let start = 0; start <= fileKeys.length - oldKeys.length; start += 1) {
+    if (oldKeys.every((line, offset) => fileKeys[start + offset] === line)) {
+      if (matchStart !== -1) {
+        return null
+      }
+
+      matchStart = start
+    }
+  }
+
+  if (matchStart === -1) {
+    return null
+  }
+
+  const firstOld = old.lines.findIndex((line) => line.trim() !== '')
+  const oldBase = leadingWhitespaceOf(old.lines[firstOld])
+  const fileBase = leadingWhitespaceOf(fileLines[matchStart + firstOld])
+  const shifted = shiftNewText(newText, oldBase, fileBase)
+
+  if (shifted === null) {
+    return null
+  }
+
+  const block = fileLines.slice(matchStart, matchStart + old.lines.length).join('\n')
+  const hasLineBreak = matchStart + old.lines.length < fileLines.length
+
+  return {
+    oldText: block + (old.trailing && hasLineBreak ? '\n' : ''),
+    newText: shifted,
+    line: matchStart + 1,
+  }
+}
+
+const editIndexFromError = (
+  message: string,
+  multiPattern: RegExp,
+  singlePattern: RegExp,
+): number | null => {
+  const multi = multiPattern.exec(message)
+
+  if (multi) {
+    return Number(multi[1])
+  }
+
+  return singlePattern.test(message) ? 0 : null
+}
+
+/** The index of the edit that could not be found, for both single- and multi-edit errors. */
+export const notFoundEditIndex = (message: string): number | null =>
+  editIndexFromError(
+    message,
+    /^Could not find edits\[(\d+)\] in /,
+    /^Could not find the exact text in /,
+  )
+
+export const editsOf = (params: unknown): EditItem[] => {
   const normalized = normalizeEditArgs(params)
   const edits = isRecord(normalized) ? normalized.edits : undefined
 
@@ -350,20 +471,6 @@ export const fuzzyMatchNote = (content: string, params: unknown): string | null 
   const where = lines.length === 1 ? `line ${lines[0]}` : `lines ${formatLineList(lines)}`
 
   return `[Note: matched ${where} via fuzzy matching (trailing whitespace or Unicode punctuation differences were ignored when matching).]`
-}
-
-const editIndexFromError = (
-  message: string,
-  multiPattern: RegExp,
-  singlePattern: RegExp,
-): number | null => {
-  const multi = multiPattern.exec(message)
-
-  if (multi) {
-    return Number(multi[1])
-  }
-
-  return singlePattern.test(message) ? 0 : null
 }
 
 export const rewriteEditError = (
@@ -405,11 +512,7 @@ export const rewriteEditError = (
       : message
   }
 
-  const notFoundIndex = editIndexFromError(
-    message,
-    /^Could not find edits\[(\d+)\] in /,
-    /^Could not find the exact text in /,
-  )
+  const notFoundIndex = notFoundEditIndex(message)
 
   if (notFoundIndex !== null) {
     const oldText = editsOf(params)[notFoundIndex]?.oldText

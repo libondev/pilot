@@ -6,7 +6,12 @@ import type {
 } from '../../shared/settings/settings-schema.js'
 import { isNil } from 'pxd/utils/is'
 import { z } from 'zod'
-import { chatEffortLevels, isChatEffortLevel } from '../../shared/chat/chat.js'
+import {
+  chatEffortLevels,
+  chatThinkingLevels,
+  isChatEffortLevel,
+  isChatThinkingLevel,
+} from '../../shared/chat/chat.js'
 import { approvalModes, defaultApprovalMode } from '../../shared/settings/approval-mode.js'
 import { approvalRulesCodec } from '../../shared/settings/approvals.js'
 import { pathSourceCodec } from '../../shared/settings/path-source.js'
@@ -108,6 +113,12 @@ const toolModesCodec = z.codec(
   },
 )
 
+// Empty keeps a side job's own default; a value outside the scale falls back to it rather than breaking the page
+const sideEffortCodec = z.codec(z.string(), z.union([z.literal(''), z.enum(chatThinkingLevels)]), {
+  decode: (raw) => (isChatThinkingLevel(raw) ? raw : ''),
+  encode: (value) => value,
+})
+
 // A level belongs to a model, so the file keeps one entry per model and a stale one is dropped alone
 const chatEffortsCodec = z.codec(
   z.record(z.string(), z.string()),
@@ -141,6 +152,8 @@ export const settings = {
   zoom: define(settingsKeys.appearance.zoom, z.literal(zoomPercents), 100),
   // Where a conversation without a folder of its own writes generated files; empty is downloads
   defaultWorkspaceDir: define(settingsKeys.workspace.defaultDir, z.string().max(4096), ''),
+  wslDistro: define(settingsKeys.workspace.wslDistro, z.string().max(200), ''),
+  wslPath: define(settingsKeys.workspace.wslPath, z.string().max(4096), ''),
   // A CSS font stack typed by the user; empty keeps the stack global.css falls back to
   uiFont: define(settingsKeys.appearance.uiFont, z.string().max(200), ''),
   codeFont: define(settingsKeys.appearance.codeFont, z.string().max(200), ''),
@@ -187,8 +200,10 @@ export const settings = {
   toolsTitleModel: define(settingsKeys.tools.titleModel, z.string().max(200), ''),
   // The model the explore and worker sub-agents run on, spelled "provider/model"; empty is "inherit"
   toolsSubagentModel: define(settingsKeys.tools.subagentModel, z.string().max(200), ''),
+  toolsSubagentEffort: define(settingsKeys.tools.subagentEffort, sideEffortCodec, ''),
   // The model the advisor consults; empty falls back to the chat's own model
   toolsAdvisorModel: define(settingsKeys.tools.advisorModel, z.string().max(200), ''),
+  toolsAdvisorEffort: define(settingsKeys.tools.advisorEffort, sideEffortCodec, ''),
   // The model generate_image draws with; empty leaves the tool reporting that no model is set
   toolsImageModel: define(settingsKeys.tools.imageModel, z.string().max(200), ''),
   // How many of the newest turns the advisor reads; one turn is one user message with its reply
@@ -221,7 +236,11 @@ export const settings = {
   actionToggles: define(settingsKeys.actions.toggles, z.record(z.string(), z.boolean()), {}),
   // Off until the user opts in; configured hooks stay in place either way
   hooksEnabled: define(settingsKeys.hooks.enabled, z.boolean(), false),
-  hooksTrustedWorkspaces: define(settingsKeys.hooks.trustedWorkspaces, z.array(z.string()), []),
+  hooksTrustedWorkspaces: define(
+    settingsKeys.hooks.trustedWorkspaces,
+    z.array(z.object({ connectionId: z.string().min(1), path: z.string().min(1) })),
+    [],
+  ),
   // "provider/model" for prompt and agent hooks; empty follows the chat model
   hooksBackgroundModel: define(settingsKeys.hooks.backgroundModel, z.string().max(200), ''),
   // Empty means every URL is allowed; a non-empty list is the only allowlist for HTTP hooks

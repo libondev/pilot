@@ -1,8 +1,10 @@
 import type { SearchHit } from '../search/types.js'
 import { session } from 'electron'
-import { isRecord } from '../../../shared/core/guards.js'
+import { isRecord, stringOf } from '../../../shared/core/guards.js'
 import { redactSecrets } from '../../../shared/core/redact.js'
 import { truncateText } from '../../../shared/core/text.js'
+
+export { stringOf }
 
 /**
  * The HTTP half every search and fetch adapter shares. A separate session keeps web API cookies and
@@ -134,8 +136,6 @@ export const isAbort = (error: unknown) =>
   error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')
 
 export const truncate = (value: string, max: number) => truncateText(value.trim(), max)
-
-export const stringOf = (value: unknown) => (typeof value === 'string' ? value : undefined)
 
 /** A provider's own error code, which several of them spell as either a number or a string. */
 export const codeOf = (value: unknown) =>

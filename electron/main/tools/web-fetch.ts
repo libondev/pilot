@@ -5,6 +5,7 @@ import { isIP } from 'node:net'
 import * as z from 'zod'
 import { messageOf } from '../../../shared/core/guards.js'
 import { truncateText } from '../../../shared/core/text.js'
+import { withTimeout } from '../../../shared/core/timeout.js'
 import { isWebFetchService } from '../../../shared/tools/web-fetch.js'
 import { fetchProviderOf, remoteFetch } from '../fetch/index.js'
 import { defineTool, textResult } from './define.js'
@@ -43,6 +44,11 @@ const netSession = () => {
   return fetchSession
 }
 
+const truncationNote = (text: string, maxChars: number) =>
+  text.length > maxChars
+    ? `\n\n[Text truncated at ${maxChars} characters. Call web_fetch again with a larger maxChars to read more.]`
+    : ''
+
 /** The head the built-in path writes, with the service named so the answer says who read the page. */
 const remoteResultOf = (provider: string, url: string, page: PageContent, maxChars: number) => {
   const head = [
@@ -57,27 +63,9 @@ const remoteResultOf = (provider: string, url: string, page: PageContent, maxCha
     return `${head}\n\nThe page returned no readable text. It may need JavaScript or a login, or the service may have been given a page it could not parse.`
   }
 
-  const note =
-    page.text.length > maxChars
-      ? `\n\n[Text truncated at ${maxChars} characters. Call web_fetch again with a larger maxChars to read more.]`
-      : ''
+  const note = truncationNote(page.text, maxChars)
 
   return `${head}\n\n${truncateText(page.text, maxChars)}${note}`
-}
-
-const withTimeout = async <T>(promise: Promise<T>, ms: number): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined
-
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('timeout')), ms)
-      }),
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
 }
 
 /** Loopback is a dev server; the rest of the local ranges are somebody's device or a metadata API. */
@@ -166,6 +154,7 @@ const unreachableHost = async (url: URL): Promise<string | null> => {
     const addresses = await withTimeout(
       lookup(host, { all: true, verbatim: true }),
       lookupTimeoutMs,
+      () => new Error('timeout'),
     )
 
     return addresses.every((entry) => allowedAddress(entry.address)) ? null : privateMessage(host)
@@ -568,10 +557,7 @@ export const webFetchModule = defineTool({
     }
 
     const maxChars = params.maxChars ?? defaultMaxChars
-    const cut = extracted.text.length > maxChars
-    const note = cut
-      ? `\n\n[Text truncated at ${maxChars} characters. Call web_fetch again with a larger maxChars to read more.]`
-      : ''
+    const note = truncationNote(extracted.text, maxChars)
 
     return textResult(`${head}\n\n${truncateText(extracted.text, maxChars)}${note}`)
   },

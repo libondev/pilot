@@ -397,11 +397,11 @@ export const providerFetch: typeof fetch = async (input, init) => {
       ? `${response.status} ${response.statusText}`
       : response.status
 
-    logWarn('provider', `the provider answered ${status} for ${url}`)
-
     // The status says a request failed; the body says why. Reading a clone leaves the original to the
     // SDK.
     const detail = await errorDetailOf(response, caller)
+
+    logWarn('provider', `the provider answered ${status} for ${url}`, detail)
 
     if (caller?.aborted) {
       void response.body?.cancel().catch(() => undefined)

@@ -6,7 +6,9 @@ import type {
   HookMatcherGroup,
   HookView,
 } from '../../../shared/hooks/types.js'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import type { DeepReadonly } from 'vue'
+import { useMessage } from 'pxd/composables/use-message'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { messageOf } from '../../../shared/core/guards.js'
 import { isHookHandlerComplete } from '../../../shared/hooks/fields.js'
@@ -32,7 +34,6 @@ const {
   untrustHookRoot,
 } = useHooks()
 const draft = ref<HookConfig>({ version: 1, hooks: {} })
-const localError = shallowRef('')
 const busy = shallowRef(false)
 const editorOpen = shallowRef(false)
 const editorIsNew = shallowRef(false)
@@ -97,7 +98,6 @@ const persist = async () => {
     return
   }
 
-  localError.value = ''
   busy.value = true
 
   try {
@@ -109,7 +109,7 @@ const persist = async () => {
       hydrate()
     }
   } catch (cause) {
-    localError.value = messageOf(cause)
+    useMessage(messageOf(cause), { variant: 'error' })
   } finally {
     busy.value = false
 
@@ -197,32 +197,54 @@ const removeHook = (event: HookEvent, index: number) => {
   }
 }
 
-type WorkspaceRow = { path: string; label: string; trusted: boolean }
+type WorkspaceRow = {
+  key: string
+  connectionId: ConnectionId
+  path: string
+  label: string
+  trusted: boolean
+}
+
+const rootKey = (connectionId: ConnectionId, path: string) => `${connectionId}\0${path}`
 
 const workspaceRows = computed<WorkspaceRow[]>(() => {
-  const trusted = new Set(hooks.value.trustedRoots)
+  const trusted = new Set(
+    hooks.value.trustedRoots.map((root) => rootKey(root.connectionId, root.path)),
+  )
   const rows = new Map<string, WorkspaceRow>()
 
   for (const container of chatContainers.value) {
     for (const root of containerRootsOf(container.id)) {
-      rows.set(root.path, {
+      const key = rootKey(root.connectionId, root.path)
+
+      rows.set(key, {
+        key,
+        connectionId: root.connectionId,
         path: root.path,
         label: container.name || root.path,
-        trusted: trusted.has(root.path),
+        trusted: trusted.has(key),
       })
     }
   }
 
-  for (const root of trusted) {
-    if (!rows.has(root)) {
-      rows.set(root, { path: root, label: root, trusted: true })
+  for (const root of hooks.value.trustedRoots) {
+    const key = rootKey(root.connectionId, root.path)
+
+    if (!rows.has(key)) {
+      rows.set(key, {
+        key,
+        connectionId: root.connectionId,
+        path: root.path,
+        label: root.path,
+        trusted: true,
+      })
     }
   }
 
   return [...rows.values()]
 })
 
-const setTrusted = async (path: string, value: unknown) => {
+const setTrusted = async (workspace: WorkspaceRow, value: unknown) => {
   if (typeof value !== 'boolean') {
     return
   }
@@ -230,10 +252,12 @@ const setTrusted = async (path: string, value: unknown) => {
   busy.value = true
 
   try {
+    const root = { connectionId: workspace.connectionId, path: workspace.path }
+
     if (value) {
-      await trustHookRoot(path)
+      await trustHookRoot(root)
     } else {
-      await untrustHookRoot(path)
+      await untrustHookRoot(root)
     }
   } finally {
     busy.value = false
@@ -276,7 +300,7 @@ const test = async (view: HookView | HookRow) => {
       hook_event_name: view.event,
       session_id: '',
       // An empty cwd would spawn the handler with no working directory at all
-      cwd: testCwd.value,
+      cwd: view.cwd ?? testCwd.value,
       tool_name: view.matcher ?? '',
       prompt: '',
     })
@@ -313,9 +337,7 @@ onMounted(() => {
         />
       </SettingRow>
 
-      <PAlert v-if="hooksError || localError" variant="error">{{
-        localError || hooksError
-      }}</PAlert>
+      <PAlert v-if="hooksError" variant="error">{{ hooksError }}</PAlert>
       <PAlert v-if="hookLastNotice" variant="warning">
         {{
           t('settings.hooks.notice', { kind: hookLastNotice.kind, message: hookLastNotice.message })
@@ -407,7 +429,7 @@ onMounted(() => {
       <div v-if="workspaceRows.length" class="divide-y rounded-lg border bg-background-100">
         <SettingRow
           v-for="workspace in workspaceRows"
-          :key="workspace.path"
+          :key="workspace.key"
           :label="workspace.label"
           :description="workspace.path"
         >
@@ -420,8 +442,8 @@ onMounted(() => {
             <PSwitch
               :model-value="workspace.trusted"
               :disabled="busy"
-              :aria-label="`${t('settings.hooks.trust')} ${workspace.path}`"
-              @change="setTrusted(workspace.path, $event)"
+              :aria-label="`${t('settings.hooks.trust')} ${workspace.label}`"
+              @change="setTrusted(workspace, $event)"
             />
           </template>
         </SettingRow>

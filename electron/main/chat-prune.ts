@@ -8,8 +8,6 @@ export const toolResultText = (name: string, output: string) =>
     '\n',
   )
 
-// --- tool output capping -------------------------------------------------------------------------
-
 /** Capped once on arrival so older transcript messages never mutate and break prefix caching. */
 export const maxToolResultChars = 50_000
 const capHeadShare = 0.6
@@ -23,8 +21,6 @@ export const capToolOutput = (text: string, limit = maxToolResultChars) =>
     Math.floor(limit * capHeadShare),
     (removed) => `…[${removed} characters omitted from the middle of this output]…`,
   )
-
-// --- tool output pruning -------------------------------------------------------------------------
 
 const pruneMinChars = 500
 const pruneHeadChars = 1000

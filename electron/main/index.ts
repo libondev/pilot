@@ -2,6 +2,7 @@ import { cleanupSessionResources } from '@earendil-works/pi-ai/session-resources
 import {
   app,
   BrowserWindow,
+  dialog,
   Menu,
   nativeImage,
   nativeTheme,
@@ -10,7 +11,6 @@ import {
   ipcMain,
   type BrowserWindowConstructorOptions,
   type MenuItemConstructorOptions,
-  type WebContents,
 } from 'electron'
 import path from 'node:path'
 import process from 'node:process'
@@ -22,6 +22,7 @@ import {
   titleBarHeight,
   type ChromeColors,
   type ContextMenuText,
+  type QuitPromptText,
   type TrayText,
 } from '../../shared/ipc/ipc-api.js'
 import { isMac, isWindows } from '../../shared/platform.js'
@@ -34,13 +35,11 @@ import {
   guardBrowserWebview,
   ownsBrowserContents,
   registerBrowser,
+  setBrowserBackdrop,
 } from './browser/index.js'
-import {
-  flushRuns,
-  resumeActiveSession,
-  setActiveSession,
-  suspendActiveSession,
-} from './chat-run.js'
+import { resumeActiveSession, setActiveSession, suspendActiveSession } from './chat-broadcast.js'
+import { stopInstance } from './chat-instance.js'
+import { flushRuns } from './chat-run.js'
 import { registerChatSessions } from './chat-sessions.js'
 import { sweepSnapshots } from './checkpoints.js'
 import { registerCliInstall } from './cli-install.js'
@@ -68,6 +67,10 @@ import { warmProxyEnv } from './tools/proxy-env.js'
 import { registerAgentUi } from './ui-bridge.js'
 import { registerUpdates } from './updates.js'
 import { registerWorkspaceFiles } from './workspace-files.js'
+import { registerWorkspaceConnections } from './workspace/ipc.js'
+import { closeAllPortForwards } from './workspace/port-forward.js'
+import { runningCodespaceConnections, resetWorkspaceConnection } from './workspace/registry.js'
+import { stopCodespace } from './workspace/transports/codespace.js'
 
 declare const __APP_ID__: string
 
@@ -87,6 +90,7 @@ process.on('unhandledRejection', (reason) => {
 })
 
 const RENDERER_DIST = path.join(APP_ROOT, 'dist')
+const IS_DEBUG_MODE = process.env.DEBUG_MODE === 'true'
 const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
 
 // A packaged build copies build/icons to resources/icons; dev reads the project folder. The window
@@ -99,6 +103,10 @@ const iconFile = (size: number) => path.join(ICON_DIR, `${size}x${size}.png`)
 
 if (isWindows) {
   app.setAppUserModelId(__APP_ID__)
+}
+
+if (IS_DEBUG_MODE && VITE_DEV_SERVER_URL) {
+  app.setPath('userData', `${app.getPath('userData')}-dev`)
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -212,9 +220,7 @@ app.on('web-contents-created', (_event, contents) => {
 
   contents.setZoomMode('disabled')
 
-  const noVisualZoom = contents.setVisualZoomLevelLimits(1, 1)
-
-  noVisualZoom.catch(() => {})
+  void contents.setVisualZoomLevelLimits(1, 1).catch(() => {})
 
   // Clipboard only: undo, redo and select-all would run as native commands and bypass the editors'
   // own history and selection. A menu with nothing to offer stays closed.
@@ -262,39 +268,29 @@ const titleBarOverlay = (symbolColor: string) => ({
 // mount, but the window exists before that, so a dark-theme user would otherwise see a light flash.
 const initialChrome = (): ChromeColors =>
   nativeTheme.shouldUseDarkColors
-    ? { backgroundColor: '#000000', symbolColor: '#ededed' }
-    : { backgroundColor: '#f7f7f7', symbolColor: '#171717' }
+    ? { backgroundColor: '#000000', symbolColor: '#ededed', pageBackground: '#0a0a0a' }
+    : { backgroundColor: '#f7f7f7', symbolColor: '#171717', pageBackground: '#ffffff' }
 
 const RESTORE_ROUTE_KEY = settingsKeys.startup.restoreRoute
 const LAST_ROUTE_KEY = settingsKeys.startup.lastRoute
 
 const initialRoute = () => {
-  try {
-    const settings = currentSettings()
-    const route = settings[RESTORE_ROUTE_KEY] === 'last' ? settings[LAST_ROUTE_KEY] : undefined
+  const settings = currentSettings()
+  const route = settings[RESTORE_ROUTE_KEY] === 'last' ? settings[LAST_ROUTE_KEY] : undefined
 
-    return typeof route === 'string' &&
-      route.startsWith('/') &&
-      !route.startsWith('//') &&
-      route.length <= 2048
-      ? route
-      : '/'
-  } catch {
-    return '/'
-  }
+  return typeof route === 'string' &&
+    route.startsWith('/') &&
+    !route.startsWith('//') &&
+    route.length <= 2048
+    ? route
+    : '/'
 }
 
 const KEEP_IN_TRAY_KEY = settingsKeys.window.keepInTray
 
 // Read at close time rather than cached, so the switch applies to the next close without a round trip.
 // A key that was never written follows the schema's default of true, so only an explicit false quits.
-const keepsInTray = () => {
-  try {
-    return currentSettings()[KEEP_IN_TRAY_KEY] !== false
-  } catch {
-    return true
-  }
-}
+const keepsInTray = () => currentSettings()[KEEP_IN_TRAY_KEY] !== false
 
 // Set on the way out; the window's close handler must not turn a quit back into a hide
 let quitting = false
@@ -303,6 +299,17 @@ let trayOpening: Promise<void> | null = null
 
 // Overwritten by the renderer as soon as it knows the locale, which is long before a tray can exist
 let trayText: TrayText = { show: app.getName(), quit: 'Quit' }
+
+// Native dialog text for quitting while Codespaces are running; the renderer updates it with locale
+let quitPromptText: QuitPromptText = {
+  title: 'Codespaces are still running',
+  message: 'These Codespaces are still running: {names}',
+  detail:
+    'Stop them to avoid billing for running time. Stopping ends their running processes and keeps files. Keeping them running leaves them active and billed.',
+  stop: 'Stop and quit',
+  keep: 'Keep running and quit',
+  cancel: 'Cancel',
+}
 
 const trayMenu = () =>
   Menu.buildFromTemplate([
@@ -373,7 +380,7 @@ async function createWindow() {
     show: false,
     // Windows paints uncovered pixels with this, so it follows the title bar instead of white
     backgroundColor: chrome.backgroundColor,
-    minWidth: 420,
+    minWidth: 375,
     minHeight: 667,
     webPreferences,
   }
@@ -429,8 +436,6 @@ async function createWindow() {
   }
 }
 
-const senderWindow = (sender: WebContents) => BrowserWindow.fromWebContents(sender)
-
 const colorPattern = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i
 
 // `ipcMain.on` has no reply channel, so a bad payload would surface as an uncaught exception in the
@@ -440,13 +445,15 @@ const isChromeColors = (value: unknown): value is ChromeColors => {
     return false
   }
 
-  const { backgroundColor, symbolColor } = value
+  const { backgroundColor, symbolColor, pageBackground } = value
 
   return (
     typeof backgroundColor === 'string' &&
     colorPattern.test(backgroundColor) &&
     typeof symbolColor === 'string' &&
-    colorPattern.test(symbolColor)
+    colorPattern.test(symbolColor) &&
+    typeof pageBackground === 'string' &&
+    colorPattern.test(pageBackground)
   )
 }
 
@@ -457,7 +464,7 @@ ipcMain.on(ipcChannels.window.setChromeColors, ({ sender }, chrome: unknown) => 
     return
   }
 
-  const target = senderWindow(sender)
+  const target = BrowserWindow.fromWebContents(sender)
   if (!target) {
     return
   }
@@ -467,6 +474,7 @@ ipcMain.on(ipcChannels.window.setChromeColors, ({ sender }, chrome: unknown) => 
   }
 
   target.setBackgroundColor(chrome.backgroundColor)
+  setBrowserBackdrop(chrome.pageBackground)
 })
 
 const isTrayText = (value: unknown): value is TrayText =>
@@ -480,6 +488,20 @@ ipcMain.on(ipcChannels.window.setTrayText, (_event, text: unknown) => {
 
   trayText = text
   tray?.setContextMenu(trayMenu())
+})
+
+const isQuitPromptText = (value: unknown): value is QuitPromptText =>
+  isRecord(value) &&
+  ['title', 'message', 'detail', 'stop', 'keep', 'cancel'].every(
+    (key) => typeof value[key] === 'string',
+  )
+
+ipcMain.on(ipcChannels.window.setQuitText, (_event, text: unknown) => {
+  if (!isQuitPromptText(text)) {
+    return
+  }
+
+  quitPromptText = text
 })
 
 const isContextMenuText = (value: unknown): value is ContextMenuText =>
@@ -523,6 +545,7 @@ void app.whenReady().then(async () => {
   registerCommands()
   registerSourceTrash()
   registerWorkspaceFiles()
+  registerWorkspaceConnections()
   registerFilePreview()
   registerGitDiff()
   registerHooks()
@@ -546,16 +569,11 @@ void app.whenReady().then(async () => {
 
 // Electron does not await an async listener; the wait is bounded so a hung close cannot block quit.
 let cleanedUp = false
+let quitStarting = false
 
-app.on('before-quit', (event) => {
-  quitting = true
+const startQuitCleanup = () => {
   closeTray()
-
-  if (cleanedUp) {
-    return
-  }
-
-  event.preventDefault()
+  closeAllPortForwards()
 
   void Promise.race([
     Promise.all([
@@ -589,6 +607,13 @@ app.on('before-quit', (event) => {
     flushRuns()
 
     try {
+      // Before the database closes: another instance reading this one's open run must see it as dead
+      stopInstance()
+    } catch (error) {
+      logError('chat', 'failed to unregister the instance', error)
+    }
+
+    try {
       cleanupSessionResources()
     } catch (error) {
       logError('chat', 'failed to release provider resources', error)
@@ -600,6 +625,85 @@ app.on('before-quit', (event) => {
     } finally {
       app.quit()
     }
+  })
+}
+
+const promptStopCodespaces = async (names: string): Promise<number> => {
+  const options = {
+    type: 'warning' as const,
+    title: quitPromptText.title,
+    message: quitPromptText.message.replaceAll('{names}', names),
+    detail: quitPromptText.detail,
+    buttons: [quitPromptText.stop, quitPromptText.keep, quitPromptText.cancel],
+    defaultId: 2,
+    cancelId: 2,
+    noLink: true,
+  }
+
+  return win && win.isVisible()
+    ? (await dialog.showMessageBox(win, options)).response
+    : (await dialog.showMessageBox(options)).response
+}
+
+app.on('before-quit', (event) => {
+  quitting = true
+
+  if (cleanedUp) {
+    return
+  }
+
+  event.preventDefault()
+
+  if (quitStarting) {
+    return
+  }
+
+  quitStarting = true
+
+  void (async () => {
+    const running = runningCodespaceConnections()
+
+    if (running.length > 0) {
+      const names = running.map((connection) => connection.name || connection.codespace).join(', ')
+      const response = await promptStopCodespaces(names)
+
+      if (response === 2) {
+        quitting = false
+        quitStarting = false
+
+        if (!win) {
+          void createWindow()
+        }
+
+        return
+      }
+
+      if (response === 0) {
+        await Promise.allSettled(
+          running.map(async (connection) => {
+            try {
+              await stopCodespace(connection, AbortSignal.timeout(20_000))
+              resetWorkspaceConnection(connection.id, {
+                state: 'unavailable',
+                reason: 'codespace_stopped',
+                message: `Codespace ${connection.codespace} is stopped.`,
+              })
+            } catch (error) {
+              logError(
+                'workspace',
+                `failed to stop codespace ${connection.codespace} before quit`,
+                error,
+              )
+            }
+          }),
+        )
+      }
+    }
+
+    startQuitCleanup()
+  })().catch((error) => {
+    logError('app', 'failed to prepare quit', error)
+    startQuitCleanup()
   })
 })
 

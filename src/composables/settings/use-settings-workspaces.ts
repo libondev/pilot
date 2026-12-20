@@ -13,6 +13,10 @@ export const useSettingsWorkspaces = () =>
       .map((entry) => ({
         id: entry.id,
         name: entry.name,
-        roots: [...entry.roots].map((root) => root.path),
+        roots: entry.roots.map((root) => root.path),
+        locations: entry.roots.map((root) => ({
+          connectionId: root.connectionId,
+          path: root.path,
+        })),
       })),
   )

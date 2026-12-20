@@ -91,6 +91,14 @@ const applyEffectiveLocale = () => {
     copy: i18n.global.t('contextMenu.copy'),
     paste: i18n.global.t('contextMenu.paste'),
   })
+  api?.setQuitText({
+    title: i18n.global.t('tray.quitPrompt.title'),
+    message: i18n.global.t('tray.quitPrompt.message', { names: '{names}' }),
+    detail: i18n.global.t('tray.quitPrompt.detail'),
+    stop: i18n.global.t('tray.quitPrompt.stop'),
+    keep: i18n.global.t('tray.quitPrompt.keep'),
+    cancel: i18n.global.t('tray.quitPrompt.cancel'),
+  })
 }
 
 applyEffectiveLocale()

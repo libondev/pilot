@@ -4,6 +4,7 @@ import type {
   ModelDefinition,
   ModelProvider,
   ModelProviderConfig,
+  ModelRole,
   ProviderDraft,
   ProviderHeaders,
   ThinkingLevelAliases,
@@ -18,6 +19,8 @@ import {
   isModelImageApi,
   isModelProviderAuth,
   isModelProviderProtocol,
+  isModelRole,
+  modelRoles,
 } from './model-provider-schema.js'
 
 const modelProvidersFileName = 'providers.json'
@@ -178,7 +181,31 @@ const modelSchema: z.ZodType<ModelDefinition> = z.unknown().transform((v) => {
   const r = v as Record<string, unknown>
   const id = nonEmptyStringSchema('models.model.idRequired').parse(r.id)
   const name = typeof r.name === 'string' ? r.name.trim() : ''
-  const image = r.type === 'image'
+  let roles: ModelRole[] = []
+
+  if (r.roles !== undefined) {
+    if (!Array.isArray(r.roles) || r.roles.length === 0) {
+      fail('models.model.rolesInvalid', { role: describeValue(r.roles) })
+    }
+
+    for (const entry of r.roles) {
+      if (!isModelRole(entry)) {
+        fail('models.model.rolesInvalid', { role: describeValue(entry) })
+      }
+
+      if (!roles.includes(entry)) {
+        roles.push(entry)
+      }
+    }
+
+    roles = modelRoles.filter((role) => roles.includes(role))
+  }
+
+  // The default chat-only shape stays implicit; only extra roles need storing.
+  const storedRoles = roles.some((role) => role !== 'chat') ? roles : undefined
+  const usesTokenLimits = (roles.length > 0 ? roles : ['chat']).some(
+    (role) => role === 'chat' || role === 'decision',
+  )
 
   const levels: ChatThinkingLevel[] = []
 
@@ -204,14 +231,14 @@ const modelSchema: z.ZodType<ModelDefinition> = z.unknown().transform((v) => {
   return omitUndefined({
     id,
     name: name || undefined,
-    type: image ? ('image' as const) : undefined,
+    roles: storedRoles,
     imageApi: isModelImageApi(r.imageApi) ? r.imageApi : undefined,
-    contextWindow: image
-      ? undefined
-      : positiveIntSchema('models.model.contextWindowInvalid').parse(r.contextWindow),
-    maxTokens: image
-      ? undefined
-      : positiveIntSchema('models.model.maxTokensInvalid').parse(r.maxTokens),
+    contextWindow: usesTokenLimits
+      ? positiveIntSchema('models.model.contextWindowInvalid').parse(r.contextWindow)
+      : undefined,
+    maxTokens: usesTokenLimits
+      ? positiveIntSchema('models.model.maxTokensInvalid').parse(r.maxTokens)
+      : undefined,
     cost: costRatesSchema.parse(r.cost),
     thinkingLevels: levels.length > 0 ? levels : undefined,
     thinkingLevelAliases: parseThinkingLevelAliases(r.thinkingLevelAliases, levels),

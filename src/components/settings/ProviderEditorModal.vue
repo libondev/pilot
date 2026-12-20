@@ -9,6 +9,7 @@ import type {
 } from '../../../shared/providers/model-provider-schema.js'
 import type { Diagnostic } from '@codemirror/lint'
 import type { DeepReadonly } from 'vue'
+import { useMessage } from 'pxd/composables/use-message'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import {
@@ -16,6 +17,7 @@ import {
   isModelImageApi,
   isModelProviderAuth,
   isModelProviderProtocol,
+  modelHasRole,
   modelImageApis,
   providerProtocols,
 } from '../../../shared/providers/model-provider-schema.js'
@@ -54,19 +56,17 @@ const open = defineModel<boolean>({ required: true })
 const { t } = useI18n()
 
 const protocolLabel = useProtocolLabel()
+const showMessage = useMessage
 
 const draft = ref<ProviderDraft>(emptyDraft())
 const presetId = shallowRef('custom')
 const removeKey = shallowRef(false)
 const saving = shallowRef(false)
-const error = shallowRef('')
 
 const modelRows = shallowRef<InstanceType<typeof ProviderModelRows> | null>(null)
 
 const remoteModels = shallowRef<RemoteModel[]>([])
 const remoteLoading = shallowRef(false)
-const remoteWarning = shallowRef('')
-const remoteError = shallowRef('')
 
 // A reset or a changed endpoint invalidates whatever request is still in flight.
 let remoteRequest = 0
@@ -74,12 +74,11 @@ let remoteRequest = 0
 const clearRemote = () => {
   remoteRequest += 1
   remoteModels.value = []
-  remoteWarning.value = ''
-  remoteError.value = ''
   remoteLoading.value = false
 }
 
 const existingCredential = computed(() => props.credential)
+const savedKeyInUse = computed(() => Boolean(existingCredential.value) && !removeKey.value)
 const keyLost = computed(
   () =>
     props.provider?.auth === 'api-key' &&
@@ -110,9 +109,13 @@ const imageApiOptions = computed(() =>
 )
 
 /** Only an image model reads the image API, so the field stays out of a provider that has none. */
-const hasImageModel = computed(() => draft.value.models.some((model) => model.type === 'image'))
+const hasImageModel = computed(() =>
+  draft.value.models.some((model) => modelHasRole(model, 'image')),
+)
 
 const headersText = shallowRef('')
+
+let keyAutoFetched = false
 
 // Locale-independent on purpose, same reason as the thinking placeholder
 const headersPlaceholder = '{"X-Api-Version": "2024-06-01"}'
@@ -138,7 +141,7 @@ const reset = () => {
   draft.value = props.provider ? draftFromProvider(props.provider) : emptyDraft()
   presetId.value = 'custom'
   removeKey.value = false
-  error.value = ''
+  keyAutoFetched = false
   clearRemote()
   syncHeadersText()
 }
@@ -240,7 +243,7 @@ const fetchRemoteModels = async () => {
 
   // The listing travels the same path a chat would, so it carries the headers as edited, not as saved.
   if (headerIssue.value) {
-    remoteError.value = headerIssue.value.error
+    showMessage(headerIssue.value.error, { variant: 'error' })
     return
   }
 
@@ -248,8 +251,6 @@ const fetchRemoteModels = async () => {
   const request = ++remoteRequest
 
   remoteLoading.value = true
-  remoteError.value = ''
-  remoteWarning.value = ''
 
   try {
     const result = await api.models.list({
@@ -276,20 +277,35 @@ const fetchRemoteModels = async () => {
       remoteModels.value = models
 
       if (models.length === 0) {
-        remoteWarning.value = t('settings.providers.form.noModelsFetched')
+        showMessage(t('settings.providers.form.noModelsFetched'), { variant: 'warning' })
       }
     } else {
-      remoteError.value = remoteFailureText(result)
+      showMessage(remoteFailureText(result), { variant: 'error' })
     }
   } catch (cause) {
     if (request === remoteRequest) {
-      remoteError.value = errorText(cause)
+      showMessage(errorText(cause), { variant: 'error' })
     }
   } finally {
     if (request === remoteRequest) {
       remoteLoading.value = false
     }
   }
+}
+
+const fetchOnKeyBlur = () => {
+  if (
+    keyAutoFetched ||
+    savedKeyInUse.value ||
+    draft.value.auth !== 'api-key' ||
+    !draft.value.apiKey?.trim() ||
+    !draft.value.baseUrl.trim()
+  ) {
+    return
+  }
+
+  keyAutoFetched = true
+  void fetchRemoteModels()
 }
 
 const changeProtocol = (value: unknown) => {
@@ -316,6 +332,7 @@ const changeAuth = (value: unknown) => {
   }
 
   draft.value.auth = value
+  keyAutoFetched = false
 
   if (value === 'none') {
     draft.value.apiKey = ''
@@ -332,6 +349,7 @@ const applyPreset = (value: unknown) => {
     presetId.value = value
     draft.value = emptyDraft()
     removeKey.value = false
+    keyAutoFetched = false
     syncHeadersText()
     return
   }
@@ -345,6 +363,7 @@ const applyPreset = (value: unknown) => {
   presetId.value = value
   draft.value = draftFromPreset(preset)
   removeKey.value = false
+  keyAutoFetched = false
   syncHeadersText()
 }
 
@@ -401,7 +420,6 @@ const headerDiagnostics = (text: string): Diagnostic[] => diagnosticsOf(headerIs
 // error that errorText translates, so the form does not repeat the checks.
 const save = async () => {
   saving.value = true
-  error.value = ''
 
   try {
     await modelRows.value?.flushPrefill()
@@ -435,7 +453,7 @@ const save = async () => {
 
     open.value = false
   } catch (cause) {
-    error.value = errorText(cause)
+    showMessage(errorText(cause), { variant: 'error' })
   } finally {
     saving.value = false
   }
@@ -456,7 +474,7 @@ const save = async () => {
       <PFormItem
         v-if="!provider"
         :label="t('settings.providers.form.preset')"
-        label-class="text-xs font-medium text-foreground"
+        label-class="text-xs font-medium"
       >
         <PSelect
           class="w-full"
@@ -466,10 +484,7 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem
-        :label="t('settings.providers.form.name')"
-        label-class="text-xs font-medium text-foreground"
-      >
+      <PFormItem :label="t('settings.providers.form.name')" label-class="text-xs font-medium">
         <PInput
           v-model.trim="draft.name"
           :placeholder="t('settings.providers.form.namePlaceholder')"
@@ -477,10 +492,7 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem
-        :label="t('settings.providers.form.baseUrl')"
-        label-class="text-xs font-medium text-foreground"
-      >
+      <PFormItem :label="t('settings.providers.form.baseUrl')" label-class="text-xs font-medium">
         <PInput
           v-model.trim="draft.baseUrl"
           :placeholder="t('settings.providers.form.baseUrlPlaceholder')"
@@ -488,10 +500,7 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem
-        :label="t('settings.providers.form.protocol')"
-        label-class="text-xs font-medium text-foreground"
-      >
+      <PFormItem :label="t('settings.providers.form.protocol')" label-class="text-xs font-medium">
         <PSelect
           class="w-full"
           :model-value="draft.protocol"
@@ -500,10 +509,7 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem
-        :label="t('settings.providers.form.auth')"
-        label-class="text-xs font-medium text-foreground"
-      >
+      <PFormItem :label="t('settings.providers.form.auth')" label-class="text-xs font-medium">
         <PSelect
           class="w-full"
           :model-value="draft.auth"
@@ -517,7 +523,7 @@ const save = async () => {
         :hint="keyLost ? t('settings.providers.keyLost') : undefined"
         :description="keyringMessage"
         :label="t('settings.providers.form.apiKey')"
-        label-class="text-xs font-medium text-foreground"
+        label-class="text-xs font-medium"
       >
         <div class="flex items-center gap-2">
           <PInput
@@ -526,6 +532,7 @@ const save = async () => {
             :disabled="removeKey || !keyringAvailable"
             :placeholder="apiKeyPlaceholder"
             autocomplete="off"
+            @blur="fetchOnKeyBlur"
           />
 
           <PButton
@@ -548,12 +555,10 @@ const save = async () => {
         :base-url="draft.baseUrl"
         :remote-models="remoteModels"
         :remote-loading="remoteLoading"
-        :remote-warning="remoteWarning"
-        :remote-error="remoteError"
         @fetch-models="fetchRemoteModels"
       />
 
-      <PFormItem v-if="hasImageModel" label-class="text-xs font-medium text-foreground">
+      <PFormItem v-if="hasImageModel" label-class="text-xs font-medium">
         <template #label>
           <span class="flex items-center gap-1 leading-5">
             {{ t('settings.providers.form.imageApi') }}
@@ -573,7 +578,7 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem label-class="text-xs leading-5 font-medium text-foreground">
+      <PFormItem label-class="text-xs leading-5 font-medium">
         <template #label>
           <span class="flex items-center gap-1 flex items-center gap-1">
             {{ t('settings.providers.form.headers') }}
@@ -603,8 +608,6 @@ const save = async () => {
           />
         </div>
       </PFormItem>
-
-      <PAlert v-if="error" variant="error">{{ error }}</PAlert>
     </PForm>
 
     <template #footer>
