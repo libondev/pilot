@@ -15,6 +15,10 @@
     "untitled": "Untitled chat",
     "noSessions": "No chats yet",
     "pickModel": "Pick a model to start the chat.",
+    "welcome": {
+      "heading": "What are we making?",
+      "description": "Drop in a snippet, an error, or a half-formed idea."
+    },
     "send": "Send",
     "sendConfirm": "Sends what is typed, or stops the reply that is streaming.",
     "sendNowConfirm": "Stops the reply that is streaming and sends this message first.",

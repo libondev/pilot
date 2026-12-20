@@ -174,6 +174,7 @@ declare module 'vue' {
     PToolCall: typeof import('pxd/components/tool-call')['default']
     PTooltip: typeof import('pxd/components/tooltip')['default']
     PTree: typeof import('pxd/components/tree')['default']
+    PWelcome: typeof import('pxd/components/welcome')['default']
     RemoveButton: typeof import('./../components/settings/RemoveButton.vue')['default']
     RemoveConfirm: typeof import('./../components/settings/RemoveConfirm.vue')['default']
     RevealButton: typeof import('./../components/settings/RevealButton.vue')['default']

@@ -15,6 +15,10 @@
     "untitled": "未命名对话",
     "noSessions": "还没有对话",
     "pickModel": "选择一个模型开始对话",
+    "welcome": {
+      "heading": "想做点什么？",
+      "description": "丢过来一段代码、一个报错，或者一个还没成形的想法"
+    },
     "send": "发送",
     "sendConfirm": "会发送输入框里的内容，或中止正在生成的回复",
     "sendNowConfirm": "会中止正在生成的回复，并优先发送这段内容",

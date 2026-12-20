@@ -19,6 +19,7 @@ import { useRouter } from 'vue-router'
 import ITablerChevronLeft from '~icons/tabler/chevron-left'
 import ITablerChevronRight from '~icons/tabler/chevron-right'
 import ITablerPlayerPlay from '~icons/tabler/player-play'
+import ITablerSparkles from '~icons/tabler/sparkles'
 import ITablerX from '~icons/tabler/x'
 import {
   defaultChatContainerId,
@@ -860,7 +861,16 @@ onBeforeUnmount(() => stopEarlierTracking?.())
         </template>
       </PAlert>
 
+      <div v-if="isDraft" class="h-full flex items-center justify-center px-6 pbe-10">
+        <PWelcome :heading="t('chat.welcome.heading')" :description="t('chat.welcome.description')">
+          <template #icon>
+            <ITablerSparkles class="size-10 text-foreground-secondary" aria-hidden="true" />
+          </template>
+        </PWelcome>
+      </div>
+
       <PBubbleGroup
+        v-else
         ref="bubbleGroupRef"
         class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
         data-key="viewKey"
