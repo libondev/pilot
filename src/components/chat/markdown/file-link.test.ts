@@ -58,6 +58,12 @@ describe('linkFilePath', () => {
     )
   })
 
+  it('decodes the percent-encoding a markdown parser adds', () => {
+    expect(linkFilePath('src/My%20Files/a%5Cb.ts:12', roots)).toBe(
+      'E:/work/pilot/src/My Files/a/b.ts',
+    )
+  })
+
   it('keeps a posix absolute path only under posix roots', () => {
     const posix: WorkspaceRoot[] = [localRoot('posix', '/home/me/project', null)]
 

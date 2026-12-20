@@ -1,8 +1,9 @@
 import type { ToolMode } from '../../../shared/tools/tool-catalog.js'
-import type { ResolvedPath } from './paths.js'
-import type { ToolModule } from './types.js'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
+import type { ToolHost, ToolModule } from './types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { createBashTool, createGrepTool, createLsTool } from '@earendil-works/pi-coding-agent'
+import { dirname } from 'node:path'
 import { isRecord } from '../../../shared/core/guards.js'
 import { localConnectionId } from '../../../shared/workspace/connections.js'
 import { workspaceBackend } from '../workspace/registry.js'
@@ -54,6 +55,9 @@ const definitions: BuiltinDefinition[] = [
   { name: 'ls', create: createLsTool },
 ]
 
+/** Host skill folders are read-only from a remote workspace; only these tools open them. */
+const hostReadableTools = new Set(['read', 'ls', 'grep'])
+
 /**
  * A tool that takes a `path` resolves it against the single directory it was built with, which in a
  * workspace is only the primary folder, so the path is made absolute here before the tool sees it.
@@ -61,9 +65,11 @@ const definitions: BuiltinDefinition[] = [
  * multi-folder workspace cannot be read into the wrong project without the model noticing. A tool
  * with no path argument (`bash`) is left exactly as pi built it.
  */
-const withResolvedPath = (
+export const withResolvedPath = (
   tool: AgentTool<any>,
-  resolvePath: (path: string) => ResolvedPath,
+  name: string,
+  host: ToolHost,
+  sessionConnectionId: ConnectionId,
 ): AgentTool<any> => {
   const properties = (tool.parameters as { properties?: Record<string, unknown> })?.properties
 
@@ -72,6 +78,7 @@ const withResolvedPath = (
   }
 
   const execute = tool.execute
+  const localTools = new Map<string, AgentTool<any>>()
 
   return {
     ...tool,
@@ -82,7 +89,44 @@ const withResolvedPath = (
         return execute(toolCallId, params, signal, onUpdate)
       }
 
-      const resolved = resolvePath(args.path)
+      const resolved = host.resolvePath(args.path)
+      const targetConnection = resolved.location.connectionId
+
+      // A host skill folder resolved from a remote workspace: run this call on the host instead
+      if (targetConnection !== sessionConnectionId) {
+        if (targetConnection !== localConnectionId) {
+          throw new Error(
+            `Cannot ${name} ${resolved.path}: it belongs to another connection than this workspace.`,
+          )
+        }
+
+        if (!hostReadableTools.has(name)) {
+          throw new Error(
+            `Skill files on this computer are read-only from a remote workspace: ${resolved.path}. Edit them from a local workspace.`,
+          )
+        }
+
+        let localTool = localTools.get(name)
+
+        if (!localTool) {
+          const definition = definitions.find((entry) => entry.name === name)
+
+          if (!definition) {
+            throw new Error(`No host tool can ${name} ${resolved.path}.`)
+          }
+
+          localTool = withPreparedArguments(definition.create(dirname(resolved.path)))
+          localTools.set(name, localTool)
+        }
+
+        return localTool.execute(
+          toolCallId,
+          { ...(args as Record<string, unknown>), path: resolved.path } as typeof params,
+          signal,
+          onUpdate,
+        )
+      }
+
       const result = await execute(
         toolCallId,
         { ...(args as Record<string, unknown>), path: resolved.path } as typeof params,
@@ -196,6 +240,6 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
           : null) ?? definition.create(host.cwd)
     }
 
-    return withPreparedArguments(withResolvedPath(tool, host.resolvePath))
+    return withPreparedArguments(withResolvedPath(tool, definition.name, host, connectionId))
   },
 }))

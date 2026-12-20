@@ -16,6 +16,15 @@ setDataDirForTest(home)
 const { readDraftImages, writeDraftImages } = await import('./draft-images.js')
 const { chatDatabase, closeChatDatabase } = await import('./chat-db.js')
 const { chatHistoryPageChars, defaultChatContainerId } = await import('./chat.js')
+const { switchReplyVariant } = await import('./chat-variant-store.js')
+const { updateSessionCompaction } = await import('./chat-compaction-store.js')
+const {
+  assertSessionIdle,
+  heartbeatInstance,
+  recoverInterruptedRuns,
+  registerInstance,
+  unregisterInstance,
+} = await import('./chat-lease.js')
 const {
   addChatContainer,
   clearSessionFrozenContext,
@@ -27,13 +36,11 @@ const {
   updateSessionToolNames,
   addChatContainerRoot,
   addMessageUsage,
-  assertSessionIdle,
   autoTitleChatSession,
   beginRegenerateRun,
   beginContinueRun,
   beginRun,
   duplicateSession,
-  switchReplyVariant,
   finishRun,
   pruneChatDrafts,
   listChatSessions,
@@ -47,8 +54,6 @@ const {
   readReplyTranscript,
   readSessionTitleAuto,
   readToolImages,
-  recoverInterruptedRuns,
-  registerInstance,
   removeChatContainerRoot,
   renameChatSession,
   replaceToolImages,
@@ -56,8 +61,6 @@ const {
   saveReplyParts,
   saveReplyTranscript,
   startSession,
-  updateSessionCompaction,
-  unregisterInstance,
 } = await import('./chat-store.js')
 
 afterAll(() => {

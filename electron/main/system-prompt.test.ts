@@ -66,6 +66,14 @@ describe('buildSystemPrompt', () => {
     expect(prompt('isolated', 'SKILL TEXT')).toContain('<skills>\nSKILL TEXT\n</skills>')
   })
 
+  it('asks for explicit Markdown file links in both prompt kinds', () => {
+    expect(prompt('inherit')).toContain('<file-links>')
+    expect(prompt('inherit')).toContain(
+      '[use-mention.ts](src/composables/_internal/use-mention.ts:436)',
+    )
+    expect(prompt('isolated')).toContain('<file-links>')
+  })
+
   it('describes shell paths only for Git Bash', () => {
     expect(shellPathHint(true)).toContain('E:/dir/file')
     expect(shellPathHint(false)).toBe('')

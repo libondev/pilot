@@ -2,7 +2,6 @@ import type { AgentToolSnapshot } from '../tools/tool-catalog.js'
 import type {
   ChatContainer,
   ChatContainerKind,
-  ChatContextCompaction,
   ChatDraft,
   ChatEffortLevel,
   ChatHistory,
@@ -25,14 +24,32 @@ import type {
 } from './chat.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import process from 'node:process'
 import { AppError } from '../core/app-error.js'
 import { isRecord } from '../core/guards.js'
 import { parseAgentToolSnapshot } from '../tools/tool-catalog.js'
 import { rootAvailable } from '../workspace/availability.js'
 import { sameWorkspaceLocation } from '../workspace/connections.js'
+import {
+  clampPruneBefore,
+  compactionOf,
+  dropCompactionCovering,
+  dropStaleCompaction,
+} from './chat-compaction-store.js'
 import { chatDatabase, messagesColumns, sessionsColumns, transaction } from './chat-db.js'
+import { assertSessionId } from './chat-ids.js'
+import { ensureSessionIdle, heldByLiveOwner } from './chat-lease.js'
+import { storeParts, usageOf, type MessageRow } from './chat-message-row.js'
 import { titleFromPrompt } from './chat-title.js'
+import {
+  archiveReply,
+  copyPromptVariants,
+  dropPromptVariants,
+  insertArchivedVariant,
+  parseSnapshot,
+  promptIdOf,
+  restoreArchivedReply,
+  type ReplySnapshot,
+} from './chat-variant-store.js'
 import {
   chatHistoryPageChars,
   chatHistoryPageRawChars,
@@ -45,9 +62,7 @@ import {
   parseChatParts,
   historyEntryOf,
   parseChatTodos,
-  parseChatUsageContext,
   parseChatUsageTotals,
-  parseCompactionSegments,
   parseModelValue,
   persistedPartOf,
 } from './chat.js'
@@ -113,46 +128,10 @@ type ContainerRow = {
   created_at: string
 }
 
-type MessageRow = {
-  id: string
-  seq: number
-  role: ChatRole
-  provider_id: string | null
-  model_id: string | null
-  parts: string | null
-  transcript: string | null
-  display: string | null
-  created_at: string
-  error: string | null
-  interrupted: number
-  stopped: number
-  finished: number
-  input_tokens: number | null
-  output_tokens: number | null
-  cache_read_tokens: number | null
-  cache_write_tokens: number | null
-  total_tokens: number | null
-  context_breakdown: string | null
-  usage_totals: string | null
-  duration_ms: number | null
-  response_ms: number | null
-  ttft_ms: number | null
-  variant_index: number
-  variant_count: number
-}
-
 type RunRow = {
   id: string
   session_id: string
   message_id: string
-}
-
-const assertSessionId = (id: string) => {
-  if (!chatSessionIdPattern.test(id)) {
-    throw new AppError('chat.sessionIdInvalid')
-  }
-
-  return id
 }
 
 const assertContainerId = (id: string) => {
@@ -163,86 +142,9 @@ const assertContainerId = (id: string) => {
   return id
 }
 
-const usageOf = (row: MessageRow): ChatUsage | undefined => {
-  const stored = [
-    row.input_tokens,
-    row.output_tokens,
-    row.cache_read_tokens,
-    row.cache_write_tokens,
-    row.total_tokens,
-  ]
-  const totals = parseChatUsageTotals(row.usage_totals)
-
-  // A reply a tool spent tokens on has totals but no request of its own to fill the columns
-  if (stored.every((value) => value === null) && !totals) {
-    return undefined
-  }
-
-  const context = parseChatUsageContext(row.context_breakdown)
-
-  return {
-    input: row.input_tokens ?? 0,
-    output: row.output_tokens ?? 0,
-    cacheRead: row.cache_read_tokens ?? 0,
-    cacheWrite: row.cache_write_tokens ?? 0,
-    totalTokens: row.total_tokens ?? 0,
-    ...(context ? { context } : {}),
-    ...(totals ? { totals } : {}),
-  }
-}
-
 // The plain text lives only in the text parts
 const textContentOf = (parts: ChatPart[]) =>
   parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
-
-/** A tool's own pictures and a picture part both land in `message_images`; other parts carry none. */
-const picturesOf = (part: ChatPart) => {
-  if (part.type === 'tool') {
-    return part.images ?? []
-  }
-
-  if (part.type === 'image' || part.type === 'output-image') {
-    return [part]
-  }
-
-  return []
-}
-
-/**
- * A picture's bytes move to `message_images` and the JSON keeps the reference. `replace` drops the image
- * rows first; `merge` only adds what is new, so a snapshot does not rewrite a picture every tick.
- */
-const storeParts = (
-  db: DatabaseSync,
-  messageId: string,
-  parts: readonly ChatPart[],
-  mode: 'merge' | 'replace',
-): string | null => {
-  if (mode === 'replace') {
-    db.prepare('delete from message_images where message_id = ?').run(messageId)
-  }
-
-  const pictures = parts.flatMap(picturesOf)
-
-  if (pictures.length) {
-    const known = db.prepare('select 1 from message_images where message_id = ? and part_id = ?')
-    const insert = db.prepare(
-      'insert into message_images (message_id, part_id, mime_type, bytes) values (?, ?, ?, ?)',
-    )
-
-    for (const picture of pictures) {
-      if (picture.data === undefined || known.get(messageId, picture.id)) {
-        continue
-      }
-
-      insert.run(messageId, picture.id, picture.mimeType, Buffer.from(picture.data, 'base64'))
-    }
-  }
-
-  const refs = parts.map(persistedPartOf)
-
-  return refs.length ? JSON.stringify(refs) : null
-}
 
 const messageOf = (row: MessageRow): ChatMessage => {
   const usage = usageOf(row)
@@ -608,28 +510,6 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
   )
 
   storeParts(db, message.id, parts, 'merge')
-}
-
-/** Complete or absent: a half-written value reads as no compaction, so the full history replays. */
-const compactionOf = (row: SessionRow): ChatContextCompaction | undefined => {
-  const estimated = row.context_estimated_tokens
-  const segments = parseCompactionSegments(row.context_summary)
-
-  if (
-    !segments ||
-    row.context_compacted_seq === null ||
-    !row.context_compacted_at ||
-    estimated === null
-  ) {
-    return undefined
-  }
-
-  return {
-    segments,
-    compactedSeq: row.context_compacted_seq,
-    compactedAt: row.context_compacted_at,
-    estimatedTokens: estimated,
-  }
 }
 
 const messageColumns = `id, seq, role, provider_id, model_id, parts, display, created_at, error, interrupted, stopped,
@@ -1360,49 +1240,10 @@ export const updateSessionAgentTools = (id: string, snapshot: AgentToolSnapshot)
     .run(JSON.stringify(snapshot), assertSessionId(id))
 }
 
-/** Forward-only, so two callers that read the old point cannot leave the newer summary with the older seq. */
-export const updateSessionCompaction = (id: string, compaction: ChatContextCompaction): boolean => {
-  const result = chatDatabase()
-    .prepare(
-      `update sessions
-          set context_summary = ?, context_compacted_seq = ?, context_compacted_at = ?,
-              context_estimated_tokens = ?
-        where id = ? and (context_compacted_seq is null or context_compacted_seq < ?)`,
-    )
-    .run(
-      JSON.stringify(compaction.segments),
-      compaction.compactedSeq,
-      compaction.compactedAt,
-      compaction.estimatedTokens,
-      assertSessionId(id),
-      compaction.compactedSeq,
-    )
-
-  return Number(result.changes) > 0
-}
-
 /**
  * The last seq the replay replaces; 0 prunes nothing. Stored rather than recomputed: moving it would
  * change bytes mid-prefix and end the provider's cache.
  */
-export const readSessionPruneBefore = (id: string): number => {
-  const row = chatDatabase()
-    .prepare('select prune_before_seq from sessions where id = ?')
-    .get(assertSessionId(id)) as { prune_before_seq: number | null } | undefined
-
-  return row?.prune_before_seq ?? 0
-}
-
-/** Forward only: a smaller boundary would un-prune bytes. */
-export const updateSessionPruneBefore = (id: string, seq: number) => {
-  chatDatabase()
-    .prepare(
-      `update sessions set prune_before_seq = ?
-        where id = ? and (prune_before_seq is null or prune_before_seq < ?)`,
-    )
-    .run(seq, assertSessionId(id), seq)
-}
-
 export const renameChatSession = (id: string, title: string): ChatSession => {
   const session = readChatSession(id)
 
@@ -1431,11 +1272,9 @@ export const deleteChatSession = (id: string, owner: string) => {
 
   transaction(() => {
     const db = chatDatabase()
-    const now = Date.now()
-    const open = openRunOf(db, sessionId)
 
     // The caller aborted its own run before deleting; another process's live turn owns what is deleted
-    if (open && open.owner !== owner && instanceAlive(db, open.owner, now)) {
+    if (heldByLiveOwner(db, sessionId, owner, Date.now())) {
       throw new AppError('chat.busy')
     }
 
@@ -1612,46 +1451,6 @@ export const beginRun = (input: BeginRunInput) =>
 
 // --- regenerate and edit -------------------------------------------------------------------------
 
-const clearCompactionSummary = (
-  db: DatabaseSync,
-  sessionId: string,
-  filter: string,
-  params: readonly (string | number)[],
-) =>
-  db
-    .prepare(
-      `update sessions set context_summary = null, context_compacted_seq = null,
-        context_compacted_at = null, context_estimated_tokens = null
-      where id = ? and context_compacted_seq is not null and ${filter}`,
-    )
-    .run(sessionId, ...params)
-
-/** Drops a summary covering messages the cut removed: the model would read a summary of what it cannot see. */
-const dropStaleCompaction = (db: DatabaseSync, sessionId: string) =>
-  clearCompactionSummary(
-    db,
-    sessionId,
-    'context_compacted_seq > (select coalesce(max(seq), 0) from messages where session_id = ?)',
-    [sessionId],
-  )
-
-/**
- * Drops a summary that ends at or above `seq`, whose text is no longer what the row holds; one ending
- * above the message describes a prefix the change never touched.
- */
-const dropCompactionCovering = (db: DatabaseSync, sessionId: string, seq: number) =>
-  clearCompactionSummary(db, sessionId, 'context_compacted_seq >= ?', [seq])
-
-/** Keeps the prune boundary inside what a cut left behind. */
-const clampPruneBefore = (db: DatabaseSync, sessionId: string, seq: number) => {
-  const boundary = Math.max(0, seq)
-
-  db.prepare(
-    `update sessions set prune_before_seq = ?
-      where id = ? and prune_before_seq is not null and prune_before_seq > ?`,
-  ).run(boundary, sessionId, boundary)
-}
-
 const touchSession = (db: DatabaseSync, sessionId: string) => {
   db.prepare('update sessions set updated_at = ?, archived_at = null, unread = 0 where id = ?').run(
     new Date().toISOString(),
@@ -1799,35 +1598,7 @@ export const duplicateSession = (input: DuplicateSessionInput): DuplicateSession
       copyImages.run(copyId, row.id)
     }
 
-    const variants = db
-      .prepare('select * from reply_variants where session_id = ?')
-      .all(sourceId) as {
-      prompt_id: string
-      variant_index: number
-      variant_count: number
-      archived_at: string
-      snapshot: string
-    }[]
-    const insertVariant = db.prepare(
-      `insert into reply_variants
-         (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
-       values (?, ?, ?, ?, ?, ?)`,
-    )
-
-    for (const variant of variants) {
-      const promptId = copied.get(variant.prompt_id)
-
-      if (promptId) {
-        insertVariant.run(
-          input.newId,
-          promptId,
-          variant.variant_index,
-          variant.variant_count,
-          variant.archived_at,
-          variant.snapshot,
-        )
-      }
-    }
+    copyPromptVariants(db, sourceId, input.newId, copied)
 
     const inherit = db.prepare(
       `insert into copied_usage
@@ -1849,23 +1620,6 @@ export const duplicateSession = (input: DuplicateSessionInput): DuplicateSession
 
     return { id: input.newId, origins }
   })
-
-type ReplySnapshot = {
-  createdAt: string
-  variantCount: number
-  providerId?: string
-  modelId?: string
-  parts?: ChatPart[]
-  /** An archived answer comes back with the history it had. */
-  transcript?: string
-  error?: string
-  interrupted?: boolean
-  stopped?: boolean
-  usage?: ChatUsage
-  durationMs?: number
-  responseMs?: number
-  ttftMs?: number
-}
 
 /** One conversation as a file; ids are left behind, seq is kept so variants can name their prompt. */
 export type ChatArchive = {
@@ -2149,204 +1903,23 @@ export const importChatSession = (archive: ChatArchive, fallbackTitle: string): 
       })
     }
 
-    const insertVariant = db.prepare(
-      `insert into reply_variants
-         (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
-       values (?, ?, ?, ?, ?, ?)`,
-    )
-
     for (const variant of archive.variants) {
       const promptId = bySeq.get(variant.promptSeq)
 
       if (promptId) {
-        insertVariant.run(
-          id,
+        insertArchivedVariant(db, {
+          sessionId: id,
           promptId,
-          Math.max(0, variant.variantIndex),
-          Math.max(1, variant.variantCount),
-          variant.archivedAt,
-          JSON.stringify(variant.snapshot),
-        )
+          variantIndex: variant.variantIndex,
+          variantCount: variant.variantCount,
+          archivedAt: variant.archivedAt,
+          snapshot: variant.snapshot,
+        })
       }
     }
 
     return id
   })
-
-const parseSnapshot = (text: string): ReplySnapshot | undefined => {
-  try {
-    const value = JSON.parse(text) as Partial<ReplySnapshot>
-
-    if (typeof value?.createdAt !== 'string') {
-      return undefined
-    }
-
-    return {
-      createdAt: value.createdAt,
-      variantCount: typeof value.variantCount === 'number' ? value.variantCount : 1,
-      ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
-      ...(typeof value.modelId === 'string' ? { modelId: value.modelId } : {}),
-      ...(Array.isArray(value.parts) ? { parts: value.parts as ChatPart[] } : {}),
-      ...(typeof value.transcript === 'string' ? { transcript: value.transcript } : {}),
-      ...(typeof value.error === 'string' ? { error: value.error } : {}),
-      ...(value.interrupted ? { interrupted: true } : {}),
-      ...(value.stopped ? { stopped: true } : {}),
-      ...(value.usage && typeof value.usage === 'object'
-        ? { usage: value.usage as ChatUsage }
-        : {}),
-      ...(typeof value.durationMs === 'number' ? { durationMs: value.durationMs } : {}),
-      ...(typeof value.responseMs === 'number' ? { responseMs: value.responseMs } : {}),
-      ...(typeof value.ttftMs === 'number' ? { ttftMs: value.ttftMs } : {}),
-    }
-  } catch {
-    return undefined
-  }
-}
-
-/** The prompt a reply answers: the nearest user row above it, which survives a regenerate. */
-const promptIdOf = (db: DatabaseSync, sessionId: string, seq: number) => {
-  const row = db
-    .prepare(
-      `select id from messages where session_id = ? and seq < ? and role = 'user'
-       order by seq desc limit 1`,
-    )
-    .get(sessionId, seq) as { id: string } | undefined
-
-  return row?.id
-}
-
-const snapshotOf = (row: MessageRow): ReplySnapshot => {
-  const usage = usageOf(row)
-
-  return {
-    createdAt: row.created_at,
-    variantCount: row.variant_count,
-    ...(row.provider_id ? { providerId: row.provider_id } : {}),
-    ...(row.model_id ? { modelId: row.model_id } : {}),
-    ...(row.parts ? { parts: parseChatParts(row.parts) ?? [] } : {}),
-    ...(row.transcript ? { transcript: row.transcript } : {}),
-    ...(row.error ? { error: row.error } : {}),
-    ...(row.interrupted ? { interrupted: true } : {}),
-    ...(row.stopped ? { stopped: true } : {}),
-    ...(usage ? { usage } : {}),
-    ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
-    ...(typeof row.response_ms === 'number' ? { responseMs: row.response_ms } : {}),
-    ...(typeof row.ttft_ms === 'number' ? { ttftMs: row.ttft_ms } : {}),
-  }
-}
-
-/** An empty answer is not worth a snapshot: nothing to go back to, and it would render as a broken version. */
-const archiveReply = (db: DatabaseSync, sessionId: string, promptId: string, row: MessageRow) => {
-  if (!row.parts && !row.error && !row.stopped && !row.interrupted) {
-    return
-  }
-
-  db.prepare(
-    `insert into reply_variants
-       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
-     values (?, ?, ?, ?, ?, ?)
-     on conflict (session_id, prompt_id, variant_index) do update set
-       variant_count = excluded.variant_count,
-       archived_at = excluded.archived_at,
-       snapshot = excluded.snapshot`,
-  ).run(
-    sessionId,
-    promptId,
-    row.variant_index,
-    row.variant_count,
-    new Date().toISOString(),
-    JSON.stringify(snapshotOf(row)),
-  )
-}
-
-/** Its picture rows are kept, hence `merge`. */
-const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnapshot) => {
-  const usage = snapshot.usage
-
-  db.prepare(
-    `update messages set parts = ?, transcript = ?, provider_id = ?, model_id = ?, error = ?,
-         interrupted = ?, stopped = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
-         cache_write_tokens = ?, total_tokens = ?, context_breakdown = ?, usage_totals = ?,
-         duration_ms = ?, response_ms = ?, ttft_ms = ?, created_at = ?, finished = 1
-       where id = ?`,
-  ).run(
-    storeParts(db, messageId, snapshot.parts ?? [], 'merge'),
-    snapshot.transcript ?? null,
-    snapshot.providerId ?? null,
-    snapshot.modelId ?? null,
-    snapshot.error ?? null,
-    snapshot.interrupted ? 1 : 0,
-    snapshot.stopped ? 1 : 0,
-    usage?.input ?? null,
-    usage?.output ?? null,
-    usage?.cacheRead ?? null,
-    usage?.cacheWrite ?? null,
-    usage?.totalTokens ?? null,
-    usage?.context ? JSON.stringify(usage.context) : null,
-    usage?.totals ? JSON.stringify(usage.totals) : null,
-    snapshot.durationMs ?? null,
-    snapshot.responseMs ?? null,
-    snapshot.ttftMs ?? null,
-    snapshot.createdAt,
-    messageId,
-  )
-}
-
-const setMessageVariant = (
-  db: DatabaseSync,
-  messageId: string,
-  variantIndex: number,
-  variantCount: number,
-) =>
-  db
-    .prepare('update messages set variant_index = ?, variant_count = ? where id = ?')
-    .run(variantIndex, variantCount, messageId)
-
-const removeArchivedVariant = (
-  db: DatabaseSync,
-  sessionId: string,
-  promptId: string,
-  variantIndex: number,
-) =>
-  db
-    .prepare(
-      'delete from reply_variants where session_id = ? and prompt_id = ? and variant_index = ?',
-    )
-    .run(sessionId, promptId, variantIndex)
-
-const restoreArchivedReply = (db: DatabaseSync, run: RunRow) => {
-  const row = db
-    .prepare('select id, seq from messages where id = ? and session_id = ?')
-    .get(run.message_id, run.session_id) as { id: string; seq: number } | undefined
-
-  if (!row) {
-    return false
-  }
-
-  const promptId = promptIdOf(db, run.session_id, row.seq)
-
-  if (!promptId) {
-    return false
-  }
-
-  const archived = db
-    .prepare(
-      `select variant_index, snapshot from reply_variants
-       where session_id = ? and prompt_id = ? order by archived_at desc limit 1`,
-    )
-    .get(run.session_id, promptId) as { variant_index: number; snapshot: string } | undefined
-  const snapshot = archived ? parseSnapshot(archived.snapshot) : undefined
-
-  if (!archived || !snapshot) {
-    return false
-  }
-
-  applySnapshot(db, row.id, snapshot)
-  setMessageVariant(db, row.id, archived.variant_index, snapshot.variantCount)
-  removeArchivedVariant(db, run.session_id, promptId, archived.variant_index)
-
-  return true
-}
 
 /** The row is reused, so its pictures, seq and checkpoints stay put and the new answer is the next version. */
 export const beginRegenerateRun = (input: { sessionId: string; runId: string; owner: string }) =>
@@ -2395,71 +1968,6 @@ export const beginRegenerateRun = (input: { sessionId: string; runId: string; ow
     dropStaleCompaction(db, sessionId)
 
     return last.id
-  })
-
-/** The row stays the same, so a run started afterwards still writes into it. */
-export const switchReplyVariant = (input: {
-  sessionId: string
-  messageId: string
-  direction: -1 | 1
-}) =>
-  transaction(() => {
-    const db = chatDatabase()
-    const sessionId = assertSessionId(input.sessionId)
-
-    ensureSessionIdle(db, sessionId)
-
-    const row = db
-      .prepare('select * from messages where id = ? and session_id = ?')
-      .get(input.messageId, sessionId) as MessageRow | undefined
-
-    if (!row || row.role !== 'assistant') {
-      throw new AppError('chat.regenerateMissingReply')
-    }
-
-    const promptId = promptIdOf(db, sessionId, row.seq)
-
-    if (!promptId) {
-      return
-    }
-
-    const count = row.variant_count
-    let index = row.variant_index + input.direction
-    let snapshot: ReplySnapshot | undefined
-
-    while (index >= 0 && index < count) {
-      const archived = db
-        .prepare(
-          `select snapshot from reply_variants
-           where session_id = ? and prompt_id = ? and variant_index = ?`,
-        )
-        .get(sessionId, promptId, index) as { snapshot: string } | undefined
-
-      snapshot = archived ? parseSnapshot(archived.snapshot) : undefined
-
-      if (snapshot) {
-        break
-      }
-
-      index += input.direction
-    }
-
-    if (!snapshot) {
-      return
-    }
-
-    archiveReply(db, sessionId, promptId, row)
-    applySnapshot(db, row.id, snapshot)
-    setMessageVariant(db, row.id, index, count)
-    removeArchivedVariant(db, sessionId, promptId, index)
-
-    // An answer inside the summarized prefix was written into the summary as it stood then
-    dropCompactionCovering(db, sessionId, row.seq)
-
-    db.prepare('update sessions set updated_at = ? where id = ?').run(
-      new Date().toISOString(),
-      sessionId,
-    )
   })
 
 /**
@@ -2541,11 +2049,7 @@ export const beginEditRun = (input: {
       input.messageId,
     )
     db.prepare('delete from messages where session_id = ? and seq > ?').run(sessionId, row.seq)
-    // The prompt survives the edit, so its own variants are not caught by the message cascade
-    db.prepare('delete from reply_variants where session_id = ? and prompt_id = ?').run(
-      sessionId,
-      input.messageId,
-    )
+    dropPromptVariants(db, sessionId, input.messageId)
     dropCheckpointsFrom(sessionId, row.seq + 1)
     clampPruneBefore(db, sessionId, row.seq)
     touchSession(db, sessionId)
@@ -2772,144 +2276,4 @@ export const finishRun = (input: FinishRunInput) =>
       stopped || input.read ? 0 : 1,
       run.session_id,
     )
-  })
-
-/** How long an instance may go without a heartbeat before its leases are considered abandoned. */
-const instanceStaleMs = 3 * 60 * 1000
-
-type OpenRunRow = {
-  id: string
-  session_id: string
-  message_id: string
-  owner: string
-}
-
-const pidAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-/** A registered instance is alive while its process exists and its heartbeat is recent. */
-const instanceAlive = (db: DatabaseSync, id: string, now: number) => {
-  const row = db.prepare('select pid, heartbeat_at from instances where id = ?').get(id) as
-    | { pid: number; heartbeat_at: string }
-    | undefined
-
-  if (!row || !pidAlive(row.pid)) {
-    return false
-  }
-
-  const beat = Date.parse(row.heartbeat_at)
-
-  return Number.isFinite(beat) && now - beat <= instanceStaleMs
-}
-
-const openRunOf = (db: DatabaseSync, sessionId: string) =>
-  db
-    .prepare(
-      'select id, session_id, message_id, owner from runs where session_id = ? and ended_at is null',
-    )
-    .get(sessionId) as OpenRunRow | undefined
-
-/** The dead owner's reply stops at its last snapshot: nothing else will ever finish it. */
-const settleInterruptedRun = (db: DatabaseSync, run: OpenRunRow, now: string) => {
-  db.prepare('update messages set interrupted = 1, finished = 1 where id = ?').run(run.message_id)
-  db.prepare('update runs set ended_at = ? where id = ?').run(now, run.id)
-  db.prepare(
-    `update sessions set updated_at = ?, run_status = 'interrupted', unread = 1 where id = ?`,
-  ).run(now, run.session_id)
-}
-
-/**
- * One turn per conversation across every process sharing the database: a live owner keeps the
- * session busy, a dead owner's lease is settled on the spot so a crash cannot block the session.
- */
-const ensureSessionIdle = (db: DatabaseSync, sessionId: string) => {
-  const open = openRunOf(db, sessionId)
-
-  if (!open) {
-    return
-  }
-
-  const now = Date.now()
-
-  if (instanceAlive(db, open.owner, now)) {
-    throw new AppError('chat.busy')
-  }
-
-  settleInterruptedRun(db, open, new Date(now).toISOString())
-  db.prepare('delete from runs where id = ?').run(open.id)
-}
-
-/** For a long job that holds no lease (a manual compaction): refuses while an instance runs the session. */
-export const assertSessionIdle = (sessionId: string) =>
-  transaction(() => ensureSessionIdle(chatDatabase(), assertSessionId(sessionId)))
-
-export const registerInstance = (id: string, pid: number) => {
-  chatDatabase()
-    .prepare(
-      `insert into instances (id, pid, heartbeat_at) values (?, ?, ?)
-       on conflict (id) do update set pid = excluded.pid, heartbeat_at = excluded.heartbeat_at`,
-    )
-    .run(id, pid, new Date().toISOString())
-}
-
-export const heartbeatInstance = (id: string) => {
-  chatDatabase()
-    .prepare('update instances set heartbeat_at = ? where id = ?')
-    .run(new Date().toISOString(), id)
-}
-
-export const unregisterInstance = (id: string) => {
-  chatDatabase().prepare('delete from instances where id = ?').run(id)
-}
-
-/**
- * A lease belongs to the instance that opened it; only a dead owner's open run is a crash. A live
- * owner's rows stay untouched: that instance may be writing the reply right now.
- */
-export const recoverInterruptedRuns = () =>
-  transaction(() => {
-    const db = chatDatabase()
-    const now = Date.now()
-    const nowIso = new Date(now).toISOString()
-
-    for (const row of db.prepare('select id from instances').all() as { id: string }[]) {
-      if (!instanceAlive(db, row.id, now)) {
-        db.prepare('delete from instances where id = ?').run(row.id)
-      }
-    }
-
-    // Dead instances were pruned above, so a remaining row means a live owner
-    const live = new Set(
-      (db.prepare('select id from instances').all() as { id: string }[]).map((row) => row.id),
-    )
-    const runs = db
-      .prepare(
-        'select id, session_id, message_id, owner from runs where ended_at is null order by started_at',
-      )
-      .all() as OpenRunRow[]
-    const recovered: string[] = []
-
-    for (const run of runs) {
-      if (live.has(run.owner)) {
-        continue
-      }
-
-      settleInterruptedRun(db, run, nowIso)
-      recovered.push(run.session_id)
-    }
-
-    // Bookkeeping rows of dead instances go; a live owner keeps its settled leases because its
-    // post-finish writes (changed files, suggestions) still look them up by run id.
-    db.prepare(
-      'delete from runs where ended_at is not null and owner not in (select id from instances)',
-    ).run()
-
-    return recovered
   })

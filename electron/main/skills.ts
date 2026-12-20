@@ -7,8 +7,7 @@ import type { SkillSource } from './skill-sources.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { ipcMain, shell } from 'electron'
 import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join, sep } from 'node:path'
+import { sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord } from '../../shared/core/guards.js'
@@ -21,6 +20,7 @@ import { pickSkillFolders } from './dialogs.js'
 import { enabledPathSources } from './path-sources.js'
 import { skillMessageOf } from './skill-file.js'
 import { installRemoteSkills, remoteSkillCatalog } from './skill-remote.js'
+import { globalSkillsDir } from './skill-roots.js'
 import { isSkillFolder, resolvedSkillsAsync, skillTrashTarget } from './skill-sources.js'
 import { sourceChain, workspaceSources } from './source-chain.js'
 import {
@@ -31,8 +31,6 @@ import {
   readLocationText,
 } from './workspace/locations.js'
 import { workspaceBackend } from './workspace/registry.js'
-
-const globalSkillsDir = () => join(homedir(), '.agents', 'skills')
 
 /**
  * Every folder skills come from, nearest first: each workspace's own, the user's, the skills the user

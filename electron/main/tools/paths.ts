@@ -21,6 +21,8 @@ export type ResolvedPath = {
 
 export type ResolverOptions = {
   contextOf?: (connectionId: ConnectionId) => PathContext
+  /** Host folders a remote workspace may read locally (registered skill folders). */
+  hostRoots?: () => readonly string[]
 }
 
 const localContext = (): PathContext => ({ remote: false, home: homedir() })
@@ -39,6 +41,9 @@ const expandTilde = (value: string) => {
 
   return value
 }
+
+/** A Windows drive or UNC path: absolute on this machine, never on a POSIX remote connection. */
+const isHostAbsolute = (value: string) => /^[A-Za-z]:[\\/]/.test(value) || /^\\\\[^\\]/.test(value)
 
 /** Resolves symlinks along the deepest existing prefix so non-existent leaf targets stay anchored. */
 const canonicalPath = (target: string) => {
@@ -101,6 +106,7 @@ export const createPathResolver =
   (roots: readonly NamedRoot[], options: ResolverOptions = {}) =>
   (input: string): ResolvedPath => {
     const contextOf = options.contextOf ?? defaultContextOf
+    const hostRoots = options.hostRoots
     const value = input.trim()
     const primary = roots[0]
     const primaryConnectionId = primary?.connectionId ?? localConnectionId
@@ -122,6 +128,19 @@ export const createPathResolver =
       if (drive && existsSync(drive.slice(0, 3))) {
         return known(localConnectionId, drive)
       }
+    }
+
+    if (primaryContext.remote && isHostAbsolute(value)) {
+      const target = isWindows ? canonicalPath(value) : value
+      const roots = hostRoots?.() ?? []
+
+      if (isWindows && roots.some((root) => isInside(root, target))) {
+        return known(localConnectionId, target)
+      }
+
+      throw new Error(
+        `"${value}" is not a path on the workspace's remote connection. On this computer only registered skill folders can be read from a remote workspace.`,
+      )
     }
 
     if (/^~([\\/]|$)/.test(value)) {

@@ -22,7 +22,7 @@ const { t } = useI18n()
 const nameOf = useContainerName()
 const chat = useChatSessionContext()
 const { remoteWorkspaceDetail } = useConnectionDisplay()
-const { switchTo, switching } = useDraftWorkspaceSwitch(() => chat)
+const { switchTo } = useDraftWorkspaceSwitch(() => chat)
 
 const icons = {
   default: markRaw(ITablerMessageCircle),
@@ -57,9 +57,7 @@ const prefixIcon = computed(() => {
     : markRaw(ITablerFolder)
 })
 
-const disabled = computed(
-  () => !chat.draft.value || chat.streaming.value || chat.switching.value || switching.value,
-)
+const disabled = computed(() => !chat.draft.value || chat.streaming.value || chat.switching.value)
 
 const iconOf = (container: ChatContainer) =>
   isRemoteContainer(container) ? markRaw(ITablerTerminal2) : icons[container.kind]

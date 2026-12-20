@@ -36,4 +36,24 @@ describe('markdownPlugins', () => {
 
     expect(tree.nodes).toEqual([['p', {}, ['del', {}, '删除。'], '后面']])
   })
+
+  it('keeps the path and location a file link carries', async () => {
+    const tree = await parseMarkdown('[use-mention.ts](E:/Codes/pxd/src/use-mention.ts:436)', {
+      plugins: markdownPlugins,
+    })
+
+    expect(tree.nodes).toEqual([
+      ['p', {}, ['a', { href: 'E:/Codes/pxd/src/use-mention.ts:436' }, 'use-mention.ts']],
+    ])
+  })
+
+  it('percent-encodes spaces in an angle-bracketed markdown target', async () => {
+    const tree = await parseMarkdown('[use-mention.ts](<E:/My Files/use-mention.ts:436>)', {
+      plugins: markdownPlugins,
+    })
+
+    expect(tree.nodes).toEqual([
+      ['p', {}, ['a', { href: 'E:/My%20Files/use-mention.ts:436' }, 'use-mention.ts']],
+    ])
+  })
 })

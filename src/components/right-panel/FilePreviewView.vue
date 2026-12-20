@@ -17,6 +17,12 @@ const path = computed(() => (props.target.kind === 'file' ? props.target.path : 
 
 const internal = computed(() => props.target.kind === 'file' && props.target.internal === true)
 
+const revealLine = computed(() => (props.target.kind === 'file' ? props.target.line : undefined))
+
+const revealColumn = computed(() =>
+  props.target.kind === 'file' ? props.target.column : undefined,
+)
+
 const content = shallowRef('')
 const file = shallowRef<FilePreview>()
 const failure = shallowRef('')
@@ -100,6 +106,8 @@ watch(() => path.value, load, { immediate: true })
               readonly
               :language="language"
               :wrap="appSettings.wrapPreview"
+              :reveal-line="revealLine"
+              :reveal-column="revealColumn"
             />
           </div>
         </template>

@@ -17,13 +17,37 @@ const isPosixAbsolute = /^\/(?!\/)/
 const normaliseNetwork = (path: string) => `//${pathSegmentsOf(path).join('/')}`
 
 /** A location is part of a citation, not of the file: `src/a.ts:42` opens `src/a.ts`. */
-const location = /:\d+(?::\d+)?$/
+const location = /:(\d+)(?::(\d+))?$/
 
 /** A drive path an answer wrote with a leading slash is still that drive: `/E:/dir` is `E:/dir`, not
  * a path inside the workspace. */
 const strayLeadingSlash = /^\/([a-z]:[\\/])/i
 
-export const withoutLocation = (value: string) => value.replace(location, '')
+export type FileLocation = { line?: number; column?: number }
+
+/** Splits a citation's `:line[:column]` off the path. */
+export const splitLocation = (value: string): { path: string } & FileLocation => {
+  const match = location.exec(value)
+
+  if (!match) {
+    return { path: value }
+  }
+
+  const path = value.slice(0, match.index)
+
+  return match[2] === undefined
+    ? { path, line: Number(match[1]) }
+    : { path, line: Number(match[1]), column: Number(match[2]) }
+}
+
+/** Markdown parsers percent-encode spaces and backslashes in link targets before we see them. */
+const decodeHref = (value: string) => {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
 
 /** One spelling for the tab key and its title, so `./src/a.ts` and `src/a.ts` are one file; a leading
  * part is kept, which is how an absolute path survives untouched. */
@@ -85,12 +109,9 @@ export const fileUrlOf = (path: string): string => {
   return `file://${encoded.replaceAll('#', '%23').replaceAll('?', '%3F')}`
 }
 
-/** The file a link points at, empty for anything that is not a path — a URL, an anchor, a scheme. An
- * answer may prefix a path with a root's label (`frontend/src/app.ts`), so the label is tried first
- * and the container's first root is the fallback. */
-export const linkFilePath = (href: string, roots: readonly WorkspaceRoot[]): string => {
-  const value = withoutLocation(href.trim()).replace(strayLeadingSlash, '$1')
-
+/** Anchors a relative path to the root it is labelled with or the primary root; empty for a URL, an
+ * anchor or another scheme. */
+const resolvePath = (value: string, roots: readonly WorkspaceRoot[]): string => {
   if (!value || value.startsWith('#') || value.startsWith('//')) {
     return ''
   }
@@ -135,4 +156,35 @@ export const linkFilePath = (href: string, roots: readonly WorkspaceRoot[]): str
   return normalise(
     `${stripTrailingSeparators(root.path)}/${labelled ? labelled.rest.join('/') : relative}`,
   )
+}
+
+export type FileTarget = { path: string } & FileLocation
+
+const withLocation = (path: string, location: FileLocation): FileTarget =>
+  location.line === undefined
+    ? { path }
+    : location.column === undefined
+      ? { path, line: location.line }
+      : { path, line: location.line, column: location.column }
+
+export const linkFilePath = (href: string, roots: readonly WorkspaceRoot[]): string => {
+  const { path } = splitLocation(decodeHref(href.trim()))
+
+  return resolvePath(path.replace(strayLeadingSlash, '$1'), roots)
+}
+
+/** Resolves a file link or a `file:` URL to a path without touching the disk. */
+export const fileTargetOf = (href: string, roots: readonly WorkspaceRoot[]): FileTarget | null => {
+  const address = filePathOfUrl(href)
+
+  if (address) {
+    const { path, line, column } = splitLocation(address)
+
+    return withLocation(path, { line, column })
+  }
+
+  const { path: raw, line, column } = splitLocation(decodeHref(href.trim()))
+  const path = resolvePath(raw.replace(strayLeadingSlash, '$1'), roots)
+
+  return path ? withLocation(path, { line, column }) : null
 }

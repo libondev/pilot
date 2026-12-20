@@ -1,100 +1,228 @@
-import type { ChatMessage } from '../../../shared/chat/chat.js'
-import { afterEach, expect, it, vi } from 'vite-plus/test'
+import type { ChatMessage, ChatPart, ChatSessionState } from '../../../shared/chat/chat.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { createChatSession } from './session.js'
 
-const saveDraft = vi.hoisted(() => vi.fn(async () => undefined))
-const saveDraftImages = vi.hoisted(() => vi.fn(async () => undefined))
-const duplicateChat = vi.hoisted(() =>
-  vi.fn(async () => ({
-    id: 'fork',
-    state: {
-      session: {
-        id: 'fork',
-        containerId: 'workspace',
-        agentId: 'old',
-        title: 'forked',
-        titleAuto: false,
-        createdAt: '2026-12-19T00:00:00.000Z',
-        updatedAt: '2026-12-19T00:00:00.000Z',
-        model: null,
-        messages: [],
-        history: { hasEarlier: false, entries: [] },
-      },
-      revision: 1,
+const h = vi.hoisted(() => {
+  const settings = {
+    value: {
+      draftIds: { workspace: 'draft' } as Record<string, string>,
+      chatEfforts: {} as Record<string, string>,
+      chatModel: '',
+      chatAgent: '',
     },
-    origins: { 'fork-msg': 'old-msg' },
-  })),
-)
+  }
+  const setSetting = vi.fn(async (key: string, value: unknown) => {
+    if (key === 'draftIds') {
+      settings.value.draftIds = value as Record<string, string>
+    } else if (key === 'chatModel') {
+      settings.value.chatModel = String(value ?? '')
+    } else if (key === 'chatAgent') {
+      settings.value.chatAgent = String(value ?? '')
+    } else if (key === 'chatEfforts') {
+      settings.value.chatEfforts = value as Record<string, string>
+    }
+  })
+  const requestError = { value: '' }
+  const ensureImage = vi.fn()
+  const api = {
+    draft: vi.fn(),
+    draftImages: vi.fn(),
+    saveDraft: vi.fn(),
+    saveDraftImages: vi.fn(),
+    duplicate: vi.fn(),
+    setActive: vi.fn(),
+    get: vi.fn(),
+    start: vi.fn(),
+    send: vi.fn(),
+    enqueue: vi.fn(),
+    interject: vi.fn(),
+    abort: vi.fn(),
+    editResend: vi.fn(),
+    markRead: vi.fn(),
+    earlier: vi.fn(),
+  }
 
-vi.mock('../../ipc/electron-api.js', () => ({
-  electronApi: {
-    chat: {
-      draft: async () => ({ agentId: 'old', html: '' }),
-      draftImages: async () => [],
-      saveDraft,
-      saveDraftImages,
-      duplicate: duplicateChat,
-      setActive: vi.fn(),
-    },
-  },
-}))
-vi.mock('../use-app-settings.js', () => ({
-  appSettings: { value: { draftIds: { workspace: 'draft' }, chatEfforts: {}, chatModel: '' } },
-  setSetting: vi.fn(),
-}))
+  return { api, ensureImage, settings, setSetting, requestError }
+})
+
+vi.mock('../../ipc/electron-api.js', () => ({ electronApi: { chat: h.api } }))
+vi.mock('../use-app-settings.js', () => ({ appSettings: h.settings, setSetting: h.setSetting }))
 vi.mock('../../i18n/errors.js', () => ({ errorText: String }))
-vi.mock('./state.js', () => ({ rememberLastChat: vi.fn(), requestError: { value: '' } }))
+vi.mock('./state.js', () => ({ rememberLastChat: vi.fn(), requestError: h.requestError }))
+vi.mock('./images.js', () => ({
+  ensureImage: (...args: unknown[]) => h.ensureImage(...args),
+}))
+
+const model = { providerId: 'test', modelId: 'm' }
+
+const sessionState = (
+  id: string,
+  overrides: {
+    streaming?: boolean
+    revision?: number
+    containerId?: string
+    messages?: ChatMessage[]
+    hasEarlier?: boolean
+    updatedAt?: string
+  } = {},
+): ChatSessionState => {
+  const {
+    streaming = false,
+    revision = 1,
+    containerId = 'workspace',
+    messages = [],
+    hasEarlier = false,
+    updatedAt = '2026-12-19T00:00:00.000Z',
+  } = overrides
+
+  return {
+    session: {
+      id,
+      containerId,
+      agentId: null,
+      title: id,
+      titleAuto: false,
+      createdAt: '2026-12-19T00:00:00.000Z',
+      updatedAt,
+      model,
+      effort: 'off',
+      messages,
+      history: { hasEarlier, entries: [] },
+      todos: [],
+    },
+    revision,
+    streaming,
+    compacting: false,
+    queue: [],
+    parts: [],
+  }
+}
+
+const forkState = {
+  id: 'fork',
+  state: {
+    session: {
+      id: 'fork',
+      containerId: 'workspace',
+      agentId: 'old',
+      title: 'forked',
+      titleAuto: false,
+      createdAt: '2026-12-19T00:00:00.000Z',
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      model: null,
+      messages: [],
+      history: { hasEarlier: false, entries: [] },
+    },
+    revision: 1,
+  },
+  origins: { 'fork-msg': 'old-msg' },
+}
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
+
+  return { promise, resolve }
+}
+
+const stubDocument = () => {
+  vi.stubGlobal('document', {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  })
+}
+
+beforeEach(() => {
+  h.settings.value = {
+    draftIds: { workspace: 'draft' },
+    chatEfforts: {},
+    chatModel: '',
+    chatAgent: '',
+  }
+  h.requestError.value = ''
+  h.ensureImage.mockReset().mockResolvedValue(undefined)
+
+  h.api.draft.mockReset()
+  h.api.draft.mockImplementation(async () => ({ agentId: 'old', html: '' }))
+  h.api.draftImages.mockReset()
+  h.api.draftImages.mockImplementation(async () => [])
+  h.api.saveDraft.mockReset()
+  h.api.saveDraft.mockImplementation(async () => undefined)
+  h.api.saveDraftImages.mockReset()
+  h.api.saveDraftImages.mockImplementation(async () => undefined)
+  h.api.duplicate.mockReset()
+  h.api.duplicate.mockImplementation(async () => forkState)
+  h.api.setActive.mockReset()
+  h.api.get.mockReset()
+  h.api.get.mockImplementation(async () => null)
+  h.api.start.mockReset()
+  h.api.start.mockImplementation(async () => null)
+  h.api.send.mockReset()
+  h.api.send.mockImplementation(async () => null)
+  h.api.enqueue.mockReset()
+  h.api.enqueue.mockImplementation(async () => undefined)
+  h.api.interject.mockReset()
+  h.api.interject.mockImplementation(async () => false)
+  h.api.abort.mockReset()
+  h.api.abort.mockImplementation(async () => true)
+  h.api.editResend.mockReset()
+  h.api.editResend.mockImplementation(async () => null)
+  h.api.markRead.mockReset()
+  h.api.markRead.mockImplementation(async () => undefined)
+  h.api.earlier.mockReset()
+  h.api.earlier.mockImplementation(async () => ({ messages: [], hasEarlier: false }))
+  h.setSetting.mockClear()
+})
 
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
-  saveDraft.mockClear()
-  saveDraftImages.mockClear()
-  duplicateChat.mockClear()
 })
 
 it('keeps the latest agent and model when typing has queued a draft save', async () => {
   vi.useFakeTimers()
-  vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+  stubDocument()
   const chat = createChatSession()
   await chat.open('draft')
   chat.setComposer('first')
   chat.setAgent(null)
   vi.runOnlyPendingTimers()
-  expect(saveDraft).toHaveBeenLastCalledWith('draft', 'first', 'workspace', null, null)
+  expect(h.api.saveDraft).toHaveBeenLastCalledWith('draft', 'first', 'workspace', null, null)
 
-  const model = { providerId: 'test', modelId: 'new' }
+  const nextModel = { providerId: 'test', modelId: 'new' }
   chat.setComposer('second')
-  await chat.setModel(model)
+  await chat.setModel(nextModel)
   chat.release()
-  expect(saveDraft).toHaveBeenLastCalledWith('draft', 'second', 'workspace', null, model)
+  expect(h.api.saveDraft).toHaveBeenLastCalledWith('draft', 'second', 'workspace', null, nextModel)
 })
 
 it('forks the conversation with the box’s draft moved to the copy', async () => {
   vi.useFakeTimers()
-  vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+  stubDocument()
   const chat = createChatSession()
   await chat.open('draft')
   chat.setComposer('carry me', '<p>carry me</p>')
   chat.addAttachments([{ mimeType: 'image/png', data: 'aGk=' }])
-  saveDraft.mockClear()
-  saveDraftImages.mockClear()
+  h.api.saveDraft.mockClear()
+  h.api.saveDraftImages.mockClear()
 
   await chat.duplicate(3)
 
-  expect(duplicateChat).toHaveBeenCalledWith('draft', 3)
-  expect(saveDraft).toHaveBeenCalledWith('fork', '<p>carry me</p>', 'workspace', 'old', null)
-  expect(saveDraft).toHaveBeenCalledWith('draft', '', 'workspace', null, null)
-  expect(saveDraftImages).toHaveBeenCalledWith('fork', [
+  expect(h.api.duplicate).toHaveBeenCalledWith('draft', 3)
+  expect(h.api.saveDraft).toHaveBeenCalledWith('fork', '<p>carry me</p>', 'workspace', 'old', null)
+  expect(h.api.saveDraft).toHaveBeenCalledWith('draft', '', 'workspace', null, null)
+  expect(h.api.saveDraftImages).toHaveBeenCalledWith('fork', [
     expect.objectContaining({ mimeType: 'image/png', data: 'aGk=' }),
   ])
-  expect(saveDraftImages).toHaveBeenCalledWith('draft', [])
+  expect(h.api.saveDraftImages).toHaveBeenCalledWith('draft', [])
   chat.release()
 })
 
 it('opens the fork from the state the copy came back with, without a loading mask', async () => {
   vi.useFakeTimers()
-  vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+  stubDocument()
   const chat = createChatSession()
   await chat.open('draft')
   chat.setComposer('carry me', '<p>carry me</p>')
@@ -108,4 +236,439 @@ it('opens the fork from the state the copy came back with, without a loading mas
   expect(chat.rowKeyOf({ id: 'fork-msg' } as ChatMessage)).toBe('old-msg')
   await opening
   chat.release()
+})
+
+describe('opening and events', () => {
+  it('keeps the newest open when an older read resolves later', async () => {
+    stubDocument()
+    const slow = deferred<ChatSessionState>()
+
+    h.api.get.mockImplementationOnce(() => slow.promise)
+    h.api.get.mockResolvedValueOnce(sessionState('fast'))
+
+    const chat = createChatSession()
+    const first = chat.open('slow')
+    const second = chat.open('fast')
+
+    await second
+    expect(chat.chat.value?.session.id).toBe('fast')
+    expect(chat.loading.value).toBe(false)
+
+    slow.resolve(sessionState('slow'))
+    await first
+
+    expect(chat.chat.value?.session.id).toBe('fast')
+    expect(h.api.markRead).toHaveBeenCalledWith('fast')
+    expect(h.api.markRead).not.toHaveBeenCalledWith('slow')
+    chat.release()
+  })
+
+  it('keeps the streamed revision when revalidate reads an older snapshot', async () => {
+    stubDocument()
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { revision: 2 }))
+
+    const chat = createChatSession()
+    await chat.open('s1')
+
+    const part: ChatPart = { id: 'p1', type: 'text', text: 'hi' }
+    chat.handleEvent({ type: 'part', sessionId: 's1', revision: 5, part })
+    expect(chat.chat.value?.revision).toBe(5)
+    expect(chat.parts.value).toEqual([part])
+
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { revision: 2 }))
+    await chat.revalidate('s1')
+    expect(chat.chat.value?.revision).toBe(5)
+    expect(chat.parts.value).toEqual([part])
+    chat.release()
+  })
+
+  it('drops an earlier page when the loaded window changed while it was read', async () => {
+    stubDocument()
+    const first: ChatMessage = {
+      id: 'm5',
+      role: 'user',
+      seq: 5,
+      content: 'five',
+      createdAt: '2026-12-19T00:00:00.000Z',
+    }
+
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { messages: [first], hasEarlier: true }))
+
+    const page = deferred<{ messages: ChatMessage[]; hasEarlier: boolean }>()
+
+    h.api.earlier.mockImplementationOnce(() => page.promise)
+
+    const chat = createChatSession()
+    await chat.open('s1')
+
+    const loading = chat.loadEarlier()
+
+    expect(chat.loadingEarlier.value).toBe(true)
+    chat.handleEvent({
+      type: 'messages',
+      sessionId: 's1',
+      revision: 2,
+      ops: [
+        {
+          op: 'reset',
+          messages: [
+            {
+              id: 'm9',
+              role: 'user',
+              seq: 9,
+              content: 'nine',
+              createdAt: '2026-12-19T00:00:00.000Z',
+            } as ChatMessage,
+          ],
+          history: { hasEarlier: false, entries: [] },
+        },
+      ],
+    })
+
+    page.resolve({
+      messages: [
+        {
+          id: 'm4',
+          role: 'user',
+          seq: 4,
+          content: 'four',
+          createdAt: '2026-12-19T00:00:00.000Z',
+        } as ChatMessage,
+      ],
+      hasEarlier: true,
+    })
+    await loading
+
+    expect(chat.chat.value?.session.messages.map((message) => message.seq)).toEqual([9])
+    expect(chat.loadingEarlier.value).toBe(false)
+    chat.release()
+  })
+})
+
+describe('draft saving and sending', () => {
+  it('clears the box and cancels the queued draft save when sending', async () => {
+    vi.useFakeTimers()
+    stubDocument()
+    const chat = createChatSession()
+    await chat.open('draft')
+    await chat.setModel(model)
+    chat.setComposer('hello')
+    h.api.start.mockResolvedValueOnce(sessionState('draft'))
+    h.api.saveDraft.mockClear()
+
+    expect(await chat.send('hello')).toBe('draft')
+    expect(chat.composer.value).toBe('')
+    expect(chat.draft.value).toBe(false)
+    expect(h.api.start).toHaveBeenCalledWith(
+      'draft',
+      'workspace',
+      'old',
+      model,
+      'default',
+      'hello',
+      [],
+      undefined,
+    )
+
+    vi.advanceTimersByTime(500)
+    expect(h.api.saveDraft).toHaveBeenCalledTimes(1)
+    expect(h.api.saveDraft).toHaveBeenLastCalledWith('draft', '', 'workspace', 'old', model)
+    chat.release()
+  })
+
+  it('restores the box, model and draft flag when a send fails', async () => {
+    vi.useFakeTimers()
+    stubDocument()
+    const chat = createChatSession()
+    await chat.open('draft')
+    await chat.setModel(model)
+    chat.setComposer('retry me')
+    h.api.start.mockRejectedValueOnce(new Error('offline'))
+
+    expect(await chat.send('retry me')).toBeNull()
+    expect(chat.draft.value).toBe(true)
+    expect(chat.chat.value?.streaming).toBe(false)
+    expect(chat.chat.value?.session.model).toEqual(model)
+    expect(chat.composer.value).toBe('retry me')
+    expect(chat.error.value).toContain('offline')
+    chat.release()
+  })
+
+  it('queues prompts while streaming and skips interjecting while a thought stop is pending', async () => {
+    stubDocument()
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { streaming: true }))
+    h.api.interject.mockResolvedValueOnce(true)
+
+    const chat = createChatSession()
+    await chat.open('s1')
+
+    await chat.send('queued')
+    expect(h.api.enqueue).toHaveBeenCalledWith('s1', 'queued', [], undefined)
+    expect(h.api.interject).not.toHaveBeenCalled()
+
+    await chat.send('urgent', '', { immediate: true })
+    expect(h.api.interject).toHaveBeenCalledWith('s1', 'urgent', [], undefined)
+    expect(chat.waitingForThought.value).toBe(true)
+
+    await chat.send('still queued', '', { immediate: true })
+    expect(h.api.enqueue).toHaveBeenLastCalledWith('s1', 'still queued', [], undefined)
+    expect(h.api.interject).toHaveBeenCalledTimes(1)
+    chat.release()
+  })
+
+  it('clears the edit on a successful resend and keeps it on a failure', async () => {
+    stubDocument()
+    const message = {
+      id: 'm1',
+      role: 'user',
+      seq: 1,
+      content: 'old prompt',
+      createdAt: '2026-12-19T00:00:00.000Z',
+    } as ChatMessage
+
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { messages: [message] }))
+
+    const chat = createChatSession()
+    await chat.open('s1')
+    await chat.beginEdit(message)
+    expect(chat.editing.value).toBe(true)
+    expect(chat.composer.value).toBe('old prompt')
+
+    chat.setComposer('edited prompt')
+    h.api.editResend.mockRejectedValueOnce(new Error('blocked'))
+    expect(await chat.send('edited prompt')).toBeNull()
+    expect(chat.editing.value).toBe(true)
+    expect(chat.composer.value).toBe('edited prompt')
+    expect(chat.error.value).toContain('blocked')
+
+    h.api.editResend.mockResolvedValueOnce(sessionState('s1'))
+    expect(await chat.send('edited prompt')).toBe('s1')
+    expect(chat.editing.value).toBe(false)
+    expect(chat.composer.value).toBe('')
+    chat.release()
+  })
+
+  it('keeps the draft pictures when an edit is cancelled while its pictures are loading', async () => {
+    stubDocument()
+    const read = deferred<{ data: string; mimeType: string } | undefined>()
+    const message = {
+      id: 'm1',
+      role: 'user',
+      seq: 1,
+      content: 'look at this',
+      createdAt: '2026-12-19T00:00:00.000Z',
+      parts: [{ id: 'p1', type: 'image', mimeType: 'image/png' }],
+    } as ChatMessage
+
+    h.ensureImage.mockReturnValueOnce(read.promise)
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { messages: [message] }))
+
+    const chat = createChatSession()
+    await chat.open('s1')
+    chat.setComposer('draft text')
+    chat.addAttachments([{ mimeType: 'image/png', data: 'ZHJhZnQ=' }])
+    await chat.beginEdit(message)
+    expect(chat.editing.value).toBe(true)
+
+    chat.cancelEdit()
+    expect(chat.editing.value).toBe(false)
+    expect(chat.composer.value).toBe('draft text')
+
+    read.resolve({ data: 'bWVzc2FnZQ==', mimeType: 'image/png' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(chat.attachments.value).toEqual([expect.objectContaining({ data: 'ZHJhZnQ=' })])
+    chat.release()
+  })
+
+  it('waits for the edited message pictures before resending', async () => {
+    stubDocument()
+    const read = deferred<{ data: string; mimeType: string } | undefined>()
+    const message = {
+      id: 'm1',
+      role: 'user',
+      seq: 1,
+      content: 'look at this',
+      createdAt: '2026-12-19T00:00:00.000Z',
+      parts: [{ id: 'p1', type: 'image', mimeType: 'image/png' }],
+    } as ChatMessage
+
+    h.ensureImage.mockReturnValueOnce(read.promise)
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { messages: [message] }))
+    h.api.editResend.mockResolvedValueOnce(sessionState('s1'))
+
+    const chat = createChatSession()
+    await chat.open('s1')
+    await chat.beginEdit(message)
+    chat.setComposer('edited')
+
+    const sending = chat.send('edited')
+    await Promise.resolve()
+    expect(h.api.editResend).not.toHaveBeenCalled()
+
+    read.resolve({ data: 'bWVzc2FnZQ==', mimeType: 'image/png' })
+    expect(await sending).toBe('s1')
+    expect(h.api.editResend).toHaveBeenCalledWith(
+      's1',
+      'm1',
+      'edited',
+      [{ mimeType: 'image/png', data: 'bWVzc2FnZQ==' }],
+      undefined,
+    )
+    expect(chat.editing.value).toBe(false)
+    chat.release()
+  })
+})
+
+describe('stall watchdog', () => {
+  it('re-reads a silent run and ignores an older snapshot', async () => {
+    vi.useFakeTimers()
+    stubDocument()
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { streaming: true, revision: 2 }))
+
+    const chat = createChatSession()
+    await chat.open('s1')
+
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { streaming: true, revision: 1 }))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(chat.chat.value?.revision).toBe(2)
+
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { streaming: true, revision: 3 }))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(chat.chat.value?.revision).toBe(3)
+    chat.release()
+  })
+
+  it('skips the stall read while a run waits on the user', async () => {
+    vi.useFakeTimers()
+    stubDocument()
+    const paused: ChatSessionState = {
+      ...sessionState('s1', { streaming: true, revision: 2 }),
+      pause: { requestId: 'r1', reason: 'calls', used: 1, limit: 1, extensionsLeft: 2 },
+    }
+
+    h.api.get.mockResolvedValueOnce(paused)
+
+    const chat = createChatSession()
+    await chat.open('s1')
+    expect(h.api.get).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(h.api.get).toHaveBeenCalledTimes(1)
+
+    chat.handleEvent({
+      type: 'run',
+      sessionId: 's1',
+      revision: 3,
+      run: { streaming: true, compacting: false, queue: [], parts: [], pause: undefined },
+    })
+    expect(chat.pause.value).toBeUndefined()
+
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { streaming: true, revision: 4 }))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(h.api.get).toHaveBeenCalledTimes(2)
+    expect(chat.chat.value?.revision).toBe(4)
+    chat.release()
+  })
+})
+
+describe('draft workspace switch', () => {
+  it('opens the target draft when it has content and clears the empty current draft', async () => {
+    stubDocument()
+    h.settings.value.draftIds = { workspace: 'draft', other: 'target-draft' }
+    h.api.draft.mockImplementation(async (id: string) =>
+      id === 'target-draft' ? { agentId: null, html: '<p>keep</p>' } : { agentId: null, html: '' },
+    )
+
+    const chat = createChatSession()
+    await chat.open('draft')
+    h.api.saveDraft.mockClear()
+
+    expect(await chat.switchDraftWorkspace('other')).toEqual({ openId: 'target-draft' })
+    expect(chat.switching.value).toBe(false)
+    expect(h.api.saveDraft).toHaveBeenCalledWith('draft', '', 'workspace', null, null)
+    expect(h.settings.value.draftIds).toEqual({ other: 'target-draft' })
+    chat.release()
+  })
+
+  it('holds the switch lock while reading the target and moves the draft once released', async () => {
+    stubDocument()
+    h.settings.value.draftIds = { workspace: 'draft', other: 'target-draft' }
+    const read = deferred<{ agentId: null; html: string }>()
+
+    h.api.draft.mockImplementation(async (id: string) =>
+      id === 'target-draft' ? read.promise : { agentId: null, html: '' },
+    )
+
+    const chat = createChatSession()
+    await chat.open('draft')
+    await chat.setModel(model)
+    chat.setComposer('mine', '<p>mine</p>')
+
+    const switching = chat.switchDraftWorkspace('other')
+    expect(chat.switching.value).toBe(true)
+    expect(await chat.send('blocked')).toBeNull()
+    expect(h.api.start).not.toHaveBeenCalled()
+    expect(h.api.send).not.toHaveBeenCalled()
+
+    read.resolve({ agentId: null, html: '' })
+    expect(await switching).toEqual({})
+    expect(chat.switching.value).toBe(false)
+    expect(h.settings.value.draftIds).toEqual({ other: 'draft' })
+    expect(chat.chat.value?.session.containerId).toBe('other')
+    expect(h.api.saveDraft).toHaveBeenCalledWith('target-draft', '', 'other', null, null)
+    chat.release()
+  })
+
+  it('keeps the workspace when the target draft cannot be read', async () => {
+    stubDocument()
+    h.settings.value.draftIds = { workspace: 'draft', other: 'target-draft' }
+    h.api.draft.mockImplementation(async (id: string) => {
+      if (id === 'target-draft') {
+        throw new Error('read failed')
+      }
+
+      return { agentId: null, html: '' }
+    })
+
+    const chat = createChatSession()
+    await chat.open('draft')
+
+    expect(await chat.switchDraftWorkspace('other')).toEqual({})
+    expect(chat.switching.value).toBe(false)
+    expect(h.requestError.value).toContain('read failed')
+    expect(chat.chat.value?.session.containerId).toBe('workspace')
+    expect(h.settings.value.draftIds).toEqual({ workspace: 'draft', other: 'target-draft' })
+    chat.release()
+  })
+
+  it('abandons the switch when a run starts during the target read', async () => {
+    stubDocument()
+    h.settings.value.draftIds = { workspace: 'draft', other: 'target-draft' }
+    const read = deferred<{ agentId: null; html: string }>()
+
+    h.api.draft.mockImplementation(async (id: string) =>
+      id === 'target-draft' ? read.promise : { agentId: null, html: '' },
+    )
+
+    const chat = createChatSession()
+    await chat.open('draft')
+    chat.setComposer('mine')
+
+    const switching = chat.switchDraftWorkspace('other')
+
+    chat.handleEvent({
+      type: 'run',
+      sessionId: 'draft',
+      revision: 1,
+      run: { streaming: true, compacting: false, queue: [], parts: [] },
+    })
+
+    read.resolve({ agentId: null, html: '' })
+    expect(await switching).toEqual({})
+    expect(chat.switching.value).toBe(false)
+    expect(chat.chat.value?.session.containerId).toBe('workspace')
+    expect(h.settings.value.draftIds).toEqual({ workspace: 'draft', other: 'target-draft' })
+    chat.release()
+  })
 })

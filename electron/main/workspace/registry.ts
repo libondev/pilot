@@ -18,6 +18,7 @@ import {
   saveStoredConnection,
 } from '../../../shared/workspace/connection-store.js'
 import { isLocalConnectionId, localConnection } from '../../../shared/workspace/connections.js'
+import { hostSkillRoots } from '../skill-roots.js'
 import { localBackend } from './local.js'
 import { closePortForwardsForConnection } from './port-forward.js'
 import { RemoteError } from './protocol.js'
@@ -169,7 +170,7 @@ export const pathContextOf = (id: ConnectionId): PathContext => {
   return { remote: true, home: state?.state === 'ready' ? state.home : null }
 }
 
-export const workspacePathOptions = () => ({ contextOf: pathContextOf })
+export const workspacePathOptions = () => ({ contextOf: pathContextOf, hostRoots: hostSkillRoots })
 
 export const persistWorkspaceConnection = (
   connection: Exclude<Connection, { kind: 'local' }>,

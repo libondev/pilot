@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
+import { isWindows } from '../../../shared/platform.js'
 import { createPathResolver, isInside, isInsideConnection } from './paths.js'
 
 describe('workspace path boundaries', () => {
@@ -82,5 +83,43 @@ describe('remote workspace paths', () => {
     expect(isInsideConnection('wsl-ubuntu', '/home/dev/app', '/home/dev/app2/a.ts', options)).toBe(
       false,
     )
+  })
+
+  it('refuses a Windows path that is not inside a registered host folder', () => {
+    const resolvePath = createPathResolver(roots, { contextOf: connectionOf })
+
+    expect(() => resolvePath('C:\\Users\\dev\\notes.txt')).toThrow(/registered skill folders/)
+    expect(() => resolvePath('\\\\server\\share\\notes.md')).toThrow(/registered skill folders/)
+  })
+
+  it('keeps a POSIX path containing a colon on the remote connection', () => {
+    const resolvePath = createPathResolver(roots, { contextOf: connectionOf })
+
+    expect(resolvePath('/home/dev/app/C:notes.md')).toMatchObject({
+      path: '/home/dev/app/C:notes.md',
+      location: { connectionId: 'wsl-ubuntu', path: '/home/dev/app/C:notes.md' },
+    })
+  })
+
+  it.skipIf(!isWindows)('resolves a registered host skill folder to the local connection', () => {
+    const skillRoot = mkdtempSync(join(tmpdir(), 'pilot-host-skill-'))
+    const skillFile = join(skillRoot, 'SKILL.md')
+    writeFileSync(skillFile, '---\nname: host-skill\ndescription: Host skill\n---\n\nBody\n')
+
+    try {
+      const resolvePath = createPathResolver(roots, {
+        contextOf: connectionOf,
+        hostRoots: () => [skillRoot],
+      })
+      const resolved = resolvePath(skillFile)
+
+      expect(resolved.location.connectionId).toBe('local')
+      expect(isInside(skillRoot, resolved.path)).toBe(true)
+      expect(() => resolvePath(join(tmpdir(), 'pilot-outside-skill.md'))).toThrow(
+        /registered skill folders/,
+      )
+    } finally {
+      rmSync(skillRoot, { recursive: true, force: true })
+    }
   })
 })

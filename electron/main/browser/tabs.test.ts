@@ -37,7 +37,7 @@ vi.mock('electron', () => ({
     on: (channel: string, handler: Handler) => handlers.set(channel, handler),
   },
 }))
-vi.mock('../chat-run.js', () => ({ activeSessionOf: () => mocks.active }))
+vi.mock('../chat-broadcast.js', () => ({ activeSessionOf: () => mocks.active }))
 
 const stubTab = (id: string, sessionId: string, listed = false) => {
   tabs.set(id, {

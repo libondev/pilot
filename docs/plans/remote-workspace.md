@@ -18,7 +18,7 @@
 - Windows 作为 SSH 远端主机（远端统一按 POSIX/Linux 处理）。
 - 自定义端口转发管理：仅按需转发后台进程日志发现的 `localhost` URL，不提供浏览器内的端口转发管理面板。
 - `.code-workspace` 文件中的远程根（v1 导入仍只接受本地路径）。
-- 把本机全局 skills / settings 同步进远端。
+- 不自动把本机全局 skills / settings 同步进远端（技能显式部署到连接见 6.5）。
 
 ## 1. 关键决策
 
@@ -363,6 +363,8 @@ export interface WorkspaceBackend {
 
 - 这些模块按 workspace 根读取本地文件；远程 workspace 下改为经后端读取（缓存按连接失效）。
 - 用户级全局配置（`~/.agents`、本机 skills）保持在主机侧，不混入远端来源；来源标识保留（workspace vs user）。
+- 已知约束（远端工作区与主机技能）：主机侧技能目录（全局 `~/.agents/skills`、导入目录、`resources/builtin/skills`）在远端工作区仍进入模型技能目录与 `/name` 块，**跨连接访问仅限已登记技能文件夹且只读**：`createPathResolver` 对远端上下文里的宿主机盘符/UNC 路径，落在 `hostSkillRoots()`（`electron/main/skill-roots.ts`，经 `workspacePathOptions()` 注入）内时返回 `local` location，否则明确报错，绝不拼到远端 cwd 下；`withResolvedPath`（`electron/main/tools/builtins.ts`）按 `location.connectionId` 分派，`read`/`ls`/`grep` 走本地后端执行，`find` 消费 location 自动走本地，`edit`/`write` 拒绝并说明只读。
+- 约束：**脚本只在文件所在的连接执行**。技能是文件夹（`SKILL.md`、相对引用、`examples/`、`scripts/`），在远端工作区读主机技能的文本与引用文件走上面的只读路由，但在 WSL/SSH 的 `bash` 里执行其脚本必须先把技能显式部署到该连接（后续能力：`<connection home>/.agents/skills/<name>`，复用 `skill-remote.ts` 的 `uploadSkillDir`，并让来源解析为远端连接发现连接全局 `~/.agents/skills`）；不做 `bash`/脚本的静默主机回退。新增带 `path` 的工具或新的主机路径来源时须沿用同一连接身份与路由规则，并由真实 WSL 集成测试（`wsl-tools.integration.test.ts` 从远端工作区读取主机技能引用文件）覆盖。
 - hooks：项目级 hook 配置从远端读取；hook 命令的工作目录/执行后端跟随 workspace 连接（与工具一致的 cwd/环境）；用户级 hook 仍在本机执行。若某类 hook 暂不支持远端，明确报错。
 - `SettingsWorkspace.roots` 等设置页数据结构增加连接信息（或仅显示远程只读行），`settings/defaultWorkspace` 保持本地。
 

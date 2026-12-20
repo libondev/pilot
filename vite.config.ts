@@ -2,8 +2,8 @@ import VueI18n from '@intlify/unplugin-vue-i18n/vite'
 import Tailwindcss from '@tailwindcss/vite'
 import Vue from '@vitejs/plugin-vue'
 import { readFileSync } from 'node:fs'
+import PxdDev from 'pxd/dev'
 import PxdResolver from 'pxd/resolver'
-import TablerIcons from 'pxd/tabler-icons'
 import AutoImport from 'unplugin-auto-import/vite'
 import IconsResolver from 'unplugin-icons/resolver'
 import Icons from 'unplugin-icons/vite'
@@ -101,7 +101,7 @@ export default defineConfig(({ command, mode }) => {
     },
     plugins: lazyPlugins(() => [
       ...(isTest ? [modelCatalog()] : []),
-      TablerIcons(),
+      PxdDev(),
       VueRouter({
         caseSensitive: true,
         dts: 'src/types/typed-router.d.ts',

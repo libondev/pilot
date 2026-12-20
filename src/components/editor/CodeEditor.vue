@@ -53,6 +53,9 @@ const props = defineProps<{
   extensions?: Extension
   /** 1-based line numbers, updatable while the view is alive. */
   highlightedLines?: number[]
+  /** 1-based location to scroll into view once the document is loaded. */
+  revealLine?: number
+  revealColumn?: number
 }>()
 
 const emit = defineEmits<{ submit: [] }>()
@@ -257,6 +260,23 @@ watch(
   { deep: true },
 )
 
+const reveal = () => {
+  const line = props.revealLine
+
+  if (!view || line === undefined || line < 1 || line > view.state.doc.lines) {
+    return
+  }
+
+  const target = view.state.doc.line(line)
+  const column = Math.min(Math.max(props.revealColumn ?? 1, 1), target.length + 1)
+
+  view.dispatch({
+    effects: EditorView.scrollIntoView(target.from + column - 1, { y: 'center' }),
+  })
+}
+
+watch(() => [props.revealLine, props.revealColumn] as const, reveal)
+
 onMounted(() => {
   if (!host.value) {
     return
@@ -266,6 +286,8 @@ onMounted(() => {
     state: EditorState.create({ doc: model.value, extensions: extensionsOf() }),
     parent: host.value,
   })
+
+  reveal()
 
   if (props.autofocus) {
     view.focus()

@@ -23,7 +23,7 @@ const open = async (event: MouseEvent) => {
 
   if (value?.kind === 'file') {
     event.preventDefault()
-    panel.open({ kind: 'file', path: value.path })
+    panel.open({ kind: 'file', path: value.path, line: value.line, column: value.column })
 
     return
   }

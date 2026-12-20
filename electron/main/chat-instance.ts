@@ -4,7 +4,7 @@ import {
   heartbeatInstance,
   registerInstance,
   unregisterInstance,
-} from '../../shared/chat/chat-store.js'
+} from '../../shared/chat/chat-lease.js'
 import { logError } from './log.js'
 
 /**

@@ -26,7 +26,7 @@ import {
   estimateMessageTokens,
   estimateTextTokens,
 } from '@earendil-works/pi-ai/utils/estimate'
-import { updateSessionCompaction } from '../../shared/chat/chat-store.js'
+import { updateSessionCompaction } from '../../shared/chat/chat-compaction-store.js'
 import { outputImagePartsOf } from '../../shared/chat/chat.js'
 import { chainAfter, summaryMessage, summaryPlanOf } from '../../shared/chat/compaction-chain.js'
 import { messageOf } from '../../shared/core/guards.js'

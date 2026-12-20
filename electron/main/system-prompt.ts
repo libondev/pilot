@@ -17,7 +17,7 @@ import { readWorkspaceConnection } from './workspace/registry.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-const systemPromptVersion = 12
+const systemPromptVersion = 13
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -183,6 +183,18 @@ export const workspaceHint = (roots: readonly NamedRoot[]) => {
   return tag('workspace', text)
 }
 
+const fileLinkHint = () =>
+  tag(
+    'file-links',
+    [
+      'Reference existing files, folders, and lines as Markdown links so the reader can open them: [use-mention.ts](src/composables/_internal/use-mention.ts:436).',
+      'Use the full path from a workspace folder, or an absolute path with forward slashes; in a multi-folder workspace start with the folder label when it is not the primary folder.',
+      'Use the path exactly as your tools report it — never shorten it to a package-relative or bare filename.',
+      'Add :line or :line:column to open at a location, and wrap the path in <...> when it contains spaces.',
+      'Do not use file:// URLs: code spans render as code, not links.',
+    ].join(' '),
+  )
+
 const customPromptHint = (custom: string) => {
   const text = custom.trim()
 
@@ -311,6 +323,7 @@ export const buildSystemPrompt = (input: {
       dataBoundaryHint(),
       guidelinesHint(input.toolset.guidelines),
       workspaceHint(input.roots),
+      fileLinkHint(),
       skillsHint(input.skills),
       searchableHint(input.toolset.deferred),
     ]
@@ -327,6 +340,7 @@ export const buildSystemPrompt = (input: {
     tag('behaviour', input.blocks.reminder),
     guidelinesHint(input.toolset.guidelines),
     workspaceHint(input.roots),
+    fileLinkHint(),
     customPromptHint(input.customPrompt),
     agentHint(input.agent),
     instructionsHint(input.instructions),

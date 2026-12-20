@@ -37,13 +37,9 @@ import {
   registerBrowser,
   setBrowserBackdrop,
 } from './browser/index.js'
+import { resumeActiveSession, setActiveSession, suspendActiveSession } from './chat-broadcast.js'
 import { stopInstance } from './chat-instance.js'
-import {
-  flushRuns,
-  resumeActiveSession,
-  setActiveSession,
-  suspendActiveSession,
-} from './chat-run.js'
+import { flushRuns } from './chat-run.js'
 import { registerChatSessions } from './chat-sessions.js'
 import { sweepSnapshots } from './checkpoints.js'
 import { registerCliInstall } from './cli-install.js'

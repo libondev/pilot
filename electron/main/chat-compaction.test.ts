@@ -12,6 +12,9 @@ vi.mock('../../shared/chat/chat-store.js', () => ({
   readSessionTranscript: () => transcripts,
   readMessageImage: () => undefined,
   readPartImage: () => undefined,
+}))
+
+vi.mock('../../shared/chat/chat-compaction-store.js', () => ({
   updateSessionCompaction: () => true,
 }))
 

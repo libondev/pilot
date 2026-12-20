@@ -9,7 +9,6 @@ import type {
   ChatLimitDecision,
   ChatModelRef,
   ChatPromptInfo,
-  ChatQueuedPromptContent,
   ChatRollbackOutcome,
   ChatRollbackPreview,
   ChatRollbackRestore,
@@ -32,12 +31,11 @@ import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, posix } from 'node:path'
 import { isAgentId } from '../../shared/agents/profile.js'
 import { reclaimSpace } from '../../shared/chat/chat-db.js'
+import { assertSessionIdle, recoverInterruptedRuns } from '../../shared/chat/chat-lease.js'
 import {
   addChatContainer,
   addChatContainerRoot,
   archiveChatSession,
-  assertSessionIdle,
-  beginRun,
   deleteChatSession,
   duplicateSession,
   listChatContainers,
@@ -55,26 +53,21 @@ import {
   addMessageUsage,
   readToolImages,
   replaceToolImages,
-  recoverInterruptedRuns,
   removeChatContainer,
   removeChatContainerRoot,
   renameChatContainer,
   renameChatSession,
   saveChatDraft,
   clearSessionFrozenContext,
-  startSession,
   updateSessionEffort,
   updateSessionModel,
   updateSessionTodos,
-  beginEditRun,
-  beginContinueRun,
-  beginRegenerateRun,
   exportChatSession,
   importChatSession,
   rollbackToPrompt,
-  switchReplyVariant,
   type ChatArchive,
 } from '../../shared/chat/chat-store.js'
+import { switchReplyVariant } from '../../shared/chat/chat-variant-store.js'
 import {
   chatImageBytesOf,
   chatSessionIdPattern,
@@ -108,41 +101,25 @@ import { agentFor } from './agents.js'
 import { stopSessionBackground } from './background/registry.js'
 import { closeTabsOfSession, pushState } from './browser/index.js'
 import { answerApproval } from './chat-approval.js'
+import {
+  broadcastContainers,
+  broadcastSessions,
+  emitMessages,
+  emitMessagesReset,
+  emitSession,
+  emitState,
+  listSummaries,
+  setActiveSession,
+  stateOf,
+  stateOfWindow,
+} from './chat-broadcast.js'
 import { instanceId, startInstance } from './chat-instance.js'
 import { answerLimit } from './chat-limits.js'
 import { answerQuestion } from './chat-questions.js'
-import {
-  enqueuePrompt,
-  enqueuePromptFirst,
-  promoteQueuedPrompt,
-  removeQueuedPrompt,
-  shiftQueuedPrompt,
-  unshiftQueuedPrompt,
-} from './chat-queue.js'
-import {
-  abortRun,
-  beginTurn,
-  broadcastContainers,
-  broadcastSessions,
-  claimRun,
-  compactChatSession,
-  dropRun,
-  emitMessages,
-  emitMessagesReset,
-  emitQueue,
-  emitSession,
-  emitState,
-  isBusy,
-  listSummaries,
-  regenerateChatTitle,
-  releaseRun,
-  setActiveSession,
-  setQueueDrain,
-  setRunError,
-  stateOf,
-  stateOfWindow,
-  type ChatRun,
-} from './chat-run.js'
+import { createChatQueueActions } from './chat-queue-actions.js'
+import { compactChatSession, regenerateChatTitle, setQueueDrain } from './chat-run.js'
+import { abortRun, dropRuntime, isBusy } from './chat-runtime.js'
+import { createChatSessionActions } from './chat-session-actions.js'
 import { usageOverview } from './chat-usage.js'
 import { applyRollback, collectSnapshots, planRollback, turnBefore } from './checkpoints.js'
 import { credentialStore, withCredentialError } from './credentials.js'
@@ -155,15 +132,10 @@ import { clearSessionHooks, resetSessionStart } from './hooks/session-hooks.js'
 import { drawPicture, readReferenceImages } from './image-draw.js'
 import { readMessageThumb } from './image-thumbs.js'
 import { forgetInstructionAnnouncements } from './instructions.js'
-import { logError, logInfo, logWarn } from './log.js'
+import { logError, logWarn } from './log.js'
 import { promptSkills } from './system-prompt.js'
 import { createPathResolver } from './tools/paths.js'
-import {
-  ensureWorkspaceConnection,
-  readWorkspaceConnection,
-  subscribeConnectionStates,
-  workspaceConnectionState,
-} from './workspace/registry.js'
+import { readWorkspaceConnection, subscribeConnectionStates } from './workspace/registry.js'
 
 /**
  * The IPC surface of the chat: one handler per channel, validating its input and calling the store or
@@ -358,6 +330,33 @@ const readPrompt = (text: unknown, images: unknown, display?: unknown) => {
 
   return { attached, body, shown: asDisplay(display, body) }
 }
+
+const queueActions = createChatQueueActions({
+  readPrompt,
+  load,
+  readSession,
+  assertModel,
+  failedFrom,
+})
+const {
+  send,
+  drain: drainSessionQueue,
+  enqueue,
+  interject,
+  removeQueued,
+  takeQueued,
+  sendQueuedNow,
+} = queueActions
+
+const { start, regenerate, continueReply, editResend } = createChatSessionActions({
+  readPrompt,
+  readSession,
+  load,
+  asAgentId,
+  asModelRef,
+  asEffort,
+  queue: queueActions,
+})
 
 /** From the renderer's clipboard, so validated here: an endpoint rejects a bad or oversized one late. */
 const asImages = (value: unknown): ChatImage[] => {
@@ -843,389 +842,6 @@ const cancelImageRegeneration = (messageId: string, partId: string) => {
 }
 
 /** Claims the turn before any await; a failed start gives the claim back. */
-const withRunClaim = async <T>(id: string, start: (run: ChatRun) => Promise<T>): Promise<T> => {
-  const run = claimRun(id)
-
-  try {
-    return await start(run)
-  } catch (error) {
-    releaseRun(id, run)
-    throw error
-  }
-}
-
-const beginClaimedRun = async (options: {
-  id: string
-  run: ChatRun
-  model: ChatModelRef
-  transcript: 'append' | 'reset'
-  begin: (runId: string) => void
-}): Promise<ChatSessionState> => {
-  const { providers, provider } = await assertModel(options.model)
-  const runId = randomUUID()
-
-  try {
-    options.begin(runId)
-  } catch (error) {
-    throw failedFrom(error)
-  }
-
-  return beginTurn(load(options.id), runId, options.run, providers, provider, options.transcript)
-}
-
-const submitHooks = async (id: string, prompt: string): Promise<string> => {
-  const session = readSession(id)
-  const roots = workspaceRootsOf(session?.containerId)
-  const cwd = roots[0].path
-  const outcome = await dispatch(
-    'UserPromptSubmit',
-    { hook_event_name: 'UserPromptSubmit', prompt, cwd },
-    {
-      signal: new AbortController().signal,
-      sessionId: id,
-      runId: '',
-      cwd,
-      roots: roots.map((root) => root.path),
-      rootConnectionId: roots[0]?.connectionId,
-      ...(session?.effort ? { effort: session.effort } : {}),
-      onNotice: (notice) => logInfo('hooks', notice.message),
-    },
-  )
-
-  if (outcome.blockReason) {
-    throw new AppError('hooks.promptBlocked', { reason: outcome.blockReason })
-  }
-
-  if (outcome.stop) {
-    throw new AppError('hooks.promptStopped', { reason: outcome.stopReason ?? '' })
-  }
-
-  return outcome.additionalContext.join('\n\n')
-}
-
-const assertWorkspaceConnection = async (containerId: string): Promise<void> => {
-  const roots = workspaceRootsOf(containerId)
-  const remoteRoot = roots.find((root) => !isLocalConnectionId(root.connectionId))
-
-  if (!remoteRoot) {
-    return
-  }
-
-  const connection = readWorkspaceConnection(remoteRoot.connectionId)
-
-  if (!connection) {
-    throw new AppError('chat.connectionMissing')
-  }
-
-  const name = connection.kind === 'wsl' ? connection.distro : connection.name
-  let state = workspaceConnectionState(remoteRoot.connectionId)
-
-  if (state.state === 'unavailable') {
-    throw new AppError('chat.connectionUnavailable', { name })
-  }
-
-  if (state.state !== 'ready') {
-    state = await ensureWorkspaceConnection(remoteRoot.connectionId)
-
-    if (state.state !== 'ready') {
-      throw new AppError('chat.connectionUnavailable', { name })
-    }
-  }
-}
-
-const send = async (
-  id: string,
-  text: unknown,
-  images: unknown,
-  display?: unknown,
-): Promise<ChatSessionState> => {
-  const { attached, body, shown } = readPrompt(text, images, display)
-
-  return withRunClaim(id, async (run) => {
-    const session = load(id)
-
-    await assertWorkspaceConnection(session.containerId)
-
-    const hookContext = await submitHooks(id, body)
-
-    if (hookContext) {
-      run.hookContext.push(hookContext)
-    }
-
-    return beginClaimedRun({
-      id,
-      run,
-      model: session.model,
-      transcript: 'append',
-      begin: (runId) =>
-        // The prompt and the lease are one transaction: a crash leaves a recoverable run, not a question
-        beginRun({
-          sessionId: id,
-          runId,
-          owner: instanceId(),
-          replyId: randomUUID(),
-          prompt: body,
-          ...(shown ? { display: shown } : {}),
-          images: attached,
-        }),
-    })
-  })
-}
-
-/** Starts the prompt a session queued while its last run was still working. */
-const drainSessionQueue = async (id: string) => {
-  if (isBusy(id)) {
-    return
-  }
-
-  const prompt = shiftQueuedPrompt(id)
-
-  if (!prompt) {
-    return
-  }
-
-  try {
-    await send(id, prompt.text, prompt.images, prompt.display)
-  } catch (error) {
-    // It stays queued: the user can fix the model or key, or take it back into the box
-    unshiftQueuedPrompt(id, prompt)
-    setRunError(id, error)
-    emitQueue(id)
-    logError('chat', 'failed to send a queued prompt', error)
-  }
-}
-
-/** A prompt sent while the run streams: queued for its end, or started at once if it already ended. */
-const enqueue = async (id: string, text: unknown, images: unknown, display: unknown) => {
-  const { attached, body, shown } = readPrompt(text, images, display)
-
-  if (!isBusy(id)) {
-    await send(id, body, attached, shown)
-
-    return
-  }
-
-  enqueuePrompt(id, {
-    id: randomUUID(),
-    text: body,
-    ...(shown ? { display: shown } : {}),
-    images: attached,
-  })
-  emitQueue(id)
-}
-
-/** Stops the run and puts this prompt at the front, so it answers before anything already waiting. */
-const interject = async (
-  id: string,
-  text: unknown,
-  images: unknown,
-  display: unknown,
-): Promise<boolean> => {
-  const { attached, body, shown } = readPrompt(text, images, display)
-
-  if (!isBusy(id)) {
-    await send(id, body, attached, shown)
-
-    return false
-  }
-
-  enqueuePromptFirst(id, {
-    id: randomUUID(),
-    text: body,
-    ...(shown ? { display: shown } : {}),
-    images: attached,
-  })
-  emitQueue(id)
-
-  const stopping = abortRun(id, 'afterThinking')
-
-  // The run ended as the stop arrived; there is no settle left to drain what is waiting
-  if (!stopping) {
-    void drainSessionQueue(id)
-  }
-
-  return stopping
-}
-
-const removeQueued = (id: string, promptId: string) => {
-  load(id)
-
-  if (removeQueuedPrompt(id, promptId)) {
-    emitQueue(id)
-  }
-}
-
-/** Takes a prompt back into the box; its pictures come with it, unlike in the state. */
-const takeQueued = (id: string, promptId: string): ChatQueuedPromptContent | null => {
-  load(id)
-
-  const prompt = removeQueuedPrompt(id, promptId)
-
-  if (!prompt) {
-    return null
-  }
-
-  emitQueue(id)
-
-  return {
-    text: prompt.text,
-    ...(prompt.display ? { display: prompt.display } : {}),
-    images: [...prompt.images],
-  }
-}
-
-const sendQueuedNow = async (id: string, promptId: string): Promise<boolean> => {
-  load(id)
-
-  if (!isBusy(id)) {
-    const prompt = removeQueuedPrompt(id, promptId)
-
-    if (!prompt) {
-      return false
-    }
-
-    emitQueue(id)
-
-    try {
-      await send(id, prompt.text, prompt.images, prompt.display)
-    } catch (error) {
-      unshiftQueuedPrompt(id, prompt)
-      emitQueue(id)
-      throw error
-    }
-
-    return false
-  }
-
-  // It becomes the head so the run's own end sends it first
-  if (!promoteQueuedPrompt(id, promptId)) {
-    return false
-  }
-
-  emitQueue(id)
-
-  const stopping = abortRun(id, 'afterThinking')
-
-  if (!stopping) {
-    void drainSessionQueue(id)
-  }
-
-  return stopping
-}
-
-/**
- * First message of a draft: the session row is created in the same transaction, so an
- * opened-but-unused conversation never exists as a session.
- */
-const start = async (
-  id: string,
-  containerId: string,
-  agentId: unknown,
-  model: unknown,
-  effort: unknown,
-  text: unknown,
-  images: unknown,
-  display?: unknown,
-): Promise<ChatSessionState> => {
-  const { attached, body, shown } = readPrompt(text, images, display)
-  const roots = workspaceRootsOf(containerId)
-  // A file deleted between the pick and the send falls back to the built-in behaviour
-  const agent = await asAgentId(agentId, roots)
-
-  if (readSession(id)) {
-    return send(id, body, attached, shown)
-  }
-
-  await assertWorkspaceConnection(containerId)
-
-  return withRunClaim(id, async (run) => {
-    const hookContext = await submitHooks(id, body)
-
-    if (hookContext) {
-      run.hookContext.push(hookContext)
-    }
-
-    const ref = asModelRef(model)
-    const level = asEffort(effort)
-
-    return beginClaimedRun({
-      id,
-      run,
-      model: ref,
-      transcript: 'append',
-      begin: (runId) =>
-        startSession({
-          id,
-          containerId,
-          agentId: agent,
-          model: ref,
-          effort: level,
-          runId,
-          owner: instanceId(),
-          replyId: randomUUID(),
-          prompt: body,
-          ...(shown ? { display: shown } : {}),
-          images: attached,
-        }),
-    })
-  })
-}
-
-const regenerate = async (id: string): Promise<ChatSessionState> => {
-  if (isBusy(id)) {
-    throw new AppError('chat.busy')
-  }
-
-  const session = load(id)
-
-  return withRunClaim(id, async (run) =>
-    beginClaimedRun({
-      id,
-      run,
-      model: session.model,
-      transcript: 'reset',
-      begin: (runId) => beginRegenerateRun({ sessionId: id, runId, owner: instanceId() }),
-    }),
-  )
-}
-
-const continueReply = async (id: string): Promise<ChatSessionState> => {
-  if (isBusy(id)) {
-    throw new AppError('chat.busy')
-  }
-
-  const session = load(id)
-
-  return withRunClaim(id, async (run) =>
-    beginClaimedRun({
-      id,
-      run,
-      model: session.model,
-      transcript: 'append',
-      begin: (runId) => {
-        const begun = beginContinueRun({ sessionId: id, runId, owner: instanceId() })
-
-        // The row is already on screen, so the run appends to its parts; follow-ups of the answer that
-        // just ended are dropped before the new text lands.
-        run.parts = begun.parts.filter((part) => part.type !== 'suggestions')
-        run.continuing = true
-
-        if (begun.usage) {
-          run.resumeUsage = begun.usage
-        }
-
-        if (begun.responseMs) {
-          run.resumeResponseMs = begun.responseMs
-        }
-
-        if (begun.durationMs !== undefined) {
-          run.resumeDurationMs = begun.durationMs
-        }
-      },
-    }),
-  )
-}
-
 const switchVariant = (id: string, messageId: string, direction: unknown): ChatSessionState => {
   if (isBusy(id)) {
     throw new AppError('chat.busy')
@@ -1273,45 +889,6 @@ const refreshContext = (id: string) => {
 
   forgetInstructionAnnouncements(id)
   emitSessionEnd(id, 'clear', roots)
-}
-
-const editResend = async (
-  id: string,
-  messageId: string,
-  text: unknown,
-  images: unknown,
-  display?: unknown,
-): Promise<ChatSessionState> => {
-  const { attached, body, shown } = readPrompt(text, images, display)
-
-  if (isBusy(id)) {
-    throw new AppError('chat.busy')
-  }
-
-  const session = load(id)
-
-  await assertWorkspaceConnection(session.containerId)
-
-  return withRunClaim(id, async (run) =>
-    beginClaimedRun({
-      id,
-      run,
-      model: session.model,
-      transcript: 'reset',
-      begin: (runId) =>
-        beginEditRun({
-          sessionId: id,
-          messageId,
-          runId,
-          owner: instanceId(),
-          replyId: randomUUID(),
-          // The box holds the prompt's own images too, so the edit replaces the row's parts with these
-          text: body,
-          ...(shown ? { display: shown } : {}),
-          images: attached,
-        }),
-    }),
-  )
 }
 
 /**
@@ -2088,7 +1665,7 @@ export const registerChatSessions = () => {
 
     // Stop the stream first: a run that keeps writing into a session that no longer exists would
     // broadcast a state the sidebar can no longer place.
-    dropRun(id)
+    dropRuntime(id)
 
     try {
       deleteChatSession(id, instanceId())

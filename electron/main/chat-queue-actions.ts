@@ -1,0 +1,349 @@
+import type {
+  ChatImage,
+  ChatModelRef,
+  ChatQueuedPromptContent,
+  ChatSession,
+  ChatSessionState,
+} from '../../shared/chat/chat.js'
+import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
+import type { ChatRun } from './chat-runtime.js'
+import { randomUUID } from 'node:crypto'
+import { beginRun } from '../../shared/chat/chat-store.js'
+import { AppError } from '../../shared/core/app-error.js'
+import { isLocalConnectionId } from '../../shared/workspace/connections.js'
+import { emitQueue } from './chat-broadcast.js'
+import { instanceId } from './chat-instance.js'
+import {
+  enqueuePrompt,
+  enqueuePromptFirst,
+  promoteQueuedPrompt,
+  removeQueuedPrompt,
+  shiftQueuedPrompt,
+  unshiftQueuedPrompt,
+} from './chat-queue.js'
+import { beginTurn, setRunError } from './chat-run.js'
+import { abortRun, claimRun, isBusy, releaseRun } from './chat-runtime.js'
+import { workspaceRootsOf } from './default-workspace.js'
+import { dispatch } from './hooks/dispatch.js'
+import { logError, logInfo } from './log.js'
+import {
+  ensureWorkspaceConnection,
+  readWorkspaceConnection,
+  workspaceConnectionState,
+} from './workspace/registry.js'
+
+export type PromptInput = {
+  attached: ChatImage[]
+  body: string
+  shown: string | undefined
+}
+
+export type ChatQueueActionsDeps = {
+  readPrompt: (text: unknown, images: unknown, display?: unknown) => PromptInput
+  load: (id: string) => ChatSession
+  /** Absent for an id with no stored session. */
+  readSession: (id: string) => ChatSession | undefined
+  assertModel: (
+    ref: ChatModelRef,
+  ) => Promise<{ providers: ModelProvider[]; provider: ModelProvider }>
+  failedFrom: (error: unknown) => Error
+}
+
+export type ChatQueueActions = {
+  send: (id: string, text: unknown, images: unknown, display?: unknown) => Promise<ChatSessionState>
+  /** Starts the prompt a session queued while its last run was still working. */
+  drain: (id: string) => Promise<void>
+  /** A prompt sent while the run streams: queued for its end, or started at once if it already ended. */
+  enqueue: (id: string, text: unknown, images: unknown, display: unknown) => Promise<void>
+  /** Stops the run and puts this prompt at the front, so it answers before anything already waiting. */
+  interject: (id: string, text: unknown, images: unknown, display: unknown) => Promise<boolean>
+  removeQueued: (id: string, promptId: string) => void
+  /** Takes a prompt back into the box; its pictures come with it, unlike in the state. */
+  takeQueued: (id: string, promptId: string) => ChatQueuedPromptContent | null
+  sendQueuedNow: (id: string, promptId: string) => Promise<boolean>
+  withRunClaim: <T>(id: string, start: (run: ChatRun) => Promise<T>) => Promise<T>
+  beginClaimedRun: (options: {
+    id: string
+    run: ChatRun
+    model: ChatModelRef
+    transcript: 'append' | 'reset'
+    begin: (runId: string) => void
+  }) => Promise<ChatSessionState>
+  submitHooks: (id: string, prompt: string) => Promise<string>
+  assertWorkspaceConnection: (containerId: string) => Promise<void>
+}
+
+export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueActions => {
+  const withRunClaim: ChatQueueActions['withRunClaim'] = async (id, start) => {
+    const run = claimRun(id)
+
+    try {
+      return await start(run)
+    } catch (error) {
+      releaseRun(id, run)
+      throw error
+    }
+  }
+
+  const beginClaimedRun: ChatQueueActions['beginClaimedRun'] = async (options) => {
+    const { providers, provider } = await deps.assertModel(options.model)
+    const runId = randomUUID()
+
+    try {
+      options.begin(runId)
+    } catch (error) {
+      throw deps.failedFrom(error)
+    }
+
+    return beginTurn(
+      deps.load(options.id),
+      runId,
+      options.run,
+      providers,
+      provider,
+      options.transcript,
+    )
+  }
+
+  const submitHooks: ChatQueueActions['submitHooks'] = async (id, prompt) => {
+    const session = deps.readSession(id)
+    const roots = workspaceRootsOf(session?.containerId)
+    const cwd = roots[0].path
+    const outcome = await dispatch(
+      'UserPromptSubmit',
+      { hook_event_name: 'UserPromptSubmit', prompt, cwd },
+      {
+        signal: new AbortController().signal,
+        sessionId: id,
+        runId: '',
+        cwd,
+        roots: roots.map((root) => root.path),
+        rootConnectionId: roots[0]?.connectionId,
+        ...(session?.effort ? { effort: session.effort } : {}),
+        onNotice: (notice) => logInfo('hooks', notice.message),
+      },
+    )
+
+    if (outcome.blockReason) {
+      throw new AppError('hooks.promptBlocked', { reason: outcome.blockReason })
+    }
+
+    if (outcome.stop) {
+      throw new AppError('hooks.promptStopped', { reason: outcome.stopReason ?? '' })
+    }
+
+    return outcome.additionalContext.join('\n\n')
+  }
+
+  const assertWorkspaceConnection: ChatQueueActions['assertWorkspaceConnection'] = async (
+    containerId,
+  ) => {
+    const roots = workspaceRootsOf(containerId)
+    const remoteRoot = roots.find((root) => !isLocalConnectionId(root.connectionId))
+
+    if (!remoteRoot) {
+      return
+    }
+
+    const connection = readWorkspaceConnection(remoteRoot.connectionId)
+
+    if (!connection) {
+      throw new AppError('chat.connectionMissing')
+    }
+
+    const name = connection.kind === 'wsl' ? connection.distro : connection.name
+    let state = workspaceConnectionState(remoteRoot.connectionId)
+
+    if (state.state === 'unavailable') {
+      throw new AppError('chat.connectionUnavailable', { name })
+    }
+
+    if (state.state !== 'ready') {
+      state = await ensureWorkspaceConnection(remoteRoot.connectionId)
+
+      if (state.state !== 'ready') {
+        throw new AppError('chat.connectionUnavailable', { name })
+      }
+    }
+  }
+
+  const send: ChatQueueActions['send'] = async (id, text, images, display) => {
+    const { attached, body, shown } = deps.readPrompt(text, images, display)
+
+    return withRunClaim(id, async (run) => {
+      const session = deps.load(id)
+
+      await assertWorkspaceConnection(session.containerId)
+
+      const hookContext = await submitHooks(id, body)
+
+      if (hookContext) {
+        run.hookContext.push(hookContext)
+      }
+
+      return beginClaimedRun({
+        id,
+        run,
+        model: session.model,
+        transcript: 'append',
+        begin: (runId) =>
+          // The prompt and the lease are one transaction: a crash leaves a recoverable run, not a question
+          beginRun({
+            sessionId: id,
+            runId,
+            owner: instanceId(),
+            replyId: randomUUID(),
+            prompt: body,
+            ...(shown ? { display: shown } : {}),
+            images: attached,
+          }),
+      })
+    })
+  }
+
+  const drain: ChatQueueActions['drain'] = async (id) => {
+    if (isBusy(id)) {
+      return
+    }
+
+    const prompt = shiftQueuedPrompt(id)
+
+    if (!prompt) {
+      return
+    }
+
+    try {
+      await send(id, prompt.text, prompt.images, prompt.display)
+    } catch (error) {
+      // It stays queued: the user can fix the model or key, or take it back into the box
+      unshiftQueuedPrompt(id, prompt)
+      setRunError(id, error)
+      emitQueue(id)
+      logError('chat', 'failed to send a queued prompt', error)
+    }
+  }
+
+  const enqueue: ChatQueueActions['enqueue'] = async (id, text, images, display) => {
+    const { attached, body, shown } = deps.readPrompt(text, images, display)
+
+    if (!isBusy(id)) {
+      await send(id, body, attached, shown)
+
+      return
+    }
+
+    enqueuePrompt(id, {
+      id: randomUUID(),
+      text: body,
+      ...(shown ? { display: shown } : {}),
+      images: attached,
+    })
+    emitQueue(id)
+  }
+
+  const interject: ChatQueueActions['interject'] = async (id, text, images, display) => {
+    const { attached, body, shown } = deps.readPrompt(text, images, display)
+
+    if (!isBusy(id)) {
+      await send(id, body, attached, shown)
+
+      return false
+    }
+
+    enqueuePromptFirst(id, {
+      id: randomUUID(),
+      text: body,
+      ...(shown ? { display: shown } : {}),
+      images: attached,
+    })
+    emitQueue(id)
+
+    const stopping = abortRun(id, 'afterThinking')
+
+    // The run ended as the stop arrived; there is no settle left to drain what is waiting
+    if (!stopping) {
+      void drain(id)
+    }
+
+    return stopping
+  }
+
+  const removeQueued: ChatQueueActions['removeQueued'] = (id, promptId) => {
+    deps.load(id)
+
+    if (removeQueuedPrompt(id, promptId)) {
+      emitQueue(id)
+    }
+  }
+
+  const takeQueued: ChatQueueActions['takeQueued'] = (id, promptId) => {
+    deps.load(id)
+
+    const prompt = removeQueuedPrompt(id, promptId)
+
+    if (!prompt) {
+      return null
+    }
+
+    emitQueue(id)
+
+    return {
+      text: prompt.text,
+      ...(prompt.display ? { display: prompt.display } : {}),
+      images: [...prompt.images],
+    }
+  }
+
+  const sendQueuedNow: ChatQueueActions['sendQueuedNow'] = async (id, promptId) => {
+    deps.load(id)
+
+    if (!isBusy(id)) {
+      const prompt = removeQueuedPrompt(id, promptId)
+
+      if (!prompt) {
+        return false
+      }
+
+      emitQueue(id)
+
+      try {
+        await send(id, prompt.text, prompt.images, prompt.display)
+      } catch (error) {
+        unshiftQueuedPrompt(id, prompt)
+        emitQueue(id)
+        throw error
+      }
+
+      return false
+    }
+
+    // It becomes the head so the run's own end sends it first
+    if (!promoteQueuedPrompt(id, promptId)) {
+      return false
+    }
+
+    emitQueue(id)
+
+    const stopping = abortRun(id, 'afterThinking')
+
+    if (!stopping) {
+      void drain(id)
+    }
+
+    return stopping
+  }
+
+  return {
+    send,
+    drain,
+    enqueue,
+    interject,
+    removeQueued,
+    takeQueued,
+    sendQueuedNow,
+    withRunClaim,
+    beginClaimedRun,
+    submitHooks,
+    assertWorkspaceConnection,
+  }
+}

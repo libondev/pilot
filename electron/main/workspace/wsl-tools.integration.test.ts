@@ -3,7 +3,7 @@ import type { ToolHost } from '../tools/types.js'
 import type { WorkspaceBackend } from './types.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test'
@@ -472,6 +472,44 @@ describe.skipIf(!enabled)('WSL workspace tools integration', () => {
     await expect(applyRollback(plan!)).rejects.toThrow('chat.rollbackChanged')
     await applyRollback(plan!, plan!.confirmation)
     expect((await backend.fs.readFile(location(checkpointPath))).toString('utf8')).toBe('before\n')
+  }, 60_000)
+
+  it('reaches a host skill folder from the remote workspace through the host tools', async () => {
+    const registry = await import('./registry.js')
+    const { createPathResolver } = await import('../tools/paths.js')
+    const { builtinModules } = await import('../tools/builtins.js')
+    const skillDir = mkdtempSync(join(tmpdir(), 'pilot-host-skill-'))
+    const skillFile = join(skillDir, 'SKILL.md')
+    const reference = join(skillDir, 'review.md')
+
+    writeFileSync(
+      skillFile,
+      '---\nname: host-skill\ndescription: Host skill\n---\n\nSee review.md\n',
+    )
+    writeFileSync(reference, 'Host reference body\n')
+
+    try {
+      const roots: NamedRoot[] = [{ label: 'repo', path: root, connectionId }]
+      const hostWithSkills: ToolHost = {
+        ...host,
+        resolvePath: createPathResolver(roots, {
+          ...registry.workspacePathOptions(),
+          hostRoots: () => [skillDir],
+        }),
+      }
+      const read = builtinModules.find((module) => module.name === 'read')!.create(hostWithSkills)
+      const result = await read.execute('call-host-skill', { path: reference })
+
+      expect(textOf(result)).toContain('Host reference body')
+
+      const edit = builtinModules.find((module) => module.name === 'edit')!.create(hostWithSkills)
+
+      await expect(
+        edit.execute('call-host-edit', { path: reference, oldText: 'Host', newText: 'Other' }),
+      ).rejects.toThrow(/read-only/)
+    } finally {
+      rmSync(skillDir, { recursive: true, force: true })
+    }
   }, 60_000)
 
   it.skipIf(process.env.PILOT_TEST_WSL_SHUTDOWN !== '1')(

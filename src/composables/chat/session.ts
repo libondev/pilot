@@ -92,6 +92,21 @@ const keepPauses = (before: ChatSessionState, after: ChatSessionState): ChatSess
     before.approval?.requestId === after.approval?.requestId ? before.approval : after.approval,
 })
 
+/** A read generation: only the newest read a page started may apply its result. */
+const createGeneration = () => {
+  let value = 0
+
+  return {
+    current: () => value,
+    next: () => {
+      value += 1
+
+      return value
+    },
+    isCurrent: (token: number) => token === value,
+  }
+}
+
 /** A remembered model whose provider is gone is dropped; one that lost its key still comes back. */
 const rememberedChatModel = (): ChatModelRef | null => {
   const remembered = parseModelValue(appSettings.value.chatModel)
@@ -168,9 +183,11 @@ export const createChatSession = () => {
   const loadingEarlier = shallowRef(false)
   /** A draft is being moved to another workspace, so its id must not be sent yet. */
   const switching = shallowRef(false)
-  /** A stop was sent and its end has not reached this page yet. */
-  const stopping = shallowRef(false)
-  const stopMode = shallowRef<ChatAbortMode>('now')
+  /**
+   * The stop this page asked for and has not seen the run end for; null while none is in flight.
+   * `afterThinking` waits for the open thought block, `now` cuts at once.
+   */
+  const stopRequest = shallowRef<ChatAbortMode | null>(null)
   // A failure of the call itself (transport, IPC), not of the run: the run reports inside `state`.
   const error = shallowRef('')
   const composerText = shallowRef('')
@@ -181,9 +198,10 @@ export const createChatSession = () => {
   /** The conversation reported to the main process as on screen; `state` outlives navigation. */
   const focusedId = shallowRef<string | null>(null)
 
-  // The newest open wins: a slow reply must not replace the conversation the user switched to.
-  let openGeneration = 0
-  let earlierRequest = 0
+  /** The newest open wins: a slow reply must not replace the conversation the user switched to. */
+  const openEpoch = createGeneration()
+  /** A page load of earlier messages is applied only while it is the newest one asked for. */
+  const earlierEpoch = createGeneration()
   let draftBeforeEdit: { text: string; html: string; images: readonly ChatAttachment[] } | undefined
   /** Reads back the images of the message being edited; sending waits for it first. */
   let editImagesReady: Promise<void> = Promise.resolve()
@@ -229,7 +247,8 @@ export const createChatSession = () => {
   const effortLevels = computed(() => modelEffortLevelsOf(state.value?.session.model))
   const effortLabels = computed(() => modelEffortLabelsOf(state.value?.session.model))
   /** A pending stop waits for the thought being written, so the next click has to force it. */
-  const waitingForThought = computed(() => stopping.value && stopMode.value === 'afterThinking')
+  const stopping = computed(() => stopRequest.value !== null)
+  const waitingForThought = computed(() => stopRequest.value === 'afterThinking')
 
   const fail = (cause: unknown) => {
     error.value = errorText(cause)
@@ -268,7 +287,7 @@ export const createChatSession = () => {
       return
     }
 
-    const generation = openGeneration
+    const generation = openEpoch.current()
     const next = await api.chat.get(current.session.id).catch(() => undefined)
 
     // A reply that landed during the read is newer than a state assembled before it; the id alone
@@ -277,7 +296,7 @@ export const createChatSession = () => {
 
     if (
       !next ||
-      generation !== openGeneration ||
+      !openEpoch.isCurrent(generation) ||
       !latest ||
       latest.session.id !== next.session.id
     ) {
@@ -689,8 +708,8 @@ export const createChatSession = () => {
       rowOrigins = new Map(Object.entries(origins))
       flushComposerSave()
       dropEdit()
-      openGeneration += 1
-      earlierRequest += 1
+      openEpoch.next()
+      earlierEpoch.next()
       loading.value = false
       loadingEarlier.value = false
       draft.value = false
@@ -712,8 +731,8 @@ export const createChatSession = () => {
     dropEdit()
     clearAttachments()
 
-    const generation = (openGeneration += 1)
-    earlierRequest += 1
+    const generation = openEpoch.next()
+    earlierEpoch.next()
     loadingEarlier.value = false
     const draftContainer = draftContainerOf(id)
 
@@ -739,7 +758,7 @@ export const createChatSession = () => {
         api.chat.draft(id),
       ])
 
-      if (generation !== openGeneration) {
+      if (!openEpoch.isCurrent(generation)) {
         return
       }
 
@@ -773,7 +792,7 @@ export const createChatSession = () => {
       // Whatever the user attached in the meantime wins over the stored draft
       void images.then((value) => {
         if (
-          generation !== openGeneration ||
+          !openEpoch.isCurrent(generation) ||
           !state.value ||
           composerEdit.value ||
           composerImages.value.length
@@ -784,7 +803,7 @@ export const createChatSession = () => {
         composerImages.value = value
       })
     } catch (cause) {
-      if (generation === openGeneration) {
+      if (openEpoch.isCurrent(generation)) {
         state.value = null
         draft.value = false
         composerText.value = ''
@@ -792,7 +811,7 @@ export const createChatSession = () => {
         fail(cause)
       }
     } finally {
-      if (generation === openGeneration) {
+      if (openEpoch.isCurrent(generation)) {
         loading.value = false
       }
     }
@@ -809,7 +828,7 @@ export const createChatSession = () => {
 
     const id = current.session.id
     const beforeSeq = first.seq
-    const request = (earlierRequest += 1)
+    const request = earlierEpoch.next()
 
     loadingEarlier.value = true
 
@@ -818,7 +837,7 @@ export const createChatSession = () => {
       const latest = state.value
 
       if (
-        request !== earlierRequest ||
+        !earlierEpoch.isCurrent(request) ||
         !latest ||
         latest.session.id !== id ||
         latest.session.messages[0]?.seq !== beforeSeq
@@ -835,11 +854,11 @@ export const createChatSession = () => {
         },
       }
     } catch (cause) {
-      if (request === earlierRequest) {
+      if (earlierEpoch.isCurrent(request)) {
         fail(cause)
       }
     } finally {
-      if (request === earlierRequest) {
+      if (earlierEpoch.isCurrent(request)) {
         loadingEarlier.value = false
       }
     }
@@ -847,8 +866,8 @@ export const createChatSession = () => {
 
   /** Adopts the conversation in memory and invalidates any open still in flight. */
   const adopt = (id: string) => {
-    openGeneration += 1
-    earlierRequest += 1
+    openEpoch.next()
+    earlierEpoch.next()
     loading.value = false
     loadingEarlier.value = false
     error.value = ''
@@ -867,7 +886,7 @@ export const createChatSession = () => {
       return
     }
 
-    const generation = openGeneration
+    const generation = openEpoch.current()
     let next: ChatSessionState | null
 
     try {
@@ -879,7 +898,7 @@ export const createChatSession = () => {
     const latest = state.value
 
     if (
-      generation !== openGeneration ||
+      !openEpoch.isCurrent(generation) ||
       !latest ||
       latest.session.id !== id ||
       latest.streaming ||
@@ -993,8 +1012,7 @@ export const createChatSession = () => {
 
           // The stop waits for the thought; the run's end clears this through `streaming`
           if (stoppingRun && streaming.value) {
-            stopping.value = true
-            stopMode.value = 'afterThinking'
+            stopRequest.value = 'afterThinking'
           }
         } else {
           await api.chat.enqueue(current.session.id, value.trim(), images, shown || undefined)
@@ -1099,19 +1117,18 @@ export const createChatSession = () => {
       return false
     }
 
-    if (stopping.value && mode === 'afterThinking') {
+    if (stopRequest.value !== null && mode === 'afterThinking') {
       return true
     }
 
-    stopping.value = true
-    stopMode.value = mode
+    stopRequest.value = mode
 
     clearTimeout(stopTimer)
 
     // An immediate stop is expected to land at once; one waiting on a thought has its own clock
     if (mode === 'now') {
       stopTimer = setTimeout(() => {
-        stopping.value = false
+        stopRequest.value = null
       }, 10_000)
     }
 
@@ -1132,7 +1149,7 @@ export const createChatSession = () => {
       return false
     } finally {
       if (!streaming.value) {
-        stopping.value = false
+        stopRequest.value = null
       }
     }
   }
@@ -1415,43 +1432,106 @@ export const createChatSession = () => {
     persistDraft(current.session.id, composerHtml.value, containerId, null, current.session.model)
   }
 
-  /** Moves an unsent draft to another workspace; a started conversation keeps the one it was sent in. */
-  const setContainer = async (containerId: string, replacedDraftId?: string) => {
-    const current = state.value
-
-    if (!current || !draft.value || streaming.value || switching.value) {
+  /** Whether the target draft holds something the user would lose if the move overwrote it. */
+  const draftHasContent = async (id: string) => {
+    if (!api) {
       return false
     }
 
-    if (current.session.containerId === containerId) {
+    const [stored, images] = await Promise.all([api.chat.draft(id), api.chat.draftImages(id)])
+
+    return Boolean(stored?.html.trim() || images.length)
+  }
+
+  /** Writes a draft's new workspace; the caller holds the switch lock. */
+  const moveContainer = async (
+    current: ChatSessionState,
+    containerId: string,
+    replacedDraftId?: string,
+  ) => {
+    // The pending save still belongs to the old workspace, so it lands before the mapping moves
+    flushComposerSave()
+
+    if (!(await moveDraft(current.session.id, containerId, replacedDraftId))) {
+      return false
+    }
+
+    // The page moved on while the mapping was written; a draft that became a stored conversation
+    // in the meantime must not keep a draft mapping, or reopening it would show an empty box
+    if (state.value !== current) {
+      if (state.value?.session.id === current.session.id && !draft.value) {
+        forgetDraft(current.session.id)
+
+        return false
+      }
+
       return true
+    }
+
+    applyContainer(current, containerId)
+
+    return true
+  }
+
+  /**
+   * Moves an unsent draft to another workspace. One lock covers the target-content read and the
+   * mapping write; returns the target draft's id when that one should be opened instead.
+   */
+  const switchDraftWorkspace = async (target: string): Promise<{ openId?: string }> => {
+    const current = state.value
+
+    if (!current || !draft.value || streaming.value || switching.value) {
+      return {}
+    }
+
+    if (target === current.session.containerId) {
+      return {}
     }
 
     switching.value = true
 
     try {
-      // The pending save still belongs to the old workspace, so it lands before the mapping moves
-      flushComposerSave()
+      requestError.value = ''
 
-      if (!(await moveDraft(current.session.id, containerId, replacedDraftId))) {
-        return false
-      }
+      const mapped = appSettings.value.draftIds[target]
+      const targetId = mapped && mapped !== current.session.id ? mapped : undefined
+      const currentHasContent = Boolean(composerText.value.trim() || composerImages.value.length)
 
-      // The page moved on while the mapping was written; a draft that became a stored conversation
-      // in the meantime must not keep a draft mapping, or reopening it would show an empty box
-      if (state.value !== current) {
-        if (state.value?.session.id === current.session.id && !draft.value) {
-          forgetDraft(current.session.id)
+      let targetHasContent = false
 
-          return false
+      if (targetId) {
+        try {
+          targetHasContent = await draftHasContent(targetId)
+        } catch (cause) {
+          // Deleting a draft whose text could not be read would lose it without asking
+          requestError.value = errorText(cause)
+
+          return {}
         }
-
-        return true
       }
 
-      applyContainer(current, containerId)
+      // The read above takes a while; a send that started during it wins, and the workspace stays put
+      if (!draft.value || streaming.value || state.value?.session.id !== current.session.id) {
+        return {}
+      }
 
-      return true
+      if (!currentHasContent && targetId && targetHasContent) {
+        forgetDraft(current.session.id)
+        await clearDraftRow(current.session.id, current.session.containerId).catch(() => undefined)
+
+        return { openId: targetId }
+      }
+
+      if (!(await moveContainer(current, target, targetId))) {
+        return {}
+      }
+
+      // The mapping lands first; the target's old row is cleared only once it did
+      if (targetId) {
+        await clearDraftRow(targetId, target)
+      }
+
+      return {}
     } finally {
       switching.value = false
     }
@@ -1586,8 +1666,7 @@ export const createChatSession = () => {
 
       // Sending it stops the run in the main process; this only mirrors the stop on the button
       if (stoppingRun && streaming.value) {
-        stopping.value = true
-        stopMode.value = 'afterThinking'
+        stopRequest.value = 'afterThinking'
       }
     } catch (cause) {
       fail(cause)
@@ -1617,14 +1696,14 @@ export const createChatSession = () => {
       } else {
         disarmWatchdog()
         clearTimeout(stopTimer)
-        stopping.value = false
+        stopRequest.value = null
       }
     },
     { immediate: true },
   )
 
   const release = () => {
-    earlierRequest += 1
+    earlierEpoch.next()
     loadingEarlier.value = false
     instances.delete(session)
 
@@ -1649,7 +1728,7 @@ export const createChatSession = () => {
     draft: readonly(draft),
     loading: readonly(loading),
     loadingEarlier: readonly(loadingEarlier),
-    stopping: readonly(stopping),
+    stopping,
     switching: readonly(switching),
     waitingForThought,
     error: readonly(error),
@@ -1694,7 +1773,7 @@ export const createChatSession = () => {
     setEffort,
     setModel,
     setAgent,
-    setContainer,
+    switchDraftWorkspace,
     rehomeContainer,
     duplicate,
     beginEdit,

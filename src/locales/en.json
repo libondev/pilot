@@ -209,7 +209,7 @@
     "builtin": {
       "browser": "Verify a UI flow in the browser and report it with evidence",
       "commit": "Commit the changes, with a message in the style of the repository's history",
-      "continue": "Carry the current task through what is left: take stock, then finish it without asking again",
+      "ok": "Carry the current task through what is left: take stock, then finish it without asking again",
       "customizations": "Reference for Pilot's commands, skills, agents, hooks and MCP servers; use when creating or fixing one",
       "debug": "Work from evidence: reproduce, hypothesize, verify, then state the root cause",
       "feat": "Look for an existing implementation first: reuse the repository or the community before writing new code",
@@ -219,7 +219,6 @@
       "learn": "Turn what this session taught into a reusable skill or rule",
       "migrate": "Bring rules, commands, skills and agents over from another agent tool",
       "plan": "Research the workspace and design a plan without changing anything",
-      "ping": "Check that the selected model can be called, with a minimal probe",
       "refactor": "Audit a feature for contract drift, over-design, legacy debt and duplication",
       "pull": "Pull the latest changes from the remote",
       "push": "Push the current branch to its remote",
