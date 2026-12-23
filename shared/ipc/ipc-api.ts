@@ -20,6 +20,7 @@ import type {
   ChatRollbackOutcome,
   ChatRollbackPreview,
   ChatRollbackRestore,
+  ChatSessionRef,
   ChatSessionState,
   ChatSessionSummary,
   ChatUsageOverview,
@@ -71,6 +72,7 @@ import type {
   AddContainerByLocationRequest,
   CodespaceListing,
   CodespaceTarget,
+  ConnectionId,
   ConnectionOverview,
   RemoteDirectoryResult,
   SaveSshConnectionRequest,
@@ -309,14 +311,16 @@ export type ElectronApi = {
   files: {
     /** Files to mention with `@`, best match first; an empty query lists what the roots hold. */
     search: (roots: WorkspaceRoot[], query: string) => Promise<MentionFile[]>
-    /** Dropped paths in a mention's spelling — absolute, `/` separators — in the order given. */
-    mention: (paths: string[]) => Promise<string[]>
+    /** Existing paths on the target connection in a mention's spelling — absolute, `/` separators — in order. */
+    mention: (paths: string[], connectionId?: ConnectionId) => Promise<string[]>
     /** The head of a file for the preview panel. */
-    read: (path: string) => Promise<FilePreviewResult>
+    read: (path: string, connectionId?: ConnectionId) => Promise<FilePreviewResult>
     /** Opens the file's folder with the file selected. */
-    reveal: (path: string) => Promise<void>
+    reveal: (path: string, connectionId?: ConnectionId) => Promise<void>
     pick: () => Promise<string>
     pickMany: () => Promise<string[]>
+    /** Reads a local or workspace picture for a markdown image reference. */
+    image: (path: string, connectionId?: ConnectionId) => Promise<ChatImage | null>
     /** Downloads a picture whose clipboard markup pointed at a remote URL. */
     fetchImage: (url: string) => Promise<ChatImage | null>
   }
@@ -420,6 +424,7 @@ export type ElectronApi = {
       images: readonly ChatImage[],
       /** The prompt as the box showed it, when a `/` command expanded into something else. */
       display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
     ) => Promise<ChatSessionState>
     /**
      * Replies with the state the run started from, its `parts` still empty; it can arrive after the
@@ -430,6 +435,7 @@ export type ElectronApi = {
       text: string,
       images: readonly ChatImage[],
       display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
     ) => Promise<ChatSessionState>
     /** Queues a prompt for the run in flight to end; starts it at once when the conversation is idle. */
     enqueue: (
@@ -437,19 +443,23 @@ export type ElectronApi = {
       text: string,
       images: readonly ChatImage[],
       display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
     ) => Promise<void>
-    /** Stops the run and puts the prompt before anything already queued, then sends it. Answers whether a
-     * run took the stop, so the page can show it waiting for its thought. */
-    interject: (
+    /**
+     * Puts the prompt before anything already queued so the run in flight absorbs it at its next
+     * boundary, without an abort. Answers whether a run took the steer.
+     */
+    steer: (
       id: string,
       text: string,
       images: readonly ChatImage[],
       display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
     ) => Promise<boolean>
     removeQueued: (id: string, promptId: string) => Promise<void>
     /** Removes a queued prompt and hands it back with its pictures, for the box to edit. */
     takeQueued: (id: string, promptId: string) => Promise<ChatQueuedPromptContent | null>
-    /** Sends one queued prompt next; answers whether a run took the stop. */
+    /** Moves one queued prompt to the front and steers with it; answers whether a run took the steer. */
     sendQueuedNow: (id: string, promptId: string) => Promise<boolean>
     regenerate: (id: string) => Promise<ChatSessionState>
     continueReply: (id: string) => Promise<ChatSessionState>
@@ -465,6 +475,7 @@ export type ElectronApi = {
       text: string,
       images: readonly ChatImage[],
       display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
     ) => Promise<ChatSessionState>
     /** Rewinds the conversation from a prompt and/or the files later turns changed; files first. */
     rollback: (

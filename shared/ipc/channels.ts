@@ -138,6 +138,7 @@ export const ipcChannels = {
     reveal: 'files:reveal',
     pick: 'files:pick',
     pickMany: 'files:pickMany',
+    image: 'files:image',
     fetchImage: 'files:fetchImage',
   },
   git: {
@@ -192,7 +193,7 @@ export const ipcChannels = {
     start: 'chat:start',
     send: 'chat:send',
     enqueue: 'chat:enqueue',
-    interject: 'chat:interject',
+    steer: 'chat:steer',
     removeQueued: 'chat:removeQueued',
     takeQueued: 'chat:takeQueued',
     sendQueuedNow: 'chat:sendQueuedNow',

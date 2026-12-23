@@ -23,6 +23,7 @@ import type {
   ChatRollbackOutcome,
   ChatRollbackPreview,
   ChatRollbackRestore,
+  ChatSessionRef,
   ChatSessionState,
   ChatSessionSummary,
   ChatUsageOverview,
@@ -91,6 +92,7 @@ import type {
   AddContainerByLocationRequest,
   CodespaceListing,
   CodespaceTarget,
+  ConnectionId,
   ConnectionOverview,
   RemoteDirectoryResult,
   SaveSshConnectionRequest,
@@ -275,11 +277,16 @@ const api: ElectronApi = {
   files: {
     search: (roots: WorkspaceRoot[], query: string) =>
       invoke<MentionFile[]>(ipcChannels.files.search, roots, query),
-    mention: (paths: string[]) => invoke<string[]>(ipcChannels.files.mention, paths),
-    read: (path: string) => invoke<FilePreviewResult>(ipcChannels.files.read, path),
-    reveal: (path: string) => invoke<void>(ipcChannels.files.reveal, path),
+    mention: (paths: string[], connectionId?: ConnectionId) =>
+      invoke<string[]>(ipcChannels.files.mention, paths, connectionId),
+    read: (path: string, connectionId?: ConnectionId) =>
+      invoke<FilePreviewResult>(ipcChannels.files.read, path, connectionId),
+    reveal: (path: string, connectionId?: ConnectionId) =>
+      invoke<void>(ipcChannels.files.reveal, path, connectionId),
     pick: () => invoke<string>(ipcChannels.files.pick),
     pickMany: () => invoke<string[]>(ipcChannels.files.pickMany),
+    image: (path: string, connectionId?: ConnectionId) =>
+      invoke<ChatImage | null>(ipcChannels.files.image, path, connectionId),
     fetchImage: (url: string) => invoke<ChatImage | null>(ipcChannels.files.fetchImage, url),
   },
   git: {
@@ -370,6 +377,7 @@ const api: ElectronApi = {
       text: string,
       images: readonly ChatImage[],
       display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
     ) =>
       invoke<ChatSessionState>(
         ipcChannels.chat.start,
@@ -381,13 +389,29 @@ const api: ElectronApi = {
         text,
         images,
         display,
+        sessionRefs,
       ),
-    send: (id: string, text: string, images: readonly ChatImage[], display?: string) =>
-      invoke<ChatSessionState>(ipcChannels.chat.send, id, text, images, display),
-    enqueue: (id: string, text: string, images: readonly ChatImage[], display?: string) =>
-      invoke<void>(ipcChannels.chat.enqueue, id, text, images, display),
-    interject: (id: string, text: string, images: readonly ChatImage[], display?: string) =>
-      invoke<boolean>(ipcChannels.chat.interject, id, text, images, display),
+    send: (
+      id: string,
+      text: string,
+      images: readonly ChatImage[],
+      display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
+    ) => invoke<ChatSessionState>(ipcChannels.chat.send, id, text, images, display, sessionRefs),
+    enqueue: (
+      id: string,
+      text: string,
+      images: readonly ChatImage[],
+      display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
+    ) => invoke<void>(ipcChannels.chat.enqueue, id, text, images, display, sessionRefs),
+    steer: (
+      id: string,
+      text: string,
+      images: readonly ChatImage[],
+      display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
+    ) => invoke<boolean>(ipcChannels.chat.steer, id, text, images, display, sessionRefs),
     removeQueued: (id: string, promptId: string) =>
       invoke<void>(ipcChannels.chat.removeQueued, id, promptId),
     takeQueued: (id: string, promptId: string) =>
@@ -407,8 +431,17 @@ const api: ElectronApi = {
       text: string,
       images: readonly ChatImage[],
       display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
     ) =>
-      invoke<ChatSessionState>(ipcChannels.chat.editResend, id, messageId, text, images, display),
+      invoke<ChatSessionState>(
+        ipcChannels.chat.editResend,
+        id,
+        messageId,
+        text,
+        images,
+        display,
+        sessionRefs,
+      ),
     rollback: (
       id: string,
       messageId: string,
