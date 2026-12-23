@@ -26,6 +26,7 @@ const h = vi.hoisted(() => {
     sessionId: '11111111-1111-4111-8111-111111111118',
     scripts: [] as Script[],
     signals: [] as AbortSignal[],
+    contexts: [] as unknown[],
     executed: [] as string[],
     slowRun: null as ((signal?: AbortSignal) => Promise<ToolOutcome>) | null,
     limits: { limitsEnabled: false, maxRounds: 100, maxCalls: 100, maxExtensions: 0 },
@@ -42,6 +43,8 @@ const h = vi.hoisted(() => {
       contextWindow: 128_000,
       maxTokens: 8_192,
     },
+    promptUpdate: null as string | null,
+    promptDigests: { custom: 'c', agent: 'a', instructions: 'i', skills: 's' },
     ipcMain: {
       handle: (channel: string, handler: Handler) => {
         handlers.set(channel, handler)
@@ -92,10 +95,11 @@ vi.mock('../../shared/providers/model-runtime.js', async (importOriginal) => {
     createModelRuntime: () => ({
       getModel: (providerId: string, modelId: string) =>
         providerId === 'test' && modelId === 'm' ? h.model : undefined,
-      streamSimple: (_model: unknown, _context: unknown, options: { signal: AbortSignal }) => {
+      streamSimple: (_model: unknown, context: unknown, options: { signal: AbortSignal }) => {
         const script = h.scripts.shift()
 
         h.signals.push(options.signal)
+        h.contexts.push(context)
 
         return script
           ? script(options)
@@ -175,24 +179,27 @@ vi.mock('./tools/index.js', () => {
     toolLimits: () => ({ ...h.limits }),
     agentToolSnapshot: () => ({ modes: {}, allow: [] }),
     declaredTools: resolveTools,
+    isToolReachable: () => true,
+    toolReplayOf: () => 'unsafe',
   }
 })
 
 vi.mock('./system-prompt.js', () => ({
-  buildSystemPrompt: async () => 'system prompt',
+  buildSystemPrompt: () => 'system prompt',
   isPromptCurrent: () => true,
   promptStampOf: () => 'stamp',
   readCustomPrompt: () => undefined,
   readPromptBlocks: () => [],
+  promptInputDigests: () => ({ ...h.promptDigests }),
+  buildPromptUpdate: () => h.promptUpdate,
 }))
 
 vi.mock('./skills.js', () => ({
   skillsHint: async () => '',
-  estimateSkillsTokens: async () => 0,
 }))
 
 vi.mock('./instructions.js', () => ({
-  instructionFiles: async () => [],
+  instructionsSnapshot: async () => ({ files: [], fingerprint: 'empty' }),
   forgetInstructionAnnouncements: () => undefined,
 }))
 
@@ -225,11 +232,13 @@ vi.mock('./provider-fetch.js', () => ({
 
 vi.mock('./chat-title.js', () => ({
   isThinTitlePrompt: () => true,
-  cleanTitle: (value: unknown) => String(value ?? ''),
-  suggestChatTitle: async () => '',
+  cleanTitle: (value: unknown) => (typeof value === 'string' ? value : ''),
+  suggestChatTitle: async () => ({ title: '', requests: [] }),
 }))
 
-vi.mock('./chat-suggestions.js', () => ({ suggestReplies: async () => [] }))
+vi.mock('./chat-suggestions.js', () => ({
+  suggestReplies: async () => ({ items: [], requests: [] }),
+}))
 vi.mock('./agents.js', () => ({ agentFor: async () => null }))
 
 const replyMessage = (text: string, tools?: unknown[]) => ({
@@ -306,7 +315,11 @@ const { setDataDirForTest } = await import('../../shared/storage/json-file.js')
 setDataDirForTest(home)
 
 const { defaultChatContainerId } = await import('../../shared/chat/chat.js')
-const { closeChatDatabase } = await import('../../shared/chat/chat-db.js')
+const { chatDatabase, closeChatDatabase } = await import('../../shared/chat/chat-db.js')
+const { saveStoredPause } = await import('../../shared/chat/pauses.js')
+const { readSettingsOr } = await import('../../shared/settings/settings.js')
+const { parseApprovalRules } = await import('../../shared/settings/approvals.js')
+const { settingsKeys } = await import('../../shared/settings/settings-keys.js')
 const { saveModelProvider, deleteModelProvider, setModelProviderDisabled } =
   await import('../../shared/providers/model-providers.js')
 const { isBusy } = await import('./chat-runtime.js')
@@ -391,10 +404,12 @@ const seedCompactableSession = async () => {
 beforeEach(() => {
   h.scripts.length = 0
   h.signals.length = 0
+  h.contexts.length = 0
   h.executed.length = 0
   h.slowRun = null
   h.limits = { limitsEnabled: false, maxRounds: 100, maxCalls: 100, maxExtensions: 0 }
   h.openTurn = null
+  h.promptUpdate = null
   h.model.contextWindow = 128_000
   h.model.maxTokens = 8_192
   h.dispatch = async () => ({ results: [], additionalContext: [], notices: [] })
@@ -417,7 +432,7 @@ describe('chat run flow', () => {
     const gate = deferred()
     let started = false
 
-    h.scripts.push((options) => ({
+    h.scripts.push(() => ({
       async *[Symbol.asyncIterator]() {
         started = true
         yield { type: 'text_delta', delta: 'first answer' }
@@ -565,45 +580,202 @@ describe('chat run flow', () => {
     expect(done?.session.messages.at(-1)?.content).toContain('got the answer')
   })
 
-  it('puts an interjected prompt in front of the queue and stops the run for it', async () => {
+  it('appends a prompt update as a system message only when the prompt inputs changed', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('first answer'))
+    await startSession(id, 'first')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'first answer'
+    })
+
+    h.scripts.push(textStream('second answer'))
+    await invoke('chat:send', id, 'second', [], undefined)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'second answer'
+    })
+
+    const unchanged = h.contexts.at(-1) as {
+      systemPrompt: string
+      messages: { role: string }[]
+    }
+
+    expect(unchanged.systemPrompt).toBe('system prompt')
+    expect(unchanged.messages.some((message) => message.role === 'system')).toBe(false)
+
+    h.promptUpdate = '<context-update>changed AGENTS.md</context-update>'
+    h.scripts.push(textStream('third answer'))
+    await invoke('chat:send', id, 'third', [], undefined)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'third answer'
+    })
+
+    const changed = h.contexts.at(-1) as {
+      systemPrompt: string
+      messages: { role: string; content?: unknown }[]
+    }
+
+    expect(changed.systemPrompt).toBe('system prompt')
+    expect(changed.messages.at(-1)).toMatchObject({
+      role: 'system',
+      content: '<context-update>changed AGENTS.md</context-update>',
+    })
+  })
+
+  it('absorbs a steered prompt into the reply in flight at the tool-round boundary', async () => {
     const id = nextSessionId()
     const gate = deferred()
-    let started = false
+    let toolStarted = false
+    const toolCall = { id: 'call-steer', name: 'slow', arguments: {} }
 
-    h.scripts.push((options) => {
-      const aborted = new Promise<void>((resolve) => {
-        options.signal.addEventListener('abort', () => resolve(), { once: true })
-      })
+    h.slowRun = async () => {
+      toolStarted = true
+      await gate.promise
 
-      return {
-        async *[Symbol.asyncIterator]() {
-          started = true
-          await Promise.race([gate.promise, aborted])
-        },
-        result: async () => ({
-          ...replyMessage(''),
-          stopReason: options.signal.aborted ? 'aborted' : 'stop',
-        }),
-      }
-    })
+      return { content: [{ type: 'text', text: 'slow ok' }] }
+    }
+    h.scripts.push(toolScript(toolCall))
     h.scripts.push(textStream('urgent answer'))
     h.scripts.push(textStream('second answer'))
 
     await startSession(id, 'first')
-    await waitFor(() => started)
+    await waitFor(() => toolStarted)
 
     await invoke('chat:enqueue', id, 'second', [], undefined)
-    expect(await invoke('chat:interject', id, 'urgent', [], undefined)).toBe(true)
+    expect(await invoke('chat:steer', id, 'urgent', [], undefined)).toBe(true)
 
-    await waitFor(async () => !isBusy(id) && (await stateOf(id))?.queue.length === 0)
-    await waitFor(async () => (await stateOf(id))?.session.messages.length === 6)
+    const during = await stateOf(id)
+
+    expect(during?.streaming).toBe(true)
+    expect(during?.queue.map((prompt) => prompt.text)).toEqual(['urgent', 'second'])
+    expect(during?.queue.map((prompt) => prompt.mode)).toEqual(['steer', 'followUp'])
+
+    gate.resolve()
+
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.queue.length === 0 && state.session.messages.length === 4
+    })
 
     const messages = (await stateOf(id))?.session.messages ?? []
 
+    // The steered prompt joins the reply in flight: no second user row, no second reply row
+    expect(messages.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+    ])
     expect(
       messages.filter((message) => message.role === 'user').map((message) => message.content),
-    ).toEqual(['first', 'urgent', 'second'])
-    expect(messages.at(-1)?.content).toBe('second answer')
+    ).toEqual(['first', 'second'])
+    expect(messages[1]).toMatchObject({ role: 'assistant', content: 'urgent answer' })
+    expect(messages[1]?.stopped).toBeFalsy()
+    expect(messages[1]?.error).toBeFalsy()
+    expect(messages[1]?.parts).toContainEqual(
+      expect.objectContaining({
+        id: during?.queue[0]?.id,
+        type: 'prompt',
+        text: 'urgent',
+      }),
+    )
+    expect(messages[3]?.content).toBe('second answer')
+
+    // The steered prompt reads the round it waited for, tool result included
+    const urgentContext = JSON.stringify((h.contexts[1] as { messages: unknown }).messages)
+
+    expect(urgentContext).toContain('slow ok')
+    expect(urgentContext).toContain('urgent')
+  })
+
+  it('leaves a steered prompt queued when it is removed before the boundary', async () => {
+    const id = nextSessionId()
+    const gate = deferred()
+    let toolStarted = false
+
+    h.slowRun = async () => {
+      toolStarted = true
+      await gate.promise
+
+      return { content: [{ type: 'text', text: 'slow ok' }] }
+    }
+    h.scripts.push(toolScript({ id: 'call-drop-steer', name: 'slow', arguments: {} }))
+    h.scripts.push(textStream('plain answer'))
+
+    await startSession(id, 'first')
+    await waitFor(() => toolStarted)
+
+    expect(await invoke('chat:steer', id, 'dropped', [], undefined)).toBe(true)
+
+    const queued = (await stateOf(id))?.queue[0]
+
+    await invoke('chat:removeQueued', id, queued?.id ?? '')
+    gate.resolve()
+
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.length === 2
+    })
+
+    const messages = (await stateOf(id))?.session.messages ?? []
+
+    expect(messages[1]?.content).toBe('plain answer')
+    expect(messages[1]?.parts?.some((part) => part.type === 'prompt')).toBe(false)
+    expect((await stateOf(id))?.queue).toEqual([])
+  })
+
+  it('absorbs a steered prompt with a picture and replays its bytes on the next request', async () => {
+    const id = nextSessionId()
+    const gate = deferred()
+    let toolStarted = false
+
+    h.slowRun = async () => {
+      toolStarted = true
+      await gate.promise
+
+      return { content: [{ type: 'text', text: 'slow ok' }] }
+    }
+    h.scripts.push(toolScript({ id: 'call-steer-image', name: 'slow', arguments: {} }))
+    h.scripts.push(textStream('saw it'))
+
+    await startSession(id, 'first')
+    await waitFor(() => toolStarted)
+
+    const image = { data: 'AAAA', mimeType: 'image/png', name: 'shot.png' }
+
+    expect(await invoke('chat:steer', id, 'look', [image], undefined)).toBe(true)
+    gate.resolve()
+
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.length === 2
+    })
+
+    const state = await stateOf(id)
+    const reply = state?.session.messages[1]
+    const prompt = reply?.parts?.find((part) => part.type === 'prompt')
+    const picture = prompt?.type === 'prompt' ? prompt.images?.[0] : undefined
+
+    expect(picture).toMatchObject({ mimeType: 'image/png', name: 'shot.png' })
+    // Broadcast parts carry the reference, never the bytes
+    expect(picture && 'data' in picture ? picture.data : undefined).toBeUndefined()
+
+    const { readMessageImage } = await import('../../shared/chat/chat-store.js')
+
+    expect(readMessageImage(reply?.id ?? '', picture?.id ?? '')).toMatchObject({
+      data: 'AAAA',
+      mimeType: 'image/png',
+    })
+    expect(JSON.stringify((h.contexts[1] as { messages: unknown }).messages)).toContain('AAAA')
   })
 
   it('puts a queued prompt back and shows why when it cannot start', async () => {
@@ -838,6 +1010,7 @@ describe('chat run flow', () => {
     expect(await invoke('chat:takeQueued', id, first.id)).toEqual({
       text: 'one',
       images: [],
+      sessionRefs: [],
     })
     expect((await stateOf(id))?.queue.map((prompt) => prompt.text)).toEqual(['two'])
 
@@ -848,26 +1021,20 @@ describe('chat run flow', () => {
     await waitFor(() => !isBusy(id))
   })
 
-  it('sends a queued prompt now by promoting it and stopping the current run', async () => {
+  it('sends a queued prompt next by promoting it and steering the current run', async () => {
     const id = nextSessionId()
+    const gate = deferred()
     let started = false
 
-    h.scripts.push((options) => {
-      const aborted = new Promise<void>((resolve) => {
-        options.signal.addEventListener('abort', () => resolve(), { once: true })
-      })
-
-      return {
-        async *[Symbol.asyncIterator]() {
-          started = true
-          await aborted
-        },
-        result: async () => ({
-          ...replyMessage(''),
-          stopReason: options.signal.aborted ? 'aborted' : 'stop',
-        }),
-      }
-    })
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        started = true
+        yield { type: 'text_delta', delta: 'seed answer' }
+        await gate.promise
+        yield { type: 'done', message: replyMessage('seed answer') }
+      },
+      result: async () => replyMessage('seed answer'),
+    }))
     h.scripts.push(textStream('second answer'))
     h.scripts.push(textStream('first answer'))
 
@@ -881,15 +1048,21 @@ describe('chat run flow', () => {
 
     expect(queued.map((prompt) => prompt.text)).toEqual(['first', 'second'])
     expect(await invoke('chat:sendQueuedNow', id, queued[1].id)).toBe(true)
+    expect((await stateOf(id))?.streaming).toBe(true)
+    expect((await stateOf(id))?.queue.map((prompt) => prompt.mode)).toEqual(['steer', 'followUp'])
 
-    await waitFor(async () => !isBusy(id) && (await stateOf(id))?.session.messages.length === 6)
+    gate.resolve()
+    await waitFor(async () => !isBusy(id) && (await stateOf(id))?.session.messages.length === 4)
 
     const done = await stateOf(id)
     const users = (done?.session.messages ?? [])
       .filter((message) => message.role === 'user')
       .map((message) => message.content)
 
-    expect(users).toEqual(['seed', 'second', 'first'])
+    expect(users).toEqual(['seed', 'first'])
+    expect(done?.session.messages[1]?.parts).toContainEqual(
+      expect.objectContaining({ id: queued[1]?.id, type: 'prompt', text: 'second' }),
+    )
     expect(done?.session.messages.at(-1)?.content).toBe('first answer')
   })
 
@@ -983,6 +1156,454 @@ describe('chat run flow', () => {
 
     expect(messages).toHaveLength(2)
     expect(messages.at(-1)?.content).toBe('first answer continued')
+  })
+
+  it('sends the earlier half of a continued reply back to the model', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('first answer'))
+    await startSession(id, 'explain')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.some((m) => m.role === 'assistant'))
+    })
+
+    h.contexts.length = 0
+    h.scripts.push(textStream(' continued'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.content.includes('continued'))
+    })
+
+    const sent = h.contexts.at(-1) as { messages: { role: string; content: unknown }[] }
+
+    expect(sent.messages.some((message) => message.role === 'assistant')).toBe(true)
+  })
+
+  it('writes the streaming answer to the transcript as an aborted entry until its round lands', async () => {
+    const id = nextSessionId()
+    const gate = deferred()
+    const message = replyMessage('partial answer')
+    const transcriptOf = () =>
+      (
+        chatDatabase()
+          .prepare(`select transcript from messages where session_id = ? and role = 'assistant'`)
+          .get(id) as { transcript: string | null } | undefined
+      )?.transcript ?? ''
+
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'text_delta', delta: 'partial ' }
+        await gate.promise
+        yield { type: 'text_delta', delta: 'answer' }
+        yield { type: 'done', message }
+      },
+      result: async () => message,
+    }))
+
+    await startSession(id, 'explain')
+    await waitFor(() => transcriptOf().includes('partial '))
+
+    const partial = JSON.parse(transcriptOf()) as {
+      role: string
+      stopReason?: string
+      content: { type: string; text?: string }[]
+    }[]
+
+    expect(partial).toHaveLength(1)
+    expect(partial[0]).toMatchObject({ role: 'assistant', stopReason: 'aborted' })
+    expect(partial[0]?.content[0]).toMatchObject({ type: 'text', text: 'partial ' })
+
+    gate.resolve()
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'partial answer'
+    })
+
+    const final = JSON.parse(transcriptOf()) as typeof partial
+
+    expect(final.filter((entry) => entry.stopReason === 'aborted')).toEqual([])
+    expect(final.filter((entry) => entry.role === 'assistant')).toHaveLength(1)
+  })
+
+  it('shows an interrupted reply its partial answer when it is continued', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('first half'))
+    await startSession(id, 'explain')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.content)
+    })
+
+    // What a crash mid-stream left behind: the reply row with its partial answer, marked aborted
+    const partial = [
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'first ' }],
+        api: 'openai-completions',
+        provider: 'test',
+        model: 'm',
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: 'aborted',
+        timestamp: 1,
+      },
+    ]
+
+    chatDatabase()
+      .prepare(
+        `update messages set interrupted = 1, transcript = ? where session_id = ? and role = 'assistant'`,
+      )
+      .run(JSON.stringify(partial), id)
+
+    h.contexts.length = 0
+    h.scripts.push(textStream(' second half'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.content.endsWith('second half'))
+    })
+
+    const sent = h.contexts.at(-1) as { messages: { role: string; content: unknown }[] }
+    const assistant = sent.messages.find((message) => message.role === 'assistant') as
+      | { stopReason?: string; content: { type: string; text?: string }[] }
+      | undefined
+
+    expect(assistant).toMatchObject({ stopReason: 'aborted' })
+    expect(assistant?.content[0]).toMatchObject({ type: 'text', text: 'first ' })
+  })
+
+  it('applies an answer to a question restored after a crash and continues the reply', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('before asking'))
+    await startSession(id, 'first prompt')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'before asking'
+    })
+
+    const replyId = (
+      chatDatabase()
+        .prepare(`select id from messages where session_id = ? and role = 'assistant'`)
+        .get(id) as { id: string }
+    ).id
+    const questions = [
+      {
+        header: 'choice',
+        question: 'Which one?',
+        multiSelect: false,
+        allowFreeformInput: true,
+        options: [],
+      },
+    ]
+    const transcript = [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'before asking' },
+          { type: 'toolCall', id: 'ask-1', name: 'ask_user', arguments: { questions } },
+        ],
+        api: 'openai-completions',
+        provider: 'test',
+        model: 'm',
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: 'toolUse',
+        timestamp: 1,
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'ask-1',
+        toolName: 'ask_user',
+        content: [{ type: 'text', text: 'interrupted' }],
+        isError: true,
+        timestamp: 2,
+      },
+    ]
+    const parts = [
+      { id: 'p0', type: 'text', text: 'before asking' },
+      {
+        id: 'ask-1',
+        type: 'tool',
+        name: 'ask_user',
+        input: '{}',
+        output: 'interrupted',
+        isError: true,
+      },
+    ]
+
+    chatDatabase()
+      .prepare(
+        'update messages set interrupted = 1, finished = 1, parts = ?, transcript = ? where id = ?',
+      )
+      .run(JSON.stringify(parts), JSON.stringify(transcript), replyId)
+    saveStoredPause({
+      requestId: 'restored-question-1',
+      sessionId: id,
+      kind: 'question',
+      callId: 'ask-1',
+      payload: { questions },
+    })
+
+    const restored = await stateOf(id)
+
+    expect(restored?.questionnaire).toMatchObject({
+      requestId: 'restored-question-1',
+      restored: true,
+    })
+
+    h.contexts.length = 0
+    h.scripts.push(textStream(' after answer'))
+    await invoke('chat:answerQuestion', 'restored-question-1', {
+      choice: { selected: ['A'], freeText: null, skipped: false },
+    })
+
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return (
+        !isBusy(id) && Boolean(state?.session.messages.at(-1)?.content.endsWith('after answer'))
+      )
+    })
+
+    const stored = chatDatabase()
+      .prepare('select parts, transcript from messages where id = ?')
+      .get(replyId) as { parts: string; transcript: string }
+    const entries = JSON.parse(stored.transcript) as {
+      role: string
+      toolCallId?: string
+      isError?: boolean
+      content: { text?: string }[]
+    }[]
+    const result = entries.find(
+      (entry) => entry.role === 'toolResult' && entry.toolCallId === 'ask-1',
+    )
+
+    expect(result?.isError).toBe(false)
+    expect(result?.content[0]?.text).toContain('- choice (Which one?): A')
+
+    const sent = h.contexts.at(-1) as { messages: unknown }
+
+    expect(JSON.stringify(sent.messages)).toContain('- choice (Which one?): A')
+  })
+
+  it('applies an approval restored after a crash as a rule and continues the reply', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('waiting'))
+    await startSession(id, 'run a command')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'waiting'
+    })
+
+    const replyId = (
+      chatDatabase()
+        .prepare(`select id from messages where session_id = ? and role = 'assistant'`)
+        .get(id) as { id: string }
+    ).id
+    const transcript = [
+      {
+        role: 'assistant',
+        content: [{ type: 'toolCall', id: 'bash-1', name: 'bash', arguments: { command: 'ls' } }],
+        api: 'openai-completions',
+        provider: 'test',
+        model: 'm',
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: 'toolUse',
+        timestamp: 1,
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'bash-1',
+        toolName: 'bash',
+        content: [{ type: 'text', text: 'interrupted' }],
+        isError: true,
+        timestamp: 2,
+      },
+    ]
+    const parts = [
+      {
+        id: 'bash-1',
+        type: 'tool',
+        name: 'bash',
+        input: '{}',
+        output: 'interrupted',
+        isError: true,
+      },
+    ]
+
+    chatDatabase()
+      .prepare(
+        'update messages set interrupted = 1, finished = 1, parts = ?, transcript = ? where id = ?',
+      )
+      .run(JSON.stringify(parts), JSON.stringify(transcript), replyId)
+    saveStoredPause({
+      requestId: 'restored-approval-1',
+      sessionId: id,
+      kind: 'approval',
+      callId: 'bash-1',
+      payload: {
+        partId: 'bash-1',
+        tool: 'bash',
+        command: ['ls'],
+        reason: 'guarded',
+        rememberable: true,
+      },
+      scope: 'ls',
+    })
+
+    const restored = await stateOf(id)
+
+    expect(restored?.approval).toMatchObject({
+      requestId: 'restored-approval-1',
+      tool: 'bash',
+      restored: true,
+    })
+
+    h.scripts.push(textStream(' done'))
+    await invoke('chat:answerApproval', 'restored-approval-1', 'approved', false)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.content.endsWith('done'))
+    })
+
+    const rules = parseApprovalRules(readSettingsOr()[settingsKeys.tools.approvals])
+
+    expect(rules).toContainEqual({ tool: 'bash', arg: 'ls', action: 'allow' })
+  })
+
+  it('writes a refusal to a restored approval into the transcript and continues the reply', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('waiting'))
+    await startSession(id, 'run a command')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'waiting'
+    })
+
+    const replyId = (
+      chatDatabase()
+        .prepare(`select id from messages where session_id = ? and role = 'assistant'`)
+        .get(id) as { id: string }
+    ).id
+    const transcript = [
+      {
+        role: 'assistant',
+        content: [{ type: 'toolCall', id: 'bash-r', name: 'bash', arguments: { command: 'rm' } }],
+        api: 'openai-completions',
+        provider: 'test',
+        model: 'm',
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: 'toolUse',
+        timestamp: 1,
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'bash-r',
+        toolName: 'bash',
+        content: [{ type: 'text', text: 'interrupted' }],
+        isError: true,
+        timestamp: 2,
+      },
+    ]
+    const parts = [
+      {
+        id: 'bash-r',
+        type: 'tool',
+        name: 'bash',
+        input: '{}',
+        output: 'interrupted',
+        isError: true,
+      },
+    ]
+
+    chatDatabase()
+      .prepare(
+        'update messages set interrupted = 1, finished = 1, parts = ?, transcript = ? where id = ?',
+      )
+      .run(JSON.stringify(parts), JSON.stringify(transcript), replyId)
+    saveStoredPause({
+      requestId: 'restored-approval-reject',
+      sessionId: id,
+      kind: 'approval',
+      callId: 'bash-r',
+      payload: {
+        partId: 'bash-r',
+        tool: 'bash',
+        command: ['rm'],
+        reason: 'guarded',
+        rememberable: true,
+      },
+      scope: 'rm',
+    })
+
+    h.scripts.push(textStream(' refused'))
+    await invoke('chat:answerApproval', 'restored-approval-reject', 'rejected', false)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.content.endsWith('refused'))
+    })
+
+    const stored = chatDatabase()
+      .prepare('select parts, transcript from messages where id = ?')
+      .get(replyId) as { parts: string; transcript: string }
+    const entries = JSON.parse(stored.transcript) as {
+      role: string
+      toolCallId?: string
+      isError?: boolean
+      content: { text?: string }[]
+    }[]
+    const result = entries.find(
+      (entry) => entry.role === 'toolResult' && entry.toolCallId === 'bash-r',
+    )
+
+    expect(result?.isError).toBe(true)
+    expect(result?.content[0]?.text).toContain('The user denied permission for the "bash" call')
+
+    const rules = parseApprovalRules(readSettingsOr()[settingsKeys.tools.approvals])
+
+    expect(rules).not.toContainEqual({ tool: 'bash', arg: 'rm', action: 'allow' })
   })
 
   it('edits the last prompt in place and resends it', async () => {
@@ -1195,5 +1816,101 @@ describe('chat run flow', () => {
     expect(state?.compacting).toBe(false)
     expect(state?.session.compaction).toBeUndefined()
     expect(isBusy(id)).toBe(false)
+  })
+
+  it('injects referenced session context into the frozen transcript without polluting message content', async () => {
+    const store = await import('../../shared/chat/chat-store.js')
+    const sourceId = nextSessionId()
+    const targetId = nextSessionId()
+
+    h.scripts.push(textStream('Use UUID keys for session references.'))
+    await startSession(sourceId, 'How should we key session refs?')
+    await waitFor(async () => {
+      const state = await stateOf(sourceId)
+
+      return (
+        !isBusy(sourceId) && state?.session.messages.at(-1)?.content.includes('UUID keys') === true
+      )
+    })
+    store.renameChatSession(sourceId, 'Ref Design')
+
+    const contextTextOf = (context: unknown) => {
+      const messages =
+        (context as { messages?: { role?: string; content?: unknown }[] })?.messages ?? []
+
+      return messages
+        .map((message) => {
+          if (typeof message.content === 'string') {
+            return message.content
+          }
+
+          if (Array.isArray(message.content)) {
+            return message.content
+              .flatMap((block) =>
+                block &&
+                typeof block === 'object' &&
+                'type' in block &&
+                block.type === 'text' &&
+                'text' in block
+                  ? [String(block.text)]
+                  : [],
+              )
+              .join('\n')
+          }
+
+          return ''
+        })
+        .join('\n')
+    }
+
+    h.contexts.length = 0
+    h.scripts.push(textStream('Got the design.'))
+    await invoke(
+      'chat:start',
+      targetId,
+      defaultChatContainerId,
+      null,
+      { providerId: 'test', modelId: 'm' },
+      'off',
+      'Follow @Ref Design',
+      [],
+      undefined,
+      [{ sessionId: sourceId, title: 'Ref Design' }],
+    )
+    await waitFor(async () => {
+      const state = await stateOf(targetId)
+
+      return !isBusy(targetId) && state?.session.messages.at(-1)?.content === 'Got the design.'
+    })
+
+    const firstSent = contextTextOf(h.contexts[0])
+    expect(firstSent).toContain('<referenced-session')
+    expect(firstSent).toContain('mode="full"')
+    expect(firstSent).toContain('Use UUID keys for session references.')
+
+    const targetState = await stateOf(targetId)
+    const promptMessage = targetState?.session.messages.find((message) => message.role === 'user')
+    expect(promptMessage?.content).toBe('Follow @Ref Design')
+    expect(promptMessage?.parts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'session-ref', sessionId: sourceId, title: 'Ref Design' }),
+      ]),
+    )
+
+    // Deleting the referenced session must not alter the already-frozen first turn transcript.
+    store.deleteChatSession(sourceId, 'test-cleanup')
+    h.contexts.length = 0
+    h.scripts.push(textStream('Still remember it.'))
+    await invoke('chat:send', targetId, 'Repeat the key decision', [], undefined)
+    await waitFor(async () => {
+      const state = await stateOf(targetId)
+
+      return !isBusy(targetId) && state?.session.messages.at(-1)?.content === 'Still remember it.'
+    })
+
+    const secondSent = contextTextOf(h.contexts[0])
+    expect(secondSent).toContain('mode="full"')
+    expect(secondSent).toContain('Use UUID keys for session references.')
+    expect(secondSent).not.toContain('status="missing"')
   })
 })

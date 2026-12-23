@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   readSessionTitleAuto: vi.fn(),
   autoTitleChatSession: vi.fn(),
   readChatSession: vi.fn(),
+  addSessionUsage: vi.fn(),
   saveReplyParts: vi.fn(),
   emitMessages: vi.fn(),
   emitState: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock('../../shared/chat/chat-store.js', () => ({
   readSessionTitleAuto: (...args: unknown[]) => h.readSessionTitleAuto(...args),
   autoTitleChatSession: (...args: unknown[]) => h.autoTitleChatSession(...args),
   readChatSession: (...args: unknown[]) => h.readChatSession(...args),
+  addSessionUsage: (...args: unknown[]) => h.addSessionUsage(...args),
   saveReplyParts: (...args: unknown[]) => h.saveReplyParts(...args),
 }))
 
@@ -108,11 +110,12 @@ beforeEach(() => {
   h.settings['tools.titleModel'] = ''
   h.settings['tools.suggestionModel'] = ''
   h.isThin.mockReset().mockReturnValue(false)
-  h.suggestChatTitle.mockReset().mockResolvedValue('Better title')
-  h.suggestReplies.mockReset().mockResolvedValue([])
+  h.suggestChatTitle.mockReset().mockResolvedValue({ title: 'Better title', requests: [] })
+  h.suggestReplies.mockReset().mockResolvedValue({ items: [], requests: [] })
   h.readSessionTitleAuto.mockReset().mockReturnValue(true)
   h.autoTitleChatSession.mockReset().mockReturnValue(true)
   h.readChatSession.mockReset().mockReturnValue(undefined)
+  h.addSessionUsage.mockReset()
   h.saveReplyParts.mockReset()
   h.emitMessages.mockReset()
   h.emitState.mockReset()
@@ -216,7 +219,7 @@ describe('follow-ups after a finished turn', () => {
       replyId: 'r1',
     } as ChatRun
 
-    h.suggestReplies.mockResolvedValue(items)
+    h.suggestReplies.mockResolvedValue({ items, requests: [] })
     h.readChatSession.mockReturnValue(latest)
     input.run = run as unknown as ReturnType<typeof makeInput>['run']
 
@@ -231,5 +234,46 @@ describe('follow-ups after a finished turn', () => {
     expect(h.messageRefOf).toHaveBeenCalledWith(reply)
     expect(h.emitMessages).toHaveBeenCalledWith(id, [{ op: 'replace', message: reply }])
     expect(h.emitState).toHaveBeenCalledWith(latest)
+  })
+
+  it('records suggestion usage at session level even when no chips are stored', async () => {
+    const request = {
+      input: 100,
+      cacheRead: 0,
+      cacheWrite: 0,
+      output: 20,
+      totalTokens: 120,
+      model: { providerId: 'test', modelId: 'm' },
+    }
+
+    h.suggestReplies.mockResolvedValue({ items: [], requests: [request] })
+
+    scheduleFollowUps(makeInput('chips-usage'))
+    await settle()
+
+    expect(h.addSessionUsage).toHaveBeenCalledWith('chips-usage', request)
+    expect(h.refreshSession).toHaveBeenCalledWith('chips-usage')
+  })
+
+  it('records title usage at session level', async () => {
+    const request = {
+      input: 50,
+      cacheRead: 0,
+      cacheWrite: 0,
+      output: 10,
+      totalTokens: 60,
+      model: { providerId: 'test', modelId: 'm' },
+    }
+
+    h.isThin.mockReturnValue(true)
+    h.settings['tools.followUpSuggestions'] = false
+    h.suggestChatTitle.mockResolvedValue({ title: 'Better title', requests: [request] })
+
+    scheduleFollowUps(makeInput('title-usage'))
+    await settle()
+
+    expect(h.addSessionUsage).toHaveBeenCalledWith('title-usage', request)
+    expect(h.autoTitleChatSession).toHaveBeenCalledWith('title-usage', 'Better title')
+    expect(h.refreshSession).toHaveBeenCalledWith('title-usage')
   })
 })

@@ -85,6 +85,9 @@ export const runOf = (id: string): ChatRun | undefined => {
 
 export const isBusy = (id: string) => runtimes.get(id)?.claim !== undefined
 
+/** Whether a live run holds the slot and can absorb a steered prompt at its next boundary. */
+export const runInFlight = (id: string) => runOf(id) !== undefined
+
 /**
  * Aborts the run or the manual compaction in flight; `false` means the conversation is idle.
  */

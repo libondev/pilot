@@ -13,6 +13,7 @@ import type {
   ChatRollbackPreview,
   ChatRollbackRestore,
   ChatSession,
+  ChatSessionRef,
   ChatSessionState,
   ChatThinkingLabels,
   ChatThinkingLevel,
@@ -77,6 +78,7 @@ import {
   maxChatImageBytes,
   maxChatImages,
   maxChatImagesTotalBytes,
+  maxChatSessionRefs,
 } from '../../shared/chat/chat.js'
 import { readDraftImages, writeDraftImages } from '../../shared/chat/draft-images.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
@@ -100,7 +102,7 @@ import {
 import { agentFor } from './agents.js'
 import { stopSessionBackground } from './background/registry.js'
 import { closeTabsOfSession, pushState } from './browser/index.js'
-import { answerApproval } from './chat-approval.js'
+import { answerApproval, answerRestoredApproval } from './chat-approval.js'
 import {
   broadcastContainers,
   broadcastSessions,
@@ -115,7 +117,7 @@ import {
 } from './chat-broadcast.js'
 import { instanceId, startInstance } from './chat-instance.js'
 import { answerLimit } from './chat-limits.js'
-import { answerQuestion } from './chat-questions.js'
+import { answerQuestion, answerRestoredQuestion } from './chat-questions.js'
 import { createChatQueueActions } from './chat-queue-actions.js'
 import { compactChatSession, regenerateChatTitle, setQueueDrain } from './chat-run.js'
 import { abortRun, dropRuntime, isBusy } from './chat-runtime.js'
@@ -324,11 +326,48 @@ const asDisplay = (value: unknown, prompt: string) => {
   return display && display !== prompt ? display : undefined
 }
 
-const readPrompt = (text: unknown, images: unknown, display?: unknown) => {
-  const attached = asImages(images)
-  const body = asPrompt(text, attached.length > 0)
+const asSessionRefs = (value: unknown): ChatSessionRef[] => {
+  if (value === undefined) {
+    return []
+  }
 
-  return { attached, body, shown: asDisplay(display, body) }
+  if (!Array.isArray(value) || value.length > maxChatSessionRefs) {
+    throw invalidRequest('session references')
+  }
+
+  const seen = new Set<string>()
+  const refs: ChatSessionRef[] = []
+
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.sessionId !== 'string' ||
+      !chatSessionIdPattern.test(entry.sessionId) ||
+      typeof entry.title !== 'string'
+    ) {
+      throw invalidRequest('session references')
+    }
+
+    if (seen.has(entry.sessionId)) {
+      continue
+    }
+
+    seen.add(entry.sessionId)
+    refs.push({
+      sessionId: entry.sessionId,
+      title: entry.title.trim().slice(0, 200),
+    })
+  }
+
+  return refs
+}
+
+const readPrompt = (text: unknown, images: unknown, display?: unknown, sessionRefs?: unknown) => {
+  const attached = asImages(images)
+  const refs = asSessionRefs(sessionRefs)
+  const body = asPrompt(text, attached.length > 0 || refs.length > 0)
+
+  return { attached, body, shown: asDisplay(display, body), sessionRefs: refs }
 }
 
 const queueActions = createChatQueueActions({
@@ -342,7 +381,7 @@ const {
   send,
   drain: drainSessionQueue,
   enqueue,
-  interject,
+  steer,
   removeQueued,
   takeQueued,
   sendQueuedNow,
@@ -357,6 +396,15 @@ const { start, regenerate, continueReply, editResend } = createChatSessionAction
   asEffort,
   queue: queueActions,
 })
+
+/** An answer to a restored pause takes the interrupted reply on, as if the user had pressed Continue. */
+const resumeAfterRestoredPause = async (sessionId: string) => {
+  try {
+    await continueReply(sessionId)
+  } catch (error) {
+    logError('chat', 'failed to continue after answering a restored pause', error)
+  }
+}
 
 /** From the renderer's clipboard, so validated here: an endpoint rejects a bad or oversized one late. */
 const asImages = (value: unknown): ChatImage[] => {
@@ -1404,6 +1452,7 @@ export const registerChatSessions = () => {
       text: unknown,
       images: unknown,
       display: unknown,
+      sessionRefs: unknown,
     ) =>
       start(
         asId(value),
@@ -1414,25 +1463,44 @@ export const registerChatSessions = () => {
         text,
         images,
         display,
+        sessionRefs,
       ),
   )
 
   ipcMain.handle(
     ipcChannels.chat.send,
-    (_event, value: unknown, text: unknown, images: unknown, display: unknown) =>
-      send(asId(value), text, images, display),
+    (
+      _event,
+      value: unknown,
+      text: unknown,
+      images: unknown,
+      display: unknown,
+      sessionRefs: unknown,
+    ) => send(asId(value), text, images, display, sessionRefs),
   )
 
   ipcMain.handle(
     ipcChannels.chat.enqueue,
-    (_event, value: unknown, text: unknown, images: unknown, display: unknown) =>
-      enqueue(asId(value), text, images, display),
+    (
+      _event,
+      value: unknown,
+      text: unknown,
+      images: unknown,
+      display: unknown,
+      sessionRefs: unknown,
+    ) => enqueue(asId(value), text, images, display, sessionRefs),
   )
 
   ipcMain.handle(
-    ipcChannels.chat.interject,
-    (_event, value: unknown, text: unknown, images: unknown, display: unknown) =>
-      interject(asId(value), text, images, display),
+    ipcChannels.chat.steer,
+    (
+      _event,
+      value: unknown,
+      text: unknown,
+      images: unknown,
+      display: unknown,
+      sessionRefs: unknown,
+    ) => steer(asId(value), text, images, display, sessionRefs),
   )
 
   ipcMain.handle(ipcChannels.chat.removeQueued, (_event, value: unknown, promptId: unknown) =>
@@ -1474,7 +1542,8 @@ export const registerChatSessions = () => {
       text: unknown,
       images: unknown,
       display: unknown,
-    ) => editResend(asId(value), asId(messageId, 'message id'), text, images, display),
+      sessionRefs: unknown,
+    ) => editResend(asId(value), asId(messageId, 'message id'), text, images, display, sessionRefs),
   )
 
   ipcMain.handle(ipcChannels.chat.rollbackPreview, (_event, value: unknown, messageId: unknown) =>
@@ -1532,9 +1601,28 @@ export const registerChatSessions = () => {
       : 'not-worth-cutting'
   })
 
-  // The run pushes the state the form came from, so answering only has to hand the answers over
-  ipcMain.handle(ipcChannels.chat.answerQuestion, (_event, requestId: unknown, answers: unknown) =>
-    answerQuestion(asId(requestId), asAnswers(answers)),
+  // The run pushes the state the form came from, so answering only has to hand the answers over.
+  // An answer to a pause restored after a restart lands on the row instead and continues the reply.
+  ipcMain.handle(
+    ipcChannels.chat.answerQuestion,
+    async (_event, requestId: unknown, answers: unknown) => {
+      const id = asId(requestId)
+      const parsed = asAnswers(answers)
+
+      if (answerQuestion(id, parsed)) {
+        return true
+      }
+
+      const restored = answerRestoredQuestion(id, parsed)
+
+      if (!restored) {
+        return false
+      }
+
+      await resumeAfterRestoredPause(restored.sessionId)
+
+      return true
+    },
   )
 
   ipcMain.handle(ipcChannels.chat.answerLimit, (_event, requestId: unknown, decision: unknown) =>
@@ -1543,8 +1631,24 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(
     ipcChannels.chat.answerApproval,
-    (_event, requestId: unknown, decision: unknown, remember: unknown) =>
-      answerApproval(asId(requestId), asApprovalDecision(decision), remember === true),
+    async (_event, requestId: unknown, decision: unknown, remember: unknown) => {
+      const id = asId(requestId)
+      const parsed = asApprovalDecision(decision)
+
+      if (answerApproval(id, parsed, remember === true)) {
+        return true
+      }
+
+      const restored = answerRestoredApproval(id, parsed)
+
+      if (!restored) {
+        return false
+      }
+
+      await resumeAfterRestoredPause(restored.sessionId)
+
+      return true
+    },
   )
 
   ipcMain.handle(ipcChannels.chat.setModel, (_event, value: unknown, ref: unknown) =>

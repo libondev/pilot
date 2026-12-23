@@ -41,6 +41,8 @@ export const createReplyWriter = (deps: {
   run: ChatRun
   broadcast: (event: ChatEvent) => void
   bumpRevision: (id: string) => number
+  /** Writes the answer streaming right now beside the parts, on the same cadence. */
+  savePartial: () => void
 }): ReplyWriter => {
   const { sessionId, runId, run, broadcast, bumpRevision } = deps
   const partsSnapshotIntervalMs = 1000
@@ -83,6 +85,8 @@ export const createReplyWriter = (deps: {
     } catch (error) {
       logError('chat', 'failed to snapshot the reply', error)
     }
+
+    deps.savePartial()
   }
 
   runtimeOf(sessionId).flusher = () => snapshot(true)
@@ -90,7 +94,8 @@ export const createReplyWriter = (deps: {
   const hasImagePayload = (part: ChatPart) =>
     part.type === 'image' ||
     part.type === 'output-image' ||
-    (part.type === 'tool' && Boolean(part.images?.length))
+    (part.type === 'tool' && Boolean(part.images?.length)) ||
+    (part.type === 'prompt' && Boolean(part.images?.length))
 
   const emit = (part: ChatPart) => {
     if (!isActive()) {

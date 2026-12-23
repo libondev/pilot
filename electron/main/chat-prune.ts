@@ -3,11 +3,6 @@ import type { Message } from '@earendil-works/pi-ai'
 import { estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { capMiddleText } from '../../shared/core/text.js'
 
-export const toolResultText = (name: string, output: string) =>
-  [`[${name} output]`, output, '[/end of tool output — the user has not sent a new message]'].join(
-    '\n',
-  )
-
 /** Capped once on arrival so older transcript messages never mutate and break prefix caching. */
 export const maxToolResultChars = 50_000
 const capHeadShare = 0.6

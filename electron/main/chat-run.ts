@@ -1,5 +1,11 @@
 import type { Agent, AgentRow } from '../../shared/agents/profile.js'
-import type { ChatSession, ChatSessionState, ChatUsageRequest } from '../../shared/chat/chat.js'
+import type {
+  ChatMessage,
+  ChatPromptPart,
+  ChatSession,
+  ChatSessionState,
+  ChatUsageRequest,
+} from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { HookEvent, HookNotice } from '../../shared/hooks/types.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
@@ -7,13 +13,14 @@ import type { FixedTokens } from './chat-compaction.js'
 import type { ChatRun } from './chat-runtime.js'
 import type { Toolset } from './tools/types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
-import type { Api, AssistantMessage, Context, Message, Model, Models } from '@earendil-works/pi-ai'
+import type { Api, AssistantMessage, Context, Message, Model } from '@earendil-works/pi-ai'
 import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { randomUUID } from 'node:crypto'
 import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
 import { readSessionPruneBefore } from '../../shared/chat/chat-compaction-store.js'
 import {
+  addSessionUsage,
   finishRun,
   readChatSession,
   renameChatSession,
@@ -30,7 +37,13 @@ import {
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
-import { clampEffortLevel, promptTokensOf } from '../../shared/chat/chat.js'
+import { clampEffortLevel, promptTokensOf, sessionRefsOf } from '../../shared/chat/chat.js'
+import {
+  readPromptState,
+  readPromptUpdates,
+  savePromptState,
+} from '../../shared/chat/prompt-updates.js'
+import { clearToolIntents, recordToolIntents } from '../../shared/chat/tool-intents.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { emptyOutcome } from '../../shared/hooks/types.js'
@@ -53,6 +66,7 @@ import {
   broadcastSessions,
   emitMessages,
   emitMessagesReset,
+  emitQueue,
   emitRun,
   emitSession,
   emitState,
@@ -66,6 +80,7 @@ import {
   contextMessages,
   estimateContextTokensFromAnchor,
   modelReadsImages,
+  promptUpdateMessage,
   type CompactionResult,
 } from './chat-compaction.js'
 import { finishTurn, failureOf, forModel } from './chat-finish.js'
@@ -83,6 +98,7 @@ import {
   withThinkingEnd,
   withToolCall,
 } from './chat-parts.js'
+import { peekQueuedPrompt, shiftQueuedPrompt, type QueuedPrompt } from './chat-queue.js'
 import { createReplyWriter } from './chat-reply.js'
 import { createContextRoom, runCompaction } from './chat-room.js'
 import { createRunBudget } from './chat-run-budget.js'
@@ -119,21 +135,33 @@ import { emitHookEvent } from './hooks/emit.js'
 import { registerFrontmatterHooks } from './hooks/frontmatter.js'
 import { takeHookReminders } from './hooks/reminders.js'
 import { hasSessionStarted, markSessionStarted } from './hooks/session-hooks.js'
-import { instructionFiles } from './instructions.js'
+import { instructionsSnapshot } from './instructions.js'
 import { logError, logInfo, logWarn } from './log.js'
 import { whenMcpReady } from './mcp/manager.js'
 import { providerFetch, watchProviderAttempts } from './provider-fetch.js'
+import { buildReferencedSessionsContext } from './session-context.js'
 import { currentSettings } from './settings-store.js'
-import { estimateSkillsTokens, skillsHint } from './skills.js'
+import { skillsHint } from './skills.js'
 import {
+  buildPromptUpdate,
   buildSystemPrompt,
   isPromptCurrent,
+  promptInputDigests,
   promptStampOf,
   readCustomPrompt,
   readPromptBlocks,
   type PromptModel,
+  type PromptSections,
 } from './system-prompt.js'
-import { agentToolSnapshot, declaredTools, resolveTools, toolLimits } from './tools/index.js'
+import {
+  agentToolSnapshot,
+  declaredTools,
+  isToolReachable,
+  resolveTools,
+  toolLimits,
+  toolReplayOf,
+} from './tools/index.js'
+import { readSessionName } from './tools/read-session.js'
 import { hostEnvironmentOf } from './workspace/environment.js'
 
 /** The turn a continue sends; it asks for the next words without becoming a stored message. */
@@ -274,37 +302,58 @@ const promptModelOf = (model: Model<Api>, provider: ModelProvider): PromptModel 
   provider: provider.name,
 })
 
+type BuiltPrompt = {
+  prompt: string
+  update: string | null
+}
+
 /** Everything the prompt is composed from, read fresh: a conversation frozen before this ran keeps its own. */
-const composePrompt = async (
-  roots: readonly NamedRoot[],
-  toolset: Toolset,
-  agent: Agent | null,
-  model: PromptModel,
-  sessionId?: string,
-  blocks = readPromptBlocks(),
-) =>
-  buildSystemPrompt({
-    blocks,
-    roots,
-    instructions: await instructionFiles(roots, agent, sessionId),
-    skills: await skillsHint(roots, agent),
-    toolset,
-    model,
-    customPrompt: readCustomPrompt(),
-    agent: agent
-      ? {
-          name: agent.name,
-          prompt: agent.prompt,
-          instructionScope: agent.profile.instructionScope,
-        }
-      : null,
-  })
+const composePrompt = async (input: {
+  blocks: ReturnType<typeof readPromptBlocks>
+  roots: readonly NamedRoot[]
+  toolset: Toolset
+  agent: Agent | null
+  model: PromptModel
+  skills: string
+  customPrompt: string
+  sessionId?: string
+}): Promise<{ prompt: string; sections: PromptSections }> => {
+  const snapshot = await instructionsSnapshot(input.roots, input.agent, input.sessionId)
+  const sections: PromptSections = {
+    customPrompt: input.customPrompt,
+    agent: input.agent ? { name: input.agent.name, prompt: input.agent.prompt } : null,
+    instructions: snapshot.files,
+    skills: input.skills,
+  }
+
+  return {
+    prompt: buildSystemPrompt({
+      blocks: input.blocks,
+      roots: input.roots,
+      instructions: snapshot.files,
+      skills: input.skills,
+      toolset: input.toolset,
+      model: input.model,
+      customPrompt: input.customPrompt,
+      agent: input.agent
+        ? {
+            name: input.agent.name,
+            prompt: input.agent.prompt,
+            instructionScope: input.agent.profile.instructionScope,
+          }
+        : null,
+    }),
+    sections,
+  }
+}
 
 /**
  * The prompt a conversation keeps: built on its first run and stored with it, then replayed byte for
  * byte. Providers cache a request prefix, so rebuilding per turn — because an instruction file was
- * edited, say — throws that cache away and re-bills the whole conversation. An edit reaches the next
- * new conversation; `chat:refreshContext` is how a user asks for it in the open one.
+ * edited, say — throws that cache away and re-bills the whole conversation. An edit to an editable
+ * section (instructions, skills, custom prompt, agent body) reaches the next run as a context update
+ * appended to the request instead; a packaged block change (version, identity, reminder) still
+ * rebuilds, and `chat:refreshContext` is how a user forces a rebuild by hand.
  */
 const promptFor = async (
   session: ChatSession,
@@ -312,33 +361,73 @@ const promptFor = async (
   toolset: Toolset,
   agent: Agent | null,
   model: PromptModel,
-): Promise<string> => {
-  // Read once and reused: the stamp catches an edited packaged block without bumping a version number
+  skills: string,
+): Promise<BuiltPrompt> => {
   const blocks = readPromptBlocks()
   const frozen = readSessionSystemPrompt(session.id)
+  const customPrompt = readCustomPrompt()
 
   if (frozen !== null) {
     // The agent was deleted after this conversation started: a rebuild would silently drop the
     // instructions the chat was started with.
     if (session.agentId && agent === null) {
-      return frozen
+      return { prompt: frozen, update: readPromptState(session.id)?.updates ?? null }
     }
 
-    if (isPromptCurrent(readSessionPromptStamp(session.id), blocks)) {
-      return frozen
+    const state = isPromptCurrent(readSessionPromptStamp(session.id), blocks)
+      ? readPromptState(session.id)
+      : undefined
+
+    if (state) {
+      try {
+        const snapshot = await instructionsSnapshot(roots, agent, session.id)
+        const sections: PromptSections = {
+          customPrompt,
+          agent: agent ? { name: agent.name, prompt: agent.prompt } : null,
+          instructions: snapshot.files,
+          skills,
+        }
+        const current = promptInputDigests(sections)
+        const update = buildPromptUpdate({ baseline: state.inputs, current, sections })
+
+        if (update !== state.updates) {
+          try {
+            savePromptState(session.id, state.inputs, update)
+          } catch (error) {
+            logError('chat', 'failed to store the prompt update', error)
+          }
+        }
+
+        return { prompt: frozen, update }
+      } catch (error) {
+        // A tree that cannot be checked costs this turn its update, never the request itself
+        logError('chat', 'failed to check the prompt inputs', error)
+
+        return { prompt: frozen, update: state.updates }
+      }
     }
   }
 
-  const prompt = await composePrompt(roots, toolset, agent, model, session.id, blocks)
+  const built = await composePrompt({
+    blocks,
+    roots,
+    toolset,
+    agent,
+    model,
+    skills,
+    customPrompt,
+    sessionId: session.id,
+  })
 
   try {
     // The stale path lands here too: the row is overwritten, so the next turn reads the new text
-    updateSessionSystemPrompt(session.id, prompt, promptStampOf(blocks))
+    updateSessionSystemPrompt(session.id, built.prompt, promptStampOf(blocks))
+    savePromptState(session.id, promptInputDigests(built.sections), null)
   } catch (error) {
     logError('chat', 'failed to store the system prompt', error)
   }
 
-  return prompt
+  return { prompt: built.prompt, update: null }
 }
 
 const storeToolNames = (sessionId: string, names: readonly string[]) => {
@@ -393,7 +482,7 @@ export const regenerateChatTitle = async (
     )
     // Only a prompt too short to name its task needs the first reply in the input
     const titleReply = isThinTitlePrompt(prompt) ? reply : ''
-    const title = await suggestChatTitle({
+    const { title, requests } = await suggestChatTitle({
       prompt,
       ...(titleReply ? { reply: titleReply } : {}),
       models,
@@ -402,12 +491,24 @@ export const regenerateChatTitle = async (
       signal: controller.signal,
     })
 
+    for (const request of requests) {
+      addSessionUsage(session.id, request)
+    }
+
     // A newer retitle replaced this one; its own result is the one to keep
     if (controller.signal.aborted) {
+      if (requests.length) {
+        refreshSession(session.id)
+      }
+
       return
     }
 
     if (!title) {
+      if (requests.length) {
+        refreshSession(session.id)
+      }
+
       throw new AppError('chat.titleFailed')
     }
 
@@ -464,17 +565,11 @@ const executeRun = async (
    * `record` appends to it.
    */
   let messages: Message[] = []
+  /** The answer streaming right now; the row carries it as an aborted entry until its round lands. */
+  let streaming: { text: string; since: number } | undefined
 
   const roots = workspaceRootsOf(session.containerId)
   const cwd = roots[0].path
-
-  const reply = createReplyWriter({
-    sessionId: id,
-    runId,
-    run,
-    broadcast: broadcastChatEvent,
-    bumpRevision,
-  })
 
   const emitHookNotice = (notice: HookNotice) => {
     reply.commit(
@@ -526,11 +621,65 @@ const executeRun = async (
   const storeSent = () => {
     try {
       saveReplyTranscript(runId, appendedTranscript(earlierTranscript, sent))
+
+      return true
     } catch (error) {
       // A transcript that failed to land costs the next turn its cache, never this answer
       logError('chat', 'failed to store the transcript', error)
+
+      return false
     }
   }
+
+  /**
+   * The in-flight answer, written beside the parts snapshot as an `aborted` assistant entry: a crash
+   * leaves the next turn its words to read instead of a bubble the model never saw. Replaced by the
+   * round's own message as soon as the stream finishes.
+   */
+  const storePartial = () => {
+    const text = streaming?.text ?? ''
+
+    if (!streaming || !text) {
+      return
+    }
+
+    const partial: AssistantMessage = {
+      role: 'assistant',
+      content: [{ type: 'text', text }],
+      api: provider.protocol as Api,
+      provider: provider.id,
+      model: session.model.modelId,
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: 'aborted',
+      timestamp: streaming.since,
+    }
+
+    try {
+      saveReplyTranscript(
+        runId,
+        appendedTranscript(earlierTranscript, [...sent, { message: partial }]),
+      )
+    } catch (error) {
+      // Losing it only costs a crashed attempt its partial answer, never the live one
+      logError('chat', 'failed to store the streaming answer', error)
+    }
+  }
+
+  const reply = createReplyWriter({
+    sessionId: id,
+    runId,
+    run,
+    broadcast: broadcastChatEvent,
+    bumpRevision,
+    savePartial: storePartial,
+  })
 
   // A generated picture exists only in the raw chunk: pi's normalized stream has no block for it
   const outputImages = createOutputImageCollector({
@@ -709,6 +858,19 @@ const executeRun = async (
     // than patched. A continue leaves it alone: rewriting bytes the provider cached costs the prefix.
     if (promptMessage && !run.continuing) {
       const leading = leadingReplyOf(session, promptMessage)
+      const refs = sessionRefsOf(promptMessage)
+      const referencedContext = refs.length
+        ? buildReferencedSessionsContext({
+            currentSessionId: id,
+            refs,
+            readSessionAvailable: isToolReachable(readSessionName, {
+              frozen: toolNames ?? undefined,
+              modes: agentTools?.modes,
+              allow: agentTools?.allow,
+            }),
+          })
+        : ''
+      const promptContext = [contextText, referencedContext].filter(Boolean).join('\n\n')
 
       try {
         savePromptTranscript(
@@ -716,7 +878,7 @@ const executeRun = async (
           encodeTranscript([
             promptMessageOf(promptMessage, {
               images,
-              context: contextText,
+              context: promptContext,
               ...(leading ? { leading } : {}),
             }),
           ]),
@@ -732,7 +894,18 @@ const executeRun = async (
     // provider's cached prefix every time.
     const initialPruneBefore = readSessionPruneBefore(id)
 
-    messages = contextMessages(session, provider, Number.POSITIVE_INFINITY, initialPruneBefore)
+    // A continue appends to the reply it continues, and that row is still unfinished: the plain read
+    // leaves it out, so the replay has to come from a read that includes it.
+    const replaySession = run.continuing
+      ? (readChatSession(id, { unfinished: true }) ?? session)
+      : session
+
+    messages = contextMessages(
+      replaySession,
+      provider,
+      Number.POSITIVE_INFINITY,
+      initialPruneBefore,
+    )
 
     // Resolved once; only an explicit load changes it during the turn. Loads from earlier turns come
     // from the replayed transcript, so a rollback that drops one makes it searchable again.
@@ -792,12 +965,27 @@ const executeRun = async (
       byName.set(name, tool)
     }
 
-    const prompt = await promptFor(session, roots, toolset, agent, promptModelOf(model, provider))
+    // Read once: the token count and the incremental prompt check both need the same skills text
+    const skills = await skillsHint(roots, agent).catch(() => '')
+    const promptContext = await promptFor(
+      session,
+      roots,
+      toolset,
+      agent,
+      promptModelOf(model, provider),
+      skills,
+    )
+    const prompt = promptContext.prompt
+    const promptUpdate = promptContext.update
     const fixed: FixedTokens = {
       systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(tools),
     }
-    fixedPromptTokens = { ...fixed, skills: await estimateSkillsTokens(roots, agent) }
+    fixedPromptTokens = { ...fixed, skills: estimateTextTokens(skills) }
+
+    if (promptUpdate) {
+      messages.push(promptUpdateMessage(promptUpdate))
+    }
 
     const budget = contextBudgetOf(model.contextWindow, model.maxTokens)
 
@@ -830,6 +1018,7 @@ const executeRun = async (
       setMessages: (next) => {
         messages = next
       },
+      promptUpdate,
       hookCtx: () => runHookCtx(controller.signal, roots, cwd),
       snapshotReply: () => reply.snapshot(true),
       pushHookContext: (text) => {
@@ -886,6 +1075,26 @@ const executeRun = async (
       nested,
       reply,
       record,
+      recordIntents: (entries) => {
+        if (!run.replyId || !entries.length) {
+          return
+        }
+
+        try {
+          recordToolIntents(
+            entries.map((entry) => ({
+              runId,
+              messageId: run.replyId as string,
+              callId: entry.call.id,
+              toolName: entry.call.name,
+              replay: toolReplayOf(entry.call.name),
+            })),
+          )
+        } catch (error) {
+          // A missing record only costs the interrupted cards their wording, never the call
+          logError('chat', 'failed to record tool intents', error)
+        }
+      },
       hookCtx: () => runHookCtx(controller.signal, roots, host.cwd),
       dispatch,
       takeDeferredStop: () => {
@@ -899,6 +1108,74 @@ const executeRun = async (
       },
       takeDeclarations: () => declared.splice(0),
     })
+
+    /** The steered prompt at the head of the queue, when one waits to be absorbed. */
+    const nextSteer = (): QueuedPrompt | undefined => {
+      const head = peekQueuedPrompt(id)
+
+      return head?.mode === 'steer' ? head : undefined
+    }
+
+    /**
+     * Absorbs a steered prompt into the reply in flight: its prompt part lands with the queue item's
+     * own id, and its user turn joins the transcript the next request sends.
+     */
+    const absorbSteer = (prompt: QueuedPrompt) => {
+      const imageParts = prompt.images.map((image) => ({
+        id: randomUUID(),
+        type: 'image' as const,
+        data: image.data,
+        mimeType: image.mimeType,
+        ...(image.name ? { name: image.name } : {}),
+      }))
+      const sessionRefParts = (prompt.sessionRefs ?? []).map((ref) => ({
+        id: randomUUID(),
+        type: 'session-ref' as const,
+        sessionId: ref.sessionId,
+        title: ref.title,
+      }))
+      const part: ChatPromptPart = {
+        id: prompt.id,
+        type: 'prompt',
+        text: prompt.text,
+        ...(prompt.display ? { display: prompt.display } : {}),
+        ...(imageParts.length ? { images: imageParts } : {}),
+        ...(sessionRefParts.length ? { sessionRefs: sessionRefParts } : {}),
+      }
+      const refs = prompt.sessionRefs ?? []
+      const referencedContext = refs.length
+        ? buildReferencedSessionsContext({
+            currentSessionId: id,
+            refs,
+            readSessionAvailable: isToolReachable(readSessionName, {
+              frozen: toolNames ?? undefined,
+              modes: agentTools?.modes,
+              allow: agentTools?.allow,
+            }),
+          })
+        : ''
+      const message: ChatMessage = {
+        id: prompt.id,
+        role: 'user',
+        seq: 0,
+        content: prompt.text,
+        ...(prompt.display ? { display: prompt.display } : {}),
+        createdAt: new Date().toISOString(),
+        parts: [...imageParts, ...sessionRefParts],
+      }
+      const entry = promptMessageOf(message, {
+        images,
+        ...(referencedContext ? { context: referencedContext } : {}),
+      })
+
+      // The part reaches the renderer before the queue item leaves, so the pending bubble turns into
+      // the reply's own prompt without a gap
+      reply.commit(withPart(reply.parts(), part))
+      record(entry.message, entry.images)
+      storeSent()
+      shiftQueuedPrompt(id)
+      emitQueue(id)
+    }
 
     while (true) {
       // A stop that arrived during a pause, a tool or the summary has nothing left to ask
@@ -932,12 +1209,19 @@ const executeRun = async (
         tools,
       }
       const requestedAt = performance.now()
+      streaming = { text: '', since: Date.now() }
       const stream = models.streamSimple(requestModel, context, options)
       const round = createModelRound({
         controller,
         startedAt: requestedAt,
         hooks: {
-          text: reply.appendText,
+          text: (delta) => {
+            if (streaming) {
+              streaming.text += delta
+            }
+
+            reply.appendText(delta)
+          },
           thinkingDelta: reply.appendThinking,
           thinkingElapsed: (durationMs) =>
             reply.commit(withThinkingDuration(reply.parts(), durationMs)),
@@ -961,6 +1245,8 @@ const executeRun = async (
         roundResult = await round.read(stream)
       } finally {
         run.round = undefined
+        // The round owns the row from here: whatever happens next replaces or discards its partial
+        streaming = undefined
       }
 
       const current = roundResult.message
@@ -1036,12 +1322,31 @@ const executeRun = async (
           !overflowRetried &&
           !controller.signal.aborted &&
           (isContextOverflow(current, model.contextWindow) ||
-            isRecoverableLength(current, model.maxTokens)) &&
-          (await room.compactNow()).status === 'compacted'
+            isRecoverableLength(current, model.maxTokens))
         ) {
-          overflowRetried = true
-          dropPendingOutputImages()
-          continue
+          // The round is discarded: its partial must not stay on the row as an interrupted answer
+          storeSent()
+
+          if ((await room.compactNow()).status === 'compacted') {
+            overflowRetried = true
+            dropPendingOutputImages()
+            continue
+          }
+        }
+
+        // A steer that arrived while the answer streamed joins this reply instead of ending it, so
+        // the Stop hook does not see a finished reply
+        if (!controller.signal.aborted && nextSteer()) {
+          await appendOutputImages()
+
+          const steer = nextSteer()
+
+          if (steer) {
+            record(forModel(current))
+            final = undefined
+            absorbSteer(steer)
+            continue
+          }
         }
 
         if (!controller.signal.aborted && stopBlocks < 3) {
@@ -1089,11 +1394,29 @@ const executeRun = async (
         break
       }
 
+      // The calls reach the row before the first one runs, so a crash leaves them waiting there
+      storeSent()
+
       await toolRound.run(calls)
 
       // The round is closed: what it sent is on the row before the request that needs it is built
       runBudget.doneRound()
-      storeSent()
+
+      if (storeSent()) {
+        clearToolIntents(runId)
+      }
+
+      // A steer queued during this round takes over here: the reply continues with it before the
+      // next request instead of ending at this boundary
+      if (!controller.signal.aborted) {
+        const steer = nextSteer()
+
+        if (steer) {
+          final = undefined
+          absorbSteer(steer)
+          continue
+        }
+      }
     }
   } catch (error) {
     // A failed request still keeps the pictures it returned before it failed
@@ -1260,21 +1583,31 @@ export const compactChatSession = async (
           readSessionToolNames(session.id) ?? undefined,
           readSessionAgentTools(session.id) ?? undefined,
         )
+        const agent = await agentOf(session, roots)
+        const skills = await skillsHint(roots, agent).catch(() => '')
         // Not stored: the following run builds the same text, and this one sends no prompt
         const prompt =
           readSessionSystemPrompt(session.id) ??
-          (await composePrompt(
-            roots,
-            toolset,
-            await agentOf(session, roots),
-            promptModelOf(model, provider),
-            session.id,
-          ))
+          (
+            await composePrompt({
+              blocks: readPromptBlocks(),
+              roots,
+              toolset,
+              agent,
+              model: promptModelOf(model, provider),
+              skills,
+              customPrompt: readCustomPrompt(),
+              sessionId: session.id,
+            })
+          ).prompt
         const fixed: FixedTokens = {
           systemPrompt: estimateTextTokens(prompt),
           tools: estimateToolsTokens(toolset.tools),
         }
         const pruneBefore = readSessionPruneBefore(session.id)
+        // The same bytes the run sends, boundary included: the estimate has to describe them
+        const replay = contextMessages(session, provider, Number.POSITIVE_INFINITY, pruneBefore)
+        const updates = readPromptUpdates(session.id)
 
         return {
           session,
@@ -1287,9 +1620,8 @@ export const compactChatSession = async (
           budget: contextBudgetOf(model.contextWindow, model.maxTokens),
           signal: controller.signal,
           pruneBefore,
-          // The same bytes the run sends, boundary included: the estimate has to describe them
           estimateBefore: estimateContextTokensFromAnchor(
-            contextMessages(session, provider, Number.POSITIVE_INFINITY, pruneBefore),
+            updates ? [...replay, promptUpdateMessage(updates)] : replay,
             fixed,
           ),
           automatic: false,

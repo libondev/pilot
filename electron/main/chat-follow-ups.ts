@@ -6,6 +6,7 @@ import type { ChatRun } from './chat-runtime.js'
 import type { Api, Model, Models } from '@earendil-works/pi-ai'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
+  addSessionUsage,
   autoTitleChatSession,
   readChatSession,
   readSessionTitleAuto,
@@ -107,18 +108,36 @@ export const maybeTitle = (
       signal: controller.signal,
     })
   })()
-    .then((title) => {
+    .then((result) => {
       const current = findRuntime(session.id)
 
       if (current?.title === controller) {
         current.title = undefined
       }
 
+      if (!result) {
+        return
+      }
+
+      const { title, requests } = result
+
+      for (const request of requests) {
+        addSessionUsage(session.id, request)
+      }
+
       if (controller.signal.aborted || !title) {
+        if (requests.length) {
+          refreshSession(session.id)
+        }
+
         return
       }
 
       if (!autoTitleChatSession(session.id, title)) {
+        if (requests.length) {
+          refreshSession(session.id)
+        }
+
         return
       }
 
@@ -184,7 +203,11 @@ export const scheduleFollowUps = (input: FollowUpInput) => {
     provider: providers.find((entry) => entry.id === model.provider) ?? provider,
     sessionId: session.id,
     signal: controller.signal,
-  }).then((items) => {
+  }).then(({ items, requests }) => {
+    for (const request of requests) {
+      addSessionUsage(session.id, request)
+    }
+
     const current = findRuntime(session.id)
 
     if (current?.suggestion === controller) {
@@ -192,6 +215,10 @@ export const scheduleFollowUps = (input: FollowUpInput) => {
     }
 
     if (controller.signal.aborted || !items.length || isBusy(session.id)) {
+      if (requests.length) {
+        refreshSession(session.id)
+      }
+
       return
     }
 
@@ -201,6 +228,10 @@ export const scheduleFollowUps = (input: FollowUpInput) => {
       : undefined
 
     if (!latestBefore || !currentReply) {
+      if (requests.length) {
+        refreshSession(session.id)
+      }
+
       return
     }
 
@@ -212,6 +243,10 @@ export const scheduleFollowUps = (input: FollowUpInput) => {
       saveReplyParts(input.runId, [...baseParts, { id: 'suggestions', type: 'suggestions', items }])
     } catch (writeError) {
       logError('chat', 'failed to store the suggested replies', writeError)
+
+      if (requests.length) {
+        refreshSession(session.id)
+      }
 
       return
     }
@@ -228,6 +263,8 @@ export const scheduleFollowUps = (input: FollowUpInput) => {
       }
 
       emitState(latest)
+    } else if (requests.length) {
+      refreshSession(session.id)
     }
   })
 }

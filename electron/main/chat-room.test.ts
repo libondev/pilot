@@ -129,6 +129,27 @@ afterAll(() => {
 })
 
 describe('context room', () => {
+  it('keeps the prompt update after a compaction rewrites the replay', async () => {
+    const session = seedSession()
+    const inputs: CompactionInput[] = []
+    const captured: Message[][] = []
+    const { room } = makeRoom(session, {
+      inputs,
+      deps: {
+        promptUpdate: '<context-update>changed</context-update>',
+        setMessages: (next) => captured.push(next),
+        runCompaction: fakeCompaction({ status: 'compacted', compaction, persisted: true }, inputs),
+      },
+    })
+
+    await room.makeRoom()
+
+    expect(captured.at(-1)?.at(-1)).toMatchObject({
+      role: 'system',
+      content: '<context-update>changed</context-update>',
+    })
+  })
+
   it('compacts when the estimate reaches the trigger and marks the next request fresh once', async () => {
     const session = seedSession()
     const inputs: CompactionInput[] = []

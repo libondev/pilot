@@ -4,7 +4,8 @@ import { logError } from './log.js'
 
 /**
  * A request a run is parked on: a question, a budget extension or a tool approval. One per session,
- * answered by request id and read by session id. Nothing survives the process.
+ * answered by request id and read by session id. The registry lives in memory; a caller may keep a
+ * pause on disk through the hooks, so an unanswered one still reaches the conversation after a restart.
  */
 
 /** The kind of pause each session is holding; the one place exclusivity is enforced. */
@@ -24,6 +25,19 @@ type PauseEntry<P, A, M> = {
   answer: (value: A) => void
 }
 
+export type PauseHooks<P extends { requestId: string }, M> = {
+  /** Runs as the pause is kept; a throw is logged and the live pause goes on. */
+  asked?: (entry: {
+    sessionId: string
+    requestId: string
+    pause: P
+    meta: M | undefined
+    callId: string | undefined
+  }) => void
+  /** Runs once as the pause settles for any reason: answered, aborted, or never published. */
+  settled?: (requestId: string) => void
+}
+
 type PauseRegistry<P extends { requestId: string }, A, M = undefined> = {
   pauseOf: (sessionId: string) => P | undefined
   /** Publishes the request; `notify` runs as it appears and again as it goes. */
@@ -31,6 +45,8 @@ type PauseRegistry<P extends { requestId: string }, A, M = undefined> = {
     sessionId: string
     pause: Omit<P, 'requestId'>
     meta?: M
+    /** The tool call the ask belongs to, for a store that names it. */
+    callId?: string
     signal: AbortSignal | undefined
     notify: () => void
   }) => Promise<A>
@@ -41,6 +57,7 @@ type PauseRegistry<P extends { requestId: string }, A, M = undefined> = {
 export const createPauseRegistry = <P extends { requestId: string }, A, M = undefined>(
   kind: ChatWaitingKind,
   onAbort: () => AbortOutcome<A>,
+  hooks?: PauseHooks<P, M>,
 ): PauseRegistry<P, A, M> => {
   const pending = new Map<string, PauseEntry<P, A, M>>()
   const waiting = new Map<string, string>()
@@ -102,6 +119,13 @@ export const createPauseRegistry = <P extends { requestId: string }, A, M = unde
         settled.done = true
         release(requestId)
         input.signal?.removeEventListener('abort', onAbortListener)
+
+        try {
+          hooks?.settled?.(requestId)
+        } catch (error) {
+          logError('pause', 'failed to clear the stored pause', error)
+        }
+
         notifySafely()
       }
 
@@ -117,9 +141,11 @@ export const createPauseRegistry = <P extends { requestId: string }, A, M = unde
         }
       }
 
+      const pause = { ...input.pause, requestId } as P
+
       pending.set(requestId, {
         sessionId: input.sessionId,
-        pause: { ...input.pause, requestId } as P,
+        pause,
         meta: input.meta,
         answer: (value) => {
           settle()
@@ -127,6 +153,19 @@ export const createPauseRegistry = <P extends { requestId: string }, A, M = unde
         },
       })
       waiting.set(input.sessionId, requestId)
+
+      // Stored before the card is shown: a crash right after it appears still finds the pause
+      try {
+        hooks?.asked?.({
+          sessionId: input.sessionId,
+          requestId,
+          pause,
+          meta: input.meta,
+          callId: input.callId,
+        })
+      } catch (error) {
+        logError('pause', 'failed to store the pause', error)
+      }
 
       if (input.signal?.aborted) {
         onAbortListener()

@@ -3,6 +3,7 @@ import type { Api, AssistantMessage, Model, Models } from '@earendil-works/pi-ai
 import { describe, expect, it } from 'vite-plus/test'
 import { runAdvisor } from './advisor.js'
 import { suggestReplies } from './chat-suggestions.js'
+import { suggestChatTitle } from './chat-title.js'
 
 const provider: ModelProvider = {
   id: 'anthropic',
@@ -59,7 +60,7 @@ describe('side request sessionId isolation', () => {
       },
     } as unknown as Models
 
-    const items = await suggestReplies({
+    const { items, requests } = await suggestReplies({
       prompt: 'hi',
       answer: 'hello',
       models,
@@ -69,8 +70,42 @@ describe('side request sessionId isolation', () => {
     })
 
     expect(items).toHaveLength(1)
+    expect(requests).toEqual([
+      {
+        input: 10,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 10,
+        model: { providerId: 'anthropic', modelId: 'claude-sonnet-4-5' },
+        totalTokens: 20,
+      },
+    ])
     expect(seenSessionId).toBeTruthy()
     expect(seenSessionId).not.toBe('main-session-1')
+  })
+
+  it('returns the title request usage for session-level billing', async () => {
+    const completeSimple = async () => reply('Fix login')
+    const models = { completeSimple } as unknown as Models
+
+    const result = await suggestChatTitle({
+      prompt: 'fix the login redirect',
+      models,
+      model,
+      provider,
+    })
+
+    expect(result.title).toBe('Fix login')
+    expect(result.requests).toEqual([
+      {
+        input: 10,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 10,
+        model: { providerId: 'anthropic', modelId: 'claude-sonnet-4-5' },
+        totalTokens: 20,
+      },
+    ])
   })
 
   it('scopes advisor sessionId apart from the main conversation while keeping it stable per session', async () => {

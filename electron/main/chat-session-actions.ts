@@ -19,7 +19,12 @@ import { isBusy } from './chat-runtime.js'
 import { workspaceRootsOf } from './default-workspace.js'
 
 export type ChatSessionActionsDeps = {
-  readPrompt: (text: unknown, images: unknown, display?: unknown) => PromptInput
+  readPrompt: (
+    text: unknown,
+    images: unknown,
+    display?: unknown,
+    sessionRefs?: unknown,
+  ) => PromptInput
   readSession: (id: string) => ChatSession | undefined
   load: (id: string) => ChatSession
   asAgentId: (value: unknown, roots: readonly NamedRoot[]) => Promise<string | null>
@@ -47,14 +52,21 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     text: unknown,
     images: unknown,
     display?: unknown,
+    sessionRefs?: unknown,
   ): Promise<ChatSessionState> => {
-    const { attached, body, shown } = deps.readPrompt(text, images, display)
+    const {
+      attached,
+      body,
+      shown,
+      sessionRefs: parsedRefs,
+    } = deps.readPrompt(text, images, display, sessionRefs)
+    const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
     const roots = workspaceRootsOf(containerId)
     // A file deleted between the pick and the send falls back to the built-in behaviour
     const agent = await deps.asAgentId(agentId, roots)
 
     if (deps.readSession(id)) {
-      return queue.send(id, body, attached, shown)
+      return queue.send(id, body, attached, shown, refs)
     }
 
     await queue.assertWorkspaceConnection(containerId)
@@ -87,6 +99,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
             prompt: body,
             ...(shown ? { display: shown } : {}),
             images: attached,
+            ...(refs.length ? { sessionRefs: refs } : {}),
           }),
       })
     })
@@ -153,8 +166,15 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     text: unknown,
     images: unknown,
     display?: unknown,
+    sessionRefs?: unknown,
   ): Promise<ChatSessionState> => {
-    const { attached, body, shown } = deps.readPrompt(text, images, display)
+    const {
+      attached,
+      body,
+      shown,
+      sessionRefs: parsedRefs,
+    } = deps.readPrompt(text, images, display, sessionRefs)
+    const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
 
     if (isBusy(id)) {
       throw new AppError('chat.busy')
@@ -177,10 +197,11 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
             runId,
             owner: instanceId(),
             replyId: randomUUID(),
-            // The box holds the prompt's own images too, so the edit replaces the row's parts with these
+            // The box holds the prompt's own images and session chips too, so the edit replaces them
             text: body,
             ...(shown ? { display: shown } : {}),
             images: attached,
+            ...(refs.length ? { sessionRefs: refs } : {}),
           }),
       }),
     )

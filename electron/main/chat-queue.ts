@@ -1,5 +1,12 @@
-import type { ChatImage, ChatQueuedPrompt } from '../../shared/chat/chat.js'
+import type {
+  ChatImage,
+  ChatQueuePromptMode,
+  ChatQueuedPrompt,
+  ChatSessionRef,
+} from '../../shared/chat/chat.js'
 import { chatDatabase, transaction } from '../../shared/chat/chat-db.js'
+import { chatSessionIdPattern, maxChatSessionRefs } from '../../shared/chat/chat.js'
+import { isRecord } from '../../shared/core/guards.js'
 
 /**
  * Prompts waiting for a conversation's run to end. They live here rather than in the renderer: the run
@@ -7,20 +14,27 @@ import { chatDatabase, transaction } from '../../shared/chat/chat-db.js'
  * restart recovers them without a second file and a deleted session cannot leave one behind.
  */
 
-type QueuedPrompt = {
+export type QueuedPrompt = {
   id: string
   /** What the model is sent, already expanded. */
   text: string
   /** The box's shorthand when it differs from `text`. */
   display?: string
   images: readonly ChatImage[]
+  sessionRefs?: readonly ChatSessionRef[]
+  mode?: ChatQueuePromptMode
 }
 
 type PromptRow = {
   id: string
   text: string
   display: string | null
+  session_refs: string | null
+  mode: string | null
 }
+
+const modeOf = (raw: string | null | undefined): ChatQueuePromptMode =>
+  raw === 'steer' ? 'steer' : 'followUp'
 
 type ImageRow = {
   prompt_id: string
@@ -29,7 +43,47 @@ type ImageRow = {
   bytes: Uint8Array
 }
 
-const promptColumns = 'id, text, display'
+const promptColumns = 'id, text, display, session_refs, mode'
+
+const parseSessionRefs = (raw: string | null): ChatSessionRef[] => {
+  if (!raw) {
+    return []
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(raw)
+
+    if (!Array.isArray(parsed)) {
+      return []
+    }
+
+    const seen = new Set<string>()
+    const refs: ChatSessionRef[] = []
+
+    for (const entry of parsed) {
+      if (
+        !isRecord(entry) ||
+        typeof entry.sessionId !== 'string' ||
+        !chatSessionIdPattern.test(entry.sessionId) ||
+        typeof entry.title !== 'string' ||
+        seen.has(entry.sessionId)
+      ) {
+        continue
+      }
+
+      seen.add(entry.sessionId)
+      refs.push({ sessionId: entry.sessionId, title: entry.title })
+
+      if (refs.length >= maxChatSessionRefs) {
+        break
+      }
+    }
+
+    return refs
+  } catch {
+    return []
+  }
+}
 
 const imagesOf = (sessionId: string): Map<string, ChatImage[]> => {
   const rows = chatDatabase()
@@ -66,12 +120,18 @@ const queueOf = (sessionId: string): QueuedPrompt[] => {
 
   const images = imagesOf(sessionId)
 
-  return prompts.map((prompt) => ({
-    id: prompt.id,
-    text: prompt.text,
-    ...(prompt.display ? { display: prompt.display } : {}),
-    images: images.get(prompt.id) ?? [],
-  }))
+  return prompts.map((prompt) => {
+    const sessionRefs = parseSessionRefs(prompt.session_refs)
+
+    return {
+      id: prompt.id,
+      text: prompt.text,
+      ...(prompt.display ? { display: prompt.display } : {}),
+      images: images.get(prompt.id) ?? [],
+      ...(sessionRefs.length ? { sessionRefs } : {}),
+      mode: modeOf(prompt.mode),
+    }
+  })
 }
 
 /**
@@ -86,7 +146,7 @@ const write = (sessionId: string, queue: readonly QueuedPrompt[]) => {
     db.prepare('delete from queued_prompts where session_id = ?').run(sessionId)
 
     const insertPrompt = db.prepare(
-      'insert into queued_prompts (session_id, id, position, text, display) values (?, ?, ?, ?, ?)',
+      'insert into queued_prompts (session_id, id, position, text, display, session_refs, mode) values (?, ?, ?, ?, ?, ?, ?)',
     )
     const insertImage = db.prepare(
       `insert into queued_prompt_images (session_id, prompt_id, position, mime_type, name, bytes)
@@ -94,7 +154,15 @@ const write = (sessionId: string, queue: readonly QueuedPrompt[]) => {
     )
 
     queue.forEach((prompt, position) => {
-      insertPrompt.run(sessionId, prompt.id, position, prompt.text, prompt.display ?? null)
+      insertPrompt.run(
+        sessionId,
+        prompt.id,
+        position,
+        prompt.text,
+        prompt.display ?? null,
+        prompt.sessionRefs?.length ? JSON.stringify(prompt.sessionRefs) : null,
+        modeOf(prompt.mode),
+      )
 
       prompt.images.forEach((image, index) => {
         insertImage.run(
@@ -110,33 +178,43 @@ const write = (sessionId: string, queue: readonly QueuedPrompt[]) => {
   })
 }
 
-/** The state half: text and a picture count, never the bytes. */
+/** The state half: text and counts, never the bytes. */
 export const queuedPromptsOf = (sessionId: string): readonly ChatQueuedPrompt[] => {
   const rows = chatDatabase()
     .prepare(
-      `select id, text, display,
+      `select id, text, display, session_refs, mode,
               (select count(*) from queued_prompt_images i
                where i.session_id = p.session_id and i.prompt_id = p.id) as imageCount
          from queued_prompts p where session_id = ? order by position`,
     )
     .all(sessionId) as (PromptRow & { imageCount: number })[]
 
-  return rows.map((prompt) => ({
-    id: prompt.id,
-    text: prompt.text,
-    ...(prompt.display ? { display: prompt.display } : {}),
-    imageCount: prompt.imageCount,
-  }))
+  return rows.map((prompt) => {
+    const sessionRefCount = parseSessionRefs(prompt.session_refs).length
+
+    return {
+      id: prompt.id,
+      text: prompt.text,
+      ...(prompt.display ? { display: prompt.display } : {}),
+      imageCount: prompt.imageCount,
+      mode: modeOf(prompt.mode),
+      ...(sessionRefCount > 0 ? { sessionRefCount } : {}),
+    }
+  })
 }
 
 export const enqueuePrompt = (sessionId: string, prompt: QueuedPrompt) => {
   write(sessionId, [...queueOf(sessionId), prompt])
 }
 
-/** The front of the queue: an interjected prompt goes before what is already waiting. */
+/** The front of the queue: a steered prompt goes before what is already waiting. */
 export const enqueuePromptFirst = (sessionId: string, prompt: QueuedPrompt) => {
   write(sessionId, [prompt, ...queueOf(sessionId)])
 }
+
+/** The prompt the run will take next, without removing it. */
+export const peekQueuedPrompt = (sessionId: string): QueuedPrompt | undefined =>
+  queueOf(sessionId)[0]
 
 export const shiftQueuedPrompt = (sessionId: string): QueuedPrompt | undefined => {
   const [first, ...rest] = queueOf(sessionId)
@@ -170,17 +248,22 @@ export const removeQueuedPrompt = (
   return prompt
 }
 
-/** Moves one prompt to the front, so the run's end sends it before the rest. */
+/** Moves one prompt to the front, so the next boundary sends it before the rest; a promotion steers. */
 export const promoteQueuedPrompt = (
   sessionId: string,
   promptId: string,
+  mode: ChatQueuePromptMode = 'steer',
 ): QueuedPrompt | undefined => {
   const queue = queueOf(sessionId)
   const prompt = queue.find((entry) => entry.id === promptId)
 
   if (prompt) {
-    write(sessionId, [prompt, ...queue.filter((entry) => entry.id !== promptId)])
+    const promoted = { ...prompt, mode }
+
+    write(sessionId, [promoted, ...queue.filter((entry) => entry.id !== promptId)])
+
+    return promoted
   }
 
-  return prompt
+  return undefined
 }

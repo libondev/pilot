@@ -3,6 +3,7 @@ import type {
   ChatModelRef,
   ChatQueuedPromptContent,
   ChatSession,
+  ChatSessionRef,
   ChatSessionState,
 } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
@@ -22,7 +23,7 @@ import {
   unshiftQueuedPrompt,
 } from './chat-queue.js'
 import { beginTurn, setRunError } from './chat-run.js'
-import { abortRun, claimRun, isBusy, releaseRun } from './chat-runtime.js'
+import { claimRun, isBusy, releaseRun, runInFlight } from './chat-runtime.js'
 import { workspaceRootsOf } from './default-workspace.js'
 import { dispatch } from './hooks/dispatch.js'
 import { logError, logInfo } from './log.js'
@@ -36,10 +37,16 @@ export type PromptInput = {
   attached: ChatImage[]
   body: string
   shown: string | undefined
+  sessionRefs: ChatSessionRef[]
 }
 
 export type ChatQueueActionsDeps = {
-  readPrompt: (text: unknown, images: unknown, display?: unknown) => PromptInput
+  readPrompt: (
+    text: unknown,
+    images: unknown,
+    display?: unknown,
+    sessionRefs?: unknown,
+  ) => PromptInput
   load: (id: string) => ChatSession
   /** Absent for an id with no stored session. */
   readSession: (id: string) => ChatSession | undefined
@@ -50,13 +57,34 @@ export type ChatQueueActionsDeps = {
 }
 
 export type ChatQueueActions = {
-  send: (id: string, text: unknown, images: unknown, display?: unknown) => Promise<ChatSessionState>
+  send: (
+    id: string,
+    text: unknown,
+    images: unknown,
+    display?: unknown,
+    sessionRefs?: unknown,
+  ) => Promise<ChatSessionState>
   /** Starts the prompt a session queued while its last run was still working. */
   drain: (id: string) => Promise<void>
   /** A prompt sent while the run streams: queued for its end, or started at once if it already ended. */
-  enqueue: (id: string, text: unknown, images: unknown, display: unknown) => Promise<void>
-  /** Stops the run and puts this prompt at the front, so it answers before anything already waiting. */
-  interject: (id: string, text: unknown, images: unknown, display: unknown) => Promise<boolean>
+  enqueue: (
+    id: string,
+    text: unknown,
+    images: unknown,
+    display: unknown,
+    sessionRefs?: unknown,
+  ) => Promise<void>
+  /**
+   * Puts this prompt at the front so the run in flight absorbs it at its next boundary, without an
+   * abort. Returns whether a run took the steer; an idle conversation starts the prompt straight away.
+   */
+  steer: (
+    id: string,
+    text: unknown,
+    images: unknown,
+    display: unknown,
+    sessionRefs?: unknown,
+  ) => Promise<boolean>
   removeQueued: (id: string, promptId: string) => void
   /** Takes a prompt back into the box; its pictures come with it, unlike in the state. */
   takeQueued: (id: string, promptId: string) => ChatQueuedPromptContent | null
@@ -167,8 +195,14 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     }
   }
 
-  const send: ChatQueueActions['send'] = async (id, text, images, display) => {
-    const { attached, body, shown } = deps.readPrompt(text, images, display)
+  const send: ChatQueueActions['send'] = async (id, text, images, display, sessionRefs) => {
+    const {
+      attached,
+      body,
+      shown,
+      sessionRefs: parsedRefs,
+    } = deps.readPrompt(text, images, display, sessionRefs)
+    const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
 
     return withRunClaim(id, async (run) => {
       const session = deps.load(id)
@@ -196,6 +230,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
             prompt: body,
             ...(shown ? { display: shown } : {}),
             images: attached,
+            ...(refs.length ? { sessionRefs: refs } : {}),
           }),
       })
     })
@@ -213,7 +248,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     }
 
     try {
-      await send(id, prompt.text, prompt.images, prompt.display)
+      await send(id, prompt.text, prompt.images, prompt.display, prompt.sessionRefs)
     } catch (error) {
       // It stays queued: the user can fix the model or key, or take it back into the box
       unshiftQueuedPrompt(id, prompt)
@@ -223,11 +258,17 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     }
   }
 
-  const enqueue: ChatQueueActions['enqueue'] = async (id, text, images, display) => {
-    const { attached, body, shown } = deps.readPrompt(text, images, display)
+  const enqueue: ChatQueueActions['enqueue'] = async (id, text, images, display, sessionRefs) => {
+    const {
+      attached,
+      body,
+      shown,
+      sessionRefs: parsedRefs,
+    } = deps.readPrompt(text, images, display, sessionRefs)
+    const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
 
     if (!isBusy(id)) {
-      await send(id, body, attached, shown)
+      await send(id, body, attached, shown, refs)
 
       return
     }
@@ -237,15 +278,23 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       text: body,
       ...(shown ? { display: shown } : {}),
       images: attached,
+      ...(refs.length ? { sessionRefs: refs } : {}),
+      mode: 'followUp',
     })
     emitQueue(id)
   }
 
-  const interject: ChatQueueActions['interject'] = async (id, text, images, display) => {
-    const { attached, body, shown } = deps.readPrompt(text, images, display)
+  const steer: ChatQueueActions['steer'] = async (id, text, images, display, sessionRefs) => {
+    const {
+      attached,
+      body,
+      shown,
+      sessionRefs: parsedRefs,
+    } = deps.readPrompt(text, images, display, sessionRefs)
+    const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
 
     if (!isBusy(id)) {
-      await send(id, body, attached, shown)
+      await send(id, body, attached, shown, refs)
 
       return false
     }
@@ -255,17 +304,19 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       text: body,
       ...(shown ? { display: shown } : {}),
       images: attached,
+      ...(refs.length ? { sessionRefs: refs } : {}),
+      mode: 'steer',
     })
     emitQueue(id)
 
-    const stopping = abortRun(id, 'afterThinking')
+    const steered = runInFlight(id)
 
-    // The run ended as the stop arrived; there is no settle left to drain what is waiting
-    if (!stopping) {
+    // The run ended as the flag arrived; there is no settle left to drain what is waiting
+    if (!steered && !isBusy(id)) {
       void drain(id)
     }
 
-    return stopping
+    return steered
   }
 
   const removeQueued: ChatQueueActions['removeQueued'] = (id, promptId) => {
@@ -291,6 +342,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       text: prompt.text,
       ...(prompt.display ? { display: prompt.display } : {}),
       images: [...prompt.images],
+      sessionRefs: [...(prompt.sessionRefs ?? [])],
     }
   }
 
@@ -307,7 +359,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       emitQueue(id)
 
       try {
-        await send(id, prompt.text, prompt.images, prompt.display)
+        await send(id, prompt.text, prompt.images, prompt.display, prompt.sessionRefs)
       } catch (error) {
         unshiftQueuedPrompt(id, prompt)
         emitQueue(id)
@@ -317,27 +369,27 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       return false
     }
 
-    // It becomes the head so the run's own end sends it first
+    // It becomes the head and steers: the run in flight absorbs it at its next boundary
     if (!promoteQueuedPrompt(id, promptId)) {
       return false
     }
 
     emitQueue(id)
 
-    const stopping = abortRun(id, 'afterThinking')
+    const steered = runInFlight(id)
 
-    if (!stopping) {
+    if (!steered && !isBusy(id)) {
       void drain(id)
     }
 
-    return stopping
+    return steered
   }
 
   return {
     send,
     drain,
     enqueue,
-    interject,
+    steer,
     removeQueued,
     takeQueued,
     sendQueuedNow,

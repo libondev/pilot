@@ -43,6 +43,7 @@ const makeHarness = (
   const events: string[] = []
   const batches: Record<string, unknown>[] = []
   const started: string[] = []
+  const intents: { callId: string; toolName: string }[] = []
 
   const deps: ToolRoundDeps = {
     signal: new AbortController().signal,
@@ -79,6 +80,11 @@ const makeHarness = (
     },
     record: (message, images) => {
       records.push(images ? { message, images } : { message })
+    },
+    recordIntents: (entries) => {
+      for (const entry of entries) {
+        intents.push({ callId: entry.call.id, toolName: entry.call.name })
+      }
     },
     hookCtx: () => ({}) as ReturnType<ToolRoundDeps['hookCtx']>,
     dispatch: (async (event: string, payload: Record<string, unknown>) => {

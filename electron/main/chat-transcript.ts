@@ -34,8 +34,6 @@ export type TranscriptReadOptions = {
   images: boolean
   /** Messages at or below this seq replay their tool output as a placeholder. */
   pruneBefore: number
-  /** Drop stored thinking blocks when the active protocol cannot replay them. */
-  stripThinking: boolean
 }
 
 /**
@@ -183,14 +181,10 @@ const readMessageOf = (
         : []
     }
 
-    if (options.stripThinking && isRecord(block) && block.type === 'thinking') {
-      return []
-    }
-
     return [block]
   })
 
-  // Only thinking leaves nothing for an adapter that strips it: the message is not part of the request
+  // An image whose bytes are gone leaves nothing: the message is not part of the request
   if (content.length === 0) {
     return undefined
   }

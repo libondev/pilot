@@ -9,12 +9,31 @@ import type {
   ChatUsageContext,
 } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
-import type { AssistantMessage, Tool } from '@earendil-works/pi-ai'
+import type { Api, AssistantMessage, Model, Tool } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { modelValueOf, promptTokensOf, usageCostOf } from '../../shared/chat/chat.js'
 import { zeroModelCost, type ModelCostRates } from '../../shared/providers/model-catalog.js'
 import { lookupCatalogModels } from './model-catalog.js'
+
+export const usageRequestOf = (
+  model: Model<Api>,
+  usage: AssistantMessage['usage'],
+): ChatUsageRequest | undefined => {
+  if (promptTokensOf(usage) === 0 && usage.totalTokens === 0) {
+    return undefined
+  }
+
+  return {
+    input: usage.input,
+    cacheRead: usage.cacheRead,
+    cacheWrite: usage.cacheWrite,
+    output: usage.output,
+    ...(usage.imageOutput !== undefined ? { imageOutput: usage.imageOutput } : {}),
+    model: { providerId: model.provider, modelId: model.id },
+    totalTokens: usage.totalTokens,
+  }
+}
 
 const usageOf = (message: AssistantMessage): ChatUsage => ({
   input: message.usage.input,

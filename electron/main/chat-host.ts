@@ -62,7 +62,7 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
     resolvePath: createPathResolver(roots, workspacePathOptions()),
     roots,
     notify: deps.notify,
-    ask: (questions) => askUser(session.id, questions, signal, deps.notifyPause),
+    ask: (questions, callId) => askUser(session.id, questions, signal, deps.notifyPause, callId),
     explore: async (prompt, abortSignal) => {
       const settings = currentSettings()
       const subagentEffort = sideEffortOf(settings[settingsKeys.tools.subagentEffort])
@@ -116,7 +116,7 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
       return { text: result.text, steps: result.steps, files: result.files }
     },
     // Read when the tool runs, not when the host is built: the run keeps appending to this list
-    advise: (question, abortSignal) => {
+    advise: async (question, abortSignal) => {
       const settings = currentSettings()
       const advisorModel = configuredModelOf({
         providers: deps.providers,
@@ -126,7 +126,7 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
       })
       const advisorEffort = sideEffortOf(settings[settingsKeys.tools.advisorEffort])
 
-      return runAdvisor({
+      const result = await runAdvisor({
         question,
         transcript: deps.transcript(),
         turns: readAdvisorTurns(settings[settingsKeys.tools.advisorTurns]),
@@ -141,6 +141,10 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
         sessionId: session.id,
         signal: abortSignal ?? signal,
       })
+
+      deps.addSideUsage(result.requests)
+
+      return { text: result.text, trimmed: result.trimmed }
     },
     generateImage: async (prompt, options) => {
       const result = await drawPicture(prompt, {

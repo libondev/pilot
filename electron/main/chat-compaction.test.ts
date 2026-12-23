@@ -445,3 +445,128 @@ describe('compaction tool snapshots', () => {
     expect(seen[0]?.messages[1]).toMatchObject({ role: 'system', toolsAdded: [paintTool] })
   })
 })
+
+describe('compaction usage', () => {
+  const session: ChatSession = {
+    id: 'sess-usage',
+    title: 'test',
+    titleAuto: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    containerId: 'c1',
+    agentId: null,
+    model: { providerId: 'openai', modelId: 'gpt-5' },
+    effort: 'default',
+    todos: [],
+    messages: [
+      {
+        id: 'm1',
+        seq: 1,
+        role: 'user',
+        content: 'first turn',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'm2',
+        seq: 2,
+        role: 'assistant',
+        content: 'first answer',
+        createdAt: '2026-01-01T00:00:01.000Z',
+      },
+      {
+        id: 'm3',
+        seq: 3,
+        role: 'user',
+        content: 'second turn',
+        createdAt: '2026-01-01T00:00:02.000Z',
+      },
+      {
+        id: 'm4',
+        seq: 4,
+        role: 'assistant',
+        content: 'latest answer',
+        createdAt: '2026-01-01T00:00:03.000Z',
+      },
+    ],
+  }
+
+  const modelsReplying = (...replies: AssistantMessage[]) => {
+    let index = 0
+
+    return {
+      streamSimple: () => {
+        const reply = replies[Math.min(index, replies.length - 1)]
+        index += 1
+
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { type: 'done', message: reply }
+          },
+          result: async () => reply,
+        }
+      },
+    } as unknown as Models
+  }
+
+  const requestInput = (models: Models, onUsage?: (requests: readonly unknown[]) => void) => ({
+    session,
+    provider,
+    models,
+    model,
+    systemPrompt: 'sys',
+    tools: [],
+    fixed: { systemPrompt: 10, tools: 0 },
+    budget: contextBudgetOf(100_000, 4096),
+    signal: new AbortController().signal,
+    pruneBefore: 0,
+    estimateBefore: 90_000,
+    automatic: true,
+    ...(onUsage ? { onUsage } : {}),
+  })
+
+  it('reports every attempt, including the stricter retry after a stray tool call', async () => {
+    transcripts.clear()
+
+    const stray: AssistantMessage = {
+      ...summaryReply(''),
+      content: [{ type: 'toolCall', id: 'call-1', name: 'bash', arguments: {} }],
+      stopReason: 'toolUse',
+    }
+    const reported: unknown[] = []
+    const result = await compactContext(
+      requestInput(modelsReplying(stray, summaryReply('short summary')), (requests) => {
+        reported.push(...requests)
+      }),
+    )
+
+    expect(result.status).toBe('compacted')
+    expect(reported).toHaveLength(2)
+    expect(reported[0]).toMatchObject({
+      input: 100,
+      output: 50,
+      cacheRead: 80,
+      model: { providerId: 'openai', modelId: 'gpt-5' },
+    })
+  })
+
+  it('reports the attempt that failed, so a rejected summary is still billed', async () => {
+    transcripts.clear()
+
+    const failed: AssistantMessage = {
+      ...summaryReply(''),
+      content: [{ type: 'text', text: '' }],
+      stopReason: 'error',
+      errorMessage: 'upstream exploded',
+    }
+    const reported: unknown[] = []
+    const result = await compactContext(
+      requestInput(modelsReplying(failed), (requests) => {
+        reported.push(...requests)
+      }),
+    )
+
+    expect(result.status).toBe('failed')
+    expect(reported).toHaveLength(1)
+    expect(reported[0]).toMatchObject({ input: 100, output: 50 })
+  })
+})

@@ -5,11 +5,12 @@ import type { CompactionInput, CompactionResult, FixedTokens } from './chat-comp
 import type { DispatchContext } from './hooks/dispatch.js'
 import type { Api, Context, Message, Model, Models } from '@earendil-works/pi-ai'
 import { updateSessionPruneBefore } from '../../shared/chat/chat-compaction-store.js'
-import { readChatSession } from '../../shared/chat/chat-store.js'
+import { addSessionUsage, readChatSession } from '../../shared/chat/chat-store.js'
 import {
   compactContext,
   contextMessages,
   estimateContextTokensFromAnchor,
+  promptUpdateMessage,
 } from './chat-compaction.js'
 import { keepToolTurns, pruneBoundaryOf } from './chat-prune.js'
 import { dispatch } from './hooks/dispatch.js'
@@ -39,7 +40,15 @@ export const runCompaction = async (input: {
     return { kind: 'blocked', blocked: pre.blockReason, additionalContext: pre.additionalContext }
   }
 
-  const result = await compactContext(await input.request())
+  const result = await compactContext({
+    ...(await input.request()),
+    // A summary belongs to no reply: it is recorded on the session beside the title and chip calls
+    onUsage: (requests) => {
+      for (const request of requests) {
+        addSessionUsage(input.before.sessionId, request)
+      }
+    },
+  })
 
   if (result.status === 'compacted') {
     emitHookEvent(
@@ -80,6 +89,8 @@ export type ContextRoomDeps = {
   /** The run's replay transcript, which a compaction or prune rewrites. */
   messages: () => Message[]
   setMessages: (messages: Message[]) => void
+  /** The context update this run appends after the replay; kept when the replay is rebuilt. */
+  promptUpdate?: string | null
   hookCtx: () => DispatchContext
   /** Forces the in-flight reply's parts to disk before a replay reads the reply row. */
   snapshotReply: () => void
@@ -100,8 +111,11 @@ export const createContextRoom = (deps: ContextRoomDeps): ContextRoom => {
   let lastCompactAt = 0
 
   /** The bytes this conversation's next request carries, boundary included. */
-  const replayOf = (live: ChatSession) =>
-    contextMessages(live, deps.provider, Number.POSITIVE_INFINITY, pruneBefore)
+  const replayOf = (live: ChatSession) => {
+    const replay = contextMessages(live, deps.provider, Number.POSITIVE_INFINITY, pruneBefore)
+
+    return deps.promptUpdate ? [...replay, promptUpdateMessage(deps.promptUpdate)] : replay
+  }
 
   const compact = async (estimateBefore: number): Promise<CompactionResult> => {
     deps.setCompacting(true)

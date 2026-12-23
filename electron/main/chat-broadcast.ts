@@ -15,11 +15,12 @@ import {
   readChatSession,
 } from '../../shared/chat/chat-store.js'
 import { historyEntryOf, pageOfMessages, partRefOf } from '../../shared/chat/chat.js'
+import { storedPauseKindOf } from '../../shared/chat/pauses.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { broadcastToWindows } from './broadcast.js'
-import { approvalPauseOf } from './chat-approval.js'
+import { approvalPauseOf, restoredApprovalOf } from './chat-approval.js'
 import { limitPauseOf } from './chat-limits.js'
-import { questionnaireOf } from './chat-questions.js'
+import { questionnaireOf, restoredQuestionnaireOf } from './chat-questions.js'
 import { queuedPromptsOf } from './chat-queue.js'
 import { bumpRevision, findRuntime, revisionOf, runOf } from './chat-runtime.js'
 import { logError } from './log.js'
@@ -76,7 +77,7 @@ export const listSummaries = (): ChatSessionSummary[] =>
   listChatSessions().map((session) => ({
     ...session,
     running: runOf(session.id) !== undefined,
-    waiting: pauseKindOf(session.id) ?? null,
+    waiting: pauseKindOf(session.id) ?? storedPauseKindOf(session.id) ?? null,
   }))
 
 export const broadcastSessions = () => {
@@ -124,9 +125,12 @@ const runStateOf = (sessionId: string): ChatRunState => {
     parts: (run?.parts ?? []).map(partRefOf),
     error: runtime?.error,
     retrying: runtime?.retry,
-    questionnaire: questionnaireOf(sessionId),
+    // A pause of a run this process still holds comes from memory; one left by a process that died
+    // is read back from its row, and is offered only while no run is live
+    questionnaire:
+      questionnaireOf(sessionId) ?? (run ? undefined : restoredQuestionnaireOf(sessionId)),
     pause: limitPauseOf(sessionId),
-    approval: approvalPauseOf(sessionId),
+    approval: approvalPauseOf(sessionId) ?? (run ? undefined : restoredApprovalOf(sessionId)),
   }
 }
 

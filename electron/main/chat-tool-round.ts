@@ -7,9 +7,10 @@ import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { Message, ToolCall } from '@earendil-works/pi-ai'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
+import { toolResultText } from '../../shared/chat/tool-result.js'
 import { sourcesOf } from '../../shared/chat/tool-sources.js'
 import { withNewPart, withToolOutput } from './chat-parts.js'
-import { capToolOutput, toolResultText } from './chat-prune.js'
+import { capToolOutput } from './chat-prune.js'
 import { runLimited, toolConcurrency } from './chat-tools.js'
 import { askUserName } from './tools/ask-user.js'
 
@@ -19,6 +20,11 @@ export type ToolRoundDeps = {
   nested: { takeHookContext: (parentId: string) => string | undefined }
   reply: Pick<ReplyWriter, 'parts' | 'commit' | 'flushNestedShows' | 'setParts'>
   record: (message: Message, images?: readonly string[]) => void
+  /**
+   * Marks the calls this batch is about to run. The transcript already carries their tool calls, so
+   * a crash leaves recovery a record of which ones had started.
+   */
+  recordIntents: (entries: readonly PlannedCall[]) => void
   /** The hook context every dispatch of this batch runs with. */
   hookCtx: () => DispatchContext
   dispatch: typeof import('./hooks/dispatch.js').dispatch
@@ -46,6 +52,8 @@ export const createToolRound = (deps: ToolRoundDeps): ToolRound => {
     // A tool that asks the user runs after the batch: the session has one pause slot
     const ready = planned.filter((entry) => entry.tool && entry.output === undefined)
     const asks = (entry: PlannedCall) => entry.call.name === askUserName
+
+    deps.recordIntents(ready)
 
     await runLimited(
       ready.filter((entry) => !asks(entry)),

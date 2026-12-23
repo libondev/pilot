@@ -63,7 +63,7 @@ describe('chat queue', () => {
     expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['b'])
   })
 
-  it('puts an interjection before what is already waiting', () => {
+  it('puts a steered prompt before what is already waiting', () => {
     enqueuePrompt(sessionId, prompt('a'))
     enqueuePromptFirst(sessionId, prompt('now'))
     unshiftQueuedPrompt(sessionId, prompt('retry'))
@@ -71,13 +71,26 @@ describe('chat queue', () => {
     expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['retry', 'now', 'a'])
   })
 
-  it('promotes a prompt without losing the rest of the queue', () => {
+  it('promotes a prompt without losing the rest of the queue and marks it as a steer', () => {
     enqueuePrompt(sessionId, prompt('a'))
     enqueuePrompt(sessionId, prompt('b'))
     enqueuePrompt(sessionId, prompt('c'))
 
     expect(promoteQueuedPrompt(sessionId, 'c')?.id).toBe('c')
     expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['c', 'a', 'b'])
+    expect(queuedPromptsOf(sessionId).map((entry) => entry.mode)).toEqual([
+      'steer',
+      'followUp',
+      'followUp',
+    ])
+  })
+
+  it('keeps a steered prompt marked as a steer through the queue', () => {
+    enqueuePrompt(sessionId, { ...prompt('a'), mode: 'steer' })
+    enqueuePrompt(sessionId, prompt('b'))
+
+    expect(queuedPromptsOf(sessionId).map((entry) => entry.mode)).toEqual(['steer', 'followUp'])
+    expect(shiftQueuedPrompt(sessionId)).toMatchObject({ id: 'a', mode: 'steer' })
   })
 
   it('answers a removed prompt with its pictures and drops an unknown id', () => {
@@ -93,8 +106,8 @@ describe('chat queue', () => {
     enqueuePrompt(sessionId, prompt('b'))
 
     expect(queuedPromptsOf(sessionId)).toEqual([
-      { id: 'a', text: 'look', display: '/look', imageCount: 2 },
-      { id: 'b', text: 'b', imageCount: 0 },
+      { id: 'a', text: 'look', display: '/look', imageCount: 2, mode: 'followUp' },
+      { id: 'b', text: 'b', imageCount: 0, mode: 'followUp' },
     ])
   })
 })
@@ -108,10 +121,29 @@ describe('queued prompt persistence', () => {
     closeChatDatabase()
 
     expect(queuedPromptsOf(sessionId)).toEqual([
-      { id: 'a', text: 'look', imageCount: 1 },
-      { id: 'b', text: 'b', imageCount: 0 },
+      { id: 'a', text: 'look', imageCount: 1, mode: 'followUp' },
+      { id: 'b', text: 'b', imageCount: 0, mode: 'followUp' },
     ])
     expect(shiftQueuedPrompt(sessionId)).toMatchObject({ id: 'a', images: [image] })
+  })
+
+  it('persists session references across restarts and omits count when empty', () => {
+    const ref = { sessionId: '99999999-9999-4999-8999-999999999999', title: 'Earlier Plan' }
+
+    enqueuePrompt(sessionId, { id: 'a', text: 'follow up', images: [], sessionRefs: [ref] })
+    enqueuePrompt(sessionId, prompt('b'))
+
+    closeChatDatabase()
+
+    expect(queuedPromptsOf(sessionId)).toEqual([
+      { id: 'a', text: 'follow up', imageCount: 0, sessionRefCount: 1, mode: 'followUp' },
+      { id: 'b', text: 'b', imageCount: 0, mode: 'followUp' },
+    ])
+    expect(removeQueuedPrompt(sessionId, 'a')).toMatchObject({
+      id: 'a',
+      text: 'follow up',
+      sessionRefs: [ref],
+    })
   })
 
   it('takes the queue and its pictures with a deleted session', () => {

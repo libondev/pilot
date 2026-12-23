@@ -7,11 +7,19 @@ import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { ApprovalRule } from '../../shared/settings/approvals.js'
 import type { ResolvedPath } from './tools/paths.js'
 import { dirname } from 'node:path'
+import {
+  removeStoredPause,
+  rewritePauseResult,
+  saveStoredPause,
+  storedPauseByRequest,
+  storedPausesOfSession,
+} from '../../shared/chat/pauses.js'
 import { isRecord } from '../../shared/core/guards.js'
 import { isApprovalMode, defaultApprovalMode } from '../../shared/settings/approval-mode.js'
 import { parseApprovalRules, withApprovalRule } from '../../shared/settings/approvals.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { codemodeName } from '../../shared/tools/codemode.js'
+import { deniedOutput } from './chat-tools.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { logError } from './log.js'
 import { createPauseRegistry } from './pause-registry.js'
@@ -227,13 +235,34 @@ const saveApprovalRule = (rule: ApprovalRule) => {
   }
 }
 
+/** An approval of a call a rule can name becomes that rule; a hard ask has no scope to store. */
+const rememberApproval = (pause: ChatApprovalPause, scope: string | null) => {
+  if (pause.rememberable && typeof scope === 'string') {
+    saveApprovalRule({ tool: pause.tool, arg: scope, action: 'allow' })
+  }
+}
+
 /**
  * The `scope` rides along as meta rather than in the pause, so the rule an "always" answer stores
- * never reaches the renderer.
+ * never reaches the renderer. The pause itself is kept on the row while unanswered, so a crash
+ * leaves the card to be answered after the restart.
  */
 const pending = createPauseRegistry<ChatApprovalPause, ChatApprovalDecision, string | null>(
   'approval',
   () => ({ resolve: 'rejected' }),
+  {
+    asked: (entry) => {
+      saveStoredPause({
+        requestId: entry.requestId,
+        sessionId: entry.sessionId,
+        kind: 'approval',
+        callId: entry.pause.partId,
+        payload: entry.pause,
+        scope: entry.meta ?? null,
+      })
+    },
+    settled: (requestId) => removeStoredPause(requestId),
+  },
 )
 
 /** Undefined when the session's run is not asking anything. */
@@ -261,6 +290,7 @@ export const askApproval = (input: {
     sessionId: input.sessionId,
     pause: input.pause,
     meta: input.scope,
+    callId: input.pause.partId,
     signal: input.signal,
     notify: input.notify,
   })
@@ -281,14 +311,79 @@ export const answerApproval = (
     return false
   }
 
-  if (
-    decision === 'approved' &&
-    remember &&
-    entry.pause.rememberable &&
-    typeof entry.meta === 'string'
-  ) {
-    saveApprovalRule({ tool: entry.pause.tool, arg: entry.meta, action: 'allow' })
+  if (decision === 'approved' && remember) {
+    rememberApproval(entry.pause, entry.meta ?? null)
   }
 
   return true
+}
+
+const approvalPayloadOf = (
+  payload: unknown,
+): Omit<ChatApprovalPause, 'requestId' | 'restored'> | undefined => {
+  if (
+    !isRecord(payload) ||
+    typeof payload.partId !== 'string' ||
+    typeof payload.tool !== 'string' ||
+    typeof payload.reason !== 'string' ||
+    !Array.isArray(payload.command) ||
+    typeof payload.rememberable !== 'boolean'
+  ) {
+    return undefined
+  }
+
+  return payload as unknown as Omit<ChatApprovalPause, 'requestId' | 'restored'>
+}
+
+/** An approval whose run died: shown again on its tool card until it is answered. */
+export const restoredApprovalOf = (sessionId: string): ChatApprovalPause | undefined => {
+  for (const pause of storedPausesOfSession(sessionId, 'approval')) {
+    const payload = approvalPayloadOf(pause.payload)
+
+    if (payload) {
+      return { ...payload, requestId: pause.requestId, restored: true }
+    }
+  }
+
+  return undefined
+}
+
+/**
+ * Applies an answer to an approval whose run died. An approval of a call a rule can name is kept as
+ * that rule, so the continued reply's retry passes without asking twice; a refusal takes the
+ * interrupted call's place in the transcript. The caller continues the reply.
+ */
+export const answerRestoredApproval = (
+  requestId: string,
+  decision: ChatApprovalDecision,
+): { sessionId: string } | undefined => {
+  const pause = storedPauseByRequest(requestId)
+
+  if (!pause || pause.kind !== 'approval') {
+    return undefined
+  }
+
+  const payload = approvalPayloadOf(pause.payload)
+
+  if (!payload) {
+    return undefined
+  }
+
+  const restored: ChatApprovalPause = { ...payload, requestId: pause.requestId }
+
+  if (decision === 'approved') {
+    rememberApproval(restored, pause.scope)
+  } else if (!restored.via) {
+    // A script's nested call has no row of its own in the transcript, so only the card can say no
+    rewritePauseResult({
+      pause,
+      toolName: restored.tool,
+      output: deniedOutput(restored.tool),
+      isError: true,
+    })
+  }
+
+  removeStoredPause(requestId)
+
+  return { sessionId: pause.sessionId }
 }
