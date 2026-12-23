@@ -68,6 +68,10 @@ const picturesOf = (part: ChatPart) => {
     return [part]
   }
 
+  if (part.type === 'prompt') {
+    return part.images ?? []
+  }
+
   return []
 }
 

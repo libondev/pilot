@@ -58,7 +58,9 @@ const sessionsBody = `
   context_estimated_tokens integer,
   -- The last message whose tool output is replaced on replay. Kept so the rewrite stays put: moving it
   -- would change bytes mid-prompt and end the cached prefix.
-  prune_before_seq         integer
+  prune_before_seq         integer,
+  -- Session-level side calls (titles, follow-up suggestions) that belong to no reply.
+  side_usage_totals        text
 `
 
 export const sessionsColumns =
@@ -66,6 +68,30 @@ export const sessionsColumns =
 
 export const messagesColumns =
   'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, response_ms, ttft_ms, finished, variant_index, variant_count, transcript, display'
+
+const checkpointFilesBody = `
+  checkpoint_id text    not null references checkpoints (id) on delete cascade,
+  connection_id text    not null,
+  path          text    not null,
+  mode          integer,
+  before_hash   text,
+  after_hash    text,
+  primary key (checkpoint_id, connection_id, path)
+`
+
+const checkpointFilesTriggers = `
+create trigger if not exists snapshot_blob_kept after insert on checkpoint_files
+when new.before_hash is not null
+begin
+  update snapshot_blobs set refs = refs + 1 where hash = new.before_hash;
+end;
+
+create trigger if not exists snapshot_blob_released after delete on checkpoint_files
+when old.before_hash is not null
+begin
+  update snapshot_blobs set refs = refs - 1 where hash = old.before_hash;
+end;
+`
 
 const schema = `
 -- Connections other than the built-in local one; credentials stay in the credential store.
@@ -171,6 +197,44 @@ create index if not exists runs_open on runs (ended_at) where ended_at is null;
 -- One conversation has one live turn at a time, across every process sharing this database.
 create unique index if not exists runs_by_session on runs (session_id) where ended_at is null;
 
+-- One row per top-level tool call from the moment its batch starts running. A crash leaves the rows
+-- behind; recovery uses them to tell a call that never started from one that may have taken effect,
+-- and whether running it again is safe.
+create table if not exists tool_intents (
+  run_id     text not null,
+  message_id text not null references messages (id) on delete cascade,
+  call_id    text not null,
+  tool_name  text not null,
+  replay     text not null check (replay in ('safe', 'unsafe')),
+  started_at text not null,
+  primary key (message_id, call_id)
+) strict;
+
+create index if not exists tool_intents_by_run on tool_intents (run_id);
+
+-- Fingerprints of the system prompt's editable sections as the frozen prompt was built, plus the
+-- context update the next request appends when they moved since. The frozen prompt stays untouched.
+create table if not exists prompt_state (
+  session_id text not null primary key references sessions (id) on delete cascade,
+  inputs     text not null,
+  updates    text
+) strict;
+
+-- A pause the user has not answered yet. It outlives the run that asked so the answer still reaches
+-- the conversation after a restart; cleared as the pause settles or the next run starts.
+create table if not exists pauses (
+  request_id text not null primary key,
+  session_id text not null references sessions (id) on delete cascade,
+  message_id text not null references messages (id) on delete cascade,
+  kind       text not null check (kind in ('question', 'approval')),
+  call_id    text,
+  payload    text not null,
+  scope      text,
+  created_at text not null
+) strict;
+
+create index if not exists pauses_by_session on pauses (session_id, created_at);
+
 -- One row per process instance that has this database open. A heartbeat is refreshed while it lives,
 -- so a lease whose owner row is gone or stale belonged to a process that is no longer running.
 create table if not exists instances (
@@ -196,11 +260,14 @@ create index if not exists drafts_by_updated on drafts (updated_at);
 -- Prompts waiting for a run to end. position 0 is the front, which is what the run's end sends; the
 -- cascade is why a queue does not outlive the session it was queued in.
 create table if not exists queued_prompts (
-  session_id text    not null references sessions (id) on delete cascade,
-  id         text    not null,
-  position   integer not null,
-  text       text    not null,
-  display    text,
+  session_id   text    not null references sessions (id) on delete cascade,
+  id           text    not null,
+  position     integer not null,
+  text         text    not null,
+  display      text,
+  session_refs text,
+  -- 'steer' joins the reply in flight at its next boundary, 'followUp' waits for the run to end
+  mode         text    not null default 'followUp',
   primary key (session_id, id)
 ) strict;
 
@@ -231,15 +298,7 @@ create index if not exists checkpoints_by_session on checkpoints (session_id, se
 
 -- before_hash null means the file did not exist, so a rollback deletes it; after_hash decides whether
 -- something else touched it since.
-create table if not exists checkpoint_files (
-  checkpoint_id text    not null references checkpoints (id) on delete cascade,
-  connection_id text    not null,
-  path          text    not null,
-  mode          integer,
-  before_hash   text,
-  after_hash    text,
-  primary key (checkpoint_id, connection_id, path)
-) strict;
+create table if not exists checkpoint_files (${checkpointFilesBody}) strict;
 
 -- Content addressed: the triggers below keep 'refs', so dropping the last checkpoint that names a blob
 -- releases it without a sweep.
@@ -250,17 +309,7 @@ create table if not exists snapshot_blobs (
   created_at text    not null
 ) strict;
 
-create trigger if not exists snapshot_blob_kept after insert on checkpoint_files
-when new.before_hash is not null
-begin
-  update snapshot_blobs set refs = refs + 1 where hash = new.before_hash;
-end;
-
-create trigger if not exists snapshot_blob_released after delete on checkpoint_files
-when old.before_hash is not null
-begin
-  update snapshot_blobs set refs = refs - 1 where hash = old.before_hash;
-end;
+${checkpointFilesTriggers}
 `
 
 let connection: DatabaseSync | undefined
@@ -295,6 +344,59 @@ export const reclaimSpace = () => {
   db.exec('pragma wal_checkpoint(truncate)')
 }
 
+const ensureQueuedPromptColumns = (db: DatabaseSync) => {
+  const columns = db.prepare('pragma table_info(queued_prompts)').all() as { name: string }[]
+
+  if (!columns.some((column) => column.name === 'session_refs')) {
+    db.exec('alter table queued_prompts add column session_refs text')
+  }
+
+  if (!columns.some((column) => column.name === 'mode')) {
+    db.exec("alter table queued_prompts add column mode text not null default 'followUp'")
+  }
+}
+
+const ensureSessionSideUsageColumn = (db: DatabaseSync) => {
+  const columns = db.prepare('pragma table_info(sessions)').all() as { name: string }[]
+
+  if (!columns.some((column) => column.name === 'side_usage_totals')) {
+    db.exec('alter table sessions add column side_usage_totals text')
+  }
+}
+
+const ensureCheckpointFilesTable = (db: DatabaseSync) => {
+  const columns = db.prepare('pragma table_info(checkpoint_files)').all() as { name: string }[]
+  const names = new Set(columns.map((column) => column.name))
+
+  if (names.has('connection_id') && names.has('mode')) {
+    return
+  }
+
+  const connectionExpr = names.has('connection_id') ? 'connection_id' : "'local'"
+  const modeExpr = names.has('mode') ? 'mode' : 'null'
+
+  db.exec('begin immediate')
+
+  try {
+    // Drop triggers before copying so existing rows do not double-count snapshot_blobs.refs.
+    db.exec('drop trigger if exists snapshot_blob_kept')
+    db.exec('drop trigger if exists snapshot_blob_released')
+    db.exec(`create table checkpoint_files_new (${checkpointFilesBody}) strict`)
+    db.exec(
+      `insert into checkpoint_files_new (checkpoint_id, connection_id, path, mode, before_hash, after_hash)
+       select checkpoint_id, ${connectionExpr}, path, ${modeExpr}, before_hash, after_hash
+         from checkpoint_files`,
+    )
+    db.exec('drop table checkpoint_files')
+    db.exec('alter table checkpoint_files_new rename to checkpoint_files')
+    db.exec(checkpointFilesTriggers)
+    db.exec('commit')
+  } catch (error) {
+    db.exec('rollback')
+    throw error
+  }
+}
+
 const connect = (file: string) => {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
 
@@ -309,6 +411,9 @@ const connect = (file: string) => {
   db.exec('pragma auto_vacuum = incremental')
 
   db.exec(schema)
+  ensureQueuedPromptColumns(db)
+  ensureSessionSideUsageColumn(db)
+  ensureCheckpointFilesTable(db)
   seedDefaultContainer(db)
 
   return db

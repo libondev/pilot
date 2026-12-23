@@ -9,6 +9,7 @@ import {
   parseChatUsageTotals,
   parseCompactionSegments,
   replyCostOf,
+  replyCostPartsOf,
   replyPredatesCompaction,
   usageCostOf,
   type ChatMessage,
@@ -159,6 +160,33 @@ describe('replyCostOf', () => {
     )
 
     expect(cost).toBeCloseTo((100 * 1 + 50 * 2) / 1_000_000)
+  })
+
+  it('splits the reply own cost from the calls its tools made', () => {
+    const parts = replyCostPartsOf(
+      {
+        input: 110,
+        output: 50,
+        cacheRead: 0,
+        cacheWrite: 0,
+        requests: [
+          { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 110 },
+          {
+            input: 10,
+            output: 40,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 50,
+            model: { providerId: 'images', modelId: 'drawer' },
+          },
+        ],
+      },
+      chatRates,
+      ratesOf,
+    )
+
+    expect(parts.conversation).toBeCloseTo((100 * 1 + 10 * 2) / 1_000_000)
+    expect(parts.tools).toBeCloseTo((10 * 5 + 40 * 50) / 1_000_000)
   })
 })
 

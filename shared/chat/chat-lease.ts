@@ -3,6 +3,7 @@ import process from 'node:process'
 import { AppError } from '../core/app-error.js'
 import { chatDatabase, transaction } from './chat-db.js'
 import { assertSessionId } from './chat-ids.js'
+import { repairInterruptedReply } from './tool-intents.js'
 
 /** How long an instance may go without a heartbeat before its leases are considered abandoned. */
 const instanceStaleMs = 3 * 60 * 1000
@@ -46,8 +47,12 @@ const openRunOf = (db: DatabaseSync, sessionId: string) =>
     )
     .get(sessionId) as OpenRunRow | undefined
 
-/** The dead owner's reply stops at its last snapshot: nothing else will ever finish it. */
+/**
+ * The dead owner's reply stops at its last snapshot: nothing else will ever finish it. Tool calls it
+ * left running are answered first, so the next turn replays a transcript that ends on a result.
+ */
 const settleInterruptedRun = (db: DatabaseSync, run: OpenRunRow, now: string) => {
+  repairInterruptedReply(db, run)
   db.prepare('update messages set interrupted = 1, finished = 1 where id = ?').run(run.message_id)
   db.prepare('update runs set ended_at = ? where id = ?').run(now, run.id)
   db.prepare(

@@ -15,6 +15,7 @@ import type {
   ChatRole,
   ChatRunStatus,
   ChatSession,
+  ChatSessionRef,
   ChatSessionSummary,
   ChatTodo,
   ChatUsage,
@@ -29,12 +30,7 @@ import { isRecord } from '../core/guards.js'
 import { parseAgentToolSnapshot } from '../tools/tool-catalog.js'
 import { rootAvailable } from '../workspace/availability.js'
 import { sameWorkspaceLocation } from '../workspace/connections.js'
-import {
-  clampPruneBefore,
-  compactionOf,
-  dropCompactionCovering,
-  dropStaleCompaction,
-} from './chat-compaction-store.js'
+import { clampPruneBefore, compactionOf, dropStaleCompaction } from './chat-compaction-store.js'
 import { chatDatabase, messagesColumns, sessionsColumns, transaction } from './chat-db.js'
 import { assertSessionId } from './chat-ids.js'
 import { ensureSessionIdle, heldByLiveOwner } from './chat-lease.js'
@@ -55,9 +51,8 @@ import {
   chatHistoryPageRawChars,
   chatSessionIdPattern,
   defaultChatContainerId,
-  imagePartChars,
+  messageShownSizeOf,
   modelValueOf,
-  outputImagePartChars,
   pageStartOf,
   parseChatParts,
   historyEntryOf,
@@ -68,6 +63,9 @@ import {
 } from './chat.js'
 import { dropCheckpointsFrom } from './checkpoints.js'
 import { forgetDraftImages, pruneDraftImages } from './draft-images.js'
+import { clearSessionPauses } from './pauses.js'
+import { clearPromptState } from './prompt-updates.js'
+import { clearToolIntents } from './tool-intents.js'
 import { parseWorkspaceRoots } from './workspace-file.js'
 
 /** Memory state added by the main process on the way out, never stored. */
@@ -94,6 +92,7 @@ type SessionRow = {
   context_compacted_at: string | null
   context_estimated_tokens: number | null
   prune_before_seq: number | null
+  side_usage_totals: string | null
 }
 
 type SummaryRow = {
@@ -214,9 +213,26 @@ const rootsOf = (value: string): WorkspaceRoot[] => {
 const availableOf = ({ kind, roots }: { kind: ChatContainerKind; roots: WorkspaceRoot[] }) =>
   kind === 'default' || kind === 'group' || roots.some(rootAvailable)
 
+// A container without a workspace file is a multi-folder workspace exactly when it holds several roots.
+const kindWithRoots = (
+  kind: ChatContainerKind,
+  file: string | null,
+  roots: WorkspaceRoot[],
+): ChatContainerKind => {
+  if (kind === 'folder' && roots.length > 1) {
+    return 'workspace'
+  }
+
+  if (kind === 'workspace' && file === null && roots.length <= 1) {
+    return 'folder'
+  }
+
+  return kind
+}
+
 const containerOf = (row: ContainerRow): ChatContainer => {
-  const kind = kindOf(row.kind)
   const roots = rootsOf(row.roots)
+  const kind = kindWithRoots(kindOf(row.kind), row.file, roots)
 
   return {
     id: row.id,
@@ -322,6 +338,9 @@ export const removeChatContainer = (id: string) =>
     }
 
     db.prepare(
+      'delete from prompt_state where session_id in (select id from sessions where container_id = ?)',
+    ).run(containerId)
+    db.prepare(
       'update sessions set container_id = ?, system_prompt = null, prompt_stamp = null where container_id = ?',
     ).run(defaultChatContainerId, containerId)
     db.prepare('update drafts set container_id = ? where container_id = ?').run(
@@ -374,9 +393,11 @@ const editableContainer = (id: string) => {
 const writeRoots = (row: ContainerRow, roots: WorkspaceRoot[]): ChatContainer =>
   transaction(() => {
     const db = chatDatabase()
-    const stored = { ...row, roots: JSON.stringify(roots) }
+    const kind = kindWithRoots(kindOf(row.kind), row.file, roots)
+    const stored = { ...row, kind, roots: JSON.stringify(roots) }
 
-    db.prepare('update containers set roots = ?, updated_at = ? where id = ?').run(
+    db.prepare('update containers set kind = ?, roots = ?, updated_at = ? where id = ?').run(
+      kind,
       stored.roots,
       new Date().toISOString(),
       row.id,
@@ -526,13 +547,14 @@ const readSessionRow = (id: string): SessionRow | undefined =>
     .prepare(
       `select id, container_id, agent_id, title, title_auto, created_at, updated_at, provider_id,
               model_id, effort, todos, context_summary, context_compacted_seq, context_compacted_at,
-              context_estimated_tokens
+              context_estimated_tokens, side_usage_totals
          from sessions where id = ?`,
     )
     .get(assertSessionId(id)) as SessionRow | undefined
 
 const sessionOfRow = (row: SessionRow, messages: ChatMessage[]): ChatSession => {
   const compaction = compactionOf(row)
+  const sideUsage = parseChatUsageTotals(row.side_usage_totals)
 
   return {
     id: row.id,
@@ -547,6 +569,7 @@ const sessionOfRow = (row: SessionRow, messages: ChatMessage[]): ChatSession => 
     messages,
     todos: parseChatTodos(row.todos),
     ...(compaction ? { compaction } : {}),
+    ...(sideUsage ? { sideUsage } : {}),
   }
 }
 
@@ -595,8 +618,7 @@ export const readChatSessionView = (
               total_tokens, context_breakdown, usage_totals,
               case when role = 'user' then parts end as parts,
               case when role = 'user' then display end as display,
-              length(parts) as parts_len,
-              ${shownLengthSql} as shown_len
+              length(parts) as parts_len
          from messages
         where session_id = ? and finished = 1 and ${visibleMessageCondition}
         order by seq`,
@@ -620,14 +642,8 @@ export const readChatSessionView = (
         : {}),
     })
   })
-  const start = pageStartOf(
-    historyRows,
-    pageShownSizeOf,
-    chatHistoryPageChars,
-    pageRawSizeOf,
-    chatHistoryPageRawChars,
-  )
-  const first = historyRows[start]
+  const rawStart = pageStartOf(historyRows, pageRawSizeOf, chatHistoryPageRawChars)
+  const first = historyRows[rawStart]
   const rows =
     first === undefined
       ? []
@@ -639,11 +655,13 @@ export const readChatSessionView = (
               order by seq`,
           )
           .all(sessionId, first.seq) as MessageRow[])
-  const messages = rows.map(messageOf).filter((message) => !isBlank(message))
+  const candidates = rows.map(messageOf).filter((message) => !isBlank(message))
+  const shownStart = pageStartOf(candidates, messageShownSizeOf, chatHistoryPageChars)
+  const messages = candidates.slice(shownStart)
 
   return {
     session: sessionOfRow(row, messages),
-    history: { hasEarlier: start > 0, entries },
+    history: { hasEarlier: rawStart > 0 || shownStart > 0, entries },
   }
 }
 
@@ -664,27 +682,12 @@ export const readChatToolCalls = (sessionId: string): number => {
   return Number(row.count)
 }
 
-/** Built rows with a large tool-heavy payload count only what they show on screen. */
-const shownLengthSql = `
-  case when role = 'assistant' and length(parts) > 16384 then
-    (select coalesce(sum(
-       case json_extract(p.value, '$.type')
-         when 'text' then length(json_extract(p.value, '$.text'))
-         when 'image' then ${imagePartChars}
-         when 'output-image' then ${outputImagePartChars}
-         else 0
-       end), 0)
-       from json_each(case when json_valid(parts) then parts else '[]' end) p)
-  end`
-
 type PageRow = {
   parts_len: number | null
-  shown_len: number | null
 }
 
 type HistoryRow = MessageRow & PageRow
 
-const pageShownSizeOf = (row: PageRow) => 128 + (row.shown_len ?? row.parts_len ?? 0)
 const pageRawSizeOf = (row: PageRow) => row.parts_len ?? 0
 
 /** The page of finished messages directly before `beforeSeq`, without reading older rows whole. */
@@ -693,7 +696,7 @@ export const readChatMessagesBefore = (sessionId: string, beforeSeq: number): Ch
   const id = assertSessionId(sessionId)
   const older = db
     .prepare(
-      `select seq, length(parts) as parts_len, ${shownLengthSql} as shown_len
+      `select seq, length(parts) as parts_len
          from messages
         where session_id = ? and finished = 1 and seq < ? and ${visibleMessageCondition}
         order by seq`,
@@ -704,13 +707,7 @@ export const readChatMessagesBefore = (sessionId: string, beforeSeq: number): Ch
     return { messages: [], hasEarlier: false }
   }
 
-  const start = pageStartOf(
-    older,
-    pageShownSizeOf,
-    chatHistoryPageChars,
-    pageRawSizeOf,
-    chatHistoryPageRawChars,
-  )
+  const rawStart = pageStartOf(older, pageRawSizeOf, chatHistoryPageRawChars)
   const rows = db
     .prepare(
       `select ${messageColumns}
@@ -718,11 +715,13 @@ export const readChatMessagesBefore = (sessionId: string, beforeSeq: number): Ch
         where session_id = ? and finished = 1 and seq >= ? and seq < ?
         order by seq`,
     )
-    .all(id, older[start]!.seq, beforeSeq) as MessageRow[]
+    .all(id, older[rawStart]!.seq, beforeSeq) as MessageRow[]
+  const candidates = rows.map(messageOf).filter((message) => !isBlank(message))
+  const shownStart = pageStartOf(candidates, messageShownSizeOf, chatHistoryPageChars)
 
   return {
-    messages: rows.map(messageOf).filter((message) => !isBlank(message)),
-    hasEarlier: start > 0,
+    messages: candidates.slice(shownStart),
+    hasEarlier: rawStart > 0 || shownStart > 0,
   }
 }
 
@@ -915,6 +914,18 @@ type UsageColumns = Pick<MessageRow, 'usage_totals'>
 const totalsOf = (row: UsageColumns): ChatUsageTotals =>
   parseChatUsageTotals(row.usage_totals) ?? { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
 
+const plusUsageTotals = (base: ChatUsageTotals, call: ChatUsageRequest): ChatUsageTotals => ({
+  ...base,
+  input: base.input + call.input,
+  cacheRead: base.cacheRead + call.cacheRead,
+  cacheWrite: base.cacheWrite + call.cacheWrite,
+  output: base.output + call.output,
+  ...(call.imageOutput !== undefined
+    ? { imageOutput: (base.imageOutput ?? 0) + call.imageOutput }
+    : {}),
+  requests: [...(base.requests ?? []), call],
+})
+
 /**
  * Adds one billed call to a reply. The columns keep describing the conversation's last request; the
  * call lands in the totals, which is what a cost is computed from.
@@ -930,22 +941,41 @@ export const addMessageUsage = (messageId: string, call: ChatUsageRequest): bool
       return false
     }
 
-    const base = totalsOf(row)
-    const totals: ChatUsageTotals = {
-      ...base,
-      input: base.input + call.input,
-      cacheRead: base.cacheRead + call.cacheRead,
-      cacheWrite: base.cacheWrite + call.cacheWrite,
-      output: base.output + call.output,
-      ...(call.imageOutput !== undefined
-        ? { imageOutput: (base.imageOutput ?? 0) + call.imageOutput }
-        : {}),
-      requests: [...(base.requests ?? []), call],
-    }
+    const totals = plusUsageTotals(totalsOf(row), call)
 
     db.prepare('update messages set usage_totals = ? where id = ?').run(
       JSON.stringify(totals),
       messageId,
+    )
+
+    return true
+  })
+
+/** Records one billed call on the session itself: titles and follow-up suggestions own no reply. */
+export const addSessionUsage = (sessionId: string, call: ChatUsageRequest): boolean =>
+  transaction(() => {
+    const db = chatDatabase()
+    const id = assertSessionId(sessionId)
+    const row = db.prepare('select side_usage_totals from sessions where id = ?').get(id) as
+      | Pick<SessionRow, 'side_usage_totals'>
+      | undefined
+
+    if (!row) {
+      return false
+    }
+
+    const base = parseChatUsageTotals(row.side_usage_totals) ?? {
+      input: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      output: 0,
+    }
+    const stamped = { ...call, usedAt: call.usedAt ?? new Date().toISOString() }
+    const totals = plusUsageTotals(base, stamped)
+
+    db.prepare('update sessions set side_usage_totals = ? where id = ?').run(
+      JSON.stringify(totals),
+      id,
     )
 
     return true
@@ -1028,6 +1058,26 @@ const usageRecords = (db: DatabaseSync, sessionId?: string) => {
   })[]
 }
 
+const sessionUsageRecords = (db: DatabaseSync) =>
+  db
+    .prepare(
+      `select id, container_id, title, archived_at, created_at, updated_at,
+              provider_id, model_id, side_usage_totals
+         from sessions
+        where side_usage_totals is not null`,
+    )
+    .all() as {
+    id: string
+    container_id: string
+    title: string
+    archived_at: string | null
+    created_at: string
+    updated_at: string
+    provider_id: string
+    model_id: string
+    side_usage_totals: string | null
+  }[]
+
 export const listChatUsageRows = (): ChatUsageRow[] => {
   const out: ChatUsageRow[] = []
 
@@ -1062,6 +1112,29 @@ export const listChatUsageRows = (): ChatUsageRow[] => {
       usedAt: row.used_at || row.created_at,
       values,
     })
+  }
+
+  for (const row of sessionUsageRecords(chatDatabase())) {
+    const sideUsage = parseChatUsageTotals(row.side_usage_totals)
+
+    for (const request of sideUsage?.requests ?? []) {
+      out.push({
+        id: row.id,
+        containerId: row.container_id,
+        archived: row.archived_at !== null,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        title: row.title,
+        model: request.model ?? { providerId: row.provider_id, modelId: row.model_id },
+        usedAt: request.usedAt ?? row.updated_at,
+        values: {
+          input: request.input,
+          output: request.output,
+          cacheRead: request.cacheRead,
+          cacheWrite: request.cacheWrite,
+        },
+      })
+    }
   }
 
   return out
@@ -1148,6 +1221,7 @@ export const clearSessionFrozenContext = (id: string) =>
     const sessionId = assertSessionId(id)
 
     ensureSessionIdle(db, sessionId)
+    clearPromptState(sessionId, db)
     db.prepare(
       `update sessions
           set system_prompt = null, tool_names = null, prompt_stamp = null, agent_tools = null
@@ -1157,9 +1231,16 @@ export const clearSessionFrozenContext = (id: string) =>
 
 /** Only the prompt depends on the folder, so the tool list is kept. */
 export const clearContainerFrozenContext = (containerId: string) =>
-  chatDatabase()
-    .prepare('update sessions set system_prompt = null, prompt_stamp = null where container_id = ?')
-    .run(containerId)
+  transaction(() => {
+    const db = chatDatabase()
+
+    db.prepare(
+      'delete from prompt_state where session_id in (select id from sessions where container_id = ?)',
+    ).run(containerId)
+    db.prepare(
+      'update sessions set system_prompt = null, prompt_stamp = null where container_id = ?',
+    ).run(containerId)
+  })
 
 /** Stored together with the stamp in one statement, so a half-written row cannot look current. */
 export const updateSessionSystemPrompt = (id: string, prompt: string, stamp: string) => {
@@ -1350,10 +1431,11 @@ type BeginRunInput = {
   owner: string
   /** Generated before the request starts, so recovery and retries cannot create a duplicate reply. */
   replyId: string
-  /** May be empty: a prompt that carries images needs no words. */
+  /** May be empty: a prompt that carries images or session references needs no words. */
   prompt: string
   display?: string
   images?: readonly ChatImage[]
+  sessionRefs?: readonly ChatSessionRef[]
 }
 
 const partsOfImages = (images: readonly ChatImage[] | undefined): ChatPart[] =>
@@ -1363,6 +1445,14 @@ const partsOfImages = (images: readonly ChatImage[] | undefined): ChatPart[] =>
     data: image.data,
     mimeType: image.mimeType,
     ...(image.name ? { name: image.name } : {}),
+  }))
+
+const partsOfSessionRefs = (refs: readonly ChatSessionRef[] | undefined): ChatPart[] =>
+  (refs ?? []).map((ref) => ({
+    id: randomUUID(),
+    type: 'session-ref' as const,
+    sessionId: ref.sessionId,
+    title: ref.title,
   }))
 
 /**
@@ -1410,11 +1500,14 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
   }
 
   ensureSessionIdle(db, sessionId)
+  clearSessionPauses(sessionId, db)
 
   const now = new Date().toISOString()
   const prompt = input.prompt.trim()
   const provisional = !session.title
   const title = session.title || titleFromPrompt(prompt)
+
+  const attachments = [...partsOfImages(input.images), ...partsOfSessionRefs(input.sessionRefs)]
 
   insertMessage(db, {
     id: randomUUID(),
@@ -1423,7 +1516,7 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
     text: prompt,
     ...(input.display ? { display: input.display } : {}),
     createdAt: now,
-    ...(input.images?.length ? { parts: partsOfImages(input.images) } : {}),
+    ...(attachments.length ? { parts: attachments } : {}),
   })
 
   // A new message also means the user read whatever was there before it. A title written from this
@@ -1542,6 +1635,10 @@ export const duplicateSession = (input: DuplicateSessionInput): DuplicateSession
       // The fork replays the same messages, so a pruned prefix stays pruned — up to what it kept
       source.prune_before_seq === null ? null : Math.min(source.prune_before_seq, untilSeq),
     )
+    db.prepare(
+      `insert into prompt_state (session_id, inputs, updates)
+       select ?, inputs, updates from prompt_state where session_id = ?`,
+    ).run(input.newId, sourceId)
 
     const rows = db
       .prepare(
@@ -1928,6 +2025,7 @@ export const beginRegenerateRun = (input: { sessionId: string; runId: string; ow
     const sessionId = assertSessionId(input.sessionId)
 
     ensureSessionIdle(db, sessionId)
+    clearSessionPauses(sessionId, db)
 
     const last = db
       .prepare('select * from messages where session_id = ? order by seq desc limit 1')
@@ -1980,12 +2078,13 @@ export const beginContinueRun = (input: { sessionId: string; runId: string; owne
     const sessionId = assertSessionId(input.sessionId)
 
     ensureSessionIdle(db, sessionId)
+    clearSessionPauses(sessionId, db)
 
     const last = db
       .prepare('select * from messages where session_id = ? order by seq desc limit 1')
       .get(sessionId) as MessageRow | undefined
 
-    if (!last || last.role !== 'assistant' || !last.finished || last.error || last.interrupted) {
+    if (!last || last.role !== 'assistant' || !last.finished || last.error) {
       throw new AppError('chat.continueMissingReply')
     }
 
@@ -2022,12 +2121,14 @@ export const beginEditRun = (input: {
   display?: string
   /** An edit replaces the row's parts with these. */
   images?: readonly ChatImage[]
+  sessionRefs?: readonly ChatSessionRef[]
 }) =>
   transaction(() => {
     const db = chatDatabase()
     const sessionId = assertSessionId(input.sessionId)
 
     ensureSessionIdle(db, sessionId)
+    clearSessionPauses(sessionId, db)
 
     const row = db
       .prepare('select seq, role from messages where id = ? and session_id = ?')
@@ -2041,6 +2142,7 @@ export const beginEditRun = (input: {
     const parts = [
       ...(text ? [{ id: randomUUID(), type: 'text' as const, text }] : []),
       ...partsOfImages(input.images),
+      ...partsOfSessionRefs(input.sessionRefs),
     ]
 
     db.prepare('update messages set parts = ?, display = ?, transcript = null where id = ?').run(
@@ -2091,6 +2193,7 @@ type StartSessionInput = {
   prompt: string
   display?: string
   images?: readonly ChatImage[]
+  sessionRefs?: readonly ChatSessionRef[]
   runId: string
   owner: string
   replyId: string
@@ -2127,6 +2230,7 @@ export const startSession = (input: StartSessionInput) => {
       prompt: input.prompt,
       ...(input.display ? { display: input.display } : {}),
       ...(input.images ? { images: input.images } : {}),
+      ...(input.sessionRefs?.length ? { sessionRefs: input.sessionRefs } : {}),
     })
 
     db.prepare('delete from drafts where id = ?').run(id)
@@ -2224,6 +2328,8 @@ export const finishRun = (input: FinishRunInput) =>
     if (!run) {
       return
     }
+
+    clearToolIntents(input.runId, db)
 
     const now = new Date().toISOString()
     const stopped = input.outcome === 'aborted'

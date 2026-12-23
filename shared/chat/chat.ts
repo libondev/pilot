@@ -158,6 +158,8 @@ export type ChatUsageRequest = {
   imageOutput?: number
   /** Set for a call a tool made: it is billed at that model's rates, not the reply's. */
   model?: ChatModelRef
+  /** Billing time for session-level requests that have no reply to date them. */
+  usedAt?: string
   /** Milliseconds between the first and last non-empty output deltas in this request. */
   decodeMs?: number
   /** Tokens streamed during `decodeMs`; excludes unstreamed reasoning and image output. */
@@ -199,6 +201,8 @@ export type ChatAnswers = Record<string, ChatAnswer>
 export type ChatQuestionnaire = {
   requestId: string
   questions: ChatQuestion[]
+  /** Read back from the row after its process died: answering continues the interrupted reply. */
+  restored?: true
 }
 
 /** base64 without the `data:` prefix, which is the shape every provider adapter takes. */
@@ -225,6 +229,15 @@ export const chatImageExtensionOf: Record<string, string> = {
 
 /** One prompt's worth of images; past this a request is mostly pictures. */
 export const maxChatImages = 8
+
+/** One prompt's worth of referenced conversations; keeps combined inline context bounded. */
+export const maxChatSessionRefs = 5
+
+/** Reference to another conversation attached to a prompt; `title` is a snapshot for deleted targets. */
+export type ChatSessionRef = {
+  sessionId: string
+  title: string
+}
 
 /** Generated pictures in one reply; their bytes ride on part events and in the reply row. */
 export const maxChatOutputImages = 8
@@ -366,6 +379,41 @@ const chatPartSchemas = {
     mimeType: z.string(),
     name: z.string().optional(),
   }),
+  'session-ref': z.looseObject({
+    /** A conversation referenced by a prompt; its content freezes into `transcript` on run start. */
+    id: z.string(),
+    type: z.literal('session-ref'),
+    sessionId: z.string(),
+    title: z.string(),
+  }),
+  prompt: z.looseObject({
+    /** A steered prompt absorbed by the reply in flight; its id is the queue item's. */
+    id: z.string(),
+    type: z.literal('prompt'),
+    text: z.string(),
+    display: displayOnly(z.string()),
+    images: z
+      .array(
+        z.looseObject({
+          id: z.string(),
+          type: z.literal('image'),
+          data: pictureData,
+          mimeType: z.string(),
+          name: z.string().optional(),
+        }),
+      )
+      .optional(),
+    sessionRefs: z
+      .array(
+        z.looseObject({
+          id: z.string(),
+          type: z.literal('session-ref'),
+          sessionId: z.string(),
+          title: z.string(),
+        }),
+      )
+      .optional(),
+  }),
   'output-image': z.looseObject({
     /** A picture the model returned beside its words; the provider has no block to replay it as. */
     id: z.string(),
@@ -419,7 +467,9 @@ type ChatPartSchema = (typeof chatPartSchemas)[keyof typeof chatPartSchemas]
 export type ChatPart = z.infer<ChatPartSchema>
 
 export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
+export type ChatPromptPart = Extract<ChatPart, { type: 'prompt' }>
 export type ChatOutputImagePart = Extract<ChatPart, { type: 'output-image' }>
+export type ChatSessionRefPart = Extract<ChatPart, { type: 'session-ref' }>
 export type ChatToolPart = Extract<ChatPart, { type: 'tool' }>
 
 /**
@@ -455,11 +505,26 @@ export const partRefOf = (part: ChatPart): ChatPart => {
     }
   }
 
+  if (part.type === 'prompt' && part.images?.length) {
+    return {
+      ...part,
+      images: part.images.map((image) => ({
+        id: image.id,
+        type: 'image' as const,
+        mimeType: image.mimeType,
+        ...(image.name ? { name: image.name } : {}),
+      })),
+    }
+  }
+
   return part
 }
 
 export const imagesOf = (message: ChatMessage): ChatImagePart[] =>
   (message.parts ?? []).filter((part): part is ChatImagePart => part.type === 'image')
+
+export const sessionRefsOf = (message: ChatMessage): ChatSessionRefPart[] =>
+  (message.parts ?? []).filter((part): part is ChatSessionRefPart => part.type === 'session-ref')
 
 /** The pictures a reply returned, which the next prompt sends back so the model can edit its own output. */
 export const outputImagePartsOf = (message: ChatMessage): ChatOutputImagePart[] =>
@@ -524,14 +589,15 @@ export type ChatMessagePage = {
 }
 
 /** How much of the tail of a conversation opens at once, before older pages are asked for. */
-export const chatHistoryPageChars = 300_000
+export const chatHistoryPageChars = 100_000
 
 /** Raw payload one page may still carry: folded tool output is large in bytes but small on screen. */
-export const chatHistoryPageRawChars = 2_000_000
+export const chatHistoryPageRawChars = 1_000_000
 
 /** A picture part keeps only its id, so its raw size misses the space its thumbnail takes. */
 export const imagePartChars = 2048
 export const outputImagePartChars = 4096
+export const sessionRefPartChars = 128
 
 const stringSizeOf = (value: unknown): number => {
   if (typeof value === 'string') {
@@ -553,7 +619,7 @@ const stringSizeOf = (value: unknown): number => {
  * What a message puts on screen: its text parts, with folded tool and thinking parts counted only by
  * their summary row. Raw parts size would cut a tool-heavy reply's page down to one message.
  */
-const messageShownSizeOf = (message: ChatMessage) => {
+export const messageShownSizeOf = (message: ChatMessage) => {
   let size = 128
 
   for (const part of message.parts ?? []) {
@@ -563,6 +629,12 @@ const messageShownSizeOf = (message: ChatMessage) => {
       size += imagePartChars
     } else if (part.type === 'output-image') {
       size += outputImagePartChars
+    } else if (part.type === 'session-ref') {
+      size += sessionRefPartChars
+    } else if (part.type === 'prompt') {
+      size += part.text.length + (part.display?.length ?? 0)
+      size += (part.images?.length ?? 0) * imagePartChars
+      size += (part.sessionRefs?.length ?? 0) * sessionRefPartChars
     }
   }
 
@@ -668,6 +740,48 @@ export const usageCostOf = (
   )
 }
 
+/** Conversation tokens paid at the reply's own model, and tool-call tokens paid at the model each call named. */
+export type ReplyCost = {
+  conversation: number
+  tools: number
+}
+
+export const replyCostPartsOf = (
+  usage:
+    | (Pick<ChatUsageTotals, 'input' | 'output' | 'cacheRead' | 'cacheWrite'> & {
+        requests?: readonly ChatUsageRequest[]
+      })
+    | undefined,
+  chatCost: ModelCostRates,
+  costOf: (model: ChatModelRef) => ModelCostRates,
+): ReplyCost => {
+  if (!usage) {
+    return { conversation: 0, tools: 0 }
+  }
+
+  const tools = (usage.requests ?? []).filter(
+    (request): request is ChatUsageRequest & { model: ChatModelRef } => request.model !== undefined,
+  )
+
+  if (tools.length === 0) {
+    return { conversation: usageCostOf(usage, chatCost), tools: 0 }
+  }
+
+  const sumOf = (field: 'input' | 'output' | 'cacheRead' | 'cacheWrite') =>
+    tools.reduce((sum, request) => sum + request[field], 0)
+  const own = {
+    input: Math.max(0, usage.input - sumOf('input')),
+    output: Math.max(0, usage.output - sumOf('output')),
+    cacheRead: Math.max(0, usage.cacheRead - sumOf('cacheRead')),
+    cacheWrite: Math.max(0, usage.cacheWrite - sumOf('cacheWrite')),
+  }
+
+  return {
+    conversation: usageCostOf(own, chatCost),
+    tools: tools.reduce((sum, request) => sum + usageCostOf(request, costOf(request.model)), 0),
+  }
+}
+
 /**
  * What a reply cost: its own requests at the model that answered it, and every call a tool made at
  * the model that call named.
@@ -681,31 +795,9 @@ export const replyCostOf = (
   chatCost: ModelCostRates,
   costOf: (model: ChatModelRef) => ModelCostRates,
 ): number => {
-  if (!usage) {
-    return 0
-  }
+  const parts = replyCostPartsOf(usage, chatCost, costOf)
 
-  const tools = (usage.requests ?? []).filter(
-    (request): request is ChatUsageRequest & { model: ChatModelRef } => request.model !== undefined,
-  )
-
-  if (tools.length === 0) {
-    return usageCostOf(usage, chatCost)
-  }
-
-  const sumOf = (field: 'input' | 'output' | 'cacheRead' | 'cacheWrite') =>
-    tools.reduce((sum, request) => sum + request[field], 0)
-  const own = {
-    input: Math.max(0, usage.input - sumOf('input')),
-    output: Math.max(0, usage.output - sumOf('output')),
-    cacheRead: Math.max(0, usage.cacheRead - sumOf('cacheRead')),
-    cacheWrite: Math.max(0, usage.cacheWrite - sumOf('cacheWrite')),
-  }
-
-  return (
-    usageCostOf(own, chatCost) +
-    tools.reduce((sum, request) => sum + usageCostOf(request, costOf(request.model)), 0)
-  )
+  return parts.conversation + parts.tools
 }
 
 /** Minimum streamed decode window (ms) before trusting delta-to-delta timing over a burst. */
@@ -860,6 +952,8 @@ export type ChatSession = {
   compaction?: ChatContextCompaction
   /** Kept on the session so a conversation reopened after an interruption still shows the plan. */
   todos: ChatTodo[]
+  /** Request-level totals for session-level side calls (titles, follow-up suggestions). */
+  sideUsage?: ChatUsageTotals
 }
 
 export type ChatRunStatus = 'done' | 'error' | 'interrupted'
@@ -942,12 +1036,17 @@ export type ChatApprovalPause = {
   reason: ChatApprovalReason
   /** An "always" answer can be stored only when the call has a scope a rule can name. */
   rememberable: boolean
+  /** Read back from the row after its process died: answering continues the interrupted reply. */
+  restored?: true
 }
 
 /** Everything about a conversation except its transcript; a `session` event carries only this. */
 export type ChatSessionMeta = Omit<ChatSession, 'model' | 'messages'> & {
   model: ChatModelRef | null
 }
+
+/** `steer` joins the reply in flight at its next boundary; `followUp` waits for the run to finish. */
+export type ChatQueuePromptMode = 'steer' | 'followUp'
 
 /** A prompt waiting for the run in flight to end; it belongs to the session, not to the page showing it. */
 export type ChatQueuedPrompt = {
@@ -957,6 +1056,9 @@ export type ChatQueuedPrompt = {
   /** The box's shorthand when it differs from `text`: a `/` command and its arguments. */
   display?: string
   imageCount: number
+  /** Present when the prompt references other conversations. */
+  sessionRefCount?: number
+  mode: ChatQueuePromptMode
 }
 
 /** A queued prompt taken back for editing: the pictures come with it, which the state does not carry. */
@@ -964,6 +1066,7 @@ export type ChatQueuedPromptContent = {
   text: string
   display?: string
   images: ChatImage[]
+  sessionRefs: ChatSessionRef[]
 }
 
 export type ChatRunState = {
@@ -1260,6 +1363,7 @@ const requestOf = (value: unknown): ChatUsageRequest | undefined => {
     output: value.output,
     ...(isCount(value.imageOutput) ? { imageOutput: value.imageOutput } : {}),
     ...(model ? { model } : {}),
+    ...(typeof value.usedAt === 'string' && value.usedAt ? { usedAt: value.usedAt } : {}),
     ...(isCount(value.decodeMs) ? { decodeMs: value.decodeMs } : {}),
     ...(isCount(value.decodeTokens) ? { decodeTokens: value.decodeTokens } : {}),
     totalTokens: value.totalTokens,
