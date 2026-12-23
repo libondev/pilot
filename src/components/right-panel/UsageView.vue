@@ -95,30 +95,10 @@ const composition = computed(() => {
   const usage = totals.value
   const tokens = totalTokens.value
   const parts = [
-    {
-      key: 'input',
-      label: t('rightPanel.usage.tokens.input'),
-      tokens: usage.input,
-      color: 'var(--color-blue-600)',
-    },
-    {
-      key: 'output',
-      label: t('rightPanel.usage.tokens.output'),
-      tokens: usage.output,
-      color: 'var(--color-purple-700)',
-    },
-    {
-      key: 'cacheRead',
-      label: t('rightPanel.usage.tokens.cacheRead'),
-      tokens: usage.cacheRead,
-      color: 'var(--color-teal-700)',
-    },
-    {
-      key: 'cacheWrite',
-      label: t('rightPanel.usage.tokens.cacheWrite'),
-      tokens: usage.cacheWrite,
-      color: 'var(--color-amber-700)',
-    },
+    { key: 'input', label: t('rightPanel.usage.tokens.input'), tokens: usage.input },
+    { key: 'output', label: t('rightPanel.usage.tokens.output'), tokens: usage.output },
+    { key: 'cacheRead', label: t('rightPanel.usage.tokens.cacheRead'), tokens: usage.cacheRead },
+    { key: 'cacheWrite', label: t('rightPanel.usage.tokens.cacheWrite'), tokens: usage.cacheWrite },
   ]
 
   return parts.map((part) => ({
@@ -264,7 +244,7 @@ onBeforeUnmount(() => {
     <PScrollArea
       v-else-if="data"
       class="flex-1 min-h-0"
-      content-class="p-4 pbe-12"
+      content-class="px-6 pbs-4 pbe-12"
       fader-direction="vertical"
     >
       <div class="@container mx-auto w-full max-w-5xl space-y-6">
@@ -283,57 +263,31 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="space-y-3">
-          <dl class="grid grid-cols-2 gap-4 text-xs @sm:grid-cols-4">
-            <div>
-              <dt class="text-foreground-secondary">{{ t('rightPanel.usage.totalCost') }}</dt>
-              <dd class="tabular-nums text-sm text-foreground">{{ n(totals.cost, 'cost') }}</dd>
-            </div>
-            <div>
-              <dt class="text-foreground-secondary">{{ t('rightPanel.usage.totalTokens') }}</dt>
-              <dd class="tabular-nums text-sm text-foreground">{{ n(totalTokens, 'tokens') }}</dd>
-            </div>
-            <div>
-              <dt class="text-foreground-secondary">{{ t('rightPanel.usage.cacheHit') }}</dt>
-              <dd class="tabular-nums text-sm text-foreground">{{ cacheHitText }}</dd>
-            </div>
-            <div>
-              <dt class="text-foreground-secondary">{{ t('rightPanel.usage.sessions') }}</dt>
-              <dd class="tabular-nums text-sm text-foreground">{{ n(sessionCount) }}</dd>
-            </div>
-          </dl>
-
-          <div class="space-y-2">
-            <div
-              class="h-1.5 flex gap-px overflow-hidden rounded-full bg-gray-alpha-200"
-              aria-hidden="true"
-            >
-              <span
-                v-for="part in composition"
-                :key="part.key"
-                class="min-w-0"
-                :style="{ flexGrow: part.tokens, background: part.color }"
-              />
-            </div>
-
-            <ul class="grid grid-cols-2 gap-2 text-xs @md:grid-cols-4">
-              <li v-for="part in composition" :key="part.key" class="min-w-0">
-                <div class="flex items-center gap-1 text-foreground-secondary">
-                  <i
-                    class="size-2 shrink-0 rounded-xs"
-                    :style="{ background: part.color }"
-                    aria-hidden="true"
-                  />
-                  <span class="truncate">{{ part.label }}</span>
-                </div>
-                <div class="tabular-nums text-foreground">
-                  {{ n(part.tokens, 'tokens') }}
-                  <span class="text-foreground-secondary">· {{ percentText(part.share) }}</span>
-                </div>
-              </li>
-            </ul>
+        <dl class="grid grid-cols-2 gap-4 text-xs @sm:grid-cols-4">
+          <div>
+            <dt class="text-foreground-secondary">{{ t('rightPanel.usage.totalCost') }}</dt>
+            <dd class="tabular-nums text-sm text-foreground">{{ n(totals.cost, 'cost') }}</dd>
           </div>
-        </div>
+          <div>
+            <dt class="text-foreground-secondary">{{ t('rightPanel.usage.totalTokens') }}</dt>
+            <dd class="tabular-nums text-sm text-foreground">{{ n(totalTokens, 'tokens') }}</dd>
+          </div>
+          <div>
+            <dt class="text-foreground-secondary">{{ t('rightPanel.usage.cacheHit') }}</dt>
+            <dd class="tabular-nums text-sm text-foreground">{{ cacheHitText }}</dd>
+          </div>
+          <div>
+            <dt class="text-foreground-secondary">{{ t('rightPanel.usage.sessions') }}</dt>
+            <dd class="tabular-nums text-sm text-foreground">{{ n(sessionCount) }}</dd>
+          </div>
+          <div v-for="part in composition" :key="part.key" class="min-w-0">
+            <dt class="truncate text-foreground-secondary">{{ part.label }}</dt>
+            <dd class="tabular-nums text-sm text-foreground">
+              {{ n(part.tokens, 'tokens') }}
+              <span class="text-xs text-foreground-secondary">· {{ percentText(part.share) }}</span>
+            </dd>
+          </div>
+        </dl>
 
         <!-- The heatmap sizes the first column; the other cells are contained so a long title cannot
              widen it and shift the column line below the charts. -->
@@ -346,7 +300,12 @@ onBeforeUnmount(() => {
 
               <div class="overflow-x-auto scrollbar-none">
                 <div class="mx-auto w-fit">
-                  <PTooltip position="top" trigger-selector="[data-date]" max-width="320">
+                  <PTooltip
+                    position="top"
+                    trigger-selector="[data-date]"
+                    :interactive="false"
+                    max-width="320"
+                  >
                     <PActiveGraph
                       :key="graphKey"
                       class="w-fit"
@@ -446,7 +405,7 @@ onBeforeUnmount(() => {
               <li
                 v-for="(entry, index) in leaderboard"
                 :key="entry.session.id"
-                class="min-w-0 @3xl:[contain:inline-size] -mx-1.5 flex items-center gap-2 rounded-md py-1 px-1.5 text-xs cursor-pointer hover:bg-background-hover"
+                class="min-w-0 @3xl:[contain:inline-size] -mx-2 flex items-center gap-2 rounded-md py-1 px-2 text-xs cursor-pointer hover:bg-background-hover"
                 @click="openSession(entry.session.id, entry.session.title)"
               >
                 <button
@@ -457,18 +416,20 @@ onBeforeUnmount(() => {
                   <span class="truncate text-sm">{{
                     entry.session.title || t('chat.untitled')
                   }}</span>
-                  <span class="truncate text-foreground-secondary">
-                    <span class="tabular-nums">{{ index + 1 }}</span>
-                    <span v-if="workspaceNameOf(entry.session.containerId)">
-                      · {{ workspaceNameOf(entry.session.containerId) }}
+                  <span class="min-w-0 flex items-center gap-1 text-foreground-secondary">
+                    <span class="min-w-0 truncate">
+                      <span class="tabular-nums">{{ index + 1 }}</span>
+                      <span v-if="workspaceNameOf(entry.session.containerId)">
+                        · {{ workspaceNameOf(entry.session.containerId) }}
+                      </span>
                     </span>
+                    <ITablerArchive
+                      v-if="entry.session.archived"
+                      class="size-3 shrink-0"
+                      :title="t('rightPanel.usage.archived')"
+                    />
                   </span>
                 </button>
-                <ITablerArchive
-                  v-if="entry.session.archived"
-                  class="size-3 shrink-0 text-foreground-secondary"
-                  :title="t('rightPanel.usage.archived')"
-                />
                 <span class="shrink-0 flex flex-col items-end tabular-nums">
                   <span class="text-foreground">{{ n(entry.cost, 'cost') }}</span>
                   <span class="text-foreground-secondary">{{ n(entry.tokens, 'tokens') }}</span>

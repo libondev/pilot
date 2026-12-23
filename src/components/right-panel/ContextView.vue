@@ -59,11 +59,21 @@ const failure = shallowRef('')
 const session = computed(() => state.value?.session)
 const entries = computed(() => session.value?.history.entries ?? [])
 
-const { limit, used, percent, usage, cachePercentText, cost, loadCatalogCosts, estimated } =
-  useChatContext(
-    () => session.value,
-    () => chatCatalog.value.models,
-  )
+const {
+  limit,
+  used,
+  percent,
+  usage,
+  cachePercentText,
+  cost,
+  conversationCost,
+  toolCost,
+  loadCatalogCosts,
+  estimated,
+} = useChatContext(
+  () => session.value,
+  () => chatCatalog.value.models,
+)
 
 const model = computed(() => session.value?.model)
 
@@ -251,7 +261,14 @@ const overview = computed<Stat[]>(() => {
   )
 
   if (cost.value > 0) {
-    stats.push({ label: t('rightPanel.context.cost'), value: n(cost.value, 'cost') })
+    stats.push(
+      { label: t('rightPanel.context.cost'), value: n(cost.value, 'cost') },
+      {
+        label: t('rightPanel.context.conversationCost'),
+        value: n(conversationCost.value, 'cost'),
+      },
+      { label: t('rightPanel.context.toolCost'), value: n(toolCost.value, 'cost') },
+    )
   }
 
   return stats

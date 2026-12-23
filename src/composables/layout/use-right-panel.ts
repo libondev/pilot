@@ -1,11 +1,20 @@
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import { ref, shallowRef } from 'vue'
 import { fileNameOf } from '../../../shared/core/file-name.js'
+import { isLocalConnectionId } from '../../../shared/workspace/connections.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
 /** What the panel shows. A new view adds a kind here and one entry to the registry. */
 export type PanelTarget =
   /** `internal` marks a file inside the app bundle: no path to show, copy or open. */
-  | { kind: 'file'; path: string; line?: number; column?: number; internal?: boolean }
+  | {
+      kind: 'file'
+      path: string
+      connectionId?: ConnectionId
+      line?: number
+      column?: number
+      internal?: boolean
+    }
   | { kind: 'changes'; containerId: string }
   | { kind: 'browser'; tab: string }
   /** One file's change in one turn: the checkpoint's "before" against the file as it is. */
@@ -52,6 +61,10 @@ const keyOf = (target: PanelTarget) => {
 
   if (target.kind === 'context') {
     return `context:${target.sessionId}`
+  }
+
+  if (target.kind === 'file' && target.connectionId && !isLocalConnectionId(target.connectionId)) {
+    return `file:${target.connectionId}:${target.path}`
   }
 
   return `${target.kind}:${target.path}`

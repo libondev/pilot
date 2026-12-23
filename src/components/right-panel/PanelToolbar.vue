@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import { isNil } from 'pxd/utils/is'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { electronApi } from '../../ipc/electron-api.js'
@@ -6,26 +7,26 @@ import { electronApi } from '../../ipc/electron-api.js'
 const props = withDefaults(
   defineProps<{
     title?: string
-    /** An absolute path; the folder button is hidden when it is empty. */
     revealPath?: string
-    /**
-     * `undefined` hides the open button, `false` keeps it disabled (a deleted file has nothing to open).
-     */
+    revealConnectionId?: ConnectionId
+    // `undefined` hides the open button, `false` keeps it disabled (a deleted file has nothing to open).
     openable?: boolean
     busy?: boolean
     wrap?: boolean
+    mentionable?: boolean
+    mentionBusy?: boolean
   }>(),
   // An absent boolean prop is false in Vue, but both buttons read absence as "not offered".
   { openable: undefined, wrap: undefined },
 )
 
-defineEmits<{ open: []; refresh: [] }>()
+defineEmits<{ open: []; refresh: []; mention: [] }>()
 
 const { t } = useI18n()
 
 const reveal = () => {
   if (props.revealPath) {
-    void electronApi?.files.reveal(props.revealPath)
+    void electronApi?.files.reveal(props.revealPath, props.revealConnectionId)
   }
 }
 
@@ -50,6 +51,8 @@ const wrapped = computed({
 
     <span v-else class="flex-1" />
 
+    <slot name="actions" />
+
     <PButton
       v-if="!isNil(props.openable)"
       icon-only
@@ -60,18 +63,31 @@ const wrapped = computed({
       :aria-label="t('rightPanel.openCurrent')"
       @click="$emit('open')"
     >
-      <ITablerFile class="text-gray-900" />
+      <ITablerFile />
     </PButton>
 
     <PCopyButton
       v-if="props.revealPath"
       size="xxs"
       variant="ghost"
-      class="text-gray-900"
       :title="t('rightPanel.copyPath')"
       :aria-label="t('rightPanel.copyPath')"
       :content="props.revealPath"
     />
+
+    <PButton
+      v-if="props.mentionable"
+      icon-only
+      size="xxs"
+      variant="ghost"
+      data-press-ok
+      :disabled="props.mentionBusy"
+      :title="t('rightPanel.addToChat')"
+      :aria-label="t('rightPanel.addToChat')"
+      @click="$emit('mention')"
+    >
+      <ITablerMessagePlus />
+    </PButton>
 
     <PButton
       v-if="props.revealPath"
@@ -82,7 +98,7 @@ const wrapped = computed({
       :aria-label="t('rightPanel.reveal')"
       @click="reveal"
     >
-      <ITablerFolder class="text-gray-900" />
+      <ITablerFolder />
     </PButton>
 
     <PToggleButton
@@ -110,7 +126,7 @@ const wrapped = computed({
       :aria-label="t('rightPanel.refresh')"
       @click="$emit('refresh')"
     >
-      <ITablerRefresh class="text-gray-900" />
+      <ITablerRefresh />
     </PButton>
   </div>
 </template>

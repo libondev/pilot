@@ -3,6 +3,7 @@ import type {
   ChatModelRef,
   ChatUsage,
   ChatUsageContext,
+  ChatUsageTotals,
   ModelChoice,
 } from '../../../shared/chat/chat.js'
 import type { ModelCostRates } from '../../../shared/providers/model-catalog.js'
@@ -12,7 +13,7 @@ import { computed, getCurrentScope, onScopeDispose, shallowRef, toValue } from '
 import {
   modelValueOf,
   promptTokensOf,
-  replyCostOf,
+  replyCostPartsOf,
   replyPredatesCompaction,
   sameModel,
 } from '../../../shared/chat/chat.js'
@@ -34,6 +35,7 @@ type ChatContextSource = {
     readonly compactedAt: string
     readonly estimatedTokens: number
   }
+  readonly sideUsage?: ChatUsageTotals
   readonly history?: Pick<ChatHistory, 'entries'>
 }
 
@@ -164,24 +166,45 @@ export const useChatContext = (
     return choice?.cost ?? catalogCosts.value.get(costKey(model)) ?? zeroModelCost
   }
 
-  const cost = computed(() => {
+  const costs = computed(() => {
+    const parts = { conversation: 0, tools: 0 }
     const source = toValue(session)
 
     if (!source) {
-      return 0
+      return parts
     }
 
-    return messagesOf(source).reduce((total, message) => {
+    for (const message of messagesOf(source)) {
       const totals = message.usage?.totals
       const model = message.model
 
       if (!totals || !model) {
-        return total
+        continue
       }
 
-      return total + replyCostOf(totals, ratesOf(model), ratesOf)
-    }, 0)
+      const reply = replyCostPartsOf(totals, ratesOf(model), ratesOf)
+      parts.conversation += reply.conversation
+      parts.tools += reply.tools
+    }
+
+    // Session-level calls (auto titles, follow-up suggestions) are model calls no reply made.
+    const sideUsage = source.sideUsage
+
+    if (sideUsage) {
+      const side = replyCostPartsOf(
+        sideUsage,
+        source.model ? ratesOf(source.model) : zeroModelCost,
+        ratesOf,
+      )
+      parts.tools += side.conversation + side.tools
+    }
+
+    return parts
   })
+
+  const conversationCost = computed(() => costs.value.conversation)
+  const toolCost = computed(() => costs.value.tools)
+  const cost = computed(() => costs.value.conversation + costs.value.tools)
 
   const loadCatalogCosts = async () => {
     // A refresh finishing after the lookups failed can turn them into hits, and a late reply from
@@ -221,6 +244,12 @@ export const useChatContext = (
         if (request.model) {
           want(request.model)
         }
+      }
+    }
+
+    for (const request of source.sideUsage?.requests ?? []) {
+      if (request.model) {
+        want(request.model)
       }
     }
 
@@ -271,6 +300,8 @@ export const useChatContext = (
     cachePercent,
     cachePercentText,
     cost,
+    conversationCost,
+    toolCost,
     loadCatalogCosts,
     estimated,
   }

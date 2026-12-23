@@ -89,6 +89,81 @@ describe('useChatContext', () => {
     expect(ctx.cost.value).toBeGreaterThan(0)
   })
 
+  it('adds session-level side usage to the conversation cost', () => {
+    const ctx = useChatContext(
+      () => ({
+        model: modelRef,
+        messages: [],
+        sideUsage: {
+          input: 1_000_000,
+          cacheRead: 0,
+          cacheWrite: 0,
+          output: 0,
+          requests: [
+            {
+              input: 1_000_000,
+              cacheRead: 0,
+              cacheWrite: 0,
+              output: 0,
+              totalTokens: 1_000_000,
+              model: modelRef,
+            },
+          ],
+        },
+      }),
+      () => models,
+    )
+
+    expect(ctx.cost.value).toBeCloseTo(1)
+    expect(ctx.conversationCost.value).toBe(0)
+    expect(ctx.toolCost.value).toBeCloseTo(1)
+  })
+
+  it('separates the conversation cost from the tool calls on a reply', () => {
+    const subagent = { providerId: 'test', modelId: 'sub' }
+    const replyUsage: ChatUsage = {
+      ...measuredUsage,
+      totals: {
+        input: 1_001_000,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 2000,
+        requests: [
+          {
+            input: 1_000_000,
+            cacheRead: 0,
+            cacheWrite: 0,
+            output: 0,
+            totalTokens: 1_000_000,
+            model: subagent,
+          },
+        ],
+      },
+    }
+    const ctx = useChatContext(
+      () => ({
+        model: modelRef,
+        messages: [
+          { seq: 1, createdAt: '2026-01-01T00:00:00.000Z', model: modelRef, usage: replyUsage },
+        ],
+      }),
+      () => [
+        ...models,
+        {
+          ...models[0]!,
+          modelId: 'sub',
+          modelName: 'Sub',
+          cost: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 },
+        },
+      ],
+    )
+
+    // Own 1000 input + 2000 output at the chat model, the subagent's 1M input at its own rates
+    expect(ctx.conversationCost.value).toBeCloseTo((1000 * 1 + 2000 * 2) / 1_000_000)
+    expect(ctx.toolCost.value).toBeCloseTo(5)
+    expect(ctx.cost.value).toBeCloseTo(ctx.conversationCost.value + ctx.toolCost.value)
+  })
+
   it('shows extra precision instead of rounding a near-full cache rate to 100.0', () => {
     const nearFull: ChatUsage = {
       input: 100,
