@@ -153,9 +153,11 @@ describe('edit-diagnostics', () => {
       line: 2,
     })
 
-    expect(
-      repairIndentation('  const x = 1\n', '      const x = 1', '      const x = 2'),
-    ).toEqual({ oldText: '  const x = 1', newText: '  const x = 2', line: 1 })
+    expect(repairIndentation('  const x = 1\n', '      const x = 1', '      const x = 2')).toEqual({
+      oldText: '  const x = 1',
+      newText: '  const x = 2',
+      line: 1,
+    })
   })
 
   it('leaves ambiguous matches and incompatible whitespace to the diagnostics', () => {
@@ -339,7 +341,11 @@ describe('pilot file tools', () => {
 
   it('attaches indentation and closest-match diagnostics when edit cannot find oldText', async () => {
     const file = join(dir, 'indent.ts')
-    writeFileSync(file, 'function a() {\n    const x = 1\n}\nfunction b() {\n   const x = 1\n}\n', 'utf-8')
+    writeFileSync(
+      file,
+      'function a() {\n    const x = 1\n}\nfunction b() {\n   const x = 1\n}\n',
+      'utf-8',
+    )
 
     const edit = createPilotEditTool(dir)
     const indented = await edit
@@ -347,7 +353,10 @@ describe('pilot file tools', () => {
         path: file,
         edits: [{ oldText: '      const x = 1', newText: '  const x = 2' }],
       })
-      .then(() => '', (error: Error) => error.message)
+      .then(
+        () => '',
+        (error: Error) => error.message,
+      )
 
     expect(indented).toMatch(/different indentation at line\(s\) 2, 5/)
     expect(indented).toContain('line 2: file has 4 spaces, oldText has 6 spaces')

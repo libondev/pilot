@@ -304,6 +304,20 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
   }
 }
 
+/**
+ * Whether a call of this tool may run again after a crash: only read-only tools say so. Everything
+ * else, MCP tools and unknown names included, may have changed something before the process died.
+ */
+export const toolReplayOf = (name: string): 'safe' | 'unsafe' => {
+  if (name === toolSearchName) {
+    return 'safe'
+  }
+
+  const module = toolModules().find((entry) => entry.name === name)
+
+  return module?.replay === 'safe' ? 'safe' : 'unsafe'
+}
+
 /** A host for the callers that only need declarations: nothing may ask or notify through it. */
 const declarationHost = (roots: readonly NamedRoot[]): ToolHost => ({
   cwd: roots[0]?.path ?? process.cwd(),
@@ -315,6 +329,34 @@ const declarationHost = (roots: readonly NamedRoot[]): ToolHost => ({
   },
   setTodos: () => undefined,
 })
+
+/** Whether a tool can run in this conversation (directly declared or loadable via `tool_search`). */
+export const isToolReachable = (
+  name: string,
+  options: {
+    frozen?: readonly string[]
+    modes?: Record<string, ToolMode>
+    allow?: readonly string[] | null
+  } = {},
+): boolean => {
+  const module = toolModules().find((entry) => entry.name === name)
+
+  if (!module) {
+    return false
+  }
+
+  const toggles = options.modes ?? readToolSettings().toggles
+
+  if (!toolAllowed(module, options.allow) || modeOf(module, toggles) === 'off') {
+    return false
+  }
+
+  if (options.frozen) {
+    return options.frozen.includes(name) || options.frozen.includes(toolSearchName)
+  }
+
+  return true
+}
 
 /**
  * The declarations alone, for the token estimate of a conversation that is not running. Building a

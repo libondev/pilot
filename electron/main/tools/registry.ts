@@ -11,6 +11,7 @@ import { findModule } from './find.js'
 import { generateImageModule } from './generate-image.js'
 import { pilotConfigModule } from './pilot-config.js'
 import { pilotUiModule } from './pilot-ui.js'
+import { readSessionModule } from './read-session.js'
 import { todoListModule } from './todo-list.js'
 import { webFetchModule } from './web-fetch.js'
 import { webSearchModule } from './web-search.js'
@@ -36,6 +37,7 @@ const builtinToolModules: readonly ToolModule[] = [
   exploreModule,
   workerModule,
   advisorModule,
+  readSessionModule,
   generateImageModule,
 ]
 

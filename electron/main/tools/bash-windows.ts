@@ -45,14 +45,19 @@ export const bashToolOptions = (env: () => Record<string, string>): BashToolOpti
   const withCodePage = config !== null && config.commandTransport !== 'stdin'
 
   return {
-    // Otherwise pi probes the disk and PATH again for every command
-    ...(config ? { shellPath: config.shell } : {}),
     ...(withCodePage ? { commandPrefix: codePagePrefix } : {}),
     spawnHook: (ctx) => ({
       ...ctx,
       env: withSystemProxy({ ...ctx.env, ...env() }),
     }),
   }
+}
+
+/** The shell path when Windows bash runs commands through Cygwin (Git Bash, MSYS2, Cygwin). */
+export const windowsBashShellPath = (): string | null => {
+  const config = shellConfig()
+
+  return config && (config.commandTransport ?? 'argv') === 'env' ? config.shell : null
 }
 
 export type BashSpawn = {

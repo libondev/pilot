@@ -46,7 +46,7 @@ const toQuestions = (params: z.infer<typeof askUserSchema>): ChatQuestion[] =>
   }))
 
 /** What the model reads back: one line per question, keyed by the header it chose. */
-const answersText = (questions: ChatQuestion[], answers: ChatAnswers) =>
+export const answersText = (questions: ChatQuestion[], answers: ChatAnswers) =>
   questions
     .map((question) => {
       const answer = answers[question.header]
@@ -75,9 +75,9 @@ export const askUserModule = defineTool({
   group: 'chat',
   guideline: 'When the user has to choose, ask with ask_user instead of assuming an answer.',
   schema: askUserSchema,
-  execute: async (params, host) => {
+  execute: async (params, host, { toolCallId }) => {
     const questions = toQuestions(params)
-    const answers = await host.ask(questions)
+    const answers = await host.ask(questions, toolCallId)
 
     return {
       content: [{ type: 'text', text: answersText(questions, answers) }],

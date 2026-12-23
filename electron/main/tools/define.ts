@@ -62,6 +62,8 @@ type ToolDefinition<TSchema extends z.ZodType> = {
   locked?: boolean
   /** Loaded alongside this tool; see `ToolModule`. */
   loadsWith?: readonly string[]
+  /** See `ToolModule.replay`. */
+  replay?: 'safe' | 'unsafe'
   /** Receives the arguments already parsed against `schema`. */
   execute: (
     params: z.infer<TSchema>,
@@ -79,6 +81,7 @@ export const defineTool = <TSchema extends z.ZodType>(
   locked: definition.locked,
   loadsWith: definition.loadsWith,
   guideline: definition.guideline,
+  ...(definition.replay ? { replay: definition.replay } : {}),
   create: (host) => ({
     name: definition.name,
     label: definition.label,

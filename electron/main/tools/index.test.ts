@@ -15,6 +15,7 @@ const modules = vi.hoisted((): ToolModule[] => {
       name: 'read',
       group: 'chat',
       defaultMode: 'always',
+      replay: 'safe',
       create: () => toolOf('read', 'Read a file') as never,
     },
     {
@@ -30,7 +31,7 @@ vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 vi.mock('../settings-store.js', () => ({ currentSettings: () => ({}) }))
 vi.mock('./registry.js', () => ({ toolModules: () => modules }))
 
-const { resolveTools } = await import('./index.js')
+const { resolveTools, toolReplayOf } = await import('./index.js')
 
 const host = {
   cwd: 'E:/tmp',
@@ -82,5 +83,14 @@ describe('resolveTools', () => {
     expect(next.available.has('mcp_paint')).toBe(true)
     expect(next.names).not.toContain('mcp_paint')
     expect(await search(next, 'paint')).toBe('No matching tools found.')
+  })
+})
+
+describe('toolReplayOf', () => {
+  it('treats only declared read-only tools and tool_search as safe to run again', () => {
+    expect(toolReplayOf('read')).toBe('safe')
+    expect(toolReplayOf('tool_search')).toBe('safe')
+    expect(toolReplayOf('mcp_paint')).toBe('unsafe')
+    expect(toolReplayOf('unknown_tool')).toBe('unsafe')
   })
 })

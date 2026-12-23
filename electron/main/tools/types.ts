@@ -66,7 +66,7 @@ export type ToolHost = {
   resolvePath: (path: string) => ResolvedPath
   roots: readonly NamedRoot[]
   notify: () => void
-  ask: (questions: ChatQuestion[]) => Promise<ChatAnswers>
+  ask: (questions: ChatQuestion[], callId?: string) => Promise<ChatAnswers>
   setTodos: (todos: ChatTodo[]) => void | Promise<void>
   explore?: (prompt: string, signal?: AbortSignal) => Promise<{ text: string; steps: number }>
   work?: (
@@ -93,6 +93,11 @@ export type ToolModule = {
   guideline?: string
   /** One-directional companions loaded automatically alongside this tool. */
   loadsWith?: readonly string[]
+  /**
+   * `safe` means the call only reads: nothing outside this process changed, so a crash may run it
+   * again. Absent (or `unsafe`) means its outcome is unknown after a crash.
+   */
+  replay?: 'safe' | 'unsafe'
   create: (host: ToolHost) => AgentTool<any>
 }
 

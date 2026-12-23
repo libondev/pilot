@@ -66,6 +66,7 @@ export const createToolSearchModule = (source: ToolSearchSource): ToolModule => 
   return {
     name: registered.name,
     group: 'chat',
+    replay: 'safe',
     create: (): AgentTool<any> => ({
       name: registered.name,
       label: registered.label,
