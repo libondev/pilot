@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { SkillRow } from '../../../shared/settings/skills.js'
 import { useMessage } from 'pxd/composables/use-message'
-import { computed, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, shallowRef, watch } from 'vue'
 import ITablerHandFinger from '~icons/tabler/hand-finger'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { useActionError } from '../../composables/settings/use-action-error.js'
@@ -16,7 +16,8 @@ import RemoveConfirm from './RemoveConfirm.vue'
 import RevealButton from './RevealButton.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
-import SkillDownloadModal from './SkillDownloadModal.vue'
+
+const SkillDownloadModal = defineAsyncComponent(() => import('./SkillDownloadModal.vue'))
 
 const { t, te } = useI18n()
 
@@ -44,7 +45,14 @@ watch(refused, (paths) => {
 const rows = shallowRef<SkillRow[]>([])
 const query = shallowRef('')
 const downloading = shallowRef(false)
+const downloadMounted = shallowRef(false)
 const removingSkill = shallowRef<SkillRow | null>(null)
+
+watch(downloading, (visible) => {
+  if (visible) {
+    downloadMounted.value = true
+  }
+})
 
 const workspaces = useSettingsWorkspaces()
 
@@ -363,5 +371,5 @@ const preview = (skill: SkillRow) =>
     </div>
   </SettingsSection>
 
-  <SkillDownloadModal v-model="downloading" @installed="refresh" />
+  <SkillDownloadModal v-if="downloadMounted" v-model="downloading" @installed="refresh" />
 </template>

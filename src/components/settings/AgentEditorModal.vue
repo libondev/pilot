@@ -148,11 +148,15 @@ const prepare = async () => {
   }
 }
 
-watch(open, (value) => {
-  if (value) {
-    void prepare()
-  }
-})
+watch(
+  open,
+  (value) => {
+    if (value) {
+      void prepare()
+    }
+  },
+  { immediate: true },
+)
 
 // A fork can replace the source while the modal is already open; the draft has to follow it
 watch(

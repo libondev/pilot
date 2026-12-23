@@ -41,16 +41,20 @@ const text = shallowRef('')
 const saving = shallowRef(false)
 const error = shallowRef('')
 
-watch(open, (visible) => {
-  if (!visible) {
-    return
-  }
+watch(
+  open,
+  (visible) => {
+    if (!visible) {
+      return
+    }
 
-  const server = props.server
+    const server = props.server
 
-  text.value = server ? JSON.stringify({ [server.id]: server.config }, null, 2) : ''
-  error.value = ''
-})
+    text.value = server ? JSON.stringify({ [server.id]: server.config }, null, 2) : ''
+    error.value = ''
+  },
+  { immediate: true },
+)
 
 const configsOf = (raw: string): { configs: Record<string, McpServerConfig> } | JsonProblem => {
   let value: unknown

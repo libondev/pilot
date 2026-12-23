@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import type { McpServerConfig, McpServerInfo } from '../../../shared/mcp/mcp-schema.js'
 import type { DeepReadonly } from 'vue'
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, shallowRef, watch } from 'vue'
 import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useMcpServers } from '../../composables/use-mcp-servers.js'
 import { errorText } from '../../i18n/errors.js'
-import McpServerEditorModal from './McpServerEditorModal.vue'
 import RemoveButton from './RemoveButton.vue'
 import RemoveConfirm from './RemoveConfirm.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
+
+const McpServerEditorModal = defineAsyncComponent(() => import('./McpServerEditorModal.vue'))
 
 type ServerView = DeepReadonly<McpServerInfo>
 
@@ -26,7 +27,14 @@ const {
 } = useMcpServers()
 
 const editorOpen = shallowRef(false)
+const editorMounted = shallowRef(false)
 const editing = shallowRef<ServerView | null>(null)
+
+watch(editorOpen, (visible) => {
+  if (visible) {
+    editorMounted.value = true
+  }
+})
 
 // The section's own failures: the connection errors belong to the server row that produced them
 const { run: runAction } = useActionError()
@@ -247,6 +255,7 @@ onMounted(() => {
     </div>
 
     <McpServerEditorModal
+      v-if="editorMounted"
       v-model="editorOpen"
       :server="editing"
       :servers="mcpServers"

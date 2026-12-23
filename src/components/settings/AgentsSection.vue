@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AgentRow } from '../../../shared/agents/profile.js'
-import { computed, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, shallowRef, watch } from 'vue'
 import ITablerEye from '~icons/tabler/eye'
 import ITablerFolderOpen from '~icons/tabler/folder-open'
 import ITablerGitFork from '~icons/tabler/git-fork'
@@ -13,11 +13,12 @@ import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
-import AgentEditorModal from './AgentEditorModal.vue'
 import RemoveButton from './RemoveButton.vue'
 import RemoveConfirm from './RemoveConfirm.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
+
+const AgentEditorModal = defineAsyncComponent(() => import('./AgentEditorModal.vue'))
 
 // One row per agent file, grouped by the scope that offers it. The default agent is the global
 // configuration itself: a row here, but with no file and no editor — Tools, Skills and Instructions
@@ -34,8 +35,15 @@ const headingOf = useGroupTitle()
 
 const query = shallowRef('')
 const open = shallowRef(false)
+const editorMounted = shallowRef(false)
 const editing = shallowRef<AgentRow | null>(null)
 const forking = shallowRef<AgentRow | null>(null)
+
+watch(open, (visible) => {
+  if (visible) {
+    editorMounted.value = true
+  }
+})
 
 const searchFieldsOf = (row: AgentRow) => [
   nameOf(row),
@@ -289,6 +297,7 @@ const groups = computed<AgentGroup[]>(() => {
     </div>
 
     <AgentEditorModal
+      v-if="editorMounted"
       v-model:open="open"
       :agent="editing"
       :preset="forking"

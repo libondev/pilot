@@ -1,4 +1,4 @@
-import { onMounted, shallowRef, watch } from 'vue'
+import { onActivated, onMounted, shallowRef, watch } from 'vue'
 import { errorText } from '../../i18n/errors.js'
 
 /**
@@ -21,7 +21,18 @@ export const useSectionRefresh = (deps: () => readonly unknown[], load: () => Pr
     }
   }
 
+  let activatedOnce = false
+
   onMounted(refresh)
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+
+      return
+    }
+
+    void refresh()
+  })
   watch(() => JSON.stringify(deps()), refresh)
 
   return { loading, error, refresh }
