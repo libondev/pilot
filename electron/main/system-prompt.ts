@@ -1,5 +1,6 @@
 import type { AgentScope } from '../../shared/agents/profile.js'
 import type { ChatPromptSkill } from '../../shared/chat/chat.js'
+import type { PromptInputDigests } from '../../shared/chat/prompt-updates.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { InstructionFile } from './instructions.js'
 import type { Toolset } from './tools/types.js'
@@ -17,7 +18,7 @@ import { readWorkspaceConnection } from './workspace/registry.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-const systemPromptVersion = 13
+const systemPromptVersion = 14
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -136,7 +137,7 @@ const contextHint = (model: PromptModel) => {
     [
       `This prompt was built on ${date} for ${label} from ${model.provider}.`,
       'Mention the date, model or provider only when the user asks for one directly; never bring them up unprompted.',
-      'Skills, instructions and tools are a snapshot from when this prompt was built; a change made since then may not be reflected until the user refreshes them.',
+      'Skills, instructions and preferences are a snapshot from when this prompt was built; later changes arrive as <context-update> messages.',
     ].join(' '),
   )
 }
@@ -349,4 +350,63 @@ export const buildSystemPrompt = (input: {
   ]
     .filter(Boolean)
     .join('\n\n')
+}
+
+/** The editable sections of the prompt and the words each one renders. */
+export type PromptSections = {
+  customPrompt: string
+  agent: { name: string; prompt: string } | null
+  instructions: readonly InstructionFile[]
+  skills: string
+}
+
+const digestOf = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
+
+export const promptInputDigests = (sections: PromptSections): PromptInputDigests => ({
+  custom: digestOf(customPromptHint(sections.customPrompt)),
+  agent: digestOf(agentHint(sections.agent)),
+  instructions: digestOf(instructionsHint(sections.instructions)),
+  skills: digestOf(skillsHint(sections.skills)),
+})
+
+const removedHint = (name: string) =>
+  tag(name, 'This section is no longer in effect; ignore its earlier text.')
+
+/**
+ * The positional system message for sections that moved since the frozen prompt was built: only the
+ * changed ones ride along, each under the tag it replaces. Null when the rendered sections all match.
+ */
+export const buildPromptUpdate = (input: {
+  baseline: PromptInputDigests
+  current: PromptInputDigests
+  sections: PromptSections
+}): string | null => {
+  const parts: string[] = []
+
+  if (input.baseline.custom !== input.current.custom) {
+    parts.push(customPromptHint(input.sections.customPrompt) || removedHint('user-instructions'))
+  }
+
+  if (input.baseline.agent !== input.current.agent) {
+    parts.push(agentHint(input.sections.agent) || removedHint('agent-instructions'))
+  }
+
+  if (input.baseline.instructions !== input.current.instructions) {
+    parts.push(instructionsHint(input.sections.instructions) || removedHint('instructions-block'))
+  }
+
+  if (input.baseline.skills !== input.current.skills) {
+    parts.push(skillsHint(input.sections.skills) || removedHint('skills'))
+  }
+
+  if (!parts.length) {
+    return null
+  }
+
+  return [
+    '<context-update>',
+    "Parts of this conversation's system prompt changed since it was built. The sections below replace the earlier ones with the same tags; follow the latest text.",
+    ...parts,
+    '</context-update>',
+  ].join('\n\n')
 }

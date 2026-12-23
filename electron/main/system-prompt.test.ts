@@ -1,7 +1,14 @@
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
+import type { PromptSections } from './system-prompt.js'
 import type { Toolset } from './tools/types.js'
 import { describe, expect, it } from 'vite-plus/test'
-import { buildSystemPrompt, promptSkills, shellPathHint } from './system-prompt.js'
+import {
+  buildPromptUpdate,
+  buildSystemPrompt,
+  promptInputDigests,
+  promptSkills,
+  shellPathHint,
+} from './system-prompt.js'
 
 const baseToolset: Toolset = {
   tools: [],
@@ -120,5 +127,67 @@ describe('buildSystemPrompt', () => {
     expect(text).toContain('grep')
     expect(text).not.toContain('GLOBAL RULE')
     expect(text).not.toContain('IDENTITY RULE')
+  })
+})
+
+describe('prompt updates', () => {
+  const sections = (over: Partial<PromptSections> = {}): PromptSections => ({
+    customPrompt: 'GLOBAL RULE',
+    agent: { name: 'Agent', prompt: 'AGENT BODY' },
+    instructions: [],
+    skills: '',
+    ...over,
+  })
+  const file = { path: 'E:/repo/AGENTS.md', content: 'RULE A', scope: 'workspace' as const }
+
+  it('changes the digest of a section only when its words change', () => {
+    const base = promptInputDigests(sections())
+
+    expect(promptInputDigests(sections())).toEqual(base)
+    expect(promptInputDigests(sections({ instructions: [file] })).instructions).not.toBe(
+      base.instructions,
+    )
+    expect(promptInputDigests(sections({ skills: 'SKILL TEXT' })).skills).not.toBe(base.skills)
+    expect(promptInputDigests(sections({ customPrompt: 'OTHER' })).custom).not.toBe(base.custom)
+    expect(
+      promptInputDigests(sections({ agent: { name: 'Agent', prompt: 'ELSE' } })).agent,
+    ).not.toBe(base.agent)
+  })
+
+  it('carries only the changed sections and nothing when they all match', () => {
+    const same = sections({ instructions: [file] })
+
+    expect(
+      buildPromptUpdate({
+        baseline: promptInputDigests(same),
+        current: promptInputDigests(same),
+        sections: same,
+      }),
+    ).toBeNull()
+
+    const changed = sections({ instructions: [file], skills: 'SKILL TEXT' })
+    const update = buildPromptUpdate({
+      baseline: promptInputDigests(sections()),
+      current: promptInputDigests(changed),
+      sections: changed,
+    })
+
+    expect(update).toContain('<context-update>')
+    expect(update).toContain('RULE A')
+    expect(update).toContain('<skills>\nSKILL TEXT\n</skills>')
+    expect(update).not.toContain('GLOBAL RULE')
+    expect(update).not.toContain('AGENT BODY')
+  })
+
+  it('tells the model when a changed section no longer exists', () => {
+    const current = sections({ customPrompt: '', instructions: [] })
+    const update = buildPromptUpdate({
+      baseline: promptInputDigests(sections()),
+      current: promptInputDigests(current),
+      sections: current,
+    })
+
+    expect(update).toContain('<user-instructions>')
+    expect(update).toContain('no longer in effect')
   })
 })

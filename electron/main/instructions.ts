@@ -10,6 +10,7 @@ import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import type { ConnectionId } from '../../shared/workspace/connections.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { ipcMain } from 'electron'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, posix, sep } from 'node:path'
@@ -347,17 +348,7 @@ export const forgetInstructionAnnouncements = (sessionId: string) => {
  * Deduplicated by real path. Order is the user's list first, then each root's chain weakest to
  * strongest, so a workspace file overrides a global rule by coming later in the prompt.
  */
-export const instructionFiles = async (
-  roots: readonly NamedRoot[],
-  agent?: Agent | null,
-  sessionId?: string,
-): Promise<InstructionFile[]> => {
-  // `isolated` is the agent's portable mode: the body is the whole instruction set, so nothing from the
-  // user's list or a workspace chain reaches the prompt
-  if (agent?.profile.instructionScope === 'isolated') {
-    return []
-  }
-
+const collectInstructions = async (roots: readonly NamedRoot[]): Promise<InstructionFile[]> => {
   const files: InstructionFile[] = []
   const seen = new Set<string>()
 
@@ -398,37 +389,161 @@ export const instructionFiles = async (
     }
   }
 
-  if (sessionId) {
-    const announced = announcedInstructions.get(sessionId) ?? new Set<string>()
+  return files
+}
 
-    announcedInstructions.set(sessionId, announced)
+const announceInstructions = (
+  sessionId: string,
+  roots: readonly NamedRoot[],
+  files: readonly InstructionFile[],
+) => {
+  const announced = announcedInstructions.get(sessionId) ?? new Set<string>()
 
-    for (const file of files) {
-      if (announced.has(file.path)) {
-        continue
+  announcedInstructions.set(sessionId, announced)
+
+  for (const file of files) {
+    if (announced.has(file.path)) {
+      continue
+    }
+
+    announced.add(file.path)
+    emitHookEvent(
+      'InstructionsLoaded',
+      {
+        hook_event_name: 'InstructionsLoaded',
+        load_reason: 'session_start',
+        file_path: file.path,
+        scope: file.scope,
+      },
+      {
+        sessionId,
+        cwd: roots[0]?.path,
+        roots: roots.map((root) => root.path),
+        rootConnectionId: roots[0]?.connectionId,
+      },
+    )
+  }
+}
+
+type InstructionSnapshot = {
+  files: InstructionFile[]
+  fingerprint: string
+  /** What a local walk looked at; equal stats mean the files it found are still the answer. */
+  signature: string
+}
+
+const snapshots = new Map<string, InstructionSnapshot>()
+
+/** A workspace's snapshot is small; the cap keeps a long-lived process from collecting old roots. */
+const snapshotCap = 32
+
+const snapshotKeyOf = (roots: readonly NamedRoot[], entries: readonly { path: string }[]) =>
+  JSON.stringify([
+    roots.map((root) => [root.connectionId ?? '', root.path]),
+    entries.map((entry) => entry.path),
+  ])
+
+/** Every path a local walk reads or finds missing, so one stat each says whether the answer stands. */
+const localCandidatesOf = (roots: readonly NamedRoot[], entries: readonly { path: string }[]) => {
+  const paths = entries.map((entry) => entry.path)
+
+  for (const root of roots) {
+    if (!isLocalConnectionId(root.connectionId)) {
+      continue
+    }
+
+    let current = root.path
+
+    for (;;) {
+      for (const name of contextFileCandidates) {
+        paths.push(join(current, name))
       }
 
-      announced.add(file.path)
-      emitHookEvent(
-        'InstructionsLoaded',
-        {
-          hook_event_name: 'InstructionsLoaded',
-          load_reason: 'session_start',
-          file_path: file.path,
-          scope: file.scope,
-        },
-        {
-          sessionId,
-          cwd: roots[0]?.path,
-          roots: roots.map((root) => root.path),
-          rootConnectionId: roots[0]?.connectionId,
-        },
-      )
+      const parent = dirname(current)
+
+      if (parent === current) {
+        break
+      }
+
+      current = parent
     }
   }
 
-  return files
+  return paths
 }
+
+const localSignatureOf = (paths: readonly string[]) =>
+  paths
+    .map((path) => {
+      try {
+        const stat = statSync(path)
+
+        return `${path}|${stat.mtimeMs}|${stat.size}`
+      } catch {
+        return `${path}|missing`
+      }
+    })
+    .join('\n')
+
+const fingerprintOfFiles = (files: readonly InstructionFile[]) =>
+  createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 16)
+
+/**
+ * The instruction files plus a fingerprint of them. An unchanged local tree costs only stats, never
+ * a read; a remote root is listed each time because its directories cannot be stat'ed from here.
+ */
+export const instructionsSnapshot = async (
+  roots: readonly NamedRoot[],
+  agent?: Agent | null,
+  sessionId?: string,
+): Promise<{ files: InstructionFile[]; fingerprint: string }> => {
+  // `isolated` is the agent's portable mode: the body is the whole instruction set, so nothing from the
+  // user's list or a workspace chain reaches the prompt
+  if (agent?.profile.instructionScope === 'isolated') {
+    return { files: [], fingerprint: fingerprintOfFiles([]) }
+  }
+
+  const entries = instructionEntries().filter((entry) => entry.enabled)
+  const remote = roots.some((root) => !isLocalConnectionId(root.connectionId))
+  let snapshot: InstructionSnapshot | undefined
+
+  if (!remote) {
+    const key = snapshotKeyOf(roots, entries)
+    const candidates = localCandidatesOf(roots, entries)
+    const cached = snapshots.get(key)
+
+    if (cached && cached.signature === localSignatureOf(candidates)) {
+      snapshot = cached
+    } else {
+      // Taken before the read, so a file edited mid-read fails the next validation and is re-read
+      const signature = localSignatureOf(candidates)
+      const files = await collectInstructions(roots)
+
+      snapshot = { files, signature, fingerprint: fingerprintOfFiles(files) }
+      if (snapshots.size >= snapshotCap) {
+        snapshots.clear()
+      }
+
+      snapshots.set(key, snapshot)
+    }
+  } else {
+    const files = await collectInstructions(roots)
+
+    snapshot = { files, signature: '', fingerprint: fingerprintOfFiles(files) }
+  }
+
+  if (sessionId) {
+    announceInstructions(sessionId, roots, snapshot.files)
+  }
+
+  return { files: snapshot.files, fingerprint: snapshot.fingerprint }
+}
+
+export const instructionFiles = async (
+  roots: readonly NamedRoot[],
+  agent?: Agent | null,
+  sessionId?: string,
+): Promise<InstructionFile[]> => (await instructionsSnapshot(roots, agent, sessionId)).files
 
 /**
  * One workspace's chain, weakest first. Dedup mirrors `instructionFiles`, so a file the user listed

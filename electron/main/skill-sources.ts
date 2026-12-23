@@ -12,7 +12,7 @@ import { workspaceBackend } from './workspace/registry.js'
 
 /**
  * Every folder skills are read from, and what one of them offered. `/name`, the model's catalog and
- * the settings page all read this list, so a name resolves to one file everywhere.
+ * the settings page all read this list, so a name resolves to one file per context.
  */
 
 /** One skill folder's skill, once every folder has been read. */
@@ -35,7 +35,7 @@ export type ResolvedSkill = {
   connectionId?: ConnectionId
 }
 
-/** One folder to read, nearest first; the first folder to offer a name owns it. */
+/** One folder to read, nearest first within its context; the first folder to offer a name owns it. */
 export type SkillSource = {
   path: string
   connectionId?: ConnectionId
@@ -280,49 +280,68 @@ const remoteSkillList = async (
   return result.items.map((item) => item.skill)
 }
 
-/** Async discovery used by prompts and settings: each folder is read through its own connection. */
+/**
+ * Async discovery used by prompts and settings: each folder is read through its own connection.
+ * Contexts resolve independently, so a workspace's skill never shadows another workspace's; a row
+ * shared between contexts stays marked shadowed only when every context hides it.
+ */
 export const resolvedSkillsAsync = async (
-  sources: readonly SkillSource[],
+  contexts: readonly (readonly SkillSource[])[],
 ): Promise<ResolvedSkill[]> => {
   const rows: ResolvedSkill[] = []
-  const winners = new Map<string, string>()
-  const seenPaths = new Set<string>()
+  const byKey = new Map<string, ResolvedSkill>()
 
-  for (const source of sources) {
-    const connectionId = source.connectionId ?? localConnectionId
-    const local = isLocalConnectionId(connectionId)
-    let skills: RawSkill[]
+  for (const sources of contexts) {
+    const winners = new Map<string, string>()
 
-    if (local) {
-      if (!existsSync(source.path)) {
-        continue
+    for (const source of sources) {
+      const connectionId = source.connectionId ?? localConnectionId
+      const local = isLocalConnectionId(connectionId)
+      let skills: RawSkill[]
+
+      if (local) {
+        if (!existsSync(source.path)) {
+          continue
+        }
+
+        skills = readFolder(source.path).map((skill) => ({
+          name: skill.name,
+          description: skill.description,
+          filePath: skill.filePath,
+          baseDir: skill.baseDir,
+          disableModelInvocation: skill.disableModelInvocation,
+        }))
+      } else {
+        skills = await remoteSkillList(connectionId, source.path)
       }
 
-      skills = readFolder(source.path).map((skill) => ({
-        name: skill.name,
-        description: skill.description,
-        filePath: skill.filePath,
-        baseDir: skill.baseDir,
-        disableModelInvocation: skill.disableModelInvocation,
-      }))
-    } else {
-      skills = await remoteSkillList(connectionId, source.path)
-    }
+      const root = normalizeConnectionPath(connectionId, source.path)
 
-    const root = normalizeConnectionPath(connectionId, source.path)
+      for (const skill of skills) {
+        const path = normalizeConnectionPath(connectionId, skill.filePath)
+        const winner = winners.get(skill.name)
 
-    for (const skill of skills) {
-      const path = normalizeConnectionPath(connectionId, skill.filePath)
-      const winner = winners.get(skill.name)
+        if (winner === path) {
+          continue
+        }
 
-      if (winner === path || seenPaths.has(`${skill.name}\u0000${path}`)) {
-        continue
-      }
+        if (winner === undefined) {
+          winners.set(skill.name, path)
+        }
 
-      seenPaths.add(`${skill.name}\u0000${path}`)
+        const key = `${skill.name}\u0000${path}`
+        const existing = byKey.get(key)
 
-      rows.push(
-        resolvedRow(
+        if (existing) {
+          // Effective in any one context means it is not dead everywhere
+          if (winner === undefined) {
+            delete existing.shadowedBy
+          }
+
+          continue
+        }
+
+        const row = resolvedRow(
           skill,
           source,
           connectionId,
@@ -330,11 +349,10 @@ export const resolvedSkillsAsync = async (
           normalizeConnectionPath(connectionId, skill.baseDir),
           root,
           winner,
-        ),
-      )
+        )
 
-      if (winner === undefined) {
-        winners.set(skill.name, path)
+        byKey.set(key, row)
+        rows.push(row)
       }
     }
   }

@@ -4,7 +4,6 @@ import type { SkillRow } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import type { ConnectionId } from '../../shared/workspace/connections.js'
 import type { SkillSource } from './skill-sources.js'
-import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { ipcMain, shell } from 'electron'
 import { existsSync } from 'node:fs'
 import { sep } from 'node:path'
@@ -116,7 +115,7 @@ export const skillsHint = async (
     })),
   )
   const chosen = agent?.profile.skillScope === 'isolated' ? new Set(agent.profile.skillNames) : null
-  const list = (await resolvedSkillsAsync(sources)).filter(
+  const list = (await resolvedSkillsAsync([sources])).filter(
     (skill) =>
       skill.shadowedBy === undefined &&
       !skill.disableModelInvocation &&
@@ -126,32 +125,24 @@ export const skillsHint = async (
   return list.length ? skillsPrompt(list) : ''
 }
 
-/**
- * How much of the prompt the block costs. A frozen prompt is replayed without rebuilding it, so the
- * estimate is taken again wherever it is split apart.
- */
-export const estimateSkillsTokens = async (
-  roots: readonly NamedRoot[],
-  agent?: Agent | null,
-): Promise<number> => {
-  try {
-    return estimateTextTokens(await skillsHint(roots, agent))
-  } catch {
-    return 0
-  }
+// Each workspace resolves its own chain: its folders, then the ones every workspace reads. A name in
+// one workspace never hides another workspace's copy, only a farther folder in the same chain.
+const listedSkills = async (workspaces: readonly SettingsWorkspace[]) => {
+  const contexts = workspaces.length
+    ? workspaces.map((workspace) =>
+        skillSources(
+          workspaceSources([workspace], (root) =>
+            joinLocationPath(root.connectionId, root.path, '.agents', 'skills'),
+          ),
+        ),
+      )
+    : [skillSources([])]
+
+  return resolvedSkillsAsync(contexts)
 }
 
-const listedSkills = async (workspaces: readonly SettingsWorkspace[]) =>
-  resolvedSkillsAsync(
-    skillSources(
-      workspaceSources(workspaces, (root) =>
-        joinLocationPath(root.connectionId, root.path, '.agents', 'skills'),
-      ),
-    ),
-  )
-
 /**
- * Every skill those workspaces offer, one row each, nearest first: a name another folder already
+ * Every skill those workspaces offer, one row each: a name a nearer folder in the same workspace
  * claims stays listed but carries `shadowedBy`, so the page can say which file `/name` really reads.
  * Read on request only, so no directory is walked before it is needed.
  */
