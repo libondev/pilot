@@ -25,9 +25,9 @@
     'Noto Sans CJK SC', 'Noto Sans SC', 'Source Han Sans SC', 'WenQuanYi Micro Hei',
     'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', Arial, sans-serif;
   --font-mono:
-    var(--font-user-mono, 'Berkeley Mono Variable'), 'Berkeley Mono', 'MonoLisa', 'Geist Mono',
-    'JetBrains Mono', 'Input Mono', 'Fira Code', Menlo, Consolas, 'Courier New', 'Mono CJK',
-    ui-monospace, monospace;
+    var(--font-user-mono, 'OpenMono Nerd'), 'Berkeley Mono Variable', 'Berkeley Mono', 'MonoLisa',
+    'Geist Mono', 'JetBrains Mono', 'Input Mono', 'Fira Code', Menlo, Consolas, 'Courier New',
+    'Mono CJK', ui-monospace, monospace;
 
   scrollbar-color: var(--color-gray-500) transparent;
   font-family: var(--font-sans);
@@ -49,4 +49,20 @@ pre,
 .app-content,
 .pxd-message {
   zoom: var(--app-zoom, 1);
+}
+
+.pxd-disclosure--trigger {
+  min-height: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pxd-disclosure[open] .pxd-disclosure--trigger.sticky::before {
+  content: '';
+  position: absolute;
+  top: -0.5rem;
+  left: -0.5rem;
+  width: 58rem;
+  height: calc(100% + 0.75rem);
+  z-index: -1;
+  background-color: var(--color-background-100);
 }

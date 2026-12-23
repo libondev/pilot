@@ -12,6 +12,5 @@ export const asyncView = (loader: AsyncViewLoader) =>
     loader,
     loadingComponent: AsyncViewLoading,
     errorComponent: AsyncViewError,
-    // Chunk loads are usually short, but a blank frame in between still looks broken
-    delay: 0,
+    delay: 200,
   })

@@ -380,6 +380,7 @@ const openTarget = async () => {
   <PModal
     v-model="visible"
     width="520px"
+    content-class="h-32!"
     :heading="t('chat.codespace.title')"
     :aria-label="t('chat.codespace.title')"
     :close-on-outside-click="false"

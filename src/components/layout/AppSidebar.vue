@@ -758,7 +758,6 @@ const confirmMenu = () => {
           icon-only
           size="xs"
           variant="ghost"
-          class="text-gray-900"
           :title="t('chat.addWorkspace')"
           :aria-label="t('chat.addWorkspace')"
         >
@@ -772,7 +771,6 @@ const confirmMenu = () => {
         variant="ghost"
         data-press-ok
         v-model="showArchived"
-        :class="{ 'text-gray-900': !showArchived }"
         :aria-pressed="showArchived"
         :aria-label="t('chat.showArchived')"
         :title="t('chat.showArchived')"
@@ -806,13 +804,15 @@ const confirmMenu = () => {
             <template v-if="containerKindOf(node.value) === 'group'">
               <ITablerUsersGroup class="mbs-0.5" />
             </template>
+            <template v-else-if="isRemoteContainerOf(node.value)">
+              <ITablerTerminal2 class="-mbs-px" />
+            </template>
             <template v-else-if="containerKindOf(node.value) === 'workspace'">
-              <ITablerStackPlus v-if="expanded" class="mbs-0.5" />
-              <ITablerStackMinus v-else class="mbs-0.5" />
+              <ITablerStackPlus v-if="expanded" class="mbs-px" />
+              <ITablerStackMinus v-else class="mbs-px" />
             </template>
             <template v-else>
-              <ITablerTerminal2 v-if="isRemoteContainerOf(node.value)" class="-mbs-px" />
-              <ITablerFolderOpen v-else-if="expanded" class="mbs-0.5" />
+              <ITablerFolderOpen v-if="expanded" class="mbs-0.5" />
               <ITablerFolder v-else class="mbs-0.5" />
             </template>
           </template>
@@ -822,7 +822,7 @@ const confirmMenu = () => {
             :is="statusMarkOf(node.value)?.icon"
             :class="statusMarkOf(node.value)?.class"
             :title="statusTitleOf(node.value)"
-            class="size-em mbs-0.5"
+            class="size-em"
           />
         </template>
 
