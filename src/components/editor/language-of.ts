@@ -24,7 +24,7 @@ const LANGUAGES: Record<string, LanguageName> = {
   toml: 'toml',
   ts: 'typescript',
   tsx: 'tsx',
-  vue: 'html',
+  vue: 'vue',
   yaml: 'yaml',
   yml: 'yaml',
   zsh: 'shell',

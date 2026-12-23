@@ -11,7 +11,6 @@ import {
 } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import {
-  HighlightStyle,
   bracketMatching,
   codeFolding,
   foldGutter,
@@ -33,11 +32,11 @@ import {
   placeholder as Placeholder,
   tooltips,
 } from '@codemirror/view'
-import { tags } from '@lezer/highlight'
+import { useResizeObserver } from 'pxd/composables/use-resize-observer'
 import { isNil } from 'pxd/utils/is'
 import { onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
+import { highlightStyle, highlightedLinesEffect, lineHighlight } from './highlight.js'
 import { languages } from './languages.js'
-import { highlightedLinesEffect, lineHighlight } from './line-highlight.js'
 
 const model = defineModel<string>({ required: true })
 
@@ -62,7 +61,6 @@ const emit = defineEmits<{ submit: [] }>()
 
 const { t } = useI18n()
 
-// The search panel ships English strings, which would otherwise sit untranslated in a localized UI
 const phrases = (): Extension =>
   EditorState.phrases.of({
     Find: t('editor.search.find'),
@@ -78,50 +76,83 @@ const phrases = (): Extension =>
     close: t('editor.search.close'),
   })
 
-const highlightStyle = HighlightStyle.define([
-  { tag: tags.propertyName, color: 'var(--color-blue-900)' },
-  { tag: tags.string, color: 'var(--color-green-900)' },
-  { tag: tags.number, color: 'var(--color-amber-900)' },
-  { tag: tags.bool, color: 'var(--color-teal-900)' },
-  { tag: tags.null, color: 'var(--color-purple-900)' },
-  { tag: tags.comment, color: 'var(--color-foreground-secondary)' },
-  {
-    tag: [tags.brace, tags.squareBracket, tags.separator, tags.punctuation],
-    color: 'var(--color-foreground-secondary)',
-  },
-  { tag: tags.keyword, color: 'var(--color-red-900)' },
-  { tag: tags.typeName, color: 'var(--color-purple-900)' },
-  { tag: tags.className, color: 'var(--color-purple-900)' },
-  {
-    tag: [tags.function(tags.variableName), tags.function(tags.propertyName)],
-    color: 'var(--color-blue-900)',
-  },
-  { tag: tags.tagName, color: 'var(--color-red-900)' },
-  { tag: tags.attributeName, color: 'var(--color-amber-900)' },
-  { tag: tags.operator, color: 'var(--color-foreground-secondary)' },
-  { tag: tags.heading, color: 'var(--color-foreground)', fontWeight: '600' },
-  { tag: tags.strong, fontWeight: '600' },
-  { tag: tags.emphasis, fontStyle: 'italic' },
-  { tag: tags.strikethrough, textDecoration: 'line-through' },
-  { tag: tags.quote, color: 'var(--color-foreground-secondary)', fontStyle: 'italic' },
-  { tag: tags.contentSeparator, color: 'var(--color-foreground-secondary)' },
-  { tag: tags.processingInstruction, color: 'var(--color-foreground-secondary)' },
-  { tag: tags.labelName, color: 'var(--color-amber-900)' },
-  { tag: [tags.link, tags.url], color: 'var(--color-blue-900)', textDecoration: 'underline' },
-  { tag: tags.monospace, color: 'var(--color-green-900)' },
-  { tag: tags.escape, color: 'var(--color-amber-900)' },
-  { tag: tags.character, color: 'var(--color-amber-900)' },
-  { tag: tags.inserted, color: 'var(--color-green-900)' },
-  { tag: tags.deleted, color: 'var(--color-red-900)' },
-  { tag: tags.invalid, color: 'var(--color-red-900)' },
-])
-
 const host = shallowRef<HTMLElement>()
 const editable = new Compartment()
 const presentation = new Compartment()
 const languageCompartment = new Compartment()
 
 let view: EditorView | undefined
+let lastHostSize: { width: number; height: number } | undefined
+let resizeTimer: ReturnType<typeof setTimeout> | undefined
+/** The line kept in place across a resize; merge widgets' height estimates can drift the anchor. */
+let resizeAnchor: { pos: number; delta: number } | undefined
+
+const clearResizeAnchor = () => {
+  if (resizeTimer !== undefined) {
+    clearTimeout(resizeTimer)
+    resizeTimer = undefined
+  }
+
+  resizeAnchor = undefined
+}
+
+const restoreResizeAnchor = (target: EditorView) => {
+  if (!resizeAnchor) {
+    return
+  }
+
+  const scroller = target.scrollDOM
+  const top = target.lineBlockAt(resizeAnchor.pos).top - resizeAnchor.delta
+
+  if (Math.abs(scroller.scrollTop - top) > 0.5) {
+    scroller.scrollTop = top
+  }
+}
+
+// CodeMirror throttles resize measures; re-measure each size and hold the top line while a drag
+// reflows wrapped merge chunks.
+useResizeObserver(host, (items) => {
+  const entry = items.at(-1)?.entry
+  const target = view
+
+  if (!entry || !target) {
+    return
+  }
+
+  const { width, height } = entry.contentRect
+
+  if (!lastHostSize) {
+    lastHostSize = { width, height }
+    target.requestMeasure()
+
+    return
+  }
+
+  if (lastHostSize.width === width && lastHostSize.height === height) {
+    return
+  }
+
+  lastHostSize = { width, height }
+
+  const scroller = target.scrollDOM
+  const atBottom = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 4
+
+  if (!resizeAnchor && !atBottom && scroller.scrollHeight > scroller.clientHeight + 1) {
+    const block = target.lineBlockAtHeight(scroller.scrollTop)
+    resizeAnchor = { pos: block.from, delta: block.top - scroller.scrollTop }
+  }
+
+  if (resizeTimer !== undefined) {
+    clearTimeout(resizeTimer)
+  }
+
+  resizeTimer = setTimeout(() => {
+    resizeAnchor = undefined
+    resizeTimer = undefined
+  }, 120)
+
+  target.requestMeasure()
+})
 
 // `EditorState.readOnly` refuses changes while Ctrl+A and Ctrl+C keep working; `editable: false`
 // would take focus and selection with it, and a preview nobody can select is a picture of the file.
@@ -221,11 +252,30 @@ const extensionsOf = (): Extension[] => [
     ...historyKeymap,
     indentWithTab,
   ]),
-  EditorView.domEventHandlers({ paste: onPaste }),
+  EditorView.domEventHandlers({
+    paste: onPaste,
+    mousedown: () => {
+      clearResizeAnchor()
+
+      return false
+    },
+    wheel: () => {
+      clearResizeAnchor()
+
+      return false
+    },
+    touchstart: () => {
+      clearResizeAnchor()
+
+      return false
+    },
+  }),
   EditorView.updateListener.of((update) => {
     if (update.docChanged) {
       model.value = update.state.doc.toString()
     }
+
+    restoreResizeAnchor(update.view)
   }),
 ]
 
@@ -260,6 +310,30 @@ watch(
   { deep: true },
 )
 
+// The transition rule has to outlive the decoration so removing it can fade back to transparent.
+const highlighting = shallowRef(false)
+let highlightOffTimer: ReturnType<typeof setTimeout> | undefined
+
+watch(
+  () => props.highlightedLines?.length,
+  (count) => {
+    clearTimeout(highlightOffTimer)
+
+    if (count) {
+      highlighting.value = true
+
+      return
+    }
+
+    highlightOffTimer = setTimeout(() => {
+      highlighting.value = false
+    }, 200)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => clearTimeout(highlightOffTimer))
+
 const reveal = () => {
   const line = props.revealLine
 
@@ -293,32 +367,28 @@ onMounted(() => {
     view.focus()
   }
 
-  // A lazily imported parser lands a moment after the first paint; the sync ones resolve at once
   void Promise.resolve(languages[props.language ?? 'json']()).then((loaded) => {
     view?.dispatch({ effects: languageCompartment.reconfigure(loaded) })
   })
 })
 
 onBeforeUnmount(() => {
+  clearResizeAnchor()
   view?.destroy()
   view = undefined
 })
 </script>
 
 <template>
-  <div ref="host" class="code-editor h-full" :data-readonly="readonly || undefined" />
+  <div
+    ref="host"
+    class="code-editor h-full"
+    :data-readonly="readonly || undefined"
+    :data-highlighted="highlighting || undefined"
+  />
 </template>
 
 <style>
-@media (min-width: 40rem) {
-  .pxd-modal:has(.code-editor):is(
-      .pxd-transition--modal-enter-from,
-      .pxd-transition--modal-leave-to
-    ) {
-    transform: none;
-  }
-}
-
 .code-editor .pxd-editor {
   height: 100%;
   font-size: 0.875rem;
@@ -350,7 +420,12 @@ onBeforeUnmount(() => {
 }
 
 .code-editor .pxd-editor .cm-line {
-  padding: 0 12px;
+  padding: 0 12px 0 9px;
+  border-left: 3px solid transparent;
+}
+
+.code-editor[data-highlighted] .pxd-editor .cm-line {
+  transition: background-color 0.2s ease-out;
 }
 
 .code-editor .pxd-editor .cm-placeholder {
@@ -358,6 +433,7 @@ onBeforeUnmount(() => {
 }
 
 .code-editor .pxd-editor .cm-gutters {
+  width: 4rem;
   min-width: 4rem;
   flex-shrink: 0;
   background-color: var(--color-background-100) !important;
@@ -365,13 +441,16 @@ onBeforeUnmount(() => {
   color: var(--color-foreground-secondary);
 }
 
+.code-editor .pxd-editor .cm-gutter.cm-changeGutter {
+  display: none !important;
+}
+
 .code-editor .pxd-editor .cm-lineNumbers {
   flex: 1;
 }
 
 .code-editor .pxd-editor .cm-highlightedLine {
-  background-color: color-mix(in lab, var(--color-primary) 14%, transparent);
-  box-shadow: inset 2px 0 0 var(--color-primary);
+  background-color: var(--color-amber-300);
 }
 
 .code-editor .pxd-editor .cm-activeLine {
