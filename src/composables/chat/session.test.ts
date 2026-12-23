@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatPart, ChatSessionState } from '../../../shared/chat/chat.js'
+import { Node, parseHTML } from 'linkedom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { createChatSession } from './session.js'
 
@@ -15,9 +16,9 @@ const h = vi.hoisted(() => {
     if (key === 'draftIds') {
       settings.value.draftIds = value as Record<string, string>
     } else if (key === 'chatModel') {
-      settings.value.chatModel = String(value ?? '')
+      settings.value.chatModel = typeof value === 'string' ? value : ''
     } else if (key === 'chatAgent') {
-      settings.value.chatAgent = String(value ?? '')
+      settings.value.chatAgent = typeof value === 'string' ? value : ''
     } else if (key === 'chatEfforts') {
       settings.value.chatEfforts = value as Record<string, string>
     }
@@ -35,17 +36,21 @@ const h = vi.hoisted(() => {
     start: vi.fn(),
     send: vi.fn(),
     enqueue: vi.fn(),
-    interject: vi.fn(),
+    steer: vi.fn(),
     abort: vi.fn(),
     editResend: vi.fn(),
     markRead: vi.fn(),
     earlier: vi.fn(),
   }
+  const files = { mention: vi.fn() }
+  const log = { error: vi.fn() }
 
-  return { api, ensureImage, settings, setSetting, requestError }
+  return { api, files, log, ensureImage, settings, setSetting, requestError }
 })
 
-vi.mock('../../ipc/electron-api.js', () => ({ electronApi: { chat: h.api } }))
+vi.mock('../../ipc/electron-api.js', () => ({
+  electronApi: { chat: h.api, files: h.files, log: h.log },
+}))
 vi.mock('../use-app-settings.js', () => ({ appSettings: h.settings, setSetting: h.setSetting }))
 vi.mock('../../i18n/errors.js', () => ({ errorText: String }))
 vi.mock('./state.js', () => ({ rememberLastChat: vi.fn(), requestError: h.requestError }))
@@ -132,6 +137,15 @@ const stubDocument = () => {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   })
+  vi.stubGlobal('Node', Node)
+  vi.stubGlobal(
+    'DOMParser',
+    class {
+      parseFromString(html: string) {
+        return { body: parseHTML(`<html>${html}</html>`).document.body }
+      }
+    },
+  )
 }
 
 beforeEach(() => {
@@ -163,8 +177,8 @@ beforeEach(() => {
   h.api.send.mockImplementation(async () => null)
   h.api.enqueue.mockReset()
   h.api.enqueue.mockImplementation(async () => undefined)
-  h.api.interject.mockReset()
-  h.api.interject.mockImplementation(async () => false)
+  h.api.steer.mockReset()
+  h.api.steer.mockImplementation(async () => false)
   h.api.abort.mockReset()
   h.api.abort.mockImplementation(async () => true)
   h.api.editResend.mockReset()
@@ -173,12 +187,32 @@ beforeEach(() => {
   h.api.markRead.mockImplementation(async () => undefined)
   h.api.earlier.mockReset()
   h.api.earlier.mockImplementation(async () => ({ messages: [], hasEarlier: false }))
+  h.files.mention.mockReset()
+  h.log.error.mockReset()
   h.setSetting.mockClear()
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
+})
+
+it('appends resolved file mentions to the composer and requests focus', async () => {
+  stubDocument()
+  const chat = createChatSession()
+  await chat.open('draft')
+  chat.setComposer('check', 'check')
+  h.files.mention.mockResolvedValue(['/workspace/src/app.ts'])
+  const focus = chat.composerFocus.value
+
+  expect(await chat.addMentions(['/workspace/src/app.ts'], 'wsl-1')).toBe(true)
+  expect(h.files.mention).toHaveBeenCalledWith(['/workspace/src/app.ts'], 'wsl-1')
+  expect(chat.composerHtml.value).toBe(
+    'check <mention key="/workspace/src/app.ts">/workspace/src/app.ts</mention>',
+  )
+  expect(chat.composerFocus.value).toBe(focus + 1)
+
+  chat.release()
 })
 
 it('keeps the latest agent and model when typing has queued a draft save', async () => {
@@ -368,6 +402,7 @@ describe('draft saving and sending', () => {
       'hello',
       [],
       undefined,
+      undefined,
     )
 
     vi.advanceTimersByTime(500)
@@ -394,25 +429,27 @@ describe('draft saving and sending', () => {
     chat.release()
   })
 
-  it('queues prompts while streaming and skips interjecting while a thought stop is pending', async () => {
+  it('queues prompts while streaming and steers on demand unless a thought stop is pending', async () => {
     stubDocument()
     h.api.get.mockResolvedValueOnce(sessionState('s1', { streaming: true }))
-    h.api.interject.mockResolvedValueOnce(true)
 
     const chat = createChatSession()
     await chat.open('s1')
 
     await chat.send('queued')
-    expect(h.api.enqueue).toHaveBeenCalledWith('s1', 'queued', [], undefined)
-    expect(h.api.interject).not.toHaveBeenCalled()
+    expect(h.api.enqueue).toHaveBeenCalledWith('s1', 'queued', [], undefined, undefined)
+    expect(h.api.steer).not.toHaveBeenCalled()
 
     await chat.send('urgent', '', { immediate: true })
-    expect(h.api.interject).toHaveBeenCalledWith('s1', 'urgent', [], undefined)
+    expect(h.api.steer).toHaveBeenCalledWith('s1', 'urgent', [], undefined, undefined)
+    expect(chat.waitingForThought.value).toBe(false)
+
+    await chat.abort('afterThinking')
     expect(chat.waitingForThought.value).toBe(true)
 
     await chat.send('still queued', '', { immediate: true })
-    expect(h.api.enqueue).toHaveBeenLastCalledWith('s1', 'still queued', [], undefined)
-    expect(h.api.interject).toHaveBeenCalledTimes(1)
+    expect(h.api.enqueue).toHaveBeenLastCalledWith('s1', 'still queued', [], undefined, undefined)
+    expect(h.api.steer).toHaveBeenCalledTimes(1)
     chat.release()
   })
 
@@ -513,6 +550,7 @@ describe('draft saving and sending', () => {
       'm1',
       'edited',
       [{ mimeType: 'image/png', data: 'bWVzc2FnZQ==' }],
+      undefined,
       undefined,
     )
     expect(chat.editing.value).toBe(false)

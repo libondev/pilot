@@ -41,14 +41,14 @@ const draggedEffort = shallowRef<ChatEffortLevel | null>(null)
 const particlesEffort = ['ultra', 'max']
 
 const effortColors: Record<ChatEffortLevel, string> = {
-  default: 'var(--color-gray-700)',
-  off: 'var(--color-teal-700)',
-  minimal: 'var(--color-amber-700)',
-  low: 'var(--color-green-700)',
-  medium: 'var(--color-blue-700)',
-  high: 'var(--color-purple-700)',
+  default: 'var(--color-gray-800)',
+  off: 'var(--color-gray-800)',
+  minimal: 'var(--color-teal-800)',
+  low: 'var(--color-blue-700)',
+  medium: 'var(--color-purple-700)',
+  high: 'var(--color-pink-800)',
   xhigh: 'var(--color-red-800)',
-  max: 'linear-gradient(90deg, var(--color-teal-700), var(--color-blue-700), var(--color-pink-700), var(--color-red-800), var(--color-amber-700))',
+  max: 'linear-gradient(90deg in oklab, var(--color-blue-700), var(--color-purple-700), var(--color-pink-800), var(--color-red-800))',
 }
 const effortView = computed(() => {
   const levels = sliderLevels.value
@@ -112,7 +112,7 @@ watch(
     <template #suffix>
       <span
         v-if="sliderLevels.length"
-        class="font-medium bg-clip-text text-transparent flex items-center gap-1 capitalize"
+        class="font-medium bg-clip-text text-transparent flex items-center gap-1 tracking-tight capitalize"
         :style="effortView.textStyle"
       >
         {{ effortLabel(effectiveEffort) }}

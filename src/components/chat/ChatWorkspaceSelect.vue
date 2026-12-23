@@ -5,6 +5,7 @@ import { computed, markRaw } from 'vue'
 import ITablerFileCode from '~icons/tabler/file-code'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerMessageCircle from '~icons/tabler/message-circle'
+import ITablerStack2 from '~icons/tabler/stack-2'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerUsersGroup from '~icons/tabler/users-group'
 import { defaultChatContainerId } from '../../../shared/chat/chat.js'
@@ -59,8 +60,17 @@ const prefixIcon = computed(() => {
 
 const disabled = computed(() => !chat.draft.value || chat.streaming.value || chat.switching.value)
 
-const iconOf = (container: ChatContainer) =>
-  isRemoteContainer(container) ? markRaw(ITablerTerminal2) : icons[container.kind]
+const iconOf = (container: ChatContainer) => {
+  if (isRemoteContainer(container)) {
+    return markRaw(ITablerTerminal2)
+  }
+
+  if (container.kind === 'workspace' && container.file === null) {
+    return markRaw(ITablerStack2)
+  }
+
+  return icons[container.kind]
+}
 
 const isDisabled = (container: ChatContainer) =>
   !container.available && !isRemoteContainer(container)

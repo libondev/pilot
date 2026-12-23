@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { ChatPicture as ChatPictureData } from '../../../shared/chat/chat.js'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import { isNil } from 'pxd/utils/is'
 import { computed, shallowRef, watch } from 'vue'
 import ITablerCopy from '~icons/tabler/copy'
 import ITablerDownload from '~icons/tabler/download'
 import ITablerPhotoOff from '~icons/tabler/photo-off'
+import { attachmentSrc } from '../../composables/chat/attachments.js'
 import { useImageViewer } from '../../composables/chat/image-viewer.js'
 import { imageLoader, thumbLoader } from '../../composables/chat/images.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -19,6 +21,9 @@ const props = defineProps<{
   /** Save and copy on hover, for a picture a person keeps. */
   actions?: boolean
   openWith?: () => void
+  /** A local picture read through the main process; takes precedence over `src`. */
+  filePath?: string
+  connectionId?: ConnectionId
 }>()
 
 const { t } = useI18n()
@@ -36,8 +41,37 @@ const failed = shallowRef(false)
 let generation = 0
 let shownIdentity = ''
 
+const settle = async (current: number, request: Promise<string | null | undefined>) => {
+  const value = await request.catch(() => null)
+
+  if (current !== generation) {
+    return
+  }
+
+  if (value) {
+    shown.value = value
+  } else {
+    failed.value = true
+  }
+}
+
 const read = () => {
+  const current = (generation += 1)
+
   failed.value = false
+
+  if (props.filePath) {
+    shownIdentity = ''
+    shown.value = ''
+    void settle(
+      current,
+      Promise.resolve(api?.files.image(props.filePath, props.connectionId)).then((image) =>
+        image ? attachmentSrc(image) : null,
+      ),
+    )
+
+    return
+  }
 
   if (!props.messageId || !props.image) {
     shownIdentity = ''
@@ -46,7 +80,6 @@ const read = () => {
     return
   }
 
-  const current = (generation += 1)
   const identity = `${props.image.id}:${props.layout ?? 'inline'}`
 
   // A fork copies the picture under a new message id; the bytes are the same, so the shown copy
@@ -58,18 +91,7 @@ const read = () => {
 
   const load = thumb.value ? thumbLoader : imageLoader
 
-  void load(props.messageId, props.image)().then(
-    (value) => {
-      if (current === generation) {
-        shown.value = value
-      }
-    },
-    () => {
-      if (current === generation) {
-        failed.value = true
-      }
-    },
-  )
+  void settle(current, load(props.messageId, props.image)())
 }
 
 // Field by field: a run event rebuilds every part object, and a new object alone must not reload
@@ -80,6 +102,8 @@ watch(
     () => props.image?.data,
     () => props.src,
     () => props.layout,
+    () => props.filePath,
+    () => props.connectionId,
   ],
   read,
   { immediate: true },

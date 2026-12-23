@@ -1,4 +1,5 @@
 import type { WorkspaceRoot } from '../../../../shared/chat/chat.js'
+import type { ConnectionId } from '../../../../shared/workspace/connections.js'
 import { nameWorkspaceRoots, rootNamedBy } from '../../../../shared/chat/workspace-labels.js'
 import {
   isAbsolutePath,
@@ -8,6 +9,7 @@ import {
   stripTrailingSeparators,
   toPosixPath,
 } from '../../../../shared/core/path-text.js'
+import { isLocalConnectionId } from '../../../../shared/workspace/connections.js'
 
 /** A scheme names something not on this disk; a drive letter looks like one but is a path. */
 const hasScheme = /^[a-z][\w+.-]*:/i
@@ -109,29 +111,70 @@ export const fileUrlOf = (path: string): string => {
   return `file://${encoded.replaceAll('#', '%23').replaceAll('?', '%3F')}`
 }
 
-/** Anchors a relative path to the root it is labelled with or the primary root; empty for a URL, an
+const remoteConnectionOf = (connectionId?: ConnectionId): ConnectionId | undefined =>
+  connectionId && !isLocalConnectionId(connectionId) ? connectionId : undefined
+
+const matchingPosixRootOf = (
+  path: string,
+  roots: readonly WorkspaceRoot[],
+): WorkspaceRoot | undefined => {
+  let best: WorkspaceRoot | undefined
+
+  for (const root of roots) {
+    if (!root.path.startsWith('/')) {
+      continue
+    }
+
+    const base = stripTrailingSeparators(root.path) || '/'
+    const inside =
+      base === '/' ? path.startsWith('/') : path === base || path.startsWith(`${base}/`)
+
+    if (inside && (!best || base.length > (stripTrailingSeparators(best.path) || '/').length)) {
+      best = root
+    }
+  }
+
+  return best
+}
+
+const posixConnectionOf = (
+  path: string,
+  roots: readonly WorkspaceRoot[],
+): ConnectionId | undefined => {
+  const owner = matchingPosixRootOf(path, roots) ?? roots.find((root) => root.path.startsWith('/'))
+
+  return remoteConnectionOf(owner?.connectionId)
+}
+
+/** Anchors a relative path to the root it is labelled with or the primary root; null for a URL, an
  * anchor or another scheme. */
-const resolvePath = (value: string, roots: readonly WorkspaceRoot[]): string => {
+const resolveTarget = (
+  value: string,
+  roots: readonly WorkspaceRoot[],
+): { path: string; connectionId?: ConnectionId } | null => {
   if (!value || value.startsWith('#') || value.startsWith('//')) {
-    return ''
+    return null
   }
 
   if (isDrivePath(value)) {
-    return normalise(value)
+    return { path: normalise(value) }
   }
 
   if (isUncPath(value)) {
-    return normaliseNetwork(value)
+    return { path: normaliseNetwork(value) }
   }
 
   if (hasScheme.test(value)) {
-    return ''
+    return null
   }
 
   // A leading slash is the filesystem root where the roots are POSIX; on Windows it reads as a path
   // inside the workspace.
   if (isPosixAbsolute.test(value) && roots.some((root) => root.path.startsWith('/'))) {
-    return normalise(value)
+    const path = normalise(value)
+    const connectionId = posixConnectionOf(path, roots)
+
+    return connectionId ? { path, connectionId } : { path }
   }
 
   const path = toPosixPath(value)
@@ -140,7 +183,10 @@ const resolvePath = (value: string, roots: readonly WorkspaceRoot[]): string => 
   )
 
   if (spelledOut) {
-    return normalise(path)
+    const resolved = normalise(path)
+    const connectionId = remoteConnectionOf(spelledOut.connectionId)
+
+    return connectionId ? { path: resolved, connectionId } : { path: resolved }
   }
 
   const named = nameWorkspaceRoots(roots)
@@ -150,27 +196,44 @@ const resolvePath = (value: string, roots: readonly WorkspaceRoot[]): string => 
 
   // Nothing to resolve against: the path is opened as it stands and the panel reports it
   if (!root) {
-    return normalise(path)
+    return { path: normalise(path) }
   }
 
-  return normalise(
+  const resolved = normalise(
     `${stripTrailingSeparators(root.path)}/${labelled ? labelled.rest.join('/') : relative}`,
   )
+  const connectionId = remoteConnectionOf(root.connectionId)
+
+  return connectionId ? { path: resolved, connectionId } : { path: resolved }
 }
 
-export type FileTarget = { path: string } & FileLocation
+export type FileTarget = { path: string; connectionId?: ConnectionId } & FileLocation
 
-const withLocation = (path: string, location: FileLocation): FileTarget =>
-  location.line === undefined
-    ? { path }
-    : location.column === undefined
-      ? { path, line: location.line }
-      : { path, line: location.line, column: location.column }
+const withLocation = (
+  target: { path: string; connectionId?: ConnectionId },
+  location: FileLocation,
+): FileTarget => {
+  const result: FileTarget = { path: target.path }
+
+  if (target.connectionId) {
+    result.connectionId = target.connectionId
+  }
+
+  if (location.line !== undefined) {
+    result.line = location.line
+
+    if (location.column !== undefined) {
+      result.column = location.column
+    }
+  }
+
+  return result
+}
 
 export const linkFilePath = (href: string, roots: readonly WorkspaceRoot[]): string => {
   const { path } = splitLocation(decodeHref(href.trim()))
 
-  return resolvePath(path.replace(strayLeadingSlash, '$1'), roots)
+  return resolveTarget(path.replace(strayLeadingSlash, '$1'), roots)?.path ?? ''
 }
 
 /** Resolves a file link or a `file:` URL to a path without touching the disk. */
@@ -179,12 +242,13 @@ export const fileTargetOf = (href: string, roots: readonly WorkspaceRoot[]): Fil
 
   if (address) {
     const { path, line, column } = splitLocation(address)
+    const connectionId = isPosixAbsolute.test(path) ? posixConnectionOf(path, roots) : undefined
 
-    return withLocation(path, { line, column })
+    return withLocation(connectionId ? { path, connectionId } : { path }, { line, column })
   }
 
   const { path: raw, line, column } = splitLocation(decodeHref(href.trim()))
-  const path = resolvePath(raw.replace(strayLeadingSlash, '$1'), roots)
+  const target = resolveTarget(raw.replace(strayLeadingSlash, '$1'), roots)
 
-  return path ? withLocation(path, { line, column }) : null
+  return target ? withLocation(target, { line, column }) : null
 }

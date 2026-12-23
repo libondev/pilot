@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChatModelRef } from '../../../shared/chat/chat.js'
+import type { ChatModelRef, ChatSessionRef } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
@@ -20,6 +20,7 @@ import ITablerCornerDownLeft from '~icons/tabler/corner-down-left'
 import ITablerFile from '~icons/tabler/file'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerHourglass from '~icons/tabler/hourglass'
+import ITablerMessageCircle from '~icons/tabler/message-circle'
 import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
 import ITablerPlus from '~icons/tabler/plus'
 import ITablerSend from '~icons/tabler/send'
@@ -31,6 +32,7 @@ import {
   chatImageExtensionOf,
   maxChatImages,
   maxChatImagesTotalBytes,
+  maxChatSessionRefs,
   sameModel,
 } from '../../../shared/chat/chat.js'
 import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
@@ -41,7 +43,13 @@ import { isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
 import { modelVisionOf } from '../../composables/chat/catalog.js'
 import { expandComposerText, composerActionOf } from '../../composables/chat/commands.js'
 import { createScopedList } from '../../composables/chat/scoped-list.js'
-import { containerRootsOf } from '../../composables/chat/state.js'
+import {
+  countSessionRefs,
+  extractSessionRefs,
+  searchMentionSessions,
+} from '../../composables/chat/session-mentions.js'
+import { containerById, containerRootsOf, sessions } from '../../composables/chat/state.js'
+import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { usePanesContext } from '../../contexts/panes.js'
@@ -61,11 +69,12 @@ import { filterCommandGroups } from './composer-completion.js'
 
 /** Sending is emitted, not navigated: the URL already names the conversation. */
 const emit = defineEmits<{
-  send: [text: string, html: string, immediate: boolean]
+  send: [text: string, html: string, immediate: boolean, sessionRefs: ChatSessionRef[]]
   cancelEdit: []
 }>()
 
 const { t, te } = useI18n()
+const containerName = useContainerName()
 
 const chat = useChatSessionContext()
 const { browser } = usePanesContext()
@@ -253,6 +262,8 @@ const focus = () => {
   })
 }
 
+watch(chat.composerFocus, () => focus())
+
 const writeComposer = (html: string) => {
   chat.setComposer(mentionHtmlToText(html), html)
 
@@ -390,43 +401,12 @@ watch(
   { immediate: true },
 )
 
-/** In the chip markup pxd parses back into mentions. */
-const mentionHtmlOf = (paths: readonly string[]) =>
-  paths
-    .map((path) => {
-      const chip = document.createElement('mention')
-      chip.setAttribute('key', path)
-      chip.textContent = path
-
-      return chip.outerHTML
-    })
-    .join(' ')
-
-/** A drop has no caret, so this writes the model value; that also survives a re-render. */
-const appendMentions = (paths: readonly string[]) => {
-  if (!paths.length) {
-    return
-  }
-
-  const current = composerHtml.value
-  const separator = current && !/\s$/.test(mentionHtmlToText(current)) ? ' ' : ''
-
-  writeComposer(`${current}${separator}${mentionHtmlOf(paths)}`)
-}
-
-/** A drop is the user's own pick, so no ignore rule filters it here or in the main process. */
 const addDroppedPaths = async (paths: readonly string[]) => {
   if (!paths.length) {
     return
   }
 
-  const resolved = await withApi(
-    (client) => client.files.mention([...paths]),
-    [],
-    (cause) => api?.log.error('files:mention failed', String(cause)),
-  )
-
-  appendMentions(resolved)
+  await chat.addMentions(paths)
 }
 
 const attachImages = async (files: readonly File[]) => {
@@ -613,6 +593,7 @@ const mentionIcons: Record<string, Component> = {
   skill: ITablerBook,
   file: ITablerFile,
   folder: ITablerFolder,
+  session: ITablerMessageCircle,
 }
 
 /** Chips from before kinds existed carry none, so the trigger picks a stand-in. */
@@ -714,7 +695,7 @@ const fileOption = (file: MentionFile, range = ''): ListOption => {
   }
 }
 
-const searchFiles = (query: string, range = ''): Promise<ListOptions> =>
+const searchFiles = (query: string, range = ''): Promise<ListOption[]> =>
   withApi(
     (client) =>
       client.files.search(
@@ -724,6 +705,41 @@ const searchFiles = (query: string, range = ''): Promise<ListOptions> =>
     [],
     (cause) => api?.log.error('files:search failed', String(cause)),
   ).then((rows) => rows.map((row) => fileOption(row, range)))
+
+const sessionOptionsFor = (query: string): ListOption[] =>
+  searchMentionSessions({
+    sessions: sessions.value,
+    containers: containerById.value,
+    currentSessionId: activeChat.value?.session.id,
+    currentContainerId: activeChat.value?.session.containerId,
+    query,
+    untitled: t('chat.untitled'),
+    archivedLabel: t('chat.archived'),
+    containerLabel: containerName,
+  }).map((entry) => ({
+    label: entry.title,
+    value: entry.id,
+    display: entry.title,
+    ...(entry.description ? { description: entry.description } : {}),
+    icon: mentionIcons.session,
+    data: { kind: 'session' },
+  }))
+
+const atOptions = async (query: string, range = ''): Promise<ListOptions> => {
+  const sessionOptions = range ? [] : sessionOptionsFor(query)
+  const fileOptions = await searchFiles(query, range)
+  const groups: ListOptions = []
+
+  if (sessionOptions.length) {
+    groups.push({ type: 'group', label: t('chat.mention.sessions'), options: sessionOptions })
+  }
+
+  if (fileOptions.length) {
+    groups.push({ type: 'group', label: t('chat.mention.files'), options: fileOptions })
+  }
+
+  return groups
+}
 
 const composerHint = computed(() =>
   currentModel.value ? t('chat.hint.placeholder') : t('chat.pickModel'),
@@ -736,7 +752,7 @@ const optionsFor = (trigger: string): ListOptions | Promise<ListOptions> => {
   mentionQuery.value = ''
 
   if (trigger === '@') {
-    return searchFiles('')
+    return atOptions('')
   }
 
   return commandGroups.value
@@ -750,7 +766,7 @@ const filterOptions = (query: string, trigger: string): ListOptions | Promise<Li
     const range = RANGE.exec(query)?.[0] ?? ''
     const search = range ? query.slice(0, query.length - range.length) : query
 
-    return searchFiles(search, range)
+    return atOptions(search, range)
   }
 
   return filterCommandGroups(commandGroups.value, query)
@@ -816,6 +832,10 @@ const segmentsOf = (text: string) => {
   return segments
 }
 
+const sessionRefOver = computed(
+  () => countSessionRefs(composerHtml.value, activeChat.value?.session.id) > maxChatSessionRefs,
+)
+
 const hasContent = computed(() =>
   Boolean(chatComposer.value.trim() || chatAttachments.value.length),
 )
@@ -832,8 +852,8 @@ const mainIsStop = computed(
   () => chatCompacting.value || (chatStreaming.value && !hasContent.value),
 )
 
-// While a run streams the main button queues; this one cuts ahead of the queue, so a run has to be live
-// and the box has to hold something worth cutting in with.
+// While a run streams the main button queues; this one steers ahead of the queue: the current step
+// finishes and this prompt goes next. A run has to be live and the box has to hold something.
 const canSendNow = computed(() => chatStreaming.value && hasContent.value)
 
 const actionIcon = computed(() =>
@@ -897,8 +917,9 @@ const submit = async (immediate = false) => {
     }
 
     const text = hook.text.trim()
+    const sessionRefs = extractSessionRefs(html, activeChat.value?.session.id)
 
-    if (!text && !chatAttachments.value.length) {
+    if (!text && !chatAttachments.value.length && !sessionRefs.length) {
       return
     }
 
@@ -911,7 +932,7 @@ const submit = async (immediate = false) => {
     draftBeforeRecall = ''
 
     // The markup rides along so a failed send can put the chips back rather than their expansion
-    emit('send', text, html, immediate)
+    emit('send', text, html, immediate, sessionRefs)
   } catch (error) {
     // Nothing left the box: a skill that could not be read names itself and the reader retries
     commandNotice.value = { text: errorText(error), error: true }
@@ -951,7 +972,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 </script>
 
 <template>
-  <div v-show="chatDraft" class="absolute top-1.5 inset-x-2 flex items-center gap-1">
+  <div v-show="chatDraft" class="absolute top-0 px-2 inset-x-0 flex items-center gap-1">
     <ChatWorkspaceSelect />
 
     <ChatConnectionStatus />
@@ -1014,6 +1035,10 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       {{ t('chat.imageLimit', { max: maxChatImages }) }}
     </p>
 
+    <p v-if="sessionRefOver" class="px-3 first:pbs-2.5 text-xs text-red-900">
+      {{ t('chat.sessionRef.limit', { max: maxChatSessionRefs }) }}
+    </p>
+
     <p v-if="attachNotice.total" class="px-3 first:pbs-2.5 text-xs text-red-900">
       {{ t('chat.imageTotal', { max: Math.round(maxChatImagesTotalBytes / 1024 / 1024) }) }}
     </p>
@@ -1047,7 +1072,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         ref="mentionRef"
         :model-value="composerHtml"
         :triggers="['@', '/']"
-        :rows="3"
+        :rows="3.2"
         :max-rows="8"
         inline-query
         position="top"
@@ -1056,7 +1081,6 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         :filter-debounce="false"
         :close-on-invisible="false"
         :remote-filter="filterOptions"
-        content-class="h-68"
         :search-placeholder="t('chat.mention.search')"
         :editor-attrs="{ onKeydown: onEditorKeydown }"
         @update:model-value="onInput"
@@ -1068,7 +1092,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
               <span
                 v-for="(segment, index) in segmentsOf(String(item.display ?? item.label ?? ''))"
                 :key="index"
-                :class="segment.hit ? 'text-blue-900 font-medium' : 'text-foreground'"
+                :class="segment.hit ? 'text-blue-900' : 'text-foreground'"
                 >{{ segment.text }}</span
               >
             </div>
@@ -1082,7 +1106,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         <template #empty>{{ t('chat.mention.noMatch') }}</template>
 
         <template #prefix="{ data, trigger }">
-          <component :is="mentionIconOf(data?.kind, trigger)" class="size-em" />
+          <component :is="mentionIconOf(data?.kind, trigger)" class="size-em -mbs-px" />
         </template>
       </PMention>
 
@@ -1189,7 +1213,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
 .pxd-mention--editor,
 .pxd-mention--editor-placeholder {
-  padding: 0.65rem 0.25rem 0.75rem 0.75rem;
+  padding: 0.55rem 0.25rem 0.25rem 0.75rem;
 }
 
 .pxd-mention--editor.pxd-mention--editor.pxd-input--border {

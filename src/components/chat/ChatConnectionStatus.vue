@@ -264,7 +264,6 @@ const onAction = (value: unknown) => {
         icon-only
         size="xs"
         variant="ghost"
-        class="text-gray-900"
         :title="statusLabel"
         :aria-label="statusLabel"
         :loading="acting"

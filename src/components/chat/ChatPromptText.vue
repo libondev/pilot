@@ -78,7 +78,7 @@ onMounted(measure)
     <button
       v-if="overflowing"
       type="button"
-      class="chat-prompt-text--toggle mbs-1 py-1 w-full flex justify-center cursor-pointer items-center gap-0.5 self-start text-xs text-foreground-secondary self-focus-ring hover:text-foreground motion-safe:transition-colors"
+      class="chat-prompt-text--toggle pbs-2 w-full flex justify-start cursor-pointer items-center gap-1 self-start text-xs text-foreground-secondary self-focus-ring hover:text-foreground motion-safe:transition-colors"
       :aria-expanded="expanded"
       @click="toggle"
     >

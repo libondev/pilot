@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import type { ChatApprovalDecision, ChatPart, ChatToolPart } from '../../../shared/chat/chat.js'
+import type {
+  ChatApprovalDecision,
+  ChatPart,
+  ChatToolEnvironment,
+  ChatToolPart,
+} from '../../../shared/chat/chat.js'
+import PCodeBlock from 'pxd/components/code-block'
 import { computed, shallowRef } from 'vue'
 import ITablerBrain from '~icons/tabler/brain'
 import { codemodeName } from '../../../shared/tools/codemode.js'
 import { pictureToolOf } from '../../../shared/tools/generate-image.js'
 import { workerName } from '../../../shared/tools/worker.js'
-import { useConnectionDisplay } from '../../composables/use-connection-display.js'
+import { sessionById } from '../../composables/chat/state.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import ChatGeneratedImage from './ChatGeneratedImage.vue'
@@ -17,7 +23,6 @@ const props = defineProps<{
   part: ChatPart
   messageId: string
   streaming?: boolean
-  /** The run is still writing this part, so its header reads as in progress. */
   live?: boolean
 }>()
 
@@ -28,9 +33,30 @@ const { t } = useI18n()
 const chat = useChatSessionContext()
 
 const toolLabel = useToolLabel()
-const { environmentText } = useConnectionDisplay()
 
 const thinkingTitle = computed(() => (props.live ? t('chat.thinking') : t('chat.thought')))
+
+const sessionTitleOf = (part: ChatToolPart): string | undefined => {
+  if (part.name !== 'read_session') {
+    return undefined
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(part.input)
+
+    if (parsed && typeof parsed === 'object' && 'sessionId' in parsed) {
+      const id = (parsed as { sessionId?: unknown }).sessionId
+
+      if (typeof id === 'string') {
+        return sessionById.value.get(id)?.title || undefined
+      }
+    }
+  } catch {
+    return undefined
+  }
+
+  return undefined
+}
 
 /** A skill is named by what it is, not by the file the read tool happened to open. */
 const headingOf = (part: ChatPart) => {
@@ -40,14 +66,45 @@ const headingOf = (part: ChatPart) => {
 
   const skill = skillNameOf(part)
 
-  return skill ? t('chat.skillCall', { name: skill }) : toolLabel(part.name)
+  if (skill) {
+    return t('chat.skillCall', { name: skill })
+  }
+
+  const sessionTitle = sessionTitleOf(part)
+
+  if (sessionTitle) {
+    return t('chat.sessionCall', { title: sessionTitle })
+  }
+
+  return toolLabel(part.name)
 }
 
 const toolEnvironment = computed(() =>
   props.part.type === 'tool' ? props.part.environment : undefined,
 )
 
-const toolHeading = computed(() => headingOf(props.part))
+const environmentNameOf = (environment: ChatToolEnvironment): string => {
+  switch (environment.kind) {
+    case 'wsl':
+      return environment.distro
+    case 'ssh':
+      return environment.hostLabel
+    case 'codespace':
+      return environment.name
+    default:
+      return ''
+  }
+}
+
+const remoteEnvironmentName = computed(() => {
+  const environment = toolEnvironment.value
+  return environment ? environmentNameOf(environment) : ''
+})
+
+const toolHeading = computed(() => {
+  const heading = headingOf(props.part)
+  return remoteEnvironmentName.value ? `${heading} · ${remoteEnvironmentName.value}` : heading
+})
 
 /** A bash card shows its command line instead of the raw JSON arguments. */
 const commandOf = (part: ChatToolPart) => {
@@ -70,20 +127,38 @@ const commandOf = (part: ChatToolPart) => {
 
 const toolCommand = computed(() => (props.part.type === 'tool' ? commandOf(props.part) : ''))
 
-/** The ask the run is holding; the card renders in the tool part it names. */
-const approval = computed(() => (props.streaming ? chat.approval.value : undefined))
+const toolInput = computed(() => {
+  if (props.part.type !== 'tool') {
+    return ''
+  }
+
+  return props.part.name === 'bash' ? `$ ${toolCommand.value}` : props.part.input
+})
+
+const toolInputLanguage = computed(() =>
+  props.part.type === 'tool' && props.part.name === 'bash' ? 'bash' : undefined,
+)
+
+/** The ask the run is holding, or one restored after a restart; the card renders in the part it names. */
+const approval = computed(() => {
+  const pending = chat.approval.value
+
+  return pending && (props.streaming || pending.restored === true) ? pending : undefined
+})
 
 /** This row is the card, not the call: the answer arrives before the call has an output. */
 const pendingApproval = computed(() => heldForApproval(props.part, approval.value, props.streaming))
 
-const approvalTitle = computed(() =>
-  approval.value?.via
+const approvalTitle = computed(() => {
+  const title = approval.value?.via
     ? t('chat.approval.nestedTitle', {
         tool: toolLabel(approval.value.tool),
         via: toolLabel(approval.value.via),
       })
-    : t('chat.approval.title'),
-)
+    : t('chat.approval.title')
+
+  return remoteEnvironmentName.value ? `${title} · ${remoteEnvironmentName.value}` : title
+})
 
 const noticeText = (part: NoticePart) => {
   if (part.code !== 'hookMessage') {
@@ -152,21 +227,13 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
     :data-agent-confirm="t('chat.approval.confirm')"
     @decide="onDecide"
   >
-    <div class="flex flex-col gap-2">
-      <div
-        v-if="toolEnvironment"
-        class="flex min-w-0 items-center gap-1.5 text-xs text-foreground-secondary"
-      >
-        <PTag size="sm" variant="blue-subtle">{{ environmentText(toolEnvironment) }}</PTag>
-        <span class="min-w-0 truncate font-mono" :title="toolEnvironment.cwd">
-          {{ toolEnvironment.cwd }}
-        </span>
-      </div>
-
-      <pre
-        class="m-0 overflow-x-auto rounded-lg border border-gray-alpha-300 bg-gray-200 p-3 font-mono text-xs leading-tight whitespace-pre-wrap break-words"
-        >{{ approval!.command.join('\n') }}</pre>
-    </div>
+    <PCodeBlock
+      :content="approval!.command.join('\n')"
+      language="bash"
+      copy-btn="hidden"
+      size="sm"
+      wrap
+    />
   </PApprovalCard>
 
   <template v-else-if="part.type === 'tool'">
@@ -183,39 +250,13 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
       :streaming="streaming"
     />
 
-    <template v-else-if="toolEnvironment">
-      <PToolCall
-        variant="simple"
-        :heading="toolHeading"
-        :status="toolStatus(part, streaming)"
-        :input="part.input"
-        :output="part.output"
-        :expand="false"
-      >
-        <template #input>
-          <div class="flex flex-col gap-2">
-            <pre
-              class="m-0 whitespace-pre-wrap break-words rounded-lg border bg-background-200 p-3 font-mono text-xs leading-tight"
-            >
-$ {{ toolCommand }}</pre>
-
-            <div class="flex min-w-0 items-center gap-1.5 text-xs text-foreground-secondary">
-              <PTag size="sm" variant="blue-subtle">{{ environmentText(toolEnvironment) }}</PTag>
-              <span class="min-w-0 truncate font-mono" :title="toolEnvironment.cwd">
-                {{ toolEnvironment.cwd }}
-              </span>
-            </div>
-          </div>
-        </template>
-      </PToolCall>
-    </template>
-
     <PToolCall
       v-else
       variant="simple"
       :heading="toolHeading"
       :status="toolStatus(part, streaming)"
-      :input="part.input"
+      :input="toolInput"
+      :input-language="toolInputLanguage"
       :output="part.output"
       :expand="false"
     />

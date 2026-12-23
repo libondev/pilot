@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import type { MarkdownNode } from './node.js'
 import { computed, onUnmounted, shallowRef, watch } from 'vue'
+import { containerRootsOf } from '../../../composables/chat/state.js'
+import { useChatSessionContext } from '../../../contexts/chat-session.js'
 import { useMarkdownStreaming } from '../../../contexts/markdown.js'
 import ChatPicture from '../ChatPicture.vue'
+import { fileTargetOf } from './file-link.js'
 
 const props = defineProps<{ __node?: MarkdownNode }>()
 
 const streaming = useMarkdownStreaming()
+const chat = useChatSessionContext()
 const shown = shallowRef('')
 
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -53,6 +57,8 @@ watch(
 
 // A link is not a request to fetch anything: loading it would tell that host the user is reading
 // this conversation, so a remote picture waits for a click. Inline data never leaves.
+const roots = computed(() => containerRootsOf(chat.chat.value?.session.containerId))
+const file = computed(() => fileTargetOf(shown.value, roots.value))
 const remote = computed(() => /^https?:\/\//i.test(shown.value))
 const allowedSrc = shallowRef('')
 const blocked = computed(() => remote.value && allowedSrc.value !== shown.value)
@@ -62,8 +68,10 @@ onUnmounted(() => clearTimeout(timer))
 
 <template>
   <ChatPicture
-    v-if="shown && !blocked"
-    :src="shown"
+    v-if="file || (shown && !blocked)"
+    :src="file ? undefined : shown"
+    :file-path="file?.path"
+    :connection-id="file?.connectionId"
     :alt="alt"
     class="not-first:mbs-2 not-last:mbe-2"
   />

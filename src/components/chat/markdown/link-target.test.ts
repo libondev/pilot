@@ -88,6 +88,50 @@ describe('linkTargetOf', () => {
     expect(linkTargetOf('mailto:me@example.com', roots)).toBeNull()
   })
 
+  it('attaches the remote connectionId for relative and outside-root POSIX paths', () => {
+    const remoteRoots: WorkspaceRoot[] = [
+      { id: 'app', connectionId: 'wsl-ubuntu', path: '/home/dev/app', name: 'app' },
+    ]
+
+    expect(linkTargetOf('src/main.ts:10', remoteRoots)).toEqual({
+      kind: 'file',
+      path: '/home/dev/app/src/main.ts',
+      connectionId: 'wsl-ubuntu',
+      line: 10,
+      href: 'file:///home/dev/app/src/main.ts',
+    })
+    expect(linkTargetOf('/tmp/review-auth-20261222-1130.html', remoteRoots)).toEqual({
+      kind: 'file',
+      path: '/tmp/review-auth-20261222-1130.html',
+      connectionId: 'wsl-ubuntu',
+      href: 'file:///tmp/review-auth-20261222-1130.html',
+    })
+  })
+
+  it('keeps host Windows drive paths local under a remote workspace', () => {
+    const remoteRoots: WorkspaceRoot[] = [
+      { id: 'app', connectionId: 'wsl-ubuntu', path: '/home/dev/app', name: 'app' },
+    ]
+
+    expect(linkTargetOf('C:/Users/me/.agents/skills/foo/SKILL.md', remoteRoots)).toEqual({
+      kind: 'file',
+      path: 'C:/Users/me/.agents/skills/foo/SKILL.md',
+      href: 'file:///C:/Users/me/.agents/skills/foo/SKILL.md',
+    })
+  })
+
+  it('omits connectionId for local POSIX roots', () => {
+    const localPosixRoots: WorkspaceRoot[] = [
+      { id: 'app', connectionId: 'local', path: '/home/dev/app', name: 'app' },
+    ]
+
+    expect(linkTargetOf('/tmp/review-local.html', localPosixRoots)).toEqual({
+      kind: 'file',
+      path: '/tmp/review-local.html',
+      href: 'file:///tmp/review-local.html',
+    })
+  })
+
   it('keeps a relative path openable even before roots are known', () => {
     expect(linkTargetOf('tool-test/retest-report.md', [])).toEqual({
       kind: 'file',

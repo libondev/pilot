@@ -57,13 +57,11 @@ export const createMessageCapabilities = ({
 
   const canRegenerate = (item: ChatMessage) => isLastReply(item) && writable.value
 
-  /** Only a reply the reader stopped has a rest to write. */
+  /** A stopped or interrupted reply has a rest to write; a plain answer does not. */
   const canContinue = (item: ChatMessage) =>
     isLastReply(item) &&
     writable.value &&
-    hasReplyText(item) &&
-    !item.interrupted &&
-    item.stopped === true
+    (item.interrupted === true || (item.stopped === true && hasReplyText(item)))
 
   const canForkReply = (item: ChatMessage) => hasReplyText(item) && writable.value
 

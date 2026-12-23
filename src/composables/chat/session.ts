@@ -16,9 +16,11 @@ import type {
   ChatPart,
   ChatQueuedPrompt,
   ChatRollbackRestore,
+  ChatSessionRef,
   ChatSessionState,
   ChatSessionSummary,
 } from '../../../shared/chat/chat.js'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import { isNil } from 'pxd/utils/is'
 import { escapePlainTextAsHtml, mentionHtmlToText } from 'pxd/utils/mention-html'
 import { computed, readonly, shallowRef, watch } from 'vue'
@@ -32,14 +34,17 @@ import {
   parseModelValue,
   promptTextOf,
   sameModel,
+  sessionRefsOf,
 } from '../../../shared/chat/chat.js'
 import { AppError } from '../../../shared/core/app-error.js'
 import { errorText } from '../../i18n/errors.js'
+import { withApi } from '../../ipc/action.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 import { availableModels, modelEffortLabelsOf, modelEffortLevelsOf } from './catalog.js'
 import { clearDraftRow, draftContainerOf, forgetDraft, moveDraft } from './drafts.js'
 import { ensureImage } from './images.js'
+import { fileMentionHtml, restorePromptHtml } from './session-mentions.js'
 import { rememberLastChat, requestError } from './state.js'
 
 /**
@@ -193,6 +198,8 @@ export const createChatSession = () => {
   const composerText = shallowRef('')
   /** The box's mention HTML, chips included; `composerText` is what it converts to. */
   const composerHtml = shallowRef('')
+  /** Bumped when another surface adds to the box so the composer can place the caret at its end. */
+  const composerFocus = shallowRef(0)
   const composerImages = shallowRef<readonly ChatAttachment[]>([])
   const composerEdit = shallowRef<{ messageId: string } | undefined>()
   /** The conversation reported to the main process as on screen; `state` outlives navigation. */
@@ -412,6 +419,37 @@ export const createChatSession = () => {
     saveTimer = setTimeout(flushComposerSave, DRAFT_SAVE_DELAY)
   }
 
+  /** Appends given paths that resolve on the target connection as mention chips at the box's end. */
+  const addMentions = async (
+    paths: readonly string[],
+    connectionId?: ConnectionId,
+  ): Promise<boolean> => {
+    const target = state.value?.session.id
+
+    if (!api || !target || !paths.length) {
+      return false
+    }
+
+    const resolved = await withApi(
+      (client) => client.files.mention([...paths], connectionId),
+      [],
+      (cause) => api?.log.error('files:mention failed', String(cause)),
+    )
+
+    if (!resolved.length || state.value?.session.id !== target) {
+      return false
+    }
+
+    const current = composerHtml.value
+    const separator = current && !/\s$/.test(mentionHtmlToText(current)) ? ' ' : ''
+    const html = `${current}${separator}${fileMentionHtml(resolved)}`
+
+    setComposer(mentionHtmlToText(html), html)
+    composerFocus.value += 1
+
+    return true
+  }
+
   const draftImagesPayload = (images: readonly ChatAttachment[]): ChatDraftImage[] =>
     images.map((image) => ({
       id: image.id,
@@ -493,9 +531,9 @@ export const createChatSession = () => {
     composerEdit.value = { messageId: message.id }
     // A command keeps its shorthand here too: sending re-expands it against the templates of the day
     const shown = promptTextOf(message)
+    const refs = sessionRefsOf(message)
     composerText.value = shown
-    // A stored message is plain text: the box needs escaped markup, not a chip form
-    composerHtml.value = escapePlainTextAsHtml(shown)
+    composerHtml.value = refs.length ? restorePromptHtml(shown, refs) : escapePlainTextAsHtml(shown)
 
     editImagesReady = Promise.all(
       imagesOf(message).map(async (part) => ({
@@ -961,11 +999,18 @@ export const createChatSession = () => {
     )
   }
 
+  const payloadSessionRefs = (refs: readonly ChatSessionRef[] | undefined): ChatSessionRef[] =>
+    (refs ?? []).map((ref) => ({ sessionId: ref.sessionId, title: ref.title }))
+
   /** Returns the conversation id, or null when nothing was sent. */
   const send = async (
     value: string,
     html = '',
-    options: { fromSuggestion?: boolean; immediate?: boolean } = {},
+    options: {
+      fromSuggestion?: boolean
+      immediate?: boolean
+      sessionRefs?: readonly ChatSessionRef[]
+    } = {},
   ): Promise<string | null> => {
     const { fromSuggestion = false, immediate = false } = options
     // An edit reads the prompt's images back before it starts; sending first would drop them
@@ -982,18 +1027,21 @@ export const createChatSession = () => {
     const model = current?.session.model
     // A chip is not the box, so it leaves the draft and pictures alone.
     const images = fromSuggestion ? [] : payloadImages(composerImages.value)
+    const refs = fromSuggestion ? [] : payloadSessionRefs(options.sessionRefs)
+    const refsArg = refs.length ? refs : undefined
     // The model reads the expanded `value`; the reader's shorthand rides along for the bubble.
     const shown = html ? mentionHtmlToText(html).trim() : ''
 
     // A run cannot start without a model, so a draft needs one picked before its first message
-    if (!api || !current || !model || (!value.trim() && !images.length)) {
+    if (!api || !current || !model || (!value.trim() && !images.length && !refs.length)) {
       return null
     }
 
-    // While streaming, a prompt joins the queue by default and interjects on demand; a message typed
-    // while a graceful stop waits for its thought still joins the queue instead of racing it.
+    // While streaming, a prompt joins the queue by default; with the modifier it steers, taking over
+    // once the current step ends without cutting it off. A message typed while a stop waits for its
+    // thought still joins the queue instead of racing it.
     if (current.streaming) {
-      const interject = immediate && !waitingForThought.value
+      const steer = immediate && !waitingForThought.value
 
       // The box hands over before the call: a second click must not queue the same prompt twice, and
       // the stored draft must not keep text that now lives in the queue
@@ -1002,20 +1050,22 @@ export const createChatSession = () => {
       }
 
       try {
-        if (interject) {
-          const stoppingRun = await api.chat.interject(
+        if (steer) {
+          await api.chat.steer(
             current.session.id,
             value.trim(),
             images,
             shown || undefined,
+            refsArg,
           )
-
-          // The stop waits for the thought; the run's end clears this through `streaming`
-          if (stoppingRun && streaming.value) {
-            stopRequest.value = 'afterThinking'
-          }
         } else {
-          await api.chat.enqueue(current.session.id, value.trim(), images, shown || undefined)
+          await api.chat.enqueue(
+            current.session.id,
+            value.trim(),
+            images,
+            shown || undefined,
+            refsArg,
+          )
         }
       } catch (cause) {
         fail(cause)
@@ -1043,6 +1093,7 @@ export const createChatSession = () => {
           value,
           images,
           shown || undefined,
+          refsArg,
         )
 
         clearBox()
@@ -1083,8 +1134,9 @@ export const createChatSession = () => {
             value,
             images,
             shown || undefined,
+            refsArg,
           )
-        : await api.chat.send(current.session.id, value, images, shown || undefined)
+        : await api.chat.send(current.session.id, value, images, shown || undefined, refsArg)
 
       draft.value = false
       forgetDraft(current.session.id)
@@ -1647,7 +1699,9 @@ export const createChatSession = () => {
       }
 
       dropEdit()
-      setComposer(item.display ?? item.text)
+      const shown = item.display ?? item.text
+      const html = item.sessionRefs.length ? restorePromptHtml(shown, item.sessionRefs) : undefined
+      setComposer(shown, html)
       addAttachments(item.images)
     } catch (cause) {
       fail(cause)
@@ -1662,12 +1716,7 @@ export const createChatSession = () => {
     }
 
     try {
-      const stoppingRun = await api.chat.sendQueuedNow(current.session.id, id)
-
-      // Sending it stops the run in the main process; this only mirrors the stop on the button
-      if (stoppingRun && streaming.value) {
-        stopRequest.value = 'afterThinking'
-      }
+      await api.chat.sendQueuedNow(current.session.id, id)
     } catch (cause) {
       fail(cause)
     }
@@ -1745,6 +1794,8 @@ export const createChatSession = () => {
     approval,
     composer: readonly(composerText),
     composerHtml: readonly(composerHtml),
+    composerFocus: readonly(composerFocus),
+    addMentions,
     replyId,
     attachments: readonly(composerImages),
     addAttachments,

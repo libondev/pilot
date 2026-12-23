@@ -53,7 +53,7 @@ const open = () => void openImageViewer(items.value, at.value)
 </script>
 
 <template>
-  <div class="flex w-fit max-w-full items-start gap-1.5 p-1">
+  <div class="flex w-fit max-w-full items-start gap-1 p-1">
     <div class="flex min-w-0">
       <ChatPicture
         v-if="current"
