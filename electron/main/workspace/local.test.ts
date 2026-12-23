@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -29,7 +29,7 @@ describe('local workspace backend', () => {
   let root: string
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'pilot-local-backend-'))
+    root = realpathSync.native(mkdtempSync(join(tmpdir(), 'pilot-local-backend-')))
   })
 
   afterEach(() => {

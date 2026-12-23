@@ -1,18 +1,22 @@
+import type { ChatImage } from '../../shared/chat/chat.js'
 import type { FilePreviewResult } from '../../shared/files/file-preview.js'
-import type { WorkspaceLocation } from '../../shared/workspace/connections.js'
+import type { ConnectionId, WorkspaceLocation } from '../../shared/workspace/connections.js'
 import { ipcMain, net, protocol, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { basename } from 'node:path'
+import { basename, posix } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { maxChatImageBytes } from '../../shared/chat/chat.js'
 import { fileNameOf } from '../../shared/core/file-name.js'
+import { detectImageMimeType } from '../../shared/core/image-bytes.js'
+import { isDrivePath, isUncPath } from '../../shared/core/path-text.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
-import { isLocalConnectionId } from '../../shared/workspace/connections.js'
+import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
 import { fetchOutputImage } from './chat-output-images.js'
 import { pickPaths } from './dialogs.js'
 import { locationOfPathInContainers } from './workspace/locations.js'
 import { RemoteError } from './workspace/protocol.js'
 import { workspaceBackend } from './workspace/registry.js'
-import { revealPathOf as revealPath } from './workspace/reveal.js'
+import { revealPathOfLocation } from './workspace/reveal.js'
 
 // A preview is read by a person, not indexed: past this the panel says so and shows the head
 const MAX_BYTES = 512 * 1024
@@ -157,11 +161,31 @@ const servePdf = async (request: Request): Promise<Response> => {
   }
 }
 
-const previewOf = async (path: string): Promise<FilePreviewResult> => {
-  const location = locationOfPathInContainers(path)
-  const backend = workspaceBackend(location.connectionId)
+const isHostWindowsPath = (value: string) =>
+  isDrivePath(value) || isUncPath(value) || /^\/\/[^\\/\s]+\//.test(value)
+
+/** Uses an explicit remote connection for outside-root POSIX paths (e.g. /tmp), keeping host paths local. */
+export const previewLocationOf = (path: string, connectionId?: ConnectionId): WorkspaceLocation => {
+  if (connectionId && !isLocalConnectionId(connectionId)) {
+    if (isHostWindowsPath(path)) {
+      return { connectionId: localConnectionId, path }
+    }
+
+    return { connectionId, path: posix.normalize(path) }
+  }
+
+  if (connectionId === localConnectionId) {
+    return { connectionId: localConnectionId, path }
+  }
+
+  return locationOfPathInContainers(path)
+}
+
+const previewOf = async (path: string, connectionId?: ConnectionId): Promise<FilePreviewResult> => {
+  const location = previewLocationOf(path, connectionId)
 
   try {
+    const backend = workspaceBackend(location.connectionId)
     const info = await backend.fs.stat(location)
 
     if (info.type === 'dir') {
@@ -212,6 +236,29 @@ const previewOf = async (path: string): Promise<FilePreviewResult> => {
   }
 }
 
+export const readFileImage = async (
+  path: string,
+  connectionId?: ConnectionId,
+): Promise<ChatImage | null> => {
+  const location = previewLocationOf(path, connectionId)
+
+  try {
+    const backend = workspaceBackend(location.connectionId)
+    const info = await backend.fs.stat(location)
+
+    if (info.type === 'dir' || info.size > maxChatImageBytes) {
+      return null
+    }
+
+    const bytes = await backend.fs.readFile(location, { maxBytes: maxChatImageBytes })
+    const mimeType = detectImageMimeType(bytes)
+
+    return mimeType ? { mimeType, data: bytes.toString('base64'), name: fileNameOf(path) } : null
+  } catch {
+    return null
+  }
+}
+
 /** Must run before `app.whenReady()` so Chromium treats the preview scheme as streamable and standard. */
 export const registerPreviewScheme = () => {
   protocol.registerSchemesAsPrivileged([
@@ -230,13 +277,19 @@ export const registerPreviewScheme = () => {
 export const registerFilePreview = () => {
   protocol.handle(previewScheme, servePdf)
 
-  ipcMain.handle(ipcChannels.files.read, (_event, path: unknown) =>
-    typeof path === 'string' && path ? previewOf(path) : MISSING,
+  ipcMain.handle(ipcChannels.files.read, (_event, path: unknown, connectionId: unknown) =>
+    typeof path === 'string' && path
+      ? previewOf(path, typeof connectionId === 'string' && connectionId ? connectionId : undefined)
+      : MISSING,
   )
 
-  ipcMain.handle(ipcChannels.files.reveal, (_event, path: unknown) => {
+  ipcMain.handle(ipcChannels.files.reveal, (_event, path: unknown, connectionId: unknown) => {
     if (typeof path === 'string' && path) {
-      const target = revealPath(path)
+      const location = previewLocationOf(
+        path,
+        typeof connectionId === 'string' && connectionId ? connectionId : undefined,
+      )
+      const target = revealPathOfLocation(location)
 
       if (target) {
         shell.showItemInFolder(target)
@@ -252,6 +305,15 @@ export const registerFilePreview = () => {
 
   ipcMain.handle(ipcChannels.files.pickMany, () =>
     pickPaths({ properties: ['openFile', 'multiSelections'] }),
+  )
+
+  ipcMain.handle(ipcChannels.files.image, (_event, path: unknown, connectionId: unknown) =>
+    typeof path === 'string' && path
+      ? readFileImage(
+          path,
+          typeof connectionId === 'string' && connectionId ? connectionId : undefined,
+        )
+      : null,
   )
 
   ipcMain.handle(ipcChannels.files.fetchImage, async (_event, url: unknown) => {

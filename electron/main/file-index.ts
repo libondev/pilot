@@ -2,11 +2,16 @@ import type { MentionFile } from '../../shared/chat/file-mention.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import { LRUCache } from 'lru-cache'
 import { statSync } from 'node:fs'
+import { posix } from 'node:path'
 import { fuzzyMatch } from '../../shared/chat/fuzzy.js'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { pathDepthOf, toPosixPath } from '../../shared/core/path-text.js'
-import { isLocalConnectionId } from '../../shared/workspace/connections.js'
+import {
+  isLocalConnectionId,
+  localConnectionId,
+  type ConnectionId,
+} from '../../shared/workspace/connections.js'
 import { gitLsFilesArgs, listWithGit, parseGitLsFiles, walkFiles, SKIP_DIRS } from './file-walk.js'
 import { RemoteError } from './workspace/protocol.js'
 import { workspaceBackend } from './workspace/registry.js'
@@ -363,16 +368,31 @@ export const searchWorkspaceFiles = async (
   }))
 }
 
-export const mentionPathOf = (absolute: string): string | undefined => {
-  let target: string
-  let dir: boolean
+export const mentionPathOf = async (
+  absolute: string,
+  connectionId: ConnectionId = localConnectionId,
+): Promise<string | undefined> => {
+  if (isLocalConnectionId(connectionId)) {
+    let target: string
+    let dir: boolean
+
+    try {
+      target = canonicalPath(absolute)
+      dir = statSync(target).isDirectory()
+    } catch {
+      return undefined
+    }
+
+    return `${toPosixPath(target)}${dir ? '/' : ''}`
+  }
+
+  const path = posix.normalize(absolute)
 
   try {
-    target = canonicalPath(absolute)
-    dir = statSync(target).isDirectory()
+    const info = await workspaceBackend(connectionId).fs.stat({ connectionId, path })
+
+    return `${toPosixPath(path)}${info.type === 'dir' ? '/' : ''}`
   } catch {
     return undefined
   }
-
-  return `${toPosixPath(target)}${dir ? '/' : ''}`
 }
