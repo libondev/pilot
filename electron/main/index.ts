@@ -30,6 +30,7 @@ import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { registerAgents } from './agents.js'
 import { registerBackground } from './background/ipc.js'
 import { stopAllBackground } from './background/registry.js'
+import { isHttpUrl } from './browser/cdp.js'
 import {
   disposeBrowser,
   guardBrowserWebview,
@@ -202,13 +203,13 @@ app.on('web-contents-created', (_event, contents) => {
       return
     }
     event.preventDefault()
-    if (url.startsWith('https:')) {
+    if (isHttpUrl(url)) {
       void shell.openExternal(url)
     }
   })
 
   contents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https:')) {
+    if (isHttpUrl(url)) {
       void shell.openExternal(url)
     }
     return { action: 'deny' }
