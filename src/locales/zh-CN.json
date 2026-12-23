@@ -21,10 +21,11 @@
     },
     "send": "发送",
     "sendConfirm": "会发送输入框里的内容，或中止正在生成的回复",
-    "sendNowConfirm": "会中止正在生成的回复，并优先发送这段内容",
+    "sendNowConfirm": "等当前步骤结束后优先发送这段内容，不会中止正在进行的步骤",
     "thinking": "思考中",
     "thought": "已思考",
     "skillCall": "技能：{name}",
+    "sessionCall": "读取会话：{title}",
     "thoughtRedacted": "思考过程已隐藏",
     "waiting": "等待模型响应…",
     "retrying": "正在重试（第 {attempt} 次，共 {attempts} 次）…",
@@ -148,8 +149,8 @@
     },
     "copy": "复制回复",
     "prompt": {
-      "more": "展开",
-      "less": "收起"
+      "more": "显示更多",
+      "less": "收起更多"
     },
     "nested": {
       "calls": "{count} 次嵌套调用",
@@ -172,7 +173,7 @@
       }
     },
     "stop": "停止生成",
-    "queueShortcut": "排队发送（{mod}+Enter 立即发送）",
+    "queueShortcut": "排队发送（{mod}+Enter 当前步骤结束后优先发送）",
     "stoppingThought": "正在等待思考结束，点击立即停止",
     "hint": {
       "placeholder": "提问或描述任务，{'@'} 提及文件，/ 调用命令"
@@ -187,9 +188,17 @@
       "actions": "应用操作",
       "builtin": "内置命令",
       "commands": "命令",
+      "files": "文件",
       "search": "筛选…",
+      "sessions": "会话",
       "skills": "技能",
       "noMatch": "没有匹配项"
+    },
+    "sessionRef": {
+      "open": "打开引用的会话：{title}",
+      "deleted": "引用的会话已被删除",
+      "count": "{count} 个引用会话",
+      "limit": "一条消息最多引用 {max} 个会话，多余的已跳过"
     },
     "insert": {
       "label": "添加",
@@ -211,15 +220,16 @@
       "commit": "提交当前改动，提交信息跟随仓库历史风格",
       "ok": "把当前任务推到底：先盘点剩余，再逐项做完，不再反问",
       "customizations": "Pilot 命令、技能、Agent、Hook 与 MCP 的配置参考；创建或修复这些扩展时使用",
-      "debug": "从证据出发：复现、假设、验证，再说明根因",
-      "feat": "先找现有实现：优先复用仓库与社区的成熟方案，避免重复造轮子",
+      "debug": "从证据出发：先只读取证判断问题真伪并证明根因，确认后再在出问题的接缝处修复",
+      "feat": "端到端实现一个功能：先确认范围，优先复用仓库或开源已有实现，无处可用时才写新代码",
       "grill": "逐轮访谈需求，直到设计决策全部明确",
       "handoff": "把当前会话整理成交接文档，供新会话直接接手",
       "init": "摸清工作区如何安装、运行和测试，并写入 AGENTS.md",
       "learn": "把这次会话得到的经验整理成可复用的技能或规则",
       "migrate": "把其他工具的规则、命令、技能和 Agent 迁移过来",
       "plan": "只做调研并给出实施计划，不修改任何内容",
-      "refactor": "审计并重构指定功能：契约漂移、过度设计、历史债务与重复代码",
+      "refactor": "审计并重构指定区域：契约漂移、过度设计、冗余负担与重复代码，不改变行为地分片重构",
+      "review": "基于证据审查当前改动，按严重度输出报告，不修改文件",
       "pull": "拉取远端的最新改动",
       "push": "推送当前分支到远端",
       "retry": "任务被中断或失败后原地续跑：只补没跑完的部分，不扩大范围"
@@ -246,7 +256,7 @@
       "failed": "{count} 个目录恢复失败"
     },
     "queueRemove": "从队列移除",
-    "queueSendNow": "立即发送",
+    "queueSendNow": "优先发送",
     "queueEdit": "编辑",
     "openImage": "打开图片",
     "removeImage": "移除图片",
@@ -337,6 +347,9 @@
     },
     "todos": {
       "title": "执行计划"
+    },
+    "queue": {
+      "title": "消息队列"
     },
     "background": {
       "title": "后台进程",
@@ -587,7 +600,8 @@
         "nameRequired": "每个服务商都需要一个名称",
         "notFound": "没有配置 ID 为 \"{id}\" 的服务商",
         "notObject": "每个服务商必须是一个 JSON 对象",
-        "protocolUnknown": "未知的服务商接口格式：{protocol}"
+        "protocolUnknown": "未知的服务商接口格式：{protocol}",
+        "websiteInvalid": "官网地址 \"{url}\" 不是有效的 http:// 或 https:// 地址"
       }
     },
     "skills": {
@@ -675,9 +689,13 @@
     "openStart": "打开文件或浏览器",
     "closeTab": "关闭标签",
     "wrap": "自动换行",
+    "previewHtml": "预览 HTML",
+    "viewSource": "查看源码",
     "refresh": "刷新",
     "reveal": "在文件夹中显示",
     "copyPath": "复制文件路径",
+    "addToChat": "添加到输入框",
+    "mentionFailed": "无法把这个文件添加到输入框",
     "openCurrent": "打开当前文件",
     "binary": "这看起来是二进制文件，无法预览",
     "truncated": "文件较大，仅显示前 {size}",
@@ -770,6 +788,8 @@
       "cache": "缓存读/写",
       "cacheHit": "缓存命中率",
       "cost": "预估费用",
+      "conversationCost": "会话费用",
+      "toolCost": "工具费用",
       "userMessages": "用户消息",
       "assistantMessages": "助手消息",
       "toolCalls": "工具调用",
@@ -1065,6 +1085,7 @@
       "add": "添加服务商",
       "edit": "编辑服务商",
       "delete": "删除服务商",
+      "openWebsite": "打开官网",
       "emptyTitle": "还没有配置服务商",
       "loading": "正在加载服务商…",
       "noModels": "还没有添加模型",
@@ -1099,6 +1120,8 @@
         "namePlaceholder": "DeepSeek",
         "baseUrl": "API 基础地址",
         "baseUrlPlaceholder": "https://api.deepseek.com/v1",
+        "website": "官网地址（可选）",
+        "websitePlaceholder": "https://example.com",
         "headers": "自定义请求头",
         "headersStored": "以明文保存在 providers.json；同名请求头会覆盖应用发送的所有同名头",
         "headersJsonInvalid": "请求头不是有效的 JSON：{message}",
@@ -1443,6 +1466,10 @@
     "pilot_ui": {
       "description": "查看 Pilot 自身窗口上的控件，并通过控件修改设置",
       "label": "操作界面"
+    },
+    "read_session": {
+      "description": "查看其他会话的摘要、消息记录或在其中搜索内容",
+      "label": "读取历史会话"
     },
     "ask_user": {
       "description": "需要做决定时暂停并显示一份问卷",

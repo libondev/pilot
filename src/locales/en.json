@@ -21,10 +21,11 @@
     },
     "send": "Send",
     "sendConfirm": "Sends what is typed, or stops the reply that is streaming.",
-    "sendNowConfirm": "Stops the reply that is streaming and sends this message first.",
+    "sendNowConfirm": "Sends this message next, once the current step finishes, without stopping it.",
     "thinking": "Thinking…",
     "thought": "Thought",
     "skillCall": "Skill: {name}",
+    "sessionCall": "Read chat: {title}",
     "thoughtRedacted": "Thought redacted",
     "waiting": "Waiting for the model…",
     "retrying": "Retrying (attempt {attempt} of {attempts})…",
@@ -172,7 +173,7 @@
       }
     },
     "stop": "Stop",
-    "queueShortcut": "Queue message ({mod}+Enter to send now)",
+    "queueShortcut": "Queue message ({mod}+Enter to steer)",
     "stoppingThought": "Waiting for the thought to finish; click to stop now",
     "hint": {
       "placeholder": "Ask or describe a task, {'@'} to mention a file, / to run a command"
@@ -187,9 +188,17 @@
       "actions": "App actions",
       "builtin": "Built-in Commands",
       "commands": "Commands",
+      "files": "Files",
       "search": "Filter…",
+      "sessions": "Chats",
       "skills": "Skills",
       "noMatch": "Nothing matches."
+    },
+    "sessionRef": {
+      "open": "Open referenced chat: {title}",
+      "deleted": "Referenced chat was deleted",
+      "count": "{count} referenced chat | {count} referenced chats",
+      "limit": "Up to {max} chats per message; extras were skipped"
     },
     "insert": {
       "label": "Add",
@@ -211,15 +220,16 @@
       "commit": "Commit the changes, with a message in the style of the repository's history",
       "ok": "Carry the current task through what is left: take stock, then finish it without asking again",
       "customizations": "Reference for Pilot's commands, skills, agents, hooks and MCP servers; use when creating or fixing one",
-      "debug": "Work from evidence: reproduce, hypothesize, verify, then state the root cause",
-      "feat": "Look for an existing implementation first: reuse the repository or the community before writing new code",
+      "debug": "Work from evidence: verify whether the issue exists, prove the cause, confirm, then fix at the seam where it broke",
+      "feat": "Implement a feature end to end: confirm scope, reuse the repository or open source first, write new code only where nothing fits",
       "grill": "Interview the user until the design decisions are settled",
       "handoff": "Write a handoff document for a fresh agent",
       "init": "Onboard the workspace: verify how it builds, runs and tests, then write AGENTS.md",
       "learn": "Turn what this session taught into a reusable skill or rule",
       "migrate": "Bring rules, commands, skills and agents over from another agent tool",
       "plan": "Research the workspace and design a plan without changing anything",
-      "refactor": "Audit a feature for contract drift, over-design, legacy debt and duplication",
+      "refactor": "Audit an area for drift, over-design, dead weight and duplication, then refactor in verifiable slices without changing behaviour",
+      "review": "Review the current changes with evidence and report findings by severity without modifying files",
       "pull": "Pull the latest changes from the remote",
       "push": "Push the current branch to its remote",
       "retry": "Resume the task an interruption or failure cut short, with the same scope"
@@ -246,7 +256,7 @@
       "failed": "{count} folder could not be restored | {count} folders could not be restored"
     },
     "queueRemove": "Remove from queue",
-    "queueSendNow": "Send now",
+    "queueSendNow": "Send next",
     "queueEdit": "Edit",
     "openImage": "Open image",
     "removeImage": "Remove image",
@@ -337,6 +347,9 @@
     },
     "todos": {
       "title": "Plan"
+    },
+    "queue": {
+      "title": "Message queue"
     },
     "background": {
       "title": "Background processes",
@@ -587,7 +600,8 @@
         "nameRequired": "Every provider needs a name.",
         "notFound": "No provider with id \"{id}\" is configured.",
         "notObject": "Each provider must be a JSON object.",
-        "protocolUnknown": "Unknown provider protocol: {protocol}."
+        "protocolUnknown": "Unknown provider protocol: {protocol}.",
+        "websiteInvalid": "The website \"{url}\" must be a valid http:// or https:// address."
       }
     },
     "skills": {
@@ -675,9 +689,13 @@
     "openStart": "Open a file or the browser",
     "closeTab": "Close tab",
     "wrap": "Wrap long lines",
+    "previewHtml": "Preview HTML",
+    "viewSource": "View source",
     "refresh": "Refresh",
     "reveal": "Show in folder",
     "copyPath": "Copy file path",
+    "addToChat": "Add to chat input",
+    "mentionFailed": "Could not add this file to the chat input.",
     "openCurrent": "Open the current file",
     "binary": "This looks like a binary file, so there is nothing to preview.",
     "truncated": "Large file: showing the first {size}.",
@@ -770,6 +788,8 @@
       "cache": "Cache read / write",
       "cacheHit": "Cache hit rate",
       "cost": "Estimated cost",
+      "conversationCost": "Conversation cost",
+      "toolCost": "Tool cost",
       "userMessages": "User messages",
       "assistantMessages": "Assistant messages",
       "toolCalls": "Tool calls",
@@ -1065,6 +1085,7 @@
       "add": "Add provider",
       "edit": "Edit provider",
       "delete": "Delete provider",
+      "openWebsite": "Open website",
       "emptyTitle": "No providers configured",
       "loading": "Loading providers…",
       "noModels": "No models added yet.",
@@ -1099,6 +1120,8 @@
         "namePlaceholder": "DeepSeek",
         "baseUrl": "API base URL",
         "baseUrlPlaceholder": "https://api.deepseek.com/v1",
+        "website": "Website (optional)",
+        "websitePlaceholder": "https://example.com",
         "headers": "Custom request headers",
         "headersStored": "Stored as plain text in providers.json; a header here overrides every header the app sends, of the same name.",
         "headersJsonInvalid": "The headers are not valid JSON: {message}",
@@ -1443,6 +1466,10 @@
     "pilot_ui": {
       "description": "See what Pilot's own window shows, and change a setting through its control.",
       "label": "Read and drive the interface"
+    },
+    "read_session": {
+      "description": "Inspect summaries, messages, or search inside another conversation.",
+      "label": "Read chat session"
     },
     "ask_user": {
       "description": "Pause and show a form when a decision is needed.",
