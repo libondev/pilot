@@ -166,6 +166,8 @@ export type ModelProviderConfig = {
   auth: ModelProviderAuth
   /** Written to providers.json as given; tenant or version headers live here. */
   headers?: ProviderHeaders
+  /** The provider's website, opened from the settings list; absent when none was given. */
+  website?: string
   /** The image API its image models speak unless a model overrides it; absent means `openai-images`. */
   imageApi?: ModelImageApi
   /** Name of the entry in secrets.json, not the key itself; never inferred from `id`. */
@@ -229,6 +231,7 @@ export type ProviderDraft = {
   /** The image API this provider's image models speak; the editor always writes one. */
   imageApi?: ModelImageApi
   headers?: ProviderHeaders
+  website?: string
   /** Copied from the edited provider so an edit does not switch a disabled provider back on. */
   disabled?: boolean
   models: ModelDefinition[]

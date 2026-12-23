@@ -6,12 +6,12 @@ import type {
   ProviderHeaders,
   RemoteModel,
 } from '../../shared/providers/model-provider-schema.js'
+import { mergeHeaders } from '@earendil-works/pi-ai'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { thinkingDeclarationOf } from '../../shared/providers/default-thinking.js'
 import { parseEndpoint, parseProviderHeaders } from '../../shared/providers/model-providers.js'
 import { providerFailureText } from '../../shared/providers/provider-failure.js'
-import { mergeProviderHeaders } from '../../shared/providers/provider-headers.js'
 import { logWarn } from './log.js'
 
 const listTimeoutMs = 10_000
@@ -254,7 +254,11 @@ const listHeaders = (request: ModelListRequest, key: string | undefined): Provid
   } else if (key) {
     headers.Authorization = `Bearer ${key}`
   }
-  return mergeProviderHeaders(headers, request.headers)
+  const merged = mergeHeaders(headers, request.headers) ?? headers
+
+  return Object.fromEntries(
+    Object.entries(merged).filter((entry): entry is [string, string] => entry[1] !== null),
+  )
 }
 
 const detailOfBody = async (response: Response): Promise<string> => {

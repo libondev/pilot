@@ -137,6 +137,7 @@ const saveProviderDraft = async (
           models: draft.models,
           imageApi: draft.imageApi,
           headers: draft.headers,
+          website: draft.website,
           credentialId: storedCredentialId,
           disabled: draft.disabled === true ? true : undefined,
         }),

@@ -120,7 +120,7 @@ const hostOf = (url: string | undefined): string | undefined => {
   }
 }
 
-const spellingOf = (id: string) =>
+export const spellingOf = (id: string) =>
   id
     .trim()
     .toLowerCase()

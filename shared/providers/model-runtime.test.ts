@@ -466,7 +466,18 @@ describe('createModelRuntime', () => {
     )
 
   const compatOf = (models: ReturnType<typeof anthropicRuntime>, id: string) =>
-    (models.getModel('anthropic', id) as { compat?: { forceAdaptiveThinking?: boolean } })?.compat
+    (
+      models.getModel('anthropic', id) as {
+        compat?: {
+          forceAdaptiveThinking?: boolean
+          supportsMidConvoEffort?: boolean
+          supportsMidConvoSystemMessages?: boolean
+          supportsMidConvoToolChanges?: boolean
+          supportsStrictTools?: boolean
+          supportsTemperature?: boolean
+        }
+      }
+    )?.compat
 
   const offOf = (models: ReturnType<typeof anthropicRuntime>, id: string) =>
     (models.getModel('anthropic', id) as { thinkingLevelMap?: { off?: unknown } })?.thinkingLevelMap
@@ -481,6 +492,37 @@ describe('createModelRuntime', () => {
       compatOf(anthropicRuntime({ id: 'claude-opus-4-5' }), 'claude-opus-4-5')
         ?.forceAdaptiveThinking,
     ).toBeUndefined()
+  })
+
+  it('carries every compat flag the adapter’s table declares for the model', () => {
+    expect(compatOf(anthropicRuntime({ id: 'claude-opus-5-5' }), 'claude-opus-5-5')).toMatchObject({
+      forceAdaptiveThinking: true,
+      supportsTemperature: false,
+      supportsMidConvoEffort: true,
+      supportsMidConvoToolChanges: true,
+    })
+  })
+
+  it('reads the adapter’s table through a gateway-prefixed model id', () => {
+    const runtime = anthropicRuntime({ id: 'test/claude-sonnet-5-6' })
+
+    expect(compatOf(runtime, 'test/claude-sonnet-5-6')).toMatchObject({
+      forceAdaptiveThinking: true,
+      supportsTemperature: false,
+      supportsMidConvoEffort: true,
+      supportsMidConvoSystemMessages: true,
+      supportsMidConvoToolChanges: true,
+      supportsStrictTools: true,
+    })
+  })
+
+  it('matches the table across dots in a prefixed model id', () => {
+    const runtime = anthropicRuntime({ id: 'test/claude-opus-5.6' })
+
+    expect(compatOf(runtime, 'test/claude-opus-5.6')).toMatchObject({
+      forceAdaptiveThinking: true,
+      supportsMidConvoEffort: true,
+    })
   })
 
   it('refuses off for a release the table says refuses it', () => {

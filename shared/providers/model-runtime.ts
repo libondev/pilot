@@ -15,7 +15,7 @@ import type {
   ThinkingLevel,
   ThinkingLevelMap,
 } from '@earendil-works/pi-ai'
-import { createModels, createProvider } from '@earendil-works/pi-ai'
+import { createModels, createProvider, mergeHeaders } from '@earendil-works/pi-ai'
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy'
 import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generative-ai.lazy'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
@@ -24,7 +24,7 @@ import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.mode
 import { clampEffortLevel } from '../chat/chat.js'
 import { omitUndefined } from '../core/guards.js'
 import { createImageApiProviders } from './image-apis.js'
-import { zeroModelCost } from './model-catalog.js'
+import { spellingOf, zeroModelCost } from './model-catalog.js'
 import {
   defaultImageApiFor,
   defaultModelInput,
@@ -33,7 +33,6 @@ import {
   modelHasRole,
   modelLimitsOf,
 } from './model-provider-schema.js'
-import { mergeProviderHeaders } from './provider-headers.js'
 import { modelThinkingMeta, setModelThinkingMeta } from './thinking-meta.js'
 
 export type ProviderKeyResolver = (
@@ -58,6 +57,24 @@ const protocolConfig: Record<ModelProviderProtocol, ProtocolConfig> = {
 }
 
 const anthropicCatalog = ANTHROPIC_MODELS as Record<string, Model<'anthropic-messages'> | undefined>
+
+/** Gateway aliases carry a prefix (`test/claude-sonnet-5-6`); the table is keyed by the bare release id. */
+const anthropicCatalogModel = (id: string): Model<'anthropic-messages'> | undefined => {
+  const exact = anthropicCatalog[id]
+
+  if (exact) {
+    return exact
+  }
+
+  const trimmed = id.trim()
+  const key = spellingOf(trimmed.slice(trimmed.lastIndexOf('/') + 1))
+
+  return key
+    ? Object.entries(anthropicCatalog).find(
+        ([candidate, entry]) => entry !== undefined && spellingOf(candidate) === key,
+      )?.[1]
+    : undefined
+}
 const hostnameOf = (url: string) => {
   try {
     return new URL(url).hostname.toLowerCase()
@@ -79,7 +96,7 @@ const toPiModel = (provider: ModelProvider, model: ModelDefinition): Model<Api> 
   const reasoning = levels.length > 0
   const input = (model.modalities?.input ?? []).filter(isRequestModality)
   const catalog =
-    provider.protocol === 'anthropic-messages' ? anthropicCatalog[model.id] : undefined
+    provider.protocol === 'anthropic-messages' ? anthropicCatalogModel(model.id) : undefined
   const host = provider.protocol === 'openai-completions' ? hostnameOf(provider.baseUrl) : ''
 
   const thinkingLevelMap: ThinkingLevelMap = {}
@@ -105,7 +122,8 @@ const toPiModel = (provider: ModelProvider, model: ModelDefinition): Model<Api> 
   }
 
   const compat = omitUndefined({
-    forceAdaptiveThinking: catalog?.compat?.forceAdaptiveThinking || undefined,
+    // The catalog carries pi's Anthropic feature flags, including the thinking-block drop on a changed prefix.
+    ...catalog?.compat,
     // pi enables Anthropic cache_control only when provider id is literally `openrouter`.
     cacheControlFormat:
       host === 'openrouter.ai' && model.id.startsWith('anthropic/')
@@ -233,7 +251,7 @@ export const providerMaxAttempts = modelRetryOptions.maxRetries + 1
 export const providerHeaderOverride = (
   headers: ProviderHeaders | undefined,
 ): { transformHeaders?: (assembled: ProviderHeaders) => ProviderHeaders } =>
-  headers ? { transformHeaders: (assembled) => mergeProviderHeaders(assembled, headers) } : {}
+  headers ? { transformHeaders: (assembled) => mergeHeaders(assembled, headers) ?? assembled } : {}
 
 export const createModelRuntime = (
   providers: ModelProvider[],

@@ -201,7 +201,9 @@ describe('googleImagesApi', () => {
   it('sends generationConfig.thinkingConfig from the model thinking default', async () => {
     const bodies: Record<string, unknown>[] = []
     const fetch = async (_url: string, init?: RequestInit) => {
-      bodies.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>)
+      bodies.push(
+        JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>,
+      )
 
       return json({
         candidates: [

@@ -4,19 +4,21 @@ import type {
   ModelProviderTestResult,
 } from '../../../shared/providers/model-provider-schema.js'
 import type { DeepReadonly } from 'vue'
-import { onMounted, reactive, shallowRef } from 'vue'
+import { defineAsyncComponent, onMounted, reactive, shallowRef, watch } from 'vue'
 import ITablerLoader from '~icons/tabler/loader'
 import ITablerPlugConnected from '~icons/tabler/plug-connected'
 import ITablerPlugConnectedX from '~icons/tabler/plug-connected-x'
+import ITablerWorld from '~icons/tabler/world'
 import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useModelProviders } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
-import ProviderEditorModal from './ProviderEditorModal.vue'
 import RemoveButton from './RemoveButton.vue'
 import RemoveConfirm from './RemoveConfirm.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
+
+const ProviderEditorModal = defineAsyncComponent(() => import('./ProviderEditorModal.vue'))
 
 type ProviderView = DeepReadonly<ModelProvider>
 
@@ -36,7 +38,14 @@ const {
 } = useModelProviders()
 
 const editorOpen = shallowRef(false)
+const editorMounted = shallowRef(false)
 const editing = shallowRef<ProviderView | null>(null)
+
+watch(editorOpen, (visible) => {
+  if (visible) {
+    editorMounted.value = true
+  }
+})
 
 const keyLost = (provider: ProviderView) =>
   provider.auth === 'api-key' && Boolean(provider.credentialId) && !credentialOf(provider)
@@ -203,6 +212,21 @@ onMounted(() => {
             </template>
 
             <template #default>
+              <PButton
+                v-if="provider.website"
+                as="a"
+                icon-only
+                size="xs"
+                variant="ghost"
+                :href="provider.website"
+                target="_blank"
+                rel="noreferrer"
+                :title="t('settings.providers.openWebsite')"
+                :aria-label="t('settings.providers.openWebsite')"
+              >
+                <ITablerWorld />
+              </PButton>
+
               <RemoveButton
                 data-remove-provider
                 :label="t('settings.providers.delete')"
@@ -282,6 +306,7 @@ onMounted(() => {
     </div>
 
     <ProviderEditorModal
+      v-if="editorMounted"
       v-model="editorOpen"
       :provider="editing"
       :credential="editing ? credentialOf(editing) : undefined"

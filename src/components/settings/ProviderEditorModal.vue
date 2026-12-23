@@ -435,6 +435,7 @@ const save = async () => {
       id: props.provider?.id,
       name: draft.value.name,
       baseUrl: draft.value.baseUrl,
+      website: draft.value.website,
       protocol: draft.value.protocol,
       auth: draft.value.auth,
       imageApi:
@@ -575,6 +576,14 @@ const save = async () => {
           :model-value="draft.imageApi ?? defaultImageApiFor(draft.protocol)"
           :options="imageApiOptions"
           @update:model-value="changeImageApi"
+        />
+      </PFormItem>
+
+      <PFormItem :label="t('settings.providers.form.website')" label-class="text-xs font-medium">
+        <PInput
+          v-model.trim="draft.website"
+          :placeholder="t('settings.providers.form.websitePlaceholder')"
+          autocomplete="off"
         />
       </PFormItem>
 

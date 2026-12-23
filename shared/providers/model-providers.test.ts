@@ -101,6 +101,25 @@ describe('parseProviderDraft', () => {
   it('accepts a provider that declares no model yet', () => {
     expect(parseProviderDraft(draft({ models: [] })).models).toEqual([])
   })
+
+  it('keeps a website with a scheme and adds https:// to one without', () => {
+    expect(parseProviderDraft(draft({ website: 'http://gateway.test' })).website).toBe(
+      'http://gateway.test',
+    )
+    expect(parseProviderDraft(draft({ website: 'gateway.test/docs' })).website).toBe(
+      'https://gateway.test/docs',
+    )
+  })
+
+  it('treats a blank website as absent', () => {
+    expect(parseProviderDraft(draft({ website: '   ' })).website).toBeUndefined()
+    expect(parseProviderDraft(draft()).website).toBeUndefined()
+  })
+
+  it('refuses a website that is not http or https', () => {
+    expect(() => parseProviderDraft(draft({ website: 'ftp://gateway.test' }))).toThrow()
+    expect(() => parseProviderDraft(draft({ website: 'javascript:alert(1)' }))).toThrow()
+  })
 })
 
 describe('defaultThinkingLevel', () => {

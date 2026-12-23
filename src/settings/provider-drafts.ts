@@ -42,6 +42,7 @@ export const emptyModel = (): ModelDefinition => ({
 export const emptyDraft = (): ProviderDraft => ({
   name: '',
   baseUrl: '',
+  website: '',
   protocol: defaultProviderProtocol,
   auth: defaultProviderAuth,
   imageApi: defaultImageApi,
@@ -57,6 +58,7 @@ export const draftFromProvider = (provider: DeepReadonly<ModelProvider>): Provid
   auth: provider.auth,
   imageApi: provider.imageApi ?? defaultImageApiFor(provider.protocol),
   headers: provider.headers ? { ...provider.headers } : undefined,
+  website: provider.website ?? '',
   disabled: provider.disabled,
   models: provider.models.map(cloneModel),
   apiKey: '',
@@ -65,6 +67,7 @@ export const draftFromProvider = (provider: DeepReadonly<ModelProvider>): Provid
 export const draftFromPreset = (preset: ProviderPreset): ProviderDraft => ({
   name: preset.name,
   baseUrl: preset.baseUrl,
+  website: '',
   protocol: preset.protocol,
   auth: preset.auth,
   imageApi: preset.imageApi ?? defaultImageApiFor(preset.protocol),

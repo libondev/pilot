@@ -314,6 +314,36 @@ const headersSchema: z.ZodType<ProviderHeaders | undefined> = z
 export const parseProviderHeaders = (value: unknown): ProviderHeaders | undefined =>
   headersSchema.parse(value)
 
+const websiteSchema = z.unknown().transform((v) => {
+  if (v === undefined || v === null) {
+    return undefined
+  }
+
+  if (typeof v !== 'string') {
+    fail('models.provider.websiteInvalid', { url: describeValue(v) })
+  }
+
+  const text = v.trim()
+
+  if (!text) {
+    return undefined
+  }
+
+  const candidate = text.includes('://') ? text : `https://${text}`
+
+  try {
+    const url = new URL(candidate)
+
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      return candidate
+    }
+  } catch {
+    // Falls through to the same coded failure as a wrong scheme.
+  }
+
+  fail('models.provider.websiteInvalid', { url: text })
+})
+
 const endpointSchema = z.unknown().transform((v) => {
   const r = v as Record<string, unknown>
   const baseUrl = nonEmptyStringSchema('models.provider.baseUrlRequired').parse(r.baseUrl)
@@ -364,6 +394,7 @@ const providerSchema: z.ZodType<ModelProviderConfig> = z.unknown().transform((v)
     models: modelsSchema.parse(r.models),
     imageApi: r.imageApi as ModelProviderConfig['imageApi'],
     headers: headersSchema.parse(r.headers),
+    website: websiteSchema.parse(r.website),
     credentialId: r.credentialId as string | undefined,
     disabled: r.disabled === true ? true : undefined,
   })
