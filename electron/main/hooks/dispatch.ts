@@ -216,6 +216,7 @@ export const dispatch = async (
 
       const captured = await runHookHandler(payload, job.handler, job.group.source, {
         signal: ctx.signal,
+        sessionId: ctx.sessionId,
         cwd: ctx.cwd,
         env: hookEnv,
         background: job.background,

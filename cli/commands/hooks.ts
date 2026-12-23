@@ -148,6 +148,7 @@ export const registerHooksCommands = (program: Command) => {
 
       const result = await runHookHandler(input, handler, 'user', {
         signal: new AbortController().signal,
+        sessionId: '',
         cwd: process.cwd(),
       })
 

@@ -21,7 +21,8 @@ import { estimateContextTokens, estimateTextTokens } from '@earendil-works/pi-ai
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
 import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
-import { parseModelValue, promptTokensOf, type ChatThinkingLevel } from '../../shared/chat/chat.js'
+import { parseModelValue, type ChatThinkingLevel } from '../../shared/chat/chat.js'
+import { toolResultText } from '../../shared/chat/tool-result.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import {
   lowestThinkingRequest,
@@ -32,13 +33,9 @@ import {
 import { subagentProfiles } from '../../shared/tools/subagent-profiles.js'
 import { subagentLimitsOf } from '../../shared/tools/tool-limits.js'
 import { reviewToolCall } from './chat-approval.js'
-import {
-  capToolOutput,
-  maxSubagentToolResultChars,
-  pruneToolResults,
-  toolResultText,
-} from './chat-prune.js'
+import { capToolOutput, maxSubagentToolResultChars, pruneToolResults } from './chat-prune.js'
 import { runLimited, toolConcurrency, toolOutputOf } from './chat-tools.js'
+import { usageRequestOf } from './chat-usage.js'
 import { dispatch } from './hooks/dispatch.js'
 import { instructionFiles } from './instructions.js'
 import { logWarn } from './log.js'
@@ -196,25 +193,6 @@ const withWrapUpReminder = (messages: readonly Message[], note: string): Message
   }
 
   return [...messages, { role: 'user', content: reminder, timestamp: Date.now() }]
-}
-
-const usageRequestOf = (
-  model: Model<Api>,
-  usage: AssistantMessage['usage'],
-): ChatUsageRequest | undefined => {
-  if (promptTokensOf(usage) === 0 && usage.totalTokens === 0) {
-    return undefined
-  }
-
-  return {
-    input: usage.input,
-    cacheRead: usage.cacheRead,
-    cacheWrite: usage.cacheWrite,
-    output: usage.output,
-    ...(usage.imageOutput !== undefined ? { imageOutput: usage.imageOutput } : {}),
-    model: { providerId: model.provider, modelId: model.id },
-    totalTokens: usage.totalTokens,
-  }
 }
 
 /**

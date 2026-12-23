@@ -126,6 +126,7 @@ export const registerHooks = () => {
 
       const result = await runHookHandler(input, found.handler, found.source, {
         signal: new AbortController().signal,
+        sessionId: '',
         cwd: input.cwd,
         ...(found.connectionId ? { connectionId: found.connectionId } : {}),
       })

@@ -75,6 +75,16 @@ describe('runAdvisor', () => {
     })
 
     expect(result.text).toBe('Keep the guard on max-width.')
+    expect(result.requests).toEqual([
+      {
+        input: 100,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 20,
+        model: { providerId: 'gemini', modelId: 'models/gemini-4-neon' },
+        totalTokens: 120,
+      },
+    ])
     expect(sentOptions?.maxTokens).toBeUndefined()
     expect(sentOptions?.reasoning).toBeUndefined()
   })
@@ -398,6 +408,12 @@ describe('runAdvisor', () => {
 
     expect(attempt).toBe(2)
     expect(result.text).toBe('Clamp width against availableWidth before storing.')
+    expect(result.requests).toHaveLength(2)
+    expect(result.requests[0]).toMatchObject({ input: 100, output: 2000, totalTokens: 2100 })
+    expect(result.requests[1]).toMatchObject({ input: 100, output: 20, totalTokens: 120 })
+    expect(
+      result.requests.every((request) => request.model?.modelId === 'models/gemini-4-neon'),
+    ).toBe(true)
     const retryLast = seenContexts[1]?.messages.at(-1)
     expect(
       retryLast?.role === 'user' && typeof retryLast.content === 'string' ? retryLast.content : '',

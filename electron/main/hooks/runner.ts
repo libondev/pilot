@@ -1,3 +1,4 @@
+import type { ChatUsageRequest } from '../../../shared/chat/chat.js'
 import type { HookEvent, HookInput, HookResult, HookStatus } from '../../../shared/hooks/types.js'
 import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import type { ProcessExit, ProcessHandle } from '../workspace/types.js'
@@ -6,6 +7,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, posix, resolve } from 'node:path'
 import process from 'node:process'
+import { addSessionUsage } from '../../../shared/chat/chat-store.js'
 import { AppError } from '../../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import { expandPlaceholders, hookVarsOf, type HookVars } from '../../../shared/hooks/paths.js'
@@ -18,6 +20,7 @@ import {
 } from '../../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { isLocalConnectionId, localConnectionId } from '../../../shared/workspace/connections.js'
+import { usageRequestOf } from '../chat-usage.js'
 import { callHookTool, whenMcpServerReady } from '../mcp/manager.js'
 import { providerFetch } from '../provider-fetch.js'
 import { currentSettings } from '../settings-store.js'
@@ -30,6 +33,8 @@ import { hookModel } from './model.js'
 
 type RunContext = {
   signal: AbortSignal
+  /** The conversation a hook model call is billed to. */
+  sessionId: string
   cwd: string
   /** Host directory used when a local user hook needs a cwd but the session workspace is remote. */
   spawnCwd?: string
@@ -40,10 +45,12 @@ type RunContext = {
 
 const children = new Set<ChildProcess>()
 
-const forceKill = (child: ChildProcess) => killProcessTree(child, 'KILL')
+const forceKill = (child: ChildProcess) => {
+  void killProcessTree(child, 'KILL')
+}
 
 const killChild = (child: ChildProcess) => {
-  killProcessTree(child, 'TERM')
+  void killProcessTree(child, 'TERM')
 
   // SIGTERM can be ignored; the escalation must not keep the process alive on its own
   setTimeout(() => {
@@ -768,45 +775,44 @@ const collectModelText = async (
   sessionId: string,
   cwd: string,
   connectionId: ConnectionId = localConnectionId,
-): Promise<string> => {
+): Promise<{ text: string; requests: ChatUsageRequest[] }> => {
   const { models, model, provider } = await hookModel()
 
   if (tools) {
     const roots = [{ label: 'workspace', path: cwd, connectionId }]
+    const result = await runExplore({
+      prompt,
+      roots,
+      host: {
+        cwd,
+        resolvePath: (path) => {
+          const resolved = isLocalConnectionId(connectionId)
+            ? isAbsolute(path)
+              ? path
+              : resolve(cwd, path)
+            : posix.resolve(cwd, path)
 
-    return (
-      await runExplore({
-        prompt,
-        roots,
-        host: {
-          cwd,
-          resolvePath: (path) => {
-            const resolved = isLocalConnectionId(connectionId)
-              ? isAbsolute(path)
-                ? path
-                : resolve(cwd, path)
-              : posix.resolve(cwd, path)
-
-            return {
-              path: resolved,
-              location: { connectionId, path: resolved },
-              note: null,
-            }
-          },
-          roots,
-          notify: () => {},
-          ask: async () => {
-            throw new AppError('hooks.model.noUserInput')
-          },
-          setTodos: () => {},
+          return {
+            path: resolved,
+            location: { connectionId, path: resolved },
+            note: null,
+          }
         },
-        models,
-        model,
-        limits: toolLimits(),
-        signal,
-        skipHooks: true,
-      })
-    ).text
+        roots,
+        notify: () => {},
+        ask: async () => {
+          throw new AppError('hooks.model.noUserInput')
+        },
+        setTodos: () => {},
+      },
+      models,
+      model,
+      limits: toolLimits(),
+      signal,
+      skipHooks: true,
+    })
+
+    return { text: result.text, requests: result.requests }
   }
 
   const { model: requestModel, reasoning } = preferredThinkingRequest(model)
@@ -833,9 +839,10 @@ const collectModelText = async (
     }
   }
 
-  await stream.result()
+  const final = await stream.result()
+  const request = usageRequestOf(requestModel, final.usage)
 
-  return text.trim()
+  return { text: text.trim(), requests: request ? [request] : [] }
 }
 
 const runModelHandler = async (
@@ -852,7 +859,7 @@ const runModelHandler = async (
   try {
     const hookConnectionId = ctx.connectionId ?? localConnectionId
     const hookCwd = isLocalConnectionId(hookConnectionId) ? (ctx.spawnCwd ?? ctx.cwd) : ctx.cwd
-    const text = await collectModelText(
+    const { text, requests } = await collectModelText(
       promptTextOf(input, handler.prompt),
       signal,
       handler.type === 'agent',
@@ -860,6 +867,14 @@ const runModelHandler = async (
       hookCwd,
       hookConnectionId,
     )
+
+    // Billed before the decision is parsed: a malformed answer was paid for too
+    if (ctx.sessionId) {
+      for (const request of requests) {
+        addSessionUsage(ctx.sessionId, request)
+      }
+    }
+
     const parsed = parseStdout(text, input.hook_event_name)
 
     const status = statusFor(
