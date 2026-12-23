@@ -88,4 +88,4 @@ Releases are tag-driven: `pnpm version patch` (or `minor`/`major`) and `git push
 
 ## License
 
-MIT — see [LICENSE](LICENSE). The starting point was [electron-vite/electron-vite-vue](https://github.com/electron-vite/electron-vite-vue) (MIT); the app has been rewritten since.
+MIT + NO CLAUDE License (MITNC-1.0) — see [LICENSE](LICENSE). The starting point was [electron-vite/electron-vite-vue](https://github.com/electron-vite/electron-vite-vue) (MIT); the app has been rewritten since.
