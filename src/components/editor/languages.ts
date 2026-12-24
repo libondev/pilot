@@ -14,7 +14,6 @@ export type LanguageName =
   | 'toml'
   | 'tsx'
   | 'typescript'
-  | 'vue'
   | 'yaml'
 
 /** A parser the editor knows how to install; the caller names one instead of wiring a grammar. */
@@ -45,6 +44,5 @@ export const languages: Record<LanguageName, () => Extension | Promise<Extension
     ),
   typescript: () =>
     import('@codemirror/lang-javascript').then((module) => module.javascript({ typescript: true })),
-  vue: () => import('@codemirror/lang-vue').then((module) => module.vue()),
   yaml: () => import('@codemirror/lang-yaml').then((module) => module.yaml()),
 }
