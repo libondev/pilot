@@ -37,11 +37,24 @@ describe('canContinue', () => {
     expect(capabilitiesOf([prompt('p1'), interrupted]).canContinue(interrupted)).toBe(true)
   })
 
-  it('offers continue for a stopped reply only when it said something', () => {
-    const stopped = reply('r1', { stopped: true })
-    const empty = reply('r2', { content: '', stopped: true })
+  it('offers continue for a stopped reply with words or a tool call, and not for one that wrote nothing', () => {
+    const stopped = reply('r1', {
+      stopped: true,
+      parts: [{ id: 't1', type: 'text', text: 'answer' }],
+    })
+    const toolOnly = reply('r2', {
+      stopped: true,
+      content: '',
+      parts: [{ id: 'c1', type: 'tool', name: 'read', input: '{}' }],
+    })
+    const empty = reply('r3', {
+      stopped: true,
+      content: '',
+      parts: [{ id: 's1', type: 'suggestions', items: [] }],
+    })
 
     expect(capabilitiesOf([prompt('p1'), stopped]).canContinue(stopped)).toBe(true)
+    expect(capabilitiesOf([prompt('p1'), toolOnly]).canContinue(toolOnly)).toBe(true)
     expect(capabilitiesOf([prompt('p1'), empty]).canContinue(empty)).toBe(false)
   })
 
