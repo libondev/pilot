@@ -8,6 +8,9 @@ import {
   maxChatImages,
   maxChatImagesTotalBytes,
 } from '../../shared/chat/chat.js'
+import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import { readToolConcurrency } from '../../shared/tools/tool-limits.js'
+import { currentSettings } from './settings-store.js'
 
 export type PlannedCall = {
   call: ToolCall
@@ -28,10 +31,11 @@ export type PlannedCall = {
 }
 
 /**
- * The cap keeps a model that asks for twelve commands from opening twelve processes at once; they run
- * together because a batch is what it asked to do in the same breath.
+ * How many concurrency-safe calls of one reply run at once. Read per run, like the budget, so a
+ * changed cap applies from the next reply without rebuilding the conversation's prompt.
  */
-export const toolConcurrency = 4
+export const toolConcurrencyLimit = () =>
+  readToolConcurrency(currentSettings()[settingsKeys.tools.maxConcurrency])
 
 /** Runs the items with at most `limit` in flight; each writes its own result, so order is the caller's. */
 export const runLimited = async <T>(

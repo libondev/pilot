@@ -64,6 +64,8 @@ type ToolDefinition<TSchema extends z.ZodType> = {
   loadsWith?: readonly string[]
   /** See `ToolModule.replay`. */
   replay?: 'safe' | 'unsafe'
+  /** See `ToolModule.concurrencySafe`. */
+  concurrencySafe?: boolean
   /** Receives the arguments already parsed against `schema`. */
   execute: (
     params: z.infer<TSchema>,
@@ -82,11 +84,13 @@ export const defineTool = <TSchema extends z.ZodType>(
   loadsWith: definition.loadsWith,
   guideline: definition.guideline,
   ...(definition.replay ? { replay: definition.replay } : {}),
+  ...(definition.concurrencySafe === true ? { concurrencySafe: true } : {}),
   create: (host) => ({
     name: definition.name,
     label: definition.label,
     description: definition.description,
     parameters: parametersOf(definition.schema),
+    ...(definition.concurrencySafe === true ? { concurrencySafe: true } : {}),
     execute: async (toolCallId, params, signal) => {
       const parsed = definition.schema.safeParse(params)
 

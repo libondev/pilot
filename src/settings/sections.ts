@@ -64,6 +64,7 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
     'settings.tools.maxRounds.label',
     'settings.tools.maxCalls.label',
     'settings.tools.maxExtensions.label',
+    'settings.tools.maxConcurrency.label',
     'settings.tools.bulk.label',
   ],
   agents: ['settings.agents.prompt.label', 'settings.agents.tools.label'],

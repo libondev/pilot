@@ -6,9 +6,31 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 import { builtinModules, withResolvedPath } from './builtins.js'
 import { findModule } from './find.js'
+import { isConcurrencySafe } from './types.js'
 
 const modules: ToolModule[] = [...builtinModules, findModule]
 const moduleOf = (name: string) => modules.find((module) => module.name === name)
+
+describe('concurrency safety', () => {
+  it('marks only the read-only builtins as safe to run together', () => {
+    const safe = modules
+      .filter((module) => module.concurrencySafe === true)
+      .map((module) => module.name)
+
+    expect(safe).toEqual(['read', 'grep', 'ls', 'find'])
+
+    for (const name of ['bash', 'edit', 'write']) {
+      expect(moduleOf(name)?.concurrencySafe, name).toBeUndefined()
+    }
+  })
+
+  it('carries the marker onto the built tool through the builtin wrapper', () => {
+    const host = { cwd: '.', roots: [], env: () => ({}) } as unknown as ToolHost
+
+    expect(isConcurrencySafe(moduleOf('read')?.create(host))).toBe(true)
+    expect(isConcurrencySafe(moduleOf('edit')?.create(host))).toBe(false)
+  })
+})
 
 describe('workspace tool guidance', () => {
   it('steers bash only to tools that are declared up front', () => {

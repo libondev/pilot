@@ -25,6 +25,7 @@ import { capMiddleText, truncateText } from '../../../shared/core/text.js'
 import { withTimeout } from '../../../shared/core/timeout.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import {
+  mcpToolConcurrencySafe,
   mcpToolName,
   mcpToolNamePrefix,
   parseMcpServerDraft,
@@ -55,6 +56,8 @@ type McpTool = {
   inputSchema: Record<string, unknown>
   /** The shape of `structuredContent`; absent when the server declares none. */
   outputSchema?: Record<string, unknown>
+  /** Safe to run beside another tool call; from the server's own read-only annotation. */
+  concurrencySafe: boolean
 }
 
 type Connection = {
@@ -206,7 +209,10 @@ const open = async (server: McpServer, tail: string[]) => {
       () => new AppError('mcp.connection.timeout', { label: 'tools/list', ms: connectTimeoutMs }),
     )
 
-    return { client, tools: toolEntries(server.id, listed) }
+    return {
+      client,
+      tools: toolEntries(server.id, listed, server.serialTools === true),
+    }
   } catch (error) {
     await client.close().catch(() => undefined)
 
@@ -221,7 +227,11 @@ const capText = (text: string, limit: number, note: string) => {
   return cut === text ? text : `${cut}\n\n${note}`
 }
 
-const toolEntries = (serverId: string, tools: readonly McpServerTool[]): McpTool[] =>
+const toolEntries = (
+  serverId: string,
+  tools: readonly McpServerTool[],
+  serialTools: boolean,
+): McpTool[] =>
   tools.map((entry) => ({
     name: mcpToolName(serverId, entry.name),
     original: entry.name,
@@ -234,6 +244,7 @@ const toolEntries = (serverId: string, tools: readonly McpServerTool[]): McpTool
     ),
     inputSchema: isRecord(entry.inputSchema) ? entry.inputSchema : { type: 'object' },
     ...(isRecord(entry.outputSchema) ? { outputSchema: entry.outputSchema } : {}),
+    concurrencySafe: mcpToolConcurrencySafe(entry.annotations, serialTools),
   }))
 
 /**
@@ -488,16 +499,23 @@ export const mcpToolModules = (): ToolModule[] =>
       // list only wants the name the server gave it
       displayName: tool.original,
       description: tool.description,
-      create: () => ({
-        name: tool.name,
-        label: `${id}: ${tool.original}`,
-        description: tool.description,
-        parameters: tool.inputSchema as unknown as Tool['parameters'],
-        ...(tool.outputSchema
-          ? { outputSchema: tool.outputSchema as unknown as NonNullable<AgentTool['outputSchema']> }
-          : {}),
-        execute: async (_toolCallId, params) => invoke(id, tool, params),
-      }),
+      ...(tool.concurrencySafe ? { concurrencySafe: true } : {}),
+      create: () =>
+        ({
+          name: tool.name,
+          label: `${id}: ${tool.original}`,
+          description: tool.description,
+          parameters: tool.inputSchema as unknown as Tool['parameters'],
+          ...(tool.outputSchema
+            ? {
+                outputSchema: tool.outputSchema as unknown as NonNullable<
+                  AgentTool['outputSchema']
+                >,
+              }
+            : {}),
+          ...(tool.concurrencySafe ? { concurrencySafe: true } : {}),
+          execute: async (_toolCallId, params) => invoke(id, tool, params),
+        }) as AgentTool<any>,
     })),
   )
 

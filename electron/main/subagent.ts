@@ -34,7 +34,7 @@ import { subagentProfiles } from '../../shared/tools/subagent-profiles.js'
 import { subagentLimitsOf } from '../../shared/tools/tool-limits.js'
 import { reviewToolCall } from './chat-approval.js'
 import { capToolOutput, maxSubagentToolResultChars, pruneToolResults } from './chat-prune.js'
-import { runLimited, toolConcurrency, toolOutputOf } from './chat-tools.js'
+import { runLimited, toolConcurrencyLimit, toolOutputOf } from './chat-tools.js'
 import { usageRequestOf } from './chat-usage.js'
 import { dispatch } from './hooks/dispatch.js'
 import { instructionFiles } from './instructions.js'
@@ -506,7 +506,7 @@ const runSideAgent = async (
           }
         }
 
-        await runLimited(runnable, toolConcurrency, async ({ index, tool, call }) => {
+        await runLimited(runnable, toolConcurrencyLimit(), async ({ index, tool, call }) => {
           outcomes[index] = await runTool(tool, call, signal)
         })
 

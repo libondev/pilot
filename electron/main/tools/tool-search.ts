@@ -67,13 +67,16 @@ export const createToolSearchModule = (source: ToolSearchSource): ToolModule => 
     name: registered.name,
     group: 'chat',
     replay: 'safe',
-    create: (): AgentTool<any> => ({
-      name: registered.name,
-      label: registered.label,
-      description: registered.description,
-      parameters: registered.parameters,
-      execute: (toolCallId, params) =>
-        registered.execute(toolCallId, params as { query: string; limit?: number }),
-    }),
+    concurrencySafe: true,
+    create: (): AgentTool<any> =>
+      ({
+        name: registered.name,
+        label: registered.label,
+        description: registered.description,
+        parameters: registered.parameters,
+        concurrencySafe: true,
+        execute: (toolCallId, params) =>
+          registered.execute(toolCallId, params as { query: string; limit?: number }),
+      }) as AgentTool<any>,
   }
 }

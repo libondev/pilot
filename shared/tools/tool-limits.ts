@@ -15,6 +15,21 @@ export const toolLimitBounds = {
   maxExtensions: { min: 0, max: 12 },
 } as const
 
+/** How many concurrency-safe calls of one reply may run at once; Claude Code's default. */
+export const toolConcurrencyDefault = 10
+export const toolConcurrencyBounds = { min: 1, max: 32 } as const
+
+export const clampToolConcurrency = (value: number) =>
+  Math.min(
+    toolConcurrencyBounds.max,
+    Math.max(toolConcurrencyBounds.min, Math.round(value)),
+  )
+
+export const readToolConcurrency = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? clampToolConcurrency(value)
+    : toolConcurrencyDefault
+
 export type ToolLimit = keyof typeof toolLimitBounds
 
 /** The saved per-reply tool budget, as the settings file stores it. */

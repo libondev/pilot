@@ -31,6 +31,7 @@ const formatOf = (query: string, result: WebSearchResult) => {
 export const webSearchModule = defineTool({
   name: 'web_search',
   replay: 'safe',
+  concurrencySafe: true,
   label: 'Search the web',
   description: [
     'Search the web and return titles, URLs and snippets.',

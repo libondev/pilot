@@ -39,11 +39,13 @@ type BuiltinDefinition = {
   guideline?: string
   /** See `ToolModule.replay`. */
   replay?: 'safe' | 'unsafe'
+  /** See `ToolModule.concurrencySafe`. */
+  concurrencySafe?: boolean
 }
 
 const definitions: BuiltinDefinition[] = [
   // Locked: every other file tool assumes the model has read what it is about to change
-  { name: 'read', create: createPilotReadTool, locked: true, replay: 'safe' },
+  { name: 'read', create: createPilotReadTool, locked: true, replay: 'safe', concurrencySafe: true },
   {
     name: 'bash',
     create: createBashTool,
@@ -52,9 +54,9 @@ const definitions: BuiltinDefinition[] = [
   },
   { name: 'edit', create: createPilotEditTool },
   { name: 'write', create: createPilotWriteTool },
-  { name: 'grep', create: createGrepTool, replay: 'safe' },
+  { name: 'grep', create: createGrepTool, replay: 'safe', concurrencySafe: true },
   // `find` is ours (tools/find.ts): pi's shells out to `fd`, which it has to download
-  { name: 'ls', create: createLsTool, replay: 'safe' },
+  { name: 'ls', create: createLsTool, replay: 'safe', concurrencySafe: true },
 ]
 
 /** Host skill folders are read-only from a remote workspace; only these tools open them. */
@@ -215,6 +217,7 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
   defaultMode: definition.defaultMode ?? 'always',
   ...(definition.guideline ? { guideline: definition.guideline } : {}),
   ...(definition.replay ? { replay: definition.replay } : {}),
+  ...(definition.concurrencySafe === true ? { concurrencySafe: true } : {}),
   create: (host) => {
     // The run hands either a record or a function of its own; the hook reads it once per spawn
     const env = host.env
@@ -243,6 +246,10 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
           : null) ?? definition.create(host.cwd)
     }
 
-    return withPreparedArguments(withResolvedPath(tool, definition.name, host, connectionId))
+    const prepared = withPreparedArguments(withResolvedPath(tool, definition.name, host, connectionId))
+
+    return definition.concurrencySafe === true
+      ? ({ ...prepared, concurrencySafe: true } as typeof prepared)
+      : prepared
   },
 }))

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { readToolLimitsEnabled, subagentLimitsOf } from './tool-limits.js'
+import {
+  readToolConcurrency,
+  readToolLimitsEnabled,
+  subagentLimitsOf,
+  toolConcurrencyBounds,
+  toolConcurrencyDefault,
+} from './tool-limits.js'
 
 describe('readToolLimitsEnabled', () => {
   it('keeps the budget on when the file has nothing to say', () => {
@@ -25,5 +31,15 @@ describe('subagentLimitsOf', () => {
     expect(
       subagentLimitsOf({ limitsEnabled: false, maxRounds: 30, maxCalls: 90, maxExtensions: 2 }),
     ).toEqual({ maxSteps: Infinity, maxToolCalls: Infinity })
+  })
+})
+
+describe('readToolConcurrency', () => {
+  it('defaults to ten and clamps a stored value to the bounds', () => {
+    expect(readToolConcurrency(undefined)).toBe(toolConcurrencyDefault)
+    expect(readToolConcurrency('8')).toBe(toolConcurrencyDefault)
+    expect(readToolConcurrency(0)).toBe(toolConcurrencyBounds.min)
+    expect(readToolConcurrency(99)).toBe(toolConcurrencyBounds.max)
+    expect(readToolConcurrency(6.6)).toBe(7)
   })
 })

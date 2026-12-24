@@ -22,6 +22,8 @@ export type McpServerConfig = {
   headers?: Record<string, string>
   /** Parked without being deleted: not connected, and contributes no tools. */
   disabled?: boolean
+  /** Run this server's tools one at a time, whatever its own read-only hints say. */
+  serialTools?: boolean
 }
 
 export type McpServer = McpServerConfig & { id: string }
@@ -138,6 +140,12 @@ export const parseMcpServerConfig = (value: unknown): McpServerConfig => {
     throw new AppError('mcp.server.disabledInvalid')
   }
 
+  if (value.serialTools !== undefined && typeof value.serialTools !== 'boolean') {
+    throw new AppError('mcp.server.serialToolsInvalid')
+  }
+
+  const serialTools = value.serialTools === true ? { serialTools: true } : {}
+
   if (type === 'stdio') {
     const command = nonEmptyString(value.command)
 
@@ -154,6 +162,7 @@ export const parseMcpServerConfig = (value: unknown): McpServerConfig => {
       ...(env ? { env } : {}),
       ...(cwd ? { cwd } : {}),
       ...(value.disabled === true ? { disabled: true } : {}),
+      ...serialTools,
     }
   }
 
@@ -172,6 +181,7 @@ export const parseMcpServerConfig = (value: unknown): McpServerConfig => {
     url,
     ...(headers ? { headers } : {}),
     ...(value.disabled === true ? { disabled: true } : {}),
+    ...serialTools,
   }
 }
 
@@ -270,3 +280,12 @@ export const mcpToolName = (serverId: string, toolName: string) => {
 
   return `${full.slice(0, toolNameLimit - suffix.length)}${suffix}`
 }
+
+/**
+ * A server's `readOnlyHint` is trusted only when it is not also marked destructive, and never when
+ * the server is configured to run its tools one at a time.
+ */
+export const mcpToolConcurrencySafe = (
+  annotations: { readOnlyHint?: boolean; destructiveHint?: boolean } | undefined,
+  serialTools: boolean,
+) => !serialTools && annotations?.readOnlyHint === true && annotations?.destructiveHint !== true

@@ -98,6 +98,11 @@ export type ToolModule = {
    * again. Absent (or `unsafe`) means its outcome is unknown after a crash.
    */
   replay?: 'safe' | 'unsafe'
+  /**
+   * Only reads, with no shared state two calls could race on: consecutive calls like this run
+   * together, while every other call is a serial barrier of its own. Absent means serial.
+   */
+  concurrencySafe?: boolean
   create: (host: ToolHost) => AgentTool<any>
 }
 
@@ -116,3 +121,7 @@ export type Toolset = {
   available: ReadonlyMap<string, AgentTool<any>>
   disabled: ReadonlySet<string>
 }
+
+/** Reads the marker carried on the built tool, so it survives every wrapper that copies the tool. */
+export const isConcurrencySafe = (tool: AgentTool<any> | undefined): boolean =>
+  (tool as (AgentTool<any> & { concurrencySafe?: unknown }) | undefined)?.concurrencySafe === true

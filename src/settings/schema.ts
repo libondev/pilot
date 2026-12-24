@@ -24,7 +24,10 @@ import {
 } from '../../shared/tools/advisor-context.js'
 import { parseToolModes, toolModes } from '../../shared/tools/tool-catalog.js'
 import {
+  clampToolConcurrency,
   clampToolLimit,
+  toolConcurrencyBounds,
+  toolConcurrencyDefault,
   toolLimitBounds,
   toolLimitDefaults,
   type ToolLimit,
@@ -183,6 +186,15 @@ export const settings = {
     settingsKeys.tools.maxExtensions,
     countCodec('maxExtensions'),
     toolLimitDefaults.maxExtensions,
+  ),
+  toolMaxConcurrency: define(
+    settingsKeys.tools.maxConcurrency,
+    z.codec(
+      z.number(),
+      z.number().int().min(toolConcurrencyBounds.min).max(toolConcurrencyBounds.max),
+      { decode: clampToolConcurrency, encode: clampToolConcurrency },
+    ),
+    toolConcurrencyDefault,
   ),
   toolApprovalMode: define(
     settingsKeys.tools.approvalMode,

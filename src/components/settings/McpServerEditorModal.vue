@@ -218,6 +218,10 @@ const save = async () => {
       <PAlert v-if="error" variant="error" class="absolute inset-x-1 bottom-1 z-1" :text="error" />
     </div>
 
+    <p class="mt-2 text-xs text-foreground-secondary">
+      {{ t('settings.mcp.serialToolsHint') }}
+    </p>
+
     <template #footer>
       <PButton :disabled="saving" @click="open = false">
         {{ t('settings.mcp.cancel') }}

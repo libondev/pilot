@@ -11,6 +11,7 @@ export const readSessionName = 'read_session'
 export const readSessionModule = defineTool({
   name: readSessionName,
   replay: 'safe',
+  concurrencySafe: true,
   label: 'Read session',
   group: 'chat',
   defaultMode: 'lazy',

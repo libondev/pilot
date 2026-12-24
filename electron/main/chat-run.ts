@@ -116,7 +116,7 @@ import {
 import { createModelRound, type ModelRoundResult } from './chat-stream.js'
 import { isThinTitlePrompt, cleanTitle, suggestChatTitle } from './chat-title.js'
 import { createToolRound } from './chat-tool-round.js'
-import { createLimiter, toolConcurrency } from './chat-tools.js'
+import { createLimiter, toolConcurrencyLimit } from './chat-tools.js'
 import {
   appendedTranscript,
   createTranscriptWriter,
@@ -1065,6 +1065,8 @@ const executeRun = async (
     // Read here rather than with the prompt: these are run guards, not part of what the model sees
     let overflowRetried = false
 
+    const concurrency = toolConcurrencyLimit()
+
     /**
      * A script's calls draw on the same budget. They cannot open the budget pause — that needs a second
      * pause while the script runs — so a call over the limit fails and the model is told to wrap up.
@@ -1074,7 +1076,7 @@ const executeRun = async (
       runSignal: controller.signal,
       budget: { take: runBudget.nestedTake, limit: runBudget.nestedLimit },
       show: reply.showNestedCall,
-      limiter: createLimiter(toolConcurrency),
+      limiter: createLimiter(concurrency),
     })
 
     const toolRound = createToolRound({
@@ -1083,6 +1085,7 @@ const executeRun = async (
       nested,
       reply,
       record,
+      concurrency,
       recordIntents: (entries) => {
         if (!run.replyId || !entries.length) {
           return

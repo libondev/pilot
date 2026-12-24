@@ -52,6 +52,8 @@ export const settingsKeys = {
     maxCalls: 'tools.maxCalls',
     // How many times that question may be answered with "keep going"; 0 never asks
     maxExtensions: 'tools.maxExtensions',
+    // How many concurrency-safe tool calls of one reply run at the same time
+    maxConcurrency: 'tools.maxConcurrency',
     // "partial" guards the writing tools, "allow" lets everything through, "ask" guards every call
     approvalMode: 'tools.approvalMode',
     approvals: 'tools.approvals',

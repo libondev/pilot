@@ -21,7 +21,7 @@ import {
   toolModes,
   upFrontSuggestionThreshold,
 } from '../../../shared/tools/tool-catalog.js'
-import { toolLimitBounds } from '../../../shared/tools/tool-limits.js'
+import { toolConcurrencyBounds, toolLimitBounds } from '../../../shared/tools/tool-limits.js'
 import {
   defaultWebFetchProvider,
   isWebFetchProvider,
@@ -400,6 +400,12 @@ const setToolLimit = (
   }
 }
 
+const setToolMaxConcurrency = (value: unknown) => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    void setSetting('toolMaxConcurrency', Math.round(value))
+  }
+}
+
 const setSearchProvider = (value: unknown) => {
   if (typeof value !== 'string' || !isWebSearchProvider(value)) {
     return
@@ -702,6 +708,21 @@ const revoke = (rule: ApprovalRule) => {
               class="w-40"
               :aria-labelledby="labelId"
               @change="(value) => setToolLimit('toolMaxExtensions', value)"
+            />
+          </template>
+        </SettingRow>
+        <SettingRow
+          :label="t('settings.tools.maxConcurrency.label')"
+          :hint="t('settings.tools.maxConcurrency.hint')"
+        >
+          <template #default="{ labelId }">
+            <PInputNumber
+              :model-value="appSettings.toolMaxConcurrency"
+              :min="toolConcurrencyBounds.min"
+              :max="toolConcurrencyBounds.max"
+              class="w-40"
+              :aria-labelledby="labelId"
+              @change="setToolMaxConcurrency"
             />
           </template>
         </SettingRow>
