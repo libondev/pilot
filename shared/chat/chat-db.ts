@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type PrepareOptions, type StatementSync } from 'node:sqlite'
 import { dataDir } from '../storage/json-file.js'
 import { chatEffortLevels, defaultChatContainerId } from './chat.js'
 
@@ -397,10 +397,32 @@ const ensureCheckpointFilesTable = (db: DatabaseSync) => {
   }
 }
 
+// Statements are compiled once per connection: every store write runs synchronously on the main
+// thread, so re-preparing the same SQL on each call is wasted parsing. The cache is bounded because
+// a few call sites build SQL from a condition instead of binding it.
+class CachedDatabase extends DatabaseSync {
+  private readonly statements = new Map<string, StatementSync>()
+
+  override prepare(sql: string, options?: PrepareOptions): StatementSync {
+    let statement = this.statements.get(sql)
+
+    if (!statement) {
+      if (this.statements.size >= 1024) {
+        this.statements.clear()
+      }
+
+      statement = super.prepare(sql, options)
+      this.statements.set(sql, statement)
+    }
+
+    return statement
+  }
+}
+
 const connect = (file: string) => {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
 
-  const db = new DatabaseSync(file)
+  const db = new CachedDatabase(file)
 
   // WAL + synchronous=normal is crash-safe and avoids main-thread fsync stalls on every commit.
   db.exec('pragma journal_mode = wal')
