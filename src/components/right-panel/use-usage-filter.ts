@@ -191,7 +191,7 @@ export const sessionUsage = (
 }
 
 export const useUsageFilter = (entries: Ref<ChatUsageEntry[]>) => {
-  const range = shallowRef<keyof typeof rangeDays>('180d')
+  const range = shallowRef<keyof typeof rangeDays>('7d')
   const selectedDay = shallowRef('')
   const graphKey = shallowRef(0)
 

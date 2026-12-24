@@ -161,20 +161,33 @@ const activityText = (date: string) => {
     : date
 }
 
+const formatCost = (value: number) => n(value, 'cost')
+const formatTokens = (value: number) => n(value, 'tokens')
+
 const trendSeries = computed(() => [
-  { label: t('rightPanel.usage.costSeries'), color: 'var(--color-primary)', area: true },
+  {
+    label: t('rightPanel.usage.costSeries'),
+    color: 'var(--color-primary)',
+    area: true,
+    format: formatCost,
+  },
+  {
+    label: t('rightPanel.usage.tokenSeries'),
+    color: 'var(--color-blue-700)',
+    axis: 'right' as const,
+    format: formatTokens,
+  },
 ])
 
 const trendChart = computed(() => {
   const points = dailySeries(visible.value, bounds.value)
 
-  return [points.map((point) => dayTimestamp(point.date)), points.map((point) => point.cost)] as [
-    number[],
-    number[],
-  ]
+  return [
+    points.map((point) => dayTimestamp(point.date)),
+    points.map((point) => point.cost),
+    points.map((point) => point.tokens),
+  ] as [number[], number[], number[]]
 })
-
-const formatCost = (value: number) => n(value, 'cost')
 
 const sessionsById = computed(() => new Map(sessions.value.map((session) => [session.id, session])))
 
@@ -263,72 +276,45 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <dl class="grid grid-cols-2 gap-4 text-xs @sm:grid-cols-4">
-          <div>
-            <dt class="text-foreground-secondary">{{ t('rightPanel.usage.totalCost') }}</dt>
-            <dd class="tabular-nums text-sm text-foreground">{{ n(totals.cost, 'cost') }}</dd>
-          </div>
-          <div>
-            <dt class="text-foreground-secondary">{{ t('rightPanel.usage.totalTokens') }}</dt>
-            <dd class="tabular-nums text-sm text-foreground">{{ n(totalTokens, 'tokens') }}</dd>
-          </div>
-          <div>
-            <dt class="text-foreground-secondary">{{ t('rightPanel.usage.cacheHit') }}</dt>
-            <dd class="tabular-nums text-sm text-foreground">{{ cacheHitText }}</dd>
-          </div>
-          <div>
-            <dt class="text-foreground-secondary">{{ t('rightPanel.usage.sessions') }}</dt>
-            <dd class="tabular-nums text-sm text-foreground">{{ n(sessionCount) }}</dd>
-          </div>
-          <div v-for="part in composition" :key="part.key" class="min-w-0">
-            <dt class="truncate text-foreground-secondary">{{ part.label }}</dt>
-            <dd class="tabular-nums text-sm text-foreground">
-              {{ n(part.tokens, 'tokens') }}
-              <span class="text-xs text-foreground-secondary">· {{ percentText(part.share) }}</span>
-            </dd>
-          </div>
-        </dl>
+        <!-- One grid for the page: four tracks when wide (each stat fills one, the two chart sections
+             take two), two tracks when narrow so the sections stack and the stats read two per row.
+             The heatmap scrolls inside its own cell when the panel is too narrow to hold it. -->
+        <div class="grid grid-cols-2 gap-6 @3xl:grid-cols-4">
+          <section class="col-span-2 min-w-0">
+            <h2 class="mbe-2 text-xs text-foreground-secondary">
+              {{ t('rightPanel.usage.activity') }}
+            </h2>
 
-        <!-- The heatmap sizes the first column; the other cells are contained so a long title cannot
-             widen it and shift the column line below the charts. -->
-        <div class="grid gap-6 @3xl:grid-cols-[auto_minmax(0,1fr)]">
-          <section class="min-w-0">
-            <div class="w-fit mx-auto @3xl:mx-0">
-              <h2 class="mbe-2 text-xs text-foreground-secondary">
-                {{ t('rightPanel.usage.activity') }}
-              </h2>
+            <div class="overflow-x-auto scrollbar-none">
+              <div class="mx-auto w-fit">
+                <PTooltip
+                  position="top"
+                  trigger-selector="[data-date]"
+                  :interactive="false"
+                  max-width="320"
+                >
+                  <PActiveGraph
+                    :key="graphKey"
+                    class="w-fit"
+                    :data="activityData"
+                    :colors="graphColors"
+                    :legend="true"
+                    :transpose="false"
+                    :tooltip="false"
+                    :start-date="graphBounds.start"
+                    :end-date="graphBounds.end"
+                    @change="toggleDay"
+                  />
 
-              <div class="overflow-x-auto scrollbar-none">
-                <div class="mx-auto w-fit">
-                  <PTooltip
-                    position="top"
-                    trigger-selector="[data-date]"
-                    :interactive="false"
-                    max-width="320"
-                  >
-                    <PActiveGraph
-                      :key="graphKey"
-                      class="w-fit"
-                      :data="activityData"
-                      :colors="graphColors"
-                      :legend="true"
-                      :transpose="false"
-                      :tooltip="false"
-                      :start-date="graphBounds.start"
-                      :end-date="graphBounds.end"
-                      @change="toggleDay"
-                    />
-
-                    <template #content="{ activeTrigger }">
-                      {{ activeTrigger ? activityText(activeTrigger.dataset.date ?? '') : '' }}
-                    </template>
-                  </PTooltip>
-                </div>
+                  <template #content="{ activeTrigger }">
+                    {{ activeTrigger ? activityText(activeTrigger.dataset.date ?? '') : '' }}
+                  </template>
+                </PTooltip>
               </div>
             </div>
           </section>
 
-          <section class="min-w-0">
+          <section class="col-span-2 min-w-0">
             <h2 class="mbe-2 text-xs text-foreground-secondary">
               {{ t('rightPanel.usage.trend') }}
             </h2>
@@ -341,7 +327,35 @@ onBeforeUnmount(() => {
             />
           </section>
 
-          <section v-if="models.length" class="min-w-0 @3xl:[contain:inline-size]">
+          <dl class="contents text-xs">
+            <div>
+              <dt class="text-foreground-secondary">{{ t('rightPanel.usage.totalCost') }}</dt>
+              <dd class="tabular-nums text-sm text-foreground">{{ n(totals.cost, 'cost') }}</dd>
+            </div>
+            <div>
+              <dt class="text-foreground-secondary">{{ t('rightPanel.usage.totalTokens') }}</dt>
+              <dd class="tabular-nums text-sm text-foreground">{{ n(totalTokens, 'tokens') }}</dd>
+            </div>
+            <div>
+              <dt class="text-foreground-secondary">{{ t('rightPanel.usage.cacheHit') }}</dt>
+              <dd class="tabular-nums text-sm text-foreground">{{ cacheHitText }}</dd>
+            </div>
+            <div>
+              <dt class="text-foreground-secondary">{{ t('rightPanel.usage.sessions') }}</dt>
+              <dd class="tabular-nums text-sm text-foreground">{{ n(sessionCount) }}</dd>
+            </div>
+            <div v-for="part in composition" :key="part.key" class="min-w-0">
+              <dt class="truncate text-foreground-secondary">{{ part.label }}</dt>
+              <dd class="tabular-nums text-sm text-foreground">
+                {{ n(part.tokens, 'tokens') }}
+                <span class="text-xs text-foreground-secondary"
+                  >· {{ percentText(part.share) }}</span
+                >
+              </dd>
+            </div>
+          </dl>
+
+          <section v-if="models.length" class="col-span-2 min-w-0 @3xl:[contain:inline-size]">
             <h2 class="mbe-2 text-xs text-foreground-secondary">
               {{ t('rightPanel.usage.models') }}
             </h2>
@@ -366,7 +380,7 @@ onBeforeUnmount(() => {
             </ol>
           </section>
 
-          <section v-if="workspaces.length" class="min-w-0 @3xl:[contain:inline-size]">
+          <section v-if="workspaces.length" class="col-span-2 min-w-0 @3xl:[contain:inline-size]">
             <h2 class="mbe-2 text-xs text-foreground-secondary">
               {{ t('rightPanel.usage.workspaces') }}
             </h2>
@@ -390,22 +404,22 @@ onBeforeUnmount(() => {
 
           <section
             v-if="leaderboard.length"
-            class="@3xl:col-span-2 @3xl:grid @3xl:grid-cols-subgrid @3xl:gap-x-6 @3xl:gap-y-2"
+            class="col-span-2 @3xl:col-span-4 @3xl:grid @3xl:grid-cols-subgrid @3xl:gap-x-6 @3xl:gap-y-2"
           >
             <h2
-              class="mbe-2 @3xl:mbe-0 @3xl:col-span-2 flex items-center justify-between gap-2 text-xs text-foreground-secondary"
+              class="mbe-2 @3xl:mbe-0 @3xl:col-span-4 flex items-center justify-between gap-2 text-xs text-foreground-secondary"
             >
               <span>{{ t('rightPanel.usage.leaderboard') }}</span>
               <PSegmented v-model="sortBy" size="sm" :options="sortOptions" />
             </h2>
 
             <ol
-              class="flex flex-col gap-1 @3xl:col-span-2 @3xl:grid @3xl:grid-cols-subgrid @3xl:gap-x-6 @3xl:gap-y-1"
+              class="flex flex-col gap-1 @3xl:col-span-4 @3xl:grid @3xl:grid-cols-subgrid @3xl:gap-x-6 @3xl:gap-y-1"
             >
               <li
                 v-for="(entry, index) in leaderboard"
                 :key="entry.session.id"
-                class="min-w-0 @3xl:[contain:inline-size] -mx-2 flex items-center gap-2 rounded-md py-1 px-2 text-xs cursor-pointer hover:bg-background-hover"
+                class="min-w-0 @3xl:col-span-2 @3xl:[contain:inline-size] -mx-2 flex items-center gap-2 rounded-md py-1 px-2 text-xs cursor-pointer hover:bg-background-hover"
                 @click="openSession(entry.session.id, entry.session.title)"
               >
                 <button
