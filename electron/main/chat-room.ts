@@ -172,7 +172,7 @@ export const createContextRoom = (deps: ContextRoomDeps): ContextRoom => {
   }
 
   const makeRoom = async () => {
-    if (signal.aborted || budget.inputBudget <= 0 || estimate < budget.trigger) {
+    if (signal.aborted || budget.trigger <= 0 || estimate < budget.trigger) {
       return
     }
 

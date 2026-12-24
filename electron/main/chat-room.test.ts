@@ -42,7 +42,6 @@ const seedSession = () => {
 const budget: ContextBudget = {
   contextWindow: 4000,
   maxTokens: 100,
-  inputBudget: 2000,
   summaryBudget: 100,
   summaryLimit: 300,
   trigger: 100,

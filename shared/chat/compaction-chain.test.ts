@@ -20,7 +20,6 @@ const chainOf = (...segments: ChatCompactionSegment[]): ChatContextCompaction =>
 const budgetOf = (summaryBudget: number, summaryLimit: number): ContextBudget => ({
   contextWindow: 200_000,
   maxTokens: 8192,
-  inputBudget: 190_000,
   summaryBudget,
   summaryLimit,
   trigger: 152_000,

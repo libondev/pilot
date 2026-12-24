@@ -10,6 +10,7 @@ import type { ModelCostRates } from '../../../shared/providers/model-catalog.js'
 import type { MaybeRefOrGetter } from 'vue'
 import { isNil } from 'pxd/utils/is'
 import { computed, getCurrentScope, onScopeDispose, shallowRef, toValue } from 'vue'
+import { contextBudgetOf } from '../../../shared/chat/chat-budget.js'
 import {
   modelValueOf,
   promptTokensOf,
@@ -69,11 +70,20 @@ export const useChatContext = (
   session: MaybeRefOrGetter<ChatContextSource | undefined>,
   models: MaybeRefOrGetter<readonly ModelChoice[]>,
 ) => {
-  const limit = computed(() => {
+  const choice = computed(() => {
     const model = toValue(session)?.model
 
-    return model
-      ? (toValue(models).find((entry) => sameModel(entry, model))?.contextWindow ?? 0)
+    return model ? toValue(models).find((entry) => sameModel(entry, model)) : undefined
+  })
+
+  const limit = computed(() => choice.value?.contextWindow ?? 0)
+
+  /** The share of the window where a run compacts before its request; the gauge warns from here. */
+  const compactAtPercent = computed(() => {
+    const found = choice.value
+
+    return found && found.contextWindow > 0
+      ? (contextBudgetOf(found.contextWindow, found.maxTokens).trigger / found.contextWindow) * 100
       : 0
   })
 
@@ -292,6 +302,7 @@ export const useChatContext = (
 
   return {
     limit,
+    compactAtPercent,
     used,
     percent,
     usage,

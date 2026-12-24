@@ -194,6 +194,18 @@ describe('useChatContext', () => {
     expect(ctxOf(exact).cachePercentText.value).toBe('100.0')
   })
 
+  it('reports the share of the window where a run compacts on its own', () => {
+    const ctxOf = (maxTokens: number) =>
+      useChatContext(
+        () => ({ model: modelRef, messages: [] }),
+        () => [{ ...models[0]!, maxTokens }],
+      )
+
+    // A small ceiling leaves the shared 85% line; a ceiling past 12% of the window is capped
+    expect(ctxOf(16_384).compactAtPercent.value).toBeCloseTo(90)
+    expect(ctxOf(384_000).compactAtPercent.value).toBeCloseTo(85)
+  })
+
   it('still falls back to the compaction estimate when no reply after the cut measured a prompt', () => {
     const ctx = useChatContext(
       () => ({

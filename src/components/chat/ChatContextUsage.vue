@@ -14,6 +14,7 @@ const { panel } = usePanesContext()
 
 const {
   limit,
+  compactAtPercent,
   estimated,
   used,
   percent,
@@ -43,13 +44,19 @@ const contextText = computed(() => {
   return estimated.value ? t('chat.contextUsageEstimated', values) : t('chat.contextUsage', values)
 })
 
-// Keyed on percent used, like the arc: neutral until the window fills, red before it is full
-const contextGaugeColors = {
-  0: 'var(--color-gray-1000)',
-  70: 'var(--color-amber-600)',
-  80: 'var(--color-red-600)',
-  90: 'var(--color-red-900)',
-}
+// Neutral until the window fills, amber on the approach, red at the line where a run compacts
+const contextGaugeColors = computed(() => {
+  const trigger = compactAtPercent.value
+  const colors: Record<string, string> = { '0': 'var(--color-gray-1000)' }
+
+  if (trigger > 0) {
+    colors[String(Math.floor(trigger * 0.8))] = 'var(--color-amber-600)'
+    colors[String(Math.floor(trigger))] = 'var(--color-red-600)'
+    colors['95'] = 'var(--color-red-900)'
+  }
+
+  return colors
+})
 
 const data = computed(() =>
   [
