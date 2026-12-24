@@ -822,7 +822,7 @@ const confirmMenu = () => {
             :is="statusMarkOf(node.value)?.icon"
             :class="statusMarkOf(node.value)?.class"
             :title="statusTitleOf(node.value)"
-            class="size-em"
+            class="size-em mbs-px"
           />
         </template>
 
@@ -879,7 +879,7 @@ const confirmMenu = () => {
               {{ t('chat.cancel') }}
             </PButton>
 
-            <PButton size="sm" :variant="menuRoot ? 'warning' : 'error'" @click="confirmMenu">
+            <PButton size="sm" :variant="menuRoot ? 'default' : 'error'" @click="confirmMenu">
               {{ menuConfirmText.confirm }}
             </PButton>
           </div>

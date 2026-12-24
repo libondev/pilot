@@ -48,7 +48,7 @@ const effortColors: Record<ChatEffortLevel, string> = {
   medium: 'var(--color-purple-700)',
   high: 'var(--color-pink-800)',
   xhigh: 'var(--color-red-800)',
-  max: 'linear-gradient(90deg in oklab, var(--color-blue-700), var(--color-purple-700), var(--color-pink-800), var(--color-red-800))',
+  max: 'linear-gradient(90deg in oklab, var(--color-blue-700), var(--color-purple-700), var(--color-pink-800), var(--color-red-800), var(--color-amber-800))',
 }
 const effortView = computed(() => {
   const levels = sliderLevels.value

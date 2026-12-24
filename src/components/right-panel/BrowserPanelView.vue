@@ -168,6 +168,20 @@ onBeforeUnmount(() => {
         <ITablerX v-if="current?.loading" />
         <ITablerReload v-else />
       </PButton>
+      
+      <PToggleButton
+        icon-only
+        size="xs"
+        :model-value="current?.shared"
+        variant="ghost"
+        :disabled="!current || (!current.shared && !state.canShare)"
+        :aria-label="shareLabel"
+        :title="shareLabel"
+        @change="current && share(current.tab)"
+      >
+        <ITablerShareOff v-if="current?.shared" />
+        <ITablerShare v-else />
+      </PToggleButton>
 
       <PInput
         v-model="address"
@@ -185,20 +199,6 @@ onBeforeUnmount(() => {
         @blur="typing = false"
         @keydown="onKeydown"
       />
-
-      <PToggleButton
-        icon-only
-        size="xs"
-        :model-value="current?.shared"
-        variant="ghost"
-        :disabled="!current || (!current.shared && !state.canShare)"
-        :aria-label="shareLabel"
-        :title="shareLabel"
-        @change="current && share(current.tab)"
-      >
-        <ITablerShareOff v-if="current?.shared" />
-        <ITablerShare v-else />
-      </PToggleButton>
     </div>
 
     <div class="relative flex-1 min-h-0">
