@@ -15,6 +15,7 @@ import type {
   ChatRole,
   ChatRunStatus,
   ChatSession,
+  ChatSessionMeta,
   ChatSessionRef,
   ChatSessionSummary,
   ChatTodo,
@@ -597,6 +598,19 @@ export const readChatSession = (
     row,
     messages.map(messageOf).filter((message) => !isBlank(message)),
   )
+}
+
+/** The session row alone: a broadcast that names the session does not need its messages. */
+export const readChatSessionMeta = (id: string): ChatSessionMeta | undefined => {
+  const row = readSessionRow(id)
+
+  if (!row) {
+    return undefined
+  }
+
+  const { messages: _messages, ...meta } = sessionOfRow(row, [])
+
+  return meta
 }
 
 /** One conversation view: recent complete messages plus lightweight history for every message. */

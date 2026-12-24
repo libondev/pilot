@@ -20,6 +20,7 @@ const {
   saveStoredPause,
   storedPauseByRequest,
   storedPauseKindOf,
+  storedPauseKinds,
   storedPausesOfSession,
 } = await import('./pauses.js')
 
@@ -179,4 +180,20 @@ it('writes an answer where the interrupted call stands in the transcript and on 
   }
 
   expect(storedParts[1].isError).toBeUndefined()
+})
+
+it('lists the earliest stored pause kind of every session in one query', () => {
+  const first = startReply()
+  const second = startReply()
+  const idle = startReply()
+
+  saveStoredPause({ requestId: 'k-1', sessionId: first.id, kind: 'question', payload: {} })
+  saveStoredPause({ requestId: 'k-2', sessionId: first.id, kind: 'approval', payload: {} })
+  saveStoredPause({ requestId: 'k-3', sessionId: second.id, kind: 'approval', payload: {} })
+
+  const kinds = storedPauseKinds()
+
+  expect(kinds.get(first.id)).toBe('question')
+  expect(kinds.get(second.id)).toBe('approval')
+  expect(kinds.get(idle.id)).toBeUndefined()
 })

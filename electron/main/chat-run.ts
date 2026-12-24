@@ -713,7 +713,7 @@ const executeRun = async (
   const dropPendingOutputImages = outputImages.dropPending
 
   const notifyPause = () => {
-    emitRun(session)
+    emitRun(session.id)
     broadcastSessions()
   }
 
@@ -1059,7 +1059,7 @@ const executeRun = async (
     watchProviderAttempts(controller.signal, (retrying) => {
       setRunRetry(session.id, retrying)
 
-      emitRun(session)
+      emitRun(session.id)
     })
 
     // Read here rather than with the prompt: these are run guards, not part of what the model sees
@@ -1449,7 +1449,7 @@ const executeRun = async (
   // The model is done; the file checkpoint and the row write still run below, but the window stops
   // its clock here and holds the number the footer will show.
   run.durationMs = durationMs
-  emitRun(session)
+  emitRun(session.id)
 
   const finished = await finishTurn({
     session,

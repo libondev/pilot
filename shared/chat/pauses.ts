@@ -105,6 +105,20 @@ export const storedPausesOfSession = (sessionId: string, kind?: PausedKind): Sto
       return pause ? [pause] : []
     })
 
+/** The earliest stored pause kind of every conversation, in one query. */
+export const storedPauseKinds = (): Map<string, PausedKind> => {
+  const rows = chatDatabase()
+    .prepare(
+      `select session_id, kind from (
+         select session_id, kind, row_number() over (partition by session_id order by created_at) as rn
+           from pauses
+       ) where rn = 1`,
+    )
+    .all() as { session_id: string; kind: PausedKind }[]
+
+  return new Map(rows.map((row) => [row.session_id, row.kind]))
+}
+
 export const storedPauseKindOf = (sessionId: string): PausedKind | undefined => {
   const row = chatDatabase()
     .prepare('select kind from pauses where session_id = ? order by created_at limit 1')

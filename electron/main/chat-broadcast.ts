@@ -12,10 +12,10 @@ import type {
 import {
   listChatContainers,
   listChatSessions,
-  readChatSession,
+  readChatSessionMeta,
 } from '../../shared/chat/chat-store.js'
 import { historyEntryOf, pageOfMessages, partRefOf } from '../../shared/chat/chat.js'
-import { storedPauseKindOf } from '../../shared/chat/pauses.js'
+import { storedPauseKinds } from '../../shared/chat/pauses.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { broadcastToWindows } from './broadcast.js'
 import { approvalPauseOf, restoredApprovalOf } from './chat-approval.js'
@@ -73,12 +73,15 @@ export const broadcastChatEvent = (event: ChatEvent) =>
 
 // `running` and `waiting` are live claims and pauses of this process, which exist before the run's
 // lease row does; the store only holds what has landed in the database.
-export const listSummaries = (): ChatSessionSummary[] =>
-  listChatSessions().map((session) => ({
+export const listSummaries = (): ChatSessionSummary[] => {
+  const pauses = storedPauseKinds()
+
+  return listChatSessions().map((session) => ({
     ...session,
     running: runOf(session.id) !== undefined,
-    waiting: pauseKindOf(session.id) ?? storedPauseKindOf(session.id) ?? null,
+    waiting: pauseKindOf(session.id) ?? pauses.get(session.id) ?? null,
   }))
+}
 
 export const broadcastSessions = () => {
   try {
@@ -102,10 +105,14 @@ export const messageRefOf = (message: ChatMessage): ChatMessage => ({
   ...(message.parts ? { parts: message.parts.map(partRefOf) } : {}),
 })
 
-const metaOf = (session: ChatSession): ChatSessionMeta => {
-  const { messages: _messages, ...meta } = session
+const metaOf = (session: ChatSession | ChatSessionMeta): ChatSessionMeta => {
+  if ('messages' in session) {
+    const { messages: _messages, ...meta } = session
 
-  return meta
+    return meta
+  }
+
+  return session
 }
 
 const runStateOf = (sessionId: string): ChatRunState => {
@@ -170,7 +177,7 @@ export const stateOfWindow = (session: ChatSession, history: ChatHistory): ChatS
   stateWith(session, session.messages, history)
 
 /** The durable half changed; the transcript is not part of this event. */
-export const emitSession = (session: ChatSession) => {
+export const emitSession = (session: ChatSession | ChatSessionMeta) => {
   flushRunDeltas(session.id)
 
   broadcastChatEvent({
@@ -181,23 +188,21 @@ export const emitSession = (session: ChatSession) => {
   })
 }
 
-export const emitRun = (session: ChatSession) => {
-  flushRunDeltas(session.id)
+export const emitRun = (sessionId: string) => {
+  flushRunDeltas(sessionId)
 
   broadcastChatEvent({
     type: 'run',
-    sessionId: session.id,
-    revision: bumpRevision(session.id),
-    run: runStateOf(session.id),
+    sessionId,
+    revision: bumpRevision(sessionId),
+    run: runStateOf(sessionId),
   })
 }
 
 /** The queue is part of the run's transient state, so a queue change re-sends only that half. */
 export const emitQueue = (id: string) => {
-  const session = readChatSession(id)
-
-  if (session) {
-    emitRun(session)
+  if (readChatSessionMeta(id)) {
+    emitRun(id)
   }
 }
 
@@ -222,15 +227,15 @@ export const emitMessagesReset = (session: ChatSession) => {
 
 export const emitState = (session: ChatSession) => {
   emitSession(session)
-  emitRun(session)
+  emitRun(session.id)
 }
 
 /** Reads the session back and re-emits it, for work that wrote rows outside the turn runner. */
 export const refreshSession = (id: string) => {
-  const latest = readChatSession(id)
+  const meta = readChatSessionMeta(id)
 
-  if (latest) {
-    emitSession(latest)
+  if (meta) {
+    emitSession(meta)
     broadcastSessions()
   }
 }
