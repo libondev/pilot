@@ -1,7 +1,6 @@
 import type { ChatImage, ChatPicture } from '../../../shared/chat/chat.js'
 import type { ImagePreviewItem } from 'pxd'
 import { isNil } from 'pxd/utils/is'
-import { chatImageBytesOf } from '../../../shared/chat/chat.js'
 import { createByteLru, imageCacheKey, imageThumbEdge } from '../../../shared/core/byte-lru.js'
 import { i18n } from '../../i18n/index.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -9,7 +8,12 @@ import { attachmentSrc } from './attachments.js'
 
 type CachedImage = ChatImage & { src: string }
 
-const cache = createByteLru<CachedImage>(48 * 1024 * 1024, (image) => chatImageBytesOf(image.data))
+// An entry holds both the base64 source and the data URL string built from it; count the strings it
+// keeps, not the decoded bytes, so the cap matches JS memory (decoded bitmaps stay outside it).
+const cache = createByteLru<CachedImage>(
+  48 * 1024 * 1024,
+  (image) => image.data.length + image.src.length,
+)
 
 const keep = (key: string, image: ChatImage): CachedImage => {
   const previous = cache.peek(key)
