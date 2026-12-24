@@ -61,7 +61,7 @@ pre,
   position: absolute;
   top: -0.5rem;
   left: -0.5rem;
-  width: 58rem;
+  width: calc(var(--container-max-width) - 2rem);
   height: calc(100% + 0.75rem);
   z-index: -1;
   background-color: var(--color-background-100);

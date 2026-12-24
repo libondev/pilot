@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type {
+  ChatContextCompaction,
   ChatMessage,
+  ChatPart,
   ChatQueuedPrompt,
   ChatRollbackOutcome,
   ChatRollbackPreview,
@@ -21,6 +23,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, watch } fro
 import { useRouter } from 'vue-router'
 import ITablerChevronLeft from '~icons/tabler/chevron-left'
 import ITablerChevronRight from '~icons/tabler/chevron-right'
+import ITablerHistory from '~icons/tabler/history'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPlayerPlay from '~icons/tabler/player-play'
 import ITablerSparkles from '~icons/tabler/sparkles'
@@ -54,6 +57,7 @@ import { electronApi } from '../../ipc/electron-api.js'
 import ChatComposer from './ChatComposer.vue'
 import ChatFileChanges from './ChatFileChanges.vue'
 import ChatImageChips from './ChatImageChips.vue'
+import ChatMarkdown from './ChatMarkdown.vue'
 import ChatPromptMessage from './ChatPromptMessage.vue'
 import ChatPromptText from './ChatPromptText.vue'
 import ChatReply from './ChatReply.vue'
@@ -69,7 +73,7 @@ import {
   suggestionsFor,
   type ChatListItem,
 } from './message-capabilities.js'
-import { splitReplySegments } from './part-rules.js'
+import { splitReplySegments, type ReplySegment } from './part-rules.js'
 
 interface ChatTocEntry {
   id: string
@@ -84,6 +88,7 @@ const chat = provideChatSession()
 const {
   chat: activeChat,
   streaming: chatStreaming,
+  compacting: chatCompacting,
   switching: chatSwitching,
   parts: chatParts,
   replyId: chatReplyId,
@@ -161,13 +166,19 @@ const loadEarlierId = '__loadEarlier__'
 
 type EarlierItem = { id: typeof loadEarlierId; kind: 'earlier' }
 type PendingSteerItem = { id: string; kind: 'pendingSteer'; prompt: ChatQueuedPrompt }
-type ChatViewItem = ChatListItem | EarlierItem | PendingSteerItem
+type CompactionItem = { id: string; kind: 'compaction'; compaction: ChatContextCompaction }
+type ChatViewItem = ChatListItem | EarlierItem | PendingSteerItem | CompactionItem
+
+const compactionId = '__compaction__'
 
 const isEarlier = (item: ChatViewItem): item is EarlierItem =>
   'kind' in item && item.kind === 'earlier'
 
 const isPendingSteer = (item: ChatViewItem): item is PendingSteerItem =>
   'kind' in item && item.kind === 'pendingSteer'
+
+const isCompaction = (item: ChatViewItem): item is CompactionItem =>
+  'kind' in item && item.kind === 'compaction'
 
 // A steered prompt waits at the end of the transcript until the run absorbs it into the reply, where
 // the prompt part keeps the queue item's id
@@ -365,6 +376,37 @@ const waitingText = computed(() => {
     : t('chat.waiting')
 })
 
+/** The fold point lives in the session, and only marks the transcript when that message is loaded. */
+const compactionMarker = computed<CompactionItem | null>(() => {
+  const point = activeChat.value?.session.compaction
+
+  return point ? { id: compactionId, kind: 'compaction', compaction: point } : null
+})
+
+const foldedCountOf = (compaction: ChatContextCompaction) => {
+  const session = activeChat.value?.session
+  const entries = session?.history.entries.length
+    ? session.history.entries
+    : (session?.messages ?? [])
+
+  return entries.filter((entry) => entry.seq <= compaction.compactedSeq).length
+}
+
+const compactionLabel = (compaction: ChatContextCompaction) =>
+  t('chat.context.compactedMarker', {
+    count: foldedCountOf(compaction),
+    time: messageTime(compaction.compactedAt),
+  })
+
+const openCompactionAt = shallowRef<number | null>(null)
+
+const isSummaryOpen = (compaction: ChatContextCompaction) =>
+  openCompactionAt.value === compaction.compactedSeq
+
+const toggleCompactionSummary = (compaction: ChatContextCompaction) => {
+  openCompactionAt.value = isSummaryOpen(compaction) ? null : compaction.compactedSeq
+}
+
 const chatItems = computed<ChatListItem[]>(() => {
   const messages = activeChat.value?.session.messages ?? []
   const replyId = chatReplyId.value
@@ -385,21 +427,61 @@ const keyedItem = (item: ChatViewItem): KeyedViewItem => ({
   // A fork's copy keeps the key of the message it came from, so opening the fork patches the
   // rows in place instead of remounting the conversation and resetting folds, pictures and scroll.
   viewKey:
-    isEarlier(item) || isPendingSteer(item) || isStreaming(item) ? item.id : chat.rowKeyOf(item),
+    isEarlier(item) || isPendingSteer(item) || isCompaction(item) || isStreaming(item)
+      ? item.id
+      : chat.rowKeyOf(item),
 })
 
 const viewItems = computed<KeyedViewItem[]>(() => {
-  const items = [...chatItems.value.map(keyedItem), ...pendingSteers.value.map(keyedItem)]
+  const marker = compactionMarker.value
+  const items: ChatViewItem[] = []
+  let placed = false
 
-  return hasEarlier.value ? [keyedItem({ id: loadEarlierId, kind: 'earlier' }), ...items] : items
+  for (const item of chatItems.value) {
+    items.push(item)
+
+    if (marker && !placed && !isStreaming(item) && item.seq === marker.compaction.compactedSeq) {
+      items.push(marker)
+      placed = true
+    }
+  }
+
+  items.push(...pendingSteers.value)
+
+  const keyed = items.map(keyedItem)
+
+  return hasEarlier.value ? [keyedItem({ id: loadEarlierId, kind: 'earlier' }), ...keyed] : keyed
 })
 
 const isAssistantItem = (item: ChatListItem) => isStreaming(item) || item.role === 'assistant'
 
-const segmentsOfItem = (item: ChatListItem) =>
-  splitReplySegments(
-    isStreaming(item) ? chatParts.value : item.role === 'assistant' ? item.parts : undefined,
-  )
+// The row slot reruns whenever the streaming parts change; history parts keep their array identity,
+// so reusing their segments keeps every mounted ChatReply from recomputing on each delta.
+const replySegments = new WeakMap<readonly ChatPart[], ReplySegment[]>()
+const emptyReplySegments = splitReplySegments([])
+
+const segmentsOfItem = (item: ChatListItem) => {
+  let parts: readonly ChatPart[] | undefined
+
+  if (isStreaming(item)) {
+    parts = chatParts.value
+  } else if (item.role === 'assistant') {
+    parts = item.parts
+  }
+
+  if (!parts) {
+    return emptyReplySegments
+  }
+
+  let segments = replySegments.get(parts)
+
+  if (!segments) {
+    segments = splitReplySegments(parts)
+    replySegments.set(parts, segments)
+  }
+
+  return segments
+}
 
 const replyMessageIdOf = (item: ChatListItem) =>
   isStreaming(item) ? (chatReplyId.value ?? '__streaming__') : item.id
@@ -914,7 +996,7 @@ onBeforeUnmount(() => stopEarlierTracking?.())
 
 <template>
   <section
-    class="relative h-full min-h-0 flex flex-col overflow-hidden"
+    class="chat-view relative h-full min-h-0 flex flex-col overflow-hidden"
     @dragenter="onDragEnter"
     @dragover="onDragOver"
     @dragleave="onDragLeave"
@@ -989,6 +1071,42 @@ onBeforeUnmount(() => stopEarlierTracking?.())
             </template>
           </PBubble>
 
+          <div v-else-if="isCompaction(item)" class="flex flex-col gap-2 py-2">
+            <div class="flex items-center gap-2 text-xs text-foreground-secondary">
+              <div class="border-t flex-1" />
+
+              <ITablerHistory aria-hidden="true" class="size-em shrink-0" />
+              <span class="min-w-0 text-center">{{ compactionLabel(item.compaction) }}</span>
+
+              <PButton
+                size="xxs"
+                variant="ghost"
+                :aria-expanded="isSummaryOpen(item.compaction)"
+                @click="toggleCompactionSummary(item.compaction)"
+              >
+                {{
+                  isSummaryOpen(item.compaction)
+                    ? t('chat.context.hideSummary')
+                    : t('chat.context.showSummary')
+                }}
+              </PButton>
+
+              <div class="border-t flex-1" />
+            </div>
+
+            <div
+              v-if="isSummaryOpen(item.compaction)"
+              class="rounded-xl border bg-background-100 px-3.5 py-2.5"
+            >
+              <ChatMarkdown
+                v-for="(segment, index) in item.compaction.segments"
+                :key="index"
+                :value="segment.summary"
+                compact
+              />
+            </div>
+          </div>
+
           <template v-else-if="isAssistantItem(item)">
             <template v-for="segment in segmentsOfItem(item)" :key="segment.key">
               <PBubble
@@ -1021,7 +1139,10 @@ onBeforeUnmount(() => stopEarlierTracking?.())
                   :streaming="isStreaming(item)"
                 />
 
-                <div v-else-if="isStreaming(item) && segment.last" class="h-5 flex items-center">
+                <div
+                  v-else-if="isStreaming(item) && segment.last && !chatCompacting"
+                  class="h-5 flex items-center"
+                >
                   <PShimmerText
                     variant="tonic"
                     :text="waitingText"
@@ -1232,7 +1353,7 @@ onBeforeUnmount(() => stopEarlierTracking?.())
     </div>
 
     <div
-      class="relative max-w-[59rem] flex flex-col px-2 min-h-41 justify-end pbe-2 gap-1 mx-auto w-full"
+      class="chat-composer-container mx-auto relative flex flex-col px-2 min-h-41 justify-end pbe-2 gap-1 w-full"
     >
       <PAlert v-if="archived" :text="t('chat.archivedNotice')">
         <template #action>
@@ -1306,11 +1427,18 @@ onBeforeUnmount(() => stopEarlierTracking?.())
 </template>
 
 <style>
+.chat-view {
+  --container-max-width: 52rem;
+}
+
 .pxd-stick-to-bottom .pxd-fader--item,
 .pxd-stick-to-bottom--content {
-  --container-max-width: 58rem;
   max-width: var(--container-max-width);
   margin-inline: auto;
+}
+
+.chat-composer-container {
+  max-width: calc(var(--container-max-width) + 2rem)
 }
 
 .pxd-stick-to-bottom--wrapper {
