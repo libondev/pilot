@@ -63,12 +63,6 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
   @media (min-width: 48rem), print {
     font-size: var(--typeset-size);
   }
-
-  --typeset-muted: var(
-    --color-muted-foreground,
-    color-mix(in oklab, currentColor 60%, transparent)
-  );
-  --typeset-rule: var(--color-border, color-mix(in oklab, currentColor 20%, transparent));
 }
 
 .chat-markdown
@@ -96,6 +90,10 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
     margin-block-end: 0;
   }
 
+  &:where(h4, h5, h6) {
+    line-height: 1.5;
+  }
+
   &:where(h1) {
     font-size: 1.75em;
     line-height: 1.3;
@@ -116,26 +114,23 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
 
   &:where(h4) {
     font-size: 1em;
-    line-height: 1.5;
     margin-block-start: var(--typeset-flow);
   }
 
   &:where(h5) {
     font-size: 0.875em;
-    line-height: 1.5;
-    font-weight: 500;
-    color: var(--typeset-muted);
     margin-block-start: calc(var(--typeset-flow) / 0.875);
   }
 
   &:where(h6) {
     font-size: 0.8125em;
-    line-height: 1.5;
-    font-weight: 500;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--typeset-muted);
     margin-block-start: calc(var(--typeset-flow) / 0.8125);
+  }
+
+  &:where(h5, h6, del, s, dd, figcaption, caption, .footnotes, [data-footnotes]) {
+    color: var(--color-foreground-secondary);
   }
 
   &:where([id]) {
@@ -144,6 +139,26 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
 
   &:where(h1 + *, h2 + *, h3 + *, h4 + *, h5 + *, h6 + *) {
     margin-block-start: 1em;
+  }
+
+  &:where(
+    ul,
+    ol,
+    details,
+    dl,
+    blockquote,
+    hr + h1,
+    hr + h2,
+    hr + h3,
+    hr + h4,
+    math[display='block'],
+    img,
+    video,
+    figure,
+    table
+  ) {
+    margin-block-start: var(--typeset-flow);
+    margin-block-end: 0;
   }
 
   &:where(:is(h1, h2, h3, h4) :is(code)) {
@@ -175,8 +190,8 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
     font-weight: 600;
   }
 
-  &:where(:is(h1, h2, h3, h4) :is(strong, b)) {
-    font-weight: 600;
+  &:where(h5, h6, sup a, summary, kbd, dt, thead th, tbody th, tfoot th) {
+    font-weight: 500;
   }
 
   &:where(mark) {
@@ -194,7 +209,6 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
   }
 
   &:where(del, s) {
-    color: var(--typeset-muted);
     text-decoration-line: line-through;
   }
 
@@ -215,7 +229,6 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
 
   &:where(sup a) {
     text-decoration-line: none;
-    font-weight: 500;
   }
 
   &:where(ul) {
@@ -251,8 +264,6 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
   }
 
   &:where(ul, ol) {
-    margin-block-start: var(--typeset-flow);
-    margin-block-end: 0;
     padding-inline-start: 1.5em;
   }
 
@@ -261,16 +272,12 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
     padding-inline-start: 0.4em;
   }
 
-  &:where(li > p, li > ul, li > ol) {
+  &:where(li > p, li > ul, li > ol, li > blockquote, li > table, li > figure) {
     margin-block-start: 0.5em;
   }
 
-  &:where(ul > li)::marker {
-    color: var(--typeset-muted);
-  }
-
-  &:where(ol > li)::marker {
-    color: var(--typeset-muted);
+  &:where(ul > li, ol > li, summary)::marker {
+    color: var(--color-foreground-secondary);
   }
 
   &:where(ul.contains-task-list) {
@@ -284,37 +291,23 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
     accent-color: var(--color-primary, currentColor);
   }
 
-  &:where(details) {
-    margin-block-start: var(--typeset-flow);
-    margin-block-end: 0;
-  }
-
   &:where(summary) {
     cursor: pointer;
-    font-weight: 500;
   }
 
-  &:where(summary)::marker {
-    color: var(--typeset-muted);
+  &:where(kbd, :not(pre) > code) {
+    font-size: 0.85em;
+    border-radius: min(calc(var(--radius, 0.5em) * 0.6), 0.35em);
   }
 
   &:where(kbd) {
     font-family: inherit;
-    font-size: 0.85em;
-    font-weight: 500;
-    border: 1px solid var(--typeset-rule);
+    border: 1px solid var(--color-border);
     border-block-end-width: 2px;
-    border-radius: min(calc(var(--radius, 0.5em) * 0.6), 0.35em);
     padding: 0.0625em 0.35em;
   }
 
-  &:where(dl) {
-    margin-block-start: var(--typeset-flow);
-    margin-block-end: 0;
-  }
-
   &:where(dt) {
-    font-weight: 500;
     margin-block-start: 1em;
   }
 
@@ -326,22 +319,20 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
     margin-block-start: 0.25em;
     margin-inline-start: 0;
     padding-inline-start: 1em;
-    color: var(--typeset-muted);
+  }
+
+  &:where(:not(pre) > code, pre) {
+    background-color: var(--color-muted, color-mix(in oklab, currentColor 8%, transparent));
+    font-family: var(--typeset-font-mono);
   }
 
   &:where(:not(pre) > code) {
-    background-color: var(--color-muted, color-mix(in oklab, currentColor 8%, transparent));
-    font-family: var(--typeset-font-mono);
-    font-size: 0.85em;
     font-weight: 400;
     vertical-align: 1px;
-    border-radius: min(calc(var(--radius, 0.5em) * 0.6), 0.35em);
     padding: 0.125em 0.3em;
   }
 
   &:where(pre) {
-    background-color: var(--color-muted, color-mix(in oklab, currentColor 8%, transparent));
-    font-family: var(--typeset-font-mono);
     font-size: 0.875em;
     line-height: 1.5;
     tab-size: 2;
@@ -363,35 +354,26 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
   }
 
   &:where(blockquote) {
-    border-inline-start: 2px solid var(--typeset-rule);
+    border-inline-start: 2px solid var(--color-border);
     padding-inline-start: 1em;
-    margin-block-start: var(--typeset-flow);
-    margin-block-end: 0;
     margin-inline: 0;
   }
 
   &:where(hr) {
     border: 0;
-    border-block-start: 1px solid var(--typeset-rule);
+    border-block-start: 1px solid var(--color-border);
     margin-block-start: calc(var(--typeset-flow) * 2.4);
     margin-block-end: 0;
   }
 
-  &:where(hr + h1, hr + h2, hr + h3, hr + h4) {
-    margin-block-start: var(--typeset-flow);
-  }
-
   &:where(.footnotes, [data-footnotes]) {
     margin-block-start: calc(var(--typeset-flow) * 2);
-    border-block-start: 1px solid var(--typeset-rule);
+    border-block-start: 1px solid var(--color-border);
     padding-block-start: var(--typeset-flow);
     font-size: 0.875em;
-    color: var(--typeset-muted);
   }
 
   &:where(math[display='block']) {
-    margin-block-start: var(--typeset-flow);
-    margin-block-end: 0;
     overflow-x: auto;
     overflow-y: hidden;
     padding-block: 0.25em;
@@ -401,8 +383,6 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
     border-radius: var(--radius, 0.5em);
     max-width: 100%;
     height: auto;
-    margin-block-start: var(--typeset-flow);
-    margin-block-end: 0;
   }
 
   &:where(p img) {
@@ -410,13 +390,10 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
   }
 
   &:where(figure) {
-    margin-block-start: var(--typeset-flow);
-    margin-block-end: 0;
     margin-inline: 0;
   }
 
   &:where(figcaption, caption) {
-    color: var(--typeset-muted);
     font-size: 0.875em;
     text-align: center;
     margin-block-start: calc(0.75em / 0.875);
@@ -433,9 +410,7 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
     font-variant-numeric: tabular-nums;
     border-collapse: separate;
     border-spacing: 0;
-    border-block-end: 1px solid var(--typeset-rule);
-    margin-block-start: var(--typeset-flow);
-    margin-block-end: 0;
+    border-block-end: 1px solid var(--color-border);
   }
 
   &:where(.typeset-scroll) {
@@ -453,7 +428,6 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
   }
 
   &:where(thead th) {
-    font-weight: 500;
     text-align: start;
     white-space: nowrap;
     padding: 0.65em 1em;
@@ -463,11 +437,7 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
     padding: 0.75em 1em;
     text-align: start;
     vertical-align: top;
-    border-block-start: 1px solid var(--typeset-rule);
-  }
-
-  &:where(tbody th, tfoot th) {
-    font-weight: 500;
+    border-block-start: 1px solid var(--color-border);
   }
 
   &:where(th:first-child, td:first-child) {
@@ -480,10 +450,6 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
 
   &:where(th[align='right'], td[align='right']) {
     text-align: end;
-  }
-
-  &:where(li > blockquote, li > table, li > figure) {
-    margin-block-start: 0.5em;
   }
 
   &:where(li > pre) {
