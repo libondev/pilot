@@ -485,6 +485,13 @@ const hookNotice = shallowRef('')
 // An action the composer runs without a model; its dialog, when it has one, is owned by the action.
 const activeAction = shallowRef<AppAction | null>(null)
 const commandNotice = shallowRef<{ text: string; error?: boolean } | null>(null)
+const composerNotice = computed(() => {
+  if (chatCompacting.value) {
+    return { text: t('chat.context.compacting'), error: false }
+  }
+
+  return commandNotice.value
+})
 const containerId = computed(() => chat.chat.value?.session.containerId ?? '')
 
 const showMessage = (message: ActionMessage | null) => {
@@ -695,16 +702,81 @@ const fileOption = (file: MentionFile, range = ''): ListOption => {
   }
 }
 
-const searchFiles = (query: string, range = ''): Promise<ListOption[]> =>
-  withApi(
-    (client) =>
-      client.files.search(
-        containerRoots.value.map((root) => ({ ...root })),
-        query,
-      ),
-    [],
-    (cause) => api?.log.error('files:search failed', String(cause)),
-  ).then((rows) => rows.map((row) => fileOption(row, range)))
+/** The main process index is TTL-bound itself; the same prefix repeats while typing and on each `@` open. */
+const FILE_SEARCH_TTL = 5_000
+const FILE_SEARCH_LIMIT = 64
+const fileSearchCache = new Map<string, { at: number; options: ListOption[] }>()
+const fileSearchPending = new Map<string, Promise<ListOption[]>>()
+
+const rootSearchKey = () =>
+  containerRoots.value
+    .map((root) => [root.id, root.connectionId, root.path, root.name ?? ''].join('\u0000'))
+    .join('\u0001')
+
+// The key includes the range so a cached query is already mapped to its `#Lx-y` suffix.
+const fileSearchKey = (query: string, range: string) =>
+  `${rootSearchKey()}\u0000${range}\u0000${query}`
+
+const rememberFileSearch = (key: string, options: ListOption[]) => {
+  fileSearchCache.delete(key)
+  fileSearchCache.set(key, { at: Date.now(), options })
+
+  if (fileSearchCache.size > FILE_SEARCH_LIMIT) {
+    const oldest = fileSearchCache.keys().next().value
+
+    if (!isNil(oldest)) {
+      fileSearchCache.delete(oldest)
+    }
+  }
+}
+
+const searchFiles = (query: string, range = ''): Promise<ListOption[]> => {
+  const key = fileSearchKey(query, range)
+  const cached = fileSearchCache.get(key)
+
+  if (cached) {
+    if (Date.now() - cached.at < FILE_SEARCH_TTL) {
+      fileSearchCache.delete(key)
+      fileSearchCache.set(key, cached)
+
+      return Promise.resolve(cached.options)
+    }
+
+    fileSearchCache.delete(key)
+  }
+
+  const pending = fileSearchPending.get(key)
+
+  if (pending) {
+    return pending
+  }
+
+  const roots = containerRoots.value.map((root) => ({ ...root }))
+  const request = (async () => {
+    let failed = false
+    const rows = await withApi(
+      (client) => client.files.search(roots, query),
+      [],
+      (cause) => {
+        failed = true
+        api?.log.error('files:search failed', String(cause))
+      },
+    )
+    const options = rows.map((row) => fileOption(row, range))
+
+    if (!failed) {
+      rememberFileSearch(key, options)
+    }
+
+    return options
+  })().finally(() => {
+    fileSearchPending.delete(key)
+  })
+
+  fileSearchPending.set(key, request)
+
+  return request
+}
 
 const sessionOptionsFor = (query: string): ListOption[] =>
   searchMentionSessions({
@@ -972,7 +1044,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 </script>
 
 <template>
-  <div v-show="chatDraft" class="absolute top-0 px-2 inset-x-0 flex items-center gap-1">
+  <div v-show="chatDraft" class="absolute top-0 px-1 inset-x-2 flex items-center gap-1">
     <ChatWorkspaceSelect />
 
     <ChatConnectionStatus />
@@ -1016,36 +1088,36 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
       <PImagePreview ref="previewRef" mode="viewer" :data="previewItems" />
     </div>
 
-    <p v-if="hookNotice" class="px-3 first:pbs-2.5 text-xs text-red-900">
+    <p v-if="hookNotice" class="px-3 first:pbs-2 pbe-1 text-xs text-red-900">
       {{ t('chat.hookBlocked', { reason: hookNotice }) }}
     </p>
 
     <p
-      v-if="commandNotice"
-      class="px-3 first:pbs-2.5 text-xs"
-      :class="commandNotice.error ? 'text-red-900' : 'text-foreground-secondary'"
+      v-if="composerNotice"
+      class="px-3 first:pbs-2 pbe-1 text-xs"
+      :class="composerNotice.error ? 'text-red-900' : 'text-foreground-secondary'"
     >
-      {{ commandNotice.text }}
+      {{ composerNotice.text }}
     </p>
-    <p v-if="attachNotice.unreadable" class="px-3 first:pbs-2.5 text-xs text-red-900">
+    <p v-if="attachNotice.unreadable" class="px-3 first:pbs-2 pbe-1 text-xs text-red-900">
       {{ t('chat.imageUnreadable', { count: attachNotice.unreadable }, attachNotice.unreadable) }}
     </p>
 
-    <p v-if="attachNotice.over" class="px-3 first:pbs-2.5 text-xs text-red-900">
+    <p v-if="attachNotice.over" class="px-3 first:pbs-2 pbe-1 text-xs text-red-900">
       {{ t('chat.imageLimit', { max: maxChatImages }) }}
     </p>
 
-    <p v-if="sessionRefOver" class="px-3 first:pbs-2.5 text-xs text-red-900">
+    <p v-if="sessionRefOver" class="px-3 first:pbs-2 pbe-1 text-xs text-red-900">
       {{ t('chat.sessionRef.limit', { max: maxChatSessionRefs }) }}
     </p>
 
-    <p v-if="attachNotice.total" class="px-3 first:pbs-2.5 text-xs text-red-900">
+    <p v-if="attachNotice.total" class="px-3 first:pbs-2 pbe-1 text-xs text-red-900">
       {{ t('chat.imageTotal', { max: Math.round(maxChatImagesTotalBytes / 1024 / 1024) }) }}
     </p>
 
     <p
       v-if="chatAttachments.length && modelSeesImages === false"
-      class="px-3 text-xs first:pbs-2.5 text-foreground-secondary"
+      class="px-3 text-xs first:pbs-2 pbe-1 text-foreground-secondary"
     >
       {{ t('chat.imageModelHint') }}
     </p>
@@ -1078,7 +1150,6 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         position="top"
         :placeholder="composerHint"
         :options="optionsFor"
-        :filter-debounce="false"
         :close-on-invisible="false"
         :remote-filter="filterOptions"
         :search-placeholder="t('chat.mention.search')"
