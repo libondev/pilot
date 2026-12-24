@@ -8,6 +8,7 @@ import type {
   ChatEffortLevel,
   ChatEvent,
   ChatHistory,
+  ChatHistoryEntry,
   ChatImage,
   ChatLimitDecision,
   ChatMessage,
@@ -75,11 +76,23 @@ const DRAFT_SAVE_DELAY = 400
 const STALL_MS = 20_000
 
 const withPart = (parts: readonly ChatPart[], part: ChatPart): ChatPart[] => {
-  if (parts.some((entry) => entry.id === part.id)) {
-    return parts.map((entry) => (entry.id === part.id ? part : entry))
+  const next: ChatPart[] = []
+  let found = false
+
+  for (const entry of parts) {
+    if (entry.id === part.id) {
+      next.push(part)
+      found = true
+    } else {
+      next.push(entry)
+    }
   }
 
-  return [...parts, part]
+  if (!found) {
+    next.push(part)
+  }
+
+  return next
 }
 
 /**
@@ -233,6 +246,8 @@ export const createChatSession = () => {
   /** The key a message renders under; a fork's copy keeps the key of the message it was copied from. */
   const rowKeyOf = (message: ChatMessage) => rowOrigins.get(message.id) ?? message.id
 
+  // Streaming deltas mutate the snapshot's parts/revision in place so the page does not rerender;
+  // live parts are read through `parts`, never from `chat.value.parts`.
   const chat = computed(() => state.value)
   const streaming = computed(() => state.value?.streaming ?? false)
   const compacting = computed(() => state.value?.compacting ?? false)
@@ -581,16 +596,46 @@ export const createChatSession = () => {
     messages: readonly ChatMessage[],
     ops: readonly ChatMessageOp[],
   ): ChatMessage[] => {
-    let next = [...messages]
+    let next = messages as ChatMessage[]
+    let copied = false
+    const copy = () => {
+      if (!copied) {
+        next = [...next]
+        copied = true
+      }
+    }
 
     for (const op of ops) {
       if (op.op === 'reset') {
         next = [...op.messages]
+        copied = true
         continue
       }
 
       if (op.op === 'remove') {
         next = next.filter((message) => message.id !== op.id)
+        copied = true
+        continue
+      }
+
+      copy()
+
+      if (op.op === 'append') {
+        const last = next.length - 1
+
+        if (last >= 0 && next[last]!.id === op.message.id) {
+          next[last] = op.message
+        } else {
+          next.push(op.message)
+        }
+
+        continue
+      }
+
+      const last = next.length - 1
+
+      if (last >= 0 && next[last]!.id === op.message.id) {
+        next[last] = op.message
         continue
       }
 
@@ -607,24 +652,53 @@ export const createChatSession = () => {
   }
 
   const applyHistoryOps = (history: ChatHistory, ops: readonly ChatMessageOp[]): ChatHistory => {
-    let entries = [...history.entries]
+    let entries = history.entries as ChatHistoryEntry[]
     let hasEarlier = history.hasEarlier
+    let copied = false
+    const copy = () => {
+      if (!copied) {
+        entries = [...entries]
+        copied = true
+      }
+    }
+    const applyEntry = (entry: ChatHistoryEntry) => {
+      const last = entries.length - 1
+
+      if (last >= 0 && (entries[last]!.id === entry.id || entries[last]!.seq === entry.seq)) {
+        entries[last] = entry
+        return
+      }
+
+      const index = entries.findIndex((item) => item.id === entry.id || item.seq === entry.seq)
+
+      if (index < 0) {
+        entries.push(entry)
+      } else {
+        entries[index] = entry
+      }
+    }
 
     for (const op of ops) {
       if (op.op === 'reset') {
         entries = [...op.history.entries]
         hasEarlier = op.history.hasEarlier
+        copied = true
       } else if (op.op === 'remove') {
         entries = entries.filter((entry) => entry.id !== op.id)
-      } else {
+        copied = true
+      } else if (op.op === 'append') {
+        copy()
         const entry = historyEntryOf(op.message)
-        const index = entries.findIndex((item) => item.id === entry.id || item.seq === entry.seq)
+        const last = entries.length - 1
 
-        if (index < 0) {
-          entries.push(entry)
+        if (last >= 0 && (entries[last]!.id === entry.id || entries[last]!.seq === entry.seq)) {
+          entries[last] = entry
         } else {
-          entries[index] = entry
+          entries.push(entry)
         }
+      } else {
+        copy()
+        applyEntry(historyEntryOf(op.message))
       }
     }
 
@@ -707,11 +781,25 @@ export const createChatSession = () => {
       return
     }
 
-    const nextParts = liveParts.value.map((part) =>
-      part.id === event.partId && (part.type === 'text' || part.type === 'thinking')
-        ? { ...part, text: part.text + event.delta }
-        : part,
-    )
+    const parts = liveParts.value
+    let nextParts: ChatPart[] | undefined
+
+    for (let position = 0; position < parts.length; position += 1) {
+      const part = parts[position]!
+
+      if (part.id !== event.partId || (part.type !== 'text' && part.type !== 'thinking')) {
+        continue
+      }
+
+      nextParts ??= parts.slice()
+      nextParts[position] = { ...part, text: part.text + event.delta }
+    }
+
+    if (!nextParts) {
+      current.revision = event.revision
+      return
+    }
+
     current.parts = nextParts
     current.revision = event.revision
     liveParts.value = nextParts
