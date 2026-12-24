@@ -16,12 +16,23 @@ import { imageMimeTypeOf, inlineImageOf, isBase64 } from '../../shared/core/imag
 
 const remoteUrlPattern = /^https?:\/\//
 
-const accepted = (mimeType: string, data: string): ChatImage | undefined => {
-  const clean = data.replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/')
+const base64Char = (char: string) => (char === '-' ? '+' : char === '_' ? '/' : '')
 
-  return isChatImageMimeType(mimeType) &&
-    chatImageBytesOf(clean) <= maxChatImageBytes &&
-    isBase64(clean)
+/** Skip lets a chunk that repeats a picture the run already holds fail before the payload is scanned. */
+type SkipPayload = (data: string) => boolean
+
+const accepted = (
+  mimeType: string,
+  data: string,
+  skip?: SkipPayload,
+): ChatImage | undefined => {
+  if (!isChatImageMimeType(mimeType) || skip?.(data) === true) {
+    return undefined
+  }
+
+  const clean = data.replace(/[\s_-]/g, base64Char)
+
+  return chatImageBytesOf(clean) <= maxChatImageBytes && isBase64(clean)
     ? { data: clean, mimeType }
     : undefined
 }
@@ -38,11 +49,19 @@ const mimeOfFormat = (format: unknown): string | undefined =>
   typeof format === 'string' ? formatMimeTypes[format] : undefined
 
 /** Inline bytes in either shape a provider uses: a data URI, or bare base64 with an optional format. */
-const pictureOf = (value: unknown, format: unknown): ChatImage | undefined => {
+const pictureOf = (
+  value: unknown,
+  format: unknown,
+  skip?: SkipPayload,
+): ChatImage | undefined => {
   const inline = inlineImageOf(value)
 
   return inline
-    ? accepted(inline.mimeType ?? mimeOfFormat(format) ?? imageMimeTypeOf(inline.data), inline.data)
+    ? accepted(
+        inline.mimeType ?? mimeOfFormat(format) ?? imageMimeTypeOf(inline.data),
+        inline.data,
+        skip,
+      )
     : undefined
 }
 
@@ -52,7 +71,7 @@ type PictureBatch = { images: ChatImage[]; urls: string[] }
 const emptyBatch = (): PictureBatch => ({ images: [], urls: [] })
 
 /** OpenRouter-style chat completions carry generated pictures in an `images` array beside the delta. */
-const completionsImages = (chunk: Record<string, unknown>): PictureBatch => {
+const completionsImages = (chunk: Record<string, unknown>, skip?: SkipPayload): PictureBatch => {
   const batch = emptyBatch()
   const choices = chunk.choices
 
@@ -78,7 +97,7 @@ const completionsImages = (chunk: Record<string, unknown>): PictureBatch => {
         const url = isRecord(entry.image_url) ? entry.image_url.url : entry.image_url
         const format = entry.output_format ?? holder.output_format ?? chunk.output_format
         const data = typeof entry.b64_json === 'string' ? entry.b64_json : undefined
-        const image = pictureOf(url, format) ?? pictureOf(data, format)
+        const image = pictureOf(url, format, skip) ?? pictureOf(data, format, skip)
 
         if (image) {
           batch.images.push(image)
@@ -93,7 +112,7 @@ const completionsImages = (chunk: Record<string, unknown>): PictureBatch => {
 }
 
 /** The Responses API delivers a finished picture as a base64 `result` on an image call item. */
-const responsesImages = (chunk: Record<string, unknown>): PictureBatch => {
+const responsesImages = (chunk: Record<string, unknown>, skip?: SkipPayload): PictureBatch => {
   const batch = emptyBatch()
 
   const take = (item: unknown) => {
@@ -102,7 +121,7 @@ const responsesImages = (chunk: Record<string, unknown>): PictureBatch => {
     }
 
     if (typeof item.result === 'string') {
-      const image = pictureOf(item.result, item.output_format ?? item.outputFormat)
+      const image = pictureOf(item.result, item.output_format ?? item.outputFormat, skip)
 
       if (image) {
         batch.images.push(image)
@@ -153,7 +172,7 @@ const declaredMimeOf = (raw: Record<string, unknown>) => {
 }
 
 /** Gemini streams generated pictures as `inlineData` parts on candidate chunks. */
-const googleImages = (chunk: Record<string, unknown>): PictureBatch => {
+const googleImages = (chunk: Record<string, unknown>, skip?: SkipPayload): PictureBatch => {
   const batch = emptyBatch()
   const candidates = chunk.candidates
 
@@ -191,6 +210,7 @@ const googleImages = (chunk: Record<string, unknown>): PictureBatch => {
       const image = accepted(
         declared ?? inline.mimeType ?? imageMimeTypeOf(inline.data),
         inline.data,
+        skip,
       )
 
       if (image) {
@@ -202,7 +222,7 @@ const googleImages = (chunk: Record<string, unknown>): PictureBatch => {
   return batch
 }
 
-type StreamImageExtractor = (chunk: Record<string, unknown>) => PictureBatch
+type StreamImageExtractor = (chunk: Record<string, unknown>, skip?: SkipPayload) => PictureBatch
 
 /** One extractor per wire format; adding a provider's stream shape only appends a strategy here. */
 const streamImageExtractors: readonly StreamImageExtractor[] = [
@@ -215,7 +235,7 @@ const streamImageExtractors: readonly StreamImageExtractor[] = [
  * Whatever the protocol, as accepted pictures and the links still to fetch. The caller dedupes a link
  * itself: a streaming response repeats the same chunk shape for every picture.
  */
-export const outputImagesOf = (chunk: unknown): PictureBatch => {
+export const outputImagesOf = (chunk: unknown, skip?: SkipPayload): PictureBatch => {
   if (!isRecord(chunk)) {
     return emptyBatch()
   }
@@ -223,7 +243,7 @@ export const outputImagesOf = (chunk: unknown): PictureBatch => {
   const batch = emptyBatch()
 
   for (const extract of streamImageExtractors) {
-    const found = extract(chunk)
+    const found = extract(chunk, skip)
 
     batch.images.push(...found.images)
     batch.urls.push(...found.urls)
@@ -337,6 +357,8 @@ export const createOutputImageCollector = (
 ): OutputImageCollector => {
   const slots: OutputSlot[] = []
   const seenImages = new Set<string>()
+  // The same keys as `seenImages`, consulted before a repeated payload is decoded and scanned
+  const seenPayloads = new Set<string>()
   const seenUrls = new Set<string>()
   let imageCount = 0
   let imageBytes = 0
@@ -371,17 +393,19 @@ export const createOutputImageCollector = (
       roundDropped += 1
       roundDroppedKeys.add(key)
       seenImages.add(key)
+      seenPayloads.add(key)
       return
     }
 
     seenImages.add(key)
+    seenPayloads.add(key)
     imageCount += 1
     imageBytes += bytes
     slot.image = image
   }
 
   const collect = (chunk: unknown) => {
-    const found = outputImagesOf(chunk)
+    const found = outputImagesOf(chunk, (data) => seenPayloads.has(keyOf(data)))
 
     for (const image of found.images) {
       if (seenImages.has(keyOf(image.data))) {
@@ -456,6 +480,7 @@ export const createOutputImageCollector = (
 
       if (slot.image) {
         seenImages.delete(keyOf(slot.image.data))
+        seenPayloads.delete(keyOf(slot.image.data))
         imageCount -= 1
         imageBytes -= chatImageBytesOf(slot.image.data)
       }
@@ -464,6 +489,7 @@ export const createOutputImageCollector = (
     // The retry replays the same response, so the pictures it dropped are considered again
     for (const key of roundDroppedKeys) {
       seenImages.delete(key)
+      seenPayloads.delete(key)
     }
 
     roundDroppedKeys.clear()
