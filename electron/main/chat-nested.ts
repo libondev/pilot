@@ -94,15 +94,6 @@ export const createNestedCalls = (deps: {
       return { output: '[aborted before the tool was started]', isError: true }
     }
 
-    let release: (() => void) | undefined
-
-    try {
-      release = await deps.limiter.acquire(signal)
-    } catch {
-      // Waiting for a slot is still waiting to be told to stop
-      return cancelled()
-    }
-
     rootOf.set(id, rootId)
 
     try {
@@ -119,7 +110,24 @@ export const createNestedCalls = (deps: {
       })
 
       if (entry.refused !== true) {
-        await deps.gate.run(entry, { signal })
+        let release: (() => void) | undefined
+
+        // The slot covers execution only: waiting for approval or a hook must not hold one
+        try {
+          try {
+            release = await deps.limiter.acquire(signal)
+          } catch {
+            return cancelled()
+          }
+
+          if (signal.aborted) {
+            return cancelled()
+          }
+
+          await deps.gate.run(entry, { signal })
+        } finally {
+          release?.()
+        }
       }
 
       let status: ChatNestedCall['status'] = 'ok'
@@ -150,7 +158,6 @@ export const createNestedCalls = (deps: {
       }
     } finally {
       rootOf.delete(id)
-      release()
     }
   }
 
