@@ -107,6 +107,9 @@
       "estimated": "Estimated from the last compaction; the next reply replaces it.",
       "details": "View context details",
       "compacting": "Compacting…",
+      "compactedMarker": "History compacted · {count} messages folded into a summary · {time}",
+      "showSummary": "Show summary",
+      "hideSummary": "Hide summary",
       "compactNoCut": "Nothing to compact yet: a cut needs two complete exchanges to fold away.",
       "compactNotWorth": "Nothing to compact: a summary would cost more than it saves right now.",
       "compactCancelled": "Compaction stopped. Nothing was changed.",
@@ -555,6 +558,7 @@
         "idInvalid": "The server name must be 1-64 characters without control characters.",
         "idRequired": "The server needs a name.",
         "notObject": "A server must be a JSON object.",
+        "serialToolsInvalid": "The serialTools flag must be true or false.",
         "typeUnknown": "Unknown transport: {type}.",
         "urlRequired": "A remote server needs a URL.",
         "urlScheme": "{url} must start with http:// or https://."
@@ -760,6 +764,7 @@
       "dayTooltip": "{date} · {cost} · {tokens}",
       "trend": "Cost trend",
       "costSeries": "Cost",
+      "tokenSeries": "Tokens",
       "models": "Cost by model",
       "workspaces": "Cost by workspace",
       "unknownModel": "Unknown model",
@@ -787,7 +792,7 @@
       "output": "Output (cache miss)",
       "cache": "Cache read / write",
       "cacheHit": "Cache hit rate",
-      "cost": "Estimated cost",
+      "cost": "Estimated total cost",
       "conversationCost": "Conversation cost",
       "toolCost": "Tool cost",
       "userMessages": "User messages",
@@ -806,6 +811,15 @@
       "tokenSpeedUnit": "tok/s",
       "tokenSpeedAverage": "Average",
       "tokenEmpty": "No decode speed recorded in this chat yet.",
+      "composition": "Message composition",
+      "compositionPrompts": "Prompts",
+      "compositionReplies": "Replies",
+      "compositionThinking": "Thinking",
+      "compositionToolCalls": "Tool calls",
+      "compositionContext": "Context",
+      "compositionEmpty": "No messages in this chat yet.",
+      "compositionFailed": "{count} tool calls failed",
+      "compositionMessage": "Message {n}",
       "gone": "This chat no longer exists."
     }
   },
@@ -1048,6 +1062,7 @@
       "deleteTitle": "Remove server",
       "edit": "Edit server",
       "editSubtitle": "Edit as JSON. The key is the server name and the prefix of its tools, so renaming it renames the server.",
+      "serialToolsHint": "Add \"serialTools\": true to keep this server's tools sequential even when it marks them read-only.",
       "editTitle": "Edit MCP server",
       "emptyTitle": "No MCP servers",
       "enable": "Enable server",
@@ -1321,6 +1336,10 @@
       "maxCalls": {
         "hint": "Tool calls one reply may run; reaching it pauses and asks whether to continue.",
         "label": "Tool calls per reply"
+      },
+      "maxConcurrency": {
+        "hint": "Only consecutive read-only calls run together; any other call waits for them and runs alone.",
+        "label": "Concurrent tool calls"
       },
       "maxExtensions": {
         "hint": "How many times a reply may continue past that budget; 0 stops without asking.",

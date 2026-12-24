@@ -23,7 +23,7 @@
     "sendConfirm": "会发送输入框里的内容，或中止正在生成的回复",
     "sendNowConfirm": "等当前步骤结束后优先发送这段内容，不会中止正在进行的步骤",
     "thinking": "思考中",
-    "thought": "已思考",
+    "thought": "思考过程",
     "skillCall": "技能：{name}",
     "sessionCall": "读取会话：{title}",
     "thoughtRedacted": "思考过程已隐藏",
@@ -107,6 +107,9 @@
       "estimated": "这是上次压缩后的估算值，收到下一条回复后会换成实测值",
       "details": "查看上下文详情",
       "compacting": "正在压缩…",
+      "compactedMarker": "上文已压缩 · {count} 条消息折叠为摘要 · {time}",
+      "showSummary": "查看摘要",
+      "hideSummary": "收起摘要",
       "compactNoCut": "暂时无需压缩：至少要有两轮完整对话才能折叠出新的一层",
       "compactNotWorth": "暂时无需压缩：此刻生成摘要的开销比省下的更多",
       "compactCancelled": "已停止压缩，未做任何改动",
@@ -555,6 +558,7 @@
         "idInvalid": "服务名需要 1-64 个字符，且不能包含控制字符",
         "idRequired": "服务需要一个名称",
         "notObject": "每个服务都必须是一个 JSON 对象",
+        "serialToolsInvalid": "serialTools 只能是 true 或 false",
         "typeUnknown": "未知的连接方式：{type}",
         "urlRequired": "远程服务需要提供 URL",
         "urlScheme": "{url} 需要以 http:// 或 https:// 开头"
@@ -760,6 +764,7 @@
       "dayTooltip": "{date} · {cost} · {tokens}",
       "trend": "费用趋势",
       "costSeries": "费用",
+      "tokenSeries": "Token 用量",
       "models": "模型费用",
       "workspaces": "工作区费用",
       "unknownModel": "未知模型",
@@ -787,7 +792,7 @@
       "output": "输出（缓存未命中）",
       "cache": "缓存读/写",
       "cacheHit": "缓存命中率",
-      "cost": "预估费用",
+      "cost": "预估总费用",
       "conversationCost": "会话费用",
       "toolCost": "工具费用",
       "userMessages": "用户消息",
@@ -806,6 +811,15 @@
       "tokenSpeedUnit": "tok/s",
       "tokenSpeedAverage": "平均",
       "tokenEmpty": "这个对话还没有可测量的输出速度。",
+      "composition": "消息组成",
+      "compositionPrompts": "提示词",
+      "compositionReplies": "回复",
+      "compositionThinking": "思考",
+      "compositionToolCalls": "工具调用",
+      "compositionContext": "上下文",
+      "compositionEmpty": "这个对话还没有消息。",
+      "compositionFailed": "{count} 个工具调用失败",
+      "compositionMessage": "第 {n} 条消息",
       "gone": "这个对话已不存在"
     }
   },
@@ -1048,6 +1062,7 @@
       "deleteTitle": "移除服务",
       "edit": "编辑服务",
       "editSubtitle": "以 JSON 编辑这一条。一级 key 就是服务名，同时作为工具名前缀，改 key 即重命名服务",
+      "serialToolsHint": "加上 \"serialTools\": true 可让该服务的工具始终逐个执行，即使服务把它们标记为只读",
       "editTitle": "编辑 MCP 服务",
       "emptyTitle": "还没有 MCP 服务",
       "enable": "启用服务",
@@ -1322,6 +1337,10 @@
         "hint": "一次回复中最多执行多少次工具调用；达到上限会暂停并询问是否继续",
         "label": "单次回复工具调用数"
       },
+      "maxConcurrency": {
+        "hint": "只有连续的只读调用会并行执行；其他调用会等它们结束并单独执行",
+        "label": "并发工具调用数"
+      },
       "maxExtensions": {
         "hint": "达到工具预算后允许继续几次；0 表示直接停止、不再询问",
         "label": "单次回复可继续次数"
@@ -1450,7 +1469,7 @@
     "forward": "前进",
     "reload": "重新加载",
     "stop": "停止加载",
-    "share": "把这个页面共享给当前对话",
+    "share": "共享此页面给当前对话",
     "unshare": "已共享给当前对话，点击收回",
     "shareNeedsChat": "先打开一个对话，再把这个页面共享给它"
   },
@@ -1469,15 +1488,15 @@
     },
     "read_session": {
       "description": "查看其他会话的摘要、消息记录或在其中搜索内容",
-      "label": "读取历史会话"
+      "label": "读取会话"
     },
     "ask_user": {
       "description": "需要做决定时暂停并显示一份问卷",
-      "label": "询问"
+      "label": "询问用户"
     },
     "bash": {
       "description": "在工作区内执行 shell 命令，可放入后台持续运行",
-      "label": "执行"
+      "label": "执行命令"
     },
     "background": {
       "description": "查看或停止后台运行的命令",
@@ -1485,31 +1504,31 @@
     },
     "codemode": {
       "description": "运行一段调用其它工具的 JavaScript，只把脚本的输出返回给模型",
-      "label": "运行"
+      "label": "运行代码"
     },
     "edit": {
       "description": "替换已读取文件中的文本",
-      "label": "编辑"
+      "label": "编辑文件"
     },
     "find": {
       "description": "在工作区内按文件名定位文件",
-      "label": "查找"
+      "label": "查找文件"
     },
     "grep": {
       "description": "按模式搜索文件内容",
-      "label": "搜索"
+      "label": "搜索内容"
     },
     "ls": {
       "description": "显示某个目录下的条目",
-      "label": "目录"
+      "label": "列出目录"
     },
     "explore": {
       "description": "在独立的上下文里搜索和阅读代码，只返回结论",
-      "label": "探索"
+      "label": "探索文件"
     },
     "advisor": {
       "description": "在关键决策点咨询更强的模型；它读取最近几轮对话，只返回建议",
-      "label": "顾问"
+      "label": "咨询顾问"
     },
     "generate_image": {
       "description": "用已配置的图片模型生成图片，并显示在回复里",
@@ -1517,11 +1536,11 @@
     },
     "read": {
       "description": "打开文件，可指定行范围",
-      "label": "读取"
+      "label": "读取文件"
     },
     "todo_list": {
       "description": "展示当前任务的执行计划，并实时更新各步骤状态",
-      "label": "执行计划"
+      "label": "更新计划"
     },
     "tool_search": {
       "description": "在尚未声明的工具中搜索，并把匹配的工具载入本次对话",
@@ -1537,11 +1556,11 @@
     },
     "worker": {
       "description": "把独立的编辑任务交给子代理；它可以读取、搜索、编辑和写入文件，只返回摘要和改动的文件列表",
-      "label": "执行"
+      "label": "执行修改"
     },
     "write": {
       "description": "新建文件，或覆盖文件的全部内容",
-      "label": "写入"
+      "label": "写入文件"
     }
   },
   "contextMenu": {
