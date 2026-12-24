@@ -17,6 +17,8 @@ import { useMessageTime } from '../../composables/use-message-time.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
+import ContextCompositionChart from './ContextCompositionChart.vue'
+import { contextTokensOf } from './context-composition.js'
 import PanelToolbar from './PanelToolbar.vue'
 
 // The composer's gauge at rest, plus what a compaction left behind. It reads the conversation by id
@@ -76,6 +78,10 @@ const {
 )
 
 const model = computed(() => session.value?.model)
+
+const compositionContextTokens = computed(() =>
+  contextTokensOf(usage.value?.context, promptInfo.value ?? undefined),
+)
 
 const choice = computed(() => {
   const current = model.value
@@ -555,6 +561,17 @@ onBeforeUnmount(() => {
         <p v-else class="text-xs text-foreground-secondary">
           {{ t('rightPanel.context.tokenEmpty') }}
         </p>
+      </div>
+
+      <div class="mbs-4">
+        <h2 class="mbe-1 text-xs text-foreground-secondary">
+          {{ t('rightPanel.context.composition') }}
+        </h2>
+
+        <ContextCompositionChart
+          :messages="session.messages"
+          :context-tokens="compositionContextTokens"
+        />
       </div>
     </PScrollArea>
   </div>
