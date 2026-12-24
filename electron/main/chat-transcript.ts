@@ -98,7 +98,78 @@ const storedMessageOf = (entry: TranscriptEntry): unknown => {
 export const encodeTranscript = (entries: readonly TranscriptEntry[]): string | null =>
   entries.length ? JSON.stringify(entries.map(storedMessageOf)) : null
 
-/** A run's own messages on top of what the row already held: a continue adds to the reply it continues. */
+export const encodeTranscriptEntry = (entry: TranscriptEntry): string =>
+  JSON.stringify(storedMessageOf(entry))
+
+export type TranscriptWriter = {
+  /** The row's transcript for the entries sent so far, encoding only those new since the last call. */
+  sent: (entries: readonly TranscriptEntry[]) => string | null
+  /** The same with the in-flight answer appended as the last entry. */
+  partial: (entries: readonly TranscriptEntry[], entry: TranscriptEntry) => string | null
+}
+
+/**
+ * A run's own messages on top of what the row already held: a continue adds to the reply it continues.
+ * The column is rewritten whole on every snapshot, so the body it shares between writes is built once
+ * instead of re-parsing and re-encoding every entry sent so far.
+ */
+export const createTranscriptWriter = (current: string | null): TranscriptWriter => {
+  // An open JSON array body: '[' plus the comma-joined entries, closed on each returned value
+  let body = '['
+
+  if (current) {
+    try {
+      const parsed: unknown = JSON.parse(current)
+
+      if (Array.isArray(parsed)) {
+        for (const entry of parsed) {
+          const json = JSON.stringify(entry)
+          body = body === '[' ? `[${json}` : `${body},${json}`
+        }
+      }
+    } catch {
+      // Starting over would lose the only record of what was sent
+      body = '['
+    }
+  }
+
+  let encoded = 0
+  let cachedSent: string | null | undefined
+
+  const advance = (entries: readonly TranscriptEntry[]) => {
+    if (encoded === entries.length) {
+      return
+    }
+
+    cachedSent = undefined
+
+    while (encoded < entries.length) {
+      const json = encodeTranscriptEntry(entries[encoded]!)
+      body = body === '[' ? `[${json}` : `${body},${json}`
+      encoded += 1
+    }
+  }
+
+  return {
+    sent: (entries) => {
+      advance(entries)
+
+      if (cachedSent === undefined) {
+        cachedSent = body === '[' ? null : `${body}]`
+      }
+
+      return cachedSent
+    },
+    partial: (entries, entry) => {
+      advance(entries)
+      const json = encodeTranscriptEntry(entry)
+
+      return body === '[' ? `[${json}]` : `${body},${json}]`
+    },
+  }
+}
+
+/** A formatted list of entries on top of what the row already held, used for the one final write. */
 export const appendedTranscript = (
   current: string | null,
   entries: readonly TranscriptEntry[],

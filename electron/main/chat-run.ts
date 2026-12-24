@@ -119,6 +119,7 @@ import { createToolRound } from './chat-tool-round.js'
 import { createLimiter, toolConcurrency } from './chat-tools.js'
 import {
   appendedTranscript,
+  createTranscriptWriter,
   encodeTranscript,
   leadingReplyOf,
   loadedToolsOf,
@@ -611,6 +612,9 @@ const executeRun = async (
   const sent: TranscriptEntry[] = []
   // A continue appends to the reply it continues: the rounds already on the row stay above this run's
   const earlierTranscript = readReplyTranscript(runId)
+  const transcript = createTranscriptWriter(earlierTranscript)
+  // What the row's transcript column currently holds, so a repeat boundary writes nothing
+  let storedTranscript: string | null | undefined
 
   const record = (message: Message, images?: readonly string[]) => {
     messages.push(message)
@@ -620,7 +624,12 @@ const executeRun = async (
   /** What the row now says it sent; written at every round boundary, and once more when the answer ends. */
   const storeSent = () => {
     try {
-      saveReplyTranscript(runId, appendedTranscript(earlierTranscript, sent))
+      const next = transcript.sent(sent)
+
+      if (next !== storedTranscript) {
+        saveReplyTranscript(runId, next)
+        storedTranscript = next
+      }
 
       return true
     } catch (error) {
@@ -662,10 +671,9 @@ const executeRun = async (
     }
 
     try {
-      saveReplyTranscript(
-        runId,
-        appendedTranscript(earlierTranscript, [...sent, { message: partial }]),
-      )
+      saveReplyTranscript(runId, transcript.partial(sent, { message: partial }))
+      // The column now carries a partial answer instead of what `sent` names
+      storedTranscript = undefined
     } catch (error) {
       // Losing it only costs a crashed attempt its partial answer, never the live one
       logError('chat', 'failed to store the streaming answer', error)
