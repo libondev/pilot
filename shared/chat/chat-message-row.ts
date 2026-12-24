@@ -92,17 +92,24 @@ export const storeParts = (
   const pictures = parts.flatMap(picturesOf)
 
   if (pictures.length) {
-    const known = db.prepare('select 1 from message_images where message_id = ? and part_id = ?')
+    const existing = new Set(
+      (
+        db.prepare('select part_id from message_images where message_id = ?').all(messageId) as {
+          part_id: string
+        }[]
+      ).map((row) => row.part_id),
+    )
     const insert = db.prepare(
       'insert into message_images (message_id, part_id, mime_type, bytes) values (?, ?, ?, ?)',
     )
 
     for (const picture of pictures) {
-      if (picture.data === undefined || known.get(messageId, picture.id)) {
+      if (picture.data === undefined || existing.has(picture.id)) {
         continue
       }
 
       insert.run(messageId, picture.id, picture.mimeType, Buffer.from(picture.data, 'base64'))
+      existing.add(picture.id)
     }
   }
 
