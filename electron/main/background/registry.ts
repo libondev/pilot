@@ -14,6 +14,10 @@ import { readWorkspaceConnection, workspaceBackend } from '../workspace/registry
 const localUrlPattern = /(https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})\b/gi
 
 const maxLogChars = 64 * 1024
+// Old chunks are trimmed in batches of this much: trimming to the exact cap on every chunk would copy
+// the whole buffer per chunk.
+const maxLogSlackChars = 8 * 1024
+const logTailChars = 64
 const maxOutputChars = 16 * 1024
 const maxRunning = 8
 const maxEntries = 20
@@ -47,7 +51,12 @@ type Entry = {
   connectionId: ConnectionId
   remoteUrl?: string
   handle: ProcessHandle
-  log: string
+  /** Output kept as chunks; the view trims to the cap, the buffer trims in slack-sized batches. */
+  logParts: string[]
+  logHead: number
+  logChars: number
+  /** The last characters of all output, the most a URL can span across a chunk boundary. */
+  logTail: string
   stopping: boolean
   killTimer?: NodeJS.Timeout
   exited: Promise<void>
@@ -103,6 +112,12 @@ export const listBackground = (sessionId: string): ChatBackgroundProcess[] =>
         right.startedAt - left.startedAt,
     )
 
+const logTextOf = (entry: Entry) => {
+  const text = entry.logParts.slice(entry.logHead).join('')
+
+  return text.length > maxLogChars ? text.slice(-maxLogChars) : text
+}
+
 const appendLog = (entry: Entry, chunk: Buffer) => {
   const text = stripAnsi(chunk.toString('utf-8')).replace(/\r\n?/g, '\n')
 
@@ -111,9 +126,36 @@ const appendLog = (entry: Entry, chunk: Buffer) => {
   }
 
   // A URL never exceeds the tail carried over, so rescanning the whole log each chunk is wasted
-  const tail = entry.log.slice(-64)
-  entry.log = (entry.log + text).slice(-maxLogChars)
+  const tail = entry.logTail
+  entry.logParts.push(text)
+  entry.logChars += text.length
+  entry.logTail = (tail + text).slice(-logTailChars)
   entry.sawOutput()
+
+  if (entry.logChars > maxLogChars + maxLogSlackChars) {
+    let drop = entry.logChars - maxLogChars
+
+    while (drop > 0 && entry.logHead < entry.logParts.length) {
+      const part = entry.logParts[entry.logHead]!
+
+      if (part.length <= drop) {
+        drop -= part.length
+        entry.logParts[entry.logHead] = ''
+        entry.logHead += 1
+        continue
+      }
+
+      entry.logParts[entry.logHead] = part.slice(drop)
+      drop = 0
+    }
+
+    entry.logChars = maxLogChars
+
+    if (entry.logHead > 64 && entry.logHead * 2 > entry.logParts.length) {
+      entry.logParts = entry.logParts.slice(entry.logHead)
+      entry.logHead = 0
+    }
+  }
 
   if (entry.info.status !== 'running') {
     return
@@ -256,7 +298,10 @@ export const startBackground = async ({
     info,
     connectionId,
     handle,
-    log: '',
+    logParts: [],
+    logHead: 0,
+    logChars: 0,
+    logTail: '',
     stopping: false,
     exited: exit.promise,
     sawOutput: first.resolve,
@@ -311,7 +356,7 @@ export const startBackground = async ({
     await Promise.race([exit.promise, delay(startSettleMs)])
   }
 
-  return { process: publicInfo(info), output: entry.log }
+  return { process: publicInfo(info), output: logTextOf(entry) }
 }
 
 const entryOf = (id: string, sessionId?: string) => {
@@ -352,7 +397,7 @@ export const outputBackground = (
   const entry = entryOf(id, options.sessionId)
   const lines = Math.min(Math.max(Math.trunc(options.lines ?? 80), 1), 500)
 
-  return { process: publicInfo(entry.info), output: tailText(entry.log, lines) }
+  return { process: publicInfo(entry.info), output: tailText(logTextOf(entry), lines) }
 }
 
 export const stopBackground = async (
