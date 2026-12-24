@@ -82,6 +82,7 @@ const presentation = new Compartment()
 const languageCompartment = new Compartment()
 
 let view: EditorView | undefined
+let syncedText = ''
 let lastHostSize: { width: number; height: number } | undefined
 let resizeTimer: ReturnType<typeof setTimeout> | undefined
 /** The line kept in place across a resize; merge widgets' height estimates can drift the anchor. */
@@ -272,7 +273,8 @@ const extensionsOf = (): Extension[] => [
   }),
   EditorView.updateListener.of((update) => {
     if (update.docChanged) {
-      model.value = update.state.doc.toString()
+      syncedText = update.state.doc.toString()
+      model.value = syncedText
     }
 
     restoreResizeAnchor(update.view)
@@ -296,7 +298,7 @@ watch(
 watch(
   () => model.value,
   (value) => {
-    if (!view || view.state.doc.toString() === value) {
+    if (!view || value === syncedText) {
       return
     }
 
@@ -360,6 +362,8 @@ onMounted(() => {
     state: EditorState.create({ doc: model.value, extensions: extensionsOf() }),
     parent: host.value,
   })
+
+  syncedText = model.value
 
   reveal()
 
