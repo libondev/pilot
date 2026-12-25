@@ -452,6 +452,7 @@ describe('history pages', () => {
       ...message(1, 'answer'),
       model: { providerId: 'p', modelId: 'm' },
       usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3 },
+      ttftMs: 850,
     })
 
     expect(entry).toMatchObject({
@@ -459,6 +460,7 @@ describe('history pages', () => {
       seq: 1,
       model: { providerId: 'p', modelId: 'm' },
       usage: { output: 2 },
+      ttftMs: 850,
     })
     expect('parts' in entry).toBe(false)
   })

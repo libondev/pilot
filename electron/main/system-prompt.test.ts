@@ -135,19 +135,21 @@ describe('prompt updates', () => {
     customPrompt: 'GLOBAL RULE',
     agent: { name: 'Agent', prompt: 'AGENT BODY' },
     instructions: [],
+    instructionsVersion: 'empty',
     skills: '',
+    skillsVersion: 'no-skills',
     ...over,
   })
   const file = { path: 'E:/repo/AGENTS.md', content: 'RULE A', scope: 'workspace' as const }
 
-  it('changes the digest of a section only when its words change', () => {
+  it('changes the digest of a section only when its input or version changes', () => {
     const base = promptInputDigests(sections())
 
     expect(promptInputDigests(sections())).toEqual(base)
-    expect(promptInputDigests(sections({ instructions: [file] })).instructions).not.toBe(
+    expect(promptInputDigests(sections({ instructionsVersion: 'v2' })).instructions).not.toBe(
       base.instructions,
     )
-    expect(promptInputDigests(sections({ skills: 'SKILL TEXT' })).skills).not.toBe(base.skills)
+    expect(promptInputDigests(sections({ skillsVersion: 'v2' })).skills).not.toBe(base.skills)
     expect(promptInputDigests(sections({ customPrompt: 'OTHER' })).custom).not.toBe(base.custom)
     expect(
       promptInputDigests(sections({ agent: { name: 'Agent', prompt: 'ELSE' } })).agent,
@@ -165,7 +167,12 @@ describe('prompt updates', () => {
       }),
     ).toBeNull()
 
-    const changed = sections({ instructions: [file], skills: 'SKILL TEXT' })
+    const changed = sections({
+      instructions: [file],
+      instructionsVersion: 'rule-a',
+      skills: 'SKILL TEXT',
+      skillsVersion: 'skill-text',
+    })
     const update = buildPromptUpdate({
       baseline: promptInputDigests(sections()),
       current: promptInputDigests(changed),

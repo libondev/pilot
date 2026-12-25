@@ -1,4 +1,5 @@
 import type { ConnectionId, WorkspaceLocation } from '../../../shared/workspace/connections.js'
+import type { FsProbe } from './types.js'
 import { dirname, join, posix } from 'node:path'
 import { listChatContainers } from '../../../shared/chat/chat-store.js'
 import { canonicalPath } from '../../../shared/chat/workspace-file.js'
@@ -35,6 +36,51 @@ export const isMissingFsError = (error: unknown): boolean => {
     code === 'EACCES' ||
     code === 'EPERM'
   )
+}
+
+/** One backend call answers many paths on the same connection, in the order given. */
+export const probeLocationPaths = async (
+  connectionId: ConnectionId,
+  paths: readonly string[],
+): Promise<FsProbe[]> => {
+  if (!paths.length) {
+    return []
+  }
+
+  const locations = paths.map((path): WorkspaceLocation => ({ connectionId, path }))
+  const probed = await workspaceBackend(connectionId).fs.probe(locations)
+
+  return locations.map((location, index) => {
+    const entry = probed[index]
+
+    return entry ? { ...entry, path: location.path } : { path: location.path, exists: false }
+  })
+}
+
+/** A stable string of what a set of paths looks like, for comparing one turn's probe with the last. */
+export const probeGateSignature = async (
+  byConnection: ReadonlyMap<ConnectionId, ReadonlySet<string>>,
+): Promise<string> => {
+  const items: string[] = []
+
+  for (const [connectionId, paths] of byConnection) {
+    const probed = await probeLocationPaths(connectionId, [...paths])
+
+    for (const entry of probed) {
+      items.push(
+        [
+          connectionId,
+          entry.path,
+          entry.exists ? '1' : '0',
+          entry.type ?? '',
+          entry.mtimeMs ?? 0,
+          entry.size ?? 0,
+        ].join('\0'),
+      )
+    }
+  }
+
+  return JSON.stringify(items.sort())
 }
 
 /** Remote roots win over the local fallback; the most specific root owns the path. */

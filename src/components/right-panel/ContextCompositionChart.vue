@@ -1,35 +1,44 @@
 <script setup lang="ts">
-import type { ChatMessage } from '../../../shared/chat/chat.js'
-import type { CompositionColumn, CompositionKind, CompositionSegment } from './context-composition.js'
+import type { ChatContextCompaction, ChatMessage } from '../../../shared/chat/chat.js'
+import type {
+  CompositionColumn,
+  CompositionKind,
+  CompositionSystem,
+} from './context-composition.js'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createColorResolver } from '../common/css-color.js'
-import {
-  COMPOSITION_COLORS,
-  COMPOSITION_KINDS,
-  COMPOSITION_SEGMENTS,
-  sessionComposition,
-} from './context-composition.js'
+import { COMPOSITION_COLORS, COMPOSITION_KINDS, sessionComposition } from './context-composition.js'
 
 const props = withDefaults(
   defineProps<{
     messages: readonly ChatMessage[]
-    contextTokens?: number
+    /** Tokens the fixed system prompt and its declarations occupy. */
+    systemPromptTokens?: number
+    /** The system message appended while the prompt inputs differ from what was frozen. */
+    promptUpdate?: string | null
+    compaction?: ChatContextCompaction
     height?: number
   }>(),
-  { contextTokens: 0, height: 140 },
+  { systemPromptTokens: 0, promptUpdate: null, height: 140 },
 )
 
 const { t, n } = useI18n()
 
-const SEGMENT_LABELS: Record<CompositionSegment, string> = {
+const SEGMENT_LABELS: Record<CompositionKind, string> = {
   prompts: 'rightPanel.context.compositionPrompts',
   replies: 'rightPanel.context.compositionReplies',
   thinking: 'rightPanel.context.compositionThinking',
   toolCalls: 'rightPanel.context.compositionToolCalls',
-  context: 'rightPanel.context.compositionContext',
+  system: 'rightPanel.context.compositionSystem',
+}
+
+const SYSTEM_LABELS: Record<CompositionSystem, string> = {
+  prompt: 'rightPanel.context.compositionSystemPrompt',
+  compaction: 'rightPanel.context.compositionCompaction',
+  update: 'rightPanel.context.compositionPromptUpdate',
 }
 
 const BAR_GAP = 2
@@ -42,15 +51,20 @@ const LEGEND_GAP = 32
 /** A kind barely present still gets a readable sliver, in canvas pixels. */
 const MIN_SEGMENT_HEIGHT = 5
 
-const composition = computed(() => sessionComposition(props.messages, props.contextTokens))
+const composition = computed(() =>
+  sessionComposition({
+    messages: props.messages,
+    systemPromptTokens: props.systemPromptTokens,
+    promptUpdate: props.promptUpdate,
+    ...(props.compaction ? { compaction: props.compaction } : {}),
+  }),
+)
 
 const totalTokens = computed(() =>
-  COMPOSITION_SEGMENTS.reduce((sum, segment) => sum + composition.value.totals[segment], 0),
+  COMPOSITION_KINDS.reduce((sum, kind) => sum + composition.value.totals[kind], 0),
 )
 
-const hasData = computed(
-  () => composition.value.columns.length > 0 && totalTokens.value > 0,
-)
+const hasData = computed(() => composition.value.columns.length > 0 && totalTokens.value > 0)
 
 const chartData = computed(() => {
   const xs: number[] = []
@@ -59,6 +73,7 @@ const chartData = computed(() => {
     replies: [],
     thinking: [],
     toolCalls: [],
+    system: [],
   }
 
   composition.value.columns.forEach((column, index) => {
@@ -92,15 +107,15 @@ const percentText = (tokens: number) => {
 }
 
 const legendRows = computed(() =>
-  COMPOSITION_SEGMENTS.flatMap((segment) => {
-    const tokens = composition.value.totals[segment]
+  COMPOSITION_KINDS.flatMap((kind) => {
+    const tokens = composition.value.totals[kind]
 
     return tokens > 0
       ? [
           {
-            key: segment as string,
-            label: t(SEGMENT_LABELS[segment]),
-            color: COMPOSITION_COLORS[segment],
+            key: kind as string,
+            label: t(SEGMENT_LABELS[kind]),
+            color: COMPOSITION_COLORS[kind],
             value: n(tokens, 'tokens'),
             percent: percentText(tokens),
           },
@@ -110,8 +125,9 @@ const legendRows = computed(() =>
 )
 
 const legendItems = computed(() => {
-  const items: { key: string; label: string; color: string; value?: string; percent?: string }[] =
-    [...legendRows.value]
+  const items: { key: string; label: string; color: string; value?: string; percent?: string }[] = [
+    ...legendRows.value,
+  ]
   const failed = composition.value.failedTools
 
   if (failed > 0) {
@@ -141,16 +157,14 @@ const legendStyle = computed(() => {
     columns = 2
   }
 
-  const available =
-    width > 0 ? (width - LEGEND_GAP * (columns - 1)) / columns : LEGEND_ITEM_MAX
+  const available = width > 0 ? (width - LEGEND_GAP * (columns - 1)) / columns : LEGEND_ITEM_MAX
   const itemWidth = Math.floor(Math.min(LEGEND_ITEM_MAX, available))
 
   return { gridTemplateColumns: `repeat(${columns}, ${itemWidth}px)` }
 })
 
 const barWidthCss = (u: uPlot) => {
-  const pitch =
-    Math.abs(u.valToPos(1, 'x', true) - u.valToPos(0, 'x', true)) / uPlot.pxRatio
+  const pitch = Math.abs(u.valToPos(1, 'x', true) - u.valToPos(0, 'x', true)) / uPlot.pxRatio
 
   return Math.max(1, Math.min(pitch - BAR_GAP, BAR_MAX_WIDTH))
 }
@@ -193,6 +207,7 @@ const columnHeights = (
     replies: 0,
     thinking: 0,
     toolCalls: 0,
+    system: 0,
   }
   const pending = COMPOSITION_KINDS.filter((kind) => values[kind] > 0)
 
@@ -320,31 +335,29 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
 
   const series: uPlot.Series[] = [
     { label: 'index' },
-    ...COMPOSITION_KINDS.map(
-      (kind): uPlot.Series => ({
-        label: kind,
-        scale: 'y',
-        stroke: colors[kind],
-        fill: colors[kind],
+    ...COMPOSITION_KINDS.map((kind): uPlot.Series => ({
+      label: kind,
+      scale: 'y',
+      stroke: colors[kind],
+      fill: colors[kind],
+      width: 0,
+      points: { show: false },
+      paths: (u) => ({
+        stroke: null,
+        fill: drawKind(u, kind),
+        clip: null,
+        band: null,
+        flags: 0,
         width: 0,
-        points: { show: false },
-        paths: (u) => ({
-          stroke: null,
-          fill: drawKind(u, kind),
-          clip: null,
-          band: null,
-          flags: 0,
-          width: 0,
-          _fill: colors[kind],
-        }),
+        _fill: colors[kind],
       }),
-    ),
+    })),
   ]
 
   return {
     width,
     height,
-    padding: [6, 4, 2, 4],
+    padding: [6, 4, 0, 4],
     legend: { show: false },
     cursor: {
       y: false,
@@ -392,6 +405,18 @@ const build = () => {
 const hoveredColumn = computed<CompositionColumn | undefined>(() =>
   hovered.value == null ? undefined : composition.value.columns[hovered.value],
 )
+
+const hoveredTitle = computed(() => {
+  const column = hoveredColumn.value
+
+  if (!column) {
+    return ''
+  }
+
+  return column.system
+    ? t(SYSTEM_LABELS[column.system])
+    : t('rightPanel.context.compositionMessage', { n: n(column.index ?? 0) })
+})
 
 const hoveredRows = computed(() => {
   const column = hoveredColumn.value
@@ -504,25 +529,31 @@ watch(chartData, () => {
 
 <template>
   <div class="flex flex-col gap-2">
-    <div v-show="hasData" class="relative w-full" :style="{ height: `${height}px` }">
+    <div v-show="hasData" class="relative w-full border-b" :style="{ height: `${height}px` }">
       <div ref="chartEl" class="size-full" @pointerleave="hovered = null"></div>
 
       <div
         v-if="tooltipStyle && hoveredColumn"
-        class="pointer-events-none absolute z-10 min-w-28 rounded-lg bg-background-100 p-2 text-xs shadow-border-menu"
+        class="pointer-events-none absolute z-10 min-w-32 rounded-lg bg-background-100 p-2.5 text-xs shadow-border-menu"
         :style="tooltipStyle"
       >
-        <div class="mbe-1 text-foreground-secondary">
-          {{ t('rightPanel.context.compositionMessage', { n: n((hovered ?? 0) + 1) }) }}
+        <div class="mbe-1.5 whitespace-nowrap text-foreground-secondary">
+          {{ hoveredTitle }}
         </div>
 
-        <div v-for="row in hoveredRows" :key="row.kind" class="flex items-center gap-1.5">
-          <span
-            class="size-2 shrink-0 rounded-full"
-            :style="{ backgroundColor: COMPOSITION_COLORS[row.kind] }"
-          ></span>
-          <span class="flex-1 text-foreground-secondary">{{ t(SEGMENT_LABELS[row.kind]) }}</span>
-          <span class="tabular-nums text-foreground">{{ n(row.value, 'tokens') }}</span>
+        <div class="flex flex-col gap-1">
+          <div v-for="row in hoveredRows" :key="row.kind" class="flex items-center gap-2">
+            <span
+              class="size-2 shrink-0 rounded-full"
+              :style="{ backgroundColor: COMPOSITION_COLORS[row.kind] }"
+            ></span>
+            <span class="flex-1 whitespace-nowrap text-foreground-secondary">{{
+              t(SEGMENT_LABELS[row.kind])
+            }}</span>
+            <span class="shrink-0 tabular-nums whitespace-nowrap text-foreground">{{
+              n(row.value, 'tokens')
+            }}</span>
+          </div>
         </div>
       </div>
     </div>
@@ -532,7 +563,7 @@ watch(chartData, () => {
     </p>
 
     <template v-else>
-      <ul class="grid gap-x-8 gap-y-3 text-xs" :style="legendStyle">
+      <ul class="grid gap-x-8 gap-y-3 pbs-3 text-xs" :style="legendStyle">
         <li v-for="item in legendItems" :key="item.key" class="flex min-w-0 items-center gap-2">
           <span
             class="size-2 shrink-0 rounded-full"

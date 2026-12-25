@@ -25,7 +25,7 @@ const readyState: ConnectionState = {
   home: '/home/tester',
   platform: 'linux',
   arch: 'amd64',
-  helperVersion: '0.1.2',
+  helperVersion: '0.2.0',
 }
 
 type Calls = {

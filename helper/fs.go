@@ -38,6 +38,22 @@ type pathParams struct {
 	Path string `json:"path"`
 }
 
+type probeParams struct {
+	Paths []string `json:"paths"`
+}
+
+type probeEntry struct {
+	Path    string `json:"path"`
+	Exists  bool   `json:"exists"`
+	Type    string `json:"type,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+	MtimeMs int64  `json:"mtimeMs,omitempty"`
+}
+
+type probeResult struct {
+	Entries []probeEntry `json:"entries"`
+}
+
 type listResult struct {
 	Entries []dirEntry `json:"entries"`
 }
@@ -146,6 +162,45 @@ func (s *server) handleStat(raw json.RawMessage) (any, error, func()) {
 		Mode:    uint32(info.Mode().Perm()),
 		MtimeMs: info.ModTime().UnixMilli(),
 	}, nil, nil
+}
+
+const maxProbePaths = 4096
+
+// One request answers many stats so the remote prompt-input check stays a single round-trip.
+func (s *server) handleProbe(raw json.RawMessage) (any, error, func()) {
+	var params probeParams
+	if err := decodeParams(raw, &params); err != nil {
+		return nil, err, nil
+	}
+
+	if len(params.Paths) > maxProbePaths {
+		return nil, coded("invalid", "too many paths: %d", len(params.Paths)), nil
+	}
+
+	entries := make([]probeEntry, 0, len(params.Paths))
+
+	for _, path := range params.Paths {
+		if err := requireAbsolute(path); err != nil {
+			entries = append(entries, probeEntry{Path: path, Exists: false})
+			continue
+		}
+
+		info, err := os.Stat(path)
+		if err != nil {
+			entries = append(entries, probeEntry{Path: path, Exists: false})
+			continue
+		}
+
+		entries = append(entries, probeEntry{
+			Path:    path,
+			Exists:  true,
+			Type:    typeOf(info.Mode()),
+			Size:    info.Size(),
+			MtimeMs: info.ModTime().UnixMilli(),
+		})
+	}
+
+	return probeResult{Entries: entries}, nil, nil
 }
 
 func (s *server) handleList(raw json.RawMessage) (any, error, func()) {

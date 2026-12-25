@@ -352,21 +352,24 @@ export const buildSystemPrompt = (input: {
     .join('\n\n')
 }
 
-/** The editable sections of the prompt and the words each one renders. */
+/** The editable sections of the prompt, their renderings, and each source's current version. */
 export type PromptSections = {
   customPrompt: string
   agent: { name: string; prompt: string } | null
   instructions: readonly InstructionFile[]
+  instructionsVersion: string
   skills: string
+  skillsVersion: string
 }
 
 const digestOf = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
 
+/** Fingerprints of the structured inputs: a change check never renders a section to compare it. */
 export const promptInputDigests = (sections: PromptSections): PromptInputDigests => ({
-  custom: digestOf(customPromptHint(sections.customPrompt)),
-  agent: digestOf(agentHint(sections.agent)),
-  instructions: digestOf(instructionsHint(sections.instructions)),
-  skills: digestOf(skillsHint(sections.skills)),
+  custom: digestOf(sections.customPrompt),
+  agent: digestOf(JSON.stringify(sections.agent)),
+  instructions: sections.instructionsVersion,
+  skills: sections.skillsVersion,
 })
 
 const removedHint = (name: string) =>

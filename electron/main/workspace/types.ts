@@ -18,6 +18,15 @@ export type FsDirEntry = {
   type: FsStatType
 }
 
+/** What one path looked like to `probe`; a missing path is present with `exists: false`. */
+export type FsProbe = {
+  path: string
+  exists: boolean
+  type?: FsStatType
+  size?: number
+  mtimeMs?: number
+}
+
 export type WriteFileOptions = {
   signal?: AbortSignal
   createMode?: number
@@ -26,6 +35,8 @@ export type WriteFileOptions = {
 
 export interface WorkspaceFs {
   stat(location: WorkspaceLocation): Promise<FsStat>
+  /** One round-trip for many paths, so a change check does not pay per-path latency. */
+  probe(locations: readonly WorkspaceLocation[]): Promise<FsProbe[]>
   exists(location: WorkspaceLocation): Promise<boolean>
   list(location: WorkspaceLocation): Promise<FsDirEntry[]>
   readFile(

@@ -565,7 +565,7 @@ export type ChatMessage = {
 /** One stored message's lightweight history for counts, cost and token-speed charts. */
 export type ChatHistoryEntry = Pick<
   ChatMessage,
-  'id' | 'seq' | 'role' | 'createdAt' | 'model' | 'usage'
+  'id' | 'seq' | 'role' | 'createdAt' | 'model' | 'usage' | 'ttftMs'
 > & {
   /** Only a user message carries it: the outline label for a question that may not be loaded yet. */
   prompt?: ChatHistoryPrompt
@@ -698,7 +698,7 @@ const outlinePromptOf = (message: ChatMessage): ChatHistoryPrompt => {
 }
 
 export const historyEntryOf = (message: ChatMessage): ChatHistoryEntry => {
-  const { id, seq, role, createdAt, model, usage } = message
+  const { id, seq, role, createdAt, model, usage, ttftMs } = message
 
   return {
     id,
@@ -707,6 +707,7 @@ export const historyEntryOf = (message: ChatMessage): ChatHistoryEntry => {
     createdAt,
     ...(model ? { model } : {}),
     ...(usage ? { usage } : {}),
+    ...(typeof ttftMs === 'number' ? { ttftMs } : {}),
     ...(role === 'user' ? { prompt: outlinePromptOf(message) } : {}),
   }
 }
@@ -1134,6 +1135,8 @@ export type ChatPromptInfo = {
   tools: string[]
   /** Skills the stored prompt advertises. */
   skills: ChatPromptSkill[]
+  /** The system message appended while the prompt inputs differ from what was frozen; null when they match. */
+  updates: string | null
 }
 
 export type ChatRollbackRestore = 'conversation' | 'code' | 'both'

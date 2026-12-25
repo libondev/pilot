@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -66,6 +66,25 @@ describe('local workspace backend', () => {
 
     await localBackend.fs.remove(location(dir), { recursive: true })
     expect(await localBackend.fs.exists(location(dir))).toBe(false)
+  })
+
+  it('probes many paths in one call and lists missing ones as absent', async () => {
+    const file = join(root, 'probe.txt')
+    const dir = join(root, 'probe-dir')
+    const missing = join(root, 'missing.txt')
+
+    writeFileSync(file, 'hello')
+    mkdirSync(dir)
+
+    const probed = await localBackend.fs.probe([location(file), location(dir), location(missing)])
+
+    expect(probed.map((entry) => [entry.path, entry.exists, entry.type ?? null])).toEqual([
+      [file, true, 'file'],
+      [dir, true, 'dir'],
+      [missing, false, null],
+    ])
+    expect(probed[0]?.size).toBe(5)
+    expect(probed[0]?.mtimeMs).toBeGreaterThan(0)
   })
 
   it('reports missing paths as not_found and oversized reads as unsupported', async () => {

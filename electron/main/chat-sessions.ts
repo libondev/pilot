@@ -81,6 +81,7 @@ import {
   maxChatSessionRefs,
 } from '../../shared/chat/chat.js'
 import { readDraftImages, writeDraftImages } from '../../shared/chat/draft-images.js'
+import { readPromptUpdates } from '../../shared/chat/prompt-updates.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { fileNameOf } from '../../shared/core/file-name.js'
@@ -171,6 +172,7 @@ const promptInfoOf = (id: string): ChatPromptInfo | null => {
     systemPrompt: parts.systemPrompt,
     tools: parts.toolNames ?? [],
     skills: promptSkills(parts.systemPrompt),
+    updates: readPromptUpdates(id),
   }
 }
 

@@ -3,6 +3,7 @@ import type { ChatPromptInfo, ChatSessionState } from '../../../shared/chat/chat
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
+import type uPlot from 'uplot'
 import { isNil, isUndefined } from 'pxd/utils/is'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { outputRateOf, sameModel } from '../../../shared/chat/chat.js'
@@ -17,8 +18,8 @@ import { useMessageTime } from '../../composables/use-message-time.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
-import ContextCompositionChart from './ContextCompositionChart.vue'
 import { contextTokensOf } from './context-composition.js'
+import ContextCompositionChart from './ContextCompositionChart.vue'
 import PanelToolbar from './PanelToolbar.vue'
 
 // The composer's gauge at rest, plus what a compaction left behind. It reads the conversation by id
@@ -79,7 +80,7 @@ const {
 
 const model = computed(() => session.value?.model)
 
-const compositionContextTokens = computed(() =>
+const compositionSystemTokens = computed(() =>
   contextTokensOf(usage.value?.context, promptInfo.value ?? undefined),
 )
 
@@ -296,46 +297,95 @@ const compactionStats = computed<Stat[]>(() => {
 })
 
 const formatRate = (value: number) => n(value, 'tokens')
+const formatLatency = (value: number) =>
+  value < 1000 ? `${Math.round(value)}ms` : `${(value / 1000).toFixed(1)}s`
 
 const rateSeries = computed(() => [
-  { label: t('rightPanel.context.tokenSpeedUnit'), color: 'var(--color-primary)', area: true },
+  {
+    label: t('rightPanel.context.tokenSpeedUnit'),
+    color: 'var(--color-primary)',
+    area: true,
+    format: formatRate,
+  },
   {
     label: t('rightPanel.context.tokenSpeedAverage'),
     color: 'var(--color-gray-500)',
     dashed: true,
+    format: formatRate,
+  },
+  {
+    label: t('rightPanel.context.ttft'),
+    color: 'var(--color-amber-900)',
+    axis: 'right' as const,
+    format: formatLatency,
+  },
+  {
+    label: t('rightPanel.context.ttftAverage'),
+    color: 'var(--color-gray-500)',
+    dashed: true,
+    axis: 'right' as const,
+    format: formatLatency,
   },
 ])
 
 /** One point per second: two replies can land in the same second, and uPlot needs distinct x values. */
 const rateChart = computed(() => {
-  const buckets = new Map<number, { total: number; count: number }>()
+  const buckets = new Map<
+    number,
+    { rate: number; rateCount: number; ttft: number; ttftCount: number }
+  >()
 
   for (const message of entries.value) {
     const rate = outputRateOf(message)
+    const ttft = message.ttftMs
     const second = Math.floor(Date.parse(message.createdAt) / 1000)
 
-    if (isUndefined(rate) || Number.isNaN(second)) {
+    if (Number.isNaN(second) || (isUndefined(rate) && isNil(ttft))) {
       continue
     }
 
-    const bucket = buckets.get(second) ?? { total: 0, count: 0 }
-    bucket.total += rate
-    bucket.count += 1
+    const bucket = buckets.get(second) ?? { rate: 0, rateCount: 0, ttft: 0, ttftCount: 0 }
+
+    if (!isUndefined(rate)) {
+      bucket.rate += rate
+      bucket.rateCount += 1
+    }
+
+    if (!isNil(ttft)) {
+      bucket.ttft += ttft
+      bucket.ttftCount += 1
+    }
+
     buckets.set(second, bucket)
   }
 
   const times = [...buckets.keys()].sort((left, right) => left - right)
   const rates = times.map((time) => {
-    const bucket = buckets.get(time)
+    const bucket = buckets.get(time)!
 
-    return bucket ? bucket.total / bucket.count : 0
+    return bucket.rateCount ? bucket.rate / bucket.rateCount : null
+  })
+  const ttfts = times.map((time) => {
+    const bucket = buckets.get(time)!
+
+    return bucket.ttftCount ? bucket.ttft / bucket.ttftCount : null
   })
 
   // Each reply counts the same, however long it streamed for, so this is a mean of speeds rather
   // than a speed of the whole session.
-  const average = rates.length ? rates.reduce((sum, rate) => sum + rate, 0) / rates.length : 0
+  const meanOf = (values: (number | null)[]) => {
+    const present = values.filter((value): value is number => typeof value === 'number')
 
-  return [times, rates, times.map(() => average)] as [number[], number[], number[]]
+    return present.length ? present.reduce((sum, value) => sum + value, 0) / present.length : null
+  }
+
+  return [
+    times,
+    rates,
+    times.map(() => meanOf(rates)),
+    ttfts,
+    times.map(() => meanOf(ttfts)),
+  ] as uPlot.AlignedData
 })
 
 let generation = 0
@@ -570,7 +620,9 @@ onBeforeUnmount(() => {
 
         <ContextCompositionChart
           :messages="session.messages"
-          :context-tokens="compositionContextTokens"
+          :system-prompt-tokens="compositionSystemTokens"
+          :prompt-update="promptInfo?.updates ?? null"
+          :compaction="session.compaction"
         />
       </div>
     </PScrollArea>

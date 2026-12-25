@@ -25,16 +25,18 @@ import {
   parseSettingsWorkspaces,
   settingsWorkspaceRoots,
 } from '../../shared/settings/workspaces.js'
-import { isLocalConnectionId } from '../../shared/workspace/connections.js'
+import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
 import { pickMarkdownSources } from './dialogs.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { pathSourceEntries } from './path-sources.js'
+import { onPromptInputsInvalidated } from './prompt-invalidation.js'
 import { currentSettings } from './settings-store.js'
 import { writeSettings } from './settings-write.js'
 import { normalizeConnectionPath } from './workspace/locations.js'
 import {
   isMissingFsError,
   locationOfPathInContainers,
+  probeGateSignature,
   readLocationText,
 } from './workspace/locations.js'
 import { workspaceBackend } from './workspace/registry.js'
@@ -48,6 +50,7 @@ export type InstructionFile = {
   path: string
   content: string
   scope: 'user' | 'workspace'
+  connectionId?: ConnectionId
 }
 
 /**
@@ -364,7 +367,7 @@ const collectInstructions = async (roots: readonly NamedRoot[]): Promise<Instruc
     }
 
     seen.add(path)
-    files.push({ path, content: file.content, scope })
+    files.push({ path, content: file.content, scope, connectionId })
   }
 
   for (const entry of instructionEntries()) {
@@ -428,11 +431,13 @@ const announceInstructions = (
 type InstructionSnapshot = {
   files: InstructionFile[]
   fingerprint: string
-  /** What a local walk looked at; equal stats mean the files it found are still the answer. */
+  /** What the gate looked at; an equal gate means the files it found are still the answer. */
   signature: string
 }
 
 const snapshots = new Map<string, InstructionSnapshot>()
+
+onPromptInputsInvalidated(() => snapshots.clear())
 
 /** A workspace's snapshot is small; the cap keeps a long-lived process from collecting old roots. */
 const snapshotCap = 32
@@ -443,23 +448,63 @@ const snapshotKeyOf = (roots: readonly NamedRoot[], entries: readonly { path: st
     entries.map((entry) => entry.path),
   ])
 
-/** Every path a local walk reads or finds missing, so one stat each says whether the answer stands. */
-const localCandidatesOf = (roots: readonly NamedRoot[], entries: readonly { path: string }[]) => {
-  const paths = entries.map((entry) => entry.path)
+/**
+ * What a check stats: local roots are covered by their ancestor directories (a new or removed file
+ * moves a directory's mtime) plus every known file; remote roots are covered by probing every
+ * candidate path, which costs one round-trip however many ancestors there are.
+ */
+const gatePathsOf = (
+  roots: readonly NamedRoot[],
+  entries: readonly { path: string }[],
+  files: readonly InstructionFile[],
+): Map<ConnectionId, Set<string>> => {
+  const byConnection = new Map<ConnectionId, Set<string>>()
+  const add = (connectionId: ConnectionId, path: string) => {
+    let paths = byConnection.get(connectionId)
+
+    if (!paths) {
+      paths = new Set()
+      byConnection.set(connectionId, paths)
+    }
+
+    paths.add(path)
+  }
+
+  for (const entry of entries) {
+    add(localConnectionId, entry.path)
+  }
+
+  for (const file of files) {
+    add(file.connectionId ?? localConnectionId, file.path)
+  }
 
   for (const root of roots) {
-    if (!isLocalConnectionId(root.connectionId)) {
+    if (isLocalConnectionId(root.connectionId)) {
+      let current = root.path
+
+      for (;;) {
+        add(root.connectionId, current)
+
+        const parent = dirname(current)
+
+        if (parent === current) {
+          break
+        }
+
+        current = parent
+      }
+
       continue
     }
 
-    let current = root.path
+    let current = posix.normalize(root.path)
 
     for (;;) {
       for (const name of contextFileCandidates) {
-        paths.push(join(current, name))
+        add(root.connectionId, posix.join(current, name))
       }
 
-      const parent = dirname(current)
+      const parent = posix.dirname(current)
 
       if (parent === current) {
         break
@@ -469,28 +514,21 @@ const localCandidatesOf = (roots: readonly NamedRoot[], entries: readonly { path
     }
   }
 
-  return paths
+  return byConnection
 }
 
-const localSignatureOf = (paths: readonly string[]) =>
-  paths
-    .map((path) => {
-      try {
-        const stat = statSync(path)
-
-        return `${path}|${stat.mtimeMs}|${stat.size}`
-      } catch {
-        return `${path}|missing`
-      }
-    })
-    .join('\n')
+const instructionsGate = (
+  roots: readonly NamedRoot[],
+  entries: readonly { path: string }[],
+  files: readonly InstructionFile[],
+) => probeGateSignature(gatePathsOf(roots, entries, files))
 
 const fingerprintOfFiles = (files: readonly InstructionFile[]) =>
   createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 16)
 
 /**
- * The instruction files plus a fingerprint of them. An unchanged local tree costs only stats, never
- * a read; a remote root is listed each time because its directories cannot be stat'ed from here.
+ * The instruction files plus a fingerprint of them. An unchanged tree costs only the gate probe, never
+ * a read or a directory walk.
  */
 export const instructionsSnapshot = async (
   roots: readonly NamedRoot[],
@@ -504,32 +542,26 @@ export const instructionsSnapshot = async (
   }
 
   const entries = instructionEntries().filter((entry) => entry.enabled)
-  const remote = roots.some((root) => !isLocalConnectionId(root.connectionId))
+  const key = snapshotKeyOf(roots, entries)
+  const cached = snapshots.get(key)
   let snapshot: InstructionSnapshot | undefined
 
-  if (!remote) {
-    const key = snapshotKeyOf(roots, entries)
-    const candidates = localCandidatesOf(roots, entries)
-    const cached = snapshots.get(key)
-
-    if (cached && cached.signature === localSignatureOf(candidates)) {
-      snapshot = cached
-    } else {
-      // Taken before the read, so a file edited mid-read fails the next validation and is re-read
-      const signature = localSignatureOf(candidates)
-      const files = await collectInstructions(roots)
-
-      snapshot = { files, signature, fingerprint: fingerprintOfFiles(files) }
-      if (snapshots.size >= snapshotCap) {
-        snapshots.clear()
-      }
-
-      snapshots.set(key, snapshot)
-    }
+  if (cached && (await instructionsGate(roots, entries, cached.files)) === cached.signature) {
+    snapshot = cached
   } else {
     const files = await collectInstructions(roots)
 
-    snapshot = { files, signature: '', fingerprint: fingerprintOfFiles(files) }
+    snapshot = {
+      files,
+      signature: await instructionsGate(roots, entries, files),
+      fingerprint: fingerprintOfFiles(files),
+    }
+
+    if (snapshots.size >= snapshotCap) {
+      snapshots.clear()
+    }
+
+    snapshots.set(key, snapshot)
   }
 
   if (sessionId) {

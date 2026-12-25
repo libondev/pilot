@@ -3,8 +3,9 @@ import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { SkillRow } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import type { ConnectionId } from '../../shared/workspace/connections.js'
-import type { SkillSource } from './skill-sources.js'
+import type { ResolvedSkill, SkillSource } from './skill-sources.js'
 import { ipcMain, shell } from 'electron'
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
@@ -17,16 +18,20 @@ import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/c
 import { builtinSkillsDir } from './builtin-assets.js'
 import { pickSkillFolders } from './dialogs.js'
 import { enabledPathSources } from './path-sources.js'
+import { invalidatePromptInputs, onPromptInputsInvalidated } from './prompt-invalidation.js'
 import { skillMessageOf } from './skill-file.js'
 import { installRemoteSkills, remoteSkillCatalog } from './skill-remote.js'
 import { globalSkillsDir } from './skill-roots.js'
 import { isSkillFolder, resolvedSkillsAsync, skillTrashTarget } from './skill-sources.js'
 import { sourceChain, workspaceSources } from './source-chain.js'
 import {
+  dirnameLocationPath,
   isMissingFsError,
   joinLocationPath,
   locationOfPathInContainers,
+  normalizeConnectionPath,
   normalizeLocationPath,
+  probeGateSignature,
   readLocationText,
 } from './workspace/locations.js'
 import { workspaceBackend } from './workspace/registry.js'
@@ -99,15 +104,103 @@ const skillsPrompt = (skills: readonly { name: string; description: string; path
     '</available_skills>',
   ].join('\n')
 
+export type SkillsSnapshot = { text: string; version: string }
+
+const digestOf = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
+
+const skillListOf = (rows: readonly ResolvedSkill[], chosen: ReadonlySet<string> | null) =>
+  rows.filter(
+    (skill) =>
+      skill.shadowedBy === undefined &&
+      !skill.disableModelInvocation &&
+      (!chosen || chosen.has(skill.name)),
+  )
+
+const skillVersionOf = (list: readonly { name: string; description: string; path: string }[]) =>
+  digestOf(
+    JSON.stringify(list.map((skill) => [skill.name, skillSummary(skill.description), skill.path])),
+  )
+
+/** Source directories plus every skill file and the folders between it and its source. */
+const skillGatePathsOf = (
+  sources: readonly SkillSource[],
+  rows: readonly ResolvedSkill[],
+): Map<ConnectionId, Set<string>> => {
+  const byConnection = new Map<ConnectionId, Set<string>>()
+  const add = (connectionId: ConnectionId, path: string) => {
+    let paths = byConnection.get(connectionId)
+
+    if (!paths) {
+      paths = new Set()
+      byConnection.set(connectionId, paths)
+    }
+
+    paths.add(path)
+  }
+
+  for (const source of sources) {
+    const connectionId = source.connectionId ?? localConnectionId
+    add(connectionId, normalizeConnectionPath(connectionId, source.path))
+  }
+
+  for (const row of rows) {
+    const connectionId = row.connectionId ?? localConnectionId
+    add(connectionId, row.path)
+
+    let current = row.folder
+
+    for (;;) {
+      add(connectionId, current)
+
+      if (current === row.root) {
+        break
+      }
+
+      const parent = dirnameLocationPath(connectionId, current)
+
+      if (parent === current) {
+        break
+      }
+
+      current = parent
+    }
+  }
+
+  return byConnection
+}
+
+type SkillsCacheEntry = {
+  gate: string
+  rows: ResolvedSkill[]
+  snapshot: SkillsSnapshot
+}
+
+const skillsCache = new Map<string, SkillsCacheEntry>()
+const skillsCacheCap = 32
+
+onPromptInputsInvalidated(() => skillsCache.clear())
+
+const skillsCacheKeyOf = (sources: readonly SkillSource[], chosen: ReadonlySet<string> | null) =>
+  JSON.stringify([
+    sources.map((source) => [
+      source.connectionId ?? '',
+      source.path,
+      source.workspace?.id ?? '',
+      source.added === true,
+    ]),
+    chosen ? [...chosen].sort() : null,
+  ])
+
 /**
- * The system-prompt block, or an empty string when nothing holds a skill. Scoped on purpose: that
+ * The skills block and a version of the list it renders. Cached by the gate of every source directory
+ * and skill file: an unchanged turn pays one probe and reads no skill file. Scoped on purpose: that
  * workspace's own `.agents/skills` plus the ones every workspace reads, never another workspace's.
  * Manual-only skills stay out: `/name` calls one directly, without the model choosing it.
  */
-export const skillsHint = async (
+export const skillsSnapshot = async (
   roots: readonly NamedRoot[],
   agent?: Agent | null,
-): Promise<string> => {
+): Promise<SkillsSnapshot> => {
   const sources = skillSources(
     roots.map((root) => ({
       path: joinLocationPath(root.connectionId, root.path, '.agents', 'skills'),
@@ -115,15 +208,41 @@ export const skillsHint = async (
     })),
   )
   const chosen = agent?.profile.skillScope === 'isolated' ? new Set(agent.profile.skillNames) : null
-  const list = (await resolvedSkillsAsync([sources])).filter(
-    (skill) =>
-      skill.shadowedBy === undefined &&
-      !skill.disableModelInvocation &&
-      (!chosen || chosen.has(skill.name)),
-  )
+  const key = skillsCacheKeyOf(sources, chosen)
+  const cached = skillsCache.get(key)
 
-  return list.length ? skillsPrompt(list) : ''
+  if (
+    cached &&
+    (await probeGateSignature(skillGatePathsOf(sources, cached.rows))) === cached.gate
+  ) {
+    return cached.snapshot
+  }
+
+  const rows = await resolvedSkillsAsync([sources])
+  const list = skillListOf(rows, chosen)
+  const snapshot: SkillsSnapshot = {
+    text: list.length ? skillsPrompt(list) : '',
+    version: skillVersionOf(list),
+  }
+
+  if (skillsCache.size >= skillsCacheCap) {
+    skillsCache.clear()
+  }
+
+  skillsCache.set(key, {
+    gate: await probeGateSignature(skillGatePathsOf(sources, rows)),
+    rows,
+    snapshot,
+  })
+
+  return snapshot
 }
+
+/** The system-prompt block, or an empty string when nothing holds a skill. */
+export const skillsHint = async (
+  roots: readonly NamedRoot[],
+  agent?: Agent | null,
+): Promise<string> => (await skillsSnapshot(roots, agent)).text
 
 // Each workspace resolves its own chain: its folders, then the ones every workspace reads. A name in
 // one workspace never hides another workspace's copy, only a farther folder in the same chain.
@@ -229,6 +348,7 @@ const setSkillDiscoverable = async (path: string, discoverable: boolean) => {
       Buffer.from(next, 'utf8'),
       { preserveMode: true },
     )
+    invalidatePromptInputs()
   }
 }
 
@@ -250,6 +370,8 @@ export const deleteSkill = async (workspaces: readonly SettingsWorkspace[], path
       await shell.trashItem(victim)
     }
 
+    invalidatePromptInputs()
+
     return
   }
 
@@ -258,6 +380,7 @@ export const deleteSkill = async (workspaces: readonly SettingsWorkspace[], path
       { connectionId: victimConnectionId, path: victim },
       { recursive: true },
     )
+    invalidatePromptInputs()
   } catch (error) {
     if (!isMissingFsError(error)) {
       throw error

@@ -6,6 +6,7 @@ import type {
   ChatSessionState,
   ChatUsageRequest,
 } from '../../shared/chat/chat.js'
+import type { PromptInputDigests } from '../../shared/chat/prompt-updates.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { HookEvent, HookNotice } from '../../shared/hooks/types.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
@@ -142,7 +143,7 @@ import { whenMcpReady } from './mcp/manager.js'
 import { providerFetch, watchProviderAttempts } from './provider-fetch.js'
 import { buildReferencedSessionsContext } from './session-context.js'
 import { currentSettings } from './settings-store.js'
-import { skillsHint } from './skills.js'
+import { skillsSnapshot, type SkillsSnapshot } from './skills.js'
 import {
   buildPromptUpdate,
   buildSystemPrompt,
@@ -308,6 +309,29 @@ type BuiltPrompt = {
   update: string | null
 }
 
+type PromptMemo = { inputs: PromptInputDigests; update: string | null }
+
+const promptMemo = new Map<string, PromptMemo>()
+const promptMemoCap = 64
+
+const sameInputs = (left: PromptInputDigests, right: PromptInputDigests) =>
+  left.custom === right.custom &&
+  left.agent === right.agent &&
+  left.instructions === right.instructions &&
+  left.skills === right.skills
+
+const rememberPrompt = (sessionId: string, inputs: PromptInputDigests, update: string | null) => {
+  if (promptMemo.size >= promptMemoCap) {
+    const oldest = promptMemo.keys().next().value
+
+    if (oldest !== undefined) {
+      promptMemo.delete(oldest)
+    }
+  }
+
+  promptMemo.set(sessionId, { inputs, update })
+}
+
 /** Everything the prompt is composed from, read fresh: a conversation frozen before this ran keeps its own. */
 const composePrompt = async (input: {
   blocks: ReturnType<typeof readPromptBlocks>
@@ -315,7 +339,7 @@ const composePrompt = async (input: {
   toolset: Toolset
   agent: Agent | null
   model: PromptModel
-  skills: string
+  skills: SkillsSnapshot
   customPrompt: string
   sessionId?: string
 }): Promise<{ prompt: string; sections: PromptSections }> => {
@@ -324,7 +348,9 @@ const composePrompt = async (input: {
     customPrompt: input.customPrompt,
     agent: input.agent ? { name: input.agent.name, prompt: input.agent.prompt } : null,
     instructions: snapshot.files,
-    skills: input.skills,
+    instructionsVersion: snapshot.fingerprint,
+    skills: input.skills.text,
+    skillsVersion: input.skills.version,
   }
 
   return {
@@ -332,7 +358,7 @@ const composePrompt = async (input: {
       blocks: input.blocks,
       roots: input.roots,
       instructions: snapshot.files,
-      skills: input.skills,
+      skills: input.skills.text,
       toolset: input.toolset,
       model: input.model,
       customPrompt: input.customPrompt,
@@ -362,7 +388,7 @@ const promptFor = async (
   toolset: Toolset,
   agent: Agent | null,
   model: PromptModel,
-  skills: string,
+  skills: SkillsSnapshot,
 ): Promise<BuiltPrompt> => {
   const blocks = readPromptBlocks()
   const frozen = readSessionSystemPrompt(session.id)
@@ -386,9 +412,33 @@ const promptFor = async (
           customPrompt,
           agent: agent ? { name: agent.name, prompt: agent.prompt } : null,
           instructions: snapshot.files,
-          skills,
+          instructionsVersion: snapshot.fingerprint,
+          skills: skills.text,
+          skillsVersion: skills.version,
         }
         const current = promptInputDigests(sections)
+        const memo = promptMemo.get(session.id)
+
+        // Same inputs as the last turn of this process: its answer stands, nothing rendered
+        if (memo && sameInputs(memo.inputs, current)) {
+          return { prompt: frozen, update: memo.update }
+        }
+
+        if (sameInputs(state.inputs, current)) {
+          // Back at the frozen prompt's inputs: no section differs, so the stored update is dropped
+          if (state.updates !== null) {
+            try {
+              savePromptState(session.id, state.inputs, null)
+            } catch (error) {
+              logError('chat', 'failed to store the prompt update', error)
+            }
+          }
+
+          rememberPrompt(session.id, current, null)
+
+          return { prompt: frozen, update: null }
+        }
+
         const update = buildPromptUpdate({ baseline: state.inputs, current, sections })
 
         if (update !== state.updates) {
@@ -398,6 +448,8 @@ const promptFor = async (
             logError('chat', 'failed to store the prompt update', error)
           }
         }
+
+        rememberPrompt(session.id, current, update)
 
         return { prompt: frozen, update }
       } catch (error) {
@@ -419,6 +471,8 @@ const promptFor = async (
     customPrompt,
     sessionId: session.id,
   })
+
+  promptMemo.delete(session.id)
 
   try {
     // The stale path lands here too: the row is overwritten, so the next turn reads the new text
@@ -974,7 +1028,10 @@ const executeRun = async (
     }
 
     // Read once: the token count and the incremental prompt check both need the same skills text
-    const skills = await skillsHint(roots, agent).catch(() => '')
+    const skills = await skillsSnapshot(roots, agent).catch((): SkillsSnapshot => ({
+      text: '',
+      version: '',
+    }))
     const promptContext = await promptFor(
       session,
       roots,
@@ -989,7 +1046,7 @@ const executeRun = async (
       systemPrompt: estimateTextTokens(prompt),
       tools: estimateToolsTokens(tools),
     }
-    fixedPromptTokens = { ...fixed, skills: estimateTextTokens(skills) }
+    fixedPromptTokens = { ...fixed, skills: estimateTextTokens(skills.text) }
 
     if (promptUpdate) {
       messages.push(promptUpdateMessage(promptUpdate))
@@ -1595,7 +1652,10 @@ export const compactChatSession = async (
           readSessionAgentTools(session.id) ?? undefined,
         )
         const agent = await agentOf(session, roots)
-        const skills = await skillsHint(roots, agent).catch(() => '')
+        const skills = await skillsSnapshot(roots, agent).catch((): SkillsSnapshot => ({
+          text: '',
+          version: '',
+        }))
         // Not stored: the following run builds the same text, and this one sends no prompt
         const prompt =
           readSessionSystemPrompt(session.id) ??

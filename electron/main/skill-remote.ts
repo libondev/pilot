@@ -15,6 +15,7 @@ import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { logWarn } from './log.js'
+import { invalidatePromptInputs } from './prompt-invalidation.js'
 import { isMissingFsError, normalizeLocationPath } from './workspace/locations.js'
 import { workspaceBackend } from './workspace/registry.js'
 
@@ -583,6 +584,8 @@ export const installRemoteSkills = async (request: unknown): Promise<void> => {
           }
         }
       }
+
+      invalidatePromptInputs()
 
       const incomplete = selected.filter(
         (name) => written.get(name) !== targets.length || failed.has(name),

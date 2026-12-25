@@ -134,6 +134,27 @@ const localFs: WorkspaceFs = {
       } satisfies FsStat
     }),
 
+  probe: async (locations) =>
+    Promise.all(
+      locations.map(async (location) => {
+        const path = localPath(location)
+
+        try {
+          const info = await fsStat(path)
+
+          return {
+            path,
+            exists: true,
+            type: kindOfMode(info),
+            size: info.size,
+            mtimeMs: info.mtimeMs,
+          }
+        } catch {
+          return { path, exists: false }
+        }
+      }),
+    ),
+
   exists: async (location) => {
     const path = localPath(location)
 

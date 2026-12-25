@@ -1151,24 +1151,24 @@ onBeforeUnmount(() => stopEarlierTracking?.())
                 </div>
 
                 <template v-if="segment.last">
-                  <PAlert
+                  <div
                     v-if="stoppedText(item)"
-                    variant="default"
-                    class="not-first:mbs-2"
-                    :text="stoppedText(item)"
-                  />
-                  <PAlert
+                    class="h-5 leading-5 text-xs text-foreground-secondary not-first:mbs-1"
+                  >
+                    {{ stoppedText(item) }}
+                  </div>
+                  <div
                     v-else-if="failedText(item)"
-                    variant="error"
-                    class="not-first:mbs-2"
-                    :text="failedText(item)"
-                  />
-                  <PAlert
+                    class="h-5 leading-5 text-xs text-red-900 not-first:mbs-1"
+                  >
+                    {{ failedText(item) }}
+                  </div>
+                  <div
                     v-else-if="interruptedText(item)"
-                    variant="warning"
-                    class="not-first:mbs-2"
-                    :text="interruptedText(item)"
-                  />
+                    class="h-5 leading-5 text-xs text-amber-900 not-first:mbs-1"
+                  >
+                    {{ interruptedText(item) }}
+                  </div>
 
                   <ChatFileChanges
                     v-if="filesOf(item).length"
@@ -1438,7 +1438,7 @@ onBeforeUnmount(() => stopEarlierTracking?.())
 }
 
 .chat-composer-container {
-  max-width: calc(var(--container-max-width) + 2rem)
+  max-width: calc(var(--container-max-width) + 2rem);
 }
 
 .pxd-stick-to-bottom--wrapper {

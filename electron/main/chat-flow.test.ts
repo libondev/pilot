@@ -196,6 +196,7 @@ vi.mock('./system-prompt.js', () => ({
 
 vi.mock('./skills.js', () => ({
   skillsHint: async () => '',
+  skillsSnapshot: async () => ({ text: '', version: '' }),
 }))
 
 vi.mock('./instructions.js', () => ({
@@ -410,6 +411,7 @@ beforeEach(() => {
   h.limits = { limitsEnabled: false, maxRounds: 100, maxCalls: 100, maxExtensions: 0 }
   h.openTurn = null
   h.promptUpdate = null
+  h.promptDigests = { custom: 'c', agent: 'a', instructions: 'i', skills: 's' }
   h.model.contextWindow = 128_000
   h.model.maxTokens = 8_192
   h.dispatch = async () => ({ results: [], additionalContext: [], notices: [] })
@@ -608,6 +610,7 @@ describe('chat run flow', () => {
     expect(unchanged.messages.some((message) => message.role === 'system')).toBe(false)
 
     h.promptUpdate = '<context-update>changed AGENTS.md</context-update>'
+    h.promptDigests = { ...h.promptDigests, instructions: 'changed' }
     h.scripts.push(textStream('third answer'))
     await invoke('chat:send', id, 'third', [], undefined)
     await waitFor(async () => {

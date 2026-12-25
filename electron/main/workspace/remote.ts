@@ -10,6 +10,7 @@ import type {
   CaptureRequest,
   CaptureResult,
   FsDirEntry,
+  FsProbe,
   FsStat,
   ProcessExit,
   ProcessHandle,
@@ -234,6 +235,33 @@ export const createRemoteBackend = (options: RemoteBackendOptions): WorkspaceBac
       const result = await ready.request<FsStat>('fs.stat', { path })
 
       return { type: result.type, size: result.size, mode: result.mode, mtimeMs: result.mtimeMs }
+    },
+
+    probe: async (locations) => {
+      if (!locations.length) {
+        return []
+      }
+
+      const paths = locations.map(pathOf)
+      const ready = await connectClient()
+      const result = await ready.request<{ entries?: FsProbe[] }>('fs.probe', { paths })
+      const entries = Array.isArray(result.entries) ? result.entries : []
+
+      return paths.map((path, index) => {
+        const entry = entries[index]
+
+        if (!entry || entry.exists !== true) {
+          return { path, exists: false }
+        }
+
+        return {
+          path,
+          exists: true,
+          ...(entry.type ? { type: entry.type } : {}),
+          ...(entry.size === undefined ? {} : { size: entry.size }),
+          ...(entry.mtimeMs === undefined ? {} : { mtimeMs: entry.mtimeMs }),
+        }
+      })
     },
 
     exists: async (location) => {

@@ -629,7 +629,7 @@ export const readChatSessionView = (
     .prepare(
       `select id, seq, role, created_at, provider_id, model_id,
               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-              total_tokens, context_breakdown, usage_totals,
+              total_tokens, context_breakdown, usage_totals, ttft_ms,
               case when role = 'user' then parts end as parts,
               case when role = 'user' then display end as display,
               length(parts) as parts_len
@@ -651,6 +651,7 @@ export const readChatSessionView = (
       createdAt: entry.created_at,
       ...(parts?.length ? { parts } : {}),
       ...(usage ? { usage } : {}),
+      ...(typeof entry.ttft_ms === 'number' ? { ttftMs: entry.ttft_ms } : {}),
       ...(entry.provider_id && entry.model_id
         ? { model: { providerId: entry.provider_id, modelId: entry.model_id } }
         : {}),

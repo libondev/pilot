@@ -166,6 +166,10 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
     })
   }
 
+  const dashed = props.series.map((item) => Boolean(item.dashed))
+  const pointSize = 9
+  const pointWidth = 2
+
   const series: uPlot.Series[] = [
     { label: 'time' },
     ...props.series.map((item) => {
@@ -207,10 +211,25 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
       drag: { x: false, y: false },
       focus: { prox: -1 },
       points: {
-        size: 9,
-        width: 2,
+        size: pointSize,
+        width: pointWidth,
         stroke: 'var(--color-blue-900)',
         fill: '#fff',
+        // uPlot hides a series' hover marker only when `show` returns no element, which its typings omit.
+        show: ((_self: uPlot, seriesIdx: number) => {
+          if (dashed[seriesIdx - 1]) {
+            return null
+          }
+
+          const point = document.createElement('div')
+          point.style.width = `${pointSize}px`
+          point.style.height = `${pointSize}px`
+          point.style.marginLeft = `${-pointSize / 2}px`
+          point.style.marginTop = `${-pointSize / 2}px`
+          point.style.borderWidth = `${pointWidth}px`
+
+          return point
+        }) as unknown as () => HTMLElement,
       },
     },
     scales: {
@@ -362,7 +381,7 @@ watch(locale, () => build())
       <span
         v-for="row in shown?.rows"
         :key="row.label"
-        class="inline-flex min-w-0 items-center gap-1.5"
+        class="inline-flex min-w-0 items-center gap-1 min-w-22"
       >
         <span class="size-2 shrink-0 rounded-full" :style="{ background: row.color }" />
         <span class="truncate text-foreground-secondary">{{ row.label }}</span>

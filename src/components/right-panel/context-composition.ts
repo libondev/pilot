@@ -1,29 +1,36 @@
-import type { ChatMessage, ChatPromptInfo, ChatUsageContext } from '../../../shared/chat/chat.js'
+import type {
+  ChatContextCompaction,
+  ChatMessage,
+  ChatPromptInfo,
+  ChatUsageContext,
+} from '../../../shared/chat/chat.js'
+import type { Tool } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
+import { chainTokensOf } from '../../../shared/chat/compaction-chain.js'
 
 /** The kinds drawn inside a bar, bottom to top. */
-export const COMPOSITION_KINDS = ['prompts', 'replies', 'thinking', 'toolCalls'] as const
+export const COMPOSITION_KINDS = ['prompts', 'replies', 'thinking', 'toolCalls', 'system'] as const
 
 export type CompositionKind = (typeof COMPOSITION_KINDS)[number]
 
-/** The legend order, the context share included; its tokens sit on no bar. */
-export const COMPOSITION_SEGMENTS = [...COMPOSITION_KINDS, 'context'] as const
-
-export type CompositionSegment = (typeof COMPOSITION_SEGMENTS)[number]
-
 /** Same list order and colors as pxd's PContextUsage segments. */
-export const COMPOSITION_COLORS: Record<CompositionSegment, string> = {
+export const COMPOSITION_COLORS: Record<CompositionKind, string> = {
   prompts: 'var(--color-gray-600)',
   replies: 'var(--color-red-600)',
   thinking: 'var(--color-blue-600)',
   toolCalls: 'var(--color-teal-700)',
-  context: 'var(--color-amber-700)',
+  system: 'var(--color-amber-700)',
 }
+
+/** The system messages a request carries outside the stored conversation. */
+export type CompositionSystem = 'prompt' | 'compaction' | 'update'
 
 export type CompositionColumn = {
   id: string
-  role: ChatMessage['role']
-  seq: number
+  /** 1-based position among the stored messages; absent on a system column. */
+  index?: number
+  /** Set when the column stands for a system message the conversation does not store as one. */
+  system?: CompositionSystem
   values: Record<CompositionKind, number>
   total: number
   failedTools: number
@@ -31,8 +38,17 @@ export type CompositionColumn = {
 
 export type SessionComposition = {
   columns: CompositionColumn[]
-  totals: Record<CompositionSegment, number>
+  totals: Record<CompositionKind, number>
   failedTools: number
+}
+
+export type CompositionInput = {
+  messages: readonly ChatMessage[]
+  /** The fixed system prompt, skills and declarations; measured when a reply reported them. */
+  systemPromptTokens?: number
+  /** The context update appended while the prompt inputs differ from what was frozen. */
+  promptUpdate?: string | null
+  compaction?: ChatContextCompaction
 }
 
 const emptyValues = (): Record<CompositionKind, number> => ({
@@ -40,53 +56,91 @@ const emptyValues = (): Record<CompositionKind, number> => ({
   replies: 0,
   thinking: 0,
   toolCalls: 0,
+  system: 0,
 })
 
-const columnOf = (message: ChatMessage): CompositionColumn => {
-  const column: CompositionColumn = {
-    id: message.id,
-    role: message.role,
-    seq: message.seq,
-    values: emptyValues(),
-    total: 0,
-    failedTools: 0,
-  }
+const totalOf = (values: Record<CompositionKind, number>) =>
+  COMPOSITION_KINDS.reduce((sum, kind) => sum + values[kind], 0)
+
+/** Mirrors pi-ai's own estimate of a system message's declarations. */
+const declarationsTokens = (declarations: readonly Tool[] | undefined) =>
+  declarations?.length ? estimateTextTokens(JSON.stringify(declarations)) : 0
+
+const systemColumn = (id: string, system: CompositionSystem, tokens: number): CompositionColumn => {
+  const values = emptyValues()
+  values.system = tokens
+
+  return { id, system, values, total: tokens, failedTools: 0 }
+}
+
+const columnOf = (message: ChatMessage, index: number): CompositionColumn => {
+  const values = emptyValues()
+  let failedTools = 0
 
   for (const part of message.parts ?? []) {
     if (part.type === 'text') {
-      column.values[message.role === 'user' ? 'prompts' : 'replies'] += estimateTextTokens(part.text)
+      values[message.role === 'user' ? 'prompts' : 'replies'] += estimateTextTokens(part.text)
     } else if (part.type === 'session-ref') {
-      column.values.prompts += estimateTextTokens(part.title)
+      values.prompts += estimateTextTokens(part.title)
     } else if (part.type === 'prompt') {
-      column.values.prompts += estimateTextTokens(part.text)
+      values.prompts += estimateTextTokens(part.text)
     } else if (message.role === 'assistant' && part.type === 'thinking') {
-      column.values.thinking += estimateTextTokens(part.text)
+      values.thinking += estimateTextTokens(part.text)
     } else if (message.role === 'assistant' && part.type === 'tool') {
-      column.values.toolCalls +=
+      values.toolCalls +=
         estimateTextTokens(part.name) +
         estimateTextTokens(part.input) +
         (part.output ? estimateTextTokens(part.output) : 0)
 
       if (part.isError === true) {
-        column.failedTools += 1
+        failedTools += 1
       }
+    } else if (part.type === 'tools') {
+      // The reply's transcript carries these declarations as a system message of its own.
+      values.system += declarationsTokens(part.declarations)
     }
   }
 
-  for (const kind of COMPOSITION_KINDS) {
-    column.total += column.values[kind]
-  }
-
-  return column
+  return { id: message.id, index, values, total: totalOf(values), failedTools }
 }
 
-/** One bar per message, in the order the model read them. */
-export const sessionComposition = (
-  messages: readonly ChatMessage[],
-  contextTokens = 0,
-): SessionComposition => {
-  const columns = [...messages].sort((a, b) => a.seq - b.seq).map(columnOf)
-  const totals: Record<CompositionSegment, number> = { ...emptyValues(), context: contextTokens }
+/**
+ * One bar per message in the order the model read them, with a column where the request carries a
+ * system message of its own: the fixed prompt, the compaction summary and its declarations, the
+ * appended prompt update.
+ */
+export const sessionComposition = (input: CompositionInput): SessionComposition => {
+  const { compaction } = input
+  const messages = [...input.messages].sort((a, b) => a.seq - b.seq)
+  const columns = messages.map((message, position) => columnOf(message, position + 1))
+  const promptTokens = input.systemPromptTokens ?? 0
+
+  if (promptTokens > 0) {
+    columns.unshift(systemColumn('system-prompt', 'prompt', promptTokens))
+  }
+
+  // The summary replaced every folded message, and its declarations keep the tools those had loaded.
+  const summaryTokens = compaction
+    ? chainTokensOf(compaction) + declarationsTokens(compaction.segments.at(-1)?.tools)
+    : 0
+  const boundary = compaction
+    ? messages.findIndex((message) => message.seq > compaction.compactedSeq)
+    : -1
+  const at = boundary === -1 ? messages.length : boundary
+
+  if (summaryTokens > 0) {
+    const offset = promptTokens > 0 ? 1 : 0
+
+    columns.splice(offset + at, 0, systemColumn('system-compaction', 'compaction', summaryTokens))
+  }
+
+  const updateTokens = input.promptUpdate ? estimateTextTokens(input.promptUpdate) : 0
+
+  if (updateTokens > 0) {
+    columns.push(systemColumn('system-update', 'update', updateTokens))
+  }
+
+  const totals = emptyValues()
   let failedTools = 0
 
   for (const column of columns) {
