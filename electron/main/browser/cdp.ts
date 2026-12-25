@@ -14,6 +14,11 @@ export const isHttpUrl = (value: string) => {
   }
 }
 
+// "host:8080" reads like a scheme with a colon, but a port number after it marks a host.
+const schemePrefix = /^[a-z][a-z0-9+.-]*:(?!\d)/i
+
+const localHost = /^(?:(?:[a-z0-9-]+\.)*localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/i
+
 export const absoluteUrl = (value: string) => {
   const text = value.trim()
 
@@ -21,7 +26,7 @@ export const absoluteUrl = (value: string) => {
     throw new Error('navigate needs a URL.')
   }
 
-  if (/^[a-z][a-z0-9+.-]*:/i.test(text)) {
+  if (schemePrefix.test(text)) {
     if (!isHttpUrl(text)) {
       throw new Error(
         `Only http and https pages open here, and "${text}" is not one. "file:", "javascript:" and browser-internal pages are refused.`,
@@ -31,7 +36,8 @@ export const absoluteUrl = (value: string) => {
     return text
   }
 
-  return `https://${text}`
+  // Loopback services are plain http; anything else gets https.
+  return `${localHost.test(text) ? 'http' : 'https'}://${text}`
 }
 
 export const attached = (contents: WebContents) => {
