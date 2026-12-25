@@ -144,12 +144,6 @@
       "cancel": "Cancel",
       "failed": "{count} files could not be restored."
     },
-    "refreshContext": {
-      "title": "Refresh prompt & tools",
-      "description": "Rebuilds the prompt and tools from the current settings. The cached context is discarded, so the next message is billed in full again.",
-      "cancel": "Cancel",
-      "confirm": "Refresh"
-    },
     "copy": "Copy reply",
     "prompt": {
       "more": "Show more",

@@ -39,7 +39,15 @@ const startReply = () => {
 
 it('round trips the baseline and the current update', () => {
   const id = startReply()
-  const inputs = { custom: 'c1', agent: 'a1', instructions: 'i1', skills: 's1' }
+  const inputs = {
+    custom: 'c1',
+    agent: 'a1',
+    instructions: 'i1',
+    skills: 's1',
+    toolGuidelines: 't1',
+    deferredTools: 'd1',
+    unavailableTools: 'u1',
+  }
 
   expect(readPromptState(id)).toBeUndefined()
   expect(readPromptUpdates(id)).toBeNull()
@@ -63,7 +71,19 @@ it('round trips the baseline and the current update', () => {
 it('drops the state with its session', () => {
   const id = startReply()
 
-  savePromptState(id, { custom: '', agent: '', instructions: '', skills: '' }, 'update')
+  savePromptState(
+    id,
+    {
+      custom: '',
+      agent: '',
+      instructions: '',
+      skills: '',
+      toolGuidelines: '',
+      deferredTools: '',
+      unavailableTools: '',
+    },
+    'update',
+  )
   deleteChatSession(id, 'test-owner')
 
   expect(readPromptState(id)).toBeUndefined()

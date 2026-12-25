@@ -23,7 +23,7 @@ Use this reference before creating or repairing a customization. Copy a working 
 - Commands, skills and agents: a workspace's `.agents/...` beats the user's `~/.agents/...`, which beats `resources/builtin/...`. For skills and agents the first file of a name wins; a command from a nearer source replaces the farther one.
 - Instruction files: the user's enabled files first, then each workspace root's chain from the outermost ancestor down to the root; later files win.
 - Built-in files are read-only in the app. Never edit `resources/builtin`; copy one out to change it.
-- A prompt already built is a snapshot: an edited instruction file reaches the next conversation, or the current one through **Refresh prompt & tools**.
+- A prompt already built is a snapshot: an edited instruction file reaches the current conversation as a context update on the next turn.
 
 ## Commands
 
@@ -41,7 +41,7 @@ Use this reference before creating or repairing a customization. Copy a working 
 - The description is the trigger and the only text in the prompt, truncated to 160 characters. Say when to use the skill, not what it contains.
 - `disable-model-invocation: true` keeps it out of the catalog; `/name` still runs it.
 - The body is read on demand. Keep it focused and move bulk into `references/`, `scripts/` or `examples/` beside it.
-- A skill is also its `/name` command. A skill written now is invocable as `/name` after the next conversation or workspace switch; the model's own catalog is part of the prompt, so it discovers the skill on its own at the same point or after **Refresh prompt & tools**.
+- A skill is also its `/name` command. A skill written now is invocable as `/name` after the next conversation or workspace switch; the model's catalog is part of the prompt, so the current conversation discovers the skill on its next turn.
 
 ## Agents
 

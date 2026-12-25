@@ -514,8 +514,6 @@ export type ElectronApi = {
     setModel: (id: string, model: ChatModelRef) => Promise<ChatSessionState>
     /** How hard the model thinks on the next request; `off` never asks, `default` sends no level. */
     setEffort: (id: string, effort: ChatEffortLevel) => Promise<ChatSessionState>
-    /** Drops the frozen prompt and tool list; the next run rebuilds both from current settings. */
-    refreshContext: (id: string) => Promise<void>
     renameSession: (id: string, title: string) => Promise<void>
     /** Drops the plan a finished conversation kept; the next run's own list replaces it. */
     clearTodos: (id: string) => Promise<void>

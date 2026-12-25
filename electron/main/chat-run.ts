@@ -17,6 +17,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { Api, AssistantMessage, Context, Message, Model } from '@earendil-works/pi-ai'
 import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
+import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
 import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
 import { readSessionPruneBefore } from '../../shared/chat/chat-compaction-store.js'
@@ -318,7 +319,10 @@ const sameInputs = (left: PromptInputDigests, right: PromptInputDigests) =>
   left.custom === right.custom &&
   left.agent === right.agent &&
   left.instructions === right.instructions &&
-  left.skills === right.skills
+  left.skills === right.skills &&
+  left.toolGuidelines === right.toolGuidelines &&
+  left.deferredTools === right.deferredTools &&
+  left.unavailableTools === right.unavailableTools
 
 const rememberPrompt = (sessionId: string, inputs: PromptInputDigests, update: string | null) => {
   if (promptMemo.size >= promptMemoCap) {
@@ -351,6 +355,9 @@ const composePrompt = async (input: {
     instructionsVersion: snapshot.fingerprint,
     skills: input.skills.text,
     skillsVersion: input.skills.version,
+    toolGuidelines: input.toolset.guidelines,
+    deferredTools: input.toolset.deferred,
+    unavailableTools: input.toolset.unavailable,
   }
 
   return {
@@ -380,7 +387,8 @@ const composePrompt = async (input: {
  * edited, say — throws that cache away and re-bills the whole conversation. An edit to an editable
  * section (instructions, skills, custom prompt, agent body) reaches the next run as a context update
  * appended to the request instead; a packaged block change (version, identity, reminder) still
- * rebuilds, and `chat:refreshContext` is how a user forces a rebuild by hand.
+ * rebuilds. New tool declarations are announced through the transcript, so the frozen top-level list
+ * stays a stable prefix.
  */
 const promptFor = async (
   session: ChatSession,
@@ -415,6 +423,9 @@ const promptFor = async (
           instructionsVersion: snapshot.fingerprint,
           skills: skills.text,
           skillsVersion: skills.version,
+          toolGuidelines: toolset.guidelines,
+          deferredTools: toolset.deferred,
+          unavailableTools: toolset.unavailable,
         }
         const current = promptInputDigests(sections)
         const memo = promptMemo.get(session.id)
@@ -891,16 +902,23 @@ const executeRun = async (
     const declared: AgentTool<any>[] = []
     // The declarations this conversation started with; null until this run decides and stores them
     let toolNames = readSessionToolNames(session.id)
-    // What an agent conversation froze on its first turn; null on a plain conversation.
-    let agentTools = readSessionAgentTools(session.id)
+    // An agent's current narrowing comes from its profile and the global toggles; a deleted agent
+    // keeps the last stored snapshot so a later run can never widen what it allowed.
+    const storedAgentTools = readSessionAgentTools(session.id)
+    const agentTools = profile ? agentToolSnapshot(profile) : storedAgentTools
 
-    // Let starting servers appear before the list freezes; a later one must not pass the agent's list.
-    if (!toolNames && !controller.signal.aborted) {
+    // Let starting servers appear before this run decides its tool set; a server that finishes later
+    // still reaches the next run as an announcement.
+    if (!controller.signal.aborted) {
       await Promise.race([whenMcpReady(), whenAborted(controller.signal)])
     }
 
-    if (!agentTools && profile) {
-      agentTools = agentToolSnapshot(profile)
+    if (profile && agentTools && JSON.stringify(agentTools) !== JSON.stringify(storedAgentTools)) {
+      try {
+        updateSessionAgentTools(session.id, agentTools)
+      } catch (error) {
+        logError('chat', 'failed to store the agent tool set', error)
+      }
     }
 
     const promptMessage = [...session.messages].reverse().find((message) => message.role === 'user')
@@ -1006,20 +1024,26 @@ const executeRun = async (
       captureBefore: (tool, args) => captureBefore(turn, tool, args, host.resolvePath),
     })
 
-    // Only the first run stores the list; later runs replay it so the cached prefix stays valid
+    // Only the first run stores the top-level list; later runs keep it frozen and announce changes
+    // through the transcript, so a settled prefix stays cached.
     if (!toolNames && !controller.signal.aborted) {
       toolNames = toolset.names
       storeToolNames(session.id, toolNames)
+    }
 
-      // The modes and allowlist freeze beside the names, so a later edit cannot change a cached prefix.
-      if (agentTools && profile) {
-        try {
-          updateSessionAgentTools(session.id, agentTools)
-        } catch (error) {
-          // A snapshot that could not be stored costs one turn's frozen set, never the answer
-          logError('chat', 'failed to store the agent tool set', error)
-        }
-      }
+    if (toolset.additions.length && !controller.signal.aborted) {
+      const added = toolset.additions.map((tool) => toToolDeclaration(tool))
+
+      // New declarations ride the conversation tail like a tool_search load; the frozen top-level
+      // list stays untouched.
+      record({ role: 'system', content: '', toolsAdded: added, timestamp: Date.now() })
+      const folded = withNewPart(reply.parts(), (partId) => ({
+        id: partId,
+        type: 'tools',
+        declarations: added,
+      }))
+      reply.setParts(folded.parts)
+      storeSent()
     }
 
     // A tool loaded on an earlier turn is executable again, even though it is not declared here

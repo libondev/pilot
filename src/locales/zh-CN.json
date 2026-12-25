@@ -144,12 +144,6 @@
       "cancel": "取消",
       "failed": "{count} 个文件没能还原"
     },
-    "refreshContext": {
-      "title": "刷新提示词与工具集",
-      "description": "按当前设置重建提示词与工具集。模型侧缓存会失效，下一条消息将全量重新计费",
-      "cancel": "取消",
-      "confirm": "刷新"
-    },
     "copy": "复制回复",
     "prompt": {
       "more": "显示更多",

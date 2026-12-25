@@ -1355,13 +1355,6 @@ export const createChatSession = () => {
     }
   }
 
-  /** Drops the frozen prompt and tool list; the next send rebuilds both from current settings. */
-  const refreshContext = () =>
-    forCurrent(async (current, bridge) => {
-      await bridge.chat.refreshContext(current.session.id)
-      error.value = ''
-    })
-
   /** Hands the answers to the blocked `askUser`. The main process pushes the state that reopens it. */
   const answerQuestion = async (requestId: string, answers: ChatAnswers) => {
     if (!api) {
@@ -1902,7 +1895,6 @@ export const createChatSession = () => {
     switchVariant,
     rollback,
     previewRollback,
-    refreshContext,
     answerQuestion,
     answerLimit,
     answerApproval,

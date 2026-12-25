@@ -44,7 +44,20 @@ const h = vi.hoisted(() => {
       maxTokens: 8_192,
     },
     promptUpdate: null as string | null,
-    promptDigests: { custom: 'c', agent: 'a', instructions: 'i', skills: 's' },
+    toolAdditions: [] as {
+      name: string
+      description: string
+      parameters: Record<string, unknown>
+    }[],
+    promptDigests: {
+      custom: 'c',
+      agent: 'a',
+      instructions: 'i',
+      skills: 's',
+      toolGuidelines: 't',
+      deferredTools: 'd',
+      unavailableTools: 'u',
+    },
     ipcMain: {
       handle: (channel: string, handler: Handler) => {
         handlers.set(channel, handler)
@@ -166,7 +179,9 @@ vi.mock('./tools/index.js', () => {
 
     return {
       tools: [],
+      additions: h.toolAdditions,
       deferred: [],
+      unavailable: [],
       guidelines: [],
       names: [...available.keys()],
       available,
@@ -411,7 +426,16 @@ beforeEach(() => {
   h.limits = { limitsEnabled: false, maxRounds: 100, maxCalls: 100, maxExtensions: 0 }
   h.openTurn = null
   h.promptUpdate = null
-  h.promptDigests = { custom: 'c', agent: 'a', instructions: 'i', skills: 's' }
+  h.toolAdditions = []
+  h.promptDigests = {
+    custom: 'c',
+    agent: 'a',
+    instructions: 'i',
+    skills: 's',
+    toolGuidelines: 't',
+    deferredTools: 'd',
+    unavailableTools: 'u',
+  }
   h.model.contextWindow = 128_000
   h.model.maxTokens = 8_192
   h.dispatch = async () => ({ results: [], additionalContext: [], notices: [] })
@@ -629,6 +653,65 @@ describe('chat run flow', () => {
       role: 'system',
       content: '<context-update>changed AGENTS.md</context-update>',
     })
+  })
+
+  it('announces newly declared tools through the transcript without changing the frozen list', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('first answer'))
+    await startSession(id, 'first')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'first answer'
+    })
+
+    const frozen = () =>
+      chatDatabase().prepare('select tool_names from sessions where id = ?').get(id) as {
+        tool_names: string | null
+      }
+
+    const before = frozen().tool_names
+    expect(before).toContain('bash')
+
+    h.toolAdditions = [
+      { name: 'extra_tool', description: 'Extra', parameters: { type: 'object', properties: {} } },
+    ]
+    h.scripts.push(textStream('second answer'))
+    await invoke('chat:send', id, 'second', [], undefined)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'second answer'
+    })
+
+    const sent = h.contexts.at(-1) as {
+      messages: { role: string; toolsAdded?: { name: string }[] }[]
+    }
+    const declares = (messages: { role: string; toolsAdded?: { name: string }[] }[]) =>
+      messages.filter(
+        (message) =>
+          message.role === 'system' &&
+          message.toolsAdded?.some((tool) => tool.name === 'extra_tool'),
+      )
+
+    expect(declares(sent.messages)).toHaveLength(1)
+    expect(frozen().tool_names).toBe(before)
+
+    h.toolAdditions = []
+    h.scripts.push(textStream('third answer'))
+    await invoke('chat:send', id, 'third', [], undefined)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'third answer'
+    })
+
+    const replayed = h.contexts.at(-1) as {
+      messages: { role: string; toolsAdded?: { name: string }[] }[]
+    }
+
+    expect(declares(replayed.messages)).toHaveLength(1)
   })
 
   it('absorbs a steered prompt into the reply in flight at the tool-round boundary', async () => {

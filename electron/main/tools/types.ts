@@ -114,7 +114,11 @@ export type DeferredTool = {
 
 export type Toolset = {
   tools: AgentTool<any>[]
+  /** Tools announced through the transcript, outside the frozen top-level `tools`. */
+  additions: AgentTool<any>[]
   deferred: DeferredTool[]
+  /** Declared or loaded tools that are no longer available in this conversation. */
+  unavailable: string[]
   guidelines: string[]
   names: string[]
   /** Includes deferred tools loaded mid-conversation via transcript without widening `tools`. */

@@ -465,7 +465,6 @@ const api: ElectronApi = {
       invoke<ChatSessionState>(ipcChannels.chat.setModel, id, model),
     setEffort: (id: string, effort: ChatEffortLevel) =>
       invoke<ChatSessionState>(ipcChannels.chat.setEffort, id, effort),
-    refreshContext: (id: string) => invoke<void>(ipcChannels.chat.refreshContext, id),
     renameSession: (id: string, title: string) =>
       invoke<void>(ipcChannels.chat.renameSession, id, title),
     clearTodos: (id: string) => invoke<void>(ipcChannels.chat.clearTodos, id),

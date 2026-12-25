@@ -12,7 +12,9 @@ import {
 
 const baseToolset: Toolset = {
   tools: [],
+  additions: [],
   deferred: [],
+  unavailable: [],
   guidelines: [],
   names: [],
   available: new Map(),
@@ -116,6 +118,13 @@ describe('buildSystemPrompt', () => {
     expect(promptSkills(null)).toEqual([])
   })
 
+  it('lists declared tools that are no longer available', () => {
+    const text = prompt('inherit', '', { ...baseToolset, unavailable: ['edit'] })
+
+    expect(text).toContain('<unavailable-tools>')
+    expect(text).toContain('edit')
+  })
+
   it('keeps the tool layer for an isolated agent', () => {
     const text = prompt('isolated', '', {
       ...baseToolset,
@@ -138,6 +147,9 @@ describe('prompt updates', () => {
     instructionsVersion: 'empty',
     skills: '',
     skillsVersion: 'no-skills',
+    toolGuidelines: [],
+    deferredTools: [],
+    unavailableTools: [],
     ...over,
   })
   const file = { path: 'E:/repo/AGENTS.md', content: 'RULE A', scope: 'workspace' as const }
@@ -184,6 +196,54 @@ describe('prompt updates', () => {
     expect(update).toContain('<skills>\nSKILL TEXT\n</skills>')
     expect(update).not.toContain('GLOBAL RULE')
     expect(update).not.toContain('AGENT BODY')
+  })
+
+  it('replaces the tool sections when the available tools change', () => {
+    const deferred = [{ name: 'grep', description: 'search files' }]
+    const current = sections({ toolGuidelines: ['USE EDIT'], deferredTools: deferred })
+    const update = buildPromptUpdate({
+      baseline: promptInputDigests(sections()),
+      current: promptInputDigests(current),
+      sections: current,
+    })
+
+    expect(update).toContain('<tool-guidelines>')
+    expect(update).toContain('USE EDIT')
+    expect(update).toContain('<deferred-tools>')
+    expect(update).toContain('grep')
+
+    const cleared = sections()
+    const removed = buildPromptUpdate({
+      baseline: promptInputDigests(current),
+      current: promptInputDigests(cleared),
+      sections: cleared,
+    })
+
+    expect(removed).toContain('<tool-guidelines>')
+    expect(removed).toContain('<deferred-tools>')
+    expect(removed).toContain('no longer in effect')
+  })
+
+  it('tells the model which declared tools became unavailable', () => {
+    const current = sections({ unavailableTools: ['edit'] })
+    const update = buildPromptUpdate({
+      baseline: promptInputDigests(sections()),
+      current: promptInputDigests(current),
+      sections: current,
+    })
+
+    expect(update).toContain('<unavailable-tools>')
+    expect(update).toContain('edit')
+
+    const cleared = sections()
+    const removed = buildPromptUpdate({
+      baseline: promptInputDigests(current),
+      current: promptInputDigests(cleared),
+      sections: cleared,
+    })
+
+    expect(removed).toContain('<unavailable-tools>')
+    expect(removed).toContain('no longer in effect')
   })
 
   it('tells the model when a changed section no longer exists', () => {

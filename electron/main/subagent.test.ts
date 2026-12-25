@@ -84,7 +84,9 @@ vi.mock('./tools/index.js', () => ({
 
     return {
       tools,
+      additions: [],
       deferred: [],
+      unavailable: [],
       guidelines: [],
       names: tools.map((tool) => tool.name),
       available: new Map(tools.map((tool) => [tool.name, tool])),

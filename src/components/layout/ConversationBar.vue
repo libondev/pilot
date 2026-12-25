@@ -5,7 +5,6 @@ import ITablerCopy from '~icons/tabler/copy'
 import ITablerDots from '~icons/tabler/dots'
 import ITablerDownload from '~icons/tabler/download'
 import ITablerFileDiff from '~icons/tabler/file-diff'
-import ITablerReload from '~icons/tabler/reload'
 import ITablerUpload from '~icons/tabler/upload'
 import ITablerWand from '~icons/tabler/wand'
 import { defaultChatContainerId } from '../../../shared/chat/chat.js'
@@ -21,7 +20,6 @@ import { useChatTransfer } from '../../composables/chat/use-chat-transfer.js'
 import { useInlineRename } from '../../composables/layout/use-inline-rename.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { usePanesContext } from '../../contexts/panes.js'
-import ChatRefreshContextDialog from '../chat/ChatRefreshContextDialog.vue'
 
 const { t } = useI18n()
 const route = useRoute('/sessions/[id]')
@@ -35,7 +33,6 @@ const sessionId = computed(() => route.params.id)
 // only a draft has nothing stored to read.
 const open = computed(() => current.value?.chat.value?.session)
 const stored = computed(() => sessionById.value.get(sessionId.value))
-const streaming = computed(() => current.value?.streaming.value ?? false)
 
 const title = computed(() => {
   if (!sessionId.value) {
@@ -126,13 +123,6 @@ const headerActions = computed<ListOptionEntry[]>(() => {
 
   if (stored.value && !stored.value.archived) {
     entries.push({
-      label: t('chat.refreshContext.title'),
-      value: 'refresh',
-      icon: markRaw(ITablerReload),
-      disabled: streaming.value,
-    })
-
-    entries.push({
       label: retitling.value ? t('chat.regeneratingTitle') : t('chat.regenerateTitle'),
       value: 'regenerate-title',
       icon: markRaw(ITablerWand),
@@ -165,15 +155,11 @@ const headerActions = computed<ListOptionEntry[]>(() => {
   return entries
 })
 
-const refreshConfirm = shallowRef(false)
-
 const runHeaderAction = (value: unknown) => {
   if (value === 'changes') {
     openChanges()
   } else if (value === 'regenerate-title') {
     void regenerateTitle()
-  } else if (value === 'refresh') {
-    refreshConfirm.value = true
   } else if (value === 'copy-id') {
     void copySessionId()
   } else if (value === 'export') {
@@ -230,13 +216,6 @@ const runHeaderAction = (value: unknown) => {
           <ITablerDots class="text-sm" />
         </PButton>
       </PDropdown>
-
-      <ChatRefreshContextDialog
-        v-if="current"
-        :session="current"
-        :open="refreshConfirm"
-        @close="refreshConfirm = false"
-      />
     </div>
   </div>
 </template>

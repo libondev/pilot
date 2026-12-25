@@ -59,7 +59,7 @@ const search = async (toolset: Toolset, query: string) => {
 
 describe('resolveTools', () => {
   it('finds a lazy tool again after a rollback drops its declaration from the transcript', async () => {
-    const first = resolveTools(host, {})
+    const first = resolveTools(host, { modes: { read: 'always', mcp_paint: 'lazy' } })
     const loaded: string[] = []
 
     expect(await search(first, 'paint')).toContain('mcp_paint')
@@ -67,17 +67,80 @@ describe('resolveTools', () => {
     const frozen = first.names
 
     // The rolled-back transcript no longer carries the `toolsAdded` message, so nothing is loaded
-    const afterRollback = resolveTools(host, { frozen, loaded })
+    const afterRollback = resolveTools(host, {
+      frozen,
+      loaded,
+      modes: { read: 'always', mcp_paint: 'lazy' },
+    })
 
     expect(afterRollback.deferred.map((tool) => tool.name)).toContain('mcp_paint')
     expect(await search(afterRollback, 'paint')).toContain('mcp_paint')
   })
 
+  it('adds tool_search to a frozen conversation that needs it', () => {
+    const frozen = resolveTools(host, {
+      frozen: ['read'],
+      modes: { read: 'always', mcp_paint: 'lazy' },
+    })
+
+    expect(frozen.names).toEqual(['read'])
+    expect(frozen.additions.map((tool) => tool.name)).toEqual(['tool_search'])
+    expect(frozen.deferred.map((tool) => tool.name)).toContain('mcp_paint')
+    expect(frozen.available.has('tool_search')).toBe(true)
+  })
+
+  it('declares tool_search on a fresh conversation even when every tool is always', () => {
+    const fresh = resolveTools(host, { modes: { read: 'always', mcp_paint: 'off' } })
+
+    expect(fresh.tools.map((tool) => tool.name)).toEqual(['read', 'tool_search'])
+    expect(fresh.additions).toEqual([])
+    expect(fresh.unavailable).toEqual([])
+  })
+
+  it('announces an always tool enabled after the list froze without widening it', () => {
+    const fresh = resolveTools(host, { modes: { read: 'always', mcp_paint: 'off' } })
+    const frozen = fresh.names
+    const next = resolveTools(host, { frozen, modes: { read: 'always', mcp_paint: 'always' } })
+
+    expect(next.names).toEqual(frozen)
+    expect(next.additions.map((tool) => tool.name)).toEqual(['mcp_paint'])
+    expect(next.deferred).toEqual([])
+    expect(next.available.has('mcp_paint')).toBe(true)
+  })
+
+  it('reports declared tools that are no longer available', () => {
+    const fresh = resolveTools(host, { modes: { read: 'always', mcp_paint: 'off' } })
+    const frozen = fresh.names
+    const disabled = resolveTools(host, { frozen, modes: { read: 'off', mcp_paint: 'off' } })
+
+    expect(disabled.unavailable).toEqual(['read'])
+    expect(disabled.additions).toEqual([])
+
+    const reenabled = resolveTools(host, { frozen, modes: { read: 'always', mcp_paint: 'off' } })
+
+    expect(reenabled.unavailable).toEqual([])
+  })
+
+  it('reports a loaded tool that is disabled after it was declared', () => {
+    const fresh = resolveTools(host, { modes: { read: 'always', mcp_paint: 'off' } })
+    const next = resolveTools(host, {
+      frozen: fresh.names,
+      loaded: ['mcp_paint'],
+      modes: { read: 'always', mcp_paint: 'off' },
+    })
+
+    expect(next.unavailable).toContain('mcp_paint')
+  })
+
   it('keeps a tool declared by the transcript loaded and out of the searchable pool', async () => {
-    const first = resolveTools(host, {})
+    const first = resolveTools(host, { modes: { read: 'always', mcp_paint: 'lazy' } })
     const frozen = first.names
 
-    const next = resolveTools(host, { frozen, loaded: ['mcp_paint'] })
+    const next = resolveTools(host, {
+      frozen,
+      loaded: ['mcp_paint'],
+      modes: { read: 'always', mcp_paint: 'lazy' },
+    })
 
     expect(next.deferred.map((tool) => tool.name)).not.toContain('mcp_paint')
     expect(next.available.has('mcp_paint')).toBe(true)

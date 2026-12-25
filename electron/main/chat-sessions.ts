@@ -59,7 +59,6 @@ import {
   renameChatContainer,
   renameChatSession,
   saveChatDraft,
-  clearSessionFrozenContext,
   updateSessionEffort,
   updateSessionModel,
   updateSessionTodos,
@@ -131,7 +130,7 @@ import { pickPaths, pickSavePath } from './dialogs.js'
 import { copyChatImage, saveChatImage } from './downloads.js'
 import { dispatch } from './hooks/dispatch.js'
 import { emitHookEvent } from './hooks/emit.js'
-import { clearSessionHooks, resetSessionStart } from './hooks/session-hooks.js'
+import { clearSessionHooks } from './hooks/session-hooks.js'
 import { drawPicture, readReferenceImages } from './image-draw.js'
 import { readMessageThumb } from './image-thumbs.js'
 import { forgetInstructionAnnouncements } from './instructions.js'
@@ -917,30 +916,6 @@ const switchVariant = (id: string, messageId: string, direction: unknown): ChatS
   return stateOf(next)
 }
 
-/** The conversation keeps its history; only what its next request is built from is dropped. */
-const refreshContext = (id: string) => {
-  if (isBusy(id)) {
-    throw new AppError('chat.busy')
-  }
-
-  const session = load(id)
-
-  try {
-    clearSessionFrozenContext(id)
-  } catch (error) {
-    throw failedFrom(error)
-  }
-
-  clearSessionHooks(id)
-  resetSessionStart(id)
-  closeTabsOfSession(id)
-
-  const roots = workspaceRootsOf(session.containerId)
-
-  forgetInstructionAnnouncements(id)
-  emitSessionEnd(id, 'clear', roots)
-}
-
 /**
  * The two halves are independent: files back while reading on, or messages cut with the disk untouched.
  * Files are restored first, so a failed restore cannot lose messages while the broken work stays.
@@ -1565,10 +1540,6 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.setEffort, (_event, value: unknown, effort: unknown) =>
     setEffort(asId(value), effort),
-  )
-
-  ipcMain.handle(ipcChannels.chat.refreshContext, (_event, value: unknown) =>
-    refreshContext(asId(value)),
   )
 
   ipcMain.handle(ipcChannels.chat.abort, (_event, value: unknown, mode: unknown) =>

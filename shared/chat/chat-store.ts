@@ -65,7 +65,6 @@ import {
 import { dropCheckpointsFrom } from './checkpoints.js'
 import { forgetDraftImages, pruneDraftImages } from './draft-images.js'
 import { clearSessionPauses } from './pauses.js'
-import { clearPromptState } from './prompt-updates.js'
 import { clearToolIntents } from './tool-intents.js'
 import { parseWorkspaceRoots } from './workspace-file.js'
 
@@ -1222,27 +1221,6 @@ export const readSessionPromptStamp = (id: string): string | null => {
 
   return row?.prompt_stamp ?? null
 }
-
-/**
- * Only legal while the conversation has no run in flight. The one invalidation entry for frozen
- * context: any write that changes what the frozen columns were built from (agent switch, container
- * move) must call this in the same transaction, or the next run replays a stale prefix silently.
- * Model/effort swaps deliberately do not call it — they do not change the tool snapshot, and the
- * prompt stamp already rebuilds a stale system prompt.
- */
-export const clearSessionFrozenContext = (id: string) =>
-  transaction(() => {
-    const db = chatDatabase()
-    const sessionId = assertSessionId(id)
-
-    ensureSessionIdle(db, sessionId)
-    clearPromptState(sessionId, db)
-    db.prepare(
-      `update sessions
-          set system_prompt = null, tool_names = null, prompt_stamp = null, agent_tools = null
-        where id = ?`,
-    ).run(sessionId)
-  })
 
 /** Only the prompt depends on the folder, so the tool list is kept. */
 export const clearContainerFrozenContext = (containerId: string) =>

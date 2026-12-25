@@ -18,7 +18,7 @@ import { readWorkspaceConnection } from './workspace/registry.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-const systemPromptVersion = 14
+const systemPromptVersion = 15
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -238,12 +238,12 @@ const searchableHint = (deferred: Toolset['deferred']) => {
   const named = deferred.slice(deferredDetailLimit, deferredNameLimit).map((tool) => tool.name)
   const rest = deferred.length - deferredNameLimit
 
-  // A frozen prompt replays this list for the whole conversation, so it must stay true once a tool
-  // has been loaded: describe the start of the conversation and point at the current request.
+  // A context update replaces this block when the searchable set changes, so describe the set as it
+  // stands now.
   return tag(
     'deferred-tools',
     [
-      'At the start of this conversation these tools were available but not declared:',
+      'These tools are available but not declared:',
       ...detailed,
       named.length ? `Also available: ${named.join(', ')}.` : '',
       rest > 0 ? `${rest} more were not listed here.` : '',
@@ -254,6 +254,17 @@ const searchableHint = (deferred: Toolset['deferred']) => {
       .join('\n'),
   )
 }
+
+const unavailableHint = (tools: readonly string[]) =>
+  tools.length
+    ? tag(
+        'unavailable-tools',
+        [
+          'These tools were declared earlier in this conversation but are no longer available; do not call them:',
+          ...tools.map((name) => `- ${name}`),
+        ].join('\n'),
+      )
+    : ''
 
 /** The agent's own standing block: ranked like the user's own rules. */
 const agentHint = (agent: { name: string; prompt: string } | null | undefined) => {
@@ -327,6 +338,7 @@ export const buildSystemPrompt = (input: {
       fileLinkHint(),
       skillsHint(input.skills),
       searchableHint(input.toolset.deferred),
+      unavailableHint(input.toolset.unavailable),
     ]
       .filter(Boolean)
       .join('\n\n')
@@ -347,6 +359,7 @@ export const buildSystemPrompt = (input: {
     instructionsHint(input.instructions),
     skillsHint(input.skills),
     searchableHint(input.toolset.deferred),
+    unavailableHint(input.toolset.unavailable),
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -360,6 +373,9 @@ export type PromptSections = {
   instructionsVersion: string
   skills: string
   skillsVersion: string
+  toolGuidelines: readonly string[]
+  deferredTools: Toolset['deferred']
+  unavailableTools: readonly string[]
 }
 
 const digestOf = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
@@ -370,6 +386,9 @@ export const promptInputDigests = (sections: PromptSections): PromptInputDigests
   agent: digestOf(JSON.stringify(sections.agent)),
   instructions: sections.instructionsVersion,
   skills: sections.skillsVersion,
+  toolGuidelines: digestOf(JSON.stringify(sections.toolGuidelines)),
+  deferredTools: digestOf(JSON.stringify(sections.deferredTools)),
+  unavailableTools: digestOf(JSON.stringify(sections.unavailableTools)),
 })
 
 const removedHint = (name: string) =>
@@ -386,6 +405,10 @@ export const buildPromptUpdate = (input: {
 }): string | null => {
   const parts: string[] = []
 
+  if (input.baseline.toolGuidelines !== input.current.toolGuidelines) {
+    parts.push(guidelinesHint(input.sections.toolGuidelines) || removedHint('tool-guidelines'))
+  }
+
   if (input.baseline.custom !== input.current.custom) {
     parts.push(customPromptHint(input.sections.customPrompt) || removedHint('user-instructions'))
   }
@@ -400,6 +423,14 @@ export const buildPromptUpdate = (input: {
 
   if (input.baseline.skills !== input.current.skills) {
     parts.push(skillsHint(input.sections.skills) || removedHint('skills'))
+  }
+
+  if (input.baseline.deferredTools !== input.current.deferredTools) {
+    parts.push(searchableHint(input.sections.deferredTools) || removedHint('deferred-tools'))
+  }
+
+  if (input.baseline.unavailableTools !== input.current.unavailableTools) {
+    parts.push(unavailableHint(input.sections.unavailableTools) || removedHint('unavailable-tools'))
   }
 
   if (!parts.length) {

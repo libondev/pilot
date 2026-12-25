@@ -23,13 +23,6 @@ const { assertSessionIdle, recoverInterruptedRuns, registerInstance, unregisterI
   await import('./chat-lease.js')
 const {
   addChatContainer,
-  clearSessionFrozenContext,
-  readSessionAgentTools,
-  readSessionSystemPrompt,
-  readSessionToolNames,
-  updateSessionAgentTools,
-  updateSessionSystemPrompt,
-  updateSessionToolNames,
   addChatContainerRoot,
   addMessageUsage,
   addSessionUsage,
@@ -642,27 +635,6 @@ it('lists the conversation with the latest activity first', () => {
   expect(ordered.map((session) => session.id)).toEqual([active, newer, older])
 })
 
-it('clearSessionFrozenContext nulls every frozen column so the next run rebuilds', () => {
-  const id = start()
-
-  updateSessionSystemPrompt(id, 'frozen prompt', 'stamp-1')
-  updateSessionToolNames(id, ['read', 'bash'])
-  updateSessionAgentTools(id, {
-    modes: { bash: 'always' },
-    allow: ['read'],
-  })
-
-  expect(readSessionSystemPrompt(id)).toBe('frozen prompt')
-  expect(readSessionToolNames(id)).toEqual(['read', 'bash'])
-  expect(readSessionAgentTools(id)).not.toBeNull()
-
-  clearSessionFrozenContext(id)
-
-  expect(readSessionSystemPrompt(id)).toBeNull()
-  expect(readSessionToolNames(id)).toBeNull()
-  expect(readSessionAgentTools(id)).toBeNull()
-})
-
 it('keeps old attachments while a draft is active and prunes abandoned images', async () => {
   const active = randomUUID()
   const abandoned = randomUUID()
@@ -808,7 +780,6 @@ it('refuses a prompt, rollback or context refresh while another instance runs th
     expect(
       errorOf(() => switchReplyVariant({ sessionId: id, messageId: replyId, direction: 1 })),
     ).toBeInstanceOf(AppError)
-    expect(errorOf(() => clearSessionFrozenContext(id))).toBeInstanceOf(AppError)
     expect(errorOf(() => assertSessionIdle(id))).toBeInstanceOf(AppError)
     expect(replyRow(replyId)).toEqual({ finished: 0, interrupted: 0 })
     expect(leaseRow(runId)).toEqual({ owner: live, ended_at: null })

@@ -213,7 +213,6 @@ export const ipcChannels = {
     answerApproval: 'chat:answerApproval',
     setModel: 'chat:setModel',
     setEffort: 'chat:setEffort',
-    refreshContext: 'chat:refreshContext',
     renameSession: 'chat:renameSession',
     clearTodos: 'chat:clearTodos',
     regenerateTitle: 'chat:regenerateTitle',
