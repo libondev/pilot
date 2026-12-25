@@ -430,7 +430,7 @@ describe('history pages', () => {
   })
 
   it('counts folded tool output only by the text it shows, up to the raw ceiling', () => {
-    const toolHeavy = (seq: number, output = 240_000): ChatMessage => ({
+    const toolHeavy = (seq: number, output = 100_000): ChatMessage => ({
       ...message(seq, 'ok'),
       parts: [
         { id: `t${seq}`, type: 'text', text: 'ok' },
@@ -442,7 +442,7 @@ describe('history pages', () => {
     expect(pageOfMessages(few, 1000).messages.map((entry) => entry.seq)).toEqual([1, 2, 3, 4])
 
     const many = [1, 2, 3, 4, 5, 6, 7, 8].map((seq) => toolHeavy(seq))
-    const capped = pageOfMessages(many, 300_000, 1_000_000)
+    const capped = pageOfMessages(many, 300_000)
     expect(capped.messages.map((entry) => entry.seq)).toEqual([5, 6, 7, 8])
     expect(capped.hasEarlier).toBe(true)
   })
