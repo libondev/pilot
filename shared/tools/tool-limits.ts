@@ -20,10 +20,7 @@ export const toolConcurrencyDefault = 10
 export const toolConcurrencyBounds = { min: 1, max: 32 } as const
 
 export const clampToolConcurrency = (value: number) =>
-  Math.min(
-    toolConcurrencyBounds.max,
-    Math.max(toolConcurrencyBounds.min, Math.round(value)),
-  )
+  Math.min(toolConcurrencyBounds.max, Math.max(toolConcurrencyBounds.min, Math.round(value)))
 
 export const readToolConcurrency = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value)

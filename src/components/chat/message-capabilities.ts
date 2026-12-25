@@ -78,7 +78,8 @@ export const createMessageCapabilities = ({
   /** A stop before the first token leaves nothing to continue; a tool call already written is a rest to write. */
   const wroteSomething = (item: ChatMessage) =>
     (item.parts ?? []).some(
-      (part) => ['tool', 'output-image'].includes(part.type) || 
+      (part) =>
+        ['tool', 'output-image'].includes(part.type) ||
         ((part.type === 'text' || part.type === 'thinking') && part.text.length > 0),
     )
 

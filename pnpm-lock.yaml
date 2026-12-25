@@ -88,8 +88,8 @@ catalogs:
       specifier: ^4.3.5
       version: 4.3.5
     '@tanstack/vue-hotkeys':
-      specifier: ^0.35.0
-      version: 0.35.0
+      specifier: ^1.1.0
+      version: 1.1.0
     '@types/node':
       specifier: ^26.6.12
       version: 26.6.12
@@ -188,6 +188,13 @@ importers:
 
   .:
     dependencies:
+      '@earendil-works/pi-codemode':
+        specifier: 'catalog:'
+        version: 1.11.0
+      '@vscode/ripgrep':
+        specifier: 'catalog:'
+        version: 1.18.0
+    devDependencies:
       '@codemirror/autocomplete':
         specifier: 'catalog:'
         version: 6.20.4
@@ -242,15 +249,15 @@ importers:
       '@earendil-works/pi-ai':
         specifier: 'catalog:'
         version: 1.11.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)
-      '@earendil-works/pi-codemode':
-        specifier: 'catalog:'
-        version: 1.11.0
       '@earendil-works/pi-coding-agent':
         specifier: 'catalog:'
         version: 1.11.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
       '@iconify-json/tabler':
         specifier: 'catalog:'
         version: 1.2.54
+      '@intlify/unplugin-vue-i18n':
+        specifier: 'catalog:'
+        version: 11.2.10(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.4)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.4(typescript@6.0.3))(yaml@2.9.1))(@vue/compiler-dom@3.5.48)(vue-i18n@11.6.0(vue@3.5.48(typescript@6.0.3)))(vue@3.5.48(typescript@6.0.3))
       '@lezer/highlight':
         specifier: 'catalog:'
         version: 1.2.5
@@ -260,15 +267,33 @@ importers:
       '@mozilla/readability':
         specifier: 'catalog:'
         version: 0.6.0
+      '@opencode-ai/models':
+        specifier: 'catalog:'
+        version: 0.0.167
+      '@tailwindcss/vite':
+        specifier: 'catalog:'
+        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.4)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.4(typescript@6.0.3))(yaml@2.9.1))
       '@tanstack/vue-hotkeys':
         specifier: 'catalog:'
-        version: 0.35.0(vue@3.5.48(typescript@6.0.3))
-      '@vscode/ripgrep':
+        version: 1.1.0(vue@3.5.48(typescript@6.0.3))
+      '@types/node':
         specifier: 'catalog:'
-        version: 1.18.0
+        version: 26.6.12
+      '@types/turndown':
+        specifier: 'catalog:'
+        version: 5.0.6
+      '@vitejs/plugin-vue':
+        specifier: 'catalog:'
+        version: 6.1.2(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.4)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.4(typescript@6.0.3))(yaml@2.9.1))(vue@3.5.48(typescript@6.0.3))
       commander:
         specifier: 'catalog:'
         version: 15.1.0
+      electron:
+        specifier: 'catalog:'
+        version: 45.8.2
+      electron-builder:
+        specifier: 'catalog:'
+        version: 26.18.0(electron-builder-squirrel-windows@26.18.0)
       fzf:
         specifier: 'catalog:'
         version: 0.5.2
@@ -290,43 +315,12 @@ importers:
       skills:
         specifier: 'catalog:'
         version: 1.10.0
-      turndown:
-        specifier: 'catalog:'
-        version: 7.2.5
-      uplot:
-        specifier: 'catalog:'
-        version: 1.6.32
-      zod:
-        specifier: 'catalog:'
-        version: 4.6.7
-    devDependencies:
-      '@intlify/unplugin-vue-i18n':
-        specifier: 'catalog:'
-        version: 11.2.10(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.4)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.4(typescript@6.0.3))(yaml@2.9.1))(@vue/compiler-dom@3.5.48)(vue-i18n@11.6.0(vue@3.5.48(typescript@6.0.3)))(vue@3.5.48(typescript@6.0.3))
-      '@opencode-ai/models':
-        specifier: 'catalog:'
-        version: 0.0.167
-      '@tailwindcss/vite':
-        specifier: 'catalog:'
-        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.4)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.4(typescript@6.0.3))(yaml@2.9.1))
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.12
-      '@types/turndown':
-        specifier: 'catalog:'
-        version: 5.0.6
-      '@vitejs/plugin-vue':
-        specifier: 'catalog:'
-        version: 6.1.2(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.4)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.4(typescript@6.0.3))(yaml@2.9.1))(vue@3.5.48(typescript@6.0.3))
-      electron:
-        specifier: 'catalog:'
-        version: 45.8.2
-      electron-builder:
-        specifier: 'catalog:'
-        version: 26.18.0(electron-builder-squirrel-windows@26.18.0)
       tailwindcss:
         specifier: 'catalog:'
         version: 4.3.5
+      turndown:
+        specifier: 'catalog:'
+        version: 7.2.5
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -339,6 +333,9 @@ importers:
       unplugin-vue-components:
         specifier: 'catalog:'
         version: 32.1.0(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.4)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.4(typescript@6.0.3))(yaml@2.9.1))(vue@3.5.48(typescript@6.0.3))
+      uplot:
+        specifier: 'catalog:'
+        version: 1.6.32
       vite:
         specifier: 'catalog:'
         version: '@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.4)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.4(typescript@6.0.3))(yaml@2.9.1)'
@@ -363,6 +360,9 @@ importers:
       vue-tsc:
         specifier: 'catalog:'
         version: 3.4.4(typescript@6.0.3)
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
 
 packages:
 
@@ -1425,15 +1425,15 @@ packages:
     peerDependencies:
       vite: ^5.2.0 || ^6 || ^7 || ^8
 
-  '@tanstack/hotkeys@0.49.0':
-    resolution: {integrity: sha512-3aZbEBJeI7grV1YZetoyJFyEMBPFf8fu/JmQoxVtE4ka7AwUAv+ER6VLpJHmnqXkRUnWOxfQh/EKmR8gwpHfMw==}
+  '@tanstack/hotkeys@1.1.0':
+    resolution: {integrity: sha512-p3/D+XIgHS3x3JVD6zD14z13INQsBoPAzIMkB8byrp1uLKxg5PIy2dLthC2foq6ZXTWHv3gRI6TTfVewJQA9Gw==}
     engines: {node: '>=20'}
 
   '@tanstack/virtual-core@3.22.2':
     resolution: {integrity: sha512-z/4l0ofpCPSTQPOlKp7BEzCr0ojvKwjJ1RYadtgILUqhTM15hsRPJ5nCKCWRiphZzqT9tBJjBD+Ol81FgK+PCg==}
 
-  '@tanstack/vue-hotkeys@0.35.0':
-    resolution: {integrity: sha512-AFFqNGDtsMYAMltGkGvRIXjObJ8R1m219cWJnEFHOZc4n1+luwLi5nNwDR/ON6fBZPbmVTzF46c+T4aUBt3F4A==}
+  '@tanstack/vue-hotkeys@1.1.0':
+    resolution: {integrity: sha512-GJdxE0pREpQPG4KyQKd1XkPoYyzHxf0IYaM7lAowuHD4MlF2LVgz7XV5xr+s9QgpXYpn4MzTsOhSHE9Hn0Z9vg==}
     engines: {node: '>=20'}
     peerDependencies:
       vue: '>=3.3.0'
@@ -4943,13 +4943,13 @@ snapshots:
       tailwindcss: 4.3.5
       vite: '@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.4)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.4(typescript@6.0.3))(yaml@2.9.1)'
 
-  '@tanstack/hotkeys@0.49.0': {}
+  '@tanstack/hotkeys@1.1.0': {}
 
   '@tanstack/virtual-core@3.22.2': {}
 
-  '@tanstack/vue-hotkeys@0.35.0(vue@3.5.48(typescript@6.0.3))':
+  '@tanstack/vue-hotkeys@1.1.0(vue@3.5.48(typescript@6.0.3))':
     dependencies:
-      '@tanstack/hotkeys': 0.49.0
+      '@tanstack/hotkeys': 1.1.0
       vue: 3.5.48(typescript@6.0.3)
 
   '@testing-library/dom@10.4.2':

@@ -128,12 +128,7 @@ const makeHarness = (
 
 describe('tool round', () => {
   it('runs consecutive read-only calls together, keeps a barrier for other calls, and records in call order', async () => {
-    const calls = [
-      toolCall('c1'),
-      toolCall('c2'),
-      toolCall('c3', 'edit'),
-      toolCall('c4'),
-    ]
+    const calls = [toolCall('c1'), toolCall('c2'), toolCall('c3', 'edit'), toolCall('c4')]
     const first = deferred()
     const second = deferred()
     const harness = makeHarness(calls, {

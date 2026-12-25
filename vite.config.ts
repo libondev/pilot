@@ -93,6 +93,8 @@ export default defineConfig(({ command, mode }) => {
       rules: {
         curly: 'error',
         'vite-plus/prefer-vite-plus-imports': 'error',
+        'no-eval': 'error',
+        'typescript/no-floating-promises': 'error',
       },
       plugins: ['oxc', 'eslint', 'import', 'promise', 'unicorn', 'typescript', 'vue'],
       ignorePatterns,

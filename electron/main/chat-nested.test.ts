@@ -1,6 +1,6 @@
+import type { ChatNestedCall } from '../../shared/chat/chat.js'
 import type { CallGate } from './chat-gate.js'
 import type { Limiter } from './chat-tools.js'
-import type { ChatNestedCall } from '../../shared/chat/chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import { createNestedCalls } from './chat-nested.js'
 

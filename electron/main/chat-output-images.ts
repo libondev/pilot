@@ -21,11 +21,7 @@ const base64Char = (char: string) => (char === '-' ? '+' : char === '_' ? '/' : 
 /** Skip lets a chunk that repeats a picture the run already holds fail before the payload is scanned. */
 type SkipPayload = (data: string) => boolean
 
-const accepted = (
-  mimeType: string,
-  data: string,
-  skip?: SkipPayload,
-): ChatImage | undefined => {
+const accepted = (mimeType: string, data: string, skip?: SkipPayload): ChatImage | undefined => {
   if (!isChatImageMimeType(mimeType) || skip?.(data) === true) {
     return undefined
   }
@@ -49,11 +45,7 @@ const mimeOfFormat = (format: unknown): string | undefined =>
   typeof format === 'string' ? formatMimeTypes[format] : undefined
 
 /** Inline bytes in either shape a provider uses: a data URI, or bare base64 with an optional format. */
-const pictureOf = (
-  value: unknown,
-  format: unknown,
-  skip?: SkipPayload,
-): ChatImage | undefined => {
+const pictureOf = (value: unknown, format: unknown, skip?: SkipPayload): ChatImage | undefined => {
   const inline = inlineImageOf(value)
 
   return inline

@@ -168,7 +168,7 @@ onBeforeUnmount(() => {
         <ITablerX v-if="current?.loading" />
         <ITablerReload v-else />
       </PButton>
-      
+
       <PToggleButton
         icon-only
         size="xs"
