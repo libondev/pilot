@@ -2,7 +2,7 @@ import type { ChatEvent, ChatNestedCall, ChatPart } from '../../shared/chat/chat
 import type { Folded } from './chat-parts.js'
 import type { ChatRun } from './chat-runtime.js'
 import { saveReplyParts } from '../../shared/chat/chat-store.js'
-import { partRefOf } from '../../shared/chat/chat.js'
+import { wirePartOf } from '../../shared/chat/chat-wire.js'
 import { createDeltaBuffer } from './chat-delta.js'
 import {
   withNestedCall,
@@ -112,7 +112,7 @@ export const createReplyWriter = (deps: {
     broadcast({
       type: 'part',
       sessionId,
-      part: partRefOf(part),
+      part: wirePartOf(part),
       revision: bumpRevision(sessionId),
     })
 

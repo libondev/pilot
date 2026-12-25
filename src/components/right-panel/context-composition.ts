@@ -97,7 +97,7 @@ const columnOf = (message: ChatMessage, index: number): CompositionColumn => {
       }
     } else if (part.type === 'tools') {
       // The reply's transcript carries these declarations as a system message of its own.
-      values.system += declarationsTokens(part.declarations)
+      values.system += part.tokens ?? declarationsTokens(part.declarations)
     }
   }
 

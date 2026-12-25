@@ -1,8 +1,7 @@
 import type { ConnectionId } from '../../shared/workspace/connections.js'
-import type { Skill } from '@earendil-works/pi-coding-agent'
-import { loadSkills } from '@earendil-works/pi-coding-agent'
 import { existsSync, statSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { readdir, readFile, stat } from 'node:fs/promises'
+import { basename, dirname, join, posix } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
@@ -43,20 +42,6 @@ export type SkillSource = {
   added?: boolean
 }
 
-/** A folder that cannot be read contributes nothing rather than hiding the ones below it. */
-const readFolder = (path: string): Skill[] => {
-  try {
-    return loadSkills({
-      cwd: path,
-      agentDir: path,
-      skillPaths: [path],
-      includeDefaults: false,
-    }).skills
-  } catch {
-    return []
-  }
-}
-
 /** True when this folder is a skill itself rather than a folder holding several. */
 export const isSkillFolder = (path: string): boolean => {
   const folder = canonicalPath(path)
@@ -94,7 +79,12 @@ const resolvedRow = (
   ...(winner === undefined ? {} : { shadowedBy: winner }),
 })
 
-const parseRemoteSkill = (filePath: string, raw: string): RawSkill | null => {
+const parseSkill = (
+  filePath: string,
+  raw: string,
+  dir: string,
+  folderName: string,
+): RawSkill | null => {
   let frontmatter: Record<string, unknown>
 
   try {
@@ -109,9 +99,8 @@ const parseRemoteSkill = (filePath: string, raw: string): RawSkill | null => {
     return null
   }
 
-  const dir = posix.dirname(filePath)
   const declared = typeof frontmatter.name === 'string' ? frontmatter.name : ''
-  const name = declared || posix.basename(dir)
+  const name = declared || folderName
 
   if (!name) {
     return null
@@ -124,6 +113,104 @@ const parseRemoteSkill = (filePath: string, raw: string): RawSkill | null => {
     baseDir: dir,
     disableModelInvocation: frontmatter['disable-model-invocation'] === true,
   }
+}
+
+const parseRemoteSkill = (filePath: string, raw: string): RawSkill | null => {
+  const dir = posix.dirname(filePath)
+
+  return parseSkill(filePath, raw, dir, posix.basename(dir))
+}
+
+const parseLocalSkill = (filePath: string, raw: string): RawSkill | null => {
+  const dir = dirname(filePath)
+
+  return parseSkill(filePath, raw, dir, basename(dir))
+}
+
+const maxSkillReads = 500
+
+/** Local folders use the same walk as a remote one, through node's async file reads. */
+const localSkillList = async (sourcePath: string): Promise<RawSkill[]> => {
+  let reads = 0
+  const items: RawSkill[] = []
+  const seen = new Set<string>()
+
+  const add = (skill: RawSkill | null) => {
+    if (skill && !seen.has(skill.name)) {
+      seen.add(skill.name)
+      items.push(skill)
+    }
+  }
+
+  const readSkillFile = async (filePath: string): Promise<RawSkill | null> => {
+    if (reads >= maxSkillReads) {
+      return null
+    }
+
+    reads += 1
+
+    try {
+      return parseLocalSkill(filePath, await readFile(filePath, 'utf8'))
+    } catch {
+      return null
+    }
+  }
+
+  const walk = async (dir: string, includeRootFiles: boolean): Promise<void> => {
+    let entries
+
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+
+    if (entries.some((entry) => entry.name === 'SKILL.md' && !entry.isDirectory())) {
+      add(await readSkillFile(join(dir, 'SKILL.md')))
+      return
+    }
+
+    if (includeRootFiles) {
+      const files = entries
+        .filter(
+          (entry) =>
+            !entry.isDirectory() && !entry.name.startsWith('.') && entry.name.endsWith('.md'),
+        )
+        .map((entry) => entry.name)
+        .sort()
+
+      for (const name of files) {
+        if (reads >= maxSkillReads) {
+          break
+        }
+
+        add(await readSkillFile(join(dir, name)))
+      }
+    }
+
+    const dirs = entries
+      .filter((entry) => !entry.name.startsWith('.') && entry.name !== 'node_modules')
+      .map((entry) => entry.name)
+      .sort()
+
+    for (const name of dirs) {
+      if (reads >= maxSkillReads) {
+        break
+      }
+
+      try {
+        if ((await stat(join(dir, name))).isDirectory()) {
+          await walk(join(dir, name), false)
+        }
+      } catch {
+        // A vanished or unreadable entry contributes nothing
+      }
+    }
+  }
+
+  await walk(sourcePath, true)
+
+  return items
 }
 
 const remoteSkillFile = async (connectionId: ConnectionId, path: string) => {
@@ -300,17 +387,7 @@ export const resolvedSkillsAsync = async (
       let skills: RawSkill[]
 
       if (local) {
-        if (!existsSync(source.path)) {
-          continue
-        }
-
-        skills = readFolder(source.path).map((skill) => ({
-          name: skill.name,
-          description: skill.description,
-          filePath: skill.filePath,
-          baseDir: skill.baseDir,
-          disableModelInvocation: skill.disableModelInvocation,
-        }))
+        skills = await localSkillList(source.path)
       } else {
         skills = await remoteSkillList(connectionId, source.path)
       }

@@ -119,6 +119,8 @@ create table if not exists messages (
   provider_id        text,
   model_id           text,
   parts              text,
+  -- length(parts) kept in-row by trigger: reading it otherwise walks every overflow page.
+  parts_len          integer,
   created_at         text    not null,
   error              text,
   interrupted        integer not null default 0,
@@ -364,6 +366,26 @@ const ensureSessionSideUsageColumn = (db: DatabaseSync) => {
   }
 }
 
+const ensureMessagePartsLenColumn = (db: DatabaseSync) => {
+  const columns = db.prepare('pragma table_info(messages)').all() as { name: string }[]
+
+  if (!columns.some((column) => column.name === 'parts_len')) {
+    db.exec('alter table messages add column parts_len integer')
+    db.exec('update messages set parts_len = length(parts) where parts is not null')
+  }
+
+  db.exec(
+    `create trigger if not exists messages_parts_len_after_insert after insert on messages
+     begin
+       update messages set parts_len = length(new.parts) where id = new.id;
+     end;
+     create trigger if not exists messages_parts_len_after_update after update of parts on messages
+     begin
+       update messages set parts_len = length(new.parts) where id = new.id;
+     end;`,
+  )
+}
+
 const ensureCheckpointFilesTable = (db: DatabaseSync) => {
   const columns = db.prepare('pragma table_info(checkpoint_files)').all() as { name: string }[]
   const names = new Set(columns.map((column) => column.name))
@@ -435,6 +457,7 @@ const connect = (file: string) => {
   db.exec(schema)
   ensureQueuedPromptColumns(db)
   ensureSessionSideUsageColumn(db)
+  ensureMessagePartsLenColumn(db)
   ensureCheckpointFilesTable(db)
   seedDefaultContainer(db)
 

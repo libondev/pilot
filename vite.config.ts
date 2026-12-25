@@ -142,6 +142,13 @@ export default defineConfig(({ command, mode }) => {
           plugins: [modelCatalog()],
           options: {
             define: { __APP_ID__: JSON.stringify(appId) },
+            // Ships as one bundle instead of thousands of node_modules files: the main process
+            // resolves and parses them before the first window exists. pi-codemode locates its
+            // worker on disk, and @vscode/ripgrep's binary is resolved from node_modules at runtime.
+            resolve: {
+              noExternal: true,
+              external: ['@earendil-works/pi-codemode'],
+            },
             build: {
               sourcemap: isServe,
               minify: isBuild,

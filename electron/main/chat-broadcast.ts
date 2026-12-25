@@ -14,7 +14,8 @@ import {
   listChatSessions,
   readChatSessionMeta,
 } from '../../shared/chat/chat-store.js'
-import { historyEntryOf, pageOfMessages, partRefOf } from '../../shared/chat/chat.js'
+import { wireMessageOf, wirePartOf } from '../../shared/chat/chat-wire.js'
+import { historyEntryOf, pageOfMessages } from '../../shared/chat/chat.js'
 import { storedPauseKinds } from '../../shared/chat/pauses.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { broadcastToWindows } from './broadcast.js'
@@ -100,10 +101,7 @@ export const broadcastContainers = () => {
 }
 
 /** Drops an image's bytes: the renderer asks for them by part id when it first draws the picture. */
-export const messageRefOf = (message: ChatMessage): ChatMessage => ({
-  ...message,
-  ...(message.parts ? { parts: message.parts.map(partRefOf) } : {}),
-})
+export const messageRefOf = (message: ChatMessage): ChatMessage => wireMessageOf(message)
 
 const metaOf = (session: ChatSession | ChatSessionMeta): ChatSessionMeta => {
   if ('messages' in session) {
@@ -129,7 +127,7 @@ const runStateOf = (sessionId: string): ChatRunState => {
     startedAt: run?.startedAt,
     resumeDurationMs: run?.resumeDurationMs,
     durationMs: run?.durationMs,
-    parts: (run?.parts ?? []).map(partRefOf),
+    parts: (run?.parts ?? []).map(wirePartOf),
     error: runtime?.error,
     retrying: runtime?.retry,
     // A pause of a run this process still holds comes from memory; one left by a process that died
@@ -160,7 +158,7 @@ const stateWith = (
 
   // Stored parts already hold image refs; only the live run's parts still carry bytes.
   return {
-    session: { ...session, messages, history },
+    session: { ...session, messages: messages.map(wireMessageOf), history },
     revision: revisionOf(session.id),
     ...runStateOf(session.id),
   }

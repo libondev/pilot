@@ -47,6 +47,7 @@ import {
   restoreArchivedReply,
   type ReplySnapshot,
 } from './chat-variant-store.js'
+import { wireMessageOf } from './chat-wire.js'
 import {
   chatHistoryPageChars,
   chatHistoryPageRawChars,
@@ -538,8 +539,8 @@ const messageColumns = `id, seq, role, provider_id, model_id, parts, display, cr
   total_tokens, context_breakdown, usage_totals, duration_ms, response_ms, ttft_ms,
   variant_index, variant_count`
 
-// Writes store compact JSON; avoid json_valid reparsing every old row just to detect blanks.
-const visibleMessageCondition = `((parts is not null and parts not in ('', '[]', 'null'))
+// parts_len is a stored column, so the check never reads the parts text or its overflow pages.
+const visibleMessageCondition = `(parts_len > 4
   or error is not null or interrupted = 1 or stopped = 1)`
 
 const readSessionRow = (id: string): SessionRow | undefined =>
@@ -631,7 +632,7 @@ export const readChatSessionView = (
               total_tokens, context_breakdown, usage_totals, ttft_ms,
               case when role = 'user' then parts end as parts,
               case when role = 'user' then display end as display,
-              length(parts) as parts_len
+              parts_len
          from messages
         where session_id = ? and finished = 1 and ${visibleMessageCondition}
         order by seq`,
@@ -671,7 +672,7 @@ export const readChatSessionView = (
           .all(sessionId, first.seq) as MessageRow[])
   const candidates = rows.map(messageOf).filter((message) => !isBlank(message))
   const shownStart = pageStartOf(candidates, messageShownSizeOf, chatHistoryPageChars)
-  const messages = candidates.slice(shownStart)
+  const messages = candidates.slice(shownStart).map(wireMessageOf)
 
   return {
     session: sessionOfRow(row, messages),
@@ -710,7 +711,7 @@ export const readChatMessagesBefore = (sessionId: string, beforeSeq: number): Ch
   const id = assertSessionId(sessionId)
   const older = db
     .prepare(
-      `select seq, length(parts) as parts_len
+      `select seq, parts_len
          from messages
         where session_id = ? and finished = 1 and seq < ? and ${visibleMessageCondition}
         order by seq`,
@@ -734,7 +735,7 @@ export const readChatMessagesBefore = (sessionId: string, beforeSeq: number): Ch
   const shownStart = pageStartOf(candidates, messageShownSizeOf, chatHistoryPageChars)
 
   return {
-    messages: candidates.slice(shownStart),
+    messages: candidates.slice(shownStart).map(wireMessageOf),
     hasEarlier: rawStart > 0 || shownStart > 0,
   }
 }

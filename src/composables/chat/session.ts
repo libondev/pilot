@@ -68,6 +68,28 @@ const instances = new Set<ReturnType<typeof createChatSession>>()
  */
 const current = shallowRef<ReturnType<typeof createChatSession> | null>(null)
 
+// Started from the startup route so the read overlaps the page chunk and the app's other reads.
+const prefetched = new Map<string, Promise<ChatSessionState | null>>()
+
+export const prefetchChatSession = (id: string) => {
+  if (!api || prefetched.has(id)) {
+    return
+  }
+
+  const request = api.chat.get(id)
+
+  prefetched.set(id, request)
+  request.catch(() => prefetched.delete(id))
+}
+
+const takePrefetched = (id: string) => {
+  const request = prefetched.get(id)
+
+  prefetched.delete(id)
+
+  return request
+}
+
 export const useCurrentChatSession = () => current
 
 const DRAFT_SAVE_DELAY = 400
@@ -880,7 +902,7 @@ export const createChatSession = () => {
 
       const [next, stored] = await Promise.all([
         // A known draft cannot be a stored conversation, so it needs no read of its own
-        draftContainer ? Promise.resolve(null) : api.chat.get(id),
+        draftContainer ? Promise.resolve(null) : (takePrefetched(id) ?? api.chat.get(id)),
         api.chat.draft(id),
       ])
 

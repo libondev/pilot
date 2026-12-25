@@ -45,8 +45,3 @@ const sectionViews: Record<SettingsSection, Component> = {
     </div>
   </div>
 </template>
-
-<route lang="yaml">
-meta:
-  sidebar: settings
-</route>

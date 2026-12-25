@@ -392,9 +392,18 @@ const rootLocations = computed(() =>
 
 const rootPaths = computed(() => containerRoots.value.map((root) => root.path))
 
+// Waits until the conversation is on screen: its roots decide what the box can offer, and the
+// globals alone would be read once for nothing before the session arrives.
 watch(
-  () => rootLocations.value.map((root) => `${root.connectionId}\0${root.path}`).join('\n'),
-  () => {
+  () =>
+    activeChat.value
+      ? rootLocations.value.map((root) => `${root.connectionId}\0${root.path}`).join('\n')
+      : null,
+  (key) => {
+    if (key === null) {
+      return
+    }
+
     void loadChatCommands(rootLocations.value)
     void loadChatSkills(rootLocations.value)
   },
@@ -1287,9 +1296,15 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
   padding: 0.55rem 0.25rem 0.25rem 0.75rem;
 }
 
-.pxd-mention--editor.pxd-mention--editor.pxd-input--border {
+.chat-composer .pxd-mention--editor.pxd-input--border,
+.chat-composer .pxd-mention--editor.pxd-input--border:hover,
+.chat-composer .pxd-mention--editor.pxd-input--border:focus-within,
+.chat-composer .pxd-mention--editor.pxd-input--border[data-focusing='true'] {
   border: none;
   box-shadow: none;
+}
+
+.pxd-mention--editor.pxd-input--border {
   scrollbar-gutter: stable;
 }
 

@@ -29,12 +29,17 @@ const workspaces = computed<SettingsWorkspace[]>(() => {
     : []
 })
 
-const { rows, loading, refresh } = useAgents(workspaces)
+const ready = computed(() => activeChat.value !== null)
+const { rows, loading, refresh } = useAgents(workspaces, ready)
 
 // Files can be edited outside the app; re-reading on every open keeps yesterday's names away.
 watch(
   () => activeChat.value?.session.id,
-  () => void refresh(),
+  (id, previous) => {
+    if (id && previous) {
+      void refresh()
+    }
+  },
 )
 
 const selectable = computed(() => rows.value.filter((row) => !row.error && !row.shadowedBy))

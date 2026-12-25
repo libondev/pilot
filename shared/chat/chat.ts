@@ -444,7 +444,9 @@ const chatPartSchemas = {
     /** They travel in the transcript because the `tools` list is part of the cached prefix. */
     id: z.string(),
     type: z.literal('tools'),
-    declarations: z.array(z.custom<Tool>()),
+    declarations: z.array(z.custom<Tool>()).optional(),
+    /** Sent to the renderer in place of the declarations: the tokens they occupy. */
+    tokens: z.number().optional(),
   }),
   suggestions: z.looseObject({
     /** Follow-ups for a finished reply; written after the run, never replayed to the model. */
@@ -589,10 +591,10 @@ export type ChatMessagePage = {
 }
 
 /** How much of the tail of a conversation opens at once, before older pages are asked for. */
-export const chatHistoryPageChars = 100_000
+export const chatHistoryPageChars = 50_000
 
 /** Raw payload one page may still carry: folded tool output is large in bytes but small on screen. */
-export const chatHistoryPageRawChars = 1_000_000
+export const chatHistoryPageRawChars = 500_000
 
 /** A picture part keeps only its id, so its raw size misses the space its thumbnail takes. */
 export const imagePartChars = 2048

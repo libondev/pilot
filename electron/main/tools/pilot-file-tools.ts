@@ -5,8 +5,8 @@ import type {
   ReadOperations,
   WriteOperations,
 } from '@earendil-works/pi-coding-agent'
-import { createEditTool, createReadTool, createWriteTool } from '@earendil-works/pi-coding-agent'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { createEditTool, createReadTool, createWriteTool } from '../pi-sdk.js'
 import {
   editsOf,
   fuzzyMatchNote,

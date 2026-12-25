@@ -6,7 +6,7 @@ import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 
 /** The agents a set of workspaces can see: its own `.agents/agents`, then the user's, then the build's. */
-export const useAgents = (workspaces: Ref<SettingsWorkspace[]>) => {
+export const useAgents = (workspaces: Ref<SettingsWorkspace[]>, enabled?: Ref<boolean>) => {
   const rows = shallowRef<AgentRow[]>([])
   const loading = shallowRef(true)
   const error = shallowRef('')
@@ -42,14 +42,28 @@ export const useAgents = (workspaces: Ref<SettingsWorkspace[]>) => {
 
   // The list is keyed by what the answer depends on, so a workspace switch is a reload, not a cache
   const key = () =>
-    workspaces.value
-      .map((entry) => `${entry.id}:${entry.roots.join(',')}`)
-      .sort()
-      .join('|')
+    enabled && !enabled.value
+      ? null
+      : workspaces.value
+          .map((entry) => `${entry.id}:${entry.roots.join(',')}`)
+          .sort()
+          .join('|')
 
-  watch(key, () => void refresh(), { immediate: true })
+  watch(
+    key,
+    (value) => {
+      if (value !== null) {
+        void refresh()
+      }
+    },
+    { immediate: true },
+  )
 
-  const release = api?.agents.onChange(() => void refresh())
+  const release = api?.agents.onChange(() => {
+    if (!enabled || enabled.value) {
+      void refresh()
+    }
+  })
 
   onScopeDispose(() => release?.())
 

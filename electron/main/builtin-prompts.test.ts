@@ -1,7 +1,7 @@
-import { loadSkills, parseFrontmatter } from '@earendil-works/pi-coding-agent'
 import { readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
+import { loadSkills, parseFrontmatter } from './pi-sdk.js'
 
 const root = process.cwd()
 const commandsDir = join(root, 'resources', 'builtin', 'commands')

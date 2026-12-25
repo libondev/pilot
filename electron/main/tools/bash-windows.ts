@@ -1,10 +1,6 @@
-import type { BashToolOptions } from '@earendil-works/pi-coding-agent'
-import {
-  getShellConfig,
-  SHELL_COMMAND_ENV_VAR,
-  type ShellConfig,
-} from '@earendil-works/pi-coding-agent'
+import type { BashToolOptions, ShellConfig } from '@earendil-works/pi-coding-agent'
 import { isWindows } from '../../../shared/platform.js'
+import { getShellConfig, SHELL_COMMAND_ENV_VAR } from '../pi-sdk.js'
 import { withSystemProxy } from './proxy-env.js'
 
 /**

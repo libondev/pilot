@@ -171,6 +171,18 @@ installApplicationMenu()
 let contextMenuText: ContextMenuText = { cut: 'Cut', copy: 'Copy', paste: 'Paste' }
 
 let win: BrowserWindow | null = null
+let mcpStarted = false
+
+// Spawning stdio servers competes for the event loop with the window's first render, so it starts
+// once that frame is on screen.
+const startMcpOnce = () => {
+  if (mcpStarted) {
+    return
+  }
+
+  mcpStarted = true
+  setTimeout(startMcpServers, 0)
+}
 
 const preload = path.join(__dirname, '../preload/index.mjs')
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
@@ -396,7 +408,10 @@ async function createWindow() {
   const mainWindow = new BrowserWindow(options)
   win = mainWindow
 
-  mainWindow.once('ready-to-show', () => mainWindow.show())
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show()
+    startMcpOnce()
+  })
 
   // Captured before the window goes: a closed window must not keep a conversation marked as watched
   const windowId = mainWindow.webContents.id
@@ -554,10 +569,6 @@ void app.whenReady().then(async () => {
   registerChatSessions()
 
   await createWindow()
-
-  // Only once everything built in is up: spawning stdio servers competes for the same event loop, and
-  // a slow or broken server must never delay the window or a tool that ships with the app
-  setTimeout(startMcpServers, 0)
 
   // Snapshot retention: once the window is up, then every few hours, so a window left running for
   // days cannot grow the snapshots past the cap

@@ -3,12 +3,7 @@ import type { WorkspaceBackend } from '../workspace/types.js'
 import type { PilotWriteOperations } from './pilot-file-tools.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { EditOperations, ReadOperations } from '@earendil-works/pi-coding-agent'
-import {
-  createLsTool,
-  DEFAULT_MAX_BYTES,
-  formatSize,
-  truncateHead,
-} from '@earendil-works/pi-coding-agent'
+import { createLsTool, DEFAULT_MAX_BYTES, formatSize, truncateHead } from '../pi-sdk.js'
 import { RemoteError } from '../workspace/protocol.js'
 import {
   createPilotEditTool,

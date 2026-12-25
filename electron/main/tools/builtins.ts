@@ -2,10 +2,10 @@ import type { ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import type { ToolHost, ToolModule } from './types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
-import { createBashTool, createGrepTool, createLsTool } from '@earendil-works/pi-coding-agent'
 import { dirname } from 'node:path'
 import { isRecord } from '../../../shared/core/guards.js'
 import { localConnectionId } from '../../../shared/workspace/connections.js'
+import { createBashTool, createGrepTool, createLsTool } from '../pi-sdk.js'
 import { workspaceBackend } from '../workspace/registry.js'
 import { withBackgroundMode } from './bash-background.js'
 import { bashToolOptions } from './bash-windows.js'
@@ -45,7 +45,13 @@ type BuiltinDefinition = {
 
 const definitions: BuiltinDefinition[] = [
   // Locked: every other file tool assumes the model has read what it is about to change
-  { name: 'read', create: createPilotReadTool, locked: true, replay: 'safe', concurrencySafe: true },
+  {
+    name: 'read',
+    create: createPilotReadTool,
+    locked: true,
+    replay: 'safe',
+    concurrencySafe: true,
+  },
   {
     name: 'bash',
     create: createBashTool,
@@ -246,7 +252,9 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
           : null) ?? definition.create(host.cwd)
     }
 
-    const prepared = withPreparedArguments(withResolvedPath(tool, definition.name, host, connectionId))
+    const prepared = withPreparedArguments(
+      withResolvedPath(tool, definition.name, host, connectionId),
+    )
 
     return definition.concurrencySafe === true
       ? ({ ...prepared, concurrencySafe: true } as typeof prepared)

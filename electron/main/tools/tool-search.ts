@@ -1,7 +1,7 @@
 import type { ToolModule } from './types.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { Tool } from '@earendil-works/pi-ai'
-import { createToolSearchExtension } from '@earendil-works/pi-coding-agent'
+import { createToolSearchExtension } from '../pi-sdk.js'
 
 /**
  * pi's `tool_search`, adapted to our registry: the extension factory gets a stub that speaks our load

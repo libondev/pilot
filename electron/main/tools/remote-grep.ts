@@ -2,16 +2,16 @@ import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import type { ProcessHandle } from '../workspace/types.js'
 import type { RemoteToolContext } from './remote-file-tools.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
+import { posix as pathPosix } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
+import { messageOf } from '../../../shared/core/guards.js'
 import {
   createGrepTool,
   DEFAULT_MAX_BYTES,
   formatSize,
   truncateHead,
   truncateLine,
-} from '@earendil-works/pi-coding-agent'
-import { posix as pathPosix } from 'node:path'
-import { StringDecoder } from 'node:string_decoder'
-import { messageOf } from '../../../shared/core/guards.js'
+} from '../pi-sdk.js'
 import { RemoteError } from '../workspace/protocol.js'
 import { shellQuote } from '../workspace/transports/helper-install.js'
 

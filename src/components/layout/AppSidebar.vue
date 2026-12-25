@@ -66,6 +66,7 @@ import {
   wslDistros,
 } from '../../composables/use-connections.js'
 import { useFileDrop } from '../../composables/use-file-drop.js'
+import { whenIdle } from '../../composables/when-idle.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
@@ -167,7 +168,7 @@ const addContainer = async (kind: 'folder' | 'workspace') => {
 const { remoteWorkspaceTitle } = useConnectionDisplay()
 
 onMounted(() => {
-  void loadWslDistros()
+  whenIdle(() => void loadWslDistros())
 })
 
 const addOptions = computed<ListOptionEntry[]>(() => {

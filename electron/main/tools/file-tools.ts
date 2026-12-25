@@ -1,7 +1,6 @@
 import type { PilotWriteOperations } from './pilot-file-tools.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { EditOperations, ReadOperations } from '@earendil-works/pi-coding-agent'
-import { detectSupportedImageMimeTypeFromFile } from '@earendil-works/pi-coding-agent'
 import { constants } from 'node:fs'
 import {
   access as fsAccess,
@@ -10,6 +9,7 @@ import {
   readFile as fsReadFile,
   writeFile as fsWriteFile,
 } from 'node:fs/promises'
+import { detectSupportedImageMimeTypeFromFile } from '../pi-sdk.js'
 import {
   createPilotEditTool as createGuardedEditTool,
   createPilotReadTool as createGuardedReadTool,
