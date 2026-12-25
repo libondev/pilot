@@ -49,6 +49,10 @@ const toggle = () => {
   }
 }
 
+const expand = () => {
+  expanded.value = true
+}
+
 watch(
   () => props.text,
   () => {
@@ -63,9 +67,10 @@ onMounted(measure)
 </script>
 
 <template>
-  <div v-if="text" class="chat-prompt-text flex min-w-0 flex-col">
+  <div v-if="text" class="chat-prompt-text flex min-w-0 flex-col" @chat-find-reveal="expand">
     <div
       ref="clipRef"
+      data-chat-find-body
       class="min-w-0 overflow-hidden"
       :class="{
         'max-h-24': !expanded,

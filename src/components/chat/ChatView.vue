@@ -16,8 +16,10 @@ import type {
   VirtualListScrollSource,
   VirtualListScrollToOptions,
 } from 'pxd'
+import { useHotkey } from '@tanstack/vue-hotkeys'
 import { useDelayChange } from 'pxd/composables/use-delay-change'
 import { useMessage } from 'pxd/composables/use-message'
+import { useResizeObserver } from 'pxd/composables/use-resize-observer'
 import { isNil } from 'pxd/utils/is'
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -46,6 +48,7 @@ import {
   sessionById,
 } from '../../composables/chat/state.js'
 import { useChatDrop } from '../../composables/chat/use-chat-drop.js'
+import { useChatFind } from '../../composables/chat/use-chat-find.js'
 import { useReplyActions } from '../../composables/chat/use-reply-actions.js'
 import { appSettings } from '../../composables/use-app-settings.js'
 import { useConnectionDisplay } from '../../composables/use-connection-display.js'
@@ -56,6 +59,7 @@ import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import ChatComposer from './ChatComposer.vue'
 import ChatFileChanges from './ChatFileChanges.vue'
+import ChatFindBar from './ChatFindBar.vue'
 import ChatImageChips from './ChatImageChips.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 import ChatPromptMessage from './ChatPromptMessage.vue'
@@ -808,6 +812,15 @@ const rewind = async (item: ChatMessage) => {
 
 let stopEarlierTracking: (() => void) | undefined
 
+const earlierContent = shallowRef<HTMLElement>()
+let earlierContentResized: (() => void) | undefined
+
+// Shares pxd's pooled native observer instead of creating another instance for each page load.
+useResizeObserver(
+  () => earlierContent.value,
+  () => earlierContentResized?.(),
+)
+
 const scrollContainer = () => {
   const root = bubbleGroupRef.value?.$el as HTMLElement | undefined
 
@@ -837,7 +850,6 @@ const loadEarlierOnce = async () => {
   const abort = new AbortController()
 
   let stopped = false
-  let observer: ResizeObserver | undefined
   let quietTimer: ReturnType<typeof setTimeout> | undefined
   let maxTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -849,7 +861,8 @@ const loadEarlierOnce = async () => {
     stopped = true
     clearTimeout(quietTimer)
     clearTimeout(maxTimer)
-    observer?.disconnect()
+    earlierContentResized = undefined
+    earlierContent.value = undefined
     abort.abort()
 
     if (stopEarlierTracking === stop) {
@@ -944,15 +957,15 @@ const loadEarlierOnce = async () => {
 
     settle()
 
-    if (content && typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => {
+    if (content) {
+      earlierContentResized = () => {
         settle()
 
         if (!stopped) {
           quiet()
         }
-      })
-      observer.observe(content)
+      }
+      earlierContent.value = content
     }
 
     quiet()
@@ -975,11 +988,119 @@ const loadEarlier = () => {
   return earlierLoad
 }
 
+const earlierAutoloadDistance = 160
+let stopEarlierAutoload: (() => void) | undefined
+
+/** Approaching the top with an upward user scroll fetches the previous page without a click. */
+const bindEarlierAutoload = () => {
+  stopEarlierAutoload?.()
+  stopEarlierAutoload = undefined
+
+  if (isDraft.value) {
+    return
+  }
+
+  const container = scrollContainer()
+
+  if (!container) {
+    return
+  }
+
+  const abort = new AbortController()
+  const { signal } = abort
+  let intentUntil = 0
+  let draggingScrollbar = false
+
+  const markIntent = () => {
+    intentUntil = performance.now() + 800
+  }
+
+  const onScroll = () => {
+    if (container.scrollTop > earlierAutoloadDistance) {
+      return
+    }
+
+    if (!draggingScrollbar && performance.now() > intentUntil) {
+      return
+    }
+
+    if (!hasEarlier.value || chatLoadingEarlier.value || earlierLoad) {
+      return
+    }
+
+    markIntent()
+    void loadEarlier()
+  }
+
+  container.addEventListener('scroll', onScroll, { passive: true, signal })
+  container.addEventListener('wheel', markIntent, { passive: true, signal })
+  container.addEventListener('touchmove', markIntent, { passive: true, signal })
+  container.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.target === container) {
+        draggingScrollbar = true
+      }
+    },
+    { signal },
+  )
+  window.addEventListener('pointerup', () => (draggingScrollbar = false), { signal })
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      const target = event.target
+      const editable =
+        target instanceof HTMLElement &&
+        (target.isContentEditable || editableTags.includes(target.tagName))
+
+      if (scrollKeys.includes(event.key) && !editable) {
+        markIntent()
+      }
+    },
+    { signal },
+  )
+
+  stopEarlierAutoload = () => abort.abort()
+}
+
 const focusComposer = () => composerRef.value?.focus()
+
+const findBarRef = shallowRef<InstanceType<typeof ChatFindBar>>()
+
+const chatFind = useChatFind({
+  scrollContainer,
+  hasEarlier: () => hasEarlier.value,
+  loadEarlier,
+  beforeScroll: () => stopEarlierTracking?.(),
+  onCloseFocus: () => {
+    if (!archived.value) {
+      focusComposer()
+    }
+  },
+})
+
+useHotkey(
+  'Mod+F',
+  () => {
+    chatFind.openWithSelection()
+    void nextTick(() => findBarRef.value?.focusInput())
+  },
+  {
+    enabled: () => !isDraft.value,
+    ignoreDefaultPrevented: true,
+  },
+)
+
+watch(isDraft, (draft) => {
+  if (draft) {
+    chatFind.close({ restoreFocus: false })
+  }
+})
 
 watch(
   () => props.sessionId,
   (id) => {
+    chatFind.close({ restoreFocus: false })
     stopEarlierTracking?.()
     bubbleGroupRef.value?.forceStickToBottom()
 
@@ -987,11 +1108,17 @@ watch(
   },
 )
 
+watch([isDraft, () => activeChat.value?.session.id], () => bindEarlierAutoload(), { flush: 'post' })
+
 onMounted(() => {
+  bindEarlierAutoload()
   void open(props.sessionId).then(focusComposer)
 })
 
-onBeforeUnmount(() => stopEarlierTracking?.())
+onBeforeUnmount(() => {
+  stopEarlierTracking?.()
+  stopEarlierAutoload?.()
+})
 </script>
 
 <template>
@@ -1004,6 +1131,20 @@ onBeforeUnmount(() => stopEarlierTracking?.())
   >
     <div class="relative flex-1 min-h-0 overflow-hidden">
       <ChatTocRail :data="tocData" :source="scrollSource" />
+
+      <ChatFindBar
+        ref="findBarRef"
+        v-model:query="chatFind.query.value"
+        v-model:case-sensitive="chatFind.caseSensitive.value"
+        :open="chatFind.open.value"
+        :match-count="chatFind.matchCount.value"
+        :active-index="chatFind.activeIndex.value"
+        :has-earlier="hasEarlier"
+        :searching-earlier="chatFind.searchingEarlier.value"
+        @next="chatFind.next"
+        @prev="chatFind.prev"
+        @close="chatFind.close()"
+      />
 
       <PAlert v-if="draftWithoutModel" variant="warning" class="mx-2 mbs-2">
         {{ t('chat.noModels') }}
@@ -1153,20 +1294,23 @@ onBeforeUnmount(() => stopEarlierTracking?.())
                 <template v-if="segment.last">
                   <div
                     v-if="stoppedText(item)"
-                    class="h-5 leading-5 text-xs text-foreground-secondary not-first:mbs-1"
+                    class="h-5 flex items-center gap-1.5 text-sm text-foreground-secondary not-first:mbs-1"
                   >
+                    <ITablerInfoCircle class="text-sm" />
                     {{ stoppedText(item) }}
                   </div>
                   <div
                     v-else-if="failedText(item)"
-                    class="h-5 leading-5 text-xs text-red-900 not-first:mbs-1"
+                    class="h-5 flex items-center gap-1.5 text-sm text-red-900 not-first:mbs-1"
                   >
+                    <ITablerAlertTriangle class="text-sm" />
                     {{ failedText(item) }}
                   </div>
                   <div
                     v-else-if="interruptedText(item)"
-                    class="h-5 leading-5 text-xs text-amber-900 not-first:mbs-1"
+                    class="h-5 flex items-center gap-1.5 text-sm text-amber-900 not-first:mbs-1"
                   >
+                    <ITablerInfoOctagon class="text-sm" />
                     {{ interruptedText(item) }}
                   </div>
 
@@ -1476,5 +1620,15 @@ onBeforeUnmount(() => stopEarlierTracking?.())
   display: inline-block;
   margin-inline-start: 2px;
   margin-inline-end: 6px;
+}
+
+::highlight(chat-find) {
+  background-color: color-mix(in oklab, var(--color-amber-700) 35%, transparent);
+  color: var(--color-foreground);
+}
+
+::highlight(chat-find-active) {
+  background-color: var(--color-amber-700);
+  color: #171717;
 }
 </style>

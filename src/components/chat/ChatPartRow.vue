@@ -270,5 +270,6 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
     v-else-if="part.type === 'text'"
     :value="part.displayText ?? part.text"
     :streaming="live"
+    searchable
   />
 </template>

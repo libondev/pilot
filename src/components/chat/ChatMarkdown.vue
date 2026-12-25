@@ -7,7 +7,12 @@ import { provideMarkdownStreaming } from '../../contexts/markdown.js'
 import { markdownComponents } from './markdown/index.js'
 import { markdownPlugins } from './markdown/options.js'
 
-const props = defineProps<{ value: string; streaming?: boolean; compact?: boolean }>()
+const props = defineProps<{
+  value: string
+  streaming?: boolean
+  compact?: boolean
+  searchable?: boolean
+}>()
 
 provideMarkdownStreaming(computed(() => props.streaming === true))
 
@@ -24,6 +29,7 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
     <Markdown
       class="chat-markdown"
       :class="{ 'chat-markdown--compact': compact }"
+      :data-chat-find-body="searchable ? '' : undefined"
       :value="shown"
       :streaming="streaming"
       :effects="effects"
@@ -32,7 +38,12 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
     />
 
     <template #fallback>
-      <span v-if="streaming" class="whitespace-pre-wrap">{{ shown }}</span>
+      <span
+        v-if="streaming"
+        class="whitespace-pre-wrap"
+        :data-chat-find-body="searchable ? '' : undefined"
+        >{{ shown }}</span
+      >
     </template>
   </Suspense>
 </template>
@@ -65,440 +76,469 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
   }
 }
 
-.chat-markdown
-  *:not(
-    :where(
-      .not-typeset,
-      [data-not-typeset],
-      .not-typeset *,
-      [data-not-typeset] *,
-      .chat-markdown [data-slot],
-      .chat-markdown [data-slot] *,
-      .pxd-code-block,
-      .pxd-code-block *
-    )
-  ) {
-  &:where(p) {
-    margin-block-start: var(--typeset-flow);
-    margin-block-end: 0;
-  }
-
-  &:where(h1, h2, h3, h4, h5, h6) {
-    color: var(--color-foreground, currentColor);
-    font-family: var(--typeset-font-heading);
-    font-weight: 600;
-    margin-block-end: 0;
-  }
-
-  &:where(h4, h5, h6) {
-    line-height: 1.5;
-  }
-
-  &:where(h1) {
-    font-size: 1.75em;
-    line-height: 1.3;
-    margin-block-start: var(--typeset-flow);
-  }
-
-  &:where(h2) {
-    font-size: 1.25em;
-    line-height: 1.4;
-    margin-block-start: calc(var(--typeset-flow) * 1.4);
-  }
-
-  &:where(h3) {
-    font-size: 1.125em;
-    line-height: 1.45;
-    margin-block-start: var(--typeset-flow);
-  }
-
-  &:where(h4) {
-    font-size: 1em;
-    margin-block-start: var(--typeset-flow);
-  }
-
-  &:where(h5) {
-    font-size: 0.875em;
-    margin-block-start: calc(var(--typeset-flow) / 0.875);
-  }
-
-  &:where(h6) {
-    font-size: 0.8125em;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    margin-block-start: calc(var(--typeset-flow) / 0.8125);
-  }
-
-  &:where(h5, h6, del, s, dd, figcaption, caption, .footnotes, [data-footnotes]) {
-    color: var(--color-foreground-secondary);
-  }
-
-  &:where([id]) {
-    scroll-margin-block-start: var(--typeset-flow);
-  }
-
-  &:where(h1 + *, h2 + *, h3 + *, h4 + *, h5 + *, h6 + *) {
-    margin-block-start: 1em;
-  }
-
-  &:where(
-    ul,
-    ol,
-    details,
-    dl,
-    blockquote,
-    hr + h1,
-    hr + h2,
-    hr + h3,
-    hr + h4,
-    math[display='block'],
-    img,
-    video,
-    figure,
-    table
-  ) {
-    margin-block-start: var(--typeset-flow);
-    margin-block-end: 0;
-  }
-
-  &:where(:is(h1, h2, h3, h4) :is(code)) {
-    font-size: 0.9em;
-  }
-
-  &:where(a) {
-    color: var(--color-blue-900);
-    font-weight: 500;
-    text-decoration-line: underline;
-    text-decoration-color: color-mix(in oklab, currentColor 30%, transparent);
-  }
-
-  &:where(a:hover) {
-    text-decoration-color: currentColor;
-  }
-
-  &:where(a:focus-visible) {
-    outline: 2px solid var(--color-ring, currentColor);
-    outline-offset: 2px;
-    border-radius: 0.125em;
-  }
-
-  &:where(:is(h1, h2, h3, h4, h5, h6) :is(a)) {
-    font-weight: inherit;
-  }
-
-  &:where(strong, b) {
-    font-weight: 600;
-  }
-
-  &:where(h5, h6, sup a, summary, kbd, dt, thead th, tbody th, tfoot th) {
-    font-weight: 500;
-  }
-
-  &:where(mark) {
-    background-color: color-mix(in oklab, oklch(0.86 0.17 95) 40%, transparent);
-    color: inherit;
-    padding: 0.05em 0.15em;
-    border-radius: 0.2em;
-  }
-
-  &:where(abbr[title]) {
-    text-decoration-line: underline;
-    text-decoration-style: dotted;
-    text-underline-offset: 0.2em;
-    cursor: help;
-  }
-
-  &:where(del, s) {
-    text-decoration-line: line-through;
-  }
-
-  &:where(sup, sub) {
-    font-size: 0.75em;
-    line-height: 0;
-    position: relative;
-    vertical-align: baseline;
-  }
-
-  &:where(sup) {
-    top: -0.5em;
-  }
-
-  &:where(sub) {
-    bottom: -0.25em;
-  }
-
-  &:where(sup a) {
-    text-decoration-line: none;
-  }
-
-  &:where(ul) {
-    list-style-type: disc;
-  }
-
-  &:where(ol) {
-    list-style-type: decimal;
-  }
-
-  &:where(ul ul) {
-    list-style-type: circle;
-  }
-
-  &:where(ul ul ul) {
-    list-style-type: square;
-  }
-
-  &:where(ol[type='a' i]) {
-    list-style-type: lower-alpha;
-  }
-
-  &:where(ol[type='i' i]) {
-    list-style-type: lower-roman;
-  }
-
-  &:where(ol[type='A' s]) {
-    list-style-type: upper-alpha;
-  }
-
-  &:where(ol[type='I' s]) {
-    list-style-type: upper-roman;
-  }
-
-  &:where(ul, ol) {
-    padding-inline-start: 1.5em;
-  }
-
-  &:where(li) {
-    margin-block-start: 0.5em;
-    padding-inline-start: 0.4em;
-  }
-
-  &:where(li > p, li > ul, li > ol, li > blockquote, li > table, li > figure) {
-    margin-block-start: 0.5em;
-  }
-
-  &:where(ul > li, ol > li, summary)::marker {
-    color: var(--color-foreground-secondary);
-  }
-
-  &:where(ul.contains-task-list) {
-    list-style-type: none;
-    padding-inline-start: 0.25em;
-  }
-
-  &:where(li.task-list-item > input[type='checkbox']) {
-    margin-inline-end: 0.5em;
-    vertical-align: -0.1em;
-    accent-color: var(--color-primary, currentColor);
-  }
-
-  &:where(summary) {
-    cursor: pointer;
-  }
-
-  &:where(kbd, :not(pre) > code) {
-    font-size: 0.85em;
-    border-radius: min(calc(var(--radius, 0.5em) * 0.6), 0.35em);
-  }
-
-  &:where(kbd) {
-    font-family: inherit;
-    border: 1px solid var(--color-border);
-    border-block-end-width: 2px;
-    padding: 0.0625em 0.35em;
-  }
-
-  &:where(dt) {
-    margin-block-start: 1em;
-  }
-
-  &:where(dt + dt) {
-    margin-block-start: 0.25em;
-  }
-
-  &:where(dd) {
-    margin-block-start: 0.25em;
-    margin-inline-start: 0;
-    padding-inline-start: 1em;
-  }
-
-  &:where(:not(pre) > code, pre) {
-    background-color: var(--color-muted, color-mix(in oklab, currentColor 8%, transparent));
-    font-family: var(--typeset-font-mono);
-  }
-
-  &:where(:not(pre) > code) {
-    font-weight: 400;
-    vertical-align: 1px;
-    padding: 0.125em 0.3em;
-  }
-
-  &:where(pre) {
-    font-size: 0.875em;
-    line-height: 1.5;
-    tab-size: 2;
-    direction: ltr;
-    border-radius: var(--radius, 0.5em);
-    padding: 0.75em 1em;
-    overflow-x: auto;
-    margin-block-start: calc(var(--typeset-flow) / 0.875);
-    margin-block-end: 0;
-  }
-
-  &:where(pre code) {
-    background-color: transparent;
-    font-family: inherit;
-    font-size: inherit;
-    font-weight: inherit;
-    padding: 0;
-    border-radius: 0;
-  }
-
-  &:where(blockquote) {
-    border-inline-start: 2px solid var(--color-border);
-    padding-inline-start: 1em;
-    margin-inline: 0;
-  }
-
-  &:where(hr) {
-    border: 0;
-    border-block-start: 1px solid var(--color-border);
-    margin-block-start: calc(var(--typeset-flow) * 2.4);
-    margin-block-end: 0;
-  }
-
-  &:where(.footnotes, [data-footnotes]) {
-    margin-block-start: calc(var(--typeset-flow) * 2);
-    border-block-start: 1px solid var(--color-border);
-    padding-block-start: var(--typeset-flow);
-    font-size: 0.875em;
-  }
-
-  &:where(math[display='block']) {
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding-block: 0.25em;
-  }
-
-  &:where(img, video) {
-    border-radius: var(--radius, 0.5em);
-    max-width: 100%;
-    height: auto;
-  }
-
-  &:where(p img) {
-    margin-block-start: 0;
-  }
-
-  &:where(figure) {
-    margin-inline: 0;
-  }
-
-  &:where(figcaption, caption) {
-    font-size: 0.875em;
-    text-align: center;
-    margin-block-start: calc(0.75em / 0.875);
-  }
-
-  &:where(caption) {
-    caption-side: bottom;
-  }
-
-  &:where(table) {
-    max-width: 100%;
-    font-size: 1em;
-    line-height: 1.5;
-    font-variant-numeric: tabular-nums;
-    border-collapse: separate;
-    border-spacing: 0;
-    border-block-end: 1px solid var(--color-border);
-  }
-
-  &:where(.typeset-scroll) {
-    overflow-x: auto;
-    margin-block-start: var(--typeset-flow);
-  }
-
-  &:where(.typeset-scroll > *) {
-    margin-block-start: 0;
-  }
-
-  &:where(.typeset-scroll table) {
-    width: max-content;
-    max-width: none;
-  }
-
-  &:where(thead th) {
-    text-align: start;
-    white-space: nowrap;
-    padding: 0.65em 1em;
-  }
-
-  &:where(:is(tbody, tfoot) :is(td, th)) {
-    padding: 0.75em 1em;
-    text-align: start;
-    vertical-align: top;
-    border-block-start: 1px solid var(--color-border);
-  }
-
-  &:where(th:first-child, td:first-child) {
-    padding-inline-start: 0;
-  }
-
-  &:where(th[align='center'], td[align='center']) {
-    text-align: center;
-  }
-
-  &:where(th[align='right'], td[align='right']) {
-    text-align: end;
-  }
-
-  &:where(li > pre) {
-    margin-block-start: calc(0.5em / 0.875);
-  }
-
-  @media print {
-    &:where(pre, table, blockquote, figure) {
-      break-inside: avoid;
-    }
-
-    &:where(h1, h2, h3, h4) {
-      break-after: avoid;
-    }
-  }
-
-  @media (forced-colors: active) {
-    &:where(:not(pre) > code) {
-      border: 1px solid;
-    }
-  }
+.chat-markdown p {
+  margin-block-start: var(--typeset-flow);
+  margin-block-end: 0;
 }
 
-.chat-markdown
-  > :where([data-slot]):not(
-    :where(.not-typeset, [data-not-typeset], .not-typeset *, [data-not-typeset] *)
-  ) {
+.chat-markdown h1,
+.chat-markdown h2,
+.chat-markdown h3,
+.chat-markdown h4,
+.chat-markdown h5,
+.chat-markdown h6 {
+  color: var(--color-foreground, currentColor);
+  font-family: var(--typeset-font-heading);
+  font-weight: 600;
+  margin-block-end: 0;
+}
+
+.chat-markdown h4,
+.chat-markdown h5,
+.chat-markdown h6 {
+  line-height: 1.5;
+}
+
+.chat-markdown h1 {
+  font-size: 1.75em;
+  line-height: 1.3;
   margin-block-start: var(--typeset-flow);
 }
 
-.chat-markdown
-  > :where(:first-child):not(
-    :where(.not-typeset, [data-not-typeset], .not-typeset *, [data-not-typeset] *)
-  ),
-.chat-markdown
-  > :where(:first-child)
-  > :where(:first-child):not(
-    :where(.not-typeset, [data-not-typeset], .not-typeset *, [data-not-typeset] *)
-  ),
-.chat-markdown
-  :where(
-    li > :first-child,
-    blockquote > :first-child,
-    td > :first-child,
-    th > :first-child,
-    dd > :first-child,
-    figure > :first-child,
-    figure > picture > img
-  ):not(:where(.not-typeset, [data-not-typeset], .not-typeset *, [data-not-typeset] *)) {
+.chat-markdown h2 {
+  font-size: 1.25em;
+  line-height: 1.4;
+  margin-block-start: calc(var(--typeset-flow) * 1.4);
+}
+
+.chat-markdown h3 {
+  font-size: 1.125em;
+  line-height: 1.45;
+  margin-block-start: var(--typeset-flow);
+}
+
+.chat-markdown h4 {
+  font-size: 1em;
+  margin-block-start: var(--typeset-flow);
+}
+
+.chat-markdown h5 {
+  font-size: 0.875em;
+  margin-block-start: calc(var(--typeset-flow) / 0.875);
+}
+
+.chat-markdown h6 {
+  font-size: 0.8125em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-block-start: calc(var(--typeset-flow) / 0.8125);
+}
+
+.chat-markdown h5,
+.chat-markdown h6,
+.chat-markdown del,
+.chat-markdown s,
+.chat-markdown dd,
+.chat-markdown figcaption,
+.chat-markdown caption,
+.chat-markdown .footnotes,
+.chat-markdown [data-footnotes] {
+  color: var(--color-foreground-secondary);
+}
+
+.chat-markdown [id] {
+  scroll-margin-block-start: var(--typeset-flow);
+}
+
+.chat-markdown h1 + *,
+.chat-markdown h2 + *,
+.chat-markdown h3 + *,
+.chat-markdown h4 + *,
+.chat-markdown h5 + *,
+.chat-markdown h6 + * {
+  margin-block-start: 1em;
+}
+
+.chat-markdown ul,
+.chat-markdown ol,
+.chat-markdown details,
+.chat-markdown dl,
+.chat-markdown blockquote,
+.chat-markdown hr + h1,
+.chat-markdown hr + h2,
+.chat-markdown hr + h3,
+.chat-markdown hr + h4,
+.chat-markdown math[display='block'],
+.chat-markdown img,
+.chat-markdown video,
+.chat-markdown figure,
+.chat-markdown table {
+  margin-block-start: var(--typeset-flow);
+  margin-block-end: 0;
+}
+
+.chat-markdown h1 code,
+.chat-markdown h2 code,
+.chat-markdown h3 code,
+.chat-markdown h4 code {
+  font-size: 0.9em;
+}
+
+.chat-markdown a {
+  color: var(--color-blue-900);
+  font-weight: 500;
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 30%, transparent);
+}
+
+.chat-markdown a:hover {
+  text-decoration-color: currentColor;
+}
+
+.chat-markdown a:focus-visible {
+  outline: 2px solid var(--color-ring, currentColor);
+  outline-offset: 2px;
+  border-radius: 0.125em;
+}
+
+.chat-markdown h1 a,
+.chat-markdown h2 a,
+.chat-markdown h3 a,
+.chat-markdown h4 a,
+.chat-markdown h5 a,
+.chat-markdown h6 a {
+  font-weight: inherit;
+}
+
+.chat-markdown strong,
+.chat-markdown b {
+  font-weight: 600;
+}
+
+.chat-markdown h5,
+.chat-markdown h6,
+.chat-markdown sup a,
+.chat-markdown summary,
+.chat-markdown kbd,
+.chat-markdown dt,
+.chat-markdown thead th,
+.chat-markdown tbody th,
+.chat-markdown tfoot th {
+  font-weight: 500;
+}
+
+.chat-markdown mark {
+  background-color: color-mix(in oklab, oklch(0.86 0.17 95) 40%, transparent);
+  color: inherit;
+  padding: 0.05em 0.15em;
+  border-radius: 0.2em;
+}
+
+.chat-markdown abbr[title] {
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 0.2em;
+  cursor: help;
+}
+
+.chat-markdown del,
+.chat-markdown s {
+  text-decoration-line: line-through;
+}
+
+.chat-markdown sup,
+.chat-markdown sub {
+  font-size: 0.75em;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+}
+
+.chat-markdown sup {
+  top: -0.5em;
+}
+
+.chat-markdown sub {
+  bottom: -0.25em;
+}
+
+.chat-markdown sup a {
+  text-decoration-line: none;
+}
+
+.chat-markdown ul {
+  list-style-type: disc;
+}
+
+.chat-markdown ol {
+  list-style-type: decimal;
+}
+
+.chat-markdown ul ul {
+  list-style-type: circle;
+}
+
+.chat-markdown ul ul ul {
+  list-style-type: square;
+}
+
+.chat-markdown ol[type='a' i] {
+  list-style-type: lower-alpha;
+}
+
+.chat-markdown ol[type='i' i] {
+  list-style-type: lower-roman;
+}
+
+.chat-markdown ol[type='A' s] {
+  list-style-type: upper-alpha;
+}
+
+.chat-markdown ol[type='I' s] {
+  list-style-type: upper-roman;
+}
+
+.chat-markdown ul,
+.chat-markdown ol {
+  padding-inline-start: 1.5em;
+}
+
+.chat-markdown li {
+  margin-block-start: 0.5em;
+  padding-inline-start: 0.4em;
+}
+
+.chat-markdown li > p,
+.chat-markdown li > ul,
+.chat-markdown li > ol,
+.chat-markdown li > blockquote,
+.chat-markdown li > table,
+.chat-markdown li > figure {
+  margin-block-start: 0.5em;
+}
+
+.chat-markdown ul > li::marker,
+.chat-markdown ol > li::marker,
+.chat-markdown summary::marker {
+  color: var(--color-foreground-secondary);
+}
+
+.chat-markdown ul.contains-task-list {
+  list-style-type: none;
+  padding-inline-start: 0.25em;
+}
+
+.chat-markdown li.task-list-item > input[type='checkbox'] {
+  margin-inline-end: 0.5em;
+  vertical-align: -0.1em;
+  accent-color: var(--color-primary, currentColor);
+}
+
+.chat-markdown summary {
+  cursor: pointer;
+}
+
+.chat-markdown kbd,
+.chat-markdown :not(pre) > code:not(.pxd-code-block *) {
+  font-size: 0.85em;
+  border-radius: min(calc(var(--radius, 0.5em) * 0.6), 0.35em);
+}
+
+.chat-markdown kbd {
+  font-family: inherit;
+  border: 1px solid var(--color-border);
+  border-block-end-width: 2px;
+  padding: 0.0625em 0.35em;
+}
+
+.chat-markdown dt {
+  margin-block-start: 1em;
+}
+
+.chat-markdown dt + dt {
+  margin-block-start: 0.25em;
+}
+
+.chat-markdown dd {
+  margin-block-start: 0.25em;
+  margin-inline-start: 0;
+  padding-inline-start: 1em;
+}
+
+.chat-markdown :not(pre) > code:not(.pxd-code-block *),
+.chat-markdown pre:not(.pxd-code-block *) {
+  background-color: var(--color-muted, color-mix(in oklab, currentColor 8%, transparent));
+  font-family: var(--typeset-font-mono);
+}
+
+.chat-markdown :not(pre) > code:not(.pxd-code-block *) {
+  font-weight: 400;
+  vertical-align: 1px;
+  padding: 0.125em 0.3em;
+}
+
+.chat-markdown pre:not(.pxd-code-block *) {
+  font-size: 0.875em;
+  line-height: 1.5;
+  tab-size: 2;
+  direction: ltr;
+  border-radius: var(--radius, 0.5em);
+  padding: 0.75em 1em;
+  overflow-x: auto;
+  margin-block-start: calc(var(--typeset-flow) / 0.875);
+  margin-block-end: 0;
+}
+
+.chat-markdown pre:not(.pxd-code-block *) code {
+  background-color: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  padding: 0;
+  border-radius: 0;
+}
+
+.chat-markdown blockquote {
+  border-inline-start: 2px solid var(--color-border);
+  padding-inline-start: 1em;
+  margin-inline: 0;
+}
+
+.chat-markdown hr {
+  border: 0;
+  border-block-start: 1px solid var(--color-border);
+  margin-block-start: calc(var(--typeset-flow) * 2.4);
+  margin-block-end: 0;
+}
+
+.chat-markdown .footnotes,
+.chat-markdown [data-footnotes] {
+  margin-block-start: calc(var(--typeset-flow) * 2);
+  border-block-start: 1px solid var(--color-border);
+  padding-block-start: var(--typeset-flow);
+  font-size: 0.875em;
+}
+
+.chat-markdown math[display='block'] {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.25em;
+}
+
+.chat-markdown img,
+.chat-markdown video {
+  border-radius: var(--radius, 0.5em);
+  max-width: 100%;
+  height: auto;
+}
+
+.chat-markdown p img {
+  margin-block-start: 0;
+}
+
+.chat-markdown figure {
+  margin-inline: 0;
+}
+
+.chat-markdown figcaption,
+.chat-markdown caption {
+  font-size: 0.875em;
+  text-align: center;
+  margin-block-start: calc(0.75em / 0.875);
+}
+
+.chat-markdown caption {
+  caption-side: bottom;
+}
+
+.chat-markdown table {
+  max-width: 100%;
+  font-size: 1em;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-block-end: 1px solid var(--color-border);
+}
+
+.chat-markdown .typeset-scroll {
+  overflow-x: auto;
+  margin-block-start: var(--typeset-flow);
+}
+
+.chat-markdown .typeset-scroll > * {
+  margin-block-start: 0;
+}
+
+.chat-markdown .typeset-scroll table {
+  width: max-content;
+  max-width: none;
+}
+
+.chat-markdown thead th {
+  text-align: start;
+  white-space: nowrap;
+  padding: 0.65em 1em;
+}
+
+.chat-markdown tbody :is(td, th),
+.chat-markdown tfoot :is(td, th) {
+  padding: 0.75em 1em;
+  text-align: start;
+  vertical-align: top;
+  border-block-start: 1px solid var(--color-border);
+}
+
+.chat-markdown th:first-child,
+.chat-markdown td:first-child {
+  padding-inline-start: 0;
+}
+
+.chat-markdown th[align='center'],
+.chat-markdown td[align='center'] {
+  text-align: center;
+}
+
+.chat-markdown th[align='right'],
+.chat-markdown td[align='right'] {
+  text-align: end;
+}
+
+.chat-markdown li > pre:not(.pxd-code-block *) {
+  margin-block-start: calc(0.5em / 0.875);
+}
+
+@media print {
+  .chat-markdown pre:not(.pxd-code-block *),
+  .chat-markdown table,
+  .chat-markdown blockquote,
+  .chat-markdown figure {
+    break-inside: avoid;
+  }
+
+  .chat-markdown h1,
+  .chat-markdown h2,
+  .chat-markdown h3,
+  .chat-markdown h4 {
+    break-after: avoid;
+  }
+}
+
+@media (forced-colors: active) {
+  .chat-markdown :not(pre) > code:not(.pxd-code-block *) {
+    border: 1px solid;
+  }
+}
+
+.chat-markdown > :first-child,
+.chat-markdown > :first-child > :first-child,
+.chat-markdown li > :first-child,
+.chat-markdown blockquote > :first-child,
+.chat-markdown td > :first-child,
+.chat-markdown th > :first-child,
+.chat-markdown dd > :first-child,
+.chat-markdown figure > :first-child,
+.chat-markdown figure > picture > img {
   margin-block-start: 0;
 }
 </style>
