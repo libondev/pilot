@@ -301,6 +301,7 @@ const chatNestedCallSchema = z.object({
   args: z.string(),
   status: z.enum(['running', 'ok', 'error', 'denied', 'cancelled']),
   durationMs: z.number().optional(),
+  subject: z.record(z.string(), z.unknown()).optional(),
 })
 
 export type ChatNestedCall = z.infer<typeof chatNestedCallSchema>

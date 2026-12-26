@@ -399,4 +399,138 @@ describe('call gate', () => {
     expect(nestedEntry.images).toEqual([{ data: 'raw', mimeType: 'image/png' }])
   })
 
+  it('records valid nested tool subject and drops oversized or throwing subjects', async () => {
+    const shown: { parentId: string; call: ChatNestedCall }[] = []
+    const toolWithSubject = Object.assign(
+      {
+        name: 'write',
+        description: '',
+        parameters: {},
+        execute: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+      },
+      { subject: (args: { path?: string }) => ({ path: args.path }) },
+    ) as unknown as AgentTool<any>
+    const oversizedTool = Object.assign(
+      {
+        name: 'huge',
+        description: '',
+        parameters: {},
+        execute: async () => ({ content: [] }),
+      },
+      { subject: () => ({ blob: 'x'.repeat(2000) }) },
+    ) as unknown as AgentTool<any>
+    const throwingTool = Object.assign(
+      {
+        name: 'boom',
+        description: '',
+        parameters: {},
+        execute: async () => ({ content: [] }),
+      },
+      {
+        subject: () => {
+          throw new Error('subject failed')
+        },
+      },
+    ) as unknown as AgentTool<any>
+
+    const { gate } = makeGate({
+      lookup: (name) => {
+        if (name === 'write') {
+          return toolWithSubject
+        }
+
+        if (name === 'huge') {
+          return oversizedTool
+        }
+
+        if (name === 'boom') {
+          return throwingTool
+        }
+
+        return undefined
+      },
+    })
+    const nested = createNestedCalls({
+      gate,
+      runSignal: signal,
+      budget: { take: () => true, limit: () => 20 },
+      show: (parentId, call) => shown.push({ parentId, call }),
+      limiter: createLimiter(4),
+    })
+
+    await nested.call({
+      parentId: 'root',
+      parentTool: 'codemode',
+      name: 'write',
+      args: { content: 'a'.repeat(500), path: 'src/target.ts' },
+      signal,
+    })
+    await nested.call({
+      parentId: 'root',
+      parentTool: 'codemode',
+      name: 'huge',
+      args: {},
+      signal,
+    })
+    await nested.call({
+      parentId: 'root',
+      parentTool: 'codemode',
+      name: 'boom',
+      args: {},
+      signal,
+    })
+
+    const settled = shown.filter((entry) => entry.call.status === 'ok')
+    expect(settled[0]?.call.subject).toEqual({ path: 'src/target.ts' })
+    expect(settled[1]?.call.subject).toBeUndefined()
+    expect(settled[2]?.call.subject).toBeUndefined()
+  })
+
+  it('enforces tool callers boundaries and propagates control.terminate only on success', async () => {
+    const scriptOnlyTool = {
+      name: 'script_only',
+      description: '',
+      parameters: {},
+      callers: ['tools'],
+      execute: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    } as unknown as AgentTool<any>
+    const modelOnlyTool = {
+      name: 'model_only',
+      description: '',
+      parameters: {},
+      callers: ['model'],
+      execute: async () => ({
+        content: [{ type: 'text', text: 'ok' }],
+        control: { terminate: true },
+      }),
+    } as unknown as AgentTool<any>
+    const failingTerminateTool = {
+      name: 'fail_term',
+      description: '',
+      parameters: {},
+      execute: async () => ({
+        content: [{ type: 'text', text: 'nope' }],
+        isError: true,
+        control: { terminate: true },
+      }),
+    } as unknown as AgentTool<any>
+    const tools = new Map([
+      ['script_only', scriptOnlyTool],
+      ['model_only', modelOnlyTool],
+      ['fail_term', failingTerminateTool],
+    ])
+    const { gate } = makeGate({ lookup: (name) => tools.get(name) })
+
+    const directScriptOnly = await gate.clear(
+      { type: 'toolCall', id: 'c1', name: 'script_only', arguments: {} },
+      { signal },
+    )
+    expect(directScriptOnly.refused).toBe(true)
+
+    const nestedModelOnly = await gate.clear(
+      { type: 'toolCall', id: 'c2', name: 'model_only', arguments: {} },
+      { signal, parent: { id: 'p', tool: 'codemode' } },
+    )
+    expect(nestedModelOnly.refused).toBe(true)
+
 })

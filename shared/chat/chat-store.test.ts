@@ -26,12 +26,15 @@ const {
   addChatContainerRoot,
   addMessageUsage,
   addSessionUsage,
+  applyCodemodeStoreWrites,
   autoTitleChatSession,
   beginRegenerateRun,
   beginContinueRun,
   beginRun,
   duplicateSession,
   finishRun,
+  maxCodemodeStoreKeys,
+  maxCodemodeStoreValueBytes,
   pruneChatDrafts,
   listChatSessions,
   readChatDraft,
@@ -39,6 +42,7 @@ const {
   readChatSession,
   readChatSessionView,
   readChatToolCalls,
+  readCodemodeStore,
   listChatUsageRows,
   readMessageImage,
   readReplyTranscript,
@@ -907,3 +911,52 @@ it('refuses to mix connections in one workspace', () => {
     }),
   ).toThrow()
 })
+
+it('persists, forks, cascades, and bounds codemode_store entries', () => {
+  const id = randomUUID()
+  const forkId = randomUUID()
+
+  startSession({
+    id,
+    containerId: defaultChatContainerId,
+    model: { providerId: 'test', modelId: 'm' },
+    effort: 'off',
+    prompt: 'kv test',
+    runId: randomUUID(),
+    owner,
+    replyId: randomUUID(),
+  })
+
+  applyCodemodeStoreWrites(id, {
+    set: { files: ['a.ts', 'b.ts'], count: 2, temp: true },
+    delete: [],
+  })
+  expect(readCodemodeStore(id)).toEqual({ files: ['a.ts', 'b.ts'], count: 2, temp: true })
+
+  duplicateSession({ sourceId: id, newId: forkId })
+  expect(readCodemodeStore(forkId)).toEqual({ files: ['a.ts', 'b.ts'], count: 2, temp: true })
+
+  applyCodemodeStoreWrites(id, { set: { count: 3 }, delete: ['temp'] })
+  expect(readCodemodeStore(id)).toEqual({ files: ['a.ts', 'b.ts'], count: 3 })
+  expect(readCodemodeStore(forkId)).toEqual({ files: ['a.ts', 'b.ts'], count: 2, temp: true })
+
+  expect(() =>
+    applyCodemodeStoreWrites(id, {
+      set: { big: 'x'.repeat(maxCodemodeStoreValueBytes + 1) },
+      delete: [],
+    }),
+  ).toThrow(/exceeds/)
+
+  const tooMany: Record<string, number> = {}
+
+  for (let i = 0; i <= maxCodemodeStoreKeys; i += 1) {
+    tooMany[`k${i}`] = i
+  }
+
+  expect(() => applyCodemodeStoreWrites(id, { set: tooMany, delete: [] })).toThrow(/at most/)
+
+  deleteChatSession(id, owner)
+  expect(readCodemodeStore(id)).toEqual({})
+  deleteChatSession(forkId, owner)
+})
+

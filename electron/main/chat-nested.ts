@@ -2,8 +2,50 @@ import type { ChatNestedCall } from '../../shared/chat/chat.js'
 import type { CallGate } from './chat-gate.js'
 import type { Limiter } from './chat-tools.js'
 import type { NestedCallInput, NestedCallOutcome } from './tools/types.js'
+import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
 import { isRecord } from '../../shared/core/guards.js'
+import { logWarn } from './log.js'
+import { subjectOfTool } from './tools/types.js'
+
+const maxSubjectChars = 1024
+
+const computeSubject = (
+  tool: AgentTool<any> | undefined,
+  args: unknown,
+  outcome: { structured?: unknown; output?: string },
+): Record<string, unknown> | undefined => {
+  const fn = subjectOfTool(tool)
+
+  if (!fn) {
+    return undefined
+  }
+
+  try {
+    const value = fn(args, outcome)
+
+    if (!isRecord(value)) {
+      return undefined
+    }
+
+    const encoded = JSON.stringify(value)
+
+    if (encoded === undefined || encoded.length > maxSubjectChars) {
+      logWarn('tools', `dropped oversized subject for ${tool?.name ?? 'tool'}`)
+
+      return undefined
+    }
+
+    return JSON.parse(encoded) as Record<string, unknown>
+  } catch (error) {
+    logWarn(
+      'tools',
+      `subject() failed for ${tool?.name ?? 'tool'}: ${error instanceof Error ? error.message : String(error)}`,
+    )
+
+    return undefined
+  }
+}
 
 /**
  * Not a shortcut: the call is budgeted, shown on its parent's row, cleared and run by the same
@@ -140,10 +182,19 @@ export const createNestedCalls = (deps: {
         status = 'error'
       }
 
+      const subject =
+        entry.refused === true
+          ? undefined
+          : computeSubject(entry.tool, entry.call.arguments, {
+              structured: entry.structured,
+              output: entry.output,
+            })
+
       deps.show(rootId, {
         ...shown,
         status,
         ...(entry.durationMs === undefined ? {} : { durationMs: entry.durationMs }),
+        ...(subject ? { subject } : {}),
       })
 
       if (entry.hookContext) {

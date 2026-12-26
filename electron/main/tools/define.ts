@@ -1,5 +1,6 @@
 import type { ToolGroup, ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { ToolHost, ToolModule } from './types.js'
+import type { ToolCaller, ToolHost, ToolModule, ToolResultControl, ToolSubjectFn } from './types.js'
 import type { AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { Tool } from '@earendil-works/pi-ai'
 import * as z from 'zod'
@@ -66,6 +67,10 @@ type ToolDefinition<TSchema extends z.ZodType> = {
   replay?: 'safe' | 'unsafe'
   /** See `ToolModule.concurrencySafe`. */
   concurrencySafe?: boolean
+  /** See `ToolModule.subject`. */
+  subject?: ToolSubjectFn
+  /** See `ToolModule.callers`. */
+  callers?: readonly ToolCaller[]
   /** Receives the arguments already parsed against `schema`. */
   execute: (
     params: z.infer<TSchema>,
@@ -85,12 +90,16 @@ export const defineTool = <TSchema extends z.ZodType>(
   guideline: definition.guideline,
   ...(definition.replay ? { replay: definition.replay } : {}),
   ...(definition.concurrencySafe === true ? { concurrencySafe: true } : {}),
+  ...(definition.subject ? { subject: definition.subject } : {}),
+  ...(definition.callers ? { callers: definition.callers } : {}),
   create: (host) => ({
     name: definition.name,
     label: definition.label,
     description: definition.description,
     parameters: parametersOf(definition.schema),
     ...(definition.concurrencySafe === true ? { concurrencySafe: true } : {}),
+    ...(definition.subject ? { subject: definition.subject } : {}),
+    ...(definition.callers ? { callers: definition.callers } : {}),
     execute: async (toolCallId, params, signal) => {
       const parsed = definition.schema.safeParse(params)
 

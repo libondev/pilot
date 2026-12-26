@@ -221,6 +221,10 @@ vi.mock('./instructions.js', () => ({
 
 vi.mock('./mcp/manager.js', () => ({
   whenMcpReady: () => Promise.resolve(),
+  whenMcpServerReady: () => Promise.resolve(),
+  pendingMcpNamespaces: () => [],
+  mcpToolsOfServer: () => [],
+  snapshot: () => ({ servers: [], error: null }),
 }))
 
 vi.mock('./hooks/dispatch.js', () => ({

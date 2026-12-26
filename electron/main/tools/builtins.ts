@@ -1,6 +1,7 @@
 import type { ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { ConnectionId, WorkspaceLocation } from '../../../shared/workspace/connections.js'
 import type { WorkspaceBackend } from '../workspace/types.js'
+import type { ToolHost, ToolModule, ToolSubjectFn } from './types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { dirname } from 'node:path'
 import { isRecord } from '../../../shared/core/guards.js'
@@ -42,6 +43,24 @@ type BuiltinDefinition = {
   replay?: 'safe' | 'unsafe'
   /** See `ToolModule.concurrencySafe`. */
   concurrencySafe?: boolean
+  /** See `ToolModule.subject`. */
+  subject?: ToolSubjectFn
+}
+
+const pathSubject: ToolSubjectFn = (args) => {
+  const path = (args as { path?: unknown } | undefined)?.path
+
+  return typeof path === 'string' && path.trim() ? { path } : undefined
+}
+
+const commandSubject: ToolSubjectFn = (args) => {
+  const command = (args as { command?: unknown } | undefined)?.command
+
+  if (typeof command !== 'string' || !command.trim()) {
+    return undefined
+  }
+
+  return { command: command.length > 240 ? `${command.slice(0, 240)}…` : command }
 }
 
 const definitions: BuiltinDefinition[] = [
@@ -52,15 +71,17 @@ const definitions: BuiltinDefinition[] = [
     locked: true,
     replay: 'safe',
     concurrencySafe: true,
+    subject: pathSubject,
   },
   {
     name: 'bash',
     create: createBashTool,
+    subject: commandSubject,
     guideline:
       'Reserve `bash` for running commands (builds, tests, git, scripts, package managers) — use `grep` for content search, `find` for finding files, `ls` for listing a directory, `read` for reading files, and `edit`/`write` for file changes instead of shell `grep`/`rg`/`find`/`ls`/`cat`/`sed`/redirection. `grep` and `find` respect `.gitignore`; relative paths resolve against the workspace folders without Windows shell path translation, and file edits stay roll-backable with the turn. A long-lived command such as a dev server runs with `background: true`, never with a trailing `&`: reuse its URL and stop it through the `background` tool when no longer needed. A network command keeps its errors visible (`curl -S`) and retries a reset link (`--retry 3 --retry-all-errors`). A chain joined with `;` fails when its last command fails, so end an exploratory chain with `:`; and a read that may miss must keep its stderr, or the call reports a bare exit code with no reason.',
   },
-  { name: 'edit', create: createPilotEditTool },
-  { name: 'write', create: createPilotWriteTool },
+  { name: 'edit', create: createPilotEditTool, subject: pathSubject },
+  { name: 'write', create: createPilotWriteTool, subject: pathSubject },
   { name: 'grep', create: createGrepTool, replay: 'safe', concurrencySafe: true },
   // `find` is ours (tools/find.ts): pi's shells out to `fd`, which it has to download
   { name: 'ls', create: createLsTool, replay: 'safe', concurrencySafe: true },
@@ -240,6 +261,7 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
   ...(definition.guideline ? { guideline: definition.guideline } : {}),
   ...(definition.replay ? { replay: definition.replay } : {}),
   ...(definition.concurrencySafe === true ? { concurrencySafe: true } : {}),
+  ...(definition.subject ? { subject: definition.subject } : {}),
   create: (host) => {
     // The run hands either a record or a function of its own; the hook reads it once per spawn
     const env = host.env
@@ -272,8 +294,10 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
       withResolvedPath(tool, definition.name, host, connectionId, backend),
     )
 
-    return definition.concurrencySafe === true
-      ? ({ ...prepared, concurrencySafe: true } as typeof prepared)
-      : prepared
+    return {
+      ...prepared,
+      ...(definition.concurrencySafe === true ? { concurrencySafe: true } : {}),
+      ...(definition.subject ? { subject: definition.subject } : {}),
+    } as typeof prepared
   },
 }))

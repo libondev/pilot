@@ -54,6 +54,20 @@ const durationOf = (call: ChatNestedCall) => {
 
   return call.durationMs < 1000 ? `${call.durationMs}ms` : `${(call.durationMs / 1000).toFixed(1)}s`
 }
+
+const detailOf = (call: ChatNestedCall) => {
+  if (call.subject) {
+    for (const key of ['path', 'command', 'url'] as const) {
+      const value = call.subject[key]
+
+      if (typeof value === 'string' && value.trim()) {
+        return value
+      }
+    }
+  }
+
+  return call.args
+}
 </script>
 
 <template>
@@ -87,7 +101,7 @@ const durationOf = (call: ChatNestedCall) => {
               {{ durationOf(call) }}
             </span>
             <span class="min-w-0 truncate font-mono text-foreground-secondary">{{
-              call.args
+              detailOf(call)
             }}</span>
           </div>
         </div>

@@ -1633,6 +1633,10 @@ export const duplicateSession = (input: DuplicateSessionInput): DuplicateSession
       `insert into prompt_state (session_id, inputs, updates)
        select ?, inputs, updates from prompt_state where session_id = ?`,
     ).run(input.newId, sourceId)
+    db.prepare(
+      `insert into codemode_store (session_id, key, value, updated_at)
+       select ?, key, value, updated_at from codemode_store where session_id = ?`,
+    ).run(input.newId, sourceId)
 
     const rows = db
       .prepare(
@@ -2376,4 +2380,109 @@ export const finishRun = (input: FinishRunInput) =>
       stopped || input.read ? 0 : 1,
       run.session_id,
     )
+  })
+
+export const maxCodemodeStoreKeys = 200
+export const maxCodemodeStoreValueBytes = 256 * 1024
+export const maxCodemodeStoreTotalBytes = 2 * 1024 * 1024
+
+export const readCodemodeStore = (sessionId: string): Record<string, unknown> => {
+  const rows = chatDatabase()
+    .prepare('select key, value from codemode_store where session_id = ?')
+    .all(assertSessionId(sessionId)) as { key: string; value: string }[]
+  const result: Record<string, unknown> = {}
+
+  for (const row of rows) {
+    try {
+      result[row.key] = JSON.parse(row.value)
+    } catch {
+      // Skip malformed rows rather than blocking script execution.
+    }
+  }
+
+  return result
+}
+
+export const applyCodemodeStoreWrites = (
+  sessionId: string,
+  writes: { set: Record<string, unknown>; delete: readonly string[] },
+): void =>
+  transaction(() => {
+    const db = chatDatabase()
+    const id = assertSessionId(sessionId)
+    const del = db.prepare('delete from codemode_store where session_id = ? and key = ?')
+
+    for (const key of writes.delete) {
+      del.run(id, key)
+    }
+
+    const entries = Object.entries(writes.set)
+
+    if (entries.length === 0) {
+      return
+    }
+
+    const serialized: [string, string, number][] = []
+
+    for (const [key, value] of entries) {
+      if (typeof key !== 'string' || key.length === 0 || key.length > 256) {
+        throw new Error(`Invalid codemode store key: ${String(key)}`)
+      }
+
+      const json = JSON.stringify(value)
+
+      if (json === undefined) {
+        throw new Error(`Codemode store value for "${key}" is not JSON-serializable`)
+      }
+
+      const bytes = Buffer.byteLength(json, 'utf-8')
+
+      if (bytes > maxCodemodeStoreValueBytes) {
+        throw new Error(
+          `Codemode store value for "${key}" exceeds ${maxCodemodeStoreValueBytes} bytes (${bytes} bytes)`,
+        )
+      }
+
+      serialized.push([key, json, bytes])
+    }
+
+    const existingRows = db
+      .prepare(
+        'select key, length(cast(value as blob)) as bytes from codemode_store where session_id = ?',
+      )
+      .all(id) as { key: string; bytes: number }[]
+    const sizes = new Map(existingRows.map((row) => [row.key, row.bytes]))
+
+    for (const [key, , bytes] of serialized) {
+      sizes.set(key, bytes)
+    }
+
+    if (sizes.size > maxCodemodeStoreKeys) {
+      throw new Error(
+        `Codemode store limit exceeded: at most ${maxCodemodeStoreKeys} keys per conversation`,
+      )
+    }
+
+    let totalBytes = 0
+
+    for (const size of sizes.values()) {
+      totalBytes += size
+    }
+
+    if (totalBytes > maxCodemodeStoreTotalBytes) {
+      throw new Error(
+        `Codemode store limit exceeded: total size ${totalBytes} bytes exceeds ${maxCodemodeStoreTotalBytes} bytes`,
+      )
+    }
+
+    const now = new Date().toISOString()
+    const upsert = db.prepare(
+      `insert into codemode_store (session_id, key, value, updated_at)
+       values (?, ?, ?, ?)
+       on conflict (session_id, key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+    )
+
+    for (const [key, json] of serialized) {
+      upsert.run(id, key, json, now)
+    }
   })

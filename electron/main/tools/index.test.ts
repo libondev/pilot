@@ -147,6 +147,38 @@ describe('resolveTools', () => {
     expect(next.names).not.toContain('mcp_paint')
     expect(await search(next, 'paint')).toBe('No matching tools found.')
   })
+
+  it('keeps script-only tools out of model declarations and tool_search while staying available', async () => {
+    const scriptTool: ToolModule = {
+      name: 'script_only',
+      group: 'chat',
+      defaultMode: 'always',
+      callers: ['tools'],
+      create: () =>
+        ({
+          name: 'script_only',
+          label: 'script_only',
+          description: 'Only callable from codemode scripts',
+          parameters: { type: 'object', properties: {} },
+          callers: ['tools'],
+          execute: async () => ({ content: [], details: {} }),
+        }) as never,
+    }
+    modules.push(scriptTool)
+
+    try {
+      const toolset = resolveTools(host, {
+        modes: { read: 'always', mcp_paint: 'lazy', script_only: 'always' },
+      })
+
+      expect(toolset.names).not.toContain('script_only')
+      expect(toolset.deferred.map((tool) => tool.name)).not.toContain('script_only')
+      expect(toolset.available.has('script_only')).toBe(true)
+      expect(await search(toolset, 'script_only')).toBe('No matching tools found.')
+    } finally {
+      modules.pop()
+    }
+  })
 })
 
 describe('toolReplayOf', () => {

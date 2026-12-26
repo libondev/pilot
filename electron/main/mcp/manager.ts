@@ -485,39 +485,54 @@ export const callHookTool = async (server: string, tool: string, args: unknown) 
   return invoke(server, selected, args)
 }
 
+const toolModuleOf = (id: string, tool: McpTool): ToolModule => ({
+  name: tool.name,
+  group: 'mcp' as const,
+  serverId: id,
+  // The model needs the prefix to tell two servers' tools apart; a person reading the settings
+  // list only wants the name the server gave it
+  displayName: tool.original,
+  description: tool.description,
+  ...(tool.concurrencySafe ? { concurrencySafe: true } : {}),
+  create: () =>
+    ({
+      name: tool.name,
+      label: `${id}: ${tool.original}`,
+      description: tool.description,
+      parameters: tool.inputSchema as unknown as Tool['parameters'],
+      ...(tool.outputSchema
+        ? {
+            outputSchema: tool.outputSchema as unknown as NonNullable<AgentTool['outputSchema']>,
+          }
+        : {}),
+      ...(tool.concurrencySafe ? { concurrencySafe: true } : {}),
+      execute: async (_toolCallId, params) => invoke(id, tool, params),
+    }) as AgentTool<any>,
+})
+
 /**
  * The registry's view: one module per tool the connected servers listed. Read synchronously on every
  * run, which is why a connection that is still starting has no tools yet.
  */
 export const mcpToolModules = (): ToolModule[] =>
   [...connections.entries()].flatMap(([id, connection]) =>
-    connection.tools.map((tool) => ({
-      name: tool.name,
-      group: 'mcp' as const,
-      serverId: id,
-      // The model needs the prefix to tell two servers' tools apart; a person reading the settings
-      // list only wants the name the server gave it
-      displayName: tool.original,
-      description: tool.description,
-      ...(tool.concurrencySafe ? { concurrencySafe: true } : {}),
-      create: () =>
-        ({
-          name: tool.name,
-          label: `${id}: ${tool.original}`,
-          description: tool.description,
-          parameters: tool.inputSchema as unknown as Tool['parameters'],
-          ...(tool.outputSchema
-            ? {
-                outputSchema: tool.outputSchema as unknown as NonNullable<
-                  AgentTool['outputSchema']
-                >,
-              }
-            : {}),
-          ...(tool.concurrencySafe ? { concurrencySafe: true } : {}),
-          execute: async (_toolCallId, params) => invoke(id, tool, params),
-        }) as AgentTool<any>,
-    })),
+    connection.tools.map((tool) => toolModuleOf(id, tool)),
   )
+
+export const mcpToolsOfServer = (serverId: string): ToolModule[] => {
+  const connection = connections.get(serverId)
+
+  return connection ? connection.tools.map((tool) => toolModuleOf(serverId, tool)) : []
+}
+
+export const pendingMcpNamespaces = (): { serverId: string; namespace: string }[] =>
+  [...states.entries()]
+    .filter(([, state]) => state.status === 'connecting')
+    .map(([serverId]) => ({
+      serverId,
+      // `pi-codemode`'s pendingNamespaceOf expects the namespace without its trailing `__`.
+      namespace: mcpToolNamePrefix(serverId).replace(/__$/, ''),
+    }))
 
 /**
  * How long a conversation's first turn waits for servers that are still starting: that turn freezes

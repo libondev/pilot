@@ -15,6 +15,7 @@ import { safeBackendOf } from './checkpoints.js'
 import { logWarn } from './log.js'
 import { withFileMutationQueue } from './tools/file-mutation-queue.js'
 import { resolveExistingPath } from './tools/path-spelling.js'
+import { callersOfTool, isCallableBy, toolControlOf } from './tools/types.js'
 
 /**
  * The gate every tool call passes: the batch the model asked for and the calls a script makes. Both are
@@ -151,6 +152,30 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
         output: deps.isDisabled(call.name)
           ? `The user disabled the "${call.name}" tool, so it cannot be used in this conversation.`
           : `Unknown tool: ${call.name}`,
+        isError: true,
+        refused: true,
+      }
+    }
+
+    const callers = callersOfTool(tool)
+
+    if (parent === undefined && !isCallableBy(callers, 'model')) {
+      return {
+        call,
+        tool,
+        parent,
+        output: `Tool "${call.name}" can only be called from codemode scripts.`,
+        isError: true,
+        refused: true,
+      }
+    }
+
+    if (parent !== undefined && !isCallableBy(callers, 'tools')) {
+      return {
+        call,
+        tool,
+        parent,
+        output: `Tool "${call.name}" cannot be called from scripts.`,
         isError: true,
         refused: true,
       }

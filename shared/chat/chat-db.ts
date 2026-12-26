@@ -311,6 +311,15 @@ create table if not exists snapshot_blobs (
   created_at text    not null
 ) strict;
 
+-- Per-conversation key-value storage exposed to codemode scripts via store()/load().
+create table if not exists codemode_store (
+  session_id text not null references sessions (id) on delete cascade,
+  key        text not null,
+  value      text not null,
+  updated_at text not null,
+  primary key (session_id, key)
+) strict;
+
 ${checkpointFilesTriggers}
 `
 

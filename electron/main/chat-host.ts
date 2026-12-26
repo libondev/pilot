@@ -10,7 +10,11 @@ import type {
   ToolHost,
 } from './tools/types.js'
 import type { Api, Message, Model, Models } from '@earendil-works/pi-ai'
-import { updateSessionTodos } from '../../shared/chat/chat-store.js'
+import {
+  applyCodemodeStoreWrites,
+  readCodemodeStore,
+  updateSessionTodos,
+} from '../../shared/chat/chat-store.js'
 import { isChatThinkingLevel } from '../../shared/chat/chat.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readAdvisorTurns } from '../../shared/tools/advisor-context.js'
@@ -21,8 +25,15 @@ import { dispatch } from './hooks/dispatch.js'
 import { readHookEnv } from './hooks/env-file.js'
 import { drawPicture } from './image-draw.js'
 import { logError } from './log.js'
+import {
+  mcpToolsOfServer,
+  pendingMcpNamespaces,
+  snapshot as mcpSnapshot,
+  whenMcpServerReady,
+} from './mcp/manager.js'
 import { currentSettings } from './settings-store.js'
 import { configuredModelOf, runExplore, runWorker } from './subagent.js'
+import { createCodemodeModelsGlobals } from './tools/codemode-models.js'
 import { toolLimits } from './tools/index.js'
 import { createPathResolver } from './tools/paths.js'
 import { workspacePathOptions } from './workspace/registry.js'
@@ -179,6 +190,44 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
     },
     callable: deps.callable,
     callTool: deps.callTool,
+    codemodeStore: {
+      read: () => readCodemodeStore(session.id),
+      apply: (writes) => applyCodemodeStoreWrites(session.id, writes),
+    },
+    pendingMcp: pendingMcpNamespaces,
+    resolvePendingMcpTool: async (serverId, name, abortSignal, timeoutMs) => {
+      await whenMcpServerReady(serverId, timeoutMs, abortSignal)
+
+      const state = mcpSnapshot().servers.find((entry) => entry.id === serverId)
+
+      if (state?.status === 'connecting') {
+        throw new Error(`MCP server "${serverId}" is still connecting; retry shortly.`)
+      }
+
+      const modules = mcpToolsOfServer(serverId)
+      const { findToolNamed } = await import('@earendil-works/pi-codemode')
+      const matched = findToolNamed(modules, name)
+
+      if (!matched) {
+        const available = modules.map((entry) => entry.name)
+        const reason =
+          available.length > 0
+            ? `Available tools: ${available.join(', ')}.`
+            : state?.error
+              ? `Server error: ${state.error}`
+              : 'The server exposed no tools.'
+
+        throw new Error(`MCP tool "${name}" was not found on server "${serverId}". ${reason}`)
+      }
+
+      return matched.create(host)
+    },
+    codemodeModels: () =>
+      createCodemodeModelsGlobals({
+        models,
+        addSideUsage: deps.addSideUsage,
+        signal,
+      }),
     setTodos: async (todos) => {
       const before = session.todos ?? []
       const ctx = deps.hookCtx(deps.cwd)

@@ -21,6 +21,7 @@ import { workspacePathOptions } from '../workspace/registry.js'
 import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
 import { createToolSearchModule, toolSearchName, type SearchableTool } from './tool-search.js'
+import { isCallableBy } from './types.js'
 import { registerWebKeySettings } from './web-key-settings.js'
 
 /**
@@ -158,6 +159,10 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
       ? options.only.includes(module.name)
       : allowed(module) && modeOf(module, toggles) !== 'off',
   )
+  const modelActive = active.filter((module) => isCallableBy(module.callers, 'model'))
+  const scriptOnlyActive = active.filter(
+    (module) => !isCallableBy(module.callers, 'model') && isCallableBy(module.callers, 'tools'),
+  )
   const frozen = options.frozen
   const byName = new Map(modules.map((module) => [module.name, module]))
   // Mutable for the whole run: a second load must not forget what the first one added
@@ -175,15 +180,15 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     frozen?.flatMap((name) => {
       const module = byName.get(name)
 
-      return module ? [module] : []
-    }) ?? active.filter(isDeclared)
+      return module && isCallableBy(module.callers, 'model') ? [module] : []
+    }) ?? modelActive.filter(isDeclared)
   const declaredNames = new Set(declared.map((module) => module.name))
 
   // A tool enabled as `always` after the list froze is announced through the transcript instead
   // of widening the frozen top-level list; a disabled declaration stays frozen and is refused.
   const autoDeclared =
     frozen && options.only === undefined
-      ? active.filter(
+      ? modelActive.filter(
           (module) =>
             !declaredNames.has(module.name) &&
             !loadedNames.has(module.name) &&
@@ -198,7 +203,7 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
   // Built once, so the index and the load that follows share the same object. A tool declared by the
   // transcript replay is already declared to the model, so it stays out of the searchable pool.
   const pending = new Map(
-    active
+    modelActive
       .filter((module) => !declaredNames.has(module.name) && !loadedNames.has(module.name))
       .map((module) => [module.name, module.create(host)] as const),
   )
@@ -297,14 +302,16 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
 
   // Without a reachable `tool_search` the pending tools cannot reach the model, so leave them out
   // of the prompt blocks; otherwise a frozen conversation would describe tools it cannot search.
-  const reachable = searchNeeded ? active : active.filter((module) => !pending.has(module.name))
+  const reachable = searchNeeded
+    ? modelActive
+    : modelActive.filter((module) => !pending.has(module.name))
 
   // Built before any load can take one out of `pending`: a declaration that arrives through the
   // transcript has to stay executable for the rest of the run
   const available = new Map<string, AgentTool<any>>(tools.map((tool) => [tool.name, tool]))
   const loadedTools = new Map<string, AgentTool<any>>()
 
-  for (const module of active) {
+  for (const module of modelActive) {
     if (!loadedNames.has(module.name) || declaredNames.has(module.name)) {
       continue
     }
@@ -316,6 +323,12 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
 
   for (const tool of pending.values()) {
     available.set(tool.name, tool)
+  }
+
+  // Script-only tools stay out of top-level model declarations and tool_search, yet remain callable
+  // from codemode scripts and enforced through the gate.
+  for (const module of scriptOnlyActive) {
+    available.set(module.name, module.create(host))
   }
 
   if (toolSearchTool && !topLevelToolSearch) {

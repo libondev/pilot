@@ -10,10 +10,14 @@ import { arch, homedir, platform } from 'node:os'
 import { join, sep } from 'node:path'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { dataDir } from '../../shared/storage/json-file.js'
+import { codemodeName } from '../../shared/tools/codemode.js'
 import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { builtinSystemPromptDir } from './builtin-assets.js'
 import { currentSettings } from './settings-store.js'
 import { windowsShellConfig } from './tools/bash-windows.js'
+import { renderCodemodePromptHint } from './tools/codemode-discovery.js'
+import { isCodemodeCallable } from './tools/codemode.js'
+import { callersOfTool, isCallableBy } from './tools/types.js'
 import { readWorkspaceConnection } from './workspace/registry.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
@@ -255,6 +259,35 @@ const searchableHint = (deferred: Toolset['deferred']) => {
   )
 }
 
+const codemodeHint = (toolset: Toolset): string => {
+  if (!toolset.tools.some((tool) => tool.name === codemodeName)) {
+    return ''
+  }
+
+  const toDeclaration = (tool: Toolset['tools'][number]) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters,
+    outputSchema: tool.outputSchema,
+    callers: callersOfTool(tool),
+  })
+  const deferredNames = new Set(toolset.deferred.map((entry) => entry.name))
+  const offered = toolset.tools.map(toDeclaration).filter(isCodemodeCallable)
+  const scriptOnly = [...toolset.available.values()]
+    .map(toDeclaration)
+    .filter(
+      (declaration) =>
+        !isCallableBy(declaration.callers, 'model') && isCodemodeCallable(declaration),
+    )
+  const deferred = [...toolset.available.values()]
+    .filter((tool) => deferredNames.has(tool.name))
+    .map(toDeclaration)
+    .filter(isCodemodeCallable)
+  const text = renderCodemodePromptHint({ offered, scriptOnly, deferred })
+
+  return text ? tag('codemode', text) : ''
+}
+
 const unavailableHint = (tools: readonly string[]) =>
   tools.length
     ? tag(
@@ -338,6 +371,7 @@ export const buildSystemPrompt = (input: {
       fileLinkHint(),
       skillsHint(input.skills),
       searchableHint(input.toolset.deferred),
+      codemodeHint(input.toolset),
       unavailableHint(input.toolset.unavailable),
     ]
       .filter(Boolean)
@@ -359,6 +393,7 @@ export const buildSystemPrompt = (input: {
     instructionsHint(input.instructions),
     skillsHint(input.skills),
     searchableHint(input.toolset.deferred),
+    codemodeHint(input.toolset),
     unavailableHint(input.toolset.unavailable),
   ]
     .filter(Boolean)

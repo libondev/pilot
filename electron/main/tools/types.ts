@@ -6,6 +6,7 @@ import type { ToolGroup, ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { ResolvedPath } from './paths.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { ClassifierContext } from '@earendil-works/pi-ai'
+import type { CodemodeTool } from '@earendil-works/pi-codemode'
 
 /** Declared here so the approval gate recognises config writes without importing `pilot-config.ts`. */
 export const pilotConfigName = 'pilot_config'
@@ -28,10 +29,19 @@ export const pilotConfigWriteActions: ReadonlySet<string> = new Set([
   'mcp.delete',
 ])
 
+export type ToolCaller = 'model' | 'tools'
+
+export const isCallableBy = (
+  callers: readonly ToolCaller[] | undefined,
+  caller: ToolCaller,
+): boolean => callers === undefined || callers.includes(caller)
+
 export type ToolDeclaration = Pick<
   AgentTool<any>,
   'name' | 'description' | 'parameters' | 'outputSchema'
->
+> & {
+  callers?: readonly ToolCaller[]
+}
 
 export type NestedCallInput = {
   parentId: string
@@ -60,6 +70,21 @@ export type WorkerResult = {
   files: readonly string[]
 }
 
+export type ToolSubjectFn = (
+  args: unknown,
+  outcome?: { structured?: unknown; output?: string },
+) => Record<string, unknown> | undefined
+
+export type PendingMcpNamespace = {
+  serverId: string
+  namespace: string
+}
+
+export type CodemodeStoreHost = {
+  read: () => Record<string, unknown>
+  apply: (writes: { set: Record<string, unknown>; delete: readonly string[] }) => void
+}
+
 /** Run-scoped capabilities injected into tools so tools never import `chat-run.ts`. */
 export type ToolHost = {
   sessionId?: string
@@ -82,6 +107,15 @@ export type ToolHost = {
   /** Declarations only, so scripts cannot bypass the gate by invoking `execute` directly. */
   callable?: () => readonly ToolDeclaration[]
   callTool?: (input: NestedCallInput) => Promise<NestedCallOutcome>
+  codemodeStore?: CodemodeStoreHost
+  pendingMcp?: () => readonly PendingMcpNamespace[]
+  resolvePendingMcpTool?: (
+    serverId: string,
+    name: string,
+    signal: AbortSignal,
+    timeoutMs: number,
+  ) => Promise<AgentTool<any>>
+  codemodeModels?: () => CodemodeTool[]
 }
 
 export type ToolModule = {
@@ -106,6 +140,10 @@ export type ToolModule = {
    * together, while every other call is a serial barrier of its own. Absent means serial.
    */
   concurrencySafe?: boolean
+  /** Small structured target kept whole for nested-call displays when raw args are truncated. */
+  subject?: ToolSubjectFn
+  /** Who may invoke this tool; absent means both model and codemode scripts. */
+  callers?: readonly ToolCaller[]
   create: (host: ToolHost) => AgentTool<any>
 }
 
@@ -132,3 +170,18 @@ export type Toolset = {
 /** Reads the marker carried on the built tool, so it survives every wrapper that copies the tool. */
 export const isConcurrencySafe = (tool: AgentTool<any> | undefined): boolean =>
   (tool as (AgentTool<any> & { concurrencySafe?: unknown }) | undefined)?.concurrencySafe === true
+
+export const subjectOfTool = (tool: AgentTool<any> | undefined): ToolSubjectFn | undefined => {
+  const fn = (tool as (AgentTool<any> & { subject?: unknown }) | undefined)?.subject
+
+  return typeof fn === 'function' ? (fn as ToolSubjectFn) : undefined
+}
+
+export const callersOfTool = (
+  tool: AgentTool<any> | undefined,
+): readonly ToolCaller[] | undefined => {
+  const raw = (tool as (AgentTool<any> & { callers?: unknown }) | undefined)?.callers
+
+  return Array.isArray(raw) ? (raw as readonly ToolCaller[]) : undefined
+}
+

@@ -170,6 +170,7 @@ import {
   toolReplayOf,
 } from './tools/index.js'
 import { readSessionName } from './tools/read-session.js'
+import { callersOfTool } from './tools/types.js'
 import { hostEnvironmentOf } from './workspace/environment.js'
 
 /** The turn a continue sends; it asks for the next words without becoming a stored message. */
@@ -918,11 +919,12 @@ const executeRun = async (
       callable: () =>
         [...byName.values()]
           .filter((tool) => !disabled.has(tool.name))
-          .map(({ name, description, parameters, outputSchema }) => ({
-            name,
-            description,
-            parameters,
-            outputSchema,
+          .map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.parameters,
+            outputSchema: tool.outputSchema,
+            callers: callersOfTool(tool),
           })),
       callTool: (input) => nested.call(input),
     })

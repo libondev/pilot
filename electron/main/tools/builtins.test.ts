@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vite-plus/test'
 import { builtinModules, withResolvedPath } from './builtins.js'
 import { createPilotEditTool, createPilotReadTool, createPilotWriteTool } from './file-tools.js'
 import { findModule } from './find.js'
-import { isConcurrencySafe } from './types.js'
+import { isConcurrencySafe, subjectOfTool } from './types.js'
 
 const modules: ToolModule[] = [...builtinModules, findModule]
 const moduleOf = (name: string) => modules.find((module) => module.name === name)
@@ -30,6 +30,12 @@ describe('concurrency safety', () => {
 
     expect(isConcurrencySafe(moduleOf('read')?.create(host))).toBe(true)
     expect(isConcurrencySafe(moduleOf('edit')?.create(host))).toBe(false)
+    expect(subjectOfTool(moduleOf('write')?.create(host))?.({ path: 'src/a.ts' })).toEqual({
+      path: 'src/a.ts',
+    })
+    expect(subjectOfTool(moduleOf('bash')?.create(host))?.({ command: 'pnpm test' })).toEqual({
+      command: 'pnpm test',
+    })
   })
 })
 
