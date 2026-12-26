@@ -9,7 +9,10 @@ import {
   readFile as fsReadFile,
   writeFile as fsWriteFile,
 } from 'node:fs/promises'
+import { isAbsolute, resolve } from 'node:path'
+import { localConnectionId } from '../../../shared/workspace/connections.js'
 import { detectImageFormat } from '../images/detect.js'
+import { withFileMutationQueue } from './file-mutation-queue.js'
 import {
   createPilotEditTool as createGuardedEditTool,
   createPilotReadTool as createGuardedReadTool,
@@ -92,11 +95,33 @@ const localWriteOperations: PilotWriteOperations = {
   writeFile: (path, content) => fsWriteFile(path, content, 'utf-8'),
 }
 
+const withLocalMutationQueue = (cwd: string, tool: AgentTool<any>): AgentTool<any> => {
+  const execute = tool.execute
+
+  return {
+    ...tool,
+    execute: (toolCallId, params, signal, onUpdate) => {
+      const rawPath = (params as { path?: unknown } | undefined)?.path
+
+      if (typeof rawPath !== 'string' || !rawPath.trim()) {
+        return execute(toolCallId, params, signal, onUpdate)
+      }
+
+      return withFileMutationQueue(
+        { connectionId: localConnectionId, path: resolve(cwd, rawPath) },
+        () => execute(toolCallId, params, signal, onUpdate),
+      )
+    },
+  }
+}
+
 export const createPilotReadTool = (cwd: string): AgentTool<any> =>
-  createGuardedReadTool(cwd, localReadOperations)
+  createGuardedReadTool(cwd, localReadOperations, (path) =>
+    isAbsolute(path) ? path : resolve(cwd, path),
+  )
 
 export const createPilotEditTool = (cwd: string): AgentTool<any> =>
-  createGuardedEditTool(cwd, localEditOperations)
+  withLocalMutationQueue(cwd, createGuardedEditTool(cwd, localEditOperations))
 
 export const createPilotWriteTool = (cwd: string): AgentTool<any> =>
-  createGuardedWriteTool(cwd, localWriteOperations)
+  withLocalMutationQueue(cwd, createGuardedWriteTool(cwd, localWriteOperations))

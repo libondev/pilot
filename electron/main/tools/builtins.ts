@@ -1,6 +1,6 @@
 import type { ToolMode } from '../../../shared/tools/tool-catalog.js'
-import type { ConnectionId } from '../../../shared/workspace/connections.js'
-import type { ToolHost, ToolModule } from './types.js'
+import type { ConnectionId, WorkspaceLocation } from '../../../shared/workspace/connections.js'
+import type { WorkspaceBackend } from '../workspace/types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { dirname } from 'node:path'
 import { isRecord } from '../../../shared/core/guards.js'
@@ -15,6 +15,7 @@ import {
   createPilotReadTool,
   createPilotWriteTool,
 } from './file-tools.js'
+import { formatPathNotes, resolveExistingPath } from './path-spelling.js'
 import { createRemoteBashTool } from './remote-bash.js'
 import {
   createRemoteEditTool,
@@ -68,6 +69,9 @@ const definitions: BuiltinDefinition[] = [
 /** Host skill folders are read-only from a remote workspace; only these tools open them. */
 const hostReadableTools = new Set(['read', 'ls', 'grep'])
 
+/** Only lookup tools may retry alternate Unicode spellings; `write` must keep the literal name. */
+const spellingFallbackTools = new Set(['read', 'edit'])
+
 /**
  * A tool that takes a `path` resolves it against the single directory it was built with, which in a
  * workspace is only the primary folder, so the path is made absolute here before the tool sees it.
@@ -80,6 +84,7 @@ export const withResolvedPath = (
   name: string,
   host: ToolHost,
   sessionConnectionId: ConnectionId,
+  backend?: WorkspaceBackend | null,
 ): AgentTool<any> => {
   const properties = (tool.parameters as { properties?: Record<string, unknown> })?.properties
 
@@ -89,6 +94,9 @@ export const withResolvedPath = (
 
   const execute = tool.execute
   const localTools = new Map<string, AgentTool<any>>()
+  const isAllowedLocation = (location: WorkspaceLocation) =>
+    location.connectionId === sessionConnectionId ||
+    (location.connectionId === localConnectionId && hostReadableTools.has(name))
 
   return {
     ...tool,
@@ -99,8 +107,14 @@ export const withResolvedPath = (
         return execute(toolCallId, params, signal, onUpdate)
       }
 
-      const resolved = host.resolvePath(args.path)
+      const resolved = spellingFallbackTools.has(name)
+        ? await resolveExistingPath(args.path, host.resolvePath, {
+            backend,
+            allowedConnection: isAllowedLocation,
+          })
+        : { ...host.resolvePath(args.path), matchedSpelling: null }
       const targetConnection = resolved.location.connectionId
+      const notes = formatPathNotes(resolved.note, resolved.matchedSpelling)
 
       // A host skill folder resolved from a remote workspace: run this call on the host instead
       if (targetConnection !== sessionConnectionId) {
@@ -129,12 +143,14 @@ export const withResolvedPath = (
           localTools.set(name, localTool)
         }
 
-        return localTool.execute(
+        const localResult = await localTool.execute(
           toolCallId,
           { ...(args as Record<string, unknown>), path: resolved.path } as typeof params,
           signal,
           onUpdate,
         )
+
+        return notes ? appendToolNote(localResult, notes) : localResult
       }
 
       const result = await execute(
@@ -144,7 +160,7 @@ export const withResolvedPath = (
         onUpdate,
       )
 
-      return resolved.note ? appendToolNote(result, resolved.note) : result
+      return notes ? appendToolNote(result, notes) : result
     },
   }
 }
@@ -253,7 +269,7 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
     }
 
     const prepared = withPreparedArguments(
-      withResolvedPath(tool, definition.name, host, connectionId),
+      withResolvedPath(tool, definition.name, host, connectionId, backend),
     )
 
     return definition.concurrencySafe === true

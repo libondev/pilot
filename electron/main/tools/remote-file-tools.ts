@@ -3,8 +3,10 @@ import type { WorkspaceBackend } from '../workspace/types.js'
 import type { PilotWriteOperations } from './pilot-file-tools.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { EditOperations, ReadOperations } from '@earendil-works/pi-coding-agent'
+import { posix } from 'node:path'
 import { createLsTool, DEFAULT_MAX_BYTES, formatSize, truncateHead } from '../pi-sdk.js'
 import { RemoteError } from '../workspace/protocol.js'
+import { withFileMutationQueue } from './file-mutation-queue.js'
 import {
   createPilotEditTool,
   createPilotReadTool,
@@ -206,14 +208,47 @@ const remoteWriteOperations = (context: RemoteToolContext): PilotWriteOperations
   },
 })
 
+const withRemoteMutationQueue = (
+  context: RemoteToolContext,
+  tool: AgentTool<any>,
+): AgentTool<any> => {
+  const execute = tool.execute
+
+  return {
+    ...tool,
+    execute: (toolCallId, params, signal, onUpdate) => {
+      const rawPath = (params as { path?: unknown } | undefined)?.path
+
+      if (typeof rawPath !== 'string' || !rawPath.trim()) {
+        return execute(toolCallId, params, signal, onUpdate)
+      }
+
+      return withFileMutationQueue(
+        {
+          connectionId: context.connectionId,
+          path: posix.resolve(context.cwd, remotePathOf(rawPath)),
+        },
+        () => execute(toolCallId, params, signal, onUpdate),
+        { backend: context.backend },
+      )
+    },
+  }
+}
+
 export const createRemoteReadTool = (context: RemoteToolContext): AgentTool<any> =>
   createPilotReadTool(context.cwd, remoteReadOperations(context), remotePathOf)
 
 export const createRemoteWriteTool = (context: RemoteToolContext): AgentTool<any> =>
-  createPilotWriteTool(context.cwd, remoteWriteOperations(context), remotePathOf)
+  withRemoteMutationQueue(
+    context,
+    createPilotWriteTool(context.cwd, remoteWriteOperations(context), remotePathOf),
+  )
 
 export const createRemoteEditTool = (context: RemoteToolContext): AgentTool<any> =>
-  createPilotEditTool(context.cwd, remoteEditOperations(context), remotePathOf)
+  withRemoteMutationQueue(
+    context,
+    createPilotEditTool(context.cwd, remoteEditOperations(context), remotePathOf),
+  )
 
 export const createRemoteLsTool = (context: RemoteToolContext): AgentTool<any> => {
   const base = createLsTool(context.cwd)

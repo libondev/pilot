@@ -1,15 +1,20 @@
 import type { ChatApprovalDecision, ChatImage } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { HookInputLike } from '../../shared/hooks/types.js'
+import type { ConnectionId, WorkspaceLocation } from '../../shared/workspace/connections.js'
 import type { PlannedCall } from './chat-tools.js'
 import type { DispatchContext } from './hooks/dispatch.js'
 import type { ResolvedPath } from './tools/paths.js'
+import type { WorkspaceBackend } from './workspace/types.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
 import { messageOf } from '../../shared/core/guards.js'
 import { toolInputOf, toolResponseOf } from '../../shared/hooks/tool-names.js'
 import { cappedToolImages, deniedOutput, toolImagesOf, toolOutputOf } from './chat-tools.js'
+import { safeBackendOf } from './checkpoints.js'
 import { logWarn } from './log.js'
+import { withFileMutationQueue } from './tools/file-mutation-queue.js'
+import { resolveExistingPath } from './tools/path-spelling.js'
 
 /**
  * The gate every tool call passes: the batch the model asked for and the calls a script makes. Both are
@@ -55,6 +60,7 @@ export type CallGateDeps = {
   savePermissions: typeof import('./chat-approval.js').saveHookPermissions
   /** The caller closes over its turn and path resolver; the gate never sees either. */
   captureBefore: (tool: string, args: unknown) => Promise<void>
+  backendOf?: (connectionId: ConnectionId) => WorkspaceBackend | null
   fitImages?: (
     images: readonly ChatImage[],
   ) => Promise<{ images: ChatImage[]; notes: readonly string[] }>
@@ -307,14 +313,53 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
     const startedAt = performance.now()
     let aborted = false
 
-    try {
-      // Before the call, never after: the earlier content is what a rollback restores
-      await deps.captureBefore(entry.call.name, entry.call.arguments)
+    const resolveMutationTarget = async (): Promise<{
+      location: WorkspaceLocation
+      backend: WorkspaceBackend | null
+    } | null> => {
+      if (entry.call.name !== 'edit' && entry.call.name !== 'write') {
+        return null
+      }
 
-      const outcome = await untilAborted(
-        entry.tool.execute(entry.call.id, entry.call.arguments, options.signal),
-        options.signal,
-      )
+      const rawPath = (entry.call.arguments as { path?: unknown } | undefined)?.path
+
+      if (typeof rawPath !== 'string' || !rawPath.trim()) {
+        return null
+      }
+
+      const getBackend = deps.backendOf ?? safeBackendOf
+
+      try {
+        const initial = deps.resolvePath(rawPath)
+        const backend = getBackend(initial.location.connectionId)
+        const resolved =
+          entry.call.name === 'edit'
+            ? await resolveExistingPath(rawPath, deps.resolvePath, { backend })
+            : initial
+
+        return { location: resolved.location, backend }
+      } catch {
+        return null
+      }
+    }
+
+    try {
+      const target = await resolveMutationTarget()
+      const executeWithSnapshot = async () => {
+        // Before the call, never after: the earlier content is what a rollback restores
+        await deps.captureBefore(entry.call.name, entry.call.arguments)
+
+        return untilAborted(
+          entry.tool!.execute(entry.call.id, entry.call.arguments, options.signal),
+          options.signal,
+        )
+      }
+      // Lock across both snapshot capture and tool execution so concurrent mutations stay ordered.
+      const outcome = target
+        ? await withFileMutationQueue(target.location, executeWithSnapshot, {
+            backend: target.backend,
+          })
+        : await executeWithSnapshot()
 
       if (outcome === abortedTool) {
         entry.output = '[aborted before the tool returned a result]'

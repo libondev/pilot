@@ -277,6 +277,88 @@ describe('call gate', () => {
     })
     expect(events).toEqual([true, false])
   })
+
+  it('serializes captureBefore and execute for concurrent edits targeting the same file', async () => {
+    const timeline: string[] = []
+    let notifyFirstStarted = () => {}
+    const firstStarted = new Promise<void>((resolve) => {
+      notifyFirstStarted = resolve
+    })
+    let releaseFirst = () => {}
+    const firstHold = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    let runs = 0
+
+    const slowEditTool = {
+      name: 'edit',
+      description: '',
+      parameters: {},
+      execute: async (id: string) => {
+        timeline.push(`execute:start:${id}`)
+        runs += 1
+
+        if (runs === 1) {
+          notifyFirstStarted()
+          await firstHold
+        }
+
+        timeline.push(`execute:end:${id}`)
+
+        return { content: [] }
+      },
+    } as unknown as AgentTool<any>
+
+    const { gate } = makeGate({
+      captureBefore: async (_tool, args) => {
+        const tag = (args as { tag?: string }).tag ?? 'unknown'
+        timeline.push(`capture:${tag}`)
+      },
+      backendOf: () => null,
+    })
+
+    const first = gate.run(
+      {
+        call: {
+          type: 'toolCall',
+          id: 'call-1',
+          name: 'edit',
+          arguments: { path: 'src/a.ts', tag: '1' },
+        },
+        tool: slowEditTool,
+      },
+      { signal },
+    )
+
+    const second = gate.run(
+      {
+        call: {
+          type: 'toolCall',
+          id: 'call-2',
+          name: 'edit',
+          arguments: { path: 'src/a.ts', tag: '2' },
+        },
+        tool: slowEditTool,
+      },
+      { signal },
+    )
+
+    await firstStarted
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(timeline).toEqual(['capture:1', 'execute:start:call-1'])
+
+    releaseFirst()
+    await Promise.all([first, second])
+    expect(timeline).toEqual([
+      'capture:1',
+      'execute:start:call-1',
+      'execute:end:call-1',
+      'capture:2',
+      'execute:start:call-2',
+      'execute:end:call-2',
+    ])
+  })
+
   it('fits images only for top-level tool calls and appends fit notes to output', async () => {
     const fitImages = vi.fn(async (images: readonly ChatImage[]) => ({
       images: images.map((image) => ({ ...image, data: 'fitted' })),
