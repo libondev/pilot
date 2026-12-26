@@ -1301,7 +1301,7 @@
     },
     "startup": {
       "homePage": "Home page",
-      "label": "On startup",
+      "label": "Open on startup",
       "lastPage": "Last page"
     },
     "tray": {

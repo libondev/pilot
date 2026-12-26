@@ -171,39 +171,35 @@ const runHeaderAction = (value: unknown) => {
 </script>
 
 <template>
-  <div class="min-w-0 flex flex-1 items-center bg-inherit">
-    <div
-      class="min-w-0 flex flex-1 items-center text-sm font-medium whitespace-nowrap truncate text-foreground"
+  <div class="min-w-0 flex flex-1 text-sm items-center bg-inherit">
+    <template v-if="workspaceName">
+      <span class="min-w-0 max-sm:hidden text-foreground">{{ workspaceName }}</span>
+      <span class="min-w-0 max-sm:hidden text-foreground-secondary ms-1.5">/</span>
+    </template>
+
+    <input
+      v-if="renaming === sessionId"
+      ref="renameInput"
+      v-model="renameText"
+      spellcheck="false"
+      class="header-session-title min-w-0 w-max appearance-none px-1.5 bg-transparent truncate outline-none"
+      @click.stop
+      @keydown.stop
+      @blur.stop="renaming = ''"
+      @change="commitRename"
+      @keydown.escape="renaming = ''"
+      @keydown.enter="commitRename"
+    />
+    <h1
+      v-else
+      class="min-w-0 truncate px-1.5 py-1 rounded-md hover:bg-gray-alpha-200"
+      :class="{ 'header-session-title': canRename }"
+      @dblclick="startRename"
     >
-      <template v-if="workspaceName">
-        <span class="min-w-0 max-sm:hidden">{{ workspaceName }}</span>
-        <span class="min-w-0 max-sm:hidden text-foreground-secondary ms-1.5 me-0.5">/</span>
-      </template>
+      {{ title }}
+    </h1>
 
-      <input
-        v-if="renaming === sessionId"
-        ref="renameInput"
-        v-model="renameText"
-        spellcheck="false"
-        class="header-session-title min-w-0 w-max appearance-none px-1 bg-transparent truncate outline-none"
-        @click.stop
-        @keydown.stop
-        @blur.stop="renaming = ''"
-        @change="commitRename"
-        @keydown.escape="renaming = ''"
-        @keydown.enter="commitRename"
-      />
-      <h1
-        v-else
-        class="min-w-0 truncate px-1 py-1 rounded-sm hover:bg-gray-alpha-100"
-        :class="{ 'header-session-title': canRename }"
-        @dblclick="startRename"
-      >
-        {{ title }}
-      </h1>
-    </div>
-
-    <div v-if="sessionId" class="bg-inherit flex gap-1 flex-nowrap items-center">
+    <div v-if="sessionId" class="ms-auto bg-inherit flex gap-1 flex-nowrap items-center">
       <PDropdown position="bottom-end" :options="headerActions" @change="runHeaderAction">
         <PButton
           icon-only

@@ -1301,7 +1301,7 @@
     },
     "startup": {
       "homePage": "首页",
-      "label": "启动时",
+      "label": "启动时打开",
       "lastPage": "上次的页面"
     },
     "tray": {

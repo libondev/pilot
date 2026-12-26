@@ -422,7 +422,7 @@ const openTarget = async () => {
         />
       </div>
 
-      <PAlert v-if="alertText" variant="error" size="sm">
+      <PAlert v-if="alertText" variant="error">
         {{ alertText }}
       </PAlert>
 

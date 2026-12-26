@@ -876,11 +876,11 @@ const confirmMenu = () => {
           </p>
 
           <div class="flex justify-end gap-2 mbs-1">
-            <PButton size="sm" variant="ghost" @click="menuStep = 'actions'">
+            <PButton variant="ghost" @click="menuStep = 'actions'">
               {{ t('chat.cancel') }}
             </PButton>
 
-            <PButton size="sm" :variant="menuRoot ? 'default' : 'error'" @click="confirmMenu">
+            <PButton :variant="menuRoot ? 'default' : 'error'" @click="confirmMenu">
               {{ menuConfirmText.confirm }}
             </PButton>
           </div>

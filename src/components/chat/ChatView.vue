@@ -1379,7 +1379,7 @@ onBeforeUnmount(() => {
                     </div>
 
                     <div
-                      class="flex min-h-6 min-w-0 max-w-full items-center gap-1 text-foreground-secondary [&>button:first-child]:-ms-0.75"
+                      class="flex min-h-6 min-w-0 max-w-full items-center gap-1 text-foreground-secondary has-[button:first-child]:-ms-1"
                     >
                       <template v-if="hasVariants(item)">
                         <PButton

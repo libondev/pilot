@@ -31,7 +31,7 @@ const title = computed(() => t('chat.steps.count', { count: props.parts.length }
 </script>
 
 <template>
-  <PDisclosure variant="simple" :expand="false" unmount summary-class="sticky top-2 z-1">
+  <PDisclosure variant="simple" :expand="false" unmount>
     <template #header>
       <ITablerLoader
         v-if="running"

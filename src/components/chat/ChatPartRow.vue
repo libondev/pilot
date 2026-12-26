@@ -235,13 +235,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
     :data-agent-confirm="t('chat.approval.confirm')"
     @decide="onDecide"
   >
-    <PCodeBlock
-      :content="approval!.command.join('\n')"
-      language="bash"
-      copy-btn="hidden"
-      size="sm"
-      wrap
-    />
+    <PCodeBlock :content="approval!.command.join('\n')" language="bash" copy-btn="hidden" wrap />
   </PApprovalCard>
 
   <template v-else-if="part.type === 'tool'">

@@ -1074,7 +1074,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
   <div
     ref="composerEl"
-    class="chat-composer overflow-hidden flex flex-col bg-background-100 shadow-tooltip border rounded-xl gap-1 relative z-1"
+    class="chat-composer overflow-hidden flex flex-col bg-background-100 shadow-tooltip border gap-1 relative z-1"
     @keydown="onComposerKeydown"
     @paste.capture="onPaste"
   >
@@ -1235,7 +1235,8 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
             :title="t('chat.showBrowser')"
             @click="showConversationBrowser"
           >
-            <ITablerWorld class="text-blue-900" />
+            <ITablerWorld />
+          </PButton>
 
           <PButton
             v-if="subagents.length"
@@ -1310,7 +1311,12 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
 <style>
 .chat-composer {
+  --r: 12px;
+  --k: 2;
+  --n: pow(2, var(--k));
+  corner-shape: superellipse(var(--k));
   container-type: inline-size;
+  border-radius: calc(var(--r) * (1 - pow(0.5, 1 / 2)) / (1 - pow(0.5, 1 / var(--n))));
 }
 
 .pxd-mention--editor,

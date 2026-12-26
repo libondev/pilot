@@ -56,14 +56,7 @@ const checkUpdate = async () => {
             {{ $t('settings.about.version.newer', { version: latestVersion }) }}
 
             <template #action>
-              <PButton
-                as="a"
-                size="sm"
-                variant="primary"
-                :href="releaseUrl"
-                target="_blank"
-                rel="noreferrer"
-              >
+              <PButton as="a" variant="primary" :href="releaseUrl" target="_blank" rel="noreferrer">
                 {{ $t('settings.about.version.download') }}
               </PButton>
             </template>

@@ -527,7 +527,7 @@ const primaryDisabled = computed(() => {
         />
       </div>
 
-      <PAlert v-if="connectionError || submitError" variant="error" size="sm">
+      <PAlert v-if="connectionError || submitError" variant="error">
         {{ connectionError || submitError }}
       </PAlert>
 
@@ -541,7 +541,7 @@ const primaryDisabled = computed(() => {
         v-if="hostKeyInfo"
         class="flex flex-col gap-2 rounded-lg border border-gray-alpha-300 p-3"
       >
-        <PAlert variant="warning" size="sm">{{ t('chat.ssh.hostKeyHint') }}</PAlert>
+        <PAlert variant="warning">{{ t('chat.ssh.hostKeyHint') }}</PAlert>
 
         <div
           v-for="key in hostKeyInfo.keys"

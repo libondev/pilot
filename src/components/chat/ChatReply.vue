@@ -108,13 +108,6 @@ const galleryProps = (entries: readonly PartEntry[]) => {
       </template>
     </template>
 
-    <PSources
-      v-if="sources.length"
-      variant="simple"
-      :expand="false"
-      :data="sources"
-      unmount
-      summary-class="sticky top-2 z-1"
-    />
+    <PSources v-if="sources.length" variant="simple" :expand="false" :data="sources" unmount />
   </div>
 </template>

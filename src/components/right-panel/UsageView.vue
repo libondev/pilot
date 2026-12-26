@@ -262,7 +262,7 @@ onBeforeUnmount(() => {
     >
       <div class="@container mx-auto w-full max-w-5xl space-y-6">
         <div class="max-w-124 mx-auto space-y-2">
-          <PSegmented v-model="range" full-width size="sm" :options="rangeOptions" />
+          <PSegmented v-model="range" full-width :options="rangeOptions" />
 
           <div v-if="selectedDay" class="flex items-center justify-between text-xs">
             <span class="tabular-nums text-foreground">{{ selectedDay }}</span>
@@ -410,7 +410,7 @@ onBeforeUnmount(() => {
               class="mbe-2 @3xl:mbe-0 @3xl:col-span-4 flex items-center justify-between gap-2 text-xs text-foreground-secondary"
             >
               <span>{{ t('rightPanel.usage.leaderboard') }}</span>
-              <PSegmented v-model="sortBy" size="sm" :options="sortOptions" />
+              <PSegmented v-model="sortBy" :options="sortOptions" />
             </h2>
 
             <ol

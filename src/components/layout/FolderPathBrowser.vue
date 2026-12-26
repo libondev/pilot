@@ -54,7 +54,7 @@ const childPath = (parent: string, name: string) =>
       @keydown.enter="emit('commit')"
     />
 
-    <PAlert v-if="errorText" variant="error" size="sm">{{ errorText }}</PAlert>
+    <PAlert v-if="errorText" variant="error">{{ errorText }}</PAlert>
   </div>
 
   <div class="h-52 overflow-y-auto rounded-lg border bg-background-100">

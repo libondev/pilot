@@ -642,7 +642,6 @@ const setInstructionScope = (value: unknown) => {
                 class="py-1.5! px-1!"
               >
                 <PSelect
-                  size="sm"
                   class="w-40"
                   :model-value="shownModeOf(tool)"
                   :options="modeOptionsFor(tool)"
@@ -657,7 +656,6 @@ const setInstructionScope = (value: unknown) => {
               :description="t('settings.agents.tools.allMcpHint')"
             >
               <PSelect
-                size="sm"
                 class="w-40"
                 :model-value="toolModeOf('mcp__*')"
                 :options="modeOptions"
@@ -666,7 +664,6 @@ const setInstructionScope = (value: unknown) => {
 
               <PButton
                 v-if="exactMcpOverrides.length"
-                size="sm"
                 variant="ghost"
                 :disabled="!writable"
                 @click="clearMcpOverrides"
