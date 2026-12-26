@@ -28,6 +28,7 @@ import ITablerChevronRight from '~icons/tabler/chevron-right'
 import ITablerHistory from '~icons/tabler/history'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPlayerPlay from '~icons/tabler/player-play'
+import ITablerSend from '~icons/tabler/send'
 import ITablerSparkles from '~icons/tabler/sparkles'
 import ITablerX from '~icons/tabler/x'
 import {
@@ -1191,6 +1192,16 @@ onBeforeUnmount(() => {
             />
 
             <template #footer>
+              <PButton
+                v-if="!chatStreaming"
+                icon-only
+                size="xxs"
+                variant="ghost"
+                :title="t('chat.queueSendNow')"
+                @click="chat.sendQueuedNow(item.prompt.id)"
+              >
+                <ITablerSend />
+              </PButton>
               <PButton
                 icon-only
                 size="xxs"

@@ -9,13 +9,19 @@ import { deleteChatSession, startSession } from '../../shared/chat/chat-store.js
 import { defaultChatContainerId } from '../../shared/chat/chat.js'
 import { setDataDirForTest } from '../../shared/storage/json-file.js'
 import {
+  clearQueuedPrompts,
   enqueuePrompt,
   enqueuePromptFirst,
+  enqueueSteerPrompt,
+  peekSteerPrompts,
   promoteQueuedPrompt,
   queuedPromptsOf,
   removeQueuedPrompt,
+  removeQueuedPrompts,
   shiftQueuedPrompt,
+  shiftQueuedPrompts,
   unshiftQueuedPrompt,
+  unshiftQueuedPrompts,
 } from './chat-queue.js'
 
 const home = mkdtempSync(join(tmpdir(), 'pilot-chat-queue-'))
@@ -144,6 +150,72 @@ describe('queued prompt persistence', () => {
       text: 'follow up',
       sessionRefs: [ref],
     })
+  })
+
+  it('keeps consecutive steers in chronological order ahead of follow-ups', () => {
+    enqueuePrompt(sessionId, prompt('f1'))
+    enqueueSteerPrompt(sessionId, prompt('s1'))
+    enqueueSteerPrompt(sessionId, prompt('s2'))
+    enqueuePrompt(sessionId, prompt('f2'))
+
+    expect(queuedPromptsOf(sessionId).map((entry) => [entry.id, entry.mode])).toEqual([
+      ['s1', 'steer'],
+      ['s2', 'steer'],
+      ['f1', 'followUp'],
+      ['f2', 'followUp'],
+    ])
+    expect(peekSteerPrompts(sessionId, 'one').map((entry) => entry.id)).toEqual(['s1'])
+    expect(peekSteerPrompts(sessionId, 'all').map((entry) => entry.id)).toEqual(['s1', 's2'])
+  })
+
+  it('batches follow-ups in all mode while splitting at attachment limits', () => {
+    const refA = { sessionId: '99999999-9999-4999-8999-999999999991', title: 'A' }
+    const refB = { sessionId: '99999999-9999-4999-8999-999999999992', title: 'B' }
+
+    enqueuePrompt(sessionId, { id: 'a', text: 'a', images: [image], sessionRefs: [refA] })
+    enqueuePrompt(sessionId, { id: 'b', text: 'b', images: [image], sessionRefs: [refA] })
+    enqueuePrompt(sessionId, { id: 'c', text: 'c', images: [image], sessionRefs: [refB] })
+
+    const one = shiftQueuedPrompts(sessionId, 'one')
+    expect(one.map((entry) => entry.id)).toEqual(['a'])
+
+    unshiftQueuedPrompts(sessionId, one)
+    expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['a', 'b', 'c'])
+
+    const imageLimited = shiftQueuedPrompts(sessionId, 'all', {
+      maxImages: 2,
+      maxImageBytes: 1000,
+      maxSessionRefs: 5,
+    })
+    expect(imageLimited.map((entry) => entry.id)).toEqual(['a', 'b'])
+    expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['c'])
+
+    unshiftQueuedPrompts(sessionId, imageLimited)
+    const refLimited = shiftQueuedPrompts(sessionId, 'all', {
+      maxImages: 10,
+      maxImageBytes: 1000,
+      maxSessionRefs: 1,
+    })
+    expect(refLimited.map((entry) => entry.id)).toEqual(['a', 'b'])
+    expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['c'])
+
+    const byteLimited = shiftQueuedPrompts(sessionId, 'all', {
+      maxImages: 10,
+      maxImageBytes: 1,
+      maxSessionRefs: 5,
+    })
+    expect(byteLimited.map((entry) => entry.id)).toEqual(['c'])
+  })
+
+  it('removes a set of queued ids or clears the whole queue', () => {
+    enqueuePrompt(sessionId, prompt('a'))
+    enqueuePrompt(sessionId, prompt('b'))
+    enqueuePrompt(sessionId, prompt('c'))
+
+    expect(removeQueuedPrompts(sessionId, new Set(['a', 'c']))).toBe(2)
+    expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['b'])
+    expect(clearQueuedPrompts(sessionId)).toBe(1)
+    expect(queuedPromptsOf(sessionId)).toEqual([])
   })
 
   it('takes the queue and its pictures with a deleted session', () => {

@@ -40,7 +40,12 @@ import {
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
-import { clampEffortLevel, promptTokensOf, sessionRefsOf } from '../../shared/chat/chat.js'
+import {
+  chatQueuePolicyOf,
+  clampEffortLevel,
+  promptTokensOf,
+  sessionRefsOf,
+} from '../../shared/chat/chat.js'
 import {
   readPromptState,
   readPromptUpdates,
@@ -101,7 +106,7 @@ import {
   withThinkingEnd,
   withToolCall,
 } from './chat-parts.js'
-import { peekQueuedPrompt, shiftQueuedPrompt, type QueuedPrompt } from './chat-queue.js'
+import { peekSteerPrompts, removeQueuedPrompts, type QueuedPrompt } from './chat-queue.js'
 import { createReplyWriter } from './chat-reply.js'
 import { createContextRoom, runCompaction } from './chat-room.js'
 import { createRunBudget } from './chat-run-budget.js'
@@ -208,11 +213,54 @@ const hookCtx = (
   onNotice: (notice: HookNotice) => broadcastToWindows(ipcChannels.hooks.notice, notice),
 })
 
-/** Set by chat-sessions; the queue and how a prompt starts belong to it. */
-let drainQueueAfterRun: ((id: string) => void) | undefined
+const queuePolicy = () => {
+  const settings = currentSettings()
 
-export const setQueueDrain = (drain: (id: string) => void) => {
+  return chatQueuePolicyOf({
+    afterFailedRun: settings[settingsKeys.chat.afterFailedRun],
+    steeringMode: settings[settingsKeys.chat.steeringMode],
+    followUpMode: settings[settingsKeys.chat.followUpMode],
+  })
+}
+
+/** Set by chat-sessions; the queue and how a prompt starts belong to it. */
+let drainQueueAfterRun: ((id: string, outcome: 'done' | 'error' | 'aborted') => void) | undefined
+
+export const setQueueDrain = (
+  drain: (id: string, outcome: 'done' | 'error' | 'aborted') => void,
+) => {
   drainQueueAfterRun = drain
+}
+
+type RunSettledListener = (outcome: 'done' | 'error' | 'aborted') => void
+const runSettledListeners = new Map<string, Set<RunSettledListener>>()
+
+/** Subscribes to the next settlement(s) of a session's runs. */
+export const onRunSettled = (sessionId: string, listener: RunSettledListener): (() => void) => {
+  const set = runSettledListeners.get(sessionId) ?? new Set<RunSettledListener>()
+  set.add(listener)
+  runSettledListeners.set(sessionId, set)
+
+  return () => {
+    const current = runSettledListeners.get(sessionId)
+    current?.delete(listener)
+
+    if (current && current.size === 0) {
+      runSettledListeners.delete(sessionId)
+    }
+  }
+}
+
+const notifyRunSettled = (sessionId: string, outcome: 'done' | 'error' | 'aborted') => {
+  const listeners = runSettledListeners.get(sessionId)
+
+  if (!listeners?.size) {
+    return
+  }
+
+  for (const listener of listeners) {
+    listener(outcome)
+  }
 }
 
 /** A queued prompt that could not start reads like a failed run; the next turn clears it. */
@@ -234,7 +282,12 @@ export const flushRuns = () => {
 /** A run settles once: a failure after the fact must not re-emit its end or start the queue twice. */
 const settledRuns = new WeakSet<ChatRun>()
 
-const settle = (session: ChatSession, run: ChatRun, error: string | undefined) => {
+const settle = (
+  session: ChatSession,
+  run: ChatRun,
+  outcome: 'done' | 'error' | 'aborted',
+  error: string | undefined,
+) => {
   if (settledRuns.has(run)) {
     return
   }
@@ -277,7 +330,9 @@ const settle = (session: ChatSession, run: ChatRun, error: string | undefined) =
 
   emitState(session)
   broadcastSessions()
-  drainQueueAfterRun?.(session.id)
+
+  notifyRunSettled(session.id, outcome)
+  drainQueueAfterRun?.(session.id, outcome)
 }
 
 /** Resolves when the run is stopped, so a wait that does not watch the signal can still end. */
@@ -1246,71 +1301,74 @@ const executeRun = async (
       takeDeclarations: () => declared.splice(0),
     })
 
-    /** The steered prompt at the head of the queue, when one waits to be absorbed. */
-    const nextSteer = (): QueuedPrompt | undefined => {
-      const head = peekQueuedPrompt(id)
-
-      return head?.mode === 'steer' ? head : undefined
-    }
+    /** The steered prompts ready to be absorbed at the next boundary. */
+    const pendingSteers = (): QueuedPrompt[] => peekSteerPrompts(id, queuePolicy().steeringMode)
 
     /**
-     * Absorbs a steered prompt into the reply in flight: its prompt part lands with the queue item's
-     * own id, and its user turn joins the transcript the next request sends.
+     * Absorbs steered prompts into the reply in flight: each prompt part keeps its queue item's id,
+     * and its user turn joins the transcript the next request sends.
      */
-    const absorbSteer = (prompt: QueuedPrompt) => {
-      const imageParts = prompt.images.map((image) => ({
-        id: randomUUID(),
-        type: 'image' as const,
-        data: image.data,
-        mimeType: image.mimeType,
-        ...(image.name ? { name: image.name } : {}),
-      }))
-      const sessionRefParts = (prompt.sessionRefs ?? []).map((ref) => ({
-        id: randomUUID(),
-        type: 'session-ref' as const,
-        sessionId: ref.sessionId,
-        title: ref.title,
-      }))
-      const part: ChatPromptPart = {
-        id: prompt.id,
-        type: 'prompt',
-        text: prompt.text,
-        ...(prompt.display ? { display: prompt.display } : {}),
-        ...(imageParts.length ? { images: imageParts } : {}),
-        ...(sessionRefParts.length ? { sessionRefs: sessionRefParts } : {}),
+    const absorbSteers = (prompts: readonly QueuedPrompt[]) => {
+      if (!prompts.length) {
+        return
       }
-      const refs = prompt.sessionRefs ?? []
-      const referencedContext = refs.length
-        ? buildReferencedSessionsContext({
-            currentSessionId: id,
-            refs,
-            readSessionAvailable: isToolReachable(readSessionName, {
-              frozen: toolNames ?? undefined,
-              modes: agentTools?.modes,
-              allow: agentTools?.allow,
-            }),
-          })
-        : ''
-      const message: ChatMessage = {
-        id: prompt.id,
-        role: 'user',
-        seq: 0,
-        content: prompt.text,
-        ...(prompt.display ? { display: prompt.display } : {}),
-        createdAt: new Date().toISOString(),
-        parts: [...imageParts, ...sessionRefParts],
-      }
-      const entry = promptMessageOf(message, {
-        images,
-        ...(referencedContext ? { context: referencedContext } : {}),
-      })
 
-      // The part reaches the renderer before the queue item leaves, so the pending bubble turns into
-      // the reply's own prompt without a gap
-      reply.commit(withPart(reply.parts(), part))
-      record(entry.message, entry.images)
+      for (const prompt of prompts) {
+        const imageParts = prompt.images.map((image) => ({
+          id: randomUUID(),
+          type: 'image' as const,
+          data: image.data,
+          mimeType: image.mimeType,
+          ...(image.name ? { name: image.name } : {}),
+        }))
+        const sessionRefParts = (prompt.sessionRefs ?? []).map((ref) => ({
+          id: randomUUID(),
+          type: 'session-ref' as const,
+          sessionId: ref.sessionId,
+          title: ref.title,
+        }))
+        const part: ChatPromptPart = {
+          id: prompt.id,
+          type: 'prompt',
+          text: prompt.text,
+          ...(prompt.display ? { display: prompt.display } : {}),
+          ...(imageParts.length ? { images: imageParts } : {}),
+          ...(sessionRefParts.length ? { sessionRefs: sessionRefParts } : {}),
+        }
+        const refs = prompt.sessionRefs ?? []
+        const referencedContext = refs.length
+          ? buildReferencedSessionsContext({
+              currentSessionId: id,
+              refs,
+              readSessionAvailable: isToolReachable(readSessionName, {
+                frozen: toolNames ?? undefined,
+                modes: agentTools?.modes,
+                allow: agentTools?.allow,
+              }),
+            })
+          : ''
+        const message: ChatMessage = {
+          id: prompt.id,
+          role: 'user',
+          seq: 0,
+          content: prompt.text,
+          ...(prompt.display ? { display: prompt.display } : {}),
+          createdAt: new Date().toISOString(),
+          parts: [...imageParts, ...sessionRefParts],
+        }
+        const entry = promptMessageOf(message, {
+          images,
+          ...(referencedContext ? { context: referencedContext } : {}),
+        })
+
+        // The part reaches the renderer before the queue item leaves, so the pending bubble turns into
+        // the reply's own prompt without a gap
+        reply.commit(withPart(reply.parts(), part))
+        record(entry.message, entry.images)
+      }
+
       storeSent()
-      shiftQueuedPrompt(id)
+      removeQueuedPrompts(id, new Set(prompts.map((prompt) => prompt.id)))
       emitQueue(id)
     }
 
@@ -1473,15 +1531,15 @@ const executeRun = async (
 
         // A steer that arrived while the answer streamed joins this reply instead of ending it, so
         // the Stop hook does not see a finished reply
-        if (!controller.signal.aborted && nextSteer()) {
+        if (!controller.signal.aborted && pendingSteers().length > 0) {
           await appendOutputImages()
 
-          const steer = nextSteer()
+          const steers = pendingSteers()
 
-          if (steer) {
+          if (steers.length > 0) {
             record(forModel(current))
             final = undefined
-            absorbSteer(steer)
+            absorbSteers(steers)
             continue
           }
         }
@@ -1549,11 +1607,11 @@ const executeRun = async (
       // A steer queued during this round takes over here: the reply continues with it before the
       // next request instead of ending at this boundary
       if (!controller.signal.aborted) {
-        const steer = nextSteer()
+        const steers = pendingSteers()
 
-        if (steer) {
+        if (steers.length > 0) {
           final = undefined
-          absorbSteer(steer)
+          absorbSteers(steers)
           continue
         }
       }
@@ -1686,7 +1744,7 @@ export const beginTurn = (
       logError('chat', 'failed to close crashed run lease', finishError)
     }
 
-    settle(readChatSession(session.id) ?? session, run, message)
+    settle(readChatSession(session.id) ?? session, run, 'error', message)
   })
 
   return stateOf(session)

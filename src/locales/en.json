@@ -869,6 +869,25 @@
       "label": "Warn when switching models",
       "hint": "A chat that already has messages asks first, because switching rebuilds its cache."
     },
+    "afterFailedRun": {
+      "label": "Queue after a failed reply",
+      "hint": "Stopping a reply manually still runs what is queued next.",
+      "keep": "Keep",
+      "continue": "Continue",
+      "withdraw": "Clear"
+    },
+    "steeringMode": {
+      "label": "Steer delivery",
+      "hint": "Controls whether waiting steer messages join the next model boundary one by one or together.",
+      "one": "One at a time",
+      "all": "All at once"
+    },
+    "followUpMode": {
+      "label": "Follow-up delivery",
+      "hint": "All at once merges waiting follow-ups into one turn while staying within attachment limits.",
+      "one": "One at a time",
+      "all": "All at once"
+    },
     "compaction": {
       "title": "Context compaction",
       "enabled": {

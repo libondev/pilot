@@ -1052,6 +1052,34 @@ export type ChatSessionMeta = Omit<ChatSession, 'model' | 'messages'> & {
 /** `steer` joins the reply in flight at its next boundary; `followUp` waits for the run to finish. */
 export type ChatQueuePromptMode = 'steer' | 'followUp'
 
+export const chatQueueDrainModes = ['one', 'all'] as const
+export type ChatQueueDrainMode = (typeof chatQueueDrainModes)[number]
+
+export const chatAfterFailedRunPolicies = ['keep', 'continue', 'withdraw'] as const
+export type ChatAfterFailedRunPolicy = (typeof chatAfterFailedRunPolicies)[number]
+
+export type ChatQueuePolicy = {
+  afterFailedRun: ChatAfterFailedRunPolicy
+  steeringMode: ChatQueueDrainMode
+  followUpMode: ChatQueueDrainMode
+}
+
+export const isChatQueueDrainMode = (value: unknown): value is ChatQueueDrainMode =>
+  typeof value === 'string' && (chatQueueDrainModes as readonly string[]).includes(value)
+
+export const isChatAfterFailedRunPolicy = (value: unknown): value is ChatAfterFailedRunPolicy =>
+  typeof value === 'string' && (chatAfterFailedRunPolicies as readonly string[]).includes(value)
+
+export const chatQueuePolicyOf = (raw: {
+  afterFailedRun?: unknown
+  steeringMode?: unknown
+  followUpMode?: unknown
+}): ChatQueuePolicy => ({
+  afterFailedRun: isChatAfterFailedRunPolicy(raw.afterFailedRun) ? raw.afterFailedRun : 'keep',
+  steeringMode: isChatQueueDrainMode(raw.steeringMode) ? raw.steeringMode : 'one',
+  followUpMode: isChatQueueDrainMode(raw.followUpMode) ? raw.followUpMode : 'one',
+})
+
 /** A prompt waiting for the run in flight to end; it belongs to the session, not to the page showing it. */
 export type ChatQueuedPrompt = {
   id: string

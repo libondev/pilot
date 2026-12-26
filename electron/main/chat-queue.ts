@@ -1,11 +1,16 @@
 import type {
   ChatImage,
+  ChatQueueDrainMode,
   ChatQueuePromptMode,
   ChatQueuedPrompt,
   ChatSessionRef,
 } from '../../shared/chat/chat.js'
 import { chatDatabase, transaction } from '../../shared/chat/chat-db.js'
-import { chatSessionIdPattern, maxChatSessionRefs } from '../../shared/chat/chat.js'
+import {
+  chatImageBytesOf,
+  chatSessionIdPattern,
+  maxChatSessionRefs,
+} from '../../shared/chat/chat.js'
 import { isRecord } from '../../shared/core/guards.js'
 
 /**
@@ -212,9 +217,30 @@ export const enqueuePromptFirst = (sessionId: string, prompt: QueuedPrompt) => {
   write(sessionId, [prompt, ...queueOf(sessionId)])
 }
 
+/** Inserts a steered prompt after any leading steers and before follow-ups, keeping steer order. */
+export const enqueueSteerPrompt = (sessionId: string, prompt: QueuedPrompt) => {
+  const queue = queueOf(sessionId)
+  const insertAt = queue.findIndex((entry) => entry.mode !== 'steer')
+  const steered: QueuedPrompt = { ...prompt, mode: 'steer' }
+
+  if (insertAt === -1) {
+    write(sessionId, [...queue, steered])
+    return
+  }
+
+  write(sessionId, [...queue.slice(0, insertAt), steered, ...queue.slice(insertAt)])
+}
+
 /** The prompt the run will take next, without removing it. */
 export const peekQueuedPrompt = (sessionId: string): QueuedPrompt | undefined =>
   queueOf(sessionId)[0]
+
+/** The steered prompts ready to be absorbed at the next boundary, without removing them. */
+export const peekSteerPrompts = (sessionId: string, mode: ChatQueueDrainMode): QueuedPrompt[] => {
+  const steers = queueOf(sessionId).filter((entry) => entry.mode === 'steer')
+
+  return mode === 'all' ? steers : steers.slice(0, 1)
+}
 
 export const shiftQueuedPrompt = (sessionId: string): QueuedPrompt | undefined => {
   const [first, ...rest] = queueOf(sessionId)
@@ -226,8 +252,80 @@ export const shiftQueuedPrompt = (sessionId: string): QueuedPrompt | undefined =
   return first
 }
 
+export type QueueBatchLimits = {
+  maxImages: number
+  maxImageBytes: number
+  maxSessionRefs: number
+}
+
+/**
+ * Shifts the next prompt or a merged batch from the head of the queue. In `all` mode the first item
+ * is always taken; following items join only while combined attachments stay within `limits`.
+ */
+export const shiftQueuedPrompts = (
+  sessionId: string,
+  mode: ChatQueueDrainMode,
+  limits?: QueueBatchLimits,
+): QueuedPrompt[] => {
+  const queue = queueOf(sessionId)
+
+  if (!queue.length) {
+    return []
+  }
+
+  if (mode === 'one') {
+    const [first, ...rest] = queue
+    write(sessionId, rest)
+    return [first]
+  }
+
+  const taken: QueuedPrompt[] = []
+  let imageCount = 0
+  let imageBytes = 0
+  const sessionRefIds = new Set<string>()
+
+  for (const entry of queue) {
+    const entryBytes = entry.images.reduce((sum, img) => sum + chatImageBytesOf(img.data), 0)
+    const nextImageCount = imageCount + entry.images.length
+    const nextImageBytes = imageBytes + entryBytes
+    const nextRefs = new Set(sessionRefIds)
+
+    for (const ref of entry.sessionRefs ?? []) {
+      nextRefs.add(ref.sessionId)
+    }
+
+    if (
+      taken.length > 0 &&
+      limits &&
+      (nextImageCount > limits.maxImages ||
+        nextImageBytes > limits.maxImageBytes ||
+        nextRefs.size > limits.maxSessionRefs)
+    ) {
+      break
+    }
+
+    taken.push(entry)
+    imageCount = nextImageCount
+    imageBytes = nextImageBytes
+    for (const id of nextRefs) {
+      sessionRefIds.add(id)
+    }
+  }
+
+  write(sessionId, queue.slice(taken.length))
+  return taken
+}
+
 export const unshiftQueuedPrompt = (sessionId: string, prompt: QueuedPrompt) => {
   write(sessionId, [prompt, ...queueOf(sessionId)])
+}
+
+export const unshiftQueuedPrompts = (sessionId: string, prompts: readonly QueuedPrompt[]) => {
+  if (!prompts.length) {
+    return
+  }
+
+  write(sessionId, [...prompts, ...queueOf(sessionId)])
 }
 
 /** Removes one prompt and answers it, or undefined when the id is no longer queued. */
@@ -246,6 +344,32 @@ export const removeQueuedPrompt = (
   }
 
   return prompt
+}
+
+/** Removes all queued prompts whose id is in `ids` and returns how many were removed. */
+export const removeQueuedPrompts = (sessionId: string, ids: ReadonlySet<string>): number => {
+  if (!ids.size) {
+    return 0
+  }
+
+  const queue = queueOf(sessionId)
+  const remaining = queue.filter((entry) => !ids.has(entry.id))
+  const removed = queue.length - remaining.length
+
+  if (removed > 0) {
+    write(sessionId, remaining)
+  }
+
+  return removed
+}
+
+/** Deletes every queued prompt for a session (images cascade via FK) and returns the count. */
+export const clearQueuedPrompts = (sessionId: string): number => {
+  const result = chatDatabase()
+    .prepare('delete from queued_prompts where session_id = ?')
+    .run(sessionId)
+
+  return Number(result.changes)
 }
 
 /** Moves one prompt to the front, so the next boundary sends it before the rest; a promotion steers. */

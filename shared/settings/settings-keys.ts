@@ -44,6 +44,12 @@ export const settingsKeys = {
     pinnedWorkspaces: 'chat.pinnedWorkspaces',
     // Global compaction thresholds, background lead, and per-model overrides
     compaction: 'chat.compaction',
+    // What happens to queued prompts when a run fails: keep, continue, or withdraw
+    afterFailedRun: 'chat.afterFailedRun',
+    // Whether a boundary absorbs one queued steer or all of them
+    steeringMode: 'chat.steeringMode',
+    // Whether draining after a run starts one queued follow-up or merges all of them
+    followUpMode: 'chat.followUpMode',
   },
   tools: {
     // Only the overrides are stored: a tool whose id is absent keeps its own default

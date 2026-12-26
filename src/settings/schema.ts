@@ -9,7 +9,9 @@ import { isNil } from 'pxd/utils/is'
 import { z } from 'zod'
 import { parseCompactionConfig } from '../../shared/chat/chat-budget.js'
 import {
+  chatAfterFailedRunPolicies,
   chatEffortLevels,
+  chatQueueDrainModes,
   chatThinkingLevels,
   isChatEffortLevel,
   isChatThinkingLevel,
@@ -178,6 +180,13 @@ export const settings = {
   chatAgent: define(settingsKeys.chat.agent, z.string(), ''),
   chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),
   modelSwitchWarning: define(settingsKeys.chat.modelSwitchWarning, z.boolean(), true),
+  afterFailedRun: define(
+    settingsKeys.chat.afterFailedRun,
+    z.enum(chatAfterFailedRunPolicies),
+    'keep',
+  ),
+  steeringMode: define(settingsKeys.chat.steeringMode, z.enum(chatQueueDrainModes), 'one'),
+  followUpMode: define(settingsKeys.chat.followUpMode, z.enum(chatQueueDrainModes), 'one'),
   chatCompaction: define(settingsKeys.chat.compaction, compactionConfigCodec, {}),
   draftIds: define(settingsKeys.chat.drafts, z.record(z.string(), z.string()), {}),
   // Ids of workspaces the user pinned; they sort ahead of the rest, in this order

@@ -127,7 +127,12 @@ export type FinishTurnInput = {
   droppedImages: number
   hookCtx: () => DispatchContext
   isViewed: () => boolean
-  settle: (session: ChatSession, run: ChatRun, error?: string) => void
+  settle: (
+    session: ChatSession,
+    run: ChatRun,
+    outcome: 'done' | 'error' | 'aborted',
+    error?: string,
+  ) => void
 }
 
 export type FinishTurnResult = {
@@ -308,7 +313,9 @@ export const finishTurn = async (input: FinishTurnInput): Promise<FinishTurnResu
   }
 
   // The renderer renders what is stored, so the state is re-read rather than patched together
-  input.settle(readChatSession(session.id) ?? session, run, error)
+  const settledOutcome: 'done' | 'error' | 'aborted' = error ? 'error' : outcome
+
+  input.settle(readChatSession(session.id) ?? session, run, settledOutcome, error)
 
   return { outcome, error, content }
 }

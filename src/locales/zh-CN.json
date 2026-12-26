@@ -869,6 +869,25 @@
       "label": "切换模型时提示缓存影响",
       "hint": "对话已有消息时会先询问，因为切换会重建缓存"
     },
+    "afterFailedRun": {
+      "label": "回复失败时的队列处理",
+      "hint": "手动停止回复后仍会继续执行排队消息",
+      "keep": "保留",
+      "continue": "继续",
+      "withdraw": "清空"
+    },
+    "steeringMode": {
+      "label": "插话（Steer）注入方式",
+      "hint": "控制等待中的插话在下一个边界是逐条并入，还是一次全部并入",
+      "one": "逐条",
+      "all": "全部"
+    },
+    "followUpMode": {
+      "label": "追问（Follow-up）执行方式",
+      "hint": "选全部时会把排队追问合并为同一轮发送，但仍受图片与会话引用上限限制",
+      "one": "逐条",
+      "all": "全部"
+    },
     "compaction": {
       "title": "上下文压缩",
       "enabled": {

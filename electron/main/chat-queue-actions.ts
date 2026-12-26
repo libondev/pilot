@@ -10,26 +10,34 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { ChatRun } from './chat-runtime.js'
 import { randomUUID } from 'node:crypto'
 import { beginRun } from '../../shared/chat/chat-store.js'
+import {
+  chatQueuePolicyOf,
   maxChatImages,
   maxChatImagesTotalBytes,
   maxChatSessionRefs,
+} from '../../shared/chat/chat.js'
 import { AppError } from '../../shared/core/app-error.js'
+import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { emitQueue } from './chat-broadcast.js'
 import { instanceId } from './chat-instance.js'
 import {
+  clearQueuedPrompts,
   enqueuePrompt,
-  enqueuePromptFirst,
+  enqueueSteerPrompt,
   promoteQueuedPrompt,
   removeQueuedPrompt,
-  shiftQueuedPrompt,
+  shiftQueuedPrompts,
   unshiftQueuedPrompt,
+  unshiftQueuedPrompts,
+  type QueuedPrompt,
 } from './chat-queue.js'
 import { beginTurn, setRunError } from './chat-run.js'
 import { claimRun, isBusy, releaseRun, runInFlight } from './chat-runtime.js'
 import { workspaceRootsOf } from './default-workspace.js'
 import { dispatch } from './hooks/dispatch.js'
 import { logError, logInfo } from './log.js'
+import { currentSettings } from './settings-store.js'
 import {
   ensureWorkspaceConnection,
   readWorkspaceConnection,
@@ -71,8 +79,10 @@ export type ChatQueueActions = {
     display?: unknown,
     sessionRefs?: unknown,
   ) => Promise<ChatSessionState>
-  /** Starts the prompt a session queued while its last run was still working. */
+  /** Starts the prompt(s) a session queued while its last run was still working. */
   drain: (id: string) => Promise<void>
+  /** Runs the configured queue policy once a run settles. */
+  afterRun: (id: string, outcome: 'done' | 'error' | 'aborted') => Promise<void>
   /** A prompt sent while the run streams: queued for its end, or started at once if it already ended. */
   enqueue: (
     id: string,
@@ -264,25 +274,98 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     })
   }
 
+  const queuePolicy = () => {
+    const settings = currentSettings()
+
+    return chatQueuePolicyOf({
+      afterFailedRun: settings[settingsKeys.chat.afterFailedRun],
+      steeringMode: settings[settingsKeys.chat.steeringMode],
+      followUpMode: settings[settingsKeys.chat.followUpMode],
+    })
+  }
+
+  const mergeQueuedPrompts = (prompts: readonly QueuedPrompt[]) => {
+    if (prompts.length === 1) {
+      const [only] = prompts
+
+      return {
+        text: only.text,
+        display: only.display,
+        images: [...only.images],
+        sessionRefs: [...(only.sessionRefs ?? [])],
+      }
+    }
+
+    const text = prompts
+      .map((entry) => entry.text)
+      .filter(Boolean)
+      .join('\n\n')
+    const hasDisplay = prompts.some((entry) => Boolean(entry.display))
+    const mergedDisplay = hasDisplay
+      ? prompts
+          .map((entry) => entry.display ?? entry.text)
+          .filter(Boolean)
+          .join('\n\n')
+      : undefined
+    const display = mergedDisplay && mergedDisplay !== text ? mergedDisplay : undefined
+    const images = prompts.flatMap((entry) => entry.images)
+    const seenRefs = new Set<string>()
+    const sessionRefs: ChatSessionRef[] = []
+
+    for (const entry of prompts) {
+      for (const ref of entry.sessionRefs ?? []) {
+        if (!seenRefs.has(ref.sessionId)) {
+          seenRefs.add(ref.sessionId)
+          sessionRefs.push(ref)
+        }
+      }
+    }
+
+    return { text, display, images, sessionRefs }
+  }
+
   const drain: ChatQueueActions['drain'] = async (id) => {
     if (isBusy(id)) {
       return
     }
 
-    const prompt = shiftQueuedPrompt(id)
+    const prompts = shiftQueuedPrompts(id, queuePolicy().followUpMode, {
+      maxImages: maxChatImages,
+      maxImageBytes: maxChatImagesTotalBytes,
+      maxSessionRefs: maxChatSessionRefs,
+    })
 
-    if (!prompt) {
+    if (!prompts.length) {
       return
     }
 
+    const merged = mergeQueuedPrompts(prompts)
+
     try {
-      await send(id, prompt.text, prompt.images, prompt.display, prompt.sessionRefs)
+      await send(id, merged.text, merged.images, merged.display, merged.sessionRefs)
     } catch (error) {
-      // It stays queued: the user can fix the model or key, or take it back into the box
-      unshiftQueuedPrompt(id, prompt)
+      // They stay queued: the user can fix the model or key, or take them back into the box
+      unshiftQueuedPrompts(id, prompts)
       setRunError(id, error)
       emitQueue(id)
       logError('chat', 'failed to send a queued prompt', error)
+    }
+  }
+
+  const afterRun: ChatQueueActions['afterRun'] = async (id, outcome) => {
+    if (outcome !== 'error') {
+      await drain(id)
+      return
+    }
+
+    const policy = queuePolicy().afterFailedRun
+
+    if (policy === 'continue') {
+      await drain(id)
+    } else if (policy === 'withdraw') {
+      if (clearQueuedPrompts(id) > 0) {
+        emitQueue(id)
+      }
     }
   }
 
@@ -330,10 +413,10 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       return false
     }
 
-    enqueuePromptFirst(id, {
     const session = deps.readSession(id)
     const prepared = await fitAttached(attached, body, session?.model)
 
+    enqueueSteerPrompt(id, {
       id: randomUUID(),
       text: prepared.body,
       ...(shown ? { display: shown } : {}),
@@ -422,6 +505,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
   return {
     send,
     drain,
+    afterRun,
     enqueue,
     steer,
     removeQueued,

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useMessage } from 'pxd/composables/use-message'
+import { isChatAfterFailedRunPolicy, isChatQueueDrainMode } from '../../../shared/chat/chat.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useCliInstaller } from '../../composables/use-cli-installer.js'
 import { defaultWorkspaceDir } from '../../composables/use-default-workspace.js'
@@ -40,6 +41,24 @@ const changeKeepInTray = (value: unknown) => {
 const changeModelSwitchWarning = (value: unknown) => {
   if (typeof value === 'boolean') {
     void setSetting('modelSwitchWarning', value)
+  }
+}
+
+const changeAfterFailedRun = (value: unknown) => {
+  if (isChatAfterFailedRunPolicy(value)) {
+    void setSetting('afterFailedRun', value)
+  }
+}
+
+const changeSteeringMode = (value: unknown) => {
+  if (isChatQueueDrainMode(value)) {
+    void setSetting('steeringMode', value)
+  }
+}
+
+const changeFollowUpMode = (value: unknown) => {
+  if (isChatQueueDrainMode(value)) {
+    void setSetting('followUpMode', value)
   }
 }
 
@@ -120,6 +139,61 @@ const openLogs = () => {
             :aria-labelledby="labelId"
             @change="changeModelSwitchWarning"
           />
+        </template>
+      </SettingRow>
+
+      <SettingRow
+        :label="$t('settings.afterFailedRun.label')"
+        :hint="$t('settings.afterFailedRun.hint')"
+      >
+        <template #default="{ labelId }">
+          <PToggleButtonGroup
+            size="xs"
+            :multiple="false"
+            :aria-labelledby="labelId"
+            :model-value="appSettings.afterFailedRun"
+            @update:model-value="changeAfterFailedRun"
+          >
+            <PToggleButton :label="$t('settings.afterFailedRun.keep')" value="keep" />
+            <PToggleButton :label="$t('settings.afterFailedRun.continue')" value="continue" />
+            <PToggleButton :label="$t('settings.afterFailedRun.withdraw')" value="withdraw" />
+          </PToggleButtonGroup>
+        </template>
+      </SettingRow>
+
+      <SettingRow
+        :label="$t('settings.steeringMode.label')"
+        :hint="$t('settings.steeringMode.hint')"
+      >
+        <template #default="{ labelId }">
+          <PToggleButtonGroup
+            size="xs"
+            :multiple="false"
+            :aria-labelledby="labelId"
+            :model-value="appSettings.steeringMode"
+            @update:model-value="changeSteeringMode"
+          >
+            <PToggleButton :label="$t('settings.steeringMode.one')" value="one" />
+            <PToggleButton :label="$t('settings.steeringMode.all')" value="all" />
+          </PToggleButtonGroup>
+        </template>
+      </SettingRow>
+
+      <SettingRow
+        :label="$t('settings.followUpMode.label')"
+        :hint="$t('settings.followUpMode.hint')"
+      >
+        <template #default="{ labelId }">
+          <PToggleButtonGroup
+            size="xs"
+            :multiple="false"
+            :aria-labelledby="labelId"
+            :model-value="appSettings.followUpMode"
+            @update:model-value="changeFollowUpMode"
+          >
+            <PToggleButton :label="$t('settings.followUpMode.one')" value="one" />
+            <PToggleButton :label="$t('settings.followUpMode.all')" value="all" />
+          </PToggleButtonGroup>
         </template>
       </SettingRow>
 

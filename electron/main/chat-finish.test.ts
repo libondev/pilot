@@ -146,7 +146,7 @@ describe('finishing a turn', () => {
     expect(mocks.finishRun).toHaveBeenCalledWith(
       expect.objectContaining({ outcome: 'error', error: 'rate limited' }),
     )
-    expect(settle).toHaveBeenCalledWith(session, input.run, undefined)
+    expect(settle).toHaveBeenCalledWith(session, input.run, 'error', undefined)
   })
 
   it('turns a failed reply write into chat.replyNotSaved and reports it to settle', async () => {
@@ -164,7 +164,7 @@ describe('finishing a turn', () => {
       'failed to store the finished reply',
       expect.any(Error),
     )
-    expect(settle).toHaveBeenCalledWith(session, input.run, result.error)
+    expect(settle).toHaveBeenCalledWith(session, input.run, 'error', result.error)
   })
 
   it('keeps the turn finished when writing the checkpoint fails', async () => {
@@ -181,7 +181,7 @@ describe('finishing a turn', () => {
       expect.any(Error),
     )
     expect(mocks.saveReplyParts).not.toHaveBeenCalled()
-    expect(settle).toHaveBeenCalledWith(session, input.run, undefined)
+    expect(settle).toHaveBeenCalledWith(session, input.run, 'done', undefined)
   })
 
   it('writes the changed files as a changes part on the reply', async () => {

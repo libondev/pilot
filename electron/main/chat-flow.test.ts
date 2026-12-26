@@ -337,7 +337,7 @@ setDataDirForTest(home)
 const { defaultChatContainerId } = await import('../../shared/chat/chat.js')
 const { chatDatabase, closeChatDatabase } = await import('../../shared/chat/chat-db.js')
 const { saveStoredPause } = await import('../../shared/chat/pauses.js')
-const { readSettingsOr } = await import('../../shared/settings/settings.js')
+const { readSettingsOr, updateSettings } = await import('../../shared/settings/settings.js')
 const { parseApprovalRules } = await import('../../shared/settings/approvals.js')
 const { settingsKeys } = await import('../../shared/settings/settings-keys.js')
 const { saveModelProvider, deleteModelProvider, setModelProviderDisabled } =
@@ -903,6 +903,249 @@ describe('chat run flow', () => {
       expect(failed?.session.messages.map((message) => message.role)).toEqual(['user', 'assistant'])
     } finally {
       setModelProviderDisabled(provider, false)
+    }
+  })
+
+  it('keeps queued follow-ups after a failed run by default', async () => {
+    const id = nextSessionId()
+    const gate = deferred()
+    let started = false
+
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        started = true
+        await gate.promise
+        yield {
+          type: 'done',
+          message: { ...replyMessage(''), stopReason: 'error', errorMessage: 'boom' },
+        }
+      },
+      result: async () => ({ ...replyMessage(''), stopReason: 'error', errorMessage: 'boom' }),
+    }))
+    h.scripts.push(textStream('should not run'))
+
+    await startSession(id, 'first prompt')
+    await waitFor(() => started)
+    await invoke('chat:enqueue', id, 'waiting prompt', [], undefined)
+
+    gate.resolve()
+    await waitFor(() => !isBusy(id))
+
+    const failed = await stateOf(id)
+
+    expect(h.contexts).toHaveLength(1)
+    expect(failed?.queue.map((prompt) => prompt.text)).toEqual(['waiting prompt'])
+    expect(failed?.session.messages.map((message) => message.role)).toEqual(['user', 'assistant'])
+    expect(failed?.session.messages[1]?.error).toContain('boom')
+  })
+
+  it('drains queued follow-ups after a failed run when afterFailedRun is continue', async () => {
+    const id = nextSessionId()
+    const gate = deferred()
+    let started = false
+
+    updateSettings({ [settingsKeys.chat.afterFailedRun]: 'continue' })
+
+    try {
+      h.scripts.push(() => ({
+        async *[Symbol.asyncIterator]() {
+          started = true
+          await gate.promise
+          yield {
+            type: 'done',
+            message: { ...replyMessage(''), stopReason: 'error', errorMessage: 'boom' },
+          }
+        },
+        result: async () => ({ ...replyMessage(''), stopReason: 'error', errorMessage: 'boom' }),
+      }))
+      h.scripts.push(textStream('continued answer'))
+
+      await startSession(id, 'first prompt')
+      await waitFor(() => started)
+      await invoke('chat:enqueue', id, 'follow up', [], undefined)
+
+      gate.resolve()
+      await waitFor(async () => {
+        const state = await stateOf(id)
+        return !isBusy(id) && state?.session.messages.length === 4
+      })
+
+      const settled = await stateOf(id)
+
+      expect(h.contexts).toHaveLength(2)
+      expect(settled?.queue).toEqual([])
+      expect(settled?.session.messages[3]?.content).toBe('continued answer')
+    } finally {
+      updateSettings({ [settingsKeys.chat.afterFailedRun]: null })
+    }
+  })
+
+  it('clears queued follow-ups after a failed run when afterFailedRun is withdraw', async () => {
+    const id = nextSessionId()
+    const gate = deferred()
+    let started = false
+
+    updateSettings({ [settingsKeys.chat.afterFailedRun]: 'withdraw' })
+
+    try {
+      h.scripts.push(() => ({
+        async *[Symbol.asyncIterator]() {
+          started = true
+          await gate.promise
+          yield {
+            type: 'done',
+            message: { ...replyMessage(''), stopReason: 'error', errorMessage: 'boom' },
+          }
+        },
+        result: async () => ({ ...replyMessage(''), stopReason: 'error', errorMessage: 'boom' }),
+      }))
+      h.scripts.push(textStream('should not run'))
+
+      await startSession(id, 'first prompt')
+      await waitFor(() => started)
+      await invoke('chat:enqueue', id, 'cleared prompt', [], undefined)
+
+      gate.resolve()
+      await waitFor(() => !isBusy(id))
+
+      const failed = await stateOf(id)
+
+      expect(h.contexts).toHaveLength(1)
+      expect(failed?.queue).toEqual([])
+      expect(failed?.session.messages.map((message) => message.role)).toEqual(['user', 'assistant'])
+    } finally {
+      updateSettings({ [settingsKeys.chat.afterFailedRun]: null })
+    }
+  })
+
+  it('absorbs all steered prompts in order when steeringMode is all', async () => {
+    const id = nextSessionId()
+    const gate = deferred()
+    let toolStarted = false
+    const toolCall = { id: 'call-steer-all', name: 'slow', arguments: {} }
+
+    updateSettings({ [settingsKeys.chat.steeringMode]: 'all' })
+
+    try {
+      h.slowRun = async () => {
+        toolStarted = true
+        await gate.promise
+
+        return { content: [{ type: 'text', text: 'slow ok' }] }
+      }
+      h.scripts.push(toolScript(toolCall))
+      h.scripts.push(textStream('both handled'))
+
+      await startSession(id, 'first')
+      await waitFor(() => toolStarted)
+
+      expect(await invoke('chat:steer', id, 'steer one', [], undefined)).toBe(true)
+      expect(await invoke('chat:steer', id, 'steer two', [], undefined)).toBe(true)
+
+      const during = await stateOf(id)
+
+      expect(during?.queue.map((prompt) => prompt.text)).toEqual(['steer one', 'steer two'])
+
+      gate.resolve()
+      await waitFor(() => !isBusy(id))
+
+      const settled = await stateOf(id)
+      const promptParts = (settled?.session.messages[1]?.parts ?? []).filter(
+        (part) => part.type === 'prompt',
+      )
+
+      expect(settled?.queue).toEqual([])
+      expect(promptParts.map((part) => (part.type === 'prompt' ? part.text : ''))).toEqual([
+        'steer one',
+        'steer two',
+      ])
+
+      const nextContext = JSON.stringify((h.contexts[1] as { messages: unknown }).messages)
+      const firstIndex = nextContext.indexOf('steer one')
+      const secondIndex = nextContext.indexOf('steer two')
+
+      expect(firstIndex).toBeGreaterThan(-1)
+      expect(secondIndex).toBeGreaterThan(firstIndex)
+    } finally {
+      updateSettings({ [settingsKeys.chat.steeringMode]: null })
+    }
+  })
+
+  it('merges queued follow-ups into one turn when followUpMode is all', async () => {
+    const id = nextSessionId()
+    const gate = deferred()
+    let started = false
+
+    updateSettings({ [settingsKeys.chat.followUpMode]: 'all' })
+
+    try {
+      h.scripts.push(() => ({
+        async *[Symbol.asyncIterator]() {
+          started = true
+          await gate.promise
+          yield { type: 'done', message: replyMessage('first answer') }
+        },
+        result: async () => replyMessage('first answer'),
+      }))
+      h.scripts.push(textStream('merged answer'))
+
+      await startSession(id, 'first prompt')
+      await waitFor(() => started)
+      await invoke('chat:enqueue', id, 'follow one', [], undefined)
+      await invoke('chat:enqueue', id, 'follow two', [], undefined)
+
+      gate.resolve()
+      await waitFor(async () => {
+        const state = await stateOf(id)
+        return !isBusy(id) && state?.session.messages.length === 4
+      })
+
+      const settled = await stateOf(id)
+
+      expect(h.contexts).toHaveLength(2)
+      expect(settled?.queue).toEqual([])
+      expect(settled?.session.messages[2]?.content).toBe('follow one\n\nfollow two')
+      expect(settled?.session.messages[3]?.content).toBe('merged answer')
+    } finally {
+      updateSettings({ [settingsKeys.chat.followUpMode]: null })
+    }
+  })
+
+  it('restores all merged follow-ups separately when draining fails to start', async () => {
+    const id = nextSessionId()
+    const gate = deferred()
+    let started = false
+
+    updateSettings({ [settingsKeys.chat.followUpMode]: 'all' })
+
+    try {
+      h.scripts.push(() => ({
+        async *[Symbol.asyncIterator]() {
+          started = true
+          await gate.promise
+          yield { type: 'done', message: replyMessage('first answer') }
+        },
+        result: async () => replyMessage('first answer'),
+      }))
+
+      await startSession(id, 'first prompt')
+      await waitFor(() => started)
+      await invoke('chat:enqueue', id, 'follow one', [], undefined)
+      await invoke('chat:enqueue', id, 'follow two', [], undefined)
+
+      setModelProviderDisabled(provider, true)
+      gate.resolve()
+
+      await waitFor(async () => (await stateOf(id))?.error !== undefined)
+      await waitFor(() => !isBusy(id))
+
+      const failed = await stateOf(id)
+
+      expect(failed?.error).toContain('chat.providerDisabled')
+      expect(failed?.queue.map((prompt) => prompt.text)).toEqual(['follow one', 'follow two'])
+    } finally {
+      setModelProviderDisabled(provider, false)
+      updateSettings({ [settingsKeys.chat.followUpMode]: null })
     }
   })
 

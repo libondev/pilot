@@ -413,7 +413,7 @@ const queueActions = createChatQueueActions({
 })
 const {
   send,
-  drain: drainSessionQueue,
+  afterRun: handleRunSettled,
   enqueue,
   steer,
   removeQueued,
@@ -1222,7 +1222,7 @@ export const registerChatSessions = () => {
     broadcastContainers()
   })
 
-  setQueueDrain((id) => void drainSessionQueue(id))
+  setQueueDrain((id, outcome) => void handleRunSettled(id, outcome))
 
   // Before any window exists: a lease left open by a dead process becomes an interrupted reply, so the
   // first list the renderer reads is already the recovered one. This instance registers first, so its
