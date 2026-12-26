@@ -4,8 +4,11 @@ import PCodeBlock from 'pxd/components/code-block'
 import PToolCall from 'pxd/components/tool-call'
 import { isNil } from 'pxd/utils/is'
 import { computed } from 'vue'
+import { workerName } from '../../../shared/tools/worker.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
+import { useChatTranscript } from '../../contexts/chat-transcript.js'
 import { prettyJson } from '../../utils/code-output.js'
+import ChatMarkdown from './ChatMarkdown.vue'
 import { parseToolInput, toolStatus } from './part-rules.js'
 
 /** A tool whose work is its nested calls: codemode's script, or the task handed to the worker. */
@@ -18,6 +21,8 @@ const props = defineProps<{
 const { t } = useI18n()
 
 const toolLabel = useToolLabel()
+const transcript = useChatTranscript()
+
 const openSubagent = () => {
   if (!props.part.childSessionId) {
     return
@@ -119,8 +124,13 @@ const detailOf = (call: ChatNestedCall) => {
           </div>
         </div>
 
+        <ChatMarkdown
+          v-if="part.name === workerName && outputOf.text"
+          :value="outputOf.text"
+          compact
+        />
         <PCodeBlock
-          v-if="outputOf.text"
+          v-else-if="outputOf.text"
           :content="outputOf.text"
           :language="outputOf.language"
           copy-btn="hidden"

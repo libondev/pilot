@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ChatPart, ChatPicture } from '../../../shared/chat/chat.js'
 import { computed } from 'vue'
-import { useChatSessionContext } from '../../contexts/chat-session.js'
+import { useChatTranscript } from '../../contexts/chat-transcript.js'
 import ChatImageGallery from './ChatImageGallery.vue'
 import ChatPartRow from './ChatPartRow.vue'
 import ChatStepBatch from './ChatStepBatch.vue'
@@ -16,7 +16,7 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-const chat = useChatSessionContext()
+const transcript = useChatTranscript()
 
 const isShown = (part: ChatPart) =>
   part.type === 'text'
@@ -30,7 +30,7 @@ const liveId = computed(() => (props.streaming ? (shown.value.at(-1)?.id ?? '') 
 
 // A card restored after a restart stands over its call even though no run is streaming
 const approvalOf = computed(() => {
-  const pending = chat.approval.value
+  const pending = transcript.approval.value
 
   return pending && (props.streaming || pending.restored === true) ? pending : undefined
 })

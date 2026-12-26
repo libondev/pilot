@@ -13,7 +13,7 @@ import { pictureToolOf } from '../../../shared/tools/generate-image.js'
 import { workerName } from '../../../shared/tools/worker.js'
 import { sessionById } from '../../composables/chat/state.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
-import { useChatSessionContext } from '../../contexts/chat-session.js'
+import { useChatTranscript } from '../../contexts/chat-transcript.js'
 import ChatGeneratedImage from './ChatGeneratedImage.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 import ChatNestedCalls from './ChatNestedCalls.vue'
@@ -30,7 +30,7 @@ type NoticePart = Extract<ChatPart, { type: 'notice' }>
 
 const { t } = useI18n()
 
-const chat = useChatSessionContext()
+const transcript = useChatTranscript()
 
 const toolLabel = useToolLabel()
 
@@ -149,7 +149,7 @@ const toolInputLanguage = computed(() =>
 
 /** The ask the run is holding, or one restored after a restart; the card renders in the part it names. */
 const approval = computed(() => {
-  const pending = chat.approval.value
+  const pending = transcript.approval.value
 
   return pending && (props.streaming || pending.restored === true) ? pending : undefined
 })
@@ -188,7 +188,7 @@ const answer = (decision: ChatApprovalDecision, remember: boolean) => {
 
   answering.value = true
 
-  void chat.answerApproval(pending.requestId, decision, remember).finally(() => {
+  void transcript.answerApproval(pending.requestId, decision, remember).finally(() => {
     answering.value = false
   })
 }

@@ -6,13 +6,9 @@ import type {
   ChatCompactionOutcome,
   ChatDraftImage,
   ChatEffortLevel,
-  ChatEvent,
-  ChatHistory,
-  ChatHistoryEntry,
   ChatImage,
   ChatLimitDecision,
   ChatMessage,
-  ChatMessageOp,
   ChatModelRef,
   ChatPart,
   ChatQueuedPrompt,
@@ -22,13 +18,13 @@ import type {
   ChatSessionSummary,
 } from '../../../shared/chat/chat.js'
 import type { ConnectionId } from '../../../shared/workspace/connections.js'
+import type { ChatSessionEvent } from './chat-reduce.js'
 import { isNil } from 'pxd/utils/is'
 import { escapePlainTextAsHtml, mentionHtmlToText } from 'pxd/utils/mention-html'
 import { computed, readonly, shallowRef, watch } from 'vue'
 import {
   clampEffortLevel,
   defaultChatEffort,
-  historyEntryOf,
   imagesOf,
   maxChatImages,
   modelValueOf,
@@ -42,7 +38,9 @@ import { errorText } from '../../i18n/errors.js'
 import { withApi } from '../../ipc/action.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
+import { sendApproval } from './approvals.js'
 import { availableModels, modelEffortLabelsOf, modelEffortLevelsOf } from './catalog.js'
+import { applyChatEvent } from './chat-reduce.js'
 import { clearDraftRow, draftContainerOf, forgetDraft, moveDraft } from './drafts.js'
 import { ensureImage } from './images.js'
 import { fileMentionHtml, restorePromptHtml } from './session-mentions.js'
@@ -53,12 +51,6 @@ import { rememberLastChat, requestError } from './state.js'
  */
 
 export type ChatAttachment = ChatImage & { id: string }
-
-/** The events a page applies itself; the ones about the lists are handled app-wide. */
-type ChatSessionEvent = Extract<
-  ChatEvent,
-  { type: 'session' | 'messages' | 'run' | 'delta' | 'part' }
->
 
 const instances = new Set<ReturnType<typeof createChatSession>>()
 
@@ -96,26 +88,6 @@ const DRAFT_SAVE_DELAY = 400
 
 /** How long a running conversation may go without an event before the page reads the run back. */
 const STALL_MS = 20_000
-
-const withPart = (parts: readonly ChatPart[], part: ChatPart): ChatPart[] => {
-  const next: ChatPart[] = []
-  let found = false
-
-  for (const entry of parts) {
-    if (entry.id === part.id) {
-      next.push(part)
-      found = true
-    } else {
-      next.push(entry)
-    }
-  }
-
-  if (!found) {
-    next.push(part)
-  }
-
-  return next
-}
 
 /**
  * A push repeats the pause the renderer already holds. Every event crosses IPC, so the clone is a new
@@ -614,119 +586,6 @@ export const createChatSession = () => {
 
   // --- events -------------------------------------------------------------------------------------
 
-  const applyOps = (
-    messages: readonly ChatMessage[],
-    ops: readonly ChatMessageOp[],
-  ): ChatMessage[] => {
-    let next = messages as ChatMessage[]
-    let copied = false
-    const copy = () => {
-      if (!copied) {
-        next = [...next]
-        copied = true
-      }
-    }
-
-    for (const op of ops) {
-      if (op.op === 'reset') {
-        next = [...op.messages]
-        copied = true
-        continue
-      }
-
-      if (op.op === 'remove') {
-        next = next.filter((message) => message.id !== op.id)
-        copied = true
-        continue
-      }
-
-      copy()
-
-      if (op.op === 'append') {
-        const last = next.length - 1
-
-        if (last >= 0 && next[last]!.id === op.message.id) {
-          next[last] = op.message
-        } else {
-          next.push(op.message)
-        }
-
-        continue
-      }
-
-      const last = next.length - 1
-
-      if (last >= 0 && next[last]!.id === op.message.id) {
-        next[last] = op.message
-        continue
-      }
-
-      const index = next.findIndex((message) => message.id === op.message.id)
-
-      if (index < 0) {
-        next.push(op.message)
-      } else {
-        next[index] = op.message
-      }
-    }
-
-    return next
-  }
-
-  const applyHistoryOps = (history: ChatHistory, ops: readonly ChatMessageOp[]): ChatHistory => {
-    let entries = history.entries as ChatHistoryEntry[]
-    let hasEarlier = history.hasEarlier
-    let copied = false
-    const copy = () => {
-      if (!copied) {
-        entries = [...entries]
-        copied = true
-      }
-    }
-    const applyEntry = (entry: ChatHistoryEntry) => {
-      const last = entries.length - 1
-
-      if (last >= 0 && (entries[last]!.id === entry.id || entries[last]!.seq === entry.seq)) {
-        entries[last] = entry
-        return
-      }
-
-      const index = entries.findIndex((item) => item.id === entry.id || item.seq === entry.seq)
-
-      if (index < 0) {
-        entries.push(entry)
-      } else {
-        entries[index] = entry
-      }
-    }
-
-    for (const op of ops) {
-      if (op.op === 'reset') {
-        entries = [...op.history.entries]
-        hasEarlier = op.history.hasEarlier
-        copied = true
-      } else if (op.op === 'remove') {
-        entries = entries.filter((entry) => entry.id !== op.id)
-        copied = true
-      } else if (op.op === 'append') {
-        copy()
-        const entry = historyEntryOf(op.message)
-        const last = entries.length - 1
-
-        if (last >= 0 && (entries[last]!.id === entry.id || entries[last]!.seq === entry.seq)) {
-          entries[last] = entry
-        } else {
-          entries.push(entry)
-        }
-      } else {
-        copy()
-        applyEntry(historyEntryOf(op.message))
-      }
-    }
-
-    return { hasEarlier, entries }
-  }
-
   const applySnapshot = (snapshot: ChatSessionState) => {
     const latest = state.value
 
@@ -745,46 +604,33 @@ export const createChatSession = () => {
   const handleEvent = (event: ChatSessionEvent) => {
     const current = state.value
 
-    if (!current || current.session.id !== event.sessionId || event.revision <= current.revision) {
+    if (!current) {
+      return
+    }
+
+    const next = applyChatEvent(current, event)
+
+    if (!next) {
       return
     }
 
     lastEventAt = Date.now()
 
-    if (event.type === 'session') {
-      state.value = {
-        ...current,
-        session: {
-          ...event.session,
-          messages: current.session.messages,
-          history: current.session.history,
-        },
-        revision: event.revision,
+    if (event.type === 'part' || event.type === 'delta') {
+      if (next.parts === current.parts) {
+        current.revision = next.revision
+        return
       }
 
-      return
-    }
-
-    if (event.type === 'messages') {
-      state.value = {
-        ...current,
-        session: {
-          ...current.session,
-          messages: applyOps(current.session.messages, event.ops),
-          history: applyHistoryOps(current.session.history, event.ops),
-        },
-        revision: event.revision,
-      }
+      current.parts = next.parts
+      current.revision = next.revision
+      liveParts.value = next.parts
 
       return
     }
 
     if (event.type === 'run') {
-      state.value = keepPauses(current, {
-        ...current,
-        ...event.run,
-        revision: event.revision,
-      })
+      state.value = keepPauses(current, next)
 
       // The only report that cannot be stale, so it clears a mark the main process may have missed
       if (current.streaming && !event.run.streaming && focusedId.value === current.session.id) {
@@ -794,37 +640,7 @@ export const createChatSession = () => {
       return
     }
 
-    if (event.type === 'part') {
-      const nextParts = withPart(current.parts, event.part)
-      current.parts = nextParts
-      current.revision = event.revision
-      liveParts.value = nextParts
-
-      return
-    }
-
-    const parts = liveParts.value
-    let nextParts: ChatPart[] | undefined
-
-    for (let position = 0; position < parts.length; position += 1) {
-      const part = parts[position]!
-
-      if (part.id !== event.partId || (part.type !== 'text' && part.type !== 'thinking')) {
-        continue
-      }
-
-      nextParts ??= parts.slice()
-      nextParts[position] = { ...part, text: part.text + event.delta }
-    }
-
-    if (!nextParts) {
-      current.revision = event.revision
-      return
-    }
-
-    current.parts = nextParts
-    current.revision = event.revision
-    liveParts.value = nextParts
+    state.value = next
   }
 
   // --- focus --------------------------------------------------------------------------------------
@@ -1410,15 +1226,8 @@ export const createChatSession = () => {
     decision: ChatApprovalDecision,
     remember = false,
   ) => {
-    if (!api) {
-      return
-    }
-
-    try {
-      await api.chat.answerApproval(requestId, decision, remember)
+    if (await sendApproval(requestId, decision, remember, fail)) {
       error.value = ''
-    } catch (cause) {
-      fail(cause)
     }
   }
 

@@ -38,22 +38,22 @@ const effects = [fade({ animation: 'fade', duration: 200 })]
     />
 
     <template #fallback>
-      <span
-        v-if="streaming"
-        class="whitespace-pre-wrap"
-        :data-chat-find-body="searchable ? '' : undefined"
-        >{{ shown }}</span
-      >
+      <span class="whitespace-pre-wrap" :data-chat-find-body="searchable ? '' : undefined">{{
+        shown
+      }}</span>
     </template>
   </Suspense>
 </template>
 
 <style lang="postcss">
+.pxd-reasoning--content.chat-markdown {
+  color: var(--color-gray-900);
+}
+
 .chat-markdown.chat-markdown--compact {
   --typeset-size: 0.875rem;
   --typeset-leading: 1.6;
   --typeset-flow: 1em;
-  color: var(--color-gray-900);
 }
 
 .chat-markdown {

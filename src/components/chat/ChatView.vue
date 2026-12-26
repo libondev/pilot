@@ -56,6 +56,7 @@ import { useConnectionDisplay } from '../../composables/use-connection-display.j
 import { connectionOverviewOf, ensureConnection } from '../../composables/use-connections.js'
 import { useMessageTime } from '../../composables/use-message-time.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
+import { provideChatTranscript } from '../../contexts/chat-transcript.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
@@ -64,9 +65,10 @@ import ChatFileChanges from './ChatFileChanges.vue'
 import ChatFindBar from './ChatFindBar.vue'
 import ChatImageChips from './ChatImageChips.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
+import ChatPromptBubble from './ChatPromptBubble.vue'
 import ChatPromptMessage from './ChatPromptMessage.vue'
 import ChatPromptText from './ChatPromptText.vue'
-import ChatReply from './ChatReply.vue'
+import ChatReplyBubble from './ChatReplyBubble.vue'
 import ChatRollbackDialog from './ChatRollbackDialog.vue'
 import ChatRunPanels from './ChatRunPanels.vue'
 import ChatSessionChips from './ChatSessionChips.vue'
@@ -80,6 +82,7 @@ import {
   type ChatListItem,
 } from './message-capabilities.js'
 import { splitReplySegments, type ReplySegment } from './part-rules.js'
+import { alignElementToTop, createTocRevealer } from './toc-reveal.js'
 
 interface ChatTocEntry {
   id: string
@@ -107,6 +110,11 @@ const {
 } = chat
 
 const { panel } = usePanesContext()
+
+provideChatTranscript({
+  containerId: computed(() => chat.chat.value?.session.containerId),
+  approval: chat.approval,
+  answerApproval: chat.answerApproval,
   openSubagent: (childId, title) => {
     const current = chat.chat.value
 
@@ -116,6 +124,8 @@ const { panel } = usePanesContext()
 
     panel.open({ kind: 'subagents', sessionId: current.session.id, childId, title })
   },
+})
+
 const { value: showLoadingMask, setValue: setShowLoadingMask } = useDelayChange(false, {
   delay: 200,
 })
@@ -502,15 +512,6 @@ const segmentsOfItem = (item: ChatListItem) => {
 const replyMessageIdOf = (item: ChatListItem) =>
   isStreaming(item) ? (chatReplyId.value ?? '__streaming__') : item.id
 
-const stoppedText = (item: ChatListItem) =>
-  !isStreaming(item) && item.stopped ? t('chat.stopped') : ''
-
-const failedText = (item: ChatListItem) =>
-  !isStreaming(item) && item.error ? errorText(item.error) : ''
-
-const interruptedText = (item: ChatListItem) =>
-  !isStreaming(item) && item.interrupted ? t('chat.interrupted') : ''
-
 const filesOf = (item: ChatListItem) =>
   isStreaming(item) || item.role !== 'assistant' ? [] : changesFor(item)
 
@@ -547,43 +548,65 @@ const viewIndexById = computed(() => {
   return indexes
 })
 
-let revealRequest = 0
+const bindScrollCancel = (onCancel: () => void) => {
+  const container = scrollContainer()
 
-/** Brings a question into the loaded window, then scrolls the list to it. */
-const revealTocEntry = async (entry: ChatTocEntry, options?: VirtualListScrollToOptions) => {
-  const request = (revealRequest += 1)
-  const sessionId = activeChat.value?.session.id
-
-  while (
-    viewIndexById.value.get(entry.id) === undefined &&
-    activeChat.value?.session.history.hasEarlier
-  ) {
-    const count = activeChat.value?.session.messages.length ?? 0
-
-    await loadEarlier()
-
-    if (request !== revealRequest || activeChat.value?.session.id !== sessionId) {
-      return
-    }
-
-    if ((activeChat.value?.session.messages.length ?? 0) <= count) {
-      break
-    }
+  if (!container) {
+    return () => undefined
   }
 
-  await nextTick()
+  const abort = new AbortController()
+  const { signal } = abort
 
-  if (request !== revealRequest) {
-    return
-  }
+  container.addEventListener('wheel', onCancel, { passive: true, signal })
+  container.addEventListener('touchmove', onCancel, { passive: true, signal })
+  container.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.target === container) {
+        onCancel()
+      }
+    },
+    { signal },
+  )
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      const { key, target } = event as KeyboardEvent
+      const editable =
+        target instanceof HTMLElement &&
+        (target.isContentEditable || editableTags.includes(target.tagName))
 
-  const source = bubbleGroupRef.value?.scrollSource
-  const index = viewIndexById.value.get(entry.id)
+      if (scrollKeys.includes(key) && !editable) {
+        onCancel()
+      }
+    },
+    { signal },
+  )
 
-  if (source && index !== undefined) {
-    source.scrollToIndex(index, options)
-  }
+  return () => abort.abort()
 }
+
+const tocRevealer = createTocRevealer({
+  getSessionId: () => activeChat.value?.session.id,
+  getIndex: (entryId) => viewIndexById.value.get(entryId),
+  getMessageCount: () => activeChat.value?.session.messages.length ?? 0,
+  hasEarlier: () => activeChat.value?.session.history.hasEarlier === true,
+  loadEarlier: () => loadEarlier({ preserveScroll: false }),
+  stopEarlierTracking: () => stopEarlierTracking?.(),
+  clearAutoloadIntent: () => clearEarlierAutoloadIntent?.(),
+  waitRender: () => nextTick(),
+  scrollToIndex: (index, options) => {
+    bubbleGroupRef.value?.scrollSource?.scrollToIndex(index, options)
+  },
+  alignToEntry: (entryId) => {
+    const container = scrollContainer()
+    const element = container ? messageElement(container, entryId) : null
+
+    return container && element ? alignElementToTop(container, element) : false
+  },
+  bindUserCancel: bindScrollCancel,
+})
 
 // The outline lists only the questions, so its row indexes are remapped onto the list's.
 const scrollSource = computed<VirtualListScrollSource | null>(() => {
@@ -611,7 +634,7 @@ const scrollSource = computed<VirtualListScrollSource | null>(() => {
       const entry = entries[index]
 
       if (entry) {
-        void revealTocEntry(entry, options)
+        void tocRevealer.reveal(entry.id, options)
       }
     },
   }
@@ -851,6 +874,7 @@ const editableTags = ['INPUT', 'TEXTAREA', 'SELECT']
 // Markdown, prompt folds and pictures keep changing heights above the old first message after the
 // page lands; hold that message at its viewport offset until the content settles.
 const loadEarlierOnce = async () => {
+  tocRevealer.cancel()
   stopEarlierTracking?.()
 
   const first = activeChat.value?.session.messages[0]
@@ -990,11 +1014,20 @@ const loadEarlierOnce = async () => {
 /** One page at a time: a second caller joins the load in flight instead of starting another. */
 let earlierLoad: Promise<void> | null = null
 
-const loadEarlier = () => {
+const loadEarlier = (options?: { preserveScroll?: boolean }) => {
+  const preserveScroll = options?.preserveScroll !== false
+
   if (!earlierLoad) {
-    earlierLoad = loadEarlierOnce().finally(() => {
-      earlierLoad = null
-    })
+    if (preserveScroll) {
+      earlierLoad = loadEarlierOnce().finally(() => {
+        earlierLoad = null
+      })
+    } else {
+      stopEarlierTracking?.()
+      earlierLoad = chat.loadEarlier().finally(() => {
+        earlierLoad = null
+      })
+    }
   }
 
   return earlierLoad
@@ -1002,11 +1035,13 @@ const loadEarlier = () => {
 
 const earlierAutoloadDistance = 160
 let stopEarlierAutoload: (() => void) | undefined
+let clearEarlierAutoloadIntent: (() => void) | undefined
 
 /** Approaching the top with an upward user scroll fetches the previous page without a click. */
 const bindEarlierAutoload = () => {
   stopEarlierAutoload?.()
   stopEarlierAutoload = undefined
+  clearEarlierAutoloadIntent = undefined
 
   if (isDraft.value) {
     return
@@ -1022,6 +1057,11 @@ const bindEarlierAutoload = () => {
   const { signal } = abort
   let intentUntil = 0
   let draggingScrollbar = false
+
+  clearEarlierAutoloadIntent = () => {
+    intentUntil = 0
+    draggingScrollbar = false
+  }
 
   const markIntent = () => {
     intentUntil = performance.now() + 800
@@ -1083,7 +1123,10 @@ const chatFind = useChatFind({
   scrollContainer,
   hasEarlier: () => hasEarlier.value,
   loadEarlier,
-  beforeScroll: () => stopEarlierTracking?.(),
+  beforeScroll: () => {
+    stopEarlierTracking?.()
+    tocRevealer.cancel()
+  },
   onCloseFocus: () => {
     if (!archived.value) {
       focusComposer()
@@ -1113,6 +1156,7 @@ watch(
   () => props.sessionId,
   (id) => {
     chatFind.close({ restoreFocus: false })
+    tocRevealer.cancel()
     stopEarlierTracking?.()
     bubbleGroupRef.value?.forceStickToBottom()
 
@@ -1128,8 +1172,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  tocRevealer.cancel()
   stopEarlierTracking?.()
   stopEarlierAutoload?.()
+  clearEarlierAutoloadIntent = undefined
 })
 </script>
 
@@ -1183,7 +1229,7 @@ onBeforeUnmount(() => {
       >
         <template #item="{ item }">
           <div v-if="isEarlier(item)" class="flex justify-center py-2">
-            <PButton variant="ghost" :loading="chatLoadingEarlier" @click="loadEarlier">
+            <PButton variant="ghost" :loading="chatLoadingEarlier" @click="loadEarlier()">
               {{ t('chat.loadEarlier') }}
             </PButton>
           </div>
@@ -1272,70 +1318,30 @@ onBeforeUnmount(() => {
 
           <template v-else-if="isAssistantItem(item)">
             <template v-for="segment in segmentsOfItem(item)" :key="segment.key">
-              <PBubble
+              <ChatPromptBubble
                 v-if="segment.kind === 'prompt'"
-                role="user"
-                variant="secondary"
-                class="pbe-1.5"
+                :text="segment.part.text"
+                :display="segment.part.display"
+                :images="segment.part.images"
+                :session-refs="segment.part.sessionRefs"
+                :message-id="replyMessageIdOf(item)"
                 data-prompt-part
-              >
-                <ChatPromptMessage
-                  :text="segment.part.text"
-                  :display="segment.part.display"
-                  :images="segment.part.images"
-                  :session-refs="segment.part.sessionRefs"
-                  :message-id="replyMessageIdOf(item)"
-                />
-              </PBubble>
+              />
 
-              <PBubble
+              <ChatReplyBubble
                 v-else
+                :message-id="replyMessageIdOf(item)"
                 :data-message-id="segment.last ? item.id : undefined"
-                role="assistant"
-                variant="ghost"
-                class="pbe-1.5"
+                :parts="segment.parts"
+                :streaming="isStreaming(item)"
+                :waiting="
+                  isStreaming(item) && segment.last && !chatCompacting ? waitingText : undefined
+                "
+                :stopped="!isStreaming(item) && item.stopped"
+                :error="isStreaming(item) ? undefined : item.error"
+                :interrupted="!isStreaming(item) && item.interrupted"
               >
-                <ChatReply
-                  v-if="segment.parts.length"
-                  :message-id="replyMessageIdOf(item)"
-                  :parts="segment.parts"
-                  :streaming="isStreaming(item)"
-                />
-
-                <div
-                  v-else-if="isStreaming(item) && segment.last && !chatCompacting"
-                  class="h-5 flex items-center"
-                >
-                  <PShimmerText
-                    variant="tonic"
-                    :text="waitingText"
-                    class="text-foreground-secondary text-sm"
-                  />
-                </div>
-
-                <template v-if="segment.last">
-                  <div
-                    v-if="stoppedText(item)"
-                    class="h-5 flex items-center gap-1.5 text-sm text-foreground-secondary not-first:mbs-1"
-                  >
-                    <ITablerInfoCircle class="text-sm" />
-                    {{ stoppedText(item) }}
-                  </div>
-                  <div
-                    v-else-if="failedText(item)"
-                    class="h-5 flex items-center gap-1.5 text-sm text-red-900 not-first:mbs-1"
-                  >
-                    <ITablerAlertTriangle class="text-sm" />
-                    {{ failedText(item) }}
-                  </div>
-                  <div
-                    v-else-if="interruptedText(item)"
-                    class="h-5 flex items-center gap-1.5 text-sm text-amber-900 not-first:mbs-1"
-                  >
-                    <ITablerInfoOctagon class="text-sm" />
-                    {{ interruptedText(item) }}
-                  </div>
-
+                <template v-if="segment.last" #after>
                   <ChatFileChanges
                     v-if="filesOf(item).length"
                     class="mbs-1"
@@ -1470,7 +1476,7 @@ onBeforeUnmount(() => {
                     </div>
                   </template>
                 </template>
-              </PBubble>
+              </ChatReplyBubble>
             </template>
           </template>
 
