@@ -102,6 +102,39 @@ const formatHeaderTime = (seconds: number, span: number) =>
 const formatValue = (value: number) => props.formatValue?.(value) ?? String(value)
 const formatOf = (item: ChartSeries) => item.format ?? formatValue
 
+// uPlot snaps the range past a 5% pad, so the top gridline can sit at twice the data maximum. A
+// label from the series' whole-value formatter would round 0.5 and 1.5 to $0.00 and $2.00; the
+// tick's increment decides how many decimals it needs before the series' own formatter runs.
+const decimalsOf = (step: number) => {
+  if (!Number.isFinite(step) || step <= 0) {
+    return 2
+  }
+
+  return Math.min(Math.max(Math.ceil(-Math.log10(step)), 0), 6)
+}
+
+const tickFormat =
+  (format: (value: number) => string) =>
+  (_self: uPlot, splits: number[], _axisIdx: number, _space: number, incr: number) => {
+    const decimals = decimalsOf(incr)
+
+    // The zero gridline anchors both axes, so it goes without a label or the two `0`s would sit
+    // side by side across the plot.
+    return splits.map((value) => {
+      const tick = Number(value.toFixed(decimals))
+
+      return tick === 0 ? null : format(tick)
+    })
+  }
+
+// One step of headroom above the data keeps the top gridline from sitting on the last point.
+const rangeWithHeadroom = (_self: uPlot, _min: number, max: number | null) => {
+  const top = max == null || max <= 0 ? 1 : max
+  const step = 10 ** Math.floor(Math.log10(top))
+
+  return [0, top + step] as [number, number]
+}
+
 const span = computed(() => {
   const xs = props.data[0]
 
@@ -148,7 +181,7 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
       space: 32,
       ticks: { show: false },
       grid: { stroke: grid, width: 1 },
-      values: (_self, splits) => splits.map((value) => formatValue(value)),
+      values: tickFormat(formatValue),
     },
   ]
 
@@ -162,7 +195,7 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
       space: 32,
       ticks: { show: false },
       grid: { show: false },
-      values: (_self, splits) => splits.map((value) => formatRight(value)),
+      values: tickFormat(formatRight),
     })
   }
 
@@ -236,14 +269,14 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
       x: { time: true },
       y: props.zero
         ? {
-            range: (_self, _min, max) => [0, max == null || max <= 0 ? 1 : max * 1.05],
+            range: rangeWithHeadroom,
           }
         : {},
       ...(rightSeries
         ? {
             y2: props.zero
               ? {
-                  range: (_self, _min, max) => [0, max == null || max <= 0 ? 1 : max * 1.05],
+                  range: rangeWithHeadroom,
                 }
               : {},
           }
