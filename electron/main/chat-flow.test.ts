@@ -25,6 +25,7 @@ const h = vi.hoisted(() => {
     /** The session the fake ask_user tool parks its question on. */
     sessionId: '11111111-1111-4111-8111-111111111118',
     scripts: [] as Script[],
+    scriptFor: null as ((options: { signal: AbortSignal; sessionId?: string }) => unknown) | null,
     signals: [] as AbortSignal[],
     contexts: [] as unknown[],
     executed: [] as string[],
@@ -108,8 +109,13 @@ vi.mock('../../shared/providers/model-runtime.js', async (importOriginal) => {
     createModelRuntime: () => ({
       getModel: (providerId: string, modelId: string) =>
         providerId === 'test' && modelId === 'm' ? h.model : undefined,
-      streamSimple: (_model: unknown, context: unknown, options: { signal: AbortSignal }) => {
-        const script = h.scripts.shift()
+      streamSimple: (
+        _model: unknown,
+        context: unknown,
+        options: { signal: AbortSignal; sessionId?: string },
+      ) => {
+        const routed = h.scriptFor ? h.scriptFor(options) : undefined
+        const script = routed !== undefined ? () => routed : h.scripts.shift()
 
         h.signals.push(options.signal)
         h.contexts.push(context)
@@ -170,12 +176,88 @@ vi.mock('./tools/index.js', () => {
         : ({ content: [{ type: 'text', text: 'slow ok' }] } as ToolOutcome)
     },
   }
-  const resolveTools = () => {
+  const resolveTools = (host?: import('./tools/types.js').ToolHost) => {
     const available = new Map<string, unknown>([
       ['ask_user', askTool],
       ['bash', bashTool],
       ['slow', slowTool],
     ])
+
+    if (host?.subagents) {
+      available.set('explore', {
+        name: 'explore',
+        description: '',
+        parameters: {},
+        execute: async (callId: string, args: unknown, signal?: AbortSignal) => {
+          const { prompt, title, background } = args as {
+            prompt: string
+            title?: string
+            background?: boolean
+          }
+          const result = await host.subagents!.spawn({
+            kind: 'explore',
+            prompt,
+            title,
+            background,
+            parentToolCallId: callId,
+            signal,
+          })
+
+          return {
+            content: [
+              {
+                type: 'text',
+                text: background ? result.text : `Subagent ID: ${result.id}\n\n${result.text}`,
+              },
+            ],
+            details: { subagentId: result.id, status: result.status, steps: result.steps },
+          }
+        },
+      })
+      available.set('subagent', {
+        name: 'subagent',
+        description: '',
+        parameters: {},
+        execute: async (_callId: string, args: unknown, signal?: AbortSignal) => {
+          const { action, id, prompt } = args as {
+            action: 'list' | 'read' | 'wait' | 'steer' | 'follow_up' | 'stop'
+            id?: string
+            prompt?: string
+          }
+          const sub = host.subagents!
+
+          if (action === 'list') {
+            return { content: [{ type: 'text', text: JSON.stringify(sub.list()) }] }
+          }
+
+          if (action === 'read' && id) {
+            return { content: [{ type: 'text', text: JSON.stringify(sub.read(id)) }] }
+          }
+
+          if (action === 'steer' && id && prompt) {
+            const steered = await sub.steer(id, prompt)
+            return { content: [{ type: 'text', text: `steered:${steered}` }] }
+          }
+
+          if (action === 'follow_up' && id && prompt) {
+            await sub.followUp(id, prompt)
+            return { content: [{ type: 'text', text: 'queued' }] }
+          }
+
+          if (action === 'wait' && id) {
+            return {
+              content: [{ type: 'text', text: JSON.stringify(await sub.wait(id, { signal })) }],
+            }
+          }
+
+          if (action === 'stop' && id) {
+            return { content: [{ type: 'text', text: `stopped:${sub.stop(id)}` }] }
+          }
+
+          return { content: [{ type: 'text', text: 'invalid' }], isError: true }
+        },
+      })
+    }
 
     return {
       tools: [],
@@ -201,6 +283,9 @@ vi.mock('./tools/index.js', () => {
 
 vi.mock('./system-prompt.js', () => ({
   buildSystemPrompt: () => 'system prompt',
+  environmentHint: () => '',
+  workspaceHint: () => '',
+  instructionsHint: () => '',
   isPromptCurrent: () => true,
   promptStampOf: () => 'stamp',
   readCustomPrompt: () => undefined,
@@ -215,6 +300,7 @@ vi.mock('./skills.js', () => ({
 }))
 
 vi.mock('./instructions.js', () => ({
+  instructionFiles: async () => [],
   instructionsSnapshot: async () => ({ files: [], fingerprint: 'empty' }),
   forgetInstructionAnnouncements: () => undefined,
 }))
@@ -423,6 +509,7 @@ const seedCompactableSession = async () => {
 
 beforeEach(() => {
   h.scripts.length = 0
+  h.scriptFor = null
   h.signals.length = 0
   h.contexts.length = 0
   h.executed.length = 0
@@ -2276,5 +2363,127 @@ describe('chat run flow', () => {
         expect.objectContaining({ type: 'tool', id: 'call-term', output: 'finished cleanly' }),
       ]),
     )
+  })
+
+  it('spawns a persisted synchronous explore subagent and links childSessionId', async () => {
+    const id = nextSessionId()
+    const exploreCall = {
+      id: 'call-explore',
+      name: 'explore',
+      arguments: { prompt: 'find widgets', title: 'Widget scan' },
+    }
+
+    h.scripts.push(toolScript(exploreCall))
+    h.scripts.push(textStream('Found 3 widgets.'))
+    h.scripts.push(textStream('Parent done.'))
+
+    await startSession(id, 'delegate search')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'Parent done.'
+    })
+
+    const subagents = (await invoke('chat:listSubagents', id)) as {
+      id: string
+      kind: string
+      title: string
+      running: boolean
+      runStatus: string | null
+    }[]
+
+    expect(subagents).toHaveLength(1)
+    expect(subagents[0]).toMatchObject({
+      kind: 'explore',
+      title: 'Widget scan',
+      running: false,
+      runStatus: 'done',
+    })
+
+    const parentState = await stateOf(id)
+    const explorePart = parentState?.session.messages[1]?.parts?.find(
+      (part) => part.type === 'tool' && part.id === 'call-explore',
+    )
+
+    expect(explorePart).toMatchObject({
+      type: 'tool',
+      childSessionId: subagents[0]?.id,
+      output: expect.stringContaining('Found 3 widgets.'),
+    })
+
+    const childState = await stateOf(subagents[0]!.id)
+
+    expect(childState?.session.parentSessionId).toBe(id)
+    expect(childState?.session.messages.at(-1)?.content).toBe('Found 3 widgets.')
+  })
+
+  it('cascades parent abort and delete to background child subagents', async () => {
+    const id = nextSessionId()
+    const childGate = deferred()
+    let childStarted = false
+    let parentRound = 0
+    const bgExplore = {
+      id: 'call-bg-explore',
+      name: 'explore',
+      arguments: { prompt: 'long scan', background: true },
+    }
+
+    h.scriptFor = (options) => {
+      if (options.sessionId === id) {
+        parentRound += 1
+
+        return parentRound === 1
+          ? toolScript(bgExplore)()
+          : textStream('Launched background scan.')()
+      }
+
+      return {
+        async *[Symbol.asyncIterator]() {
+          childStarted = true
+          options.signal.addEventListener('abort', () => childGate.resolve(), { once: true })
+          await childGate.promise
+          yield {
+            type: 'done',
+            message: {
+              ...replyMessage(''),
+              stopReason: options.signal.aborted ? 'aborted' : 'stop',
+            },
+          }
+        },
+        result: async () => ({
+          ...replyMessage(''),
+          stopReason: options.signal.aborted ? 'aborted' : 'stop',
+        }),
+      }
+    }
+
+    await startSession(id, 'start background explore')
+    await waitFor(() => childStarted)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'Launched background scan.'
+    })
+
+    const beforeAbort = (await invoke('chat:listSubagents', id)) as {
+      id: string
+      running: boolean
+    }[]
+
+    expect(beforeAbort).toHaveLength(1)
+    expect(beforeAbort[0]?.running).toBe(true)
+
+    await invoke('chat:abort', id, 'now')
+    await waitFor(() => !isBusy(beforeAbort[0]!.id))
+
+    const afterAbort = (await invoke('chat:listSubagents', id)) as {
+      id: string
+      running: boolean
+    }[]
+
+    expect(afterAbort[0]?.running).toBe(false)
+
+    await invoke('chat:delete', id)
+    expect(await stateOf(beforeAbort[0]!.id)).toBeNull()
   })
 })

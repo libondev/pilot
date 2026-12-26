@@ -26,6 +26,7 @@ import type {
   ChatSessionRef,
   ChatSessionState,
   ChatSessionSummary,
+  ChatSubagentSummary,
   ChatUsageOverview,
   ChatModelCatalog,
   WorkspaceRoot,
@@ -320,6 +321,8 @@ const api: ElectronApi = {
   },
   chat: {
     list: () => invoke<ChatSessionSummary[]>(ipcChannels.chat.list),
+    listSubagents: (parentSessionId: string) =>
+      invoke<ChatSubagentSummary[]>(ipcChannels.chat.listSubagents, parentSessionId),
     usageOverview: () => invoke<ChatUsageOverview>(ipcChannels.chat.usageOverview),
     containers: () => invoke<ChatContainer[]>(ipcChannels.chat.containers),
     addContainer: (kind: 'folder' | 'workspace') =>

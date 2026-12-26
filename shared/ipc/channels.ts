@@ -164,6 +164,7 @@ export const ipcChannels = {
   },
   chat: {
     list: 'chat:list',
+    listSubagents: 'chat:listSubagents',
     containers: 'chat:containers',
     addContainer: 'chat:addContainer',
     addContainerPath: 'chat:addContainerPath',

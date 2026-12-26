@@ -26,6 +26,8 @@ export type PanelTarget =
     }
   /** One conversation's context usage; `title` is what its tab shows. */
   | { kind: 'context'; sessionId: string; title: string }
+  /** The conversation's child subagents: the list on top, the selected one below. */
+  | { kind: 'subagents'; sessionId: string; childId?: string; title?: string }
   /** The usage overview over every conversation, archived ones included. */
   | { kind: 'usage' }
   /** The entry page with the open-file and open-browser actions. */
@@ -63,6 +65,10 @@ const keyOf = (target: PanelTarget) => {
     return `context:${target.sessionId}`
   }
 
+  if (target.kind === 'subagents') {
+    return `subagents:${target.sessionId}`
+  }
+
   if (target.kind === 'file' && target.connectionId && !isLocalConnectionId(target.connectionId)) {
     return `file:${target.connectionId}:${target.path}`
   }
@@ -74,6 +80,10 @@ const keyOf = (target: PanelTarget) => {
 const titleOf = (target: PanelTarget) => {
   if (target.kind === 'context') {
     return target.title
+  }
+
+  if (target.kind === 'subagents') {
+    return target.title ?? ''
   }
 
   if (target.kind === 'file' || target.kind === 'turn-diff') {

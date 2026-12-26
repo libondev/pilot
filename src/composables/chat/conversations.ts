@@ -39,6 +39,10 @@ const handleEvent = (event: ChatEvent) => {
     return
   }
 
+  if (event.type === 'subagents') {
+    return
+  }
+
   dispatchChatEvent(event)
 }
 

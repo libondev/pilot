@@ -23,6 +23,7 @@ import ITablerHourglass from '~icons/tabler/hourglass'
 import ITablerMessageCircle from '~icons/tabler/message-circle'
 import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
 import ITablerPlus from '~icons/tabler/plus'
+import ITablerRobot from '~icons/tabler/robot'
 import ITablerSend from '~icons/tabler/send'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerTool from '~icons/tabler/tool'
@@ -49,6 +50,7 @@ import {
   searchMentionSessions,
 } from '../../composables/chat/session-mentions.js'
 import { containerById, containerRootsOf, sessions } from '../../composables/chat/state.js'
+import { useSubagents } from '../../composables/chat/use-subagents.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
@@ -77,7 +79,7 @@ const { t, te } = useI18n()
 const containerName = useContainerName()
 
 const chat = useChatSessionContext()
-const { browser } = usePanesContext()
+const { browser, panel } = usePanesContext()
 const {
   chat: activeChat,
   draft: chatDraft,
@@ -92,12 +94,21 @@ const {
 } = chat
 
 const currentModel = computed(() => activeChat.value?.session.model)
+const { items: subagents } = useSubagents(() => activeChat.value?.session.id)
 
 // The conversation's own tabs run unseen in the background until the panel shows them
 const hasConversationBrowser = computed(() => browser.state.value.tabs.some((tab) => tab.shared))
 
 const showConversationBrowser = () => {
   void browser.show()
+}
+
+const openSubagents = () => {
+  const current = activeChat.value
+
+  if (current) {
+    panel.open({ kind: 'subagents', sessionId: current.session.id })
+  }
 }
 
 const pendingModel = shallowRef<ChatModelRef | null>(null)
@@ -1225,6 +1236,17 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
             @click="showConversationBrowser"
           >
             <ITablerWorld class="text-blue-900" />
+
+          <PButton
+            v-if="subagents.length"
+            icon-only
+            variant="ghost"
+            data-press-ok
+            :aria-label="t('chat.subagents.openList')"
+            :title="t('chat.subagents.openList')"
+            @click="openSubagents"
+          >
+            <ITablerRobot />
           </PButton>
         </div>
 

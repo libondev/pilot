@@ -8,10 +8,12 @@ import type {
   ChatSessionMeta,
   ChatSessionState,
   ChatSessionSummary,
+  ChatSubagentSummary,
 } from '../../shared/chat/chat.js'
 import {
   listChatContainers,
   listChatSessions,
+  listChildSessions,
   readChatSessionMeta,
 } from '../../shared/chat/chat-store.js'
 import { wireMessageOf, wirePartOf } from '../../shared/chat/chat-wire.js'
@@ -82,6 +84,28 @@ export const listSummaries = (): ChatSessionSummary[] => {
     running: runOf(session.id) !== undefined,
     waiting: pauseKindOf(session.id) ?? pauses.get(session.id) ?? null,
   }))
+}
+
+export const listSubagentSummaries = (parentSessionId: string): ChatSubagentSummary[] => {
+  const pauses = storedPauseKinds()
+
+  return listChildSessions(parentSessionId).map((child) => ({
+    ...child,
+    running: runOf(child.id) !== undefined,
+    waiting: pauseKindOf(child.id) ?? pauses.get(child.id) ?? null,
+  }))
+}
+
+export const emitSubagents = (parentSessionId: string) => {
+  try {
+    broadcastChatEvent({
+      type: 'subagents',
+      parentSessionId,
+      subagents: listSubagentSummaries(parentSessionId),
+    })
+  } catch (error) {
+    logError('chat', 'failed to list subagents', error)
+  }
 }
 
 export const broadcastSessions = () => {
@@ -184,6 +208,10 @@ export const emitSession = (session: ChatSession | ChatSessionMeta) => {
     revision: bumpRevision(session.id),
     session: metaOf(session),
   })
+
+  if (session.parentSessionId) {
+    emitSubagents(session.parentSessionId)
+  }
 }
 
 export const emitRun = (sessionId: string) => {
@@ -195,6 +223,12 @@ export const emitRun = (sessionId: string) => {
     revision: bumpRevision(sessionId),
     run: runStateOf(sessionId),
   })
+
+  const parentId = readChatSessionMeta(sessionId)?.parentSessionId
+
+  if (parentId) {
+    emitSubagents(parentId)
+  }
 }
 
 /** The queue is part of the run's transient state, so a queue change re-sends only that half. */

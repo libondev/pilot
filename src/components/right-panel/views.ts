@@ -5,6 +5,7 @@ import ITablerChartBar from '~icons/tabler/chart-bar'
 import ITablerChartPie from '~icons/tabler/chart-pie'
 import ITablerFileDiff from '~icons/tabler/file-diff'
 import ITablerGitCompare from '~icons/tabler/git-compare'
+import ITablerRobot from '~icons/tabler/robot'
 
 // One entry per non-browser kind; BrowserPanelView stays permanently mounted for <webview> guests.
 export const panelViews = {
@@ -12,6 +13,7 @@ export const panelViews = {
   changes: defineAsyncComponent(() => import('./ChangesView.vue')),
   'turn-diff': defineAsyncComponent(() => import('./TurnDiffView.vue')),
   context: defineAsyncComponent(() => import('./ContextView.vue')),
+  subagents: defineAsyncComponent(() => import('./SubagentsView.vue')),
   usage: defineAsyncComponent(() => import('./UsageView.vue')),
   start: defineAsyncComponent(() => import('./StartView.vue')),
 } satisfies Record<Exclude<PanelKind, 'browser'>, Component>
@@ -22,6 +24,7 @@ export const panelIcons: Record<PanelKind, Component | undefined> = {
   changes: ITablerGitCompare,
   'turn-diff': ITablerFileDiff,
   context: ITablerChartPie,
+  subagents: ITablerRobot,
   usage: ITablerChartBar,
   start: undefined,
   browser: undefined,

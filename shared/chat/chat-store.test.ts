@@ -31,12 +31,15 @@ const {
   beginRegenerateRun,
   beginContinueRun,
   beginRun,
+  childSessionIdsOf,
+  deleteChatSession,
   duplicateSession,
   finishRun,
   maxCodemodeStoreKeys,
   maxCodemodeStoreValueBytes,
   pruneChatDrafts,
   listChatSessions,
+  listChildSessions,
   readChatDraft,
   readChatMessagesBefore,
   readChatSession,
@@ -960,3 +963,64 @@ it('persists, forks, cascades, and bounds codemode_store entries', () => {
   deleteChatSession(forkId, owner)
 })
 
+it('stores child subagent sessions apart from the main list and cascades deletes', () => {
+  const parentId = randomUUID()
+  const childId = randomUUID()
+  const deadOwner = 'dead-subagent-owner'
+
+  startSession({
+    id: parentId,
+    containerId: defaultChatContainerId,
+    model: { providerId: 'test', modelId: 'm' },
+    effort: 'off',
+    prompt: 'parent task',
+    runId: randomUUID(),
+    owner,
+    replyId: randomUUID(),
+  })
+  startSession({
+    id: childId,
+    containerId: defaultChatContainerId,
+    parentSessionId: parentId,
+    parentToolCallId: 'call-explore-1',
+    subagentKind: 'explore',
+    title: '[Explore] inspect store',
+    systemPrompt: 'explore prompt',
+    toolNames: ['read', 'grep'],
+    model: { providerId: 'test', modelId: 'm' },
+    effort: 'off',
+    prompt: 'child task',
+    runId: randomUUID(),
+    owner: deadOwner,
+    replyId: randomUUID(),
+  })
+
+  expect(listChatSessions().map((entry) => entry.id)).toContain(parentId)
+  expect(listChatSessions().map((entry) => entry.id)).not.toContain(childId)
+  expect(childSessionIdsOf(parentId)).toEqual([childId])
+  expect(listChildSessions(parentId)).toEqual([
+    expect.objectContaining({
+      id: childId,
+      parentSessionId: parentId,
+      parentToolCallId: 'call-explore-1',
+      kind: 'explore',
+      title: '[Explore] inspect store',
+    }),
+  ])
+  expect(readChatSession(childId)).toMatchObject({
+    parentSessionId: parentId,
+    parentToolCallId: 'call-explore-1',
+    subagentKind: 'explore',
+    title: '[Explore] inspect store',
+  })
+
+  // Crash recovery marks abandoned child runs as interrupted like top-level runs.
+  registerInstance(deadOwner, 999_999_999)
+  recoverInterruptedRuns()
+  expect(listChildSessions(parentId)[0]?.runStatus).toBe('interrupted')
+  unregisterInstance(deadOwner)
+
+  deleteChatSession(parentId, owner)
+  expect(readChatSession(childId)).toBeUndefined()
+  expect(listChildSessions(parentId)).toEqual([])
+})

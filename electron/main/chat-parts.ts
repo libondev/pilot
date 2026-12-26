@@ -198,6 +198,24 @@ export const withToolOutput = (
   return { parts: parts.map((entry, at) => (at === index ? grown : entry)), grown }
 }
 
+/** Links a tool part to its persisted child subagent session without altering transcript bytes. */
+export const withToolChildSession = (
+  parts: readonly ChatPart[],
+  toolCallId: string,
+  childSessionId: string,
+): Folded => {
+  const index = parts.findIndex((part) => part.type === 'tool' && part.id === toolCallId)
+  const part = parts[index]
+
+  if (part?.type !== 'tool') {
+    return unchanged(parts)
+  }
+
+  const grown: ChatToolPart = { ...part, childSessionId }
+
+  return { parts: parts.map((entry, at) => (at === index ? grown : entry)), grown }
+}
+
 /**
  * Display only, like a source card, so the parent's own output and timing stay as they are; the call
  * is matched by id so a later update replaces the line instead of appending a second one.

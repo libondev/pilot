@@ -6,6 +6,7 @@ import type { DispatchContext } from './hooks/dispatch.js'
 import type {
   NestedCallInput,
   NestedCallOutcome,
+  SubagentHost,
   ToolDeclaration,
   ToolHost,
 } from './tools/types.js'
@@ -63,6 +64,7 @@ export type ToolHostDeps = {
   addSideUsage: (requests: readonly ChatUsageRequest[]) => void
   callable: () => readonly ToolDeclaration[]
   callTool: (input: NestedCallInput) => Promise<NestedCallOutcome>
+  subagents?: SubagentHost
 }
 
 export const createToolHost = (deps: ToolHostDeps): ToolHost => {
@@ -75,6 +77,7 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
     roots,
     notify: deps.notify,
     ask: (questions, callId) => askUser(session.id, questions, signal, deps.notifyPause, callId),
+    ...(deps.subagents ? { subagents: deps.subagents } : {}),
     explore: async (prompt, abortSignal) => {
       const settings = currentSettings()
       const subagentEffort = sideEffortOf(settings[settingsKeys.tools.subagentEffort])

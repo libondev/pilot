@@ -60,7 +60,11 @@ const sessionsBody = `
   -- would change bytes mid-prompt and end the cached prefix.
   prune_before_seq         integer,
   -- Session-level side calls (titles, follow-up suggestions) that belong to no reply.
-  side_usage_totals        text
+  side_usage_totals        text,
+  -- Child subagent linkage; null for top-level user conversations.
+  parent_session_id        text references sessions (id) on delete cascade,
+  parent_tool_call_id      text,
+  subagent_kind            text
 `
 
 export const sessionsColumns =
@@ -375,6 +379,30 @@ const ensureSessionSideUsageColumn = (db: DatabaseSync) => {
   }
 }
 
+const ensureSessionSubagentColumns = (db: DatabaseSync) => {
+  const columns = db.prepare('pragma table_info(sessions)').all() as { name: string }[]
+
+  if (!columns.some((column) => column.name === 'parent_session_id')) {
+    db.exec(
+      'alter table sessions add column parent_session_id text references sessions (id) on delete cascade',
+    )
+  }
+
+  if (!columns.some((column) => column.name === 'parent_tool_call_id')) {
+    db.exec('alter table sessions add column parent_tool_call_id text')
+  }
+
+  if (!columns.some((column) => column.name === 'subagent_kind')) {
+    db.exec('alter table sessions add column subagent_kind text')
+  }
+
+  db.exec(
+    `create index if not exists sessions_by_parent
+       on sessions (parent_session_id, created_at, id)
+       where parent_session_id is not null`,
+  )
+}
+
 const ensureMessagePartsLenColumn = (db: DatabaseSync) => {
   const columns = db.prepare('pragma table_info(messages)').all() as { name: string }[]
 
@@ -466,6 +494,7 @@ const connect = (file: string) => {
   db.exec(schema)
   ensureQueuedPromptColumns(db)
   ensureSessionSideUsageColumn(db)
+  ensureSessionSubagentColumns(db)
   ensureMessagePartsLenColumn(db)
   ensureCheckpointFilesTable(db)
   seedDefaultContainer(db)

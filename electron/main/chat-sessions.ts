@@ -37,6 +37,7 @@ import {
   addChatContainer,
   addChatContainerRoot,
   archiveChatSession,
+  childSessionIdsOf,
   deleteChatSession,
   duplicateSession,
   listChatContainers,
@@ -109,6 +110,7 @@ import {
   emitMessagesReset,
   emitSession,
   emitState,
+  listSubagentSummaries,
   listSummaries,
   setActiveSession,
   stateOf,
@@ -118,10 +120,21 @@ import { instanceId, startInstance } from './chat-instance.js'
 import { answerLimit } from './chat-limits.js'
 import { answerQuestion, answerRestoredQuestion } from './chat-questions.js'
 import { createChatQueueActions } from './chat-queue-actions.js'
-import { compactChatSession, regenerateChatTitle, setQueueDrain } from './chat-run.js'
-import { abortRun, dropRuntime, isBusy } from './chat-runtime.js'
+import {
+  compactChatSession,
+  regenerateChatTitle,
+  setQueueDrain,
+  setSubagentHostFactory,
+} from './chat-run.js'
+import {
   abortBackgroundCompaction,
+  abortRun,
+  dropRuntime,
+  isBusy,
+  setCascadeAbort,
+} from './chat-runtime.js'
 import { createChatSessionActions } from './chat-session-actions.js'
+import { createSubagentManager } from './chat-subagents.js'
 import { usageOverview } from './chat-usage.js'
 import { applyRollback, collectSnapshots, planRollback, turnBefore } from './checkpoints.js'
 import { credentialStore, withCredentialError } from './credentials.js'
@@ -420,6 +433,12 @@ const {
   takeQueued,
   sendQueuedNow,
 } = queueActions
+
+const subagentManager = createSubagentManager({
+  queueActions,
+  readSession,
+  load,
+})
 
 const { start, regenerate, continueReply, editResend } = createChatSessionActions({
   readPrompt,
@@ -1223,6 +1242,12 @@ export const registerChatSessions = () => {
   })
 
   setQueueDrain((id, outcome) => void handleRunSettled(id, outcome))
+  setSubagentHostFactory((input) => subagentManager.forParent(input))
+  setCascadeAbort((id) => {
+    for (const childId of childSessionIdsOf(id)) {
+      abortRun(childId, 'now')
+    }
+  })
 
   // Before any window exists: a lease left open by a dead process becomes an interrupted reply, so the
   // first list the renderer reads is already the recovered one. This instance registers first, so its
@@ -1252,6 +1277,9 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.catalog, catalog)
   ipcMain.handle(ipcChannels.chat.list, () => listSummaries())
+  ipcMain.handle(ipcChannels.chat.listSubagents, (_event, value: unknown) =>
+    listSubagentSummaries(asId(value)),
+  )
   ipcMain.handle(ipcChannels.chat.usageOverview, () =>
     usageOverview(listChatUsageRows(), readModelProviders()),
   )
@@ -1774,8 +1802,17 @@ export const registerChatSessions = () => {
     const id = asId(value)
     const roots = workspaceRootsOf(readSession(id)?.containerId)
 
-    // Stop the stream first: a run that keeps writing into a session that no longer exists would
-    // broadcast a state the sidebar can no longer place.
+    // Stop child subagents and the parent stream first before cascading deletion in SQLite.
+    const childIds = childSessionIdsOf(id)
+
+    for (const childId of childIds) {
+      dropRuntime(childId)
+      clearSessionHooks(childId)
+      forgetInstructionAnnouncements(childId)
+      closeTabsOfSession(childId)
+      void stopSessionBackground(childId)
+    }
+
     dropRuntime(id)
 
     try {

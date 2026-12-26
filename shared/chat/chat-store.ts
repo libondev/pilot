@@ -18,6 +18,8 @@ import type {
   ChatSessionMeta,
   ChatSessionRef,
   ChatSessionSummary,
+  ChatSubagentKind,
+  ChatSubagentSummary,
   ChatTodo,
   ChatUsage,
   ChatUsageRequest,
@@ -53,6 +55,7 @@ import {
   chatHistoryPageRawChars,
   chatSessionIdPattern,
   defaultChatContainerId,
+  isChatSubagentKind,
   messageShownSizeOf,
   modelValueOf,
   pageStartOf,
@@ -94,6 +97,9 @@ type SessionRow = {
   context_estimated_tokens: number | null
   prune_before_seq: number | null
   side_usage_totals: string | null
+  parent_session_id: string | null
+  parent_tool_call_id: string | null
+  subagent_kind: string | null
 }
 
 type SummaryRow = {
@@ -548,7 +554,8 @@ const readSessionRow = (id: string): SessionRow | undefined =>
     .prepare(
       `select id, container_id, agent_id, title, title_auto, created_at, updated_at, provider_id,
               model_id, effort, todos, context_summary, context_compacted_seq, context_compacted_at,
-              context_estimated_tokens, side_usage_totals
+              context_estimated_tokens, side_usage_totals,
+              parent_session_id, parent_tool_call_id, subagent_kind
          from sessions where id = ?`,
     )
     .get(assertSessionId(id)) as SessionRow | undefined
@@ -560,6 +567,9 @@ const sessionOfRow = (row: SessionRow, messages: ChatMessage[]): ChatSession => 
   return {
     id: row.id,
     containerId: row.container_id,
+    ...(row.parent_session_id ? { parentSessionId: row.parent_session_id } : {}),
+    ...(row.parent_tool_call_id ? { parentToolCallId: row.parent_tool_call_id } : {}),
+    ...(isChatSubagentKind(row.subagent_kind) ? { subagentKind: row.subagent_kind } : {}),
     agentId: row.agent_id ?? null,
     title: row.title,
     titleAuto: row.title_auto === 1,
@@ -1004,11 +1014,58 @@ export const listChatSessions = (): ChatSessionRecord[] => {
       `select id, container_id, title, created_at, updated_at, archived_at, provider_id, model_id,
               run_status, unread
          from sessions
+        where parent_session_id is null
        order by updated_at desc, created_at desc, id`,
     )
     .all() as SummaryRow[]
 
   return rows.map(summaryOf)
+}
+
+export type ChildSessionRecord = Omit<ChatSubagentSummary, 'running' | 'waiting'>
+
+/** Direct child subagent sessions belonging to `parentSessionId`, oldest first. */
+export const listChildSessions = (parentSessionId: string): ChildSessionRecord[] => {
+  const rows = chatDatabase()
+    .prepare(
+      `select s.id, s.parent_session_id, s.parent_tool_call_id, s.subagent_kind, s.title,
+              s.created_at, s.updated_at, s.run_status,
+              (select count(*) from messages m where m.session_id = s.id and m.finished = 1) as message_count
+         from sessions s
+        where s.parent_session_id = ?
+        order by s.created_at asc, s.id asc`,
+    )
+    .all(assertSessionId(parentSessionId)) as {
+    id: string
+    parent_session_id: string
+    parent_tool_call_id: string | null
+    subagent_kind: string | null
+    title: string
+    created_at: string
+    updated_at: string
+    run_status: ChatRunStatus | null
+    message_count: number
+  }[]
+
+  return rows.map((row) => ({
+    id: row.id,
+    parentSessionId: row.parent_session_id,
+    ...(row.parent_tool_call_id ? { parentToolCallId: row.parent_tool_call_id } : {}),
+    kind: isChatSubagentKind(row.subagent_kind) ? row.subagent_kind : 'explore',
+    title: row.title,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    runStatus: row.run_status,
+    messageCount: row.message_count,
+  }))
+}
+
+export const childSessionIdsOf = (parentSessionId: string): string[] => {
+  const rows = chatDatabase()
+    .prepare('select id from sessions where parent_session_id = ?')
+    .all(assertSessionId(parentSessionId)) as { id: string }[]
+
+  return rows.map((row) => row.id)
 }
 
 export type ChatUsageRow = {
@@ -2186,6 +2243,12 @@ type StartSessionInput = {
   containerId: string
   /** null is the built-in behaviour. */
   agentId?: string | null
+  parentSessionId?: string
+  parentToolCallId?: string
+  subagentKind?: ChatSubagentKind
+  title?: string
+  systemPrompt?: string
+  toolNames?: readonly string[]
   model: ChatModelRef
   effort: ChatEffortLevel
   prompt: string
@@ -2207,17 +2270,25 @@ export const startSession = (input: StartSessionInput) => {
     // `or ignore`: a second submit for the same id must reuse the row, not fail or replace its model
     db.prepare(
       `insert or ignore into sessions
-         (id, container_id, agent_id, title, created_at, updated_at, provider_id, model_id, effort)
-       values (?, ?, ?, '', ?, ?, ?, ?, ?)`,
+         (id, container_id, agent_id, title, title_auto, created_at, updated_at, provider_id, model_id,
+          effort, parent_session_id, parent_tool_call_id, subagent_kind, system_prompt, tool_names)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       liveContainerId(db, assertContainerId(input.containerId)),
       input.agentId ?? null,
+      input.title ?? '',
+      0,
       now,
       now,
       input.model.providerId,
       input.model.modelId,
       input.effort,
+      input.parentSessionId ? assertSessionId(input.parentSessionId) : null,
+      input.parentToolCallId ?? null,
+      input.subagentKind ?? null,
+      input.systemPrompt ?? null,
+      input.toolNames ? JSON.stringify(input.toolNames) : null,
     )
 
     const begun = beginRunIn(db, {

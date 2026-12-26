@@ -364,6 +364,19 @@
       "stop": "Stop",
       "stopFailed": "Could not stop the process: {message}"
     },
+    "subagents": {
+      "title": "Subagents",
+      "open": "View subagent",
+      "openList": "Open the subagent list in the right panel",
+      "stop": "Stop",
+      "status": {
+        "running": "Running",
+        "waiting": "Waiting approval",
+        "interrupted": "Interrupted",
+        "error": "Error",
+        "done": "Done"
+      }
+    },
     "hookBlocked": "A hook blocked this message: {reason}",
     "moreActions": "More actions",
     "addWorkspace": "Add workspace",
@@ -715,6 +728,7 @@
       "browser": "Browser",
       "turn-diff": "Change",
       "context": "Context",
+      "subagents": "Subagents",
       "usage": "Usage stats",
       "start": "Start"
     },
@@ -839,6 +853,14 @@
       "compactionBackground": "Background trigger",
       "compactionTarget": "Target after cut"
     },
+    "subagent": {
+      "steer": "Steer",
+      "continue": "Continue",
+      "steerPlaceholder": "Send guidance to the running subagent…",
+      "messagePlaceholder": "Follow up with this subagent…"
+    },
+    "subagents": {
+      "empty": "No subagents in this conversation yet"
     }
   },
   "settings": {
@@ -1616,6 +1638,10 @@
     "worker": {
       "description": "Hand a self-contained edit task to a sub-agent; it can read, search, edit and write files, and returns a summary plus the files it changed.",
       "label": "Worker"
+    },
+    "subagent": {
+      "description": "List, read, wait on, steer, follow up with, or stop persisted child subagent sessions.",
+      "label": "Subagent"
     },
     "write": {
       "description": "Create a file or replace all of its content.",

@@ -624,6 +624,14 @@ const runSideAgent = async (
   }
 }
 
+export const buildSubagentSystemPrompt = async (
+  kind: 'explore' | 'worker',
+  roots: readonly NamedRoot[],
+  limited: boolean,
+  agent?: Agent | null,
+): Promise<string> =>
+  kind === 'worker' ? workerPrompt(roots, limited, agent) : explorePrompt(roots, limited, agent)
+
 export const runExplore = async (input: {
   prompt: string
   roots: readonly NamedRoot[]

@@ -364,6 +364,19 @@
       "stop": "停止",
       "stopFailed": "停止失败：{message}"
     },
+    "subagents": {
+      "title": "子代理",
+      "open": "查看子会话",
+      "openList": "在右侧面板查看子代理列表",
+      "stop": "停止",
+      "status": {
+        "running": "运行中",
+        "waiting": "等待审批",
+        "interrupted": "已中断",
+        "error": "失败",
+        "done": "已完成"
+      }
+    },
     "hookBlocked": "hook 阻止了这条消息：{reason}",
     "moreActions": "更多操作",
     "addWorkspace": "添加工作区",
@@ -715,6 +728,7 @@
       "browser": "浏览器",
       "turn-diff": "本轮改动",
       "context": "上下文",
+      "subagents": "子代理",
       "usage": "用量统计",
       "start": "开始"
     },
@@ -839,6 +853,14 @@
       "compactionBackground": "后台阈值",
       "compactionTarget": "压缩后目标"
     },
+    "subagent": {
+      "steer": "插话",
+      "continue": "继续",
+      "steerPlaceholder": "向运行中的子代理发送引导…",
+      "messagePlaceholder": "继续向这个子代理发送指令…"
+    },
+    "subagents": {
+      "empty": "这个对话还没有子代理"
     }
   },
   "settings": {
@@ -1616,6 +1638,10 @@
     "worker": {
       "description": "把独立的编辑任务交给子代理；它可以读取、搜索、编辑和写入文件，只返回摘要和改动的文件列表",
       "label": "执行修改"
+    },
+    "subagent": {
+      "description": "列出、查看、等待、插话、追问或停止持久化的子代理会话",
+      "label": "子代理"
     },
     "write": {
       "description": "新建文件，或覆盖文件的全部内容",

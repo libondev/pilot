@@ -9,6 +9,7 @@ import {
   withOpenToolsClosed,
   withTextDelta,
   withThinkingDelta,
+  withToolChildSession,
 } from './chat-parts.js'
 import { isClaimedBy, runtimeOf } from './chat-runtime.js'
 import { logError } from './log.js'
@@ -31,6 +32,8 @@ export type ReplyWriter = {
   /** Calls a script made are flushed together at the end of the tick that produced them. */
   showNestedCall: (parentId: string, call: ChatNestedCall) => void
   flushNestedShows: () => void
+  /** Links a tool part (`explore` / `worker`) to its persisted child subagent session. */
+  attachChildSession: (callId: string, childSessionId: string) => void
   /** Closes calls the run never answered and emits each closed part. */
   closeOpenTools: () => ChatPart[]
 }
@@ -227,6 +230,10 @@ export const createReplyWriter = (deps: {
     return closed.closed
   }
 
+  const attachChildSession = (callId: string, childSessionId: string) => {
+    commit(withToolChildSession(parts, callId, childSessionId))
+  }
+
   return {
     parts: () => parts,
     setParts,
@@ -239,6 +246,7 @@ export const createReplyWriter = (deps: {
     snapshot,
     showNestedCall,
     flushNestedShows,
+    attachChildSession,
     closeOpenTools,
   }
 }

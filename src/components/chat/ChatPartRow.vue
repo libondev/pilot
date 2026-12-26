@@ -34,6 +34,14 @@ const chat = useChatSessionContext()
 
 const toolLabel = useToolLabel()
 
+const openChildSession = (part: ChatToolPart) => {
+  if (!part.childSessionId) {
+    return
+  }
+
+  transcript.openSubagent(part.childSessionId, headingOf(part))
+}
+
 const thinkingTitle = computed(() => (props.live ? t('chat.thinking') : t('chat.thought')))
 
 const sessionTitleOf = (part: ChatToolPart): string | undefined => {
@@ -259,7 +267,17 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
       :input-language="toolInputLanguage"
       :output="part.output"
       :expand="false"
-    />
+    >
+      <template v-if="part.childSessionId" #output>
+        <PButton size="xxs" variant="ghost" class="ms-auto px-1.5" @click="openChildSession(part)">
+          {{ t('chat.subagents.open') }}
+        </PButton>
+
+        <div class="border p-3 rounded-lg">
+          <ChatMarkdown v-if="part.output" :value="part.output" compact />
+        </div>
+      </template>
+    </PToolCall>
   </template>
 
   <p v-else-if="part.type === 'notice'" class="text-sm text-foreground-secondary">

@@ -13,7 +13,9 @@ import type { HookEvent, HookNotice } from '../../shared/hooks/types.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { FixedTokens } from './chat-compaction.js'
 import type { ChatRun } from './chat-runtime.js'
+import type { SubagentHostFactoryInput } from './chat-subagents.js'
 import type { Toolset } from './tools/types.js'
+import type { SubagentHost } from './tools/types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { Api, AssistantMessage, Context, Message, Model } from '@earendil-works/pi-ai'
 import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
@@ -65,6 +67,7 @@ import {
 } from '../../shared/providers/model-runtime.js'
 import { providerFailureText } from '../../shared/providers/provider-failure.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import { subagentProfiles } from '../../shared/tools/subagent-profiles.js'
 import { agentFor } from './agents.js'
 import { withBackgroundReminder } from './background/reminder.js'
 import { broadcastToWindows } from './broadcast.js'
@@ -78,6 +81,7 @@ import {
   emitRun,
   emitSession,
   emitState,
+  emitSubagents,
   flushRunDeltas,
   isBeingViewed,
   messageRefOf,
@@ -232,6 +236,14 @@ export const setQueueDrain = (
   drainQueueAfterRun = drain
 }
 
+let subagentHostFactory: ((input: SubagentHostFactoryInput) => SubagentHost) | undefined
+
+export const setSubagentHostFactory = (
+  factory: (input: SubagentHostFactoryInput) => SubagentHost,
+) => {
+  subagentHostFactory = factory
+}
+
 type RunSettledListener = (outcome: 'done' | 'error' | 'aborted') => void
 const runSettledListeners = new Map<string, Set<RunSettledListener>>()
 
@@ -329,7 +341,12 @@ const settle = (
   }
 
   emitState(session)
-  broadcastSessions()
+
+  if (session.parentSessionId) {
+    emitSubagents(session.parentSessionId)
+  } else {
+    broadcastSessions()
+  }
 
   notifyRunSettled(session.id, outcome)
   drainQueueAfterRun?.(session.id, outcome)
@@ -472,6 +489,10 @@ const promptFor = async (
   const blocks = readPromptBlocks()
   const frozen = readSessionSystemPrompt(session.id)
   const customPrompt = readCustomPrompt()
+
+  if (session.subagentKind && frozen !== null) {
+    return { prompt: frozen, update: null }
+  }
 
   if (frozen !== null) {
     // The agent was deleted after this conversation started: a rebuild would silently drop the
@@ -901,7 +922,7 @@ const executeRun = async (
 
     // A prompt that already names a task is titled now; a greeting waits for the reply to say what
     // the chat is actually about. The delay lets the answer's own request reach the provider first.
-    if (!isThinTitlePrompt(firstPromptOf(session))) {
+    if (!session.subagentKind && !isThinTitlePrompt(firstPromptOf(session))) {
       maybeTitle(session, providers, models, model, provider, { delayMs: 1000 })
     }
 
@@ -983,6 +1004,18 @@ const executeRun = async (
             callers: callersOfTool(tool),
           })),
       callTool: (input) => nested.call(input),
+      subagents: session.subagentKind
+        ? undefined
+        : subagentHostFactory?.({
+            session,
+            providers,
+            models,
+            model,
+            agent,
+            roots,
+            signal: controller.signal,
+            attachChildSession: reply.attachChildSession,
+          }),
     })
     // Executable calls, which grows when the model loads a tool mid-turn
     const byName = new Map<string, AgentTool<any>>()
@@ -1078,19 +1111,23 @@ const executeRun = async (
 
     // Resolved once; only an explicit load changes it during the turn. Loads from earlier turns come
     // from the replayed transcript, so a rollback that drops one makes it searchable again.
-    const toolset = resolveTools(host, {
-      ...(toolNames ? { frozen: toolNames } : {}),
-      ...(agentTools ? { modes: agentTools.modes, allow: agentTools.allow } : {}),
-      loaded: loadedToolsOf(messages),
-      onLoaded: (loaded) => {
-        for (const tool of loaded) {
-          byName.set(tool.name, tool)
-        }
+    const toolset = session.subagentKind
+      ? resolveTools(host, {
+          only: subagentProfiles[session.subagentKind].toolNames,
+        })
+      : resolveTools(host, {
+          ...(toolNames ? { frozen: toolNames } : {}),
+          ...(agentTools ? { modes: agentTools.modes, allow: agentTools.allow } : {}),
+          loaded: loadedToolsOf(messages),
+          onLoaded: (loaded) => {
+            for (const tool of loaded) {
+              byName.set(tool.name, tool)
+            }
 
-        // Not added to `tools`: the declaration reaches the model through the transcript instead
-        declared.push(...loaded)
-      },
-    })
+            // Not added to `tools`: the declaration reaches the model through the transcript instead
+            declared.push(...loaded)
+          },
+        })
     const { tools, disabled } = toolset
 
     /**
@@ -1680,18 +1717,20 @@ const executeRun = async (
   })
 
   // Chips are proposed after the reply is on screen, outside its transcript and tool budget
-  scheduleFollowUps({
-    session,
-    runId,
-    run,
-    reply,
-    providers,
-    provider,
-    runtime: opened,
-    outcome: finished.outcome,
-    error: finished.error,
-    content: finished.content,
-  })
+  if (!session.subagentKind) {
+    scheduleFollowUps({
+      session,
+      runId,
+      run,
+      reply,
+      providers,
+      provider,
+      runtime: opened,
+      outcome: finished.outcome,
+      error: finished.error,
+      content: finished.content,
+    })
+  }
 }
 
 /**

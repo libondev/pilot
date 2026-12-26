@@ -8,7 +8,9 @@ import ITablerPencil from '~icons/tabler/pencil'
 import ITablerSend from '~icons/tabler/send'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerX from '~icons/tabler/x'
+import { useSubagents } from '../../composables/chat/use-subagents.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+import { usePanesContext } from '../../contexts/panes.js'
 import ChatBackgroundProcesses from './ChatBackgroundProcesses.vue'
 
 type RunPanelId = 'background' | 'questionnaire' | 'todos' | 'queue'
@@ -39,6 +41,7 @@ const queueItemLabel = (item: {
 
 const chat = useChatSessionContext()
 const { t } = useI18n()
+const { panel } = usePanesContext()
 const { todos, questionnaire, pause, streaming, queue, chat: activeChat } = chat
 
 // Steered prompts wait in the transcript as pending bubbles; the queue panel holds only follow-ups.
@@ -46,6 +49,7 @@ const followUps = computed(() => queue.value.filter((item) => item.mode !== 'ste
 
 const sessionId = computed(() => activeChat.value?.session.id)
 const backgroundCount = shallowRef(0)
+const { activeCount: subagentActiveCount } = useSubagents(() => sessionId.value)
 
 const planFinished = computed(() =>
   todos.value.every((todo) => todo.status === 'completed' || todo.status === 'canceled'),
@@ -60,6 +64,14 @@ const available = computed<Record<RunPanelId, boolean>>(() => ({
   todos: showTodos.value,
   queue: followUps.value.length > 0,
 }))
+
+const openSubagents = () => {
+  const id = sessionId.value
+
+  if (id) {
+    panel.open({ kind: 'subagents', sessionId: id })
+  }
+}
 
 const toggle = (id: RunPanelId) => {
   expanded.value = expanded.value === id ? null : id
@@ -147,6 +159,20 @@ watch(
         <span class="truncate">{{ $t('chat.background.title') }}</span>
         <span class="tabular-nums text-xs font-medium text-foreground-secondary">
           · {{ backgroundCount }}
+        </span>
+      </button>
+
+      <button
+        v-if="subagentActiveCount > 0"
+        type="button"
+        :class="triggerClass"
+        :title="$t('chat.subagents.openList')"
+        @click="openSubagents"
+      >
+        <span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-green-700 animate-pulse" />
+        <span class="truncate">{{ $t('chat.subagents.title') }}</span>
+        <span class="tabular-nums text-xs font-medium text-foreground-secondary">
+          · {{ subagentActiveCount }}
         </span>
       </button>
 

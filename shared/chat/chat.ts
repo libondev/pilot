@@ -368,6 +368,8 @@ const chatPartSchemas = {
     sources: z.array(chatSourceSchema).optional(),
     /** Calls this tool's script made; display only, like `sources`. */
     calls: z.array(chatNestedCallSchema).optional(),
+    /** Persisted child subagent session linked to this tool call; display only. */
+    childSessionId: displayOnly(z.string()),
     /** Which environment ran the call; display only, written by the main process at call start. */
     environment: displayOnly(chatToolEnvironmentSchema),
   }),
@@ -935,9 +937,35 @@ export type ChatCompactionOutcome =
   | 'not-worth-cutting'
   | 'cancelled'
 
+export const chatSubagentKinds = ['explore', 'worker'] as const
+export type ChatSubagentKind = (typeof chatSubagentKinds)[number]
+
+export const isChatSubagentKind = (value: unknown): value is ChatSubagentKind =>
+  typeof value === 'string' && (chatSubagentKinds as readonly string[]).includes(value)
+
+export type ChatSubagentSummary = {
+  id: string
+  parentSessionId: string
+  parentToolCallId?: string
+  kind: ChatSubagentKind
+  title: string
+  createdAt: string
+  updatedAt: string
+  runStatus: ChatRunStatus | null
+  running: boolean
+  waiting: ChatWaitingKind | null
+  messageCount: number
+}
+
 export type ChatSession = {
   id: string
   containerId: string
+  /** Set when this session is a persisted child subagent conversation. */
+  parentSessionId?: string
+  /** Parent tool call that spawned this child session. */
+  parentToolCallId?: string
+  /** Subagent role (`explore` or `worker`) when this session is a child subagent. */
+  subagentKind?: ChatSubagentKind
   /**
    * Fixed from the first message. Null is the built-in behaviour. Editing the agent later never
    * reaches this conversation: its prompt and tool set were frozen beside this id.
@@ -1271,6 +1299,7 @@ export type ChatEvent =
   | { type: 'delta'; sessionId: string; revision: number; partId: string; delta: string }
   | { type: 'part'; sessionId: string; revision: number; part: ChatPart }
   | { type: 'sessions'; sessions: ChatSessionSummary[] }
+  | { type: 'subagents'; parentSessionId: string; subagents: ChatSubagentSummary[] }
   | { type: 'containers'; containers: ChatContainer[] }
 
 /** JSON, so a hand-edited or truncated value falls back to the plain text. */

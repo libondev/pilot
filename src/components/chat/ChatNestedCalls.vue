@@ -18,6 +18,13 @@ const props = defineProps<{
 const { t } = useI18n()
 
 const toolLabel = useToolLabel()
+const openSubagent = () => {
+  if (!props.part.childSessionId) {
+    return
+  }
+
+  transcript.openSubagent(props.part.childSessionId, toolLabel(props.part.name))
+}
 
 const inputOf = computed(() => {
   const parsed = parseToolInput(props.part.input)
@@ -83,6 +90,12 @@ const detailOf = (call: ChatNestedCall) => {
 
     <template #output>
       <div class="flex flex-col gap-1.5">
+        <div v-if="part.childSessionId" class="flex justify-end">
+          <PButton size="xxs" variant="ghost" @click="openSubagent">
+            {{ t('chat.subagents.open') }}
+          </PButton>
+        </div>
+
         <div
           v-if="part.calls?.length"
           role="list"

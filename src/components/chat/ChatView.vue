@@ -56,6 +56,7 @@ import { useConnectionDisplay } from '../../composables/use-connection-display.j
 import { connectionOverviewOf, ensureConnection } from '../../composables/use-connections.js'
 import { useMessageTime } from '../../composables/use-message-time.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
+import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import ChatComposer from './ChatComposer.vue'
@@ -105,6 +106,16 @@ const {
   queue,
 } = chat
 
+const { panel } = usePanesContext()
+  openSubagent: (childId, title) => {
+    const current = chat.chat.value
+
+    if (!current) {
+      return
+    }
+
+    panel.open({ kind: 'subagents', sessionId: current.session.id, childId, title })
+  },
 const { value: showLoadingMask, setValue: setShowLoadingMask } = useDelayChange(false, {
   delay: 200,
 })

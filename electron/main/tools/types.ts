@@ -1,4 +1,10 @@
-import type { ChatAnswers, ChatQuestion, ChatTodo } from '../../../shared/chat/chat.js'
+import type {
+  ChatAnswers,
+  ChatQuestion,
+  ChatSubagentKind,
+  ChatSubagentSummary,
+  ChatTodo,
+} from '../../../shared/chat/chat.js'
 import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import type { DecideOptions, DecideResult } from '../../../shared/tools/decision.js'
 import type { DrawImageOptions, GeneratedImages } from '../../../shared/tools/generate-image.js'
@@ -86,6 +92,44 @@ export type PendingMcpNamespace = {
   namespace: string
 }
 
+export type SubagentSpawnInput = {
+  kind: ChatSubagentKind
+  prompt: string
+  title?: string
+  background?: boolean
+  parentToolCallId?: string
+  signal?: AbortSignal
+}
+
+export type SubagentSpawnResult = {
+  id: string
+  status: 'running' | 'done' | 'error' | 'aborted'
+  text: string
+  steps: number
+  files: readonly string[]
+}
+
+export type SubagentReadResult = {
+  id: string
+  title: string
+  kind: ChatSubagentKind
+  status: 'running' | 'done' | 'error' | 'interrupted' | 'idle'
+  messages: readonly { seq: number; role: 'user' | 'assistant'; text: string; error?: string }[]
+}
+
+export type SubagentHost = {
+  spawn: (input: SubagentSpawnInput) => Promise<SubagentSpawnResult>
+  list: () => readonly ChatSubagentSummary[]
+  read: (childId: string, fromSeq?: number) => SubagentReadResult
+  wait: (
+    childId: string,
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ) => Promise<SubagentSpawnResult>
+  steer: (childId: string, prompt: string) => Promise<boolean>
+  followUp: (childId: string, prompt: string) => Promise<void>
+  stop: (childId: string) => boolean
+}
+
 export type CodemodeStoreHost = {
   read: () => Record<string, unknown>
   apply: (writes: { set: Record<string, unknown>; delete: readonly string[] }) => void
@@ -110,6 +154,7 @@ export type ToolHost = {
   advise?: (question: string, signal?: AbortSignal) => Promise<{ text: string; trimmed: boolean }>
   generateImage?: (prompt: string, options: DrawImageOptions) => Promise<GeneratedImages>
   decide?: (context: ClassifierContext, options?: DecideOptions) => Promise<DecideResult>
+  subagents?: SubagentHost
   /** Declarations only, so scripts cannot bypass the gate by invoking `execute` directly. */
   callable?: () => readonly ToolDeclaration[]
   callTool?: (input: NestedCallInput) => Promise<NestedCallOutcome>

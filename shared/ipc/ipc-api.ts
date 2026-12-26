@@ -23,6 +23,7 @@ import type {
   ChatSessionRef,
   ChatSessionState,
   ChatSessionSummary,
+  ChatSubagentSummary,
   ChatUsageOverview,
   ChatModelCatalog,
   WorkspaceRoot,
@@ -356,6 +357,7 @@ export type ElectronApi = {
   }
   chat: {
     list: () => Promise<ChatSessionSummary[]>
+    listSubagents: (parentSessionId: string) => Promise<ChatSubagentSummary[]>
     /** Token and cost totals over every conversation, archived ones included. */
     usageOverview: () => Promise<ChatUsageOverview>
     containers: () => Promise<ChatContainer[]>
