@@ -1,5 +1,4 @@
 import type { ToolGroup, ToolMode } from '../../../shared/tools/tool-catalog.js'
-import type { ToolHost, ToolModule } from './types.js'
 import type { ToolCaller, ToolHost, ToolModule, ToolResultControl, ToolSubjectFn } from './types.js'
 import type { AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { Tool } from '@earendil-works/pi-ai'
@@ -44,10 +43,15 @@ const invalidArguments = (name: string, error: z.ZodError) =>
   new Error(`Invalid arguments for tool "${name}": ${issuesText(error)}`)
 
 /** The text result every tool returns; `isError` is what tells the model the call failed. */
-export const textResult = (text: string, isError = false): AgentToolResult<unknown> => ({
+export const textResult = (
+  text: string,
+  isError = false,
+  control?: ToolResultControl,
+): AgentToolResult<unknown> & { control?: ToolResultControl } => ({
   content: [{ type: 'text', text }],
   details: {},
   ...(isError ? { isError: true } : {}),
+  ...(control ? { control } : {}),
 })
 
 type ToolDefinition<TSchema extends z.ZodType> = {

@@ -22,7 +22,12 @@ const deferred = () => {
 const makeHarness = (
   calls: ToolCall[],
   overrides: {
-    gateRun?: (entry: { call: ToolCall; output?: string; isError?: boolean }) => Promise<void>
+    gateRun?: (entry: {
+      call: ToolCall
+      output?: string
+      isError?: boolean
+      terminate?: boolean
+    }) => Promise<void>
     dispatch?: (
       event: string,
       payload: Record<string, unknown>,
@@ -60,7 +65,14 @@ const makeHarness = (
         started.push(entry.call.id)
 
         if (overrides.gateRun) {
-          await overrides.gateRun(entry as { call: ToolCall; output?: string; isError?: boolean })
+          await overrides.gateRun(
+            entry as {
+              call: ToolCall
+              output?: string
+              isError?: boolean
+              terminate?: boolean
+            },
+          )
 
           return
         }
@@ -247,5 +259,34 @@ describe('tool round', () => {
 
     expect(harness.hookContexts).toEqual(['batch note'])
     expect(harness.stopped).toEqual(['pre-tool stop:PostToolBatch', 'blocked:PostToolBatch'])
+  })
+
+  it('returns terminate true only when every call in the round succeeded with terminate', async () => {
+    const c1 = toolCall('c1')
+    const c2 = toolCall('c2')
+    const allTerminate = makeHarness([c1, c2], {
+      gateRun: async (entry) => {
+        entry.output = 'done'
+        entry.terminate = true
+      },
+    })
+    expect(await allTerminate.round.run([c1, c2])).toEqual({ terminate: true })
+
+    const mixed = makeHarness([c1, c2], {
+      gateRun: async (entry) => {
+        entry.output = 'done'
+        entry.terminate = entry.call.id === 'c1'
+      },
+    })
+    expect(await mixed.round.run([c1, c2])).toEqual({ terminate: false })
+
+    const errored = makeHarness([c1], {
+      gateRun: async (entry) => {
+        entry.output = 'boom'
+        entry.isError = true
+        entry.terminate = true
+      },
+    })
+    expect(await errored.round.run([c1])).toEqual({ terminate: false })
   })
 })

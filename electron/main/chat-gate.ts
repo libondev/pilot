@@ -407,6 +407,12 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
 
         entry.isError = outcome.isError === true
         entry.structured = outcome.structuredContent
+
+        const control = toolControlOf(outcome)
+
+        if (control?.terminate === true && entry.isError !== true) {
+          entry.terminate = true
+        }
       }
     } catch (error) {
       // A throwing tool still gets its time recorded, and its message is what the model reads

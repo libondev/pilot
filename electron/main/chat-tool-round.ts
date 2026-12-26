@@ -40,7 +40,7 @@ export type ToolRoundDeps = {
 
 export type ToolRound = {
   /** Clears and runs one model batch, writing its results into the transcript. */
-  run: (calls: readonly ToolCall[]) => Promise<void>
+  run: (calls: readonly ToolCall[]) => Promise<{ terminate: boolean }>
 }
 
 type ToolBatch = {
@@ -191,6 +191,12 @@ export const createToolRound = (deps: ToolRoundDeps): ToolRound => {
 
       deps.reply.setParts(folded.parts)
     }
+
+    const terminate =
+      planned.length > 0 &&
+      planned.every((entry) => entry.terminate === true && entry.isError !== true)
+
+    return { terminate }
   }
 
   return { run }

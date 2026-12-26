@@ -124,6 +124,7 @@ export type FinishTurnInput = {
   requests: number
   detail: string | undefined
   limitStop: string | undefined
+  terminatedByTool?: boolean
   droppedImages: number
   hookCtx: () => DispatchContext
   isViewed: () => boolean
@@ -183,7 +184,7 @@ export const finishTurn = async (input: FinishTurnInput): Promise<FinishTurnResu
       error = providerFailureText(failure)
     } else if (input.limitStop) {
       error = input.limitStop
-    } else if (!final) {
+    } else if (!final && !input.terminatedByTool) {
       const failure = failureOf(input.detail, signal)
       logError('chat', 'the run ended without a result', { ...from, detail: failure })
       error = providerFailureText(failure)

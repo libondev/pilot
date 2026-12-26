@@ -696,6 +696,7 @@ const executeRun = async (
   let deferredStopReason: string | undefined
   let fixedPromptTokens: PromptSizes | undefined
   let detail: string | undefined
+  let terminatedByTool = false
   let opened: ReturnType<typeof openModel> | undefined
   /**
    * The conversation read back from its rows, plus what the run sent since. Declared here because
@@ -1592,7 +1593,7 @@ const executeRun = async (
       // The calls reach the row before the first one runs, so a crash leaves them waiting there
       storeSent()
 
-      await toolRound.run(calls)
+      const roundOutcome = await toolRound.run(calls)
 
       // The round is closed: what it sent is on the row before the request that needs it is built
       runBudget.doneRound()
@@ -1613,6 +1614,12 @@ const executeRun = async (
           final = undefined
           absorbSteers(steers)
           continue
+        }
+
+        if (roundOutcome.terminate) {
+          terminatedByTool = true
+          final = undefined
+          break
         }
       }
     }
@@ -1665,6 +1672,7 @@ const executeRun = async (
     requests,
     detail,
     limitStop: runBudget.stopReason(),
+    terminatedByTool,
     droppedImages: outputImages.dropped,
     hookCtx: () => hookCtx(id, runId, controller.signal, roots, cwd, session.effort),
     isViewed: () => isBeingViewed(id),

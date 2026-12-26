@@ -2248,4 +2248,33 @@ describe('chat run flow', () => {
     expect(secondSent).toContain('Use UUID keys for session references.')
     expect(secondSent).not.toContain('status="missing"')
   })
+
+  it('ends the turn without a follow-up request when every tool returns control.terminate', async () => {
+    const id = nextSessionId()
+    const toolCall = { id: 'call-term', name: 'slow', arguments: {} }
+
+    h.slowRun = async () =>
+      ({
+        content: [{ type: 'text', text: 'finished cleanly' }],
+        control: { terminate: true },
+      }) as never
+    h.scripts.push(toolScript(toolCall))
+    h.scripts.push(textStream('should not run'))
+
+    await startSession(id, 'run terminal tool')
+    await waitFor(() => !isBusy(id))
+
+    const settled = await stateOf(id)
+    const reply = settled?.session.messages.at(-1)
+
+    expect(h.contexts).toHaveLength(1)
+    expect(settled?.error).toBeUndefined()
+    expect(reply?.role).toBe('assistant')
+    expect(reply?.error).toBeFalsy()
+    expect(reply?.parts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'tool', id: 'call-term', output: 'finished cleanly' }),
+      ]),
+    )
+  })
 })

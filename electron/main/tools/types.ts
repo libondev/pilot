@@ -7,6 +7,7 @@ import type { ResolvedPath } from './paths.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { ClassifierContext } from '@earendil-works/pi-ai'
 import type { CodemodeTool } from '@earendil-works/pi-codemode'
+import { isRecord } from '../../../shared/core/guards.js'
 
 /** Declared here so the approval gate recognises config writes without importing `pilot-config.ts`. */
 export const pilotConfigName = 'pilot_config'
@@ -35,6 +36,11 @@ export const isCallableBy = (
   callers: readonly ToolCaller[] | undefined,
   caller: ToolCaller,
 ): boolean => callers === undefined || callers.includes(caller)
+
+export type ToolResultControl = {
+  /** When every call in a model tool round sets `terminate: true`, end the turn without another model request. */
+  readonly terminate?: boolean
+}
 
 export type ToolDeclaration = Pick<
   AgentTool<any>,
@@ -185,3 +191,10 @@ export const callersOfTool = (
   return Array.isArray(raw) ? (raw as readonly ToolCaller[]) : undefined
 }
 
+export const toolControlOf = (result: unknown): ToolResultControl | undefined => {
+  if (!isRecord(result) || !isRecord(result.control)) {
+    return undefined
+  }
+
+  return result.control.terminate === true ? { terminate: true } : undefined
+}

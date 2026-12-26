@@ -26,6 +26,8 @@ export type PlannedCall = {
   hookContext?: string
   /** Machine-readable result, when the tool declared an `outputSchema`. */
   structured?: unknown
+  /** True when the tool asked to end the turn without another model request. */
+  terminate?: boolean
   /** Images the call returned; the words of the result are in `output`. */
   images?: ChatImage[]
 }

@@ -533,4 +533,18 @@ describe('call gate', () => {
     )
     expect(nestedModelOnly.refused).toBe(true)
 
+    const okEntry = await gate.clear(
+      { type: 'toolCall', id: 'c3', name: 'model_only', arguments: {} },
+      { signal },
+    )
+    await gate.run(okEntry, { signal })
+    expect(okEntry.terminate).toBe(true)
+
+    const errEntry = await gate.clear(
+      { type: 'toolCall', id: 'c4', name: 'fail_term', arguments: {} },
+      { signal },
+    )
+    await gate.run(errEntry, { signal })
+    expect(errEntry.terminate).toBeUndefined()
+  })
 })
