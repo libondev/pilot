@@ -8,7 +8,7 @@ import AutoImport from 'unplugin-auto-import/vite'
 import IconsResolver from 'unplugin-icons/resolver'
 import Icons from 'unplugin-icons/vite'
 import Components from 'unplugin-vue-components/vite'
-import { electronSimple } from 'vite-plugin-electron/multi-env'
+import electron, { simpleOptions } from 'vite-plugin-electron/multi-env'
 import { defineConfig, lazyPlugins } from 'vite-plus'
 import VueRouter from 'vue-router/vite'
 import { modelCatalog } from './build/model-catalog.js'
@@ -138,40 +138,63 @@ export default defineConfig(({ command, mode }) => {
         scale: 1,
         compiler: 'vue3',
       }),
-      electronSimple({
-        main: {
-          input: 'electron/main/index.ts',
-          plugins: [modelCatalog()],
+      electron([
+        ...simpleOptions({
+          main: {
+            input: 'electron/main/index.ts',
+            plugins: [modelCatalog()],
+            options: {
+              define: { __APP_ID__: JSON.stringify(appId) },
+              // Ships as one bundle instead of thousands of node_modules files: the main process
+              // resolves and parses them before the first window exists. pi-codemode locates its
+              // worker on disk, pi-images locates its wasm on disk, and @vscode/ripgrep's binary
+              // is resolved from node_modules at runtime.
+              resolve: {
+                noExternal: true,
+                external: ['@earendil-works/pi-codemode', '@earendil-works/pi-images'],
+              },
+              build: {
+                sourcemap: isServe,
+                minify: isBuild,
+                outDir: 'dist-electron/main',
+                // Empty per build instead of a config-time rmSync: vp lint/fmt load this config too
+                emptyOutDir: true,
+              },
+            },
+          },
+          preload: {
+            input: 'electron/preload/index.ts',
+            options: {
+              build: {
+                sourcemap: isServe ? 'inline' : undefined,
+                minify: isBuild,
+                outDir: 'dist-electron/preload',
+                emptyOutDir: true,
+              },
+            },
+          },
+        }),
+        {
+          name: 'image_worker',
+          input: { index: 'electron/main/images/pi-images-worker.ts' },
+          onstart: () => {},
           options: {
-            define: { __APP_ID__: JSON.stringify(appId) },
-            // Ships as one bundle instead of thousands of node_modules files: the main process
-            // resolves and parses them before the first window exists. pi-codemode locates its
-            // worker on disk, and @vscode/ripgrep's binary is resolved from node_modules at runtime.
             resolve: {
               noExternal: true,
-              external: ['@earendil-works/pi-codemode'],
+              external: ['@earendil-works/pi-images'],
             },
             build: {
               sourcemap: isServe,
               minify: isBuild,
-              outDir: 'dist-electron/main',
-              // Empty per build instead of a config-time rmSync: vp lint/fmt load this config too
+              outDir: 'dist-electron/image-worker',
               emptyOutDir: true,
+              rolldownOptions: {
+                platform: 'node',
+              },
             },
           },
         },
-        preload: {
-          input: 'electron/preload/index.ts',
-          options: {
-            build: {
-              sourcemap: isServe ? 'inline' : undefined,
-              minify: isBuild,
-              outDir: 'dist-electron/preload',
-              emptyOutDir: true,
-            },
-          },
-        },
-      }),
+      ]),
     ]),
     optimizeDeps: {
       // The pi-* barrels pull in whole module graphs (pi-coding-agent alone is ~1.7s unbundled);

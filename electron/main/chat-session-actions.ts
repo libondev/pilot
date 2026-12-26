@@ -1,5 +1,6 @@
 import type {
   ChatEffortLevel,
+  ChatImage,
   ChatModelRef,
   ChatSession,
   ChatSessionState,
@@ -25,6 +26,10 @@ export type ChatSessionActionsDeps = {
     display?: unknown,
     sessionRefs?: unknown,
   ) => PromptInput
+  fitPromptImages?: (
+    images: readonly ChatImage[],
+    modelRef?: ChatModelRef,
+  ) => Promise<{ images: ChatImage[]; notes: readonly string[] }>
   readSession: (id: string) => ChatSession | undefined
   load: (id: string) => ChatSession
   asAgentId: (value: unknown, roots: readonly NamedRoot[]) => Promise<string | null>
@@ -38,6 +43,26 @@ export type ChatSessionActionsDeps = {
 
 export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
   const { queue } = deps
+
+  const fitAttached = async (
+    attached: ChatImage[],
+    body: string,
+    modelRef?: ChatModelRef,
+  ): Promise<{ images: ChatImage[]; body: string }> => {
+    if (attached.length === 0 || !deps.fitPromptImages) {
+      return { images: attached, body }
+    }
+
+    const fitted = await deps.fitPromptImages(attached, modelRef)
+
+    if (fitted.notes.length === 0) {
+      return { images: fitted.images, body }
+    }
+
+    const noteText = fitted.notes.join(' ')
+
+    return { images: fitted.images, body: body ? `${body}\n\n${noteText}` : noteText }
+  }
 
   /**
    * First message of a draft: the session row is created in the same transaction, so an
@@ -72,14 +97,14 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     await queue.assertWorkspaceConnection(containerId)
 
     return queue.withRunClaim(id, async (run) => {
-      const hookContext = await queue.submitHooks(id, body)
+      const ref = deps.asModelRef(model)
+      const level = deps.asEffort(effort)
+      const prepared = await fitAttached(attached, body, ref)
+      const hookContext = await queue.submitHooks(id, prepared.body)
 
       if (hookContext) {
         run.hookContext.push(hookContext)
       }
-
-      const ref = deps.asModelRef(model)
-      const level = deps.asEffort(effort)
 
       return queue.beginClaimedRun({
         id,
@@ -96,9 +121,9 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
             runId,
             owner: instanceId(),
             replyId: randomUUID(),
-            prompt: body,
+            prompt: prepared.body,
             ...(shown ? { display: shown } : {}),
-            images: attached,
+            images: prepared.images,
             ...(refs.length ? { sessionRefs: refs } : {}),
           }),
       })
@@ -183,6 +208,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     const session = deps.load(id)
 
     await queue.assertWorkspaceConnection(session.containerId)
+    const prepared = await fitAttached(attached, body, session.model)
 
     return queue.withRunClaim(id, async (run) =>
       queue.beginClaimedRun({
@@ -198,9 +224,9 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
             owner: instanceId(),
             replyId: randomUUID(),
             // The box holds the prompt's own images and session chips too, so the edit replaces them
-            text: body,
+            text: prepared.body,
             ...(shown ? { display: shown } : {}),
-            images: attached,
+            images: prepared.images,
             ...(refs.length ? { sessionRefs: refs } : {}),
           }),
       }),

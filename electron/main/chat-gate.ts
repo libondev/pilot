@@ -1,4 +1,4 @@
-import type { ChatApprovalDecision } from '../../shared/chat/chat.js'
+import type { ChatApprovalDecision, ChatImage } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { HookInputLike } from '../../shared/hooks/types.js'
 import type { PlannedCall } from './chat-tools.js'
@@ -55,6 +55,9 @@ export type CallGateDeps = {
   savePermissions: typeof import('./chat-approval.js').saveHookPermissions
   /** The caller closes over its turn and path resolver; the gate never sees either. */
   captureBefore: (tool: string, args: unknown) => Promise<void>
+  fitImages?: (
+    images: readonly ChatImage[],
+  ) => Promise<{ images: ChatImage[]; notes: readonly string[] }>
 }
 
 const toolHookInput = (
@@ -319,7 +322,19 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
         aborted = true
       } else {
         entry.output = toolOutputOf(outcome)
-        entry.images = cappedToolImages(toolImagesOf(outcome))
+        const rawImages = toolImagesOf(outcome)
+
+        if (entry.parent === undefined && rawImages.length > 0 && deps.fitImages) {
+          const fitted = await deps.fitImages(rawImages)
+          entry.images = cappedToolImages(fitted.images)
+
+          if (fitted.notes.length > 0) {
+            entry.output = [entry.output, fitted.notes.join(' ')].filter(Boolean).join('\n\n')
+          }
+        } else {
+          entry.images = cappedToolImages(rawImages)
+        }
+
         entry.isError = outcome.isError === true
         entry.structured = outcome.structuredContent
       }

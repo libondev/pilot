@@ -9,7 +9,7 @@ import {
   readFile as fsReadFile,
   writeFile as fsWriteFile,
 } from 'node:fs/promises'
-import { detectSupportedImageMimeTypeFromFile } from '../pi-sdk.js'
+import { detectImageFormat } from '../images/detect.js'
 import {
   createPilotEditTool as createGuardedEditTool,
   createPilotReadTool as createGuardedReadTool,
@@ -43,11 +43,39 @@ async function* readLocalFileChunks(path: string): AsyncIterable<Uint8Array> {
   }
 }
 
+const detectLocalImageMimeType = async (path: string): Promise<string | null> => {
+  const handle = await fsOpen(path, 'r')
+
+  try {
+    const header = Buffer.alloc(64)
+    const { bytesRead } = await handle.read(header, 0, header.length, 0)
+    const view = header.subarray(0, bytesRead)
+
+    // PNG needs scanning chunks up to acTL or IDAT to exclude APNG.
+    if (
+      bytesRead >= 8 &&
+      view[0] === 0x89 &&
+      view[1] === 0x50 &&
+      view[2] === 0x4e &&
+      view[3] === 0x47
+    ) {
+      const scan = Buffer.alloc(64 * 1024)
+      const rest = await handle.read(scan, 0, scan.length, 0)
+
+      return detectImageFormat(scan.subarray(0, rest.bytesRead)) ?? null
+    }
+
+    return detectImageFormat(view) ?? null
+  } finally {
+    await handle.close()
+  }
+}
+
 const localReadOperations: ReadOperations = {
   access: (path) => fsAccess(path, constants.R_OK),
   readFile: (path) => fsReadFile(path),
   createReadStream: (path) => readLocalFileChunks(path),
-  detectImageMimeType: detectSupportedImageMimeTypeFromFile,
+  detectImageMimeType: detectLocalImageMimeType,
 }
 
 const localEditOperations: EditOperations = {

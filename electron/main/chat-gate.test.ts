@@ -1,5 +1,6 @@
-import type { ChatApprovalPause, ChatNestedCall } from '../../shared/chat/chat.js'
+import type { ChatApprovalPause, ChatImage, ChatNestedCall } from '../../shared/chat/chat.js'
 import type { CallGateDeps } from './chat-gate.js'
+import type { PlannedCall } from './chat-tools.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
 import { describe, expect, it, vi } from 'vite-plus/test'
@@ -276,4 +277,44 @@ describe('call gate', () => {
     })
     expect(events).toEqual([true, false])
   })
+  it('fits images only for top-level tool calls and appends fit notes to output', async () => {
+    const fitImages = vi.fn(async (images: readonly ChatImage[]) => ({
+      images: images.map((image) => ({ ...image, data: 'fitted' })),
+      notes: ['Resized from 3000x2000 to 2000x1333.'],
+    }))
+    const imageTool = {
+      name: 'shot',
+      description: '',
+      parameters: {},
+      execute: async () => ({
+        content: [
+          { type: 'text', text: 'captured' },
+          { type: 'image', data: 'raw', mimeType: 'image/png' },
+        ],
+      }),
+    } as unknown as AgentTool<any>
+    const { gate } = makeGate({ fitImages })
+
+    const topEntry: PlannedCall = {
+      call: { type: 'toolCall', id: 'c1', name: 'shot', arguments: {} },
+      tool: imageTool,
+    }
+    await gate.run(topEntry, { signal })
+
+    expect(fitImages).toHaveBeenCalledTimes(1)
+    expect(topEntry.images).toEqual([{ data: 'fitted', mimeType: 'image/png' }])
+    expect(topEntry.output).toContain('captured')
+    expect(topEntry.output).toContain('Resized from 3000x2000 to 2000x1333.')
+
+    const nestedEntry: PlannedCall = {
+      call: { type: 'toolCall', id: 'c2', name: 'shot', arguments: {} },
+      tool: imageTool,
+      parent: { id: 'root-part', tool: 'codemode' },
+    }
+    await gate.run(nestedEntry, { signal })
+
+    expect(fitImages).toHaveBeenCalledTimes(1)
+    expect(nestedEntry.images).toEqual([{ data: 'raw', mimeType: 'image/png' }])
+  })
+
 })

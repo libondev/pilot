@@ -835,7 +835,9 @@ describe('chat run flow', () => {
     await startSession(id, 'first')
     await waitFor(() => toolStarted)
 
-    const image = { data: 'AAAA', mimeType: 'image/png', name: 'shot.png' }
+    const tinyPng =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const image = { data: tinyPng, mimeType: 'image/png', name: 'shot.png' }
 
     expect(await invoke('chat:steer', id, 'look', [image], undefined)).toBe(true)
     gate.resolve()
@@ -858,10 +860,10 @@ describe('chat run flow', () => {
     const { readMessageImage } = await import('../../shared/chat/chat-store.js')
 
     expect(readMessageImage(reply?.id ?? '', picture?.id ?? '')).toMatchObject({
-      data: 'AAAA',
+      data: tinyPng,
       mimeType: 'image/png',
     })
-    expect(JSON.stringify((h.contexts[1] as { messages: unknown }).messages)).toContain('AAAA')
+    expect(JSON.stringify((h.contexts[1] as { messages: unknown }).messages)).toContain(tinyPng)
   })
 
   it('puts a queued prompt back and shows why when it cannot start', async () => {

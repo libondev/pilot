@@ -8,10 +8,13 @@
   },
   "files": ["dist", "dist-electron", "resources/builtin", "THIRD_PARTY_LICENSES.md"],
   "asarUnpack": [
+    "dist-electron/image-worker/**",
     "**/node_modules/@vscode/ripgrep-*/bin/**",
     "**/.pnpm/@vscode+ripgrep-*/node_modules/@vscode/ripgrep-*/bin/**",
     "**/node_modules/@earendil-works/pi-codemode/**",
     "**/.pnpm/@earendil-works+pi-codemode@*/node_modules/@earendil-works/pi-codemode/**",
+    "**/node_modules/@earendil-works/pi-images/**",
+    "**/.pnpm/@earendil-works+pi-images@*/node_modules/@earendil-works/pi-images/**",
     "**/node_modules/quickjs-wasi/**",
     "**/.pnpm/quickjs-wasi@*/node_modules/quickjs-wasi/**"
   ],

@@ -1,5 +1,6 @@
 import type { Agent, AgentRow } from '../../shared/agents/profile.js'
 import type {
+  ChatImage,
   ChatMessage,
   ChatPromptPart,
   ChatSession,
@@ -138,6 +139,7 @@ import { emitHookEvent } from './hooks/emit.js'
 import { registerFrontmatterHooks } from './hooks/frontmatter.js'
 import { takeHookReminders } from './hooks/reminders.js'
 import { hasSessionStarted, markSessionStarted } from './hooks/session-hooks.js'
+import { fitChatImages, resolveImageLimits } from './images/index.js'
 import { instructionsSnapshot } from './instructions.js'
 import { logError, logInfo, logWarn } from './log.js'
 import { whenMcpReady } from './mcp/manager.js'
@@ -761,9 +763,23 @@ const executeRun = async (
     onUnreadable: () => logWarn('chat', 'a provider named a picture link that could not be read'),
   })
 
+  let activeImageLimits = resolveImageLimits()
+
   // A generated picture is a part of its own: it is not words, and the transcript cannot replay it
-  const appendOutputImages = () =>
-    outputImages.append((image) => {
+  const appendOutputImages = async () => {
+    const pending: ChatImage[] = []
+
+    await outputImages.append((image) => {
+      pending.push(image)
+    })
+
+    if (pending.length === 0) {
+      return
+    }
+
+    const fitted = await fitChatImages(pending, activeImageLimits)
+
+    for (const image of fitted.images) {
       reply.commit(
         withPart(reply.parts(), {
           id: randomUUID(),
@@ -772,7 +788,8 @@ const executeRun = async (
           mimeType: image.mimeType,
         }),
       )
-    })
+    }
+  }
 
   // An overflow replays the same prompt, so its pictures arrive again with the new stream
   const dropPendingOutputImages = outputImages.dropPending
@@ -806,6 +823,7 @@ const executeRun = async (
     )
     const runtime = openModel(session, providers, provider)
     const { models, model } = runtime
+    activeImageLimits = resolveImageLimits(model)
 
     const { model: requestModel, reasoning } = preferredThinkingRequest(model, effort)
 
@@ -1022,6 +1040,7 @@ const executeRun = async (
       askApproval,
       savePermissions: saveHookPermissions,
       captureBefore: (tool, args) => captureBefore(turn, tool, args, host.resolvePath),
+      fitImages: (images) => fitChatImages(images, resolveImageLimits(model)),
     })
 
     // Only the first run stores the top-level list; later runs keep it frozen and announce changes

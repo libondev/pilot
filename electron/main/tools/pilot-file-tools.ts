@@ -6,6 +6,7 @@ import type {
   WriteOperations,
 } from '@earendil-works/pi-coding-agent'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { DEFAULT_IMAGE_LIMITS, fitImage } from '../images/index.js'
 import { createEditTool, createReadTool, createWriteTool } from '../pi-sdk.js'
 import {
   editsOf,
@@ -117,6 +118,64 @@ export const createPilotReadTool = (
     ...tool,
     execute: (toolCallId, params, signal, onUpdate) =>
       fileToolCapture.run({ sample: new ByteSample(), signal }, async () => {
+        const rawPath = (params as { path?: unknown } | undefined)?.path
+
+        if (typeof rawPath === 'string' && rawPath.trim() && ops.detectImageMimeType) {
+          if (signal?.aborted) {
+            throw new Error('Operation aborted')
+          }
+
+          let mimeType: string | null | undefined
+
+          try {
+            mimeType = await ops.detectImageMimeType(rawPath)
+          } catch {
+            mimeType = null
+          }
+
+          if (mimeType) {
+            const bytes = await ops.readFile(rawPath)
+
+            if (signal?.aborted) {
+              throw new Error('Operation aborted')
+            }
+
+            // Prepare images with pi-images directly so pi-coding-agent never loads Photon.
+            const fitted = await fitImage(bytes, mimeType, DEFAULT_IMAGE_LIMITS)
+
+            if (fitted.kind === 'omitted') {
+              const textNote = `Read image file ${rawPath} [${mimeType}]\n${fitted.note}`
+
+              return {
+                content: [{ type: 'text' as const, text: textNote }],
+                details: undefined,
+                structuredContent: textNote,
+              }
+            }
+
+            const lines = [`Read image file ${rawPath} [${fitted.image.mimeType}]`, ...fitted.notes]
+            const noteText = lines.join('\n')
+
+            return {
+              content: [
+                { type: 'text' as const, text: noteText },
+                {
+                  type: 'image' as const,
+                  data: fitted.image.data,
+                  mimeType: fitted.image.mimeType,
+                },
+              ],
+              details: undefined,
+              structuredContent: {
+                type: 'image' as const,
+                data: fitted.image.data,
+                mimeType: fitted.image.mimeType,
+                note: noteText,
+              },
+            }
+          }
+        }
+
         const result = await tool.execute(toolCallId, params, signal, onUpdate)
 
         if (result.content.some((block) => block.type === 'image')) {

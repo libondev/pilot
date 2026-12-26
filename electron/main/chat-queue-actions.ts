@@ -10,6 +10,9 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { ChatRun } from './chat-runtime.js'
 import { randomUUID } from 'node:crypto'
 import { beginRun } from '../../shared/chat/chat-store.js'
+  maxChatImages,
+  maxChatImagesTotalBytes,
+  maxChatSessionRefs,
 import { AppError } from '../../shared/core/app-error.js'
 import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { emitQueue } from './chat-broadcast.js'
@@ -47,6 +50,10 @@ export type ChatQueueActionsDeps = {
     display?: unknown,
     sessionRefs?: unknown,
   ) => PromptInput
+  fitPromptImages?: (
+    images: readonly ChatImage[],
+    modelRef?: ChatModelRef,
+  ) => Promise<{ images: ChatImage[]; notes: readonly string[] }>
   load: (id: string) => ChatSession
   /** Absent for an id with no stored session. */
   readSession: (id: string) => ChatSession | undefined
@@ -195,6 +202,26 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     }
   }
 
+  const fitAttached = async (
+    attached: ChatImage[],
+    body: string,
+    modelRef?: ChatModelRef,
+  ): Promise<{ images: ChatImage[]; body: string }> => {
+    if (attached.length === 0 || !deps.fitPromptImages) {
+      return { images: attached, body }
+    }
+
+    const fitted = await deps.fitPromptImages(attached, modelRef)
+
+    if (fitted.notes.length === 0) {
+      return { images: fitted.images, body }
+    }
+
+    const noteText = fitted.notes.join(' ')
+
+    return { images: fitted.images, body: body ? `${body}\n\n${noteText}` : noteText }
+  }
+
   const send: ChatQueueActions['send'] = async (id, text, images, display, sessionRefs) => {
     const {
       attached,
@@ -209,7 +236,8 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
 
       await assertWorkspaceConnection(session.containerId)
 
-      const hookContext = await submitHooks(id, body)
+      const prepared = await fitAttached(attached, body, session.model)
+      const hookContext = await submitHooks(id, prepared.body)
 
       if (hookContext) {
         run.hookContext.push(hookContext)
@@ -227,9 +255,9 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
             runId,
             owner: instanceId(),
             replyId: randomUUID(),
-            prompt: body,
+            prompt: prepared.body,
             ...(shown ? { display: shown } : {}),
-            images: attached,
+            images: prepared.images,
             ...(refs.length ? { sessionRefs: refs } : {}),
           }),
       })
@@ -273,11 +301,14 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       return
     }
 
+    const session = deps.readSession(id)
+    const prepared = await fitAttached(attached, body, session?.model)
+
     enqueuePrompt(id, {
       id: randomUUID(),
-      text: body,
+      text: prepared.body,
       ...(shown ? { display: shown } : {}),
-      images: attached,
+      images: prepared.images,
       ...(refs.length ? { sessionRefs: refs } : {}),
       mode: 'followUp',
     })
@@ -300,10 +331,13 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     }
 
     enqueuePromptFirst(id, {
+    const session = deps.readSession(id)
+    const prepared = await fitAttached(attached, body, session?.model)
+
       id: randomUUID(),
-      text: body,
+      text: prepared.body,
       ...(shown ? { display: shown } : {}),
-      images: attached,
+      images: prepared.images,
       ...(refs.length ? { sessionRefs: refs } : {}),
       mode: 'steer',
     })

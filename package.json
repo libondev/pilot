@@ -38,6 +38,7 @@
   },
   "dependencies": {
     "@earendil-works/pi-codemode": "catalog:",
+    "@earendil-works/pi-images": "catalog:",
     "@vscode/ripgrep": "catalog:"
   },
   "devDependencies": {

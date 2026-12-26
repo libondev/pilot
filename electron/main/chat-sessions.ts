@@ -74,7 +74,6 @@ import {
   isChatEffortLevel,
   isChatImageMimeType,
   isWorkspaceFile,
-  maxChatImageBytes,
   maxChatImages,
   maxChatImagesTotalBytes,
   maxChatSessionRefs,
@@ -133,6 +132,7 @@ import { emitHookEvent } from './hooks/emit.js'
 import { clearSessionHooks } from './hooks/session-hooks.js'
 import { drawPicture, readReferenceImages } from './image-draw.js'
 import { readMessageThumb } from './image-thumbs.js'
+import { DEFAULT_IMAGE_LIMITS, fitChatImages, resolveImageLimits } from './images/index.js'
 import { forgetInstructionAnnouncements } from './instructions.js'
 import { logError, logWarn } from './log.js'
 import { promptSkills } from './system-prompt.js'
@@ -371,8 +371,40 @@ const readPrompt = (text: unknown, images: unknown, display?: unknown, sessionRe
   return { attached, body, shown: asDisplay(display, body), sessionRefs: refs }
 }
 
+/** Allow larger raw screenshots/BMPs at upload time; fitting shrinks them before storage. */
+const maxRawUploadImageBytes = 20 * 1024 * 1024
+
+const fitPromptImages = async (
+  images: readonly ChatImage[],
+  modelRef?: ChatModelRef,
+): Promise<{ images: ChatImage[]; notes: readonly string[] }> => {
+  if (images.length === 0) {
+    return { images: [], notes: [] }
+  }
+
+  let limits = DEFAULT_IMAGE_LIMITS
+
+  if (modelRef) {
+    const found = findProviderModel(readModelProviders(), modelRef)
+
+    if (found) {
+      limits = resolveImageLimits(found.model as Parameters<typeof resolveImageLimits>[0])
+    }
+  }
+
+  const fitted = await fitChatImages(images, limits)
+  const total = fitted.images.reduce((sum, image) => sum + chatImageBytesOf(image.data), 0)
+
+  if (total > maxChatImagesTotalBytes) {
+    throw new AppError('chat.imagesTooLarge')
+  }
+
+  return fitted
+}
+
 const queueActions = createChatQueueActions({
   readPrompt,
+  fitPromptImages,
   load,
   readSession,
   assertModel,
@@ -390,6 +422,7 @@ const {
 
 const { start, regenerate, continueReply, editResend } = createChatSessionActions({
   readPrompt,
+  fitPromptImages,
   readSession,
   load,
   asAgentId,
@@ -421,26 +454,19 @@ const asImages = (value: unknown): ChatImage[] => {
     if (
       !isRecord(entry) ||
       typeof entry.data !== 'string' ||
-      !isChatImageMimeType(entry.mimeType) ||
+      (!isChatImageMimeType(entry.mimeType) && entry.mimeType !== 'image/bmp') ||
       !isBase64(entry.data) ||
-      chatImageBytesOf(entry.data) > maxChatImageBytes
+      chatImageBytesOf(entry.data) > maxRawUploadImageBytes
     ) {
       throw invalidRequest('images')
     }
 
     return {
       data: entry.data,
-      mimeType: entry.mimeType,
+      mimeType: entry.mimeType as ChatImage['mimeType'],
       ...(typeof entry.name === 'string' && entry.name ? { name: entry.name.slice(0, 200) } : {}),
     }
   })
-
-  // Per-file limits do not add up to a request an endpoint will take; this one fails here instead
-  const total = images.reduce((sum, image) => sum + chatImageBytesOf(image.data), 0)
-
-  if (total > maxChatImagesTotalBytes) {
-    throw new AppError('chat.imagesTooLarge')
-  }
 
   return images
 }

@@ -66,6 +66,9 @@ catalogs:
     '@earendil-works/pi-coding-agent':
       specifier: ^1.11.0
       version: 1.11.0
+    '@earendil-works/pi-images':
+      specifier: 0.1.1
+      version: 0.1.1
     '@iconify-json/tabler':
       specifier: ^1.2.54
       version: 1.2.54
@@ -191,6 +194,9 @@ importers:
       '@earendil-works/pi-codemode':
         specifier: 'catalog:'
         version: 1.11.0
+      '@earendil-works/pi-images':
+        specifier: 'catalog:'
+        version: 0.1.1
       '@vscode/ripgrep':
         specifier: 'catalog:'
         version: 1.18.0
@@ -573,6 +579,10 @@ packages:
     resolution: {integrity: sha512-fbrXgetaUwe5gn6rU4KUe5kzqZOzuupjmerbTNCa+0KPtkdJpVUkQEMC1WF93T1zT6qC+oOk961uUFKv24WbPA==}
     engines: {node: '>=22.19.0'}
     hasBin: true
+
+  '@earendil-works/pi-images@0.1.1':
+    resolution: {integrity: sha512-VJ9BmagUew162uPN8fpHbqeCwNmAzrolbrTtssw8L+Lt+U6MKPjadfGywrLrj1XMxLD56kEXID+2fS6sQYjmvw==}
+    engines: {node: '>=22.19.0'}
 
   '@earendil-works/pi-mcp@1.11.0':
     resolution: {integrity: sha512-MgvbfURIOT/ZfwrlivD7a4MtB6St85vhKOkb3FsMVmmJnr7bQP0UfaLkSyzBqjHP7QUjsJxGh89Jw8K5mb0YYQ==}
@@ -4262,6 +4272,8 @@ snapshots:
       - utf-8-validate
       - ws
       - zod
+
+  '@earendil-works/pi-images@0.1.1': {}
 
   '@earendil-works/pi-mcp@1.11.0':
     dependencies:
