@@ -830,7 +830,14 @@
       "compositionEmpty": "No messages in this chat yet.",
       "compositionFailed": "{count} tool calls failed",
       "compositionMessage": "Message {n}",
-      "gone": "This chat no longer exists."
+      "gone": "This chat no longer exists.",
+      "compactionAuto": "Auto compaction",
+      "compactionOn": "On",
+      "compactionOff": "Off",
+      "compactionTrigger": "Blocking trigger",
+      "compactionBackground": "Background trigger",
+      "compactionTarget": "Target after cut"
+    },
     }
   },
   "settings": {
@@ -860,6 +867,17 @@
     "modelSwitchWarning": {
       "label": "Warn when switching models",
       "hint": "A chat that already has messages asks first, because switching rebuilds its cache."
+    },
+    "compaction": {
+      "title": "Context compaction",
+      "enabled": {
+        "label": "Auto compaction",
+        "hint": "Manual compact still works when auto compaction is off."
+      },
+      "background": {
+        "label": "Background pre-compaction",
+        "hint": "Compacts in the background before hitting the blocking limit; requires auto compaction."
+      }
     },
     "cli": {
       "confirm": "Installs or removes Pilot's command-line tool on this machine.",

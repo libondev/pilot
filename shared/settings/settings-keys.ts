@@ -42,6 +42,8 @@ export const settingsKeys = {
     drafts: 'chat.drafts',
     // The workspaces the user pinned, in the order they were pinned in
     pinnedWorkspaces: 'chat.pinnedWorkspaces',
+    // Global compaction thresholds, background lead, and per-model overrides
+    compaction: 'chat.compaction',
   },
   tools: {
     // Only the overrides are stored: a tool whose id is absent keeps its own default

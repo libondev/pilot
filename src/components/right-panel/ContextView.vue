@@ -14,6 +14,7 @@ import { useCurrentChatSession } from '../../composables/chat/session.js'
 import { containerOf, containerRootsOf } from '../../composables/chat/state.js'
 import { useChatContext } from '../../composables/chat/use-chat-context.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
+import { appSettings } from '../../composables/use-app-settings.js'
 import { useMessageTime } from '../../composables/use-message-time.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
 import { errorText } from '../../i18n/errors.js'
@@ -64,6 +65,7 @@ const entries = computed(() => session.value?.history.entries ?? [])
 
 const {
   limit,
+  budget,
   used,
   percent,
   usage,
@@ -76,6 +78,7 @@ const {
 } = useChatContext(
   () => session.value,
   () => chatCatalog.value.models,
+  () => appSettings.value.chatCompaction,
 )
 
 const model = computed(() => session.value?.model)
@@ -554,6 +557,49 @@ onBeforeUnmount(() => {
           </div>
         </dl>
       </template>
+
+      <div v-if="budget" class="mbs-4 space-y-2.5">
+        <dl class="grid grid-cols-2 gap-3 text-xs">
+          <div>
+            <dt class="text-foreground-secondary">{{ t('rightPanel.context.compactionAuto') }}</dt>
+            <dd class="text-sm text-foreground">
+              {{
+                budget.autoEnabled === false
+                  ? t('rightPanel.context.compactionOff')
+                  : t('rightPanel.context.compactionOn')
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt class="text-foreground-secondary">
+              {{ t('rightPanel.context.compactionTrigger') }}
+            </dt>
+            <dd class="text-sm tabular-nums text-foreground">
+              {{ countText(budget.trigger) }}
+            </dd>
+          </div>
+          <div>
+            <dt class="text-foreground-secondary">
+              {{ t('rightPanel.context.compactionBackground') }}
+            </dt>
+            <dd class="text-sm tabular-nums text-foreground">
+              {{
+                budget.backgroundTrigger && budget.backgroundTrigger > 0
+                  ? countText(budget.backgroundTrigger)
+                  : t('rightPanel.context.compactionOff')
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt class="text-foreground-secondary">
+              {{ t('rightPanel.context.compactionTarget') }}
+            </dt>
+            <dd class="text-sm tabular-nums text-foreground">
+              {{ countText(budget.target) }}
+            </dd>
+          </div>
+        </dl>
+      </div>
 
       <template v-if="promptInfo">
         <template v-if="promptBuilt">

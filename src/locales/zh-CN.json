@@ -830,7 +830,14 @@
       "compositionEmpty": "这个对话还没有消息。",
       "compositionFailed": "{count} 个工具调用失败",
       "compositionMessage": "第 {n} 条消息",
-      "gone": "这个对话已不存在"
+      "gone": "这个对话已不存在",
+      "compactionAuto": "自动压缩",
+      "compactionOn": "开启",
+      "compactionOff": "关闭",
+      "compactionTrigger": "阻塞阈值",
+      "compactionBackground": "后台阈值",
+      "compactionTarget": "压缩后目标"
+    },
     }
   },
   "settings": {
@@ -860,6 +867,17 @@
     "modelSwitchWarning": {
       "label": "切换模型时提示缓存影响",
       "hint": "对话已有消息时会先询问，因为切换会重建缓存"
+    },
+    "compaction": {
+      "title": "上下文压缩",
+      "enabled": {
+        "label": "自动压缩",
+        "hint": "关闭后仍可手动执行压缩"
+      },
+      "background": {
+        "label": "提前后台压缩",
+        "hint": "触达阻塞阈值前先在后台压缩，需开启自动压缩"
+      }
     },
     "cli": {
       "confirm": "会在这台机器上安装或卸载 Pilot 的命令行工具",

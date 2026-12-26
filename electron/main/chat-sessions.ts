@@ -120,6 +120,7 @@ import { answerQuestion, answerRestoredQuestion } from './chat-questions.js'
 import { createChatQueueActions } from './chat-queue-actions.js'
 import { compactChatSession, regenerateChatTitle, setQueueDrain } from './chat-run.js'
 import { abortRun, dropRuntime, isBusy } from './chat-runtime.js'
+  abortBackgroundCompaction,
 import { createChatSessionActions } from './chat-session-actions.js'
 import { usageOverview } from './chat-usage.js'
 import { applyRollback, collectSnapshots, planRollback, turnBefore } from './checkpoints.js'
@@ -970,6 +971,8 @@ const rollback = async (
       : await applyRollback(plan, confirmation)
 
   if (mode !== 'code' && applied.failed.length === 0) {
+    abortBackgroundCompaction(id)
+
     try {
       rollbackToPrompt({ sessionId: id, messageId })
     } catch (error) {

@@ -237,4 +237,41 @@ describe('useChatContext', () => {
     expect(ctx.estimated.value).toBe(true)
     expect(ctx.cachePercent.value).toBeUndefined()
   })
+
+  it('applies global auto and background compaction switches', () => {
+    const customModels: ModelChoice[] = [
+      {
+        ...models[0]!,
+        contextWindow: 100_000,
+        maxTokens: 8_192,
+      },
+    ]
+
+    const defaults = useChatContext(
+      () => ({ model: modelRef, messages: [] }),
+      () => customModels,
+    )
+    expect(defaults.budget.value?.autoEnabled).toBe(true)
+    expect(defaults.budget.value?.backgroundTrigger).toBeGreaterThan(0)
+    expect(defaults.budget.value?.backgroundTrigger).toBeLessThan(defaults.budget.value!.trigger)
+    expect(defaults.compactAtPercent.value).toBeGreaterThan(0)
+
+    const noBackground = useChatContext(
+      () => ({ model: modelRef, messages: [] }),
+      () => customModels,
+      () => ({ background: false }),
+    )
+    expect(noBackground.budget.value?.autoEnabled).toBe(true)
+    expect(noBackground.budget.value?.backgroundTrigger).toBe(0)
+    expect(noBackground.compactAtPercent.value).toBeGreaterThan(0)
+
+    const disabledAll = useChatContext(
+      () => ({ model: modelRef, messages: [] }),
+      () => customModels,
+      () => ({ enabled: false }),
+    )
+    expect(disabledAll.budget.value?.autoEnabled).toBe(false)
+    expect(disabledAll.budget.value?.backgroundTrigger).toBe(0)
+    expect(disabledAll.compactAtPercent.value).toBe(0)
+  })
 })

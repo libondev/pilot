@@ -5,6 +5,7 @@ import { useCliInstaller } from '../../composables/use-cli-installer.js'
 import { defaultWorkspaceDir } from '../../composables/use-default-workspace.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
+import CompactionSettings from './CompactionSettings.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
 
@@ -126,5 +127,7 @@ const openLogs = () => {
         <PButton @click="openLogs">{{ $t('settings.log.open') }}</PButton>
       </SettingRow>
     </div>
+
+    <CompactionSettings class="mbs-6" />
   </SettingsSection>
 </template>

@@ -4,6 +4,7 @@ import { existsSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import * as z from 'zod'
+import { validateCompactionConfig } from '../../../shared/chat/chat-budget.js'
 import { toPosixPath } from '../../../shared/core/path-text.js'
 import { parseMcpServerDraft } from '../../../shared/mcp/mcp-schema.js'
 import { readMcpServers } from '../../../shared/mcp/mcp-servers.js'
@@ -122,6 +123,11 @@ const setSetting = (key: string | undefined, value: unknown) => {
   }
 
   const stored = asSettingValue(value, key)
+
+  if (key === settingsKeys.chat.compaction && stored !== null) {
+    validateCompactionConfig(stored)
+  }
+
   const size = JSON.stringify(stored)?.length ?? 0
 
   if (size > valueSizeLimit) {

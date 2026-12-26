@@ -20,7 +20,7 @@ import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
-import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
+import { parseCompactionConfig, resolveContextBudget } from '../../shared/chat/chat-budget.js'
 import { readSessionPruneBefore } from '../../shared/chat/chat-compaction-store.js'
 import {
   addSessionUsage,
@@ -107,13 +107,16 @@ import { createContextRoom, runCompaction } from './chat-room.js'
 import { createRunBudget } from './chat-run-budget.js'
 import {
   allRuntimes,
+  abortBackgroundCompaction,
   bumpRevision,
   claimCompaction,
+  clearBackgroundCompaction,
   findRuntime,
   isClaimedBy,
   releaseCompaction,
   releaseRun,
   runtimeOf,
+  setBackgroundCompaction,
   setRunRetry,
 } from './chat-runtime.js'
 import { createModelRound, type ModelRoundResult } from './chat-stream.js'
@@ -175,6 +178,16 @@ const continueInstruction =
 
 /** Below this, a prompt is too short for caching to matter and too noisy to report a miss on. */
 const cacheMissMinPromptTokens = 4096
+
+const budgetOfSession = (model: Model<Api>) => {
+  const settings = parseCompactionConfig(currentSettings()[settingsKeys.chat.compaction])
+
+  return resolveContextBudget({
+    contextWindow: model.contextWindow,
+    maxTokens: model.maxTokens,
+    settings,
+  })
+}
 
 const hookCtx = (
   sessionId: string,
@@ -1095,7 +1108,7 @@ const executeRun = async (
       messages.push(promptUpdateMessage(promptUpdate))
     }
 
-    const budget = contextBudgetOf(model.contextWindow, model.maxTokens)
+    const budget = budgetOfSession(model)
 
     // A continue has no prompt row of its own: the turn it sends rides on the reply it continues, so it
     // is recorded there and read back like every other message
@@ -1110,6 +1123,8 @@ const executeRun = async (
 
     /** One line per reply is enough: a prefix that moved stays moved for the rounds after it. */
     let cacheMissReported = false
+
+    let activeBackgroundController: AbortController | undefined
 
     const room = createContextRoom({
       session,
@@ -1135,6 +1150,15 @@ const executeRun = async (
       setCompacting: (compacting) => {
         run.compacting = compacting
         emitState(session)
+      },
+      onBackgroundCompaction: (bgController) => {
+        if (bgController) {
+          activeBackgroundController = bgController
+          setBackgroundCompaction(id, bgController)
+        } else if (activeBackgroundController) {
+          clearBackgroundCompaction(id, activeBackgroundController)
+          activeBackgroundController = undefined
+        }
       },
       runCompaction,
     })
@@ -1517,6 +1541,9 @@ const executeRun = async (
         clearToolIntents(runId)
       }
 
+      room.reestimate()
+      room.maybeStartBackground()
+
       // A steer queued during this round takes over here: the reply continues with it before the
       // next request instead of ending at this boundary
       if (!controller.signal.aborted) {
@@ -1529,7 +1556,10 @@ const executeRun = async (
         }
       }
     }
+
+    room.flushBackground()
   } catch (error) {
+    abortBackgroundCompaction(id)
     // A failed request still keeps the pictures it returned before it failed
     await appendOutputImages()
     detail = messageOf(error)
@@ -1731,7 +1761,7 @@ export const compactChatSession = async (
           systemPrompt: prompt,
           tools: toolset.tools,
           fixed,
-          budget: contextBudgetOf(model.contextWindow, model.maxTokens),
+          budget: budgetOfSession(model),
           signal: controller.signal,
           pruneBefore,
           estimateBefore: estimateContextTokensFromAnchor(

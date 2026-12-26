@@ -1,3 +1,4 @@
+import type { CompactionConfig } from '../../shared/chat/chat-budget.js'
 import type { ChatEffortLevel } from '../../shared/chat/chat.js'
 import type {
   Settings,
@@ -6,6 +7,7 @@ import type {
 } from '../../shared/settings/settings-schema.js'
 import { isNil } from 'pxd/utils/is'
 import { z } from 'zod'
+import { parseCompactionConfig } from '../../shared/chat/chat-budget.js'
 import {
   chatEffortLevels,
   chatThinkingLevels,
@@ -142,6 +144,18 @@ const chatEffortsCodec = z.codec(
   },
 )
 
+const compactionConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+  background: z.boolean().optional(),
+})
+
+const compactionConfigCodec = z.codec(z.record(z.string(), z.any()), compactionConfigSchema, {
+  decode: (raw) => parseCompactionConfig(raw) ?? {},
+  // parseCompactionConfig builds a fresh plain object with no undefined entries or Vue Proxy
+  encode: (value) =>
+    (parseCompactionConfig(value as CompactionConfig) ?? {}) as Record<string, SettingsValue>,
+})
+
 export const settings = {
   locale: define(settingsKeys.language.locale, z.enum(localeValues), 'system'),
   reduceMotion: define(settingsKeys.appearance.reduceMotion, z.boolean(), false),
@@ -164,6 +178,7 @@ export const settings = {
   chatAgent: define(settingsKeys.chat.agent, z.string(), ''),
   chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),
   modelSwitchWarning: define(settingsKeys.chat.modelSwitchWarning, z.boolean(), true),
+  chatCompaction: define(settingsKeys.chat.compaction, compactionConfigCodec, {}),
   draftIds: define(settingsKeys.chat.drafts, z.record(z.string(), z.string()), {}),
   // Ids of workspaces the user pinned; they sort ahead of the rest, in this order
   pinnedWorkspaces: define(settingsKeys.chat.pinnedWorkspaces, z.array(z.string()).max(200), []),

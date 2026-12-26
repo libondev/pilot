@@ -44,6 +44,8 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
     'settings.startup.label',
     'settings.tray.label',
     'settings.modelSwitchWarning.label',
+    'settings.compaction.enabled.label',
+    'settings.compaction.background.label',
   ],
   appearance: [
     'settings.motion.label',

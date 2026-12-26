@@ -53,6 +53,8 @@ export type SessionRuntime = {
   suggestion?: AbortController
   /** The automatic title request in flight. */
   title?: AbortController
+  /** Background pre-compaction job running independently of blocking UI state. */
+  backgroundCompaction?: AbortController
   /** Set once the automatic title ran, or a rename took the title over. */
   titleTried: boolean
   /** The cwd the session hooks last saw, so a move emits `CwdChanged` once. */
@@ -88,28 +90,66 @@ export const isBusy = (id: string) => runtimes.get(id)?.claim !== undefined
 /** Whether a live run holds the slot and can absorb a steered prompt at its next boundary. */
 export const runInFlight = (id: string) => runOf(id) !== undefined
 
+export const setBackgroundCompaction = (id: string, controller: AbortController) => {
+  runtimeOf(id).backgroundCompaction = controller
+}
+
+export const clearBackgroundCompaction = (id: string, controller: AbortController) => {
+  const runtime = runtimes.get(id)
+
+  if (runtime?.backgroundCompaction === controller) {
+    runtime.backgroundCompaction = undefined
+  }
+}
+
+export const abortBackgroundCompaction = (id: string) => {
+  const runtime = runtimes.get(id)
+
+  if (!runtime?.backgroundCompaction) {
+    return
+  }
+
+  runtime.backgroundCompaction.abort()
+  runtime.backgroundCompaction = undefined
+}
+
+export const hasBackgroundCompaction = (id: string) =>
+  runtimes.get(id)?.backgroundCompaction !== undefined
+
+let cascadeAbort: ((id: string) => void) | undefined
+
+export const setCascadeAbort = (fn: (id: string) => void) => {
+  cascadeAbort = fn
+}
+
 /**
  * Aborts the run or the manual compaction in flight; `false` means the conversation is idle.
+ * Direct child subagents are aborted alongside their parent.
  */
 export const abortRun = (id: string, mode: ChatAbortMode = 'now') => {
   const claim = runtimes.get(id)?.claim
+  let aborted = false
 
-  if (!claim) {
-    return false
-  }
+  if (claim) {
+    if (claim.kind === 'run') {
+      if (mode === 'afterThinking' && claim.run.round?.deferStop()) {
+        return true
+      }
 
-  if (claim.kind === 'run') {
-    if (mode === 'afterThinking' && claim.run.round?.deferStop()) {
-      return true
+      abortBackgroundCompaction(id)
+      // An automatic compaction runs under the run's controller, so this aborts it too
+      claim.run.controller.abort()
+    } else {
+      abortBackgroundCompaction(id)
+      claim.controller.abort()
     }
 
-    // An automatic compaction runs under the run's controller, so this aborts it too
-    claim.run.controller.abort()
-  } else {
-    claim.controller.abort()
+    aborted = true
   }
 
-  return true
+  cascadeAbort?.(id)
+
+  return aborted
 }
 
 /** Claims the slot before any await, so a stop clicked while the model resolves has a run to abort. */
@@ -133,6 +173,8 @@ export const claimCompaction = (id: string): AbortController => {
   if (runtime.claim) {
     throw new AppError('chat.busy')
   }
+
+  abortBackgroundCompaction(id)
 
   const controller = new AbortController()
 
@@ -176,6 +218,7 @@ export const dropRuntime = (id: string) => {
 
   runtime.suggestion?.abort()
   runtime.title?.abort()
+  runtime.backgroundCompaction?.abort()
   runtimes.delete(id)
 }
 

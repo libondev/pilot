@@ -750,6 +750,10 @@ export type CompactionInput = {
   estimateBefore: number
   /** Set by the run that compacts before its first request; only changes the log. */
   automatic: boolean
+  /** False keeps the summary in memory so a background job can place it at a safe boundary. */
+  persist?: boolean
+  /** Upper seq bound for a background snapshot so streaming messages are excluded. */
+  upToSeq?: number
   /** Reports every summary request the run was billed for, retries and failures included. */
   onUsage?: (requests: readonly ChatUsageRequest[]) => void
 }
@@ -764,13 +768,15 @@ export type CompactionInput = {
 export const compactContext = async (input: CompactionInput): Promise<CompactionResult> => {
   const { session, provider, budget } = input
   const compaction = session.compaction
-  const replay = transcriptFrom(
-    session,
-    provider,
-    compaction?.compactedSeq ?? 0,
-    Number.POSITIVE_INFINITY,
-    { images: modelReadsImages(provider, session.model.modelId), pruneBefore: input.pruneBefore },
-  )
+  const upToSeq = input.upToSeq ?? Number.POSITIVE_INFINITY
+  const scopedMessages =
+    input.upToSeq === undefined
+      ? session.messages
+      : session.messages.filter((message) => message.seq <= upToSeq)
+  const replay = transcriptFrom(session, provider, compaction?.compactedSeq ?? 0, upToSeq, {
+    images: modelReadsImages(provider, session.model.modelId),
+    pruneBefore: input.pruneBefore,
+  })
 
   // What the chain costs today; the new segment is paid on top of it
   const { mode, summaryTokens } = summaryPlanOf(compaction, budget)
@@ -778,7 +784,7 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
   const snapshotTokensAt = (cutSeq: number) =>
     toolsMessageTokens(toolsAt(baseTools, replay.toolEvents, cutSeq))
   const plan = planCut({
-    messages: session.messages,
+    messages: scopedMessages,
     tokensBySeq: replay.tokensBySeq,
     compactedSeq: compaction?.compactedSeq ?? 0,
     fixed: input.fixed,
@@ -833,7 +839,7 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
   }
   next.estimatedTokens = estimateAfterCompaction(
     replay.tokensBySeq,
-    session.messages,
+    scopedMessages,
     next,
     input.fixed,
     toolsMessageTokens(summary.tools),
@@ -844,14 +850,16 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
     return { status: 'noop', reason: 'no-reduction' }
   }
 
-  let persisted = true
+  let persisted = input.persist !== false
 
-  try {
-    persisted = updateSessionCompaction(session.id, next)
-  } catch (error) {
-    // The messages are untouched either way; a run can still use the summary it just received
-    persisted = false
-    logError('chat', 'failed to store the compaction', error)
+  if (persisted) {
+    try {
+      persisted = updateSessionCompaction(session.id, next)
+    } catch (error) {
+      // The messages are untouched either way; a run can still use the summary it just received
+      persisted = false
+      logError('chat', 'failed to store the compaction', error)
+    }
   }
 
   logInfo('chat', 'compaction', {
@@ -863,7 +871,7 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
     segments: segments.length,
     mode,
     cutSeq: next.compactedSeq,
-    retained: session.messages.filter((message) => message.seq > next.compactedSeq).length,
+    retained: scopedMessages.filter((message) => message.seq > next.compactedSeq).length,
     summaryInput: summary.usage?.input,
     summaryCacheRead: summary.usage?.cacheRead,
     summaryCacheWrite: summary.usage?.cacheWrite,

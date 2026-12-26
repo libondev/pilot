@@ -4,6 +4,7 @@ import { computed, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { chatCatalog } from '../../composables/chat/catalog.js'
 import { useChatContext } from '../../composables/chat/use-chat-context.js'
+import { appSettings } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { usePanesContext } from '../../contexts/panes.js'
 
@@ -26,6 +27,7 @@ const {
 } = useChatContext(
   () => activeChat.value?.session,
   () => chatCatalog.value.models,
+  () => appSettings.value.chatCompaction,
 )
 
 // Reads as used, so it matches the provider and drops again after a compaction.

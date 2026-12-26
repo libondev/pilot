@@ -1,3 +1,4 @@
+import type { CompactionConfig, ContextBudget } from '../../../shared/chat/chat-budget.js'
 import type {
   ChatHistory,
   ChatModelRef,
@@ -10,7 +11,7 @@ import type { ModelCostRates } from '../../../shared/providers/model-catalog.js'
 import type { MaybeRefOrGetter } from 'vue'
 import { isNil } from 'pxd/utils/is'
 import { computed, getCurrentScope, onScopeDispose, shallowRef, toValue } from 'vue'
-import { contextBudgetOf } from '../../../shared/chat/chat-budget.js'
+import { resolveContextBudget } from '../../../shared/chat/chat-budget.js'
 import {
   modelValueOf,
   promptTokensOf,
@@ -69,6 +70,7 @@ const latestUsageOf = (source: ChatContextSource) => {
 export const useChatContext = (
   session: MaybeRefOrGetter<ChatContextSource | undefined>,
   models: MaybeRefOrGetter<readonly ModelChoice[]>,
+  compactionSettings?: MaybeRefOrGetter<CompactionConfig | undefined>,
 ) => {
   const choice = computed(() => {
     const model = toValue(session)?.model
@@ -78,13 +80,29 @@ export const useChatContext = (
 
   const limit = computed(() => choice.value?.contextWindow ?? 0)
 
-  /** The share of the window where a run compacts before its request; the gauge warns from here. */
-  const compactAtPercent = computed(() => {
+  const budget = computed<ContextBudget | null>(() => {
     const found = choice.value
 
-    return found && found.contextWindow > 0
-      ? (contextBudgetOf(found.contextWindow, found.maxTokens).trigger / found.contextWindow) * 100
-      : 0
+    if (!found || found.contextWindow <= 0) {
+      return null
+    }
+
+    return resolveContextBudget({
+      contextWindow: found.contextWindow,
+      maxTokens: found.maxTokens,
+      settings: toValue(compactionSettings),
+    })
+  })
+
+  /** The share of the window where a run compacts before its request; the gauge warns from here. */
+  const compactAtPercent = computed(() => {
+    const active = budget.value
+
+    if (!active || active.autoEnabled === false || active.contextWindow <= 0) {
+      return 0
+    }
+
+    return (active.trigger / active.contextWindow) * 100
   })
 
   const latest = computed(() => {
@@ -302,6 +320,7 @@ export const useChatContext = (
 
   return {
     limit,
+    budget,
     compactAtPercent,
     used,
     percent,
