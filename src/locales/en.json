@@ -606,6 +606,7 @@
         "headerValueInvalid": "The value of header \"{name}\" must be a string.",
         "headersInvalid": "Custom headers must be a JSON object of header names to values.",
         "imageApiUnknown": "Unknown image API: {api}.",
+        "decisionApiUnknown": "Unknown decision API: {api}.",
         "nameRequired": "Every provider needs a name.",
         "notFound": "No provider with id \"{id}\" is configured.",
         "notObject": "Each provider must be a JSON object.",
@@ -1156,6 +1157,8 @@
         "presetCustom": "Custom",
         "imageApi": "Image generation API",
         "imageApiHint": "Only generate_image uses this; a chat model's pictures come from its own stream.",
+        "decisionApi": "Decision API",
+        "decisionApiHint": "Used by decision, Code Mode models.classify, and decision-backed hooks.",
         "auth": "Authentication",
         "authApiKey": "API key",
         "authNone": "No key (local)",
@@ -1338,6 +1341,11 @@
       "imageModel": {
         "label": "Image model",
         "hint": "The model generate_image draws with. Automatic uses the first image model in Model providers; mark a model there to make one available.",
+        "auto": "Automatic"
+      },
+      "decisionModel": {
+        "label": "Decision model",
+        "hint": "The model decision uses. Automatic picks the first decision model in Model providers; mark a model there to make one available.",
         "auto": "Automatic"
       },
       "advisorTurns": {
@@ -1561,6 +1569,10 @@
     "generate_image": {
       "description": "Draw a picture with the configured image model and show it in the reply.",
       "label": "Generate images"
+    },
+    "decision": {
+      "description": "Ask the configured decision model to classify, score, or judge structured state with calibrated confidence.",
+      "label": "Decision"
     },
     "read": {
       "description": "Open a file, optionally a range of lines.",

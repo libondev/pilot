@@ -430,3 +430,99 @@ describe('declared thinking levels', () => {
     expect(models).toEqual([{ id: 'opus-4.8', thinkingLevels: ['low'] }])
   })
 })
+
+describe('declared modalities and roles', () => {
+  it('reads OpenRouter architecture modalities and explicit model types', async () => {
+    const { fetch } = fetchThat(() =>
+      Response.json({
+        data: [
+          {
+            id: 'google/gemini-decision-2',
+            type: 'decision',
+            architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
+          },
+          {
+            id: 'openai/gpt-image-1',
+            architecture: { input_modalities: ['text'], output_modalities: ['image'] },
+          },
+          {
+            id: 'google/gemini-2.5-flash-image',
+            architecture: {
+              input_modalities: ['text', 'image'],
+              output_modalities: ['text', 'image'],
+            },
+          },
+        ],
+      }),
+    )
+
+    const models = await modelsOf(await listProviderModels(openAiRequest, 'secret', fetch))
+
+    expect(models).toEqual([
+      {
+        id: 'google/gemini-2.5-flash-image',
+        modalities: { input: ['text', 'image'], output: ['text', 'image'] },
+        roles: ['chat', 'image'],
+      },
+      {
+        id: 'google/gemini-decision-2',
+        modalities: { input: ['text', 'image'], output: ['text'] },
+        roles: ['decision'],
+      },
+      {
+        id: 'openai/gpt-image-1',
+        modalities: { input: ['text'], output: ['image'] },
+        roles: ['image'],
+      },
+    ])
+  })
+
+  it('infers Google decision and image-only roles from supportedGenerationMethods', async () => {
+    const { fetch } = fetchThat(() =>
+      Response.json({
+        models: [
+          {
+            name: 'models/gemini-decision-2',
+            displayName: 'Gemini Decision 2',
+            inputTokenLimit: 262_144,
+            outputTokenLimit: 0,
+            supportedGenerationMethods: ['decide'],
+          },
+          {
+            name: 'models/imagen-4',
+            displayName: 'Imagen 4',
+            supportedGenerationMethods: ['predict'],
+          },
+          {
+            name: 'models/gemini-2.5-pro',
+            displayName: 'Gemini 2.5 Pro',
+            supportedGenerationMethods: ['generateContent', 'countTokens'],
+          },
+        ],
+      }),
+    )
+
+    const models = await modelsOf(
+      await listProviderModels(
+        {
+          ...openAiRequest,
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+          protocol: 'google-generative-ai',
+        },
+        'secret',
+        fetch,
+      ),
+    )
+
+    expect(models).toEqual([
+      { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
+      {
+        id: 'gemini-decision-2',
+        name: 'Gemini Decision 2',
+        contextWindow: 262_144,
+        roles: ['decision'],
+      },
+      { id: 'imagen-4', name: 'Imagen 4', roles: ['image'] },
+    ])
+  })
+})

@@ -12,16 +12,19 @@ import type { DeepReadonly } from 'vue'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
+import { catalogProviderHintOf } from '../../../shared/providers/model-catalog.js'
 import {
+  defaultDecisionApiFor,
   defaultImageApiFor,
+  isModelDecisionApi,
   isModelImageApi,
   isModelProviderAuth,
   isModelProviderProtocol,
+  modelDecisionApis,
   modelHasRole,
   modelImageApis,
   providerProtocols,
 } from '../../../shared/providers/model-provider-schema.js'
-import { presetCatalogProviders } from '../../../shared/providers/preset-catalog.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import {
@@ -32,7 +35,11 @@ import {
   type JsonProblem,
 } from '../../settings/json-text.js'
 import { normalizeRemoteModels } from '../../settings/model-names.js'
-import { imageApiLabel, useProtocolLabel } from '../../settings/protocol-labels.js'
+import {
+  decisionApiLabel,
+  imageApiLabel,
+  useProtocolLabel,
+} from '../../settings/protocol-labels.js'
 import {
   authLabelKey,
   authValues,
@@ -108,9 +115,17 @@ const imageApiOptions = computed(() =>
   modelImageApis.map((value) => ({ value, label: imageApiLabel(value) })),
 )
 
+const decisionApiOptions = computed(() =>
+  modelDecisionApis.map((value) => ({ value, label: decisionApiLabel(value) })),
+)
+
 /** Only an image model reads the image API, so the field stays out of a provider that has none. */
 const hasImageModel = computed(() =>
   draft.value.models.some((model) => modelHasRole(model, 'image')),
+)
+
+const hasDecisionModel = computed(() =>
+  draft.value.models.some((model) => modelHasRole(model, 'decision')),
 )
 
 const headersText = shallowRef('')
@@ -133,9 +148,14 @@ const presetOptions = computed(() => [
   ...providerPresets.map((preset) => ({ value: preset.id, label: preset.name })),
 ])
 
-// The limits lookup prefers the provider it is named by: a preset whose form id differs hands the
-// catalog provider on, and anything else looks itself up, or by host
-const catalogHint = computed(() => presetCatalogProviders[presetId.value] ?? presetId.value)
+const catalogHint = computed(() =>
+  catalogProviderHintOf({
+    presetId: presetId.value,
+    providerId: props.provider?.id,
+    baseUrl: draft.value.baseUrl,
+    protocol: draft.value.protocol,
+  }),
+)
 
 const reset = () => {
   draft.value = props.provider ? draftFromProvider(props.provider) : emptyDraft()
@@ -209,6 +229,7 @@ const resolveRemoteModels = async (raw: RemoteModel[]): Promise<RemoteModel[]> =
   return normalizeRemoteModels(raw, {
     providerId: catalogHint.value,
     baseUrl: draft.value.baseUrl.trim(),
+    protocol: draft.value.protocol,
   }).catch(() => raw)
 }
 
@@ -311,11 +332,20 @@ const fetchOnKeyBlur = () => {
 const changeProtocol = (value: unknown) => {
   if (isModelProviderProtocol(value)) {
     const previousDefault = defaultImageApiFor(draft.value.protocol)
+    const previousDecisionDefault = defaultDecisionApiFor(
+      draft.value.baseUrl,
+      undefined,
+      draft.value.protocol,
+    )
 
     draft.value.protocol = value
 
     if (!draft.value.imageApi || draft.value.imageApi === previousDefault) {
       draft.value.imageApi = defaultImageApiFor(value)
+    }
+
+    if (!draft.value.decisionApi || draft.value.decisionApi === previousDecisionDefault) {
+      draft.value.decisionApi = defaultDecisionApiFor(draft.value.baseUrl, undefined, value)
     }
   }
 }
@@ -323,6 +353,12 @@ const changeProtocol = (value: unknown) => {
 const changeImageApi = (value: unknown) => {
   if (isModelImageApi(value)) {
     draft.value.imageApi = value
+  }
+}
+
+const changeDecisionApi = (value: unknown) => {
+  if (isModelDecisionApi(value)) {
+    draft.value.decisionApi = value
   }
 }
 
@@ -442,6 +478,12 @@ const save = async () => {
         draft.value.imageApi && draft.value.imageApi !== defaultImageApiFor(draft.value.protocol)
           ? draft.value.imageApi
           : undefined,
+      decisionApi:
+        draft.value.decisionApi &&
+        draft.value.decisionApi !==
+          defaultDecisionApiFor(draft.value.baseUrl, undefined, draft.value.protocol)
+          ? draft.value.decisionApi
+          : undefined,
       headers,
       disabled: draft.value.disabled,
       models: draft.value.models,
@@ -554,6 +596,7 @@ const save = async () => {
         v-model="draft.models"
         :provider-id="catalogHint"
         :base-url="draft.baseUrl"
+        :protocol="draft.protocol"
         :remote-models="remoteModels"
         :remote-loading="remoteLoading"
         @fetch-models="fetchRemoteModels"
@@ -576,6 +619,28 @@ const save = async () => {
           :model-value="draft.imageApi ?? defaultImageApiFor(draft.protocol)"
           :options="imageApiOptions"
           @update:model-value="changeImageApi"
+        />
+      </PFormItem>
+
+      <PFormItem v-if="hasDecisionModel" label-class="text-xs font-medium">
+        <template #label>
+          <span class="flex items-center gap-1 leading-5">
+            {{ t('settings.providers.form.decisionApi') }}
+
+            <InfoHint
+              :label="t('settings.providers.form.decisionApi')"
+              :text="t('settings.providers.form.decisionApiHint')"
+            />
+          </span>
+        </template>
+
+        <PSelect
+          class="w-full"
+          :model-value="
+            draft.decisionApi ?? defaultDecisionApiFor(draft.baseUrl, undefined, draft.protocol)
+          "
+          :options="decisionApiOptions"
+          @update:model-value="changeDecisionApi"
         />
       </PFormItem>
 

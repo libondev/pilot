@@ -2,8 +2,10 @@
 /// <reference path="./virtual-catalog.d.ts" />
 
 import type { ChatThinkingLevel } from '../chat/chat.js'
+import type { ModelProviderProtocol, ModelRole } from './model-provider-schema.js'
 import { chatThinkingLevels } from '../chat/chat.js'
 import { isRecord } from '../core/guards.js'
+import { presetCatalogProviders } from './preset-catalog.js'
 
 export type ModelModalities = {
   readonly input: readonly string[]
@@ -24,8 +26,13 @@ export type ModelCatalogEntry = {
   readonly cost?: ModelCostRates
   readonly modalities?: ModelModalities
   readonly thinkingLevels?: readonly ChatThinkingLevel[]
+  readonly type?: string
 }
-export type ModelLookupHints = { providerId?: string; baseUrl?: string }
+export type ModelLookupHints = {
+  providerId?: string
+  baseUrl?: string
+  protocol?: ModelProviderProtocol
+}
 
 export type ModelCatalogLookupRequest = {
   ids: readonly string[]
@@ -34,7 +41,7 @@ export type ModelCatalogLookupRequest = {
 }
 
 type CompactCost = readonly [number, number, number, number]
-/** `[name, context, output, cost, inputModRef, outputModRef, thinkingMask]`, trailing nulls trimmed. */
+/** `[name, context, output, cost, inputModRef, outputModRef, thinkingMask, type]`, trailing nulls trimmed. */
 export type CompactModelTuple = readonly [
   (string | null)?,
   (number | null)?,
@@ -43,6 +50,7 @@ export type CompactModelTuple = readonly [
   (number | null)?,
   (number | null)?,
   (number | null)?,
+  (string | null)?,
 ]
 
 /** Pre-indexed catalog queried directly in O(1) without runtime unpacking or re-indexing. */
@@ -60,6 +68,7 @@ export type PublishedReasoningOption = {
 
 export type PublishedModel = {
   name?: string
+  type?: string
   limit?: { context?: number; output?: number }
   cost?: { input?: number; output?: number; cache_read?: number; cache_write?: number }
   modalities?: { input: readonly string[]; output: readonly string[] }
@@ -88,6 +97,92 @@ const firstPartyProviders = new Set([
 ])
 
 const gatewayProviders = new Set(['openrouter', 'opencode', 'opencode-go'])
+
+// models.dev omits `api` on several first-party providers; keep their canonical hosts mapped here.
+const defaultProviderHosts: Readonly<Record<string, string>> = {
+  'api.openai.com': 'openai',
+  'api.anthropic.com': 'anthropic',
+  'generativelanguage.googleapis.com': 'google',
+  'api.x.ai': 'xai',
+  'api.mistral.ai': 'mistral',
+  'api.deepseek.com': 'deepseek',
+  'openrouter.ai': 'openrouter',
+  'token-plan-cn.xiaomimimo.com': 'xiaomi-token-plan-cn',
+}
+
+const protocolDefaultProviders: Partial<Record<ModelProviderProtocol, string>> = {
+  'google-generative-ai': 'google',
+  'anthropic-messages': 'anthropic',
+}
+
+const isKnownCatalogProvider = (id: string) =>
+  firstPartyProviders.has(id) || gatewayProviders.has(id)
+
+const providerOfUrl = (url: string | undefined): string | undefined => {
+  if (!url) {
+    return undefined
+  }
+  try {
+    const parsed = new URL(url)
+    const host = parsed.hostname.toLowerCase()
+    if (host === 'opencode.ai') {
+      return parsed.pathname.toLowerCase().includes('/go/') ? 'opencode-go' : 'opencode'
+    }
+    return defaultProviderHosts[host]
+  } catch {
+    return undefined
+  }
+}
+
+/** Derives the best models.dev provider hint from preset, baseUrl, protocol, or saved provider id. */
+export const catalogProviderHintOf = (
+  hints: ModelLookupHints & { presetId?: string },
+): string | undefined => {
+  const preset = hints.presetId?.trim()
+  if (preset && preset !== 'custom') {
+    return presetCatalogProviders[preset] ?? preset
+  }
+
+  const fromUrl = providerOfUrl(hints.baseUrl)
+  if (fromUrl) {
+    return fromUrl
+  }
+
+  if (hints.protocol && protocolDefaultProviders[hints.protocol]) {
+    return protocolDefaultProviders[hints.protocol]
+  }
+
+  const rawId = hints.providerId?.trim()
+  if (!rawId || rawId === 'custom') {
+    return undefined
+  }
+
+  return presetCatalogProviders[rawId] ?? rawId
+}
+
+/** Maps catalog type and output modalities to Pilot roles; undefined means default `['chat']`. */
+export const catalogRolesOf = (entry: {
+  type?: string
+  modalities?: ModelModalities
+}): ModelRole[] | undefined => {
+  if (entry.type === 'decision') {
+    return ['decision']
+  }
+
+  const output = entry.modalities?.output ?? []
+  const outputsImage = output.includes('image')
+  const outputsText = output.includes('text')
+
+  if (entry.type === 'image') {
+    return outputsText && outputsImage ? ['chat', 'image'] : ['image']
+  }
+
+  if (outputsImage) {
+    return outputsText ? ['chat', 'image'] : ['image']
+  }
+
+  return undefined
+}
 
 const providerBonusOf = (providerId: string) => {
   if (firstPartyProviders.has(providerId)) {
@@ -213,7 +308,11 @@ const parseEntry = (
   v: unknown,
   intern: (list: readonly string[]) => number,
 ): CompactModelTuple | undefined => {
-  if (!isRecord(v) || (v.name != null && typeof v.name !== 'string')) {
+  if (
+    !isRecord(v) ||
+    (v.name != null && typeof v.name !== 'string') ||
+    (v.type != null && typeof v.type !== 'string')
+  ) {
     return undefined
   }
   const limit = optRecord(v.limit)
@@ -251,6 +350,7 @@ const parseEntry = (
   const ctx = isNum(limit?.context) && limit.context > 0 ? limit.context : null
   const out = isNum(limit?.output) && limit.output > 0 ? limit.output : null
   const thinkingMask = parseThinkingMask(v)
+  const type = typeof v.type === 'string' ? v.type.trim() || null : null
   return trimTuple([
     typeof v.name === 'string' ? v.name.trim() || null : null,
     ctx,
@@ -259,6 +359,7 @@ const parseEntry = (
     inRef,
     outRef,
     thinkingMask,
+    type,
   ])
 }
 
@@ -318,6 +419,7 @@ export const compileCatalog = (raw: unknown): ModelCatalogPayload | undefined =>
         (tuple[1] != null ? 2 : 0) +
         (tuple[4] != null ? 2 : 0) +
         (tuple[6] != null && tuple[6] > 0 ? 2 : 0) +
+        (tuple[7] ? 1 : 0) +
         (tuple[0] ? 1 : 0)
       if (score > (scores.get(modelId) ?? -1)) {
         scores.set(modelId, score)
@@ -344,6 +446,7 @@ export const compileCatalog = (raw: unknown): ModelCatalogPayload | undefined =>
         t[4] != null && t[4] !== b[4] ? t[4] : null,
         t[5] != null && t[5] !== b[5] ? t[5] : null,
         t[6] != null && t[6] !== b[6] ? t[6] : null,
+        t[7] != null && t[7] !== b[7] ? t[7] : null,
       ]
       if (diff.some((slot) => slot !== null)) {
         diffMap ??= {}
@@ -371,13 +474,26 @@ const spellingIndexOf = (catalog: ModelCatalogPayload) => {
         index.set(key, id)
       }
     }
-    // Index unprefixed tails after full ids so bare lookups match entries only listed under `vendor/model`.
+    // Index unprefixed tails after full ids, preferring first-party vendors when tails collide.
+    const prefixed: [string, string][] = []
     for (const id of ids) {
       const cut = id.lastIndexOf('/')
       if (cut === -1) {
         continue
       }
-      const key = spellingOf(id.slice(cut + 1))
+      prefixed.push([id.slice(0, cut).toLowerCase(), id])
+    }
+    for (const [vendor, id] of prefixed) {
+      if (!firstPartyProviders.has(vendor)) {
+        continue
+      }
+      const key = spellingOf(id.slice(id.lastIndexOf('/') + 1))
+      if (key && !index.has(key)) {
+        index.set(key, id)
+      }
+    }
+    for (const [, id] of prefixed) {
+      const key = spellingOf(id.slice(id.lastIndexOf('/') + 1))
       if (key && !index.has(key)) {
         index.set(key, id)
       }
@@ -399,6 +515,7 @@ const materialize = (
   const inRef = ov?.[4] ?? base?.[4] ?? undefined
   const outRef = ov?.[5] ?? base?.[5] ?? undefined
   const thinkingMask = ov?.[6] ?? base?.[6] ?? undefined
+  const type = ov?.[7] ?? base?.[7] ?? undefined
   return {
     name,
     context,
@@ -414,7 +531,79 @@ const materialize = (
           }
         : undefined,
     thinkingLevels: thinkingMask !== undefined ? decodeThinkingMask(thinkingMask) : undefined,
+    type,
   }
+}
+
+const versionSuffixPattern =
+  /(?:-(?:preview|exp)(?:-\d{2,4}(?:-\d{2,4})?)?|-\d{4}-\d{2}-\d{2}|-\d{8}|-\d{3}|-latest)$/i
+
+const stripVersionSuffix = (id: string): string | undefined => {
+  // Never strip pricing/routing modifiers such as `:free` — their cost differs from the base model.
+  if (id.includes(':')) {
+    return undefined
+  }
+  const next = id.replace(versionSuffixPattern, '')
+  return next && next !== id ? next : undefined
+}
+
+const resolveCatalogProvider = (
+  catalog: ModelCatalogPayload,
+  hints: ModelLookupHints,
+): string | undefined => {
+  const rawProvider = hints.providerId?.trim()
+  if (
+    rawProvider &&
+    rawProvider !== 'custom' &&
+    (rawProvider in catalog.overrides || isKnownCatalogProvider(rawProvider))
+  ) {
+    return rawProvider
+  }
+  const hostProvider = hostOf(hints.baseUrl)
+  if (hostProvider) {
+    const mapped = catalog.hosts[hostProvider] ?? providerOfUrl(hints.baseUrl)
+    if (mapped) {
+      return mapped
+    }
+  }
+  if (hints.protocol) {
+    return protocolDefaultProviders[hints.protocol]
+  }
+  return undefined
+}
+
+const candidatesFor = (id: string, prefix: string | undefined): string[] => {
+  const cut = id.lastIndexOf('/')
+  if (cut === -1) {
+    return prefix ? [id, `${prefix}/${id}`] : [id]
+  }
+  return [id, id.slice(cut + 1)]
+}
+
+const lookupCandidates = (
+  catalog: ModelCatalogPayload,
+  id: string,
+  prefix: string | undefined,
+  providerOverrides: Readonly<Record<string, CompactModelTuple>> | undefined,
+): ModelCatalogEntry | undefined => {
+  const exactCandidates = candidatesFor(id, prefix)
+  for (const candidate of exactCandidates) {
+    const base = catalog.models[candidate]
+    const override = providerOverrides?.[candidate]
+    if (base || override) {
+      return materialize(catalog, base, override)
+    }
+  }
+  const bySpelling = spellingIndexOf(catalog)
+  // Prefer vendor-qualified spelling before falling back to the unprefixed tail index.
+  const spellingCandidates = prefix && !id.includes('/') ? [`${prefix}/${id}`, id] : exactCandidates
+  for (const candidate of spellingCandidates) {
+    const resolved = bySpelling.get(spellingOf(candidate))
+    if (resolved) {
+      return materialize(catalog, catalog.models[resolved], providerOverrides?.[resolved])
+    }
+  }
+  return undefined
 }
 
 /** O(1) lookup: checks exact id (full and unprefixed) first, then punctuation-insensitive spelling. */
@@ -427,39 +616,24 @@ export const lookupCatalogEntry = (
   if (!trimmed) {
     return undefined
   }
-  const hostProvider = hostOf(hints.baseUrl)
-  let providerId: string | undefined
-  if (hints.providerId && hints.providerId in catalog.overrides) {
-    providerId = hints.providerId
-  } else if (hostProvider) {
-    providerId = catalog.hosts[hostProvider]
-  }
+  const providerId = resolveCatalogProvider(catalog, hints)
   const providerOverrides = providerId ? catalog.overrides[providerId] : undefined
-  const cut = trimmed.lastIndexOf('/')
-  const prefix = providerId ?? hints.providerId?.trim()
-  const candidates: string[] = []
-  if (cut === -1) {
-    candidates.push(trimmed)
-    if (prefix) {
-      candidates.push(`${prefix}/${trimmed}`)
-    }
-  } else {
-    candidates.push(trimmed, trimmed.slice(cut + 1))
+  const rawProvider = hints.providerId?.trim()
+  const prefix = providerId ?? (rawProvider && rawProvider !== 'custom' ? rawProvider : undefined)
+
+  const direct = lookupCandidates(catalog, trimmed, prefix, providerOverrides)
+  if (direct) {
+    return direct
   }
 
-  for (const candidate of candidates) {
-    const base = catalog.models[candidate]
-    const override = providerOverrides?.[candidate]
-    if (base || override) {
-      return materialize(catalog, base, override)
+  let base = stripVersionSuffix(trimmed)
+  while (base) {
+    const matched = lookupCandidates(catalog, base, prefix, providerOverrides)
+    if (matched) {
+      return matched
     }
+    base = stripVersionSuffix(base)
   }
-  const bySpelling = spellingIndexOf(catalog)
-  for (const candidate of candidates) {
-    const resolved = bySpelling.get(spellingOf(candidate))
-    if (resolved) {
-      return materialize(catalog, catalog.models[resolved], providerOverrides?.[resolved])
-    }
-  }
+
   return undefined
 }

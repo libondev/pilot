@@ -821,10 +821,15 @@ const catalog = (): ChatModelCatalog => {
           .filter((model) => modelHasRole(model, 'image'))
           .map((model) => choiceOf(provider, model)),
       ),
+      decisionModels: enabled.flatMap((provider) =>
+        provider.models
+          .filter((model) => modelHasRole(model, 'decision'))
+          .map((model) => choiceOf(provider, model)),
+      ),
       error: null,
     }
   } catch (error) {
-    return { models: [], imageModels: [], error: messageOf(error) }
+    return { models: [], imageModels: [], decisionModels: [], error: messageOf(error) }
   }
 }
 

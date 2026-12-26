@@ -1197,6 +1197,8 @@ export type ChatModelCatalog = {
   models: ModelChoice[]
   /** The models carrying the `image` role: `generate_image` draws with one of these. */
   imageModels: ModelChoice[]
+  /** The models carrying the `decision` role: `decision` and classifier hooks use one of these. */
+  decisionModels: ModelChoice[]
   error: string | null
 }
 

@@ -9,6 +9,8 @@ import type { ProviderPreset } from './provider-presets.js'
 import type { DeepReadonly } from 'vue'
 import { defaultModelThinkingLevels } from '../../shared/chat/chat.js'
 import {
+  defaultDecisionApi,
+  defaultDecisionApiFor,
   defaultImageApi,
   defaultImageApiFor,
   defaultProviderAuth,
@@ -46,6 +48,7 @@ export const emptyDraft = (): ProviderDraft => ({
   protocol: defaultProviderProtocol,
   auth: defaultProviderAuth,
   imageApi: defaultImageApi,
+  decisionApi: defaultDecisionApi,
   models: [emptyModel()],
   apiKey: '',
 })
@@ -57,6 +60,8 @@ export const draftFromProvider = (provider: DeepReadonly<ModelProvider>): Provid
   protocol: provider.protocol,
   auth: provider.auth,
   imageApi: provider.imageApi ?? defaultImageApiFor(provider.protocol),
+  decisionApi:
+    provider.decisionApi ?? defaultDecisionApiFor(provider.baseUrl, undefined, provider.protocol),
   headers: provider.headers ? { ...provider.headers } : undefined,
   website: provider.website ?? '',
   disabled: provider.disabled,
@@ -71,6 +76,8 @@ export const draftFromPreset = (preset: ProviderPreset): ProviderDraft => ({
   protocol: preset.protocol,
   auth: preset.auth,
   imageApi: preset.imageApi ?? defaultImageApiFor(preset.protocol),
+  decisionApi:
+    preset.decisionApi ?? defaultDecisionApiFor(preset.baseUrl, undefined, preset.protocol),
   models: [emptyModel()],
   apiKey: '',
 })

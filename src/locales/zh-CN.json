@@ -606,6 +606,7 @@
         "headerValueInvalid": "请求头 \"{name}\" 的值必须是字符串",
         "headersInvalid": "自定义请求头必须是「名称到值」的 JSON 对象",
         "imageApiUnknown": "未知的图片接口：{api}",
+        "decisionApiUnknown": "未知的决策接口：{api}",
         "nameRequired": "每个服务商都需要一个名称",
         "notFound": "没有配置 ID 为 \"{id}\" 的服务商",
         "notObject": "每个服务商必须是一个 JSON 对象",
@@ -1156,6 +1157,8 @@
         "presetCustom": "自定义",
         "imageApi": "图片生成接口",
         "imageApiHint": "只影响 generate_image；聊天模型返回的图片由聊天流单独解析",
+        "decisionApi": "决策接口",
+        "decisionApiHint": "用于 decision 工具、Code Mode 的 models.classify 以及使用决策模型的 Hook",
         "auth": "认证方式",
         "authApiKey": "API 密钥",
         "authNone": "无需密钥（本地）",
@@ -1338,6 +1341,11 @@
       "imageModel": {
         "label": "图片模型",
         "hint": "generate_image 使用的模型。自动模式使用「模型供应商」里的第一个图片模型；在那里标记一个模型即可使用",
+        "auto": "自动"
+      },
+      "decisionModel": {
+        "label": "决策模型",
+        "hint": "decision 工具使用的模型。自动模式使用「模型供应商」里的第一个决策模型；在那里标记一个模型即可使用",
         "auto": "自动"
       },
       "advisorTurns": {
@@ -1561,6 +1569,10 @@
     "generate_image": {
       "description": "用已配置的图片模型生成图片，并显示在回复里",
       "label": "生成图片"
+    },
+    "decision": {
+      "description": "用已配置的决策模型对结构化状态进行分类、评分或布尔判断，并返回置信度",
+      "label": "结构化决策"
     },
     "read": {
       "description": "打开文件，可指定行范围",

@@ -62,6 +62,7 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
     'settings.tools.advisorModel.label',
     'settings.tools.advisorEffort.label',
     'settings.tools.imageModel.label',
+    'settings.tools.decisionModel.label',
     'settings.tools.limitsEnabled.label',
     'settings.tools.maxRounds.label',
     'settings.tools.maxCalls.label',

@@ -16,6 +16,7 @@ import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readAdvisorTurns } from '../../shared/tools/advisor-context.js'
 import { runAdvisor } from './advisor.js'
 import { askUser } from './chat-questions.js'
+import { makeDecision } from './decision.js'
 import { dispatch } from './hooks/dispatch.js'
 import { readHookEnv } from './hooks/env-file.js'
 import { drawPicture } from './image-draw.js'
@@ -156,6 +157,20 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
       })
 
       // Billed to this reply, but priced at the drawing model's own rates: the request named it
+      if (result.request) {
+        deps.addSideUsage([result.request])
+      }
+
+      return result
+    },
+    decide: async (context, options) => {
+      const result = await makeDecision(context, {
+        ...options,
+        sessionId: session.id,
+        signal: options?.signal ?? signal,
+        models,
+      })
+
       if (result.request) {
         deps.addSideUsage([result.request])
       }

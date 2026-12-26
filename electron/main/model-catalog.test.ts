@@ -57,6 +57,17 @@ describe('shipped builtin catalog', () => {
     expect(
       lookupCatalogEntry(payload, 'gemini-2.5-flash-image')?.modalities?.output.includes('image'),
     ).toBe(true)
+    expect(
+      lookupCatalogEntry(payload, 'gemini-decision-2', {
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        protocol: 'google-generative-ai',
+      }),
+    ).toMatchObject({
+      type: 'decision',
+      context: 262_144,
+      cost: { input: 0.1, output: 0, cacheRead: 0, cacheWrite: 0 },
+      thinkingLevels: [],
+    })
     expect(lookupCatalogEntry(payload, 'claude-opus-4-6')?.thinkingLevels).toEqual([
       'off',
       'low',
@@ -71,14 +82,17 @@ describe('shipped builtin catalog', () => {
 
 describe('refreshModelCatalog', () => {
   it('writes what the server published, so the form reads it from then on', async () => {
+    const urls: string[] = []
     const sent: Headers[] = []
 
-    vi.stubGlobal('fetch', async (_input: string, init?: RequestInit) => {
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      urls.push(input)
       sent.push(new Headers(init?.headers))
       return answered()
     })
 
     expect(await catalog.refreshModelCatalog()).toBe('updated')
+    expect(urls[0]).toBe('https://models.dev/api.json?type=all')
     expect(sent[0]?.get('user-agent')).toContain('Pilot')
     expect(sent[0]?.get('if-none-match')).toBeNull()
 
@@ -315,5 +329,33 @@ describe('lookupCatalogModels', () => {
 
     expect(entry?.context).toBeGreaterThan(0)
     expect(calls).toBe(1)
+  })
+
+  it('ignores an unversioned disk cache without fetching when the built-in catalog hits', async () => {
+    let calls = 0
+    vi.stubGlobal('fetch', async () => {
+      calls += 1
+      return answered()
+    })
+
+    files.writeTextAtomically(
+      files.dataPath('cache/model-catalog.json'),
+      JSON.stringify({ payload: { m: [], models: {}, hosts: {}, overrides: {} } }),
+    )
+
+    expect(catalog.modelCatalogPayload()).toBeUndefined()
+
+    const [entry] = await catalog.lookupCatalogModels({
+      ids: ['gemini-decision-2'],
+      hints: {
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        protocol: 'google-generative-ai',
+      },
+      refreshOnMiss: true,
+    })
+
+    expect(entry?.type).toBe('decision')
+    expect(entry?.context).toBe(262_144)
+    expect(calls).toBe(0)
   })
 })

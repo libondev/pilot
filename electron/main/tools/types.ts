@@ -1,9 +1,11 @@
 import type { ChatAnswers, ChatQuestion, ChatTodo } from '../../../shared/chat/chat.js'
 import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
+import type { DecideOptions, DecideResult } from '../../../shared/tools/decision.js'
 import type { DrawImageOptions, GeneratedImages } from '../../../shared/tools/generate-image.js'
 import type { ToolGroup, ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { ResolvedPath } from './paths.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
+import type { ClassifierContext } from '@earendil-works/pi-ai'
 
 /** Declared here so the approval gate recognises config writes without importing `pilot-config.ts`. */
 export const pilotConfigName = 'pilot_config'
@@ -76,6 +78,7 @@ export type ToolHost = {
   ) => Promise<WorkerResult>
   advise?: (question: string, signal?: AbortSignal) => Promise<{ text: string; trimmed: boolean }>
   generateImage?: (prompt: string, options: DrawImageOptions) => Promise<GeneratedImages>
+  decide?: (context: ClassifierContext, options?: DecideOptions) => Promise<DecideResult>
   /** Declarations only, so scripts cannot bypass the gate by invoking `execute` directly. */
   callable?: () => readonly ToolDeclaration[]
   callTool?: (input: NestedCallInput) => Promise<NestedCallOutcome>

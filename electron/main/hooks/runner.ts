@@ -1,7 +1,14 @@
 import type { ChatUsageRequest } from '../../../shared/chat/chat.js'
-import type { HookEvent, HookInput, HookResult, HookStatus } from '../../../shared/hooks/types.js'
+import type {
+  HookEvent,
+  HookInput,
+  HookOutput,
+  HookResult,
+  HookStatus,
+} from '../../../shared/hooks/types.js'
 import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import type { ProcessExit, ProcessHandle } from '../workspace/types.js'
+import type { ClassifierContext, JsonObject } from '@earendil-works/pi-ai'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -21,6 +28,7 @@ import {
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { isLocalConnectionId, localConnectionId } from '../../../shared/workspace/connections.js'
 import { usageRequestOf } from '../chat-usage.js'
+import { runDecision } from '../decision.js'
 import { callHookTool, whenMcpServerReady } from '../mcp/manager.js'
 import { providerFetch } from '../provider-fetch.js'
 import { currentSettings } from '../settings-store.js'
@@ -29,7 +37,7 @@ import { windowsShellConfig } from '../tools/bash-windows.js'
 import { toolLimits } from '../tools/index.js'
 import { killProcessTree } from '../workspace/process-tree.js'
 import { workspaceBackend } from '../workspace/registry.js'
-import { hookModel } from './model.js'
+import { hookModel, hookPromptTarget } from './model.js'
 
 type RunContext = {
   signal: AbortSignal
@@ -775,8 +783,9 @@ const collectModelText = async (
   sessionId: string,
   cwd: string,
   connectionId: ConnectionId = localConnectionId,
+  modelOverride?: string,
 ): Promise<{ text: string; requests: ChatUsageRequest[] }> => {
-  const { models, model, provider } = await hookModel()
+  const { models, model, provider } = await hookModel(modelOverride)
 
   if (tools) {
     const roots = [{ label: 'workspace', path: cwd, connectionId }]
@@ -845,6 +854,93 @@ const collectModelText = async (
   return { text: text.trim(), requests: request ? [request] : [] }
 }
 
+const permissionHookEvents: ReadonlySet<HookEvent> = new Set(['PreToolUse', 'PermissionRequest'])
+
+const evaluateDecisionHook = async (
+  input: HookInput,
+  handler: Extract<HookResult['handler'], { type: 'prompt' | 'agent' }>,
+  target: Extract<Awaited<ReturnType<typeof hookPromptTarget>>, { kind: 'decision' }>,
+  sessionId: string,
+  signal: AbortSignal,
+): Promise<{ output: HookOutput; request?: ChatUsageRequest }> => {
+  const isPermission = permissionHookEvents.has(input.hook_event_name)
+  const context: ClassifierContext = {
+    state: JSON.parse(JSON.stringify(input)) as JsonObject,
+    questions: isPermission
+      ? {
+          decision: {
+            type: 'choice',
+            instructions: handler.prompt,
+            criteria: {
+              allow: 'Allow the action to proceed.',
+              deny: 'Block and reject the action.',
+              ask: 'Ask the user for confirmation.',
+            },
+          },
+        }
+      : {
+          allow: {
+            type: 'bool',
+            instructions: handler.prompt,
+            criteria: {
+              true: 'Allow / continue.',
+              false: 'Block / stop.',
+            },
+          },
+        },
+  }
+  const result = await runDecision(target.models, context, {
+    explicit: { providerId: target.provider.id, modelId: target.model.id },
+    sessionId,
+    signal,
+    headers: target.provider.headers,
+  })
+
+  if (isPermission) {
+    const answer = result.answers.decision
+
+    if (!answer || answer.type !== 'choice') {
+      throw new AppError('hooks.model.noDecision')
+    }
+
+    const permissionDecision =
+      answer.choice === 'allow' || answer.choice === 'deny' || answer.choice === 'ask'
+        ? answer.choice
+        : 'ask'
+    const reason = `Decision model (${target.model.id}) chose ${permissionDecision} (${(answer.confidence * 100).toFixed(1)}% confidence).`
+
+    return {
+      output: {
+        hookSpecificOutput: {
+          hookEventName: input.hook_event_name,
+          permissionDecision,
+          permissionDecisionReason: reason,
+        },
+      },
+      ...(result.request ? { request: result.request } : {}),
+    }
+  }
+
+  const answer = result.answers.allow
+
+  if (!answer || answer.type !== 'bool') {
+    throw new AppError('hooks.model.noDecision')
+  }
+
+  const allowed = answer.probability >= 0.5
+  const output: HookOutput = allowed
+    ? { continue: true }
+    : {
+        decision: 'block',
+        reason: `Decision model (${target.model.id}) blocked (p(allow)=${(answer.probability * 100).toFixed(1)}%).`,
+      }
+
+  return {
+    output,
+    ...(result.request ? { request: result.request } : {}),
+  }
+}
+
 const runModelHandler = async (
   input: HookInput,
   handler: Extract<HookResult['handler'], { type: 'prompt' | 'agent' }>,
@@ -857,6 +953,23 @@ const runModelHandler = async (
   const signal = handlerSignal(ctx, timeoutMs)
 
   try {
+    if (handler.type === 'prompt') {
+      const target = await hookPromptTarget(handler.model)
+
+      if (target.kind === 'decision') {
+        const { output, request } = await evaluateDecisionHook(input, handler, target, id, signal)
+
+        if (ctx.sessionId && request) {
+          addSessionUsage(ctx.sessionId, request)
+        }
+
+        return resultOf(id, source, handler, 'ok', startedAt, {
+          stdout: capOutput(JSON.stringify(output)).text,
+          output,
+        })
+      }
+    }
+
     const hookConnectionId = ctx.connectionId ?? localConnectionId
     const hookCwd = isLocalConnectionId(hookConnectionId) ? (ctx.spawnCwd ?? ctx.cwd) : ctx.cwd
     const { text, requests } = await collectModelText(
@@ -866,6 +979,7 @@ const runModelHandler = async (
       id,
       hookCwd,
       hookConnectionId,
+      handler.model,
     )
 
     // Billed before the decision is parsed: a malformed answer was paid for too

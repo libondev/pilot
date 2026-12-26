@@ -6,6 +6,7 @@ import { backgroundModule } from './background.js'
 import { browserModule } from './browser.js'
 import { builtinModules } from './builtins.js'
 import { codemodeModule } from './codemode.js'
+import { decisionModule } from './decision.js'
 import { exploreModule } from './explore.js'
 import { findModule } from './find.js'
 import { generateImageModule } from './generate-image.js'
@@ -39,6 +40,7 @@ const builtinToolModules: readonly ToolModule[] = [
   advisorModule,
   readSessionModule,
   generateImageModule,
+  decisionModule,
 ]
 
 export const toolModules = (): readonly ToolModule[] => [...builtinToolModules, ...mcpToolModules()]

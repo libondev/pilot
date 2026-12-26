@@ -14,6 +14,7 @@ export const providerPresets: ProviderPreset[] = [
     protocol: 'openai-responses',
     auth: 'api-key',
     imageApi: 'openai-images',
+    decisionApi: 'openai-decisions',
   },
   {
     id: 'anthropic',
@@ -29,6 +30,7 @@ export const providerPresets: ProviderPreset[] = [
     protocol: 'google-generative-ai',
     auth: 'api-key',
     imageApi: 'google-images',
+    decisionApi: 'google-decisions',
   },
   {
     id: 'deepseek',

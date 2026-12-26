@@ -1,5 +1,6 @@
 import type { ChatEffortLevel, ChatModelRef, ChatThinkingLevel } from '../chat/chat.js'
 import type {
+  ModelDecisionApi,
   ModelDefinition,
   ModelImageApi,
   ModelProvider,
@@ -7,9 +8,12 @@ import type {
 } from './model-provider-schema.js'
 import type {
   Api,
+  ClassifierApi,
+  ClassifierModel,
   ImageModel,
   Model,
   Models,
+  ProviderClassifier,
   ProviderHeaders,
   ProviderStreams,
   ThinkingLevel,
@@ -17,15 +21,22 @@ import type {
 } from '@earendil-works/pi-ai'
 import { createModels, createProvider, mergeHeaders } from '@earendil-works/pi-ai'
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy'
+import { cloudflareWorkersAISystemOneApi } from '@earendil-works/pi-ai/api/cloudflare-workers-ai-system-one.lazy'
 import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generative-ai.lazy'
+import { llamaCppClassifyApi } from '@earendil-works/pi-ai/api/llama-cpp-classify.lazy'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
+import { openAIDecisionsApi } from '@earendil-works/pi-ai/api/openai-decisions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
+import { piDecisionApi } from '@earendil-works/pi-ai/api/pi-decision.lazy'
+import { typesafeSystemOneApi } from '@earendil-works/pi-ai/api/typesafe-system-one.lazy'
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models'
 import { clampEffortLevel } from '../chat/chat.js'
 import { omitUndefined } from '../core/guards.js'
+import { googleDecisionsApi } from './google-decisions.js'
 import { createImageApiProviders } from './image-apis.js'
 import { spellingOf, zeroModelCost } from './model-catalog.js'
 import {
+  defaultDecisionApiFor,
   defaultImageApiFor,
   defaultModelInput,
   isRequestModality,
@@ -244,6 +255,39 @@ const toImageModel = (
   return imageModel
 }
 
+const createClassifierApiProviders = (): Record<ModelDecisionApi, ProviderClassifier> => ({
+  'typesafe-system-one': typesafeSystemOneApi(),
+  'cloudflare-workers-ai-system-one': cloudflareWorkersAISystemOneApi(),
+  'llama-cpp-classify': llamaCppClassifyApi(),
+  'openai-decisions': openAIDecisionsApi(),
+  'google-decisions': googleDecisionsApi(),
+  'pi-decision': piDecisionApi(),
+})
+
+const classifierApiFor = (provider: ModelProvider, model: ModelDefinition): ClassifierApi =>
+  model.decisionApi ??
+  provider.decisionApi ??
+  defaultDecisionApiFor(provider.baseUrl, model.id, provider.protocol)
+
+const toClassifierModel = (
+  provider: ModelProvider,
+  model: ModelDefinition,
+): ClassifierModel<ClassifierApi> => {
+  const input = (model.modalities?.input ?? []).filter(isRequestModality)
+
+  return {
+    id: model.id,
+    name: model.name ?? model.id,
+    type: 'classifier',
+    api: classifierApiFor(provider, model),
+    provider: provider.id,
+    baseUrl: provider.baseUrl,
+    input: input.length > 0 ? input : [...defaultModelInput],
+    cost: model.cost ? { ...model.cost } : zeroModelCost,
+    contextWindow: modelLimitsOf(model).contextWindow,
+  }
+}
+
 export const modelRetryOptions = { maxRetries: 5 } as const
 export const providerMaxAttempts = modelRetryOptions.maxRetries + 1
 
@@ -266,9 +310,9 @@ export const createModelRuntime = (
 
     const chatModels = provider.models.filter((model) => modelHasRole(model, 'chat'))
     const imageModels = provider.models.filter((model) => modelHasRole(model, 'image'))
+    const decisionModels = provider.models.filter((model) => modelHasRole(model, 'decision'))
 
-    // A provider carrying only roles this runtime does not register (e.g. decision) has nothing to add
-    if (chatModels.length === 0 && imageModels.length === 0) {
+    if (chatModels.length === 0 && imageModels.length === 0 && decisionModels.length === 0) {
       continue
     }
 
@@ -296,9 +340,11 @@ export const createModelRuntime = (
         },
         api: chatModels.length > 0 ? config.streams() : undefined,
         images: imageModels.length > 0 ? createImageApiProviders() : undefined,
+        classifiers: decisionModels.length > 0 ? createClassifierApiProviders() : undefined,
         models: [
           ...chatModels.map((model) => toPiModel(provider, model)),
           ...imageModels.map((model) => toImageModel(provider, model)),
+          ...decisionModels.map((model) => toClassifierModel(provider, model)),
         ],
       }),
     )

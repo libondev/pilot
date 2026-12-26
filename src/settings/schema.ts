@@ -233,6 +233,8 @@ export const settings = {
   toolsAdvisorEffort: define(settingsKeys.tools.advisorEffort, sideEffortCodec, ''),
   // The model generate_image draws with; empty leaves the tool reporting that no model is set
   toolsImageModel: define(settingsKeys.tools.imageModel, z.string().max(200), ''),
+  // The model of the decision tool; empty falls back to the first decision model on offer
+  toolsDecisionModel: define(settingsKeys.tools.decisionModel, z.string().max(200), ''),
   // How many of the newest turns the advisor reads; one turn is one user message with its reply
   toolsAdvisorTurns: define(
     settingsKeys.tools.advisorTurns,

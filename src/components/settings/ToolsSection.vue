@@ -359,13 +359,30 @@ const imageModelValue = computed(() =>
     : '',
 )
 
+const decisionModelOptions = computed(() => [
+  { value: '', label: t('settings.tools.decisionModel.auto') },
+  ...(chatCatalog.value.decisionModels ?? [])
+    .filter((model) => model.available)
+    .map((model) => ({
+      value: modelValueOf(model),
+      label: `${model.providerName}/${model.modelName}`,
+    })),
+])
+
+const decisionModelValue = computed(() =>
+  decisionModelOptions.value.some((option) => option.value === appSettings.value.toolsDecisionModel)
+    ? appSettings.value.toolsDecisionModel
+    : '',
+)
+
 const setModelSetting = (
   key:
     | 'toolsTitleModel'
     | 'toolsSuggestionModel'
     | 'toolsSubagentModel'
     | 'toolsAdvisorModel'
-    | 'toolsImageModel',
+    | 'toolsImageModel'
+    | 'toolsDecisionModel',
   value: unknown,
 ) => {
   if (typeof value === 'string') {
@@ -576,6 +593,23 @@ const revoke = (rule: ApprovalRule) => {
               :options="imageModelOptions"
               :aria-labelledby="labelId"
               @update:model-value="(value) => setModelSetting('toolsImageModel', value)"
+            />
+          </template>
+        </SettingRow>
+
+        <SettingRow
+          :label="t('settings.tools.decisionModel.label')"
+          :hint="t('settings.tools.decisionModel.hint')"
+        >
+          <template #default="{ labelId }">
+            <PSelect
+              class="w-40"
+              filterable
+              position="bottom-end"
+              :model-value="decisionModelValue"
+              :options="decisionModelOptions"
+              :aria-labelledby="labelId"
+              @update:model-value="(value) => setModelSetting('toolsDecisionModel', value)"
             />
           </template>
         </SettingRow>

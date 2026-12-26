@@ -10,19 +10,22 @@ import {
   isCatalogPayload,
   lookupCatalogEntry,
 } from '../../shared/providers/model-catalog.js'
+import { isModelProviderProtocol } from '../../shared/providers/model-provider-schema.js'
 import { dataPath, readJson, writeTextAtomically } from '../../shared/storage/json-file.js'
 import { logInfo, logWarn } from './log.js'
 
-const catalogUrl = 'https://models.dev/api.json'
+// `?type=all` includes decision and image models omitted from the default chat-only feed.
+const catalogUrl = 'https://models.dev/api.json?type=all'
+const catalogCacheVersion = 2
 const requestTimeoutMs = 120_000
 /** Prevents repeated requests when users enter local/custom models absent from models.dev. */
 const refreshCooldownMs = 15 * 60 * 1000
 /** Caps how long a cache-miss lookup waits for a refresh before returning fallback data. */
-const missWaitMs = 3_000
+const missWaitMs = 8_000
 
 const catalogFile = () => dataPath('cache/model-catalog.json')
 
-type CatalogCache = { etag?: string; payload: ModelCatalogPayload }
+type CatalogCache = { version: number; etag?: string; payload: ModelCatalogPayload }
 export type RefreshOutcome = 'updated' | 'unchanged' | 'failed'
 
 let cache: CatalogCache | undefined
@@ -57,7 +60,7 @@ const readCache = () => {
     cacheLoaded = true
     try {
       const stored = readJson<CatalogCache>(catalogFile())
-      if (stored && isCatalogPayload(stored.payload)) {
+      if (stored && stored.version === catalogCacheVersion && isCatalogPayload(stored.payload)) {
         cache = stored
       }
     } catch (error) {
@@ -101,7 +104,7 @@ const check = async (): Promise<RefreshOutcome> => {
       return 'failed'
     }
     const etag = response.headers.get('etag')
-    const next: CatalogCache = { ...(etag ? { etag } : {}), payload }
+    const next: CatalogCache = { version: catalogCacheVersion, ...(etag ? { etag } : {}), payload }
     writeTextAtomically(catalogFile(), JSON.stringify(next))
     cache = next
     cacheLoaded = true
@@ -206,10 +209,11 @@ export const parseCatalogLookupRequest = (value: unknown): ModelCatalogLookupReq
   const rawHints = isRecord(value.hints) ? value.hints : undefined
   const providerId = typeof rawHints?.providerId === 'string' ? rawHints.providerId : undefined
   const baseUrl = typeof rawHints?.baseUrl === 'string' ? rawHints.baseUrl : undefined
+  const protocol = isModelProviderProtocol(rawHints?.protocol) ? rawHints.protocol : undefined
 
   return {
     ids,
-    hints: providerId || baseUrl ? { providerId, baseUrl } : undefined,
+    hints: providerId || baseUrl || protocol ? { providerId, baseUrl, protocol } : undefined,
     refreshOnMiss: value.refreshOnMiss === true,
   }
 }

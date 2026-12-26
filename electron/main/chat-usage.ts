@@ -221,11 +221,18 @@ export const usageOverview = async (
     }
   }
 
+  const providersById = new Map(providers.map((provider) => [provider.id, provider] as const))
+
   await Promise.all(
     Array.from(missing, async ([key, model]) => {
+      const provider = providersById.get(model.providerId)
       const [entry] = await lookupCatalogModels({
         ids: [model.modelId],
-        hints: { providerId: model.providerId },
+        hints: {
+          providerId: model.providerId,
+          baseUrl: provider?.baseUrl,
+          protocol: provider?.protocol,
+        },
       })
       if (entry?.cost) {
         rates.set(key, entry.cost)

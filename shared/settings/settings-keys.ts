@@ -77,6 +77,8 @@ export const settingsKeys = {
     advisorEffort: 'tools.advisorEffort',
     // The model generate_image draws with; empty draws with the first image model on offer
     imageModel: 'tools.imageModel',
+    // The model of the decision tool; empty uses the first decision model on offer
+    decisionModel: 'tools.decisionModel',
     advisorTurns: 'tools.advisorTurns',
     webSearchProvider: 'tools.webSearchProvider',
     webFetchProvider: 'tools.webFetchProvider',

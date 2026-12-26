@@ -16,6 +16,7 @@ import { describeValue, isRecord, omitUndefined } from '../core/guards.js'
 import { isCredentialId } from '../credentials/credentials.js'
 import { dataPath, patchJsonFile, readJson } from '../storage/json-file.js'
 import {
+  isModelDecisionApi,
   isModelImageApi,
   isModelProviderAuth,
   isModelProviderProtocol,
@@ -203,9 +204,9 @@ const modelSchema: z.ZodType<ModelDefinition> = z.unknown().transform((v) => {
 
   // The default chat-only shape stays implicit; only extra roles need storing.
   const storedRoles = roles.some((role) => role !== 'chat') ? roles : undefined
-  const usesTokenLimits = (roles.length > 0 ? roles : ['chat']).some(
-    (role) => role === 'chat' || role === 'decision',
-  )
+  const effectiveRoles = roles.length > 0 ? roles : (['chat'] as const)
+  const usesContextWindow = effectiveRoles.some((role) => role === 'chat' || role === 'decision')
+  const usesMaxTokens = effectiveRoles.includes('chat')
 
   const levels: ChatThinkingLevel[] = []
 
@@ -233,10 +234,11 @@ const modelSchema: z.ZodType<ModelDefinition> = z.unknown().transform((v) => {
     name: name || undefined,
     roles: storedRoles,
     imageApi: isModelImageApi(r.imageApi) ? r.imageApi : undefined,
-    contextWindow: usesTokenLimits
+    decisionApi: isModelDecisionApi(r.decisionApi) ? r.decisionApi : undefined,
+    contextWindow: usesContextWindow
       ? positiveIntSchema('models.model.contextWindowInvalid').parse(r.contextWindow)
       : undefined,
-    maxTokens: usesTokenLimits
+    maxTokens: usesMaxTokens
       ? positiveIntSchema('models.model.maxTokensInvalid').parse(r.maxTokens)
       : undefined,
     cost: costRatesSchema.parse(r.cost),
@@ -378,6 +380,10 @@ const providerSchema: z.ZodType<ModelProviderConfig> = z.unknown().transform((v)
     fail('models.provider.imageApiUnknown', { api: describeValue(r.imageApi) })
   }
 
+  if (r.decisionApi !== undefined && !isModelDecisionApi(r.decisionApi)) {
+    fail('models.provider.decisionApiUnknown', { api: describeValue(r.decisionApi) })
+  }
+
   if (r.disabled !== undefined && typeof r.disabled !== 'boolean') {
     fail('models.provider.disabledInvalid')
   }
@@ -393,6 +399,7 @@ const providerSchema: z.ZodType<ModelProviderConfig> = z.unknown().transform((v)
     auth,
     models: modelsSchema.parse(r.models),
     imageApi: r.imageApi as ModelProviderConfig['imageApi'],
+    decisionApi: r.decisionApi as ModelProviderConfig['decisionApi'],
     headers: headersSchema.parse(r.headers),
     website: websiteSchema.parse(r.website),
     credentialId: r.credentialId as string | undefined,
