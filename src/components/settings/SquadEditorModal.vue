@@ -371,7 +371,7 @@ const remove = async () => {
       <PAlert v-if="workspaceMissing" :text="t('settings.agents.target.workspaceMissing')" />
 
       <div class="grid gap-3 sm:grid-cols-2">
-        <PFormItem v-if="writable" label-class="text-xs font-medium">
+        <PFormItem label-class="text-xs font-medium">
           <template #label>
             <span class="flex items-center gap-1">
               {{ t('settings.squads.members.label') }}
@@ -387,17 +387,10 @@ const remove = async () => {
             filterable
             class="w-full"
             :options="addableAgents"
+            content-class="w-(--popover-trigger-width)"
             :placeholder="t('settings.squads.members.addPlaceholder')"
           />
         </PFormItem>
-
-        <span v-else class="flex items-center gap-1 self-start text-xs font-medium">
-          {{ t('settings.squads.members.label') }}
-          <InfoHint
-            :label="t('settings.squads.members.label')"
-            :text="t('settings.squads.members.hint')"
-          />
-        </span>
 
         <PFormItem label-class="text-xs font-medium">
           <template #label>
@@ -414,6 +407,7 @@ const remove = async () => {
             class="w-full"
             :model-value="draft.leaderId ?? ''"
             :options="leaderOptions"
+            content-class="w-(--popover-trigger-width)"
             @update:model-value="setLeader"
           />
         </PFormItem>
