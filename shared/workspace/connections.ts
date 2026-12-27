@@ -6,7 +6,6 @@
 
 export const localConnectionId = 'local'
 
-export type ConnectionKind = 'local' | 'wsl' | 'ssh'
 export type ConnectionId = string
 
 export type LocalConnection = {
@@ -168,10 +167,6 @@ export type PathContext = {
   remote: boolean
   home: string | null
 }
-
-export const workspaceLocationOf = (
-  root: Pick<WorkspaceRoot, 'connectionId' | 'path'>,
-): WorkspaceLocation => ({ connectionId: root.connectionId, path: root.path })
 
 export const sameWorkspaceLocation = (
   left: Pick<WorkspaceLocation, 'connectionId' | 'path'>,

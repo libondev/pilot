@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ChatPart, ChatPicture } from '../../../shared/chat/chat.js'
 import { computed } from 'vue'
-import { useChatSessionContext } from '../../contexts/chat-session.js'
+import { useChatTranscript } from '../../contexts/chat-transcript.js'
 import ChatImageGallery from './ChatImageGallery.vue'
 import ChatPartRow from './ChatPartRow.vue'
 import ChatStepBatch from './ChatStepBatch.vue'
@@ -16,24 +16,31 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-const chat = useChatSessionContext()
+const transcript = useChatTranscript()
 
 const isShown = (part: ChatPart) =>
   part.type === 'text'
     ? part.text.trim().length > 0
-    : part.type !== 'tools' && part.type !== 'suggestions' && part.type !== 'changes'
+    : !['tools', 'suggestions', 'changes', 'prompt'].includes(part.type)
 
 const shown = computed(() => (props.parts ?? []).filter(isShown))
 
 // Only the trailing part can still be growing, and only while the run is in flight
 const liveId = computed(() => (props.streaming ? (shown.value.at(-1)?.id ?? '') : ''))
 
+// A card restored after a restart stands over its call even though no run is streaming
+const approvalOf = computed(() => {
+  const pending = transcript.approval.value
+
+  return pending && (props.streaming || pending.restored === true) ? pending : undefined
+})
+
 // What the reply is made of and how it is grouped are rules of their own, in part-rules.ts; each
 // block also carries its pictures, drawn beside it rather than inside the fold.
 const blocks = computed(() =>
   groupParts(shown.value, {
     liveId: liveId.value,
-    approval: props.streaming ? chat.approval.value : undefined,
+    approval: approvalOf.value,
     streaming: props.streaming,
   }).map((block) => {
     if (block.kind === 'gallery') {
@@ -101,6 +108,6 @@ const galleryProps = (entries: readonly PartEntry[]) => {
       </template>
     </template>
 
-    <PSources v-if="sources.length" variant="simple" :expand="false" :data="sources" />
+    <PSources v-if="sources.length" variant="simple" :expand="false" :data="sources" unmount />
   </div>
 </template>

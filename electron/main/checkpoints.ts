@@ -2,6 +2,7 @@ import type { ChatFileChange } from '../../shared/chat/chat.js'
 import type { CheckpointFile, CheckpointEntry } from '../../shared/chat/checkpoints.js'
 import type { ConnectionId, WorkspaceLocation } from '../../shared/workspace/connections.js'
 import type { ResolvedPath } from './tools/paths.js'
+import type { WorkspaceBackend } from './workspace/types.js'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
@@ -23,6 +24,7 @@ import { messageOf } from '../../shared/core/guards.js'
 import { dataDir } from '../../shared/storage/json-file.js'
 import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
 import { logError } from './log.js'
+import { resolveExistingPath } from './tools/path-spelling.js'
 import { RemoteError } from './workspace/protocol.js'
 import { workspaceBackend } from './workspace/registry.js'
 
@@ -238,6 +240,18 @@ export const openTurn = (sessionId: string): Turn | null => {
   return row ? { sessionId, seq: row.seq, files: new Map(), touched: new Map() } : null
 }
 
+export const safeBackendOf = (connectionId: ConnectionId): WorkspaceBackend | null => {
+  if (isLocalConnectionId(connectionId)) {
+    return null
+  }
+
+  try {
+    return workspaceBackend(connectionId)
+  } catch {
+    return null
+  }
+}
+
 /**
  * Called before a tool runs; only the first touch of a path this turn, since the earliest content is
  * what a rollback has to restore.
@@ -253,7 +267,7 @@ export const captureBefore = async (
   }
 
   try {
-    await rememberBefore(turn, args, resolvePath)
+    await rememberBefore(turn, tool, args, resolvePath)
   } catch (error) {
     // A snapshot is a convenience: losing one must never be the reason an edit does not run
     logError('chat', 'failed to capture a file for /rewind', error)
@@ -262,6 +276,7 @@ export const captureBefore = async (
 
 const rememberBefore = async (
   turn: Turn,
+  tool: 'write' | 'edit',
   args: unknown,
   resolvePath: (path: string) => ResolvedPath,
 ) => {
@@ -271,7 +286,17 @@ const rememberBefore = async (
     return
   }
 
-  const resolved = resolvePath(raw.path)
+  const initial = resolvePath(raw.path)
+  const initialLocation = initial.location ?? {
+    connectionId: localConnectionId,
+    path: initial.path,
+  }
+  const resolved =
+    tool === 'edit'
+      ? await resolveExistingPath(raw.path, resolvePath, {
+          backend: safeBackendOf(initialLocation.connectionId),
+        })
+      : initial
   const location = resolved.location ?? {
     connectionId: localConnectionId,
     path: resolved.path,

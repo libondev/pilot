@@ -465,4 +465,40 @@ describe('pilot file tools', () => {
     expect(write.description).toContain('BOM')
     expect(write.description).toContain('CRLF')
   })
+
+  it('converts BMP files to PNG and omits corrupt PNG images on read', async () => {
+    const bmpPath = join(dir, 'sample.bmp')
+    const rowSize = 8
+    const bmp = Buffer.alloc(54 + rowSize * 2)
+    bmp.write('BM', 0, 'ascii')
+    bmp.writeUInt32LE(bmp.length, 2)
+    bmp.writeUInt32LE(54, 10)
+    bmp.writeUInt32LE(40, 14)
+    bmp.writeInt32LE(2, 18)
+    bmp.writeInt32LE(2, 22)
+    bmp.writeUInt16LE(1, 26)
+    bmp.writeUInt16LE(24, 28)
+    writeFileSync(bmpPath, bmp)
+
+    const read = createPilotReadTool(dir)
+    const bmpResult = await read.execute('call-bmp', { path: bmpPath })
+    const imageBlock = bmpResult.content.find((block) => block.type === 'image')
+
+    expect(imageBlock).toMatchObject({ type: 'image', mimeType: 'image/png' })
+    expect(bmpResult.structuredContent).toMatchObject({ type: 'image', mimeType: 'image/png' })
+    expect(textOf(bmpResult)).toContain('Converted from image/bmp to image/png.')
+
+    const corruptPath = join(dir, 'broken.png')
+    writeFileSync(
+      corruptPath,
+      Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00,
+      ]),
+    )
+
+    const corruptResult = await read.execute('call-corrupt', { path: corruptPath })
+    expect(corruptResult.content.some((block) => block.type === 'image')).toBe(false)
+    expect(textOf(corruptResult)).toContain('cannot be prepared for the model')
+  })
 })

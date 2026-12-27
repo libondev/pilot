@@ -10,6 +10,7 @@ import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import type { ConnectionId } from '../../shared/workspace/connections.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { ipcMain } from 'electron'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, posix, sep } from 'node:path'
@@ -24,16 +25,18 @@ import {
   parseSettingsWorkspaces,
   settingsWorkspaceRoots,
 } from '../../shared/settings/workspaces.js'
-import { isLocalConnectionId } from '../../shared/workspace/connections.js'
+import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
 import { pickMarkdownSources } from './dialogs.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { pathSourceEntries } from './path-sources.js'
+import { onPromptInputsInvalidated } from './prompt-invalidation.js'
 import { currentSettings } from './settings-store.js'
 import { writeSettings } from './settings-write.js'
 import { normalizeConnectionPath } from './workspace/locations.js'
 import {
   isMissingFsError,
   locationOfPathInContainers,
+  probeGateSignature,
   readLocationText,
 } from './workspace/locations.js'
 import { workspaceBackend } from './workspace/registry.js'
@@ -47,6 +50,7 @@ export type InstructionFile = {
   path: string
   content: string
   scope: 'user' | 'workspace'
+  connectionId?: ConnectionId
 }
 
 /**
@@ -347,17 +351,7 @@ export const forgetInstructionAnnouncements = (sessionId: string) => {
  * Deduplicated by real path. Order is the user's list first, then each root's chain weakest to
  * strongest, so a workspace file overrides a global rule by coming later in the prompt.
  */
-export const instructionFiles = async (
-  roots: readonly NamedRoot[],
-  agent?: Agent | null,
-  sessionId?: string,
-): Promise<InstructionFile[]> => {
-  // `isolated` is the agent's portable mode: the body is the whole instruction set, so nothing from the
-  // user's list or a workspace chain reaches the prompt
-  if (agent?.profile.instructionScope === 'isolated') {
-    return []
-  }
-
+const collectInstructions = async (roots: readonly NamedRoot[]): Promise<InstructionFile[]> => {
   const files: InstructionFile[] = []
   const seen = new Set<string>()
 
@@ -373,7 +367,7 @@ export const instructionFiles = async (
     }
 
     seen.add(path)
-    files.push({ path, content: file.content, scope })
+    files.push({ path, content: file.content, scope, connectionId })
   }
 
   for (const entry of instructionEntries()) {
@@ -398,37 +392,190 @@ export const instructionFiles = async (
     }
   }
 
-  if (sessionId) {
-    const announced = announcedInstructions.get(sessionId) ?? new Set<string>()
+  return files
+}
 
-    announcedInstructions.set(sessionId, announced)
+const announceInstructions = (
+  sessionId: string,
+  roots: readonly NamedRoot[],
+  files: readonly InstructionFile[],
+) => {
+  const announced = announcedInstructions.get(sessionId) ?? new Set<string>()
 
-    for (const file of files) {
-      if (announced.has(file.path)) {
-        continue
+  announcedInstructions.set(sessionId, announced)
+
+  for (const file of files) {
+    if (announced.has(file.path)) {
+      continue
+    }
+
+    announced.add(file.path)
+    emitHookEvent(
+      'InstructionsLoaded',
+      {
+        hook_event_name: 'InstructionsLoaded',
+        load_reason: 'session_start',
+        file_path: file.path,
+        scope: file.scope,
+      },
+      {
+        sessionId,
+        cwd: roots[0]?.path,
+        roots: roots.map((root) => root.path),
+        rootConnectionId: roots[0]?.connectionId,
+      },
+    )
+  }
+}
+
+type InstructionSnapshot = {
+  files: InstructionFile[]
+  fingerprint: string
+  /** What the gate looked at; an equal gate means the files it found are still the answer. */
+  signature: string
+}
+
+const snapshots = new Map<string, InstructionSnapshot>()
+
+onPromptInputsInvalidated(() => snapshots.clear())
+
+/** A workspace's snapshot is small; the cap keeps a long-lived process from collecting old roots. */
+const snapshotCap = 32
+
+const snapshotKeyOf = (roots: readonly NamedRoot[], entries: readonly { path: string }[]) =>
+  JSON.stringify([
+    roots.map((root) => [root.connectionId ?? '', root.path]),
+    entries.map((entry) => entry.path),
+  ])
+
+/**
+ * What a check stats: local roots are covered by their ancestor directories (a new or removed file
+ * moves a directory's mtime) plus every known file; remote roots are covered by probing every
+ * candidate path, which costs one round-trip however many ancestors there are.
+ */
+const gatePathsOf = (
+  roots: readonly NamedRoot[],
+  entries: readonly { path: string }[],
+  files: readonly InstructionFile[],
+): Map<ConnectionId, Set<string>> => {
+  const byConnection = new Map<ConnectionId, Set<string>>()
+  const add = (connectionId: ConnectionId, path: string) => {
+    let paths = byConnection.get(connectionId)
+
+    if (!paths) {
+      paths = new Set()
+      byConnection.set(connectionId, paths)
+    }
+
+    paths.add(path)
+  }
+
+  for (const entry of entries) {
+    add(localConnectionId, entry.path)
+  }
+
+  for (const file of files) {
+    add(file.connectionId ?? localConnectionId, file.path)
+  }
+
+  for (const root of roots) {
+    if (isLocalConnectionId(root.connectionId)) {
+      let current = root.path
+
+      for (;;) {
+        add(root.connectionId, current)
+
+        const parent = dirname(current)
+
+        if (parent === current) {
+          break
+        }
+
+        current = parent
       }
 
-      announced.add(file.path)
-      emitHookEvent(
-        'InstructionsLoaded',
-        {
-          hook_event_name: 'InstructionsLoaded',
-          load_reason: 'session_start',
-          file_path: file.path,
-          scope: file.scope,
-        },
-        {
-          sessionId,
-          cwd: roots[0]?.path,
-          roots: roots.map((root) => root.path),
-          rootConnectionId: roots[0]?.connectionId,
-        },
-      )
+      continue
+    }
+
+    let current = posix.normalize(root.path)
+
+    for (;;) {
+      for (const name of contextFileCandidates) {
+        add(root.connectionId, posix.join(current, name))
+      }
+
+      const parent = posix.dirname(current)
+
+      if (parent === current) {
+        break
+      }
+
+      current = parent
     }
   }
 
-  return files
+  return byConnection
 }
+
+const instructionsGate = (
+  roots: readonly NamedRoot[],
+  entries: readonly { path: string }[],
+  files: readonly InstructionFile[],
+) => probeGateSignature(gatePathsOf(roots, entries, files))
+
+const fingerprintOfFiles = (files: readonly InstructionFile[]) =>
+  createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 16)
+
+/**
+ * The instruction files plus a fingerprint of them. An unchanged tree costs only the gate probe, never
+ * a read or a directory walk.
+ */
+export const instructionsSnapshot = async (
+  roots: readonly NamedRoot[],
+  agent?: Agent | null,
+  sessionId?: string,
+): Promise<{ files: InstructionFile[]; fingerprint: string }> => {
+  // `isolated` is the agent's portable mode: the body is the whole instruction set, so nothing from the
+  // user's list or a workspace chain reaches the prompt
+  if (agent?.profile.instructionScope === 'isolated') {
+    return { files: [], fingerprint: fingerprintOfFiles([]) }
+  }
+
+  const entries = instructionEntries().filter((entry) => entry.enabled)
+  const key = snapshotKeyOf(roots, entries)
+  const cached = snapshots.get(key)
+  let snapshot: InstructionSnapshot | undefined
+
+  if (cached && (await instructionsGate(roots, entries, cached.files)) === cached.signature) {
+    snapshot = cached
+  } else {
+    const files = await collectInstructions(roots)
+
+    snapshot = {
+      files,
+      signature: await instructionsGate(roots, entries, files),
+      fingerprint: fingerprintOfFiles(files),
+    }
+
+    if (snapshots.size >= snapshotCap) {
+      snapshots.clear()
+    }
+
+    snapshots.set(key, snapshot)
+  }
+
+  if (sessionId) {
+    announceInstructions(sessionId, roots, snapshot.files)
+  }
+
+  return { files: snapshot.files, fingerprint: snapshot.fingerprint }
+}
+
+export const instructionFiles = async (
+  roots: readonly NamedRoot[],
+  agent?: Agent | null,
+  sessionId?: string,
+): Promise<InstructionFile[]> => (await instructionsSnapshot(roots, agent, sessionId)).files
 
 /**
  * One workspace's chain, weakest first. Dedup mirrors `instructionFiles`, so a file the user listed

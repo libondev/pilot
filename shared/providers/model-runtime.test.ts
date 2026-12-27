@@ -68,7 +68,7 @@ describe('createModelRuntime', () => {
     ])
   })
 
-  it('registers a decision-only model in neither list', () => {
+  it('registers a decision-only model as a classifier model', () => {
     const models = createModelRuntime(
       [provider([{ id: 'chooser', roles: ['decision'] }])],
       () => 'key',
@@ -76,6 +76,78 @@ describe('createModelRuntime', () => {
 
     expect(models.getModels('openrouter')).toEqual([])
     expect(models.getModelsOfType('image', 'openrouter')).toEqual([])
+    expect(models.getModelsOfType('classifier', 'openrouter')).toMatchObject([
+      {
+        id: 'chooser',
+        type: 'classifier',
+        api: 'typesafe-system-one',
+      },
+    ])
+  })
+
+  it('detects classifier APIs by host/model and registers mixed chat+decision models', () => {
+    const models = createModelRuntime(
+      [
+        {
+          ...provider([{ id: 'judge', roles: ['chat', 'decision'] }]),
+          id: 'typesafe',
+          baseUrl: 'https://api.typesafe.ai/v1',
+        },
+        {
+          ...provider([{ id: 'cf-judge', roles: ['decision'] }]),
+          id: 'cf',
+          baseUrl: 'https://api.cloudflare.com/client/v4/accounts/x/ai',
+        },
+      ],
+      () => 'key',
+    )
+
+    expect(models.getModels('typesafe').map((entry) => entry.id)).toEqual(['judge'])
+    expect(models.getModelsOfType('classifier', 'typesafe')).toMatchObject([
+      { id: 'judge', api: 'typesafe-system-one' },
+    ])
+    expect(models.getModelsOfType('classifier', 'cf')).toMatchObject([
+      { id: 'cf-judge', api: 'cloudflare-workers-ai-system-one' },
+    ])
+  })
+
+  it('resolves decisionApi from model, then provider, then host/model fallback', () => {
+    const models = createModelRuntime(
+      [
+        {
+          ...provider([
+            { id: 'from-provider', roles: ['decision'] },
+            { id: 'from-model', roles: ['decision'], decisionApi: 'llama-cpp-classify' },
+          ]),
+          id: 'custom',
+          baseUrl: 'https://decision.example/v1',
+          decisionApi: 'pi-decision',
+        },
+        {
+          ...provider([{ id: 'or-judge', roles: ['decision'] }]),
+          id: 'openrouter',
+          baseUrl: 'https://openrouter.ai/api/v1',
+        },
+        {
+          ...provider([{ id: 'gemini-decision-1', roles: ['decision'] }]),
+          id: 'google',
+          protocol: 'google-generative-ai',
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        },
+      ],
+      () => 'key',
+    )
+
+    expect(models.getModelOfType('classifier', 'custom', 'from-provider')?.api).toBe('pi-decision')
+    expect(models.getModelOfType('classifier', 'custom', 'from-model')?.api).toBe(
+      'llama-cpp-classify',
+    )
+    expect(models.getModelOfType('classifier', 'openrouter', 'or-judge')?.api).toBe(
+      'typesafe-system-one',
+    )
+    expect(models.getModelOfType('classifier', 'google', 'gemini-decision-1')?.api).toBe(
+      'google-decisions',
+    )
   })
 
   it('registers nothing for a provider that declares no model yet', () => {
@@ -466,7 +538,18 @@ describe('createModelRuntime', () => {
     )
 
   const compatOf = (models: ReturnType<typeof anthropicRuntime>, id: string) =>
-    (models.getModel('anthropic', id) as { compat?: { forceAdaptiveThinking?: boolean } })?.compat
+    (
+      models.getModel('anthropic', id) as {
+        compat?: {
+          forceAdaptiveThinking?: boolean
+          supportsMidConvoEffort?: boolean
+          supportsMidConvoSystemMessages?: boolean
+          supportsMidConvoToolChanges?: boolean
+          supportsStrictTools?: boolean
+          supportsTemperature?: boolean
+        }
+      }
+    )?.compat
 
   const offOf = (models: ReturnType<typeof anthropicRuntime>, id: string) =>
     (models.getModel('anthropic', id) as { thinkingLevelMap?: { off?: unknown } })?.thinkingLevelMap
@@ -481,6 +564,37 @@ describe('createModelRuntime', () => {
       compatOf(anthropicRuntime({ id: 'claude-opus-4-5' }), 'claude-opus-4-5')
         ?.forceAdaptiveThinking,
     ).toBeUndefined()
+  })
+
+  it('carries every compat flag the adapter’s table declares for the model', () => {
+    expect(compatOf(anthropicRuntime({ id: 'claude-opus-5-5' }), 'claude-opus-5-5')).toMatchObject({
+      forceAdaptiveThinking: true,
+      supportsTemperature: false,
+      supportsMidConvoEffort: true,
+      supportsMidConvoToolChanges: true,
+    })
+  })
+
+  it('reads the adapter’s table through a gateway-prefixed model id', () => {
+    const runtime = anthropicRuntime({ id: 'test/claude-sonnet-5-6' })
+
+    expect(compatOf(runtime, 'test/claude-sonnet-5-6')).toMatchObject({
+      forceAdaptiveThinking: true,
+      supportsTemperature: false,
+      supportsMidConvoEffort: true,
+      supportsMidConvoSystemMessages: true,
+      supportsMidConvoToolChanges: true,
+      supportsStrictTools: true,
+    })
+  })
+
+  it('matches the table across dots in a prefixed model id', () => {
+    const runtime = anthropicRuntime({ id: 'test/claude-opus-5.6' })
+
+    expect(compatOf(runtime, 'test/claude-opus-5.6')).toMatchObject({
+      forceAdaptiveThinking: true,
+      supportsMidConvoEffort: true,
+    })
   })
 
   it('refuses off for a release the table says refuses it', () => {

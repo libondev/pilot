@@ -109,7 +109,7 @@ const adoptHost = (sender: WebContents) => {
   host = window
 }
 
-export const liveContents = (tab: Tab) => {
+const liveContents = (tab: Tab) => {
   const contents = tab.window ? tab.window.webContents : tab.guest
 
   return contents && !contents.isDestroyed() ? contents : null
@@ -180,7 +180,7 @@ export const setBrowserBackdrop = (color: string) => {
   }
 }
 
-export const isPanelBackground = (tab: Tab) => !tab.window && (!panelVisible || selected !== tab.id)
+const isPanelBackground = (tab: Tab) => !tab.window && (!panelVisible || selected !== tab.id)
 
 export const withBackgroundFocus = async <T>(
   tab: Tab,

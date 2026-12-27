@@ -7,11 +7,12 @@ import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { Message, ToolCall } from '@earendil-works/pi-ai'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
+import { toolResultText } from '../../shared/chat/tool-result.js'
 import { sourcesOf } from '../../shared/chat/tool-sources.js'
 import { withNewPart, withToolOutput } from './chat-parts.js'
-import { capToolOutput, toolResultText } from './chat-prune.js'
-import { runLimited, toolConcurrency } from './chat-tools.js'
-import { askUserName } from './tools/ask-user.js'
+import { capToolOutput } from './chat-prune.js'
+import { runLimited } from './chat-tools.js'
+import { isConcurrencySafe } from './tools/types.js'
 
 export type ToolRoundDeps = {
   gate: CallGate
@@ -19,6 +20,11 @@ export type ToolRoundDeps = {
   nested: { takeHookContext: (parentId: string) => string | undefined }
   reply: Pick<ReplyWriter, 'parts' | 'commit' | 'flushNestedShows' | 'setParts'>
   record: (message: Message, images?: readonly string[]) => void
+  /**
+   * Marks the calls this batch is about to run. The transcript already carries their tool calls, so
+   * a crash leaves recovery a record of which ones had started.
+   */
+  recordIntents: (entries: readonly PlannedCall[]) => void
   /** The hook context every dispatch of this batch runs with. */
   hookCtx: () => DispatchContext
   dispatch: typeof import('./hooks/dispatch.js').dispatch
@@ -28,11 +34,39 @@ export type ToolRoundDeps = {
   pushHookContext: (text: string) => void
   /** Tools the model loaded mid-turn, owed a declaration after this batch's results. */
   takeDeclarations: () => AgentTool<any>[]
+  /** How many concurrency-safe calls may run at once in this reply. */
+  concurrency: number
 }
 
-export type ToolRound = {
+type ToolRound = {
   /** Clears and runs one model batch, writing its results into the transcript. */
-  run: (calls: readonly ToolCall[]) => Promise<void>
+  run: (calls: readonly ToolCall[]) => Promise<{ terminate: boolean }>
+}
+
+type ToolBatch = {
+  parallel: boolean
+  entries: PlannedCall[]
+}
+
+/**
+ * Consecutive concurrency-safe calls form one parallel batch; every other call is a barrier of its
+ * own, so a write in the middle of a reply cannot overlap a read or another write.
+ */
+const toolBatchesOf = (entries: readonly PlannedCall[]): ToolBatch[] => {
+  const batches: ToolBatch[] = []
+
+  for (const entry of entries) {
+    const parallel = isConcurrencySafe(entry.tool)
+    const last = batches.at(-1)
+
+    if (parallel && last?.parallel) {
+      last.entries.push(entry)
+    } else {
+      batches.push({ parallel, entries: [entry] })
+    }
+  }
+
+  return batches
 }
 
 export const createToolRound = (deps: ToolRoundDeps): ToolRound => {
@@ -43,18 +77,21 @@ export const createToolRound = (deps: ToolRoundDeps): ToolRound => {
       planned.push(await deps.gate.clear(call, { signal: deps.signal }))
     }
 
-    // A tool that asks the user runs after the batch: the session has one pause slot
     const ready = planned.filter((entry) => entry.tool && entry.output === undefined)
-    const asks = (entry: PlannedCall) => entry.call.name === askUserName
 
-    await runLimited(
-      ready.filter((entry) => !asks(entry)),
-      toolConcurrency,
-      (entry) => deps.gate.run(entry, { signal: deps.signal }),
-    )
+    deps.recordIntents(ready)
 
-    for (const entry of ready.filter(asks)) {
-      await deps.gate.run(entry, { signal: deps.signal })
+    for (const batch of toolBatchesOf(ready)) {
+      if (batch.parallel) {
+        await runLimited(batch.entries, deps.concurrency, (entry) =>
+          deps.gate.run(entry, { signal: deps.signal }),
+        )
+        continue
+      }
+
+      for (const entry of batch.entries) {
+        await deps.gate.run(entry, { signal: deps.signal })
+      }
     }
 
     // Results are recorded in call order, whatever order they finished in: a transcript only reads
@@ -154,6 +191,12 @@ export const createToolRound = (deps: ToolRoundDeps): ToolRound => {
 
       deps.reply.setParts(folded.parts)
     }
+
+    const terminate =
+      planned.length > 0 &&
+      planned.every((entry) => entry.terminate === true && entry.isError !== true)
+
+    return { terminate }
   }
 
   return { run }

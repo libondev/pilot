@@ -1,7 +1,6 @@
 import type { PilotWriteOperations } from './pilot-file-tools.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { EditOperations, ReadOperations } from '@earendil-works/pi-coding-agent'
-import { detectSupportedImageMimeTypeFromFile } from '@earendil-works/pi-coding-agent'
 import { constants } from 'node:fs'
 import {
   access as fsAccess,
@@ -10,10 +9,14 @@ import {
   readFile as fsReadFile,
   writeFile as fsWriteFile,
 } from 'node:fs/promises'
+import { isAbsolute, resolve } from 'node:path'
+import { localConnectionId } from '../../../shared/workspace/connections.js'
+import { withToolMutationQueue } from './file-mutation-queue.js'
 import {
   createPilotEditTool as createGuardedEditTool,
   createPilotReadTool as createGuardedReadTool,
   createPilotWriteTool as createGuardedWriteTool,
+  detectImageMime,
 } from './pilot-file-tools.js'
 
 export { appendToolNote } from './pilot-file-tools.js'
@@ -43,11 +46,26 @@ async function* readLocalFileChunks(path: string): AsyncIterable<Uint8Array> {
   }
 }
 
+const detectLocalImageMimeType = async (path: string): Promise<string | null> => {
+  const handle = await fsOpen(path, 'r')
+
+  try {
+    return await detectImageMime(async (bytes) => {
+      const buffer = Buffer.alloc(bytes)
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+
+      return buffer.subarray(0, bytesRead)
+    })
+  } finally {
+    await handle.close()
+  }
+}
+
 const localReadOperations: ReadOperations = {
   access: (path) => fsAccess(path, constants.R_OK),
   readFile: (path) => fsReadFile(path),
   createReadStream: (path) => readLocalFileChunks(path),
-  detectImageMimeType: detectSupportedImageMimeTypeFromFile,
+  detectImageMimeType: detectLocalImageMimeType,
 }
 
 const localEditOperations: EditOperations = {
@@ -64,11 +82,18 @@ const localWriteOperations: PilotWriteOperations = {
   writeFile: (path, content) => fsWriteFile(path, content, 'utf-8'),
 }
 
+const withLocalMutationQueue = (cwd: string, tool: AgentTool<any>): AgentTool<any> =>
+  withToolMutationQueue(tool, (rawPath) => ({
+    location: { connectionId: localConnectionId, path: resolve(cwd, rawPath) },
+  }))
+
 export const createPilotReadTool = (cwd: string): AgentTool<any> =>
-  createGuardedReadTool(cwd, localReadOperations)
+  createGuardedReadTool(cwd, localReadOperations, (path) =>
+    isAbsolute(path) ? path : resolve(cwd, path),
+  )
 
 export const createPilotEditTool = (cwd: string): AgentTool<any> =>
-  createGuardedEditTool(cwd, localEditOperations)
+  withLocalMutationQueue(cwd, createGuardedEditTool(cwd, localEditOperations))
 
 export const createPilotWriteTool = (cwd: string): AgentTool<any> =>
-  createGuardedWriteTool(cwd, localWriteOperations)
+  withLocalMutationQueue(cwd, createGuardedWriteTool(cwd, localWriteOperations))

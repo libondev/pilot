@@ -16,6 +16,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { closeChatDatabase } from '../../shared/chat/chat-db.js'
+import { pruneChatDrafts } from '../../shared/chat/chat-store.js'
 import { isRecord } from '../../shared/core/guards.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import {
@@ -30,6 +31,7 @@ import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { registerAgents } from './agents.js'
 import { registerBackground } from './background/ipc.js'
 import { stopAllBackground } from './background/registry.js'
+import { isHttpUrl } from './browser/cdp.js'
 import {
   disposeBrowser,
   guardBrowserWebview,
@@ -56,11 +58,13 @@ import { logError, logInfo, registerLogs } from './log.js'
 import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
 import { setModelCatalogClient } from './model-catalog.js'
 import { registerModelProviders } from './model-providers.js'
+import { codespacesWithActiveWork } from './quit-codespaces.js'
 import { currentSettings } from './settings-store.js'
 import { registerSettings } from './settings.js'
 import { disposeSkillSources } from './skill-remote.js'
 import { registerSkills } from './skills.js'
 import { registerSourceTrash } from './source-trash.js'
+import { registerSquads } from './squads.js'
 import { prepareToolPath } from './tool-path.js'
 import { registerTools } from './tools/index.js'
 import { warmProxyEnv } from './tools/proxy-env.js'
@@ -69,7 +73,7 @@ import { registerUpdates } from './updates.js'
 import { registerWorkspaceFiles } from './workspace-files.js'
 import { registerWorkspaceConnections } from './workspace/ipc.js'
 import { closeAllPortForwards } from './workspace/port-forward.js'
-import { runningCodespaceConnections, resetWorkspaceConnection } from './workspace/registry.js'
+import { resetWorkspaceConnection } from './workspace/registry.js'
 import { stopCodespace } from './workspace/transports/codespace.js'
 
 declare const __APP_ID__: string
@@ -170,6 +174,18 @@ installApplicationMenu()
 let contextMenuText: ContextMenuText = { cut: 'Cut', copy: 'Copy', paste: 'Paste' }
 
 let win: BrowserWindow | null = null
+let mcpStarted = false
+
+// Spawning stdio servers competes for the event loop with the window's first render, so it starts
+// once that frame is on screen.
+const startMcpOnce = () => {
+  if (mcpStarted) {
+    return
+  }
+
+  mcpStarted = true
+  setTimeout(startMcpServers, 0)
+}
 
 const preload = path.join(__dirname, '../preload/index.mjs')
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
@@ -202,13 +218,13 @@ app.on('web-contents-created', (_event, contents) => {
       return
     }
     event.preventDefault()
-    if (url.startsWith('https:')) {
+    if (isHttpUrl(url)) {
       void shell.openExternal(url)
     }
   })
 
   contents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https:')) {
+    if (isHttpUrl(url)) {
       void shell.openExternal(url)
     }
     return { action: 'deny' }
@@ -300,10 +316,11 @@ let trayOpening: Promise<void> | null = null
 // Overwritten by the renderer as soon as it knows the locale, which is long before a tray can exist
 let trayText: TrayText = { show: app.getName(), quit: 'Quit' }
 
-// Native dialog text for quitting while Codespaces are running; the renderer updates it with locale
+// Native dialog text for quitting while Codespaces still have work running; the renderer updates it with locale
 let quitPromptText: QuitPromptText = {
-  title: 'Codespaces are still running',
-  message: 'These Codespaces are still running: {names}',
+  title: 'Tasks are still running on these Codespaces',
+  message:
+    'These Codespaces still have sessions, background processes, or port forwards running: {names}',
   detail:
     'Stop them to avoid billing for running time. Stopping ends their running processes and keeps files. Keeping them running leaves them active and billed.',
   stop: 'Stop and quit',
@@ -395,7 +412,10 @@ async function createWindow() {
   const mainWindow = new BrowserWindow(options)
   win = mainWindow
 
-  mainWindow.once('ready-to-show', () => mainWindow.show())
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show()
+    startMcpOnce()
+  })
 
   // Captured before the window goes: a closed window must not keep a conversation marked as watched
   const windowId = mainWindow.webContents.id
@@ -521,7 +541,6 @@ ipcMain.on(ipcChannels.window.setContextMenuText, (_event, text: unknown) => {
 })
 
 void app.whenReady().then(async () => {
-  prepareToolPath()
   registerLogs()
   registerUpdates()
   logInfo('app', 'started', {
@@ -536,12 +555,12 @@ void app.whenReady().then(async () => {
   registerModelProviders()
   registerMcp()
   registerTools()
-  warmProxyEnv()
   registerBrowser({ host: () => win })
   registerAgentUi()
   registerInstructions()
   registerSkills()
   registerAgents()
+  registerSquads()
   registerCommands()
   registerSourceTrash()
   registerWorkspaceFiles()
@@ -554,13 +573,19 @@ void app.whenReady().then(async () => {
 
   await createWindow()
 
-  // Only once everything built in is up: spawning stdio servers competes for the same event loop, and
-  // a slow or broken server must never delay the window or a tool that ships with the app
-  setTimeout(startMcpServers, 0)
+  prepareToolPath()
+  warmProxyEnv()
 
-  // Snapshot retention: once the window is up, then every few hours, so a window left running for
-  // days cannot grow the snapshots past the cap
-  setTimeout(sweepSnapshots, 5000)
+  // Defer housekeeping past window paint so startup I/O never competes with the first frame.
+  setTimeout(() => {
+    sweepSnapshots()
+
+    try {
+      pruneChatDrafts()
+    } catch (error) {
+      logError('chat', 'failed to prune abandoned drafts', error)
+    }
+  }, 5000).unref()
   setInterval(sweepSnapshots, 6 * 60 * 60 * 1000).unref()
 
   // Names this app to models.dev; the catalog itself is pulled only when the provider form lists models
@@ -589,7 +614,6 @@ const startQuitCleanup = () => {
         {
           signal: new AbortController().signal,
           sessionId: '',
-          runId: '',
           cwd: process.cwd(),
           roots: [],
         },
@@ -661,7 +685,7 @@ app.on('before-quit', (event) => {
   quitStarting = true
 
   void (async () => {
-    const running = runningCodespaceConnections()
+    const running = codespacesWithActiveWork()
 
     if (running.length > 0) {
       const names = running.map((connection) => connection.name || connection.codespace).join(', ')

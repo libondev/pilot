@@ -1,7 +1,8 @@
-import { loadSkills, parseFrontmatter } from '@earendil-works/pi-coding-agent'
 import { readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
+import { parseFrontmatter } from './frontmatter.js'
+import { resolvedSkillsAsync } from './skill-sources.js'
 
 const root = process.cwd()
 const commandsDir = join(root, 'resources', 'builtin', 'commands')
@@ -16,12 +17,7 @@ const commandNames = readdirSync(commandsDir)
   .filter((name) => name.endsWith('.md'))
   .map((name) => name.slice(0, -'.md'.length))
 
-const loadedSkills = loadSkills({
-  cwd: root,
-  agentDir: join(root, '.agents'),
-  skillPaths: [skillsDir],
-  includeDefaults: false,
-})
+const loadedSkills = await resolvedSkillsAsync([[{ path: skillsDir }]])
 
 describe('builtin commands', () => {
   it('parses each file and gives it a name and a description', () => {
@@ -41,12 +37,11 @@ describe('builtin commands', () => {
 
 describe('builtin skills', () => {
   it('loads every SKILL.md with a valid name and description', () => {
-    expect(loadedSkills.diagnostics).toEqual([])
-    expect(loadedSkills.skills.map((skill) => skill.name)).toContain('customizations')
+    expect(loadedSkills.map((skill) => skill.name)).toContain('customizations')
 
-    for (const skill of loadedSkills.skills) {
+    for (const skill of loadedSkills) {
       expect(skill.name).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-      expect(skill.name).toBe(basename(dirname(skill.filePath)))
+      expect(skill.name).toBe(basename(dirname(skill.path)))
       expect(skill.description.trim()).not.toBe('')
     }
   })
@@ -76,7 +71,7 @@ describe('builtin translations', () => {
   it('names every builtin command and skill in both catalogs', () => {
     const en = catalogOf('en.json').chat.builtin
     const zh = catalogOf('zh-CN.json').chat.builtin
-    const names = [...commandNames, ...loadedSkills.skills.map((skill) => skill.name)]
+    const names = [...commandNames, ...loadedSkills.map((skill) => skill.name)]
 
     for (const name of names) {
       expect(en[name]).toBeTruthy()

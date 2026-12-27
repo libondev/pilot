@@ -1,3 +1,4 @@
+import type { ChatUsageRequest } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { Api, Model, Models } from '@earendil-works/pi-ai'
 import { contentText } from '@earendil-works/pi-ai'
@@ -9,6 +10,7 @@ import {
   modelRetryOptions,
   providerHeaderOverride,
 } from '../../shared/providers/model-runtime.js'
+import { usageRequestOf } from './chat-usage.js'
 import { logWarn } from './log.js'
 import { providerFetch } from './provider-fetch.js'
 
@@ -156,13 +158,14 @@ export const suggestChatTitle = async (input: {
   model: Model<Api>
   provider: ModelProvider
   signal?: AbortSignal
-}): Promise<string> => {
+}): Promise<{ title: string; requests: ChatUsageRequest[] }> => {
   const body = inputFor(input.prompt, input.reply)
   const retryBody = retryInputFor(input.prompt, input.reply) || body
   const limit = input.model.maxTokens
   const tokens = Math.min(input.model.reasoning ? thinkingTitleTokens : titleTokens, limit)
 
   const { model: requestModel, reasoning } = lowestThinkingRequest(input.model)
+  const requests: ChatUsageRequest[] = []
 
   const ask = async (systemPrompt: string, content: string, maxTokens: number) => {
     const timeout = new AbortController()
@@ -204,10 +207,16 @@ export const suggestChatTitle = async (input: {
         attempt === 0 ? body : retryBody,
         attemptTokens,
       )
+      const usageRequest = usageRequestOf(input.model, final.usage)
+
+      if (usageRequest) {
+        requests.push(usageRequest)
+      }
+
       const title = cleanTitle(contentText(final.content))
 
       if (title) {
-        return title
+        return { title, requests }
       }
 
       logWarn('chat', 'title generation returned no title', {
@@ -233,5 +242,5 @@ export const suggestChatTitle = async (input: {
   const source =
     isThinTitlePrompt(input.prompt) && input.reply ? input.reply : input.prompt || input.reply
 
-  return cleanTitle(titleFromPrompt(source ?? ''))
+  return { title: cleanTitle(titleFromPrompt(source ?? '')), requests }
 }

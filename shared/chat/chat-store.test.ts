@@ -15,40 +15,37 @@ setDataDirForTest(home)
 
 const { readDraftImages, writeDraftImages } = await import('./draft-images.js')
 const { chatDatabase, closeChatDatabase } = await import('./chat-db.js')
-const { chatHistoryPageChars, defaultChatContainerId } = await import('./chat.js')
+const { chatHistoryPageChars, chatHistoryPageRawChars, defaultChatContainerId } =
+  await import('./chat.js')
 const { switchReplyVariant } = await import('./chat-variant-store.js')
 const { updateSessionCompaction } = await import('./chat-compaction-store.js')
-const {
-  assertSessionIdle,
-  heartbeatInstance,
-  recoverInterruptedRuns,
-  registerInstance,
-  unregisterInstance,
-} = await import('./chat-lease.js')
+const { assertSessionIdle, recoverInterruptedRuns, registerInstance, unregisterInstance } =
+  await import('./chat-lease.js')
 const {
   addChatContainer,
-  clearSessionFrozenContext,
-  readSessionAgentTools,
-  readSessionSystemPrompt,
-  readSessionToolNames,
-  updateSessionAgentTools,
-  updateSessionSystemPrompt,
-  updateSessionToolNames,
   addChatContainerRoot,
   addMessageUsage,
+  addSessionUsage,
+  applyCodemodeStoreWrites,
   autoTitleChatSession,
   beginRegenerateRun,
   beginContinueRun,
   beginRun,
+  childSessionIdsOf,
+  deleteChatSession,
   duplicateSession,
   finishRun,
+  maxCodemodeStoreKeys,
+  maxCodemodeStoreValueBytes,
   pruneChatDrafts,
   listChatSessions,
+  listChildSessions,
   readChatDraft,
   readChatMessagesBefore,
   readChatSession,
   readChatSessionView,
   readChatToolCalls,
+  readCodemodeStore,
   listChatUsageRows,
   readMessageImage,
   readReplyTranscript,
@@ -192,6 +189,36 @@ it('keeps enough messages in a page when folded tool output is large', () => {
   expect(view?.history.hasEarlier).toBe(false)
 })
 
+it('caps pages by raw payload size while keeping history entries and paging cleanly', () => {
+  const { id } = usageSession({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 })
+  const insert = chatDatabase().prepare(
+    `insert into messages (id, session_id, seq, role, created_at, parts)
+     values (?, ?, ?, 'assistant', ?, ?)`,
+  )
+  const outputSize = Math.floor(chatHistoryPageRawChars / 2) + 10_000
+  const heavy = JSON.stringify([
+    { id: 't', type: 'text', text: 'ok' },
+    { id: 'o', type: 'tool', name: 'bash', input: '{}', output: 'x'.repeat(outputSize) },
+  ])
+
+  for (const seq of [3, 4, 5]) {
+    insert.run(randomUUID(), id, seq, new Date().toISOString(), heavy)
+  }
+
+  const view = readChatSessionView(id)
+  expect(view?.history.entries.map((entry) => entry.seq)).toEqual([1, 2, 3, 4, 5])
+  expect(view?.history.hasEarlier).toBe(true)
+  expect(view?.session.messages.map((message) => message.seq)).toEqual([5])
+
+  const before5 = readChatMessagesBefore(id, 5)
+  expect(before5.messages.map((message) => message.seq)).toEqual([4])
+  expect(before5.hasEarlier).toBe(true)
+
+  const before4 = readChatMessagesBefore(id, 4)
+  expect(before4.messages.map((message) => message.seq)).toEqual([1, 2, 3])
+  expect(before4.hasEarlier).toBe(false)
+})
+
 it('prices replies from their complete totals', () => {
   const usage = { input: 10, output: 5, cacheRead: 3, cacheWrite: 2, totalTokens: 20 }
   const current = usageSession({ ...usage, totals: { ...usage, input: 30 } })
@@ -248,6 +275,52 @@ it('counts every generated answer once across switches and excludes inherited ve
   regenerate(fork)
   expect(usageFor(fork).map((row) => row.values.input)).toEqual([10])
   expect(inputs()).toEqual([10, 100])
+})
+
+it('records session-level side usage separately from replies', () => {
+  const { id } = usageSession({
+    input: 10,
+    output: 5,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 15,
+  })
+  const usedAt = '2026-12-02T10:00:00.000Z'
+  const request = {
+    input: 40,
+    output: 8,
+    cacheRead: 2,
+    cacheWrite: 1,
+    totalTokens: 51,
+    model: { providerId: 'side', modelId: 'helper' },
+    usedAt,
+  }
+
+  expect(addSessionUsage(id, request)).toBe(true)
+  expect(addSessionUsage(randomUUID(), request)).toBe(false)
+
+  const session = readChatSession(id)
+
+  expect(session?.sideUsage).toEqual({
+    input: 40,
+    output: 8,
+    cacheRead: 2,
+    cacheWrite: 1,
+    requests: [request],
+  })
+  expect(usageFor(id).filter((row) => row.model.modelId === 'helper')).toEqual([
+    {
+      id,
+      containerId: defaultChatContainerId,
+      archived: false,
+      createdAt: session!.createdAt,
+      updatedAt: session!.updatedAt,
+      title: session!.title,
+      model: { providerId: 'side', modelId: 'helper' },
+      usedAt,
+      values: { input: 40, output: 8, cacheRead: 2, cacheWrite: 1 },
+    },
+  ])
 })
 
 it('bills only new requests when continuing or redrawing a copied reply', () => {
@@ -491,6 +564,30 @@ it('keeps workspace roots in the database and refuses to drop the last one', () 
   expect(() => removeChatContainerRoot(container.id, 0)).toThrow()
 })
 
+it('turns a folder container into a workspace when another folder joins it, and back', () => {
+  const folder = join(home, 'converted-one')
+  const container = addChatContainer({
+    kind: 'folder',
+    name: 'Converted',
+    roots: [{ id: 'one', connectionId: 'local', path: folder, name: null }],
+    file: null,
+  })
+
+  const added = addChatContainerRoot(container.id, {
+    id: 'two',
+    connectionId: 'local',
+    path: join(home, 'converted-two'),
+    name: null,
+  })
+
+  expect(added.kind).toBe('workspace')
+
+  const removed = removeChatContainerRoot(container.id, 1)
+
+  expect(removed.kind).toBe('folder')
+  expect(removed.roots.map((root) => root.path)).toEqual([folder])
+})
+
 it('refills the roots of a workspace file stored with none when it is imported again', () => {
   const file = join(home, 'reimport.code-workspace')
   const empty = addChatContainer({ kind: 'workspace', name: 'Reimport', roots: [], file })
@@ -543,27 +640,6 @@ it('lists the conversation with the latest activity first', () => {
   const ordered = listChatSessions().filter((session) => ids.has(session.id))
 
   expect(ordered.map((session) => session.id)).toEqual([active, newer, older])
-})
-
-it('clearSessionFrozenContext nulls every frozen column so the next run rebuilds', () => {
-  const id = start()
-
-  updateSessionSystemPrompt(id, 'frozen prompt', 'stamp-1')
-  updateSessionToolNames(id, ['read', 'bash'])
-  updateSessionAgentTools(id, {
-    modes: { bash: 'always' },
-    allow: ['read'],
-  })
-
-  expect(readSessionSystemPrompt(id)).toBe('frozen prompt')
-  expect(readSessionToolNames(id)).toEqual(['read', 'bash'])
-  expect(readSessionAgentTools(id)).not.toBeNull()
-
-  clearSessionFrozenContext(id)
-
-  expect(readSessionSystemPrompt(id)).toBeNull()
-  expect(readSessionToolNames(id)).toBeNull()
-  expect(readSessionAgentTools(id)).toBeNull()
 })
 
 it('keeps old attachments while a draft is active and prunes abandoned images', async () => {
@@ -674,6 +750,20 @@ it('recovers an open run whose owner has exited, stopped heartbeating, or was ne
   }
 })
 
+it('lets an interrupted reply be continued once its dead run is settled', () => {
+  const dead = randomUUID()
+  const { id, replyId } = startWith(dead)
+
+  expect(() => assertSessionIdle(id)).not.toThrow()
+  expect(replyRow(replyId)).toEqual({ finished: 1, interrupted: 1 })
+
+  const runId = randomUUID()
+  const continued = beginContinueRun({ sessionId: id, runId, owner })
+
+  expect(continued.replyId).toBe(replyId)
+  expect(leaseRow(runId)).toMatchObject({ owner, ended_at: null })
+})
+
 it('refuses a prompt, rollback or context refresh while another instance runs the session', () => {
   const live = randomUUID()
   const other = randomUUID()
@@ -697,7 +787,6 @@ it('refuses a prompt, rollback or context refresh while another instance runs th
     expect(
       errorOf(() => switchReplyVariant({ sessionId: id, messageId: replyId, direction: 1 })),
     ).toBeInstanceOf(AppError)
-    expect(errorOf(() => clearSessionFrozenContext(id))).toBeInstanceOf(AppError)
     expect(errorOf(() => assertSessionIdle(id))).toBeInstanceOf(AppError)
     expect(replyRow(replyId)).toEqual({ finished: 0, interrupted: 0 })
     expect(leaseRow(runId)).toEqual({ owner: live, ended_at: null })
@@ -824,4 +913,123 @@ it('refuses to mix connections in one workspace', () => {
       name: null,
     }),
   ).toThrow()
+})
+
+it('persists, forks, cascades, and bounds codemode_store entries', () => {
+  const id = randomUUID()
+  const forkId = randomUUID()
+
+  startSession({
+    id,
+    containerId: defaultChatContainerId,
+    model: { providerId: 'test', modelId: 'm' },
+    effort: 'off',
+    prompt: 'kv test',
+    runId: randomUUID(),
+    owner,
+    replyId: randomUUID(),
+  })
+
+  applyCodemodeStoreWrites(id, {
+    set: { files: ['a.ts', 'b.ts'], count: 2, temp: true },
+    delete: [],
+  })
+  expect(readCodemodeStore(id)).toEqual({ files: ['a.ts', 'b.ts'], count: 2, temp: true })
+
+  duplicateSession({ sourceId: id, newId: forkId })
+  expect(readCodemodeStore(forkId)).toEqual({ files: ['a.ts', 'b.ts'], count: 2, temp: true })
+
+  applyCodemodeStoreWrites(id, { set: { count: 3 }, delete: ['temp'] })
+  expect(readCodemodeStore(id)).toEqual({ files: ['a.ts', 'b.ts'], count: 3 })
+  expect(readCodemodeStore(forkId)).toEqual({ files: ['a.ts', 'b.ts'], count: 2, temp: true })
+
+  expect(() =>
+    applyCodemodeStoreWrites(id, {
+      set: { big: 'x'.repeat(maxCodemodeStoreValueBytes + 1) },
+      delete: [],
+    }),
+  ).toThrow(/exceeds/)
+
+  const tooMany: Record<string, number> = {}
+
+  for (let i = 0; i <= maxCodemodeStoreKeys; i += 1) {
+    tooMany[`k${i}`] = i
+  }
+
+  expect(() => applyCodemodeStoreWrites(id, { set: tooMany, delete: [] })).toThrow(/at most/)
+
+  deleteChatSession(id, owner)
+  expect(readCodemodeStore(id)).toEqual({})
+  deleteChatSession(forkId, owner)
+})
+
+it('stores child subagent sessions apart from the main list and cascades deletes', () => {
+  const parentId = randomUUID()
+  const childId = randomUUID()
+  const deadOwner = 'dead-subagent-owner'
+
+  startSession({
+    id: parentId,
+    containerId: defaultChatContainerId,
+    model: { providerId: 'test', modelId: 'm' },
+    effort: 'off',
+    prompt: 'parent task',
+    runId: randomUUID(),
+    owner,
+    replyId: randomUUID(),
+  })
+  startSession({
+    id: childId,
+    containerId: defaultChatContainerId,
+    agentId: 'explore',
+    squadId: 'dev-team',
+    parentSessionId: parentId,
+    parentToolCallId: 'call-delegate-1',
+    subagentName: 'Explore',
+    subagentRole: 'Search codebase',
+    title: '[Explore] inspect store',
+    systemPrompt: 'explore prompt',
+    toolNames: ['read', 'grep'],
+    model: { providerId: 'test', modelId: 'm' },
+    effort: 'off',
+    prompt: 'child task',
+    runId: randomUUID(),
+    owner: deadOwner,
+    replyId: randomUUID(),
+  })
+
+  expect(listChatSessions().map((entry) => entry.id)).toContain(parentId)
+  expect(listChatSessions().map((entry) => entry.id)).not.toContain(childId)
+  expect(childSessionIdsOf(parentId)).toEqual([childId])
+  expect(listChildSessions(parentId)).toEqual([
+    expect.objectContaining({
+      id: childId,
+      parentSessionId: parentId,
+      parentToolCallId: 'call-delegate-1',
+      agentId: 'explore',
+      agentName: 'Explore',
+      role: 'Search codebase',
+      model: { providerId: 'test', modelId: 'm' },
+      title: '[Explore] inspect store',
+    }),
+  ])
+  expect(readChatSession(childId)).toMatchObject({
+    parentSessionId: parentId,
+    parentToolCallId: 'call-delegate-1',
+    agentId: 'explore',
+    squadId: 'dev-team',
+    subagentName: 'Explore',
+    subagentRole: 'Search codebase',
+    title: '[Explore] inspect store',
+  })
+
+  // Crash recovery marks abandoned child runs as interrupted like top-level runs.
+  registerInstance(deadOwner, 999_999_999)
+  recoverInterruptedRuns()
+  expect(listChildSessions(parentId)[0]?.runStatus).toBe('interrupted')
+  unregisterInstance(deadOwner)
+
+  deleteChatSession(parentId, owner)
+  expect(readChatSession(childId)).toBeUndefined()
+  expect(listChildSessions(parentId)).toEqual([])
 })

@@ -48,4 +48,5 @@ export const pickMarkdownSources = ({
   })
 
 /** Skill folders only, many at once: a skill is its own folder, so a picked folder is one skill. */
-export const pickSkillFolders = () => pickPaths({ properties: ['openDirectory', 'multiSelections'] })
+export const pickSkillFolders = () =>
+  pickPaths({ properties: ['openDirectory', 'multiSelections'] })

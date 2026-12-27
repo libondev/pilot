@@ -150,7 +150,10 @@ describe('parseHooksFile', () => {
   it('keeps a group id it was given and generates one when it was not', () => {
     const { config } = parseHooksFile({
       hooks: {
-        Stop: [{ id: 'mine', hooks: [{ type: 'command', command: 'a' }] }, { id: '  ' , hooks: [{ type: 'command', command: 'b' }] }],
+        Stop: [
+          { id: 'mine', hooks: [{ type: 'command', command: 'a' }] },
+          { id: '  ', hooks: [{ type: 'command', command: 'b' }] },
+        ],
       },
     })
 
@@ -239,7 +242,11 @@ describe('parseHooksFile', () => {
       hooks: warningsOf({ Stop: [{ matcher: 'a' }, { hooks: {} }] }),
     }).toEqual({
       notArray: ['Stop: matcher groups must be an array'],
-      group: ['Stop[0]: group is not an object', 'Stop[1]: group is not an object', 'Stop[2]: group is not an object'],
+      group: [
+        'Stop[0]: group is not an object',
+        'Stop[1]: group is not an object',
+        'Stop[2]: group is not an object',
+      ],
       hooks: ['Stop[0]: hooks must be an array', 'Stop[1]: hooks must be an array'],
     })
   })

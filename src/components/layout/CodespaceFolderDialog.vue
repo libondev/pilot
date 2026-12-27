@@ -6,7 +6,6 @@ import type {
   ConnectionOverview,
 } from '../../../shared/workspace/connections.js'
 import { computed, shallowRef, watch } from 'vue'
-import { setContainers } from '../../composables/chat/state.js'
 import {
   connectionDisplayName,
   useConnectionDisplay,
@@ -16,6 +15,7 @@ import {
   ensureConnection,
   listRemoteDirs,
 } from '../../composables/use-connections.js'
+import { attachRemoteLocation, pathErrorMessage } from '../../composables/use-folder-browser.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
@@ -48,7 +48,6 @@ const codespaces = shallowRef<CodespaceSummary[]>([])
 const selectedName = shallowRef('')
 const targetFolder = shallowRef('')
 const folderLoading = shallowRef(false)
-const ensuring = shallowRef(false)
 const opening = shallowRef(false)
 const connectionError = shallowRef('')
 const submitError = shallowRef('')
@@ -101,18 +100,7 @@ const emptyHeading = computed(() => {
 
 const showAuthCommand = computed(() => listingStatus.value === 'auth_failed')
 
-const targetPathErrorText = computed(() => {
-  switch (targetPathError.value) {
-    case 'not_found':
-      return t('chat.wsl.pathMissing')
-    case 'not_dir':
-      return t('chat.wsl.pathNotDirectory')
-    case 'permission':
-      return t('chat.wsl.pathPermission')
-    default:
-      return ''
-  }
-})
+const targetPathErrorText = computed(() => pathErrorMessage(targetPathError.value, t))
 
 const alertText = computed(
   () => connectionError.value || submitError.value || targetPathErrorText.value,
@@ -122,7 +110,6 @@ const canOpen = computed(
   () =>
     Boolean(selectedName.value) &&
     !folderLoading.value &&
-    !ensuring.value &&
     !opening.value &&
     targetFolder.value.trim().length > 0,
 )
@@ -168,12 +155,7 @@ const applySelection = async (summary: CodespaceSummary, token: number) => {
 }
 
 const onSelectCodespace = (value: unknown) => {
-  if (
-    typeof value !== 'string' ||
-    value === selectedName.value ||
-    ensuring.value ||
-    opening.value
-  ) {
+  if (typeof value !== 'string' || value === selectedName.value || opening.value) {
     return
   }
 
@@ -205,7 +187,6 @@ const load = async () => {
   selectedName.value = ''
   targetFolder.value = ''
   folderLoading.value = false
-  ensuring.value = false
   opening.value = false
   targetFolderTouched = false
   clearErrors()
@@ -288,12 +269,7 @@ const isStoppedCodespace = (overview: ConnectionOverview) =>
   overview.state.reason === 'codespace_stopped'
 
 const applyUnavailable = (overview: ConnectionOverview) => {
-  if (overview.state.state === 'ready') {
-    connectionError.value = ''
-    return
-  }
-
-  if (isStoppedCodespace(overview)) {
+  if (overview.state.state === 'ready' || isStoppedCodespace(overview)) {
     connectionError.value = ''
     return
   }
@@ -309,7 +285,6 @@ const openTarget = async () => {
   }
 
   opening.value = true
-  ensuring.value = true
   clearErrors()
 
   try {
@@ -354,11 +329,7 @@ const openTarget = async () => {
     }
 
     const location = { connectionId: overview.connection.id, path: folder.listing.path }
-    const container = props.containerId
-      ? await electronApi.chat.addContainerRootByLocation(props.containerId, location)
-      : await electronApi.chat.addContainerByLocation({ kind: 'folder', ...location })
-
-    setContainers(await electronApi.chat.containers())
+    const { container } = await attachRemoteLocation(props.containerId, location)
 
     if (props.containerId) {
       emit('added', container)
@@ -370,7 +341,6 @@ const openTarget = async () => {
   } catch (cause) {
     submitError.value = errorText(cause)
   } finally {
-    ensuring.value = false
     opening.value = false
   }
 }
@@ -380,6 +350,7 @@ const openTarget = async () => {
   <PModal
     v-model="visible"
     width="520px"
+    content-class="h-32!"
     :heading="t('chat.codespace.title')"
     :aria-label="t('chat.codespace.title')"
     :close-on-outside-click="false"
@@ -421,7 +392,7 @@ const openTarget = async () => {
         />
       </div>
 
-      <PAlert v-if="alertText" variant="error" size="sm">
+      <PAlert v-if="alertText" variant="error">
         {{ alertText }}
       </PAlert>
 
@@ -433,7 +404,7 @@ const openTarget = async () => {
           :model-value="targetFolder"
           :aria-label="t('chat.wsl.path')"
           :placeholder="t('chat.wsl.pathPlaceholder')"
-          :disabled="folderLoading || opening || ensuring"
+          :disabled="folderLoading || opening"
           clearable
           @update:model-value="onTargetInput"
         />

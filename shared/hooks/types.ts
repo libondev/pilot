@@ -4,7 +4,6 @@ import type { ConnectionId } from '../workspace/connections.js'
 const hookEvents = [
   'SessionStart',
   'SessionEnd',
-  'Setup',
   'UserPromptSubmit',
   'UserPromptExpansion',
   'PreToolUse',

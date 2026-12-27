@@ -1,5 +1,5 @@
 import type { ToolGroup, ToolMode } from '../../../shared/tools/tool-catalog.js'
-import type { ToolHost, ToolModule } from './types.js'
+import type { ToolCaller, ToolHost, ToolModule, ToolResultControl, ToolSubjectFn } from './types.js'
 import type { AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { Tool } from '@earendil-works/pi-ai'
 import * as z from 'zod'
@@ -43,10 +43,15 @@ const invalidArguments = (name: string, error: z.ZodError) =>
   new Error(`Invalid arguments for tool "${name}": ${issuesText(error)}`)
 
 /** The text result every tool returns; `isError` is what tells the model the call failed. */
-export const textResult = (text: string, isError = false): AgentToolResult<unknown> => ({
+export const textResult = (
+  text: string,
+  isError = false,
+  control?: ToolResultControl,
+): AgentToolResult<unknown> & { control?: ToolResultControl } => ({
   content: [{ type: 'text', text }],
   details: {},
   ...(isError ? { isError: true } : {}),
+  ...(control ? { control } : {}),
 })
 
 type ToolDefinition<TSchema extends z.ZodType> = {
@@ -62,6 +67,14 @@ type ToolDefinition<TSchema extends z.ZodType> = {
   locked?: boolean
   /** Loaded alongside this tool; see `ToolModule`. */
   loadsWith?: readonly string[]
+  /** See `ToolModule.replay`. */
+  replay?: 'safe' | 'unsafe'
+  /** See `ToolModule.concurrencySafe`. */
+  concurrencySafe?: boolean
+  /** See `ToolModule.subject`. */
+  subject?: ToolSubjectFn
+  /** See `ToolModule.callers`. */
+  callers?: readonly ToolCaller[]
   /** Receives the arguments already parsed against `schema`. */
   execute: (
     params: z.infer<TSchema>,
@@ -79,11 +92,18 @@ export const defineTool = <TSchema extends z.ZodType>(
   locked: definition.locked,
   loadsWith: definition.loadsWith,
   guideline: definition.guideline,
+  ...(definition.replay ? { replay: definition.replay } : {}),
+  ...(definition.concurrencySafe === true ? { concurrencySafe: true } : {}),
+  ...(definition.subject ? { subject: definition.subject } : {}),
+  ...(definition.callers ? { callers: definition.callers } : {}),
   create: (host) => ({
     name: definition.name,
     label: definition.label,
     description: definition.description,
     parameters: parametersOf(definition.schema),
+    ...(definition.concurrencySafe === true ? { concurrencySafe: true } : {}),
+    ...(definition.subject ? { subject: definition.subject } : {}),
+    ...(definition.callers ? { callers: definition.callers } : {}),
     execute: async (toolCallId, params, signal) => {
       const parsed = definition.schema.safeParse(params)
 

@@ -21,6 +21,7 @@ import { workspacePathOptions } from '../workspace/registry.js'
 import { createPathResolver } from './paths.js'
 import { toolModules } from './registry.js'
 import { createToolSearchModule, toolSearchName, type SearchableTool } from './tool-search.js'
+import { isCallableBy } from './types.js'
 import { registerWebKeySettings } from './web-key-settings.js'
 
 /**
@@ -61,13 +62,10 @@ export const toolLimits = (): ToolLimits => {
   return { limitsEnabled, maxRounds, maxCalls, maxExtensions }
 }
 
-/**
- * The global per-tool modes as the settings page wrote them: a new conversation resolves its own set
- * from these plus the agent's narrowing, and freezes the result.
- */
+/** The global per-tool modes as the settings page wrote them, before the agent's narrowing. */
 const readToolToggles = (): Record<string, ToolMode> => readToolSettings().toggles
 
-/** The modes and allowlist a new conversation freezes; a tool that registers later still has to be listed. */
+/** The modes and allowlist an agent conversation applies on its next run, narrowed by the global toggles. */
 export const agentToolSnapshot = (profile: AgentProfile): AgentToolSnapshot => {
   const toggles = readToolToggles()
   const modes: Record<string, ToolMode> = {}
@@ -142,24 +140,31 @@ type ResolveOptions = {
   /** Restricts the set to these names, enabled or not: a sub-agent's run builds its tools from this. */
   only?: readonly string[]
   /**
-   * The whole mode map instead of the global toggles: an agent passes the map it froze, so a later edit
-   * cannot change what runs under a prefix the provider cached.
+   * The whole mode map instead of the global toggles: an agent passes the current snapshot of its
+   * profile narrowed by the global toggles.
    */
   modes?: Record<string, ToolMode>
   /** The names an agent allowed, so a later-registered tool cannot pass; locked tools ignore the list. */
   allow?: readonly string[] | null
+  /** Tools suppressed for this conversation regardless of toggles or allowlists. */
+  exclude?: readonly string[]
 }
 
 export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset => {
   // An agent's frozen map replaces the global one wholesale; the settings file is read once per call
   const toggles = options.modes ?? readToolSettings().toggles
   // Read once: a server that finishes connecting mid-turn must not change this run's declarations
-  const modules = toolModules()
+  const excluded = new Set(options.exclude)
+  const modules = toolModules().filter((module) => !excluded.has(module.name))
   const allowed = (module: ToolModule) => toolAllowed(module, options.allow)
   const active = modules.filter((module) =>
     options.only
       ? options.only.includes(module.name)
       : allowed(module) && modeOf(module, toggles) !== 'off',
+  )
+  const modelActive = active.filter((module) => isCallableBy(module.callers, 'model'))
+  const scriptOnlyActive = active.filter(
+    (module) => !isCallableBy(module.callers, 'model') && isCallableBy(module.callers, 'tools'),
   )
   const frozen = options.frozen
   const byName = new Map(modules.map((module) => [module.name, module]))
@@ -172,19 +177,36 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     modeOf(module, toggles) === 'always' ||
     loadedNames.has(module.name)
 
-  // A frozen list is the whole answer, disabled tools included: they stay declared so the prefix is
-  // unchanged, and `disabled` refuses the call.
+  // A frozen list is the whole top-level answer, disabled tools included: they stay declared so
+  // the prefix is unchanged, and `disabled` refuses the call.
   const declared =
     frozen?.flatMap((name) => {
       const module = byName.get(name)
 
-      return module ? [module] : []
-    }) ?? active.filter(isDeclared)
+      return module && isCallableBy(module.callers, 'model') ? [module] : []
+    }) ?? modelActive.filter(isDeclared)
   const declaredNames = new Set(declared.map((module) => module.name))
+
+  // A tool enabled as `always` after the list froze is announced through the transcript instead
+  // of widening the frozen top-level list; a disabled declaration stays frozen and is refused.
+  const autoDeclared =
+    frozen && options.only === undefined
+      ? modelActive.filter(
+          (module) =>
+            !declaredNames.has(module.name) &&
+            !loadedNames.has(module.name) &&
+            modeOf(module, toggles) === 'always',
+        )
+      : []
+
+  for (const module of autoDeclared) {
+    loadedNames.add(module.name)
+  }
+
   // Built once, so the index and the load that follows share the same object. A tool declared by the
   // transcript replay is already declared to the model, so it stays out of the searchable pool.
   const pending = new Map(
-    active
+    modelActive
       .filter((module) => !declaredNames.has(module.name) && !loadedNames.has(module.name))
       .map((module) => [module.name, module.create(host)] as const),
   )
@@ -244,18 +266,26 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
           left.name.localeCompare(right.name),
       )
   const tools = declared.map((module) => module.create(host))
-  // A frozen conversation keeps `tool_search` where it was: that list decides its presence, not what
-  // is left to load. An MCP pattern keeps it even before a matching tool registers.
   const hasMcpPattern =
     options.allow?.some((name) => isMcpToolPattern(name) && toolModeFor(toggles, name) !== 'off') ??
     false
-  const withToolSearch = frozen
+  // A fresh top-level conversation always keeps `tool_search`, so tools registered or enabled later
+  // are discoverable without changing the frozen top-level list. An older frozen list decides.
+  const topLevelToolSearch = frozen
     ? frozen.includes(toolSearchName)
-    : pending.size > 0 || hasMcpPattern
+    : options.only === undefined
+      ? true
+      : pending.size > 0 || hasMcpPattern
+  const searchNeeded =
+    topLevelToolSearch || loadedNames.has(toolSearchName) || pending.size > 0 || hasMcpPattern
+  const autoToolSearch =
+    searchNeeded &&
+    !topLevelToolSearch &&
+    !loadedNames.has(toolSearchName) &&
+    options.only === undefined
 
-  if (withToolSearch) {
-    tools.push(
-      createToolSearchModule({
+  const toolSearchTool = searchNeeded
+    ? createToolSearchModule({
         load,
         // The ranker reads the full description and schema; the prompt index keeps its summaries
         searchable: (): SearchableTool[] =>
@@ -266,20 +296,31 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
           })),
         // Read live, so a query after a load does not offer what is already there
         active: () => [...declaredNames, ...loadedNames],
-      }).create(host),
-    )
+      }).create(host)
+    : undefined
+
+  if (toolSearchTool && topLevelToolSearch) {
+    tools.push(toolSearchTool)
   }
+
+  // Without a reachable `tool_search` the pending tools cannot reach the model, so leave them out
+  // of the prompt blocks; otherwise a frozen conversation would describe tools it cannot search.
+  const reachable = searchNeeded
+    ? modelActive
+    : modelActive.filter((module) => !pending.has(module.name))
 
   // Built before any load can take one out of `pending`: a declaration that arrives through the
   // transcript has to stay executable for the rest of the run
   const available = new Map<string, AgentTool<any>>(tools.map((tool) => [tool.name, tool]))
+  const loadedTools = new Map<string, AgentTool<any>>()
 
-  for (const module of active) {
+  for (const module of modelActive) {
     if (!loadedNames.has(module.name) || declaredNames.has(module.name)) {
       continue
     }
 
     const tool = module.create(host)
+    loadedTools.set(tool.name, tool)
     available.set(tool.name, tool)
   }
 
@@ -287,13 +328,43 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     available.set(tool.name, tool)
   }
 
+  // Script-only tools stay out of top-level model declarations and tool_search, yet remain callable
+  // from codemode scripts and enforced through the gate.
+  for (const module of scriptOnlyActive) {
+    available.set(module.name, module.create(host))
+  }
+
+  if (toolSearchTool && !topLevelToolSearch) {
+    available.set(toolSearchTool.name, toolSearchTool)
+  }
+
+  const additions = autoDeclared.flatMap((module) => {
+    const tool = loadedTools.get(module.name)
+
+    return tool ? [tool] : []
+  })
+
+  if (autoToolSearch && toolSearchTool) {
+    additions.push(toolSearchTool)
+  }
+
+  // Declarations that are no longer enabled or registered stay on their list and are reported
+  // through the prompt update instead of being removed from the frozen top-level array.
+  const visible = [...new Set<string>([...(frozen ?? []), ...loadedNames])]
+  const activeNames = new Set(active.map((module) => module.name))
+  const unavailable = visible.filter((name) =>
+    name === toolSearchName ? !searchNeeded : !activeNames.has(name),
+  )
+
   return {
     tools,
+    additions,
     // A snapshot: the prompt is built once per run and must not describe later loads
-    deferred: catalog(),
-    // The prompt is frozen on a conversation's first turn, so every enabled tool contributes its
-    // guideline, or a deferred tool's would never appear.
-    guidelines: active.flatMap((module) => (module.guideline ? [module.guideline] : [])),
+    deferred: searchNeeded ? catalog() : [],
+    unavailable,
+    // Every enabled tool the model can reach contributes its guideline, or a deferred tool's would
+    // never appear.
+    guidelines: reachable.flatMap((module) => (module.guideline ? [module.guideline] : [])),
     names: tools.map((tool) => tool.name),
     available,
     disabled: new Set(
@@ -302,6 +373,20 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
         .map((module) => module.name),
     ),
   }
+}
+
+/**
+ * Whether a call of this tool may run again after a crash: only read-only tools say so. Everything
+ * else, MCP tools and unknown names included, may have changed something before the process died.
+ */
+export const toolReplayOf = (name: string): 'safe' | 'unsafe' => {
+  if (name === toolSearchName) {
+    return 'safe'
+  }
+
+  const module = toolModules().find((entry) => entry.name === name)
+
+  return module?.replay === 'safe' ? 'safe' : 'unsafe'
 }
 
 /** A host for the callers that only need declarations: nothing may ask or notify through it. */
@@ -315,6 +400,34 @@ const declarationHost = (roots: readonly NamedRoot[]): ToolHost => ({
   },
   setTodos: () => undefined,
 })
+
+/** Whether a tool can run in this conversation (directly declared or loadable via `tool_search`). */
+export const isToolReachable = (
+  name: string,
+  options: {
+    frozen?: readonly string[]
+    modes?: Record<string, ToolMode>
+    allow?: readonly string[] | null
+  } = {},
+): boolean => {
+  const module = toolModules().find((entry) => entry.name === name)
+
+  if (!module) {
+    return false
+  }
+
+  const toggles = options.modes ?? readToolSettings().toggles
+
+  if (!toolAllowed(module, options.allow) || modeOf(module, toggles) === 'off') {
+    return false
+  }
+
+  if (options.frozen) {
+    return options.frozen.includes(name) || options.frozen.includes(toolSearchName)
+  }
+
+  return true
+}
 
 /**
  * The declarations alone, for the token estimate of a conversation that is not running. Building a

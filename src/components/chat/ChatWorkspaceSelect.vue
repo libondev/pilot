@@ -5,10 +5,10 @@ import { computed, markRaw } from 'vue'
 import ITablerFileCode from '~icons/tabler/file-code'
 import ITablerFolder from '~icons/tabler/folder'
 import ITablerMessageCircle from '~icons/tabler/message-circle'
+import ITablerStack2 from '~icons/tabler/stack-2'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerUsersGroup from '~icons/tabler/users-group'
-import { defaultChatContainerId } from '../../../shared/chat/chat.js'
-import { chatContainers } from '../../composables/chat/state.js'
+import { chatContainers, resolveContainerId } from '../../composables/chat/state.js'
 import { useDraftWorkspaceSwitch } from '../../composables/chat/use-draft-workspace-switch.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import {
@@ -31,19 +31,7 @@ const icons = {
   workspace: markRaw(ITablerFileCode),
 }
 
-const currentContainerId = computed(() => {
-  const containerId = chat.chat.value?.session.containerId
-
-  if (!containerId) {
-    return ''
-  }
-
-  const known =
-    !chatContainers.value.length || chatContainers.value.some((entry) => entry.id === containerId)
-
-  // A removed workspace resolves to the default one; never name an id the selector cannot show
-  return known ? containerId : defaultChatContainerId
-})
+const currentContainerId = computed(() => resolveContainerId(chat.chat.value?.session.containerId))
 
 const currentContainer = computed(() =>
   chatContainers.value.find((container) => container.id === currentContainerId.value),
@@ -59,8 +47,17 @@ const prefixIcon = computed(() => {
 
 const disabled = computed(() => !chat.draft.value || chat.streaming.value || chat.switching.value)
 
-const iconOf = (container: ChatContainer) =>
-  isRemoteContainer(container) ? markRaw(ITablerTerminal2) : icons[container.kind]
+const iconOf = (container: ChatContainer) => {
+  if (isRemoteContainer(container)) {
+    return markRaw(ITablerTerminal2)
+  }
+
+  if (container.kind === 'workspace' && container.file === null) {
+    return markRaw(ITablerStack2)
+  }
+
+  return icons[container.kind]
+}
 
 const isDisabled = (container: ChatContainer) =>
   !container.available && !isRemoteContainer(container)

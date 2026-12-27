@@ -48,14 +48,14 @@ export type Inspect = {
 export type Rect = { ok: boolean; x?: number; y?: number; disabled?: boolean; error?: string }
 export type Outcome = { ok: boolean; error?: string; value?: string }
 
-export type PendingGuest = {
+type PendingGuest = {
   promise: Promise<WebContents>
   resolve: (contents: WebContents) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
 }
 
-export type DownloadRecord = {
+type DownloadRecord = {
   name: string
   path: string
   url: string

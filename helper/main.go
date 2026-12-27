@@ -192,6 +192,8 @@ func (s *server) handle(ctx context.Context, method string, raw json.RawMessage)
 		return s.handleCancel(raw)
 	case "fs.stat":
 		return s.handleStat(raw)
+	case "fs.probe":
+		return s.handleProbe(raw)
 	case "fs.list":
 		return s.handleList(raw)
 	case "fs.realpath":

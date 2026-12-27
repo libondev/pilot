@@ -33,8 +33,8 @@ const lookupMany = async (
     .lookup({
       ids: [...ids],
       hints:
-        hints.providerId || hints.baseUrl
-          ? { providerId: hints.providerId, baseUrl: hints.baseUrl }
+        hints.providerId || hints.baseUrl || hints.protocol
+          ? { providerId: hints.providerId, baseUrl: hints.baseUrl, protocol: hints.protocol }
           : undefined,
       refreshOnMiss,
     })

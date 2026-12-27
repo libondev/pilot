@@ -19,7 +19,7 @@ export type RunBudgetDeps = {
   }) => Promise<ChatLimitDecision>
 }
 
-export type RunBudget = {
+type RunBudget = {
   /** Before a round asks the model: true lets it through, false ends the turn. */
   checkRound: () => Promise<boolean>
   /** One round was answered by the model, whatever it carried. */

@@ -1,5 +1,9 @@
 import type { Agent } from '../../shared/agents/profile.js'
-import type { ChatEffortLevel, ChatThinkingLevel } from '../../shared/chat/chat.js'
+import type {
+  ChatEffortLevel,
+  ChatThinkingLevel,
+  ChatUsageRequest,
+} from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type {
   Api,
@@ -22,6 +26,7 @@ import {
   sideThinkingRequest,
 } from '../../shared/providers/model-runtime.js'
 import { pruneToolResults } from './chat-prune.js'
+import { usageRequestOf } from './chat-usage.js'
 import { instructionFiles } from './instructions.js'
 import { logWarn } from './log.js'
 import { providerFetch } from './provider-fetch.js'
@@ -137,6 +142,8 @@ type AdvisorResult = {
   text: string
   /** The advisor saw less than the whole conversation, and its answer may rest on that gap. */
   trimmed: boolean
+  /** Every request this advisor made, tagged with its own model for parent billing rollup. */
+  requests: ChatUsageRequest[]
 }
 
 export const runAdvisor = async (input: {
@@ -189,6 +196,7 @@ export const runAdvisor = async (input: {
     sideThinkingRequest(input.model, input.effort) ??
     preferredThinkingRequest(input.model, input.sessionEffort)
   const headers = providerHeaderOverride(input.models.getProvider(input.model.provider)?.headers)
+  const requests: ChatUsageRequest[] = []
 
   const ask = async (messages: Message[]) => {
     const context: Context = { systemPrompt, messages }
@@ -219,6 +227,12 @@ export const runAdvisor = async (input: {
       final = await stream.result()
     }
 
+    const usageRequest = usageRequestOf(input.model, final.usage)
+
+    if (usageRequest) {
+      requests.push(usageRequest)
+    }
+
     if (final.stopReason === 'error') {
       throw new Error(final.errorMessage ?? 'The advisor request failed.')
     }
@@ -235,6 +249,7 @@ export const runAdvisor = async (input: {
     return {
       text: formatGuidance(first.text, first.final.stopReason),
       trimmed: fitted.trimmed,
+      requests,
     }
   }
 
@@ -252,6 +267,7 @@ export const runAdvisor = async (input: {
       return {
         text: formatGuidance(retry.text, retry.final.stopReason),
         trimmed: fitted.trimmed,
+        requests,
       }
     }
 
@@ -270,5 +286,6 @@ export const runAdvisor = async (input: {
   return {
     text: fallbackGuidanceOf({ aborted: input.signal.aborted, stopReason: outcome.stopReason }),
     trimmed: fitted.trimmed,
+    requests,
   }
 }

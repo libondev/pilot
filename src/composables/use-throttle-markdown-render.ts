@@ -28,9 +28,23 @@ export const useThrottleMarkdownRender = (
 
   const apply = () => {
     cancelTimer()
+
+    if (frame) {
+      cancelAnimationFrame(frame)
+      frame = 0
+    }
+
     const startedAt = performance.now()
 
     shown.value = value()
+
+    // rAF is paused while the window is hidden: the callback would never advance `updatableAt`,
+    // leaving every following delta to parse the document synchronously. Keep the wait cap instead.
+    if (document.hidden) {
+      updatableAt = startedAt + maxWait
+
+      return
+    }
 
     // The patch lands before the next frame; timing to it measures parsing and layout together
     frame = requestAnimationFrame(() => {
@@ -72,6 +86,13 @@ export const useThrottleMarkdownRender = (
   watch(streaming, (active) => {
     if (!active) {
       cancelTimer()
+
+      if (frame) {
+        cancelAnimationFrame(frame)
+        frame = 0
+      }
+
+      updatableAt = 0
       shown.value = value()
     }
   })

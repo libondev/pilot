@@ -1,8 +1,7 @@
 import type { ConnectionId } from '../../shared/workspace/connections.js'
-import type { Skill } from '@earendil-works/pi-coding-agent'
-import { loadSkills } from '@earendil-works/pi-coding-agent'
 import { existsSync, statSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { readdir, readFile, stat } from 'node:fs/promises'
+import { basename, dirname, join, posix } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
@@ -12,7 +11,7 @@ import { workspaceBackend } from './workspace/registry.js'
 
 /**
  * Every folder skills are read from, and what one of them offered. `/name`, the model's catalog and
- * the settings page all read this list, so a name resolves to one file everywhere.
+ * the settings page all read this list, so a name resolves to one file per context.
  */
 
 /** One skill folder's skill, once every folder has been read. */
@@ -35,26 +34,12 @@ export type ResolvedSkill = {
   connectionId?: ConnectionId
 }
 
-/** One folder to read, nearest first; the first folder to offer a name owns it. */
+/** One folder to read, nearest first within its context; the first folder to offer a name owns it. */
 export type SkillSource = {
   path: string
   connectionId?: ConnectionId
   workspace?: { id: string; name: string }
   added?: boolean
-}
-
-/** A folder that cannot be read contributes nothing rather than hiding the ones below it. */
-const readFolder = (path: string): Skill[] => {
-  try {
-    return loadSkills({
-      cwd: path,
-      agentDir: path,
-      skillPaths: [path],
-      includeDefaults: false,
-    }).skills
-  } catch {
-    return []
-  }
 }
 
 /** True when this folder is a skill itself rather than a folder holding several. */
@@ -94,7 +79,12 @@ const resolvedRow = (
   ...(winner === undefined ? {} : { shadowedBy: winner }),
 })
 
-const parseRemoteSkill = (filePath: string, raw: string): RawSkill | null => {
+const parseSkill = (
+  filePath: string,
+  raw: string,
+  dir: string,
+  folderName: string,
+): RawSkill | null => {
   let frontmatter: Record<string, unknown>
 
   try {
@@ -109,9 +99,8 @@ const parseRemoteSkill = (filePath: string, raw: string): RawSkill | null => {
     return null
   }
 
-  const dir = posix.dirname(filePath)
   const declared = typeof frontmatter.name === 'string' ? frontmatter.name : ''
-  const name = declared || posix.basename(dir)
+  const name = declared || folderName
 
   if (!name) {
     return null
@@ -124,6 +113,104 @@ const parseRemoteSkill = (filePath: string, raw: string): RawSkill | null => {
     baseDir: dir,
     disableModelInvocation: frontmatter['disable-model-invocation'] === true,
   }
+}
+
+const parseRemoteSkill = (filePath: string, raw: string): RawSkill | null => {
+  const dir = posix.dirname(filePath)
+
+  return parseSkill(filePath, raw, dir, posix.basename(dir))
+}
+
+const parseLocalSkill = (filePath: string, raw: string): RawSkill | null => {
+  const dir = dirname(filePath)
+
+  return parseSkill(filePath, raw, dir, basename(dir))
+}
+
+const maxSkillReads = 500
+
+/** Local folders use the same walk as a remote one, through node's async file reads. */
+const localSkillList = async (sourcePath: string): Promise<RawSkill[]> => {
+  let reads = 0
+  const items: RawSkill[] = []
+  const seen = new Set<string>()
+
+  const add = (skill: RawSkill | null) => {
+    if (skill && !seen.has(skill.name)) {
+      seen.add(skill.name)
+      items.push(skill)
+    }
+  }
+
+  const readSkillFile = async (filePath: string): Promise<RawSkill | null> => {
+    if (reads >= maxSkillReads) {
+      return null
+    }
+
+    reads += 1
+
+    try {
+      return parseLocalSkill(filePath, await readFile(filePath, 'utf8'))
+    } catch {
+      return null
+    }
+  }
+
+  const walk = async (dir: string, includeRootFiles: boolean): Promise<void> => {
+    let entries
+
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+
+    if (entries.some((entry) => entry.name === 'SKILL.md' && !entry.isDirectory())) {
+      add(await readSkillFile(join(dir, 'SKILL.md')))
+      return
+    }
+
+    if (includeRootFiles) {
+      const files = entries
+        .filter(
+          (entry) =>
+            !entry.isDirectory() && !entry.name.startsWith('.') && entry.name.endsWith('.md'),
+        )
+        .map((entry) => entry.name)
+        .sort()
+
+      for (const name of files) {
+        if (reads >= maxSkillReads) {
+          break
+        }
+
+        add(await readSkillFile(join(dir, name)))
+      }
+    }
+
+    const dirs = entries
+      .filter((entry) => !entry.name.startsWith('.') && entry.name !== 'node_modules')
+      .map((entry) => entry.name)
+      .sort()
+
+    for (const name of dirs) {
+      if (reads >= maxSkillReads) {
+        break
+      }
+
+      try {
+        if ((await stat(join(dir, name))).isDirectory()) {
+          await walk(join(dir, name), false)
+        }
+      } catch {
+        // A vanished or unreadable entry contributes nothing
+      }
+    }
+  }
+
+  await walk(sourcePath, true)
+
+  return items
 }
 
 const remoteSkillFile = async (connectionId: ConnectionId, path: string) => {
@@ -280,49 +367,58 @@ const remoteSkillList = async (
   return result.items.map((item) => item.skill)
 }
 
-/** Async discovery used by prompts and settings: each folder is read through its own connection. */
+/**
+ * Async discovery used by prompts and settings: each folder is read through its own connection.
+ * Contexts resolve independently, so a workspace's skill never shadows another workspace's; a row
+ * shared between contexts stays marked shadowed only when every context hides it.
+ */
 export const resolvedSkillsAsync = async (
-  sources: readonly SkillSource[],
+  contexts: readonly (readonly SkillSource[])[],
 ): Promise<ResolvedSkill[]> => {
   const rows: ResolvedSkill[] = []
-  const winners = new Map<string, string>()
-  const seenPaths = new Set<string>()
+  const byKey = new Map<string, ResolvedSkill>()
 
-  for (const source of sources) {
-    const connectionId = source.connectionId ?? localConnectionId
-    const local = isLocalConnectionId(connectionId)
-    let skills: RawSkill[]
+  for (const sources of contexts) {
+    const winners = new Map<string, string>()
 
-    if (local) {
-      if (!existsSync(source.path)) {
-        continue
+    for (const source of sources) {
+      const connectionId = source.connectionId ?? localConnectionId
+      const local = isLocalConnectionId(connectionId)
+      let skills: RawSkill[]
+
+      if (local) {
+        skills = await localSkillList(source.path)
+      } else {
+        skills = await remoteSkillList(connectionId, source.path)
       }
 
-      skills = readFolder(source.path).map((skill) => ({
-        name: skill.name,
-        description: skill.description,
-        filePath: skill.filePath,
-        baseDir: skill.baseDir,
-        disableModelInvocation: skill.disableModelInvocation,
-      }))
-    } else {
-      skills = await remoteSkillList(connectionId, source.path)
-    }
+      const root = normalizeConnectionPath(connectionId, source.path)
 
-    const root = normalizeConnectionPath(connectionId, source.path)
+      for (const skill of skills) {
+        const path = normalizeConnectionPath(connectionId, skill.filePath)
+        const winner = winners.get(skill.name)
 
-    for (const skill of skills) {
-      const path = normalizeConnectionPath(connectionId, skill.filePath)
-      const winner = winners.get(skill.name)
+        if (winner === path) {
+          continue
+        }
 
-      if (winner === path || seenPaths.has(`${skill.name}\u0000${path}`)) {
-        continue
-      }
+        if (winner === undefined) {
+          winners.set(skill.name, path)
+        }
 
-      seenPaths.add(`${skill.name}\u0000${path}`)
+        const key = `${skill.name}\u0000${path}`
+        const existing = byKey.get(key)
 
-      rows.push(
-        resolvedRow(
+        if (existing) {
+          // Effective in any one context means it is not dead everywhere
+          if (winner === undefined) {
+            delete existing.shadowedBy
+          }
+
+          continue
+        }
+
+        const row = resolvedRow(
           skill,
           source,
           connectionId,
@@ -330,11 +426,10 @@ export const resolvedSkillsAsync = async (
           normalizeConnectionPath(connectionId, skill.baseDir),
           root,
           winner,
-        ),
-      )
+        )
 
-      if (winner === undefined) {
-        winners.set(skill.name, path)
+        byKey.set(key, row)
+        rows.push(row)
       }
     }
   }

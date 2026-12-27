@@ -22,7 +22,12 @@ const deferred = () => {
 const makeHarness = (
   calls: ToolCall[],
   overrides: {
-    gateRun?: (entry: { call: ToolCall; output?: string; isError?: boolean }) => Promise<void>
+    gateRun?: (entry: {
+      call: ToolCall
+      output?: string
+      isError?: boolean
+      terminate?: boolean
+    }) => Promise<void>
     dispatch?: (
       event: string,
       payload: Record<string, unknown>,
@@ -30,6 +35,7 @@ const makeHarness = (
     ) => Promise<Record<string, unknown>>
     takeDeferredStop?: () => string | undefined
     takeDeclarations?: () => AgentTool<any>[]
+    concurrency?: number
   } = {},
 ) => {
   let parts: ChatPart[] = calls.reduce<ChatPart[]>(
@@ -43,19 +49,30 @@ const makeHarness = (
   const events: string[] = []
   const batches: Record<string, unknown>[] = []
   const started: string[] = []
+  const intents: { callId: string; toolName: string }[] = []
 
   const deps: ToolRoundDeps = {
     signal: new AbortController().signal,
     gate: {
       clear: async (call) => ({
         call,
-        tool: { name: call.name } as unknown as AgentTool<any>,
+        tool: {
+          name: call.name,
+          ...(call.name === 'read' ? { concurrencySafe: true } : {}),
+        } as unknown as AgentTool<any>,
       }),
       run: async (entry) => {
         started.push(entry.call.id)
 
         if (overrides.gateRun) {
-          await overrides.gateRun(entry as { call: ToolCall; output?: string; isError?: boolean })
+          await overrides.gateRun(
+            entry as {
+              call: ToolCall
+              output?: string
+              isError?: boolean
+              terminate?: boolean
+            },
+          )
 
           return
         }
@@ -80,6 +97,11 @@ const makeHarness = (
     record: (message, images) => {
       records.push(images ? { message, images } : { message })
     },
+    recordIntents: (entries) => {
+      for (const entry of entries) {
+        intents.push({ callId: entry.call.id, toolName: entry.call.name })
+      }
+    },
     hookCtx: () => ({}) as ReturnType<ToolRoundDeps['hookCtx']>,
     dispatch: (async (event: string, payload: Record<string, unknown>) => {
       events.push(event)
@@ -100,6 +122,7 @@ const makeHarness = (
     stopFromHook: (reason, event) => stopped.push(`${reason}:${event}`),
     pushHookContext: (text) => hookContexts.push(text),
     takeDeclarations: overrides.takeDeclarations ?? (() => []),
+    concurrency: overrides.concurrency ?? 4,
   }
 
   return {
@@ -116,8 +139,8 @@ const makeHarness = (
 }
 
 describe('tool round', () => {
-  it('runs ordinary calls together, asks last, and records results in call order', async () => {
-    const calls = [toolCall('c1'), toolCall('c2', 'ask_user'), toolCall('c3', 'read')]
+  it('runs consecutive read-only calls together, keeps a barrier for other calls, and records in call order', async () => {
+    const calls = [toolCall('c1'), toolCall('c2'), toolCall('c3', 'edit'), toolCall('c4')]
     const first = deferred()
     const second = deferred()
     const harness = makeHarness(calls, {
@@ -126,43 +149,86 @@ describe('tool round', () => {
           await first.promise
           entry.output = 'first done'
         } else if (entry.call.id === 'c2') {
-          entry.output = 'asked'
-        } else {
           await second.promise
-          entry.output = 'third failed'
+          entry.output = 'second failed'
           entry.isError = true
+        } else if (entry.call.id === 'c3') {
+          entry.output = 'edited'
+        } else {
+          entry.output = 'fourth done'
         }
       },
     })
 
     const running = harness.round.run(calls)
 
-    // Both ordinary calls start before either finishes; the question waits for the batch
+    // Both read-only calls start before either finishes; the write waits for them and runs alone
     while (harness.started.length < 2) {
       await new Promise((resolve) => setTimeout(resolve, 1))
     }
 
-    expect(harness.started).toEqual(['c1', 'c3'])
+    expect(harness.started).toEqual(['c1', 'c2'])
 
-    second.resolve()
     first.resolve()
+    second.resolve()
     await running
 
-    expect(harness.started).toEqual(['c1', 'c3', 'c2'])
+    expect(harness.started).toEqual(['c1', 'c2', 'c3', 'c4'])
     expect(harness.records.map((entry) => entry.message)).toMatchObject([
       { role: 'toolResult', toolCallId: 'c1', isError: false },
-      { role: 'toolResult', toolCallId: 'c2', isError: false },
-      { role: 'toolResult', toolCallId: 'c3', isError: true },
+      { role: 'toolResult', toolCallId: 'c2', isError: true },
+      { role: 'toolResult', toolCallId: 'c3', isError: false },
+      { role: 'toolResult', toolCallId: 'c4', isError: false },
     ])
     expect(harness.events).toContain('flushNestedShows')
     expect(harness.batches[0]).toMatchObject({
       tool_name: 'read',
       tool_results: [
         { tool_use_id: 'c1', output: 'first done', isError: false },
-        { tool_use_id: 'c2', output: 'asked', isError: false },
-        { tool_use_id: 'c3', output: 'third failed', isError: true },
+        { tool_use_id: 'c2', output: 'second failed', isError: true },
+        { tool_use_id: 'c3', output: 'edited', isError: false },
+        { tool_use_id: 'c4', output: 'fourth done', isError: false },
       ],
     })
+  })
+
+  it('keeps a question as its own serial barrier in model order', async () => {
+    const calls = [toolCall('c1'), toolCall('c2', 'ask_user'), toolCall('c3')]
+    const harness = makeHarness(calls, {
+      gateRun: async (entry) => {
+        entry.output = `${entry.call.name} done`
+      },
+    })
+
+    await harness.round.run(calls)
+
+    expect(harness.started).toEqual(['c1', 'c2', 'c3'])
+    expect(harness.records.map((entry) => entry.message)).toMatchObject([
+      { role: 'toolResult', toolCallId: 'c1' },
+      { role: 'toolResult', toolCallId: 'c2' },
+      { role: 'toolResult', toolCallId: 'c3' },
+    ])
+  })
+
+  it('caps a read-only batch at the configured concurrency', async () => {
+    const calls = [toolCall('c1'), toolCall('c2'), toolCall('c3')]
+    let active = 0
+    let peak = 0
+    const harness = makeHarness(calls, {
+      concurrency: 2,
+      gateRun: async (entry) => {
+        active += 1
+        peak = Math.max(peak, active)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        active -= 1
+        entry.output = 'done'
+      },
+    })
+
+    await harness.round.run(calls)
+
+    expect(peak).toBeLessThanOrEqual(2)
+    expect(harness.started).toEqual(['c1', 'c2', 'c3'])
   })
 
   it('replays declarations loaded during the batch after its results', async () => {
@@ -193,5 +259,34 @@ describe('tool round', () => {
 
     expect(harness.hookContexts).toEqual(['batch note'])
     expect(harness.stopped).toEqual(['pre-tool stop:PostToolBatch', 'blocked:PostToolBatch'])
+  })
+
+  it('returns terminate true only when every call in the round succeeded with terminate', async () => {
+    const c1 = toolCall('c1')
+    const c2 = toolCall('c2')
+    const allTerminate = makeHarness([c1, c2], {
+      gateRun: async (entry) => {
+        entry.output = 'done'
+        entry.terminate = true
+      },
+    })
+    expect(await allTerminate.round.run([c1, c2])).toEqual({ terminate: true })
+
+    const mixed = makeHarness([c1, c2], {
+      gateRun: async (entry) => {
+        entry.output = 'done'
+        entry.terminate = entry.call.id === 'c1'
+      },
+    })
+    expect(await mixed.round.run([c1, c2])).toEqual({ terminate: false })
+
+    const errored = makeHarness([c1], {
+      gateRun: async (entry) => {
+        entry.output = 'boom'
+        entry.isError = true
+        entry.terminate = true
+      },
+    })
+    expect(await errored.round.run([c1])).toEqual({ terminate: false })
   })
 })

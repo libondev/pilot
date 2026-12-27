@@ -23,7 +23,6 @@ describe.skipIf(!enabled)('remote workspace hooks integration', () => {
   const context = (override: Partial<DispatchContext> = {}): DispatchContext => ({
     signal: new AbortController().signal,
     sessionId: randomUUID(),
-    runId: randomUUID(),
     cwd: root,
     roots: [root],
     rootConnectionId: connectionId,

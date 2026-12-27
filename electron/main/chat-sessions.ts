@@ -13,6 +13,7 @@ import type {
   ChatRollbackPreview,
   ChatRollbackRestore,
   ChatSession,
+  ChatSessionRef,
   ChatSessionState,
   ChatThinkingLabels,
   ChatThinkingLevel,
@@ -28,6 +29,7 @@ import { cleanupSessionResources } from '@earendil-works/pi-ai/session-resources
 import { ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import { basename, posix } from 'node:path'
 import { isAgentId } from '../../shared/agents/profile.js'
 import { reclaimSpace } from '../../shared/chat/chat-db.js'
@@ -36,16 +38,18 @@ import {
   addChatContainer,
   addChatContainerRoot,
   archiveChatSession,
+  childSessionIdsOf,
   deleteChatSession,
   duplicateSession,
   listChatContainers,
   listChatUsageRows,
+  listDescendantUsageRows,
   markSessionRead,
-  pruneChatDrafts,
   readChatDraft,
   readChatMessage,
   readChatMessagesBefore,
   readChatSession,
+  readChatSessionMeta,
   readChatSessionView,
   readChatToolCalls,
   readMessageImage,
@@ -58,7 +62,6 @@ import {
   renameChatContainer,
   renameChatSession,
   saveChatDraft,
-  clearSessionFrozenContext,
   updateSessionEffort,
   updateSessionModel,
   updateSessionTodos,
@@ -74,11 +77,25 @@ import {
   isChatEffortLevel,
   isChatImageMimeType,
   isWorkspaceFile,
-  maxChatImageBytes,
   maxChatImages,
   maxChatImagesTotalBytes,
+  maxChatSessionRefs,
 } from '../../shared/chat/chat.js'
-import { readDraftImages, writeDraftImages } from '../../shared/chat/draft-images.js'
+import {
+  hasDraftImages,
+  readDraftImages,
+  writeDraftImages,
+} from '../../shared/chat/draft-images.js'
+import { readPromptUpdates } from '../../shared/chat/prompt-updates.js'
+import {
+  deleteSquadNote,
+  hasSquadActivity,
+  renameSquadNote,
+  listLatestSquadBoard,
+  listSquadBoard,
+  listSquadNotes,
+  writeSquadNote,
+} from '../../shared/chat/squad-store.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { fileNameOf } from '../../shared/core/file-name.js'
@@ -89,9 +106,11 @@ import { CredentialError } from '../../shared/credentials/credential-store.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { modelHasRole, modelLimitsOf } from '../../shared/providers/model-provider-schema.js'
 import { readModelProviders } from '../../shared/providers/model-providers.js'
-import { findProviderModel } from '../../shared/providers/model-runtime.js'
+import { createModelRuntime, findProviderModel } from '../../shared/providers/model-runtime.js'
+import { isSquadId } from '../../shared/squads/squad.js'
 import { generateImageParamsOf } from '../../shared/tools/generate-image-params.js'
 import { pictureToolOf } from '../../shared/tools/generate-image.js'
+import { setLocalAvailabilityResolver } from '../../shared/workspace/availability.js'
 import {
   isLocalConnectionId,
   localConnectionId,
@@ -100,14 +119,17 @@ import {
 import { agentFor } from './agents.js'
 import { stopSessionBackground } from './background/registry.js'
 import { closeTabsOfSession, pushState } from './browser/index.js'
-import { answerApproval } from './chat-approval.js'
+import { answerApproval, answerRestoredApproval } from './chat-approval.js'
 import {
   broadcastContainers,
   broadcastSessions,
   emitMessages,
   emitMessagesReset,
   emitSession,
+  emitSquadBoard,
+  emitSquadNotes,
   emitState,
+  listSubagentSummaries,
   listSummaries,
   setActiveSession,
   stateOf,
@@ -115,11 +137,26 @@ import {
 } from './chat-broadcast.js'
 import { instanceId, startInstance } from './chat-instance.js'
 import { answerLimit } from './chat-limits.js'
-import { answerQuestion } from './chat-questions.js'
+import { answerQuestion, answerRestoredQuestion } from './chat-questions.js'
 import { createChatQueueActions } from './chat-queue-actions.js'
-import { compactChatSession, regenerateChatTitle, setQueueDrain } from './chat-run.js'
-import { abortRun, dropRuntime, isBusy } from './chat-runtime.js'
+import {
+  clearRunSettledListeners,
+  compactChatSession,
+  regenerateChatTitle,
+  setQueueDrain,
+  setSquadBoardPoster,
+  setSquadChildSettledHandler,
+  setSubagentHostFactory,
+} from './chat-run.js'
+import {
+  abortBackgroundCompaction,
+  abortRun,
+  dropRuntime,
+  isBusy,
+  setCascadeAbort,
+} from './chat-runtime.js'
 import { createChatSessionActions } from './chat-session-actions.js'
+import { createSubagentManager } from './chat-subagents.js'
 import { usageOverview } from './chat-usage.js'
 import { applyRollback, collectSnapshots, planRollback, turnBefore } from './checkpoints.js'
 import { credentialStore, withCredentialError } from './credentials.js'
@@ -128,11 +165,17 @@ import { pickPaths, pickSavePath } from './dialogs.js'
 import { copyChatImage, saveChatImage } from './downloads.js'
 import { dispatch } from './hooks/dispatch.js'
 import { emitHookEvent } from './hooks/emit.js'
-import { clearSessionHooks, resetSessionStart } from './hooks/session-hooks.js'
+import { clearSessionHooks } from './hooks/session-hooks.js'
 import { drawPicture, readReferenceImages } from './image-draw.js'
 import { readMessageThumb } from './image-thumbs.js'
+import { DEFAULT_IMAGE_LIMITS, fitChatImages, resolveImageLimits } from './images/index.js'
 import { forgetInstructionAnnouncements } from './instructions.js'
 import { logError, logWarn } from './log.js'
+import { cachedModelProviders } from './model-providers.js'
+import { createSquadBoardRouter } from './squad-board-router.js'
+import { resolveSquadContext } from './squad-runtime.js'
+import { squadFor } from './squads.js'
+import { buildSubagentTimeline } from './subagent-timeline.js'
 import { promptSkills } from './system-prompt.js'
 import { createPathResolver } from './tools/paths.js'
 import { readWorkspaceConnection, subscribeConnectionStates } from './workspace/registry.js'
@@ -169,6 +212,7 @@ const promptInfoOf = (id: string): ChatPromptInfo | null => {
     systemPrompt: parts.systemPrompt,
     tools: parts.toolNames ?? [],
     skills: promptSkills(parts.systemPrompt),
+    updates: readPromptUpdates(id),
   }
 }
 
@@ -298,6 +342,14 @@ const asAgentId = async (value: unknown, roots: readonly NamedRoot[]): Promise<s
   return (await agentFor(roots, value)) ? value : null
 }
 
+const asSquadId = async (value: unknown, roots: readonly NamedRoot[]): Promise<string | null> => {
+  if (!isSquadId(value)) {
+    return null
+  }
+
+  return (await squadFor(roots, value)) ? value : null
+}
+
 const asPrompt = (value: unknown, withImages: boolean) => {
   if (typeof value !== 'string' || (!value.trim() && !withImages)) {
     throw invalidRequest('empty prompt')
@@ -324,15 +376,84 @@ const asDisplay = (value: unknown, prompt: string) => {
   return display && display !== prompt ? display : undefined
 }
 
-const readPrompt = (text: unknown, images: unknown, display?: unknown) => {
-  const attached = asImages(images)
-  const body = asPrompt(text, attached.length > 0)
+const asSessionRefs = (value: unknown): ChatSessionRef[] => {
+  if (value === undefined) {
+    return []
+  }
 
-  return { attached, body, shown: asDisplay(display, body) }
+  if (!Array.isArray(value) || value.length > maxChatSessionRefs) {
+    throw invalidRequest('session references')
+  }
+
+  const seen = new Set<string>()
+  const refs: ChatSessionRef[] = []
+
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.sessionId !== 'string' ||
+      !chatSessionIdPattern.test(entry.sessionId) ||
+      typeof entry.title !== 'string'
+    ) {
+      throw invalidRequest('session references')
+    }
+
+    if (seen.has(entry.sessionId)) {
+      continue
+    }
+
+    seen.add(entry.sessionId)
+    refs.push({
+      sessionId: entry.sessionId,
+      title: entry.title.trim().slice(0, 200),
+    })
+  }
+
+  return refs
+}
+
+const readPrompt = (text: unknown, images: unknown, display?: unknown, sessionRefs?: unknown) => {
+  const attached = asImages(images)
+  const refs = asSessionRefs(sessionRefs)
+  const body = asPrompt(text, attached.length > 0 || refs.length > 0)
+
+  return { attached, body, shown: asDisplay(display, body), sessionRefs: refs }
+}
+
+/** Allow larger raw screenshots/BMPs at upload time; fitting shrinks them before storage. */
+const maxRawUploadImageBytes = 20 * 1024 * 1024
+
+const fitPromptImages = async (
+  images: readonly ChatImage[],
+  modelRef?: ChatModelRef,
+): Promise<{ images: ChatImage[]; notes: readonly string[] }> => {
+  if (images.length === 0) {
+    return { images: [], notes: [] }
+  }
+
+  let limits = DEFAULT_IMAGE_LIMITS
+
+  if (modelRef) {
+    const found = findProviderModel(readModelProviders(), modelRef)
+
+    if (found) {
+      limits = resolveImageLimits(found.model as Parameters<typeof resolveImageLimits>[0])
+    }
+  }
+
+  const fitted = await fitChatImages(images, limits)
+  const total = fitted.images.reduce((sum, image) => sum + chatImageBytesOf(image.data), 0)
+
+  if (total > maxChatImagesTotalBytes) {
+    throw new AppError('chat.imagesTooLarge')
+  }
+
+  return fitted
 }
 
 const queueActions = createChatQueueActions({
   readPrompt,
+  fitPromptImages,
   load,
   readSession,
   assertModel,
@@ -340,23 +461,88 @@ const queueActions = createChatQueueActions({
 })
 const {
   send,
-  drain: drainSessionQueue,
+  afterRun: handleRunSettled,
   enqueue,
-  interject,
+  steer,
   removeQueued,
   takeQueued,
   sendQueuedNow,
 } = queueActions
 
+const subagentManager = createSubagentManager({
+  queueActions,
+  readSession,
+  load,
+})
+
+const squadBoardRouter = createSquadBoardRouter({
+  readSession,
+  listChildren: (parentId) => listSubagentSummaries(parentId),
+  rootsOf: workspaceRootsOf,
+  resolveSquadContext,
+  enqueue: (sessionId, prompt) => queueActions.enqueue(sessionId, prompt, [], undefined),
+  spawnMember: async ({ rootSession, roots, squadContext, agentId, prompt, title }) => {
+    const { providers, provider } = await assertModel(rootSession.model)
+    const models = createModelRuntime(providers, async (entry) =>
+      entry.credentialId ? await credentialStore.get(entry.credentialId) : undefined,
+    )
+    const model = models.getModel(provider.id, rootSession.model.modelId)
+
+    if (!model) {
+      throw new Error(`Model ${provider.id}/${rootSession.model.modelId} not found.`)
+    }
+
+    const leaderAgent = rootSession.agentId
+      ? await agentFor(roots, rootSession.agentId)
+      : squadContext.leader
+    const host = subagentManager.forParent({
+      session: rootSession,
+      providers,
+      models,
+      model,
+      agent: leaderAgent,
+      roots,
+      squadContext,
+      signal: new AbortController().signal,
+    })
+
+    await host.spawn({
+      agentId,
+      prompt,
+      title,
+      background: true,
+      skipDispatchBoard: true,
+    })
+  },
+  emitBoard: emitSquadBoard,
+})
+
+const resetWakeupsIfUserRoot = (sessionId: string) => {
+  if (!readChatSessionMeta(sessionId)?.parentSessionId) {
+    squadBoardRouter.resetWakeups(sessionId)
+  }
+}
+
 const { start, regenerate, continueReply, editResend } = createChatSessionActions({
   readPrompt,
+  fitPromptImages,
   readSession,
   load,
   asAgentId,
+  asSquadId,
   asModelRef,
   asEffort,
   queue: queueActions,
 })
+
+/** An answer to a restored pause takes the interrupted reply on, as if the user had pressed Continue. */
+const resumeAfterRestoredPause = async (sessionId: string) => {
+  try {
+    await continueReply(sessionId)
+  } catch (error) {
+    logError('chat', 'failed to continue after answering a restored pause', error)
+  }
+}
 
 /** From the renderer's clipboard, so validated here: an endpoint rejects a bad or oversized one late. */
 const asImages = (value: unknown): ChatImage[] => {
@@ -372,26 +558,19 @@ const asImages = (value: unknown): ChatImage[] => {
     if (
       !isRecord(entry) ||
       typeof entry.data !== 'string' ||
-      !isChatImageMimeType(entry.mimeType) ||
+      (!isChatImageMimeType(entry.mimeType) && entry.mimeType !== 'image/bmp') ||
       !isBase64(entry.data) ||
-      chatImageBytesOf(entry.data) > maxChatImageBytes
+      chatImageBytesOf(entry.data) > maxRawUploadImageBytes
     ) {
       throw invalidRequest('images')
     }
 
     return {
       data: entry.data,
-      mimeType: entry.mimeType,
+      mimeType: entry.mimeType as ChatImage['mimeType'],
       ...(typeof entry.name === 'string' && entry.name ? { name: entry.name.slice(0, 200) } : {}),
     }
   })
-
-  // Per-file limits do not add up to a request an endpoint will take; this one fails here instead
-  const total = images.reduce((sum, image) => sum + chatImageBytesOf(image.data), 0)
-
-  if (total > maxChatImagesTotalBytes) {
-    throw new AppError('chat.imagesTooLarge')
-  }
 
   return images
 }
@@ -481,6 +660,7 @@ const containerFromPath = (kind: 'folder' | 'workspace', target: string): ChatCo
           file: target,
         })
 
+  markLocalRootsChanged()
   broadcastContainers()
 
   const added = container.roots[0]?.path
@@ -562,6 +742,7 @@ const addContainerRoot = async (value: unknown): Promise<ChatContainer | null> =
     })
 
     if (container.roots.length > before) {
+      markLocalRootsChanged()
       emitHookEvent(
         'DirectoryAdded',
         { hook_event_name: 'DirectoryAdded', source: 'workspace_add', path: added },
@@ -639,6 +820,7 @@ const containerFromLocation = (request: unknown): ChatContainer => {
     file: null,
   })
 
+  markLocalRootsChanged()
   broadcastContainers()
   emitHookEvent(
     'DirectoryAdded',
@@ -664,6 +846,7 @@ const addContainerRootByLocation = (idValue: unknown, locationValue: unknown): C
     })
 
     if (container.roots.length > before) {
+      markLocalRootsChanged()
       emitHookEvent(
         'DirectoryAdded',
         { hook_event_name: 'DirectoryAdded', source: 'workspace_add', path: location.path },
@@ -712,7 +895,7 @@ const thinkingLabelsOf = (model: ModelDefinition): ChatThinkingLabels => {
 
 const catalog = (): ChatModelCatalog => {
   try {
-    const providers = readModelProviders()
+    const providers = cachedModelProviders()
     const entries = withCredentialError(() => credentialStore.list())
     const credentialIds = new Set(entries.map((entry) => entry.id))
     const choiceOf = (provider: ModelProvider, model: ModelDefinition): ModelChoice => ({
@@ -745,10 +928,15 @@ const catalog = (): ChatModelCatalog => {
           .filter((model) => modelHasRole(model, 'image'))
           .map((model) => choiceOf(provider, model)),
       ),
+      decisionModels: enabled.flatMap((provider) =>
+        provider.models
+          .filter((model) => modelHasRole(model, 'decision'))
+          .map((model) => choiceOf(provider, model)),
+      ),
       error: null,
     }
   } catch (error) {
-    return { models: [], imageModels: [], error: messageOf(error) }
+    return { models: [], imageModels: [], decisionModels: [], error: messageOf(error) }
   }
 }
 
@@ -867,30 +1055,6 @@ const switchVariant = (id: string, messageId: string, direction: unknown): ChatS
   return stateOf(next)
 }
 
-/** The conversation keeps its history; only what its next request is built from is dropped. */
-const refreshContext = (id: string) => {
-  if (isBusy(id)) {
-    throw new AppError('chat.busy')
-  }
-
-  const session = load(id)
-
-  try {
-    clearSessionFrozenContext(id)
-  } catch (error) {
-    throw failedFrom(error)
-  }
-
-  clearSessionHooks(id)
-  resetSessionStart(id)
-  closeTabsOfSession(id)
-
-  const roots = workspaceRootsOf(session.containerId)
-
-  forgetInstructionAnnouncements(id)
-  emitSessionEnd(id, 'clear', roots)
-}
-
 /**
  * The two halves are independent: files back while reading on, or messages cut with the disk untouched.
  * Files are restored first, so a failed restore cannot lose messages while the broken work stays.
@@ -919,6 +1083,8 @@ const rollback = async (
       : await applyRollback(plan, confirmation)
 
   if (mode !== 'code' && applied.failed.length === 0) {
+    abortBackgroundCompaction(id)
+
     try {
       rollbackToPrompt({ sessionId: id, messageId })
     } catch (error) {
@@ -972,21 +1138,29 @@ const setModel = async (id: string, ref: ChatModelRef): Promise<ChatSessionState
     throw new AppError('chat.busy')
   }
 
-  const session = load(id)
-  const fromModel = modelRefText(session.model)
+  const meta = readChatSessionMeta(id)
+
+  if (!meta) {
+    throw new AppError('chat.notFound')
+  }
+
+  if (!meta.model) {
+    throw new AppError('chat.notFound')
+  }
+
+  const fromModel = modelRefText(meta.model)
   const toModel = modelRefText(ref)
-  const roots = workspaceRootsOf(session.containerId)
+  const roots = workspaceRootsOf(meta.containerId)
   const pre = await dispatch(
     'PreModelSwitch',
     { hook_event_name: 'PreModelSwitch', from_model: fromModel, to_model: toModel },
     {
       signal: new AbortController().signal,
       sessionId: id,
-      runId: '',
       cwd: roots[0].path,
       roots: roots.map((root) => root.path),
       rootConnectionId: roots[0]?.connectionId,
-      ...(session.effort ? { effort: session.effort } : {}),
+      ...(meta.effort ? { effort: meta.effort } : {}),
     },
   )
 
@@ -998,10 +1172,14 @@ const setModel = async (id: string, ref: ChatModelRef): Promise<ChatSessionState
     throw new AppError('chat.busy')
   }
 
-  const fresh = load(id)
-  fresh.model = ref
+  const freshMeta = readChatSessionMeta(id)
+
+  if (!freshMeta) {
+    throw new AppError('chat.notFound')
+  }
+
   updateSessionModel(id, ref)
-  emitSession(fresh)
+  emitSession({ ...freshMeta, model: ref })
   broadcastSessions()
   emitHookEvent(
     'PostModelSwitch',
@@ -1009,7 +1187,13 @@ const setModel = async (id: string, ref: ChatModelRef): Promise<ChatSessionState
     { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
   )
 
-  return stateOf(fresh)
+  const view = readChatSessionView(id)
+
+  if (!view) {
+    throw new AppError('chat.notFound')
+  }
+
+  return stateOfWindow(view.session, view.history)
 }
 
 const setEffort = (id: string, value: unknown): ChatSessionState => {
@@ -1018,12 +1202,22 @@ const setEffort = (id: string, value: unknown): ChatSessionState => {
   }
 
   const effort = asEffort(value)
-  const session = load(id)
-  session.effort = effort
-  updateSessionEffort(id, effort)
-  emitSession(session)
+  const meta = readChatSessionMeta(id)
 
-  return stateOf(session)
+  if (!meta) {
+    throw new AppError('chat.notFound')
+  }
+
+  updateSessionEffort(id, effort)
+  emitSession({ ...meta, effort })
+
+  const view = readChatSessionView(id)
+
+  if (!view) {
+    throw new AppError('chat.notFound')
+  }
+
+  return stateOfWindow(view.session, view.history)
 }
 
 const archiveFileName = (title: string) => {
@@ -1158,12 +1352,59 @@ const importChat = async (fallbackTitle: unknown): Promise<string | null> => {
   return newId
 }
 
+const localRootCache = new Map<string, { available: boolean; checkedAt: number }>()
+const localRootPending = new Set<string>()
+const localRootTtlMs = 10_000
+
+const markLocalRootsChanged = () => {
+  localRootCache.clear()
+}
+
 export const registerChatSessions = () => {
+  setLocalAvailabilityResolver((root) => {
+    const now = Date.now()
+    const cached = localRootCache.get(root.path)
+
+    if (cached && now - cached.checkedAt < localRootTtlMs) {
+      return cached.available
+    }
+
+    if (!localRootPending.has(root.path)) {
+      localRootPending.add(root.path)
+      void access(root.path)
+        .then(
+          () => true,
+          () => false,
+        )
+        .then((available) => {
+          const previous = localRootCache.get(root.path)?.available ?? true
+          localRootCache.set(root.path, { available, checkedAt: Date.now() })
+
+          if (available !== previous) {
+            broadcastContainers()
+          }
+        })
+        .finally(() => {
+          localRootPending.delete(root.path)
+        })
+    }
+
+    return cached ? cached.available : true
+  })
+
   subscribeConnectionStates(() => {
     broadcastContainers()
   })
 
-  setQueueDrain((id) => void drainSessionQueue(id))
+  setQueueDrain((id, outcome) => void handleRunSettled(id, outcome))
+  setSubagentHostFactory((input) => subagentManager.forParent(input))
+  setSquadBoardPoster((input) => squadBoardRouter.post(input))
+  setSquadChildSettledHandler((session, outcome) => subagentManager.recordSettled(session, outcome))
+  setCascadeAbort((id) => {
+    for (const childId of childSessionIdsOf(id)) {
+      abortRun(childId, 'now')
+    }
+  })
 
   // Before any window exists: a lease left open by a dead process becomes an interrupted reply, so the
   // first list the renderer reads is already the recovered one. This instance registers first, so its
@@ -1185,14 +1426,126 @@ export const registerChatSessions = () => {
     logError('chat', 'failed to recover interrupted runs', error)
   }
 
-  try {
-    pruneChatDrafts()
-  } catch (error) {
-    logError('chat', 'failed to prune abandoned drafts', error)
-  }
-
   ipcMain.handle(ipcChannels.chat.catalog, catalog)
   ipcMain.handle(ipcChannels.chat.list, () => listSummaries())
+  ipcMain.handle(ipcChannels.chat.listSubagents, (_event, value: unknown) =>
+    listSubagentSummaries(asId(value)),
+  )
+  ipcMain.handle(ipcChannels.chat.subagentTimeline, (_event, value: unknown) =>
+    buildSubagentTimeline(asId(value)),
+  )
+  ipcMain.handle(ipcChannels.chat.subagentUsage, (_event, value: unknown) =>
+    listDescendantUsageRows(asId(value)),
+  )
+  const resolveSquadRootId = (value: unknown): string => {
+    const id = asId(value)
+    const meta = readChatSessionMeta(id)
+
+    if (!meta) {
+      throw new AppError('chat.notFound')
+    }
+
+    if (!meta.squadId) {
+      throw invalidRequest('squad session')
+    }
+
+    return meta.parentSessionId ?? meta.id
+  }
+
+  ipcMain.handle(ipcChannels.chat.squadNotes, (_event, value: unknown) =>
+    listSquadNotes(resolveSquadRootId(value)),
+  )
+  ipcMain.handle(
+    ipcChannels.chat.saveSquadNote,
+    (_event, value: unknown, name: unknown, content: unknown) => {
+      const rootId = resolveSquadRootId(value)
+
+      if (typeof name !== 'string' || typeof content !== 'string') {
+        throw invalidRequest('squad note')
+      }
+
+      try {
+        const note = writeSquadNote(rootId, { name, content, authorName: 'User' })
+        emitSquadNotes(rootId)
+        return note
+      } catch (error) {
+        throw failedFrom(error)
+      }
+    },
+  )
+  ipcMain.handle(
+    ipcChannels.chat.renameSquadNote,
+    (_event, value: unknown, oldName: unknown, nextName: unknown) => {
+      const rootId = resolveSquadRootId(value)
+
+      if (typeof oldName !== 'string' || typeof nextName !== 'string') {
+        throw invalidRequest('squad note name')
+      }
+
+      try {
+        const note = renameSquadNote(rootId, oldName, nextName)
+        emitSquadNotes(rootId)
+        return note
+      } catch (error) {
+        throw failedFrom(error)
+      }
+    },
+  )
+  ipcMain.handle(ipcChannels.chat.deleteSquadNote, (_event, value: unknown, name: unknown) => {
+    const rootId = resolveSquadRootId(value)
+
+    if (typeof name !== 'string') {
+      throw invalidRequest('squad note name')
+    }
+
+    try {
+      const deleted = deleteSquadNote(rootId, name)
+
+      if (deleted) {
+        emitSquadNotes(rootId)
+      }
+
+      return deleted
+    } catch (error) {
+      throw failedFrom(error)
+    }
+  })
+  ipcMain.handle(ipcChannels.chat.squadBoard, (_event, value: unknown, fromSeq: unknown) => {
+    const rootId = resolveSquadRootId(value)
+
+    if (fromSeq === undefined) {
+      return listLatestSquadBoard(rootId, 500)
+    }
+
+    if (typeof fromSeq !== 'number' || !Number.isInteger(fromSeq) || fromSeq < 1) {
+      throw invalidRequest('fromSeq')
+    }
+
+    return listSquadBoard(rootId, fromSeq, 500)
+  })
+  ipcMain.handle(ipcChannels.chat.postSquadBoard, async (_event, value: unknown, body: unknown) => {
+    const rootId = resolveSquadRootId(value)
+
+    if (typeof body !== 'string') {
+      throw invalidRequest('squad board body')
+    }
+
+    try {
+      const outcome = await squadBoardRouter.post({
+        rootSessionId: rootId,
+        authorSessionId: null,
+        authorAgentId: null,
+        authorName: 'User',
+        kind: 'note',
+        body,
+        isUser: true,
+      })
+
+      return outcome.entry
+    } catch (error) {
+      throw failedFrom(error)
+    }
+  })
   ipcMain.handle(ipcChannels.chat.usageOverview, () =>
     usageOverview(listChatUsageRows(), readModelProviders()),
   )
@@ -1245,9 +1598,20 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.get, (_event, value: unknown) => {
     try {
-      const view = readChatSessionView(asId(value))
+      const id = asId(value)
+      const view = readChatSessionView(id)
 
-      return view ? stateOfWindow(view.session, view.history) : null
+      if (!view) {
+        return null
+      }
+
+      return {
+        ...stateOfWindow(view.session, view.history),
+        draft: readChatDraft(id) ?? null,
+        hasDraftImages: hasDraftImages(id),
+        subagents: listSubagentSummaries(id),
+        hasSquadActivity: Boolean(view.session.squadId && hasSquadActivity(id)),
+      }
     } catch (error) {
       throw failedFrom(error)
     }
@@ -1357,6 +1721,7 @@ export const registerChatSessions = () => {
       containerId: unknown,
       agentId: unknown,
       model: unknown,
+      squadId: unknown,
     ) => {
       if (typeof html !== 'string') {
         throw invalidRequest('draft html')
@@ -1369,6 +1734,7 @@ export const registerChatSessions = () => {
           asId(containerId, 'container id'),
           isAgentId(agentId) ? agentId : null,
           model ? asModelRef(model) : null,
+          isSquadId(squadId) ? squadId : null,
         )
       } catch (error) {
         throw failedFrom(error)
@@ -1404,9 +1770,14 @@ export const registerChatSessions = () => {
       text: unknown,
       images: unknown,
       display: unknown,
-    ) =>
-      start(
-        asId(value),
+      sessionRefs: unknown,
+      squadId: unknown,
+    ) => {
+      const sessionId = asId(value)
+      resetWakeupsIfUserRoot(sessionId)
+
+      return start(
+        sessionId,
         asId(containerId, 'container id'),
         agentId,
         model,
@@ -1414,25 +1785,61 @@ export const registerChatSessions = () => {
         text,
         images,
         display,
-      ),
+        sessionRefs,
+        squadId,
+      )
+    },
   )
 
   ipcMain.handle(
     ipcChannels.chat.send,
-    (_event, value: unknown, text: unknown, images: unknown, display: unknown) =>
-      send(asId(value), text, images, display),
+    (
+      _event,
+      value: unknown,
+      text: unknown,
+      images: unknown,
+      display: unknown,
+      sessionRefs: unknown,
+    ) => {
+      const sessionId = asId(value)
+      resetWakeupsIfUserRoot(sessionId)
+
+      return send(sessionId, text, images, display, sessionRefs)
+    },
   )
 
   ipcMain.handle(
     ipcChannels.chat.enqueue,
-    (_event, value: unknown, text: unknown, images: unknown, display: unknown) =>
-      enqueue(asId(value), text, images, display),
+    (
+      _event,
+      value: unknown,
+      text: unknown,
+      images: unknown,
+      display: unknown,
+      sessionRefs: unknown,
+    ) => {
+      const sessionId = asId(value)
+      resetWakeupsIfUserRoot(sessionId)
+
+      return enqueue(sessionId, text, images, display, sessionRefs)
+    },
   )
 
   ipcMain.handle(
-    ipcChannels.chat.interject,
-    (_event, value: unknown, text: unknown, images: unknown, display: unknown) =>
-      interject(asId(value), text, images, display),
+    ipcChannels.chat.steer,
+    (
+      _event,
+      value: unknown,
+      text: unknown,
+      images: unknown,
+      display: unknown,
+      sessionRefs: unknown,
+    ) => {
+      const sessionId = asId(value)
+      resetWakeupsIfUserRoot(sessionId)
+
+      return steer(sessionId, text, images, display, sessionRefs)
+    },
   )
 
   ipcMain.handle(ipcChannels.chat.removeQueued, (_event, value: unknown, promptId: unknown) =>
@@ -1474,7 +1881,20 @@ export const registerChatSessions = () => {
       text: unknown,
       images: unknown,
       display: unknown,
-    ) => editResend(asId(value), asId(messageId, 'message id'), text, images, display),
+      sessionRefs: unknown,
+    ) => {
+      const sessionId = asId(value)
+      resetWakeupsIfUserRoot(sessionId)
+
+      return editResend(
+        sessionId,
+        asId(messageId, 'message id'),
+        text,
+        images,
+        display,
+        sessionRefs,
+      )
+    },
   )
 
   ipcMain.handle(ipcChannels.chat.rollbackPreview, (_event, value: unknown, messageId: unknown) =>
@@ -1494,10 +1914,6 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.setEffort, (_event, value: unknown, effort: unknown) =>
     setEffort(asId(value), effort),
-  )
-
-  ipcMain.handle(ipcChannels.chat.refreshContext, (_event, value: unknown) =>
-    refreshContext(asId(value)),
   )
 
   ipcMain.handle(ipcChannels.chat.abort, (_event, value: unknown, mode: unknown) =>
@@ -1532,9 +1948,28 @@ export const registerChatSessions = () => {
       : 'not-worth-cutting'
   })
 
-  // The run pushes the state the form came from, so answering only has to hand the answers over
-  ipcMain.handle(ipcChannels.chat.answerQuestion, (_event, requestId: unknown, answers: unknown) =>
-    answerQuestion(asId(requestId), asAnswers(answers)),
+  // The run pushes the state the form came from, so answering only has to hand the answers over.
+  // An answer to a pause restored after a restart lands on the row instead and continues the reply.
+  ipcMain.handle(
+    ipcChannels.chat.answerQuestion,
+    async (_event, requestId: unknown, answers: unknown) => {
+      const id = asId(requestId)
+      const parsed = asAnswers(answers)
+
+      if (answerQuestion(id, parsed)) {
+        return true
+      }
+
+      const restored = answerRestoredQuestion(id, parsed)
+
+      if (!restored) {
+        return false
+      }
+
+      await resumeAfterRestoredPause(restored.sessionId)
+
+      return true
+    },
   )
 
   ipcMain.handle(ipcChannels.chat.answerLimit, (_event, requestId: unknown, decision: unknown) =>
@@ -1543,8 +1978,24 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(
     ipcChannels.chat.answerApproval,
-    (_event, requestId: unknown, decision: unknown, remember: unknown) =>
-      answerApproval(asId(requestId), asApprovalDecision(decision), remember === true),
+    async (_event, requestId: unknown, decision: unknown, remember: unknown) => {
+      const id = asId(requestId)
+      const parsed = asApprovalDecision(decision)
+
+      if (answerApproval(id, parsed, remember === true)) {
+        return true
+      }
+
+      const restored = answerRestoredApproval(id, parsed)
+
+      if (!restored) {
+        return false
+      }
+
+      await resumeAfterRestoredPause(restored.sessionId)
+
+      return true
+    },
   )
 
   ipcMain.handle(ipcChannels.chat.setModel, (_event, value: unknown, ref: unknown) =>
@@ -1552,7 +2003,7 @@ export const registerChatSessions = () => {
   )
 
   ipcMain.handle(ipcChannels.chat.renameSession, (_event, value: unknown, title: unknown) => {
-    let session: ChatSession
+    let session: ReturnType<typeof renameChatSession>
 
     try {
       session = renameChatSession(asId(value), asText(title, 'session title'))
@@ -1568,17 +2019,19 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.clearTodos, (_event, value: unknown) => {
     const id = asId(value)
-    let session: ChatSession
+    const meta = readChatSessionMeta(id)
+
+    if (!meta) {
+      throw new AppError('chat.notFound')
+    }
 
     try {
-      session = load(id)
       updateSessionTodos(id, [])
     } catch (error) {
       throw failedFrom(error)
     }
 
-    session.todos = []
-    emitSession(session)
+    emitSession({ ...meta, todos: [] })
   })
 
   ipcMain.handle(ipcChannels.chat.regenerateTitle, async (_event, value: unknown) => {
@@ -1628,7 +2081,7 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.archive, (_event, value: unknown) => {
     const id = asId(value)
-    const session = readSession(id)
+    const session = readChatSessionMeta(id)
     const roots = workspaceRootsOf(session?.containerId)
 
     try {
@@ -1644,6 +2097,7 @@ export const registerChatSessions = () => {
     }
 
     forgetInstructionAnnouncements(id)
+    squadBoardRouter.resetWakeups(id)
     closeTabsOfSession(id)
     emitSessionEnd(id, 'other', roots)
     broadcastSessions()
@@ -1661,11 +2115,25 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(ipcChannels.chat.deleteChat, (_event, value: unknown) => {
     const id = asId(value)
-    const roots = workspaceRootsOf(readSession(id)?.containerId)
+    const roots = workspaceRootsOf(readChatSessionMeta(id)?.containerId)
 
-    // Stop the stream first: a run that keeps writing into a session that no longer exists would
-    // broadcast a state the sidebar can no longer place.
+    const teardownSession = (sessionId: string) => {
+      dropRuntime(sessionId)
+      clearRunSettledListeners(sessionId)
+      clearSessionHooks(sessionId)
+      forgetInstructionAnnouncements(sessionId)
+      closeTabsOfSession(sessionId)
+      void stopSessionBackground(sessionId)
+    }
+
+    // Stop child subagents and the parent stream first before cascading deletion in SQLite.
+    for (const childId of childSessionIdsOf(id)) {
+      teardownSession(childId)
+    }
+
     dropRuntime(id)
+    clearRunSettledListeners(id)
+    squadBoardRouter.resetWakeups(id)
 
     try {
       deleteChatSession(id, instanceId())

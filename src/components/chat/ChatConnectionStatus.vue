@@ -12,8 +12,7 @@ import ITablerPlugConnectedX from '~icons/tabler/plug-connected-x'
 import ITablerPlugOff from '~icons/tabler/plug-off'
 import ITablerPower from '~icons/tabler/power'
 import ITablerRefresh from '~icons/tabler/refresh'
-import { defaultChatContainerId } from '../../../shared/chat/chat.js'
-import { chatContainers } from '../../composables/chat/state.js'
+import { chatContainers, resolveContainerId } from '../../composables/chat/state.js'
 import { useConnectionActions } from '../../composables/use-connection-actions.js'
 import {
   connectionDisplayName,
@@ -23,7 +22,6 @@ import {
 import { connectionOverviewOf, ensureConnection } from '../../composables/use-connections.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { errorText } from '../../i18n/errors.js'
-import { electronApi } from '../../ipc/electron-api.js'
 import ConnectionActionDialog from '../connection/ConnectionActionDialog.vue'
 
 const { t } = useI18n()
@@ -39,19 +37,7 @@ const dialogAction = shallowRef<'stop-codespace' | 'disconnect'>('stop-codespace
 const dialogConnectionId = shallowRef('')
 const dialogName = shallowRef('')
 
-const currentContainerId = computed(() => {
-  const containerId = chat.chat.value?.session.containerId
-
-  if (!containerId) {
-    return ''
-  }
-
-  const known =
-    !chatContainers.value.length ||
-    chatContainers.value.some((container) => container.id === containerId)
-
-  return known ? containerId : defaultChatContainerId
-})
+const currentContainerId = computed(() => resolveContainerId(chat.chat.value?.session.containerId))
 
 const currentContainer = computed(() =>
   chatContainers.value.find((container) => container.id === currentContainerId.value),
@@ -264,7 +250,6 @@ const onAction = (value: unknown) => {
         icon-only
         size="xs"
         variant="ghost"
-        class="text-gray-900"
         :title="statusLabel"
         :aria-label="statusLabel"
         :loading="acting"

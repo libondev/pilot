@@ -2,6 +2,7 @@ import type { NestedCallInput, NestedCallOutcome, ToolDeclaration, ToolHost } fr
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { maxToolResultChars } from '../chat-prune.js'
+import { renderCodemodePromptHint } from './codemode-discovery.js'
 import { codemodeModule, createScriptDeadline, scriptValueOf, unpackedAsarUrl } from './codemode.js'
 
 const makeDeclaration = (overrides: Partial<ToolDeclaration> = {}): ToolDeclaration => ({
@@ -28,22 +29,30 @@ describe('codemode helpers', () => {
     expect(unpackedAsarUrl(dev).href).toBe(dev)
   })
 
-  it('rejects errored calls even when structuredContent and outputSchema are present', () => {
+  it('resolves errored schema-declared calls that carry structured output and rejects others', () => {
     const declaration = makeDeclaration({
-      name: 'mcp_query',
+      name: 'bash',
       outputSchema: { type: 'object' } as unknown as ToolDeclaration['outputSchema'],
     })
+
+    expect(
+      scriptValueOf(declaration, {
+        output: 'Command exited with code 2',
+        isError: true,
+        structured: { output: 'boom', exit_code: 2, truncated: false },
+      }),
+    ).toEqual({ output: 'boom', exit_code: 2, truncated: false })
 
     expect(() =>
       scriptValueOf(declaration, {
         output: 'permission denied',
         isError: true,
-        structured: { code: 'FORBIDDEN' },
       }),
     ).toThrow('permission denied')
 
+    const plainTool = makeDeclaration({ name: 'demo' })
     expect(() =>
-      scriptValueOf(declaration, {
+      scriptValueOf(plainTool, {
         output: '',
         isError: true,
         structured: { code: 'FORBIDDEN' },
@@ -144,7 +153,7 @@ describe('codemode execution', () => {
     const call = vi.fn()
     const tool = codemodeModule.create(
       makeHost(
-        ['remote-find', 'worker', 'read'].map((name) => makeDeclaration({ name })),
+        ['remote-find', 'delegate', 'read'].map((name) => makeDeclaration({ name })),
         call,
       ),
     )
@@ -154,7 +163,7 @@ describe('codemode execution', () => {
         code: `
       const entries = await listTools()
       const one = await describeTool('remote_find')
-      const batch = await describeTool(['read','remote-find','worker'])
+      const batch = await describeTool(['read','remote-find','delegate'])
       return [entries.map(t=>t.name), one.parameters.type, one.signature, batch.map(t=>t.name), batch[2].error]
     `,
       },
@@ -162,7 +171,7 @@ describe('codemode execution', () => {
     )
     const text = result.content[0]?.type === 'text' ? result.content[0].text : ''
     expect(text).toContain('["remote-find","read"],"object","remote_find(')
-    expect(text).toContain('["read","remote-find","worker"],"Unknown tool')
+    expect(text).toContain('["read","remote-find","delegate"],"Unknown tool')
     expect(call).not.toHaveBeenCalled()
   })
 
@@ -187,7 +196,7 @@ describe('codemode execution', () => {
   it('omits non-callable tools from listings and search results', async () => {
     const declarations = [
       makeDeclaration({ name: 'read', description: 'Read a file from disk' }),
-      makeDeclaration({ name: 'worker', description: 'Run a sub-agent' }),
+      makeDeclaration({ name: 'delegate', description: 'Run a sub-agent' }),
       makeDeclaration({ name: 'ask_user', description: 'Ask the user' }),
       makeDeclaration({ name: 'codemode', description: 'Run JS' }),
       makeDeclaration({ name: 'tool_search', description: 'Search deferred tools' }),
@@ -202,7 +211,7 @@ describe('codemode execution', () => {
         code: `
           const names = (await listTools()).map((t) => t.name);
           const found = await searchTools('file');
-          return { names, found: found.map((t) => t.name), hasWorker: 'worker' in tools };
+          return { names, found: found.map((t) => t.name), hasDelegate: 'delegate' in tools };
         `,
       },
       new AbortController().signal,
@@ -212,7 +221,7 @@ describe('codemode execution', () => {
     const text = result.content[0]?.type === 'text' ? result.content[0].text : ''
     expect(text).toContain('"names":["read"]')
     expect(text).toContain('"found":["read"]')
-    expect(text).toContain('"hasWorker":false')
+    expect(text).toContain('"hasDelegate":false')
   })
 
   it('pauses timeout_ms while a nested call waits on approval and caps oversized max_output_tokens', async () => {
@@ -281,13 +290,13 @@ describe('codemode execution', () => {
 
   it('exposes text and image return types to scripts', async () => {
     const host = makeHost(
-      ['bash', 'read'].map((name) => makeDeclaration({ name })),
+      ['edit', 'read'].map((name) => makeDeclaration({ name })),
       async () => ({ output: '', isError: false }),
     )
     const result = await codemodeModule.create(host).execute(
       'types',
       {
-        code: 'return (await describeTool(["bash", "read"])).map(t => t.signature)',
+        code: 'return (await describeTool(["edit", "read"])).map(t => t.signature)',
       },
       new AbortController().signal,
     )
@@ -344,5 +353,174 @@ describe('codemode execution', () => {
       .create(host)
       .execute('healthy', args, AbortSignal.timeout(2000))
     expect(result.content[0]).toMatchObject({ text: expect.stringContaining('42') })
+  })
+
+  it('persists store()/load() values across codemode executions', async () => {
+    const state: Record<string, unknown> = {}
+    const host: ToolHost = {
+      ...makeHost([], async () => ({ output: '', isError: false })),
+      codemodeStore: {
+        read: () => ({ ...state }),
+        apply: (writes) => {
+          for (const key of writes.delete) {
+            delete state[key]
+          }
+
+          Object.assign(state, writes.set)
+        },
+      },
+    }
+    const tool = codemodeModule.create(host)
+
+    const first = await tool.execute(
+      'store-1',
+      { code: 'store("items", [1, 2, 3]); store("drop", true); return "saved"' },
+      AbortSignal.timeout(5000),
+    )
+    expect(first.isError).toBeUndefined()
+    expect(state).toEqual({ items: [1, 2, 3], drop: true })
+
+    const second = await tool.execute(
+      'store-2',
+      { code: 'const items = load("items"); store("drop", undefined); return items.length' },
+      AbortSignal.timeout(5000),
+    )
+    expect(second.isError).toBeUndefined()
+    expect(second.content[0]).toMatchObject({ text: expect.stringContaining('3') })
+    expect(state).toEqual({ items: [1, 2, 3] })
+  })
+
+  it('waits for pending MCP namespaces and runs resolved tools through callTool', async () => {
+    const called: string[] = []
+    const host: ToolHost = {
+      ...makeHost([], async (input) => {
+        called.push(input.name)
+
+        return { output: 'found docs', isError: false }
+      }),
+      pendingMcp: () => [{ serverId: 'docs', namespace: 'mcp__docs' }],
+      resolvePendingMcpTool: async (serverId, name) => {
+        expect(serverId).toBe('docs')
+        expect(name).toBe('mcp__docs__search')
+
+        return {
+          name: 'mcp__docs__search',
+          label: 'search',
+          description: 'Search docs',
+          parameters: { type: 'object', properties: { q: { type: 'string' } } },
+          execute: async () => ({ content: [{ type: 'text', text: 'found docs' }], details: {} }),
+        } as unknown as NonNullable<NestedCallInput['tool']>
+      },
+    }
+
+    const result = await codemodeModule
+      .create(host)
+      .execute(
+        'pending-mcp',
+        { code: 'return await tools.mcp__docs__search({ q: "pilot" })' },
+        AbortSignal.timeout(5000),
+      )
+
+    expect(result.isError).toBeUndefined()
+    expect(called).toEqual(['mcp__docs__search'])
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('found docs') })
+  })
+
+  it('resolves bash nonzero exits with structured output in scripts', async () => {
+    const bashDecl = makeDeclaration({
+      name: 'bash',
+      outputSchema: { type: 'object' } as unknown as ToolDeclaration['outputSchema'],
+    })
+    const host = makeHost([bashDecl], async () => ({
+      output: 'Command exited with code 3',
+      isError: true,
+      structured: { output: 'missing match', exit_code: 3, truncated: false },
+    }))
+
+    const result = await codemodeModule.create(host).execute(
+      'bash-struct',
+      {
+        code: 'const r = await tools.bash({ command: "false" }); return r.exit_code + ":" + r.output',
+      },
+      AbortSignal.timeout(5000),
+    )
+
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('3:missing match') })
+  })
+
+  it('supports api() and describeNamespace() globals and respects callers filter', async () => {
+    const host = makeHost(
+      [
+        makeDeclaration({
+          name: 'mcp__docs__search',
+          description: 'Search docs.',
+          callers: ['tools'],
+        }),
+        makeDeclaration({
+          name: 'model_only',
+          description: 'Direct only.',
+          callers: ['model'],
+        }),
+      ],
+      async ({ name }) => ({ output: `ran:${name}`, isError: false }),
+    )
+
+    const result = await codemodeModule.create(host).execute(
+      'api-discovery',
+      {
+        code: `
+          const ns = await describeNamespace('docs');
+          const found = await api({ query: 'docs' });
+          const direct = await tools.mcp__docs__search({});
+          const names = (await listTools()).map((t) => t.name);
+          return { ns, found, direct, names };
+        `,
+      },
+      AbortSignal.timeout(5000),
+    )
+
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]).toMatchObject({
+      text: expect.stringContaining('ran:mcp__docs__search'),
+    })
+    expect(result.content[0]).toMatchObject({
+      text: expect.not.stringContaining('model_only'),
+    })
+  })
+
+  it('renders codemode prompt section with offeredToolsLine and inlineBudget', () => {
+    const bash = makeDeclaration({
+      name: 'bash',
+      description: 'Run shell command.',
+      outputSchema: {
+        type: 'object',
+        properties: { output: { type: 'string' }, exit_code: { type: 'number' } },
+        required: ['output', 'exit_code'],
+      } as unknown as ToolDeclaration['outputSchema'],
+    })
+    const scriptOnly = makeDeclaration({
+      name: 'bulk_helper',
+      description: 'Summarize many items at once.',
+      callers: ['tools'],
+    })
+
+    const noInline = renderCodemodePromptHint({
+      offered: [bash],
+      scriptOnly: [scriptOnly],
+      deferred: [],
+      inlineBudget: 0,
+    })
+    const withInline = renderCodemodePromptHint({
+      offered: [bash],
+      scriptOnly: [scriptOnly],
+      deferred: [],
+      inlineBudget: 1200,
+    })
+
+    expect(noInline).toContain('tools.bash')
+    expect(noInline).toContain('bulk_helper')
+    expect(noInline).not.toContain('Summarize many items at once.')
+    expect(withInline).toContain('Summarize many items at once.')
   })
 })

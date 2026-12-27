@@ -34,10 +34,26 @@ import { hookRecords } from './records.js'
 import { clearSessionHookEntries } from './session-hooks.js'
 
 const empty: ParsedHooks = { config: emptyHooksConfig(), warnings: [] }
-const globalStore: FileStore<ParsedHooks> = createFileStore(hooksFile(), readHooks, empty)
+let globalStore: FileStore<ParsedHooks> | undefined
+
+const getGlobalStore = (): FileStore<ParsedHooks> => {
+  globalStore ??= createFileStore(hooksFile(), readHooks, empty)
+
+  return globalStore
+}
 const remoteReadMaxBytes = 1024 * 1024
 
-type CacheEntry = { mtimeMs: number; size: number; parsed: ParsedHooks; issue?: string }
+type CacheEntry = {
+  mtimeMs: number
+  size: number
+  parsed: ParsedHooks
+  issue?: string
+  /** When the file was last stat'ed, so a burst of dispatches stats it once. */
+  checkedAt: number
+}
+const cacheCheckIntervalMs = 500
+// mtime of -1 marks a file the last check found absent
+const absentMtime = -1
 const workspaceCache = new Map<string, CacheEntry>()
 const remoteWorkspaceCache = new Map<string, CacheEntry>()
 /** Roots seen this process, for the settings UI only: execution always uses the session's own roots. */
@@ -58,24 +74,40 @@ const workspaceFiles = (connectionId: ConnectionId, root: string): [string, Hook
 ]
 
 const readWorkspaceFile = (file: string, source: HookSource): ParsedHooks => {
+  const now = Date.now()
+  const cached = workspaceCache.get(file)
+
+  if (cached && now - cached.checkedAt < cacheCheckIntervalMs) {
+    return cached.parsed
+  }
+
   let stats: ReturnType<typeof statSync>
 
   try {
     stats = statSync(file)
   } catch {
-    workspaceCache.delete(file)
+    workspaceCache.set(file, {
+      mtimeMs: absentMtime,
+      size: 0,
+      parsed: empty,
+      checkedAt: now,
+    })
     return empty
   }
 
-  const cached = workspaceCache.get(file)
-
   if (cached && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) {
+    cached.checkedAt = now
     return cached.parsed
   }
 
   try {
     const parsed = readHooksAt(file, source)
-    workspaceCache.set(file, { mtimeMs: stats.mtimeMs, size: stats.size, parsed })
+    workspaceCache.set(file, {
+      mtimeMs: stats.mtimeMs,
+      size: stats.size,
+      parsed,
+      checkedAt: now,
+    })
     return parsed
   } catch (error) {
     // A broken project file is kept as a warning instead of a silent empty layer
@@ -86,7 +118,13 @@ const readWorkspaceFile = (file: string, source: HookSource): ParsedHooks => {
       logWarn('hooks', `failed to read ${file}`, error)
     }
 
-    workspaceCache.set(file, { mtimeMs: stats.mtimeMs, size: stats.size, parsed: empty, issue })
+    workspaceCache.set(file, {
+      mtimeMs: stats.mtimeMs,
+      size: stats.size,
+      parsed: empty,
+      issue,
+      checkedAt: now,
+    })
     return empty
   }
 }
@@ -97,19 +135,30 @@ const readRemoteWorkspaceFile = async (
   source: HookSource,
 ): Promise<ParsedHooks> => {
   const key = `${connectionId}\u0000${file}`
+  const now = Date.now()
+  const cached = remoteWorkspaceCache.get(key)
+
+  if (cached && now - cached.checkedAt < cacheCheckIntervalMs) {
+    return cached.parsed
+  }
+
   const backend = workspaceBackend(connectionId)
   let stats
 
   try {
     stats = await backend.fs.stat({ connectionId, path: file })
   } catch {
-    remoteWorkspaceCache.delete(key)
+    remoteWorkspaceCache.set(key, {
+      mtimeMs: absentMtime,
+      size: 0,
+      parsed: empty,
+      checkedAt: now,
+    })
     return empty
   }
 
-  const cached = remoteWorkspaceCache.get(key)
-
   if (cached && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) {
+    cached.checkedAt = now
     return cached.parsed
   }
 
@@ -119,7 +168,12 @@ const readRemoteWorkspaceFile = async (
       { maxBytes: remoteReadMaxBytes },
     )
     const parsed = parseHooksText(content.toString('utf8'), source)
-    remoteWorkspaceCache.set(key, { mtimeMs: stats.mtimeMs, size: stats.size, parsed })
+    remoteWorkspaceCache.set(key, {
+      mtimeMs: stats.mtimeMs,
+      size: stats.size,
+      parsed,
+      checkedAt: now,
+    })
     return parsed
   } catch (error) {
     const issue = messageOf(error)
@@ -133,6 +187,7 @@ const readRemoteWorkspaceFile = async (
       size: stats.size,
       parsed: empty,
       issue,
+      checkedAt: now,
     })
     return empty
   }
@@ -232,7 +287,7 @@ const workspaceSources = async (
 
 const userSource = (): { source: HookSource; config: HookConfig } => ({
   source: 'user',
-  config: globalStore.get().value.config,
+  config: getGlobalStore().get().value.config,
 })
 
 export const groupsFor = async (
@@ -297,7 +352,7 @@ const remoteWorkspaceWarnings = (): string[] =>
     .sort()
 
 export const hookState = async (): Promise<FileState<HookState>> => {
-  const state = globalStore.get()
+  const state = getGlobalStore().get()
   const config = mergeHookSources([
     userSource(),
     ...(await workspaceSources(localConnectionId, knownRoots())),
@@ -361,9 +416,9 @@ export const broadcastState = async () => {
   broadcastToWindows(ipcChannels.hooks.changed, await hookState())
 }
 
-export const registerStore = () => globalStore.subscribe(() => void broadcastState())
+export const registerStore = () => getGlobalStore().subscribe(() => void broadcastState())
 
-export const reloadUserHooks = () => globalStore.reload()
+export const reloadUserHooks = () => getGlobalStore().reload()
 
 const setTrustedRoots = (roots: Iterable<HookTrustedRoot>) => {
   writeSettings({

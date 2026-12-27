@@ -4,11 +4,13 @@ import PCodeBlock from 'pxd/components/code-block'
 import PToolCall from 'pxd/components/tool-call'
 import { isNil } from 'pxd/utils/is'
 import { computed } from 'vue'
+import { delegateName } from '../../../shared/tools/delegate.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
 import { prettyJson } from '../../utils/code-output.js'
+import ChatMarkdown from './ChatMarkdown.vue'
 import { parseToolInput, toolStatus } from './part-rules.js'
 
-/** A tool whose work is its nested calls: codemode's script, or the task handed to the worker. */
+/** A tool whose work is its nested calls: codemode's script, or a delegated agent task. */
 
 const props = defineProps<{
   part: ChatToolPart
@@ -54,6 +56,20 @@ const durationOf = (call: ChatNestedCall) => {
 
   return call.durationMs < 1000 ? `${call.durationMs}ms` : `${(call.durationMs / 1000).toFixed(1)}s`
 }
+
+const detailOf = (call: ChatNestedCall) => {
+  if (call.subject) {
+    for (const key of ['path', 'command', 'url'] as const) {
+      const value = call.subject[key]
+
+      if (typeof value === 'string' && value.trim()) {
+        return value
+      }
+    }
+  }
+
+  return call.args
+}
 </script>
 
 <template>
@@ -68,7 +84,7 @@ const durationOf = (call: ChatNestedCall) => {
     </template>
 
     <template #output>
-      <div class="flex flex-col gap-1.5">
+      <div class="flex flex-col gap-1.5 p-3 border rounded-lg bg-background-100">
         <div
           v-if="part.calls?.length"
           role="list"
@@ -87,13 +103,18 @@ const durationOf = (call: ChatNestedCall) => {
               {{ durationOf(call) }}
             </span>
             <span class="min-w-0 truncate font-mono text-foreground-secondary">{{
-              call.args
+              detailOf(call)
             }}</span>
           </div>
         </div>
 
+        <ChatMarkdown
+          v-if="part.name === delegateName && outputOf.text"
+          :value="outputOf.text"
+          compact
+        />
         <PCodeBlock
-          v-if="outputOf.text"
+          v-else-if="outputOf.text"
           :content="outputOf.text"
           :language="outputOf.language"
           copy-btn="hidden"

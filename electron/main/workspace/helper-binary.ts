@@ -4,12 +4,12 @@ import { RemoteError } from './protocol.js'
 
 export type HelperArch = 'amd64' | 'arm64'
 
-export const helperBinaryName = (arch: HelperArch) => `pilot-helper-linux-${arch}`
+const helperBinaryName = (arch: HelperArch) => `pilot-helper-linux-${arch}`
 
 const hostGoArch = () =>
   process.arch === 'x64' ? 'amd64' : process.arch === 'ia32' ? '386' : process.arch
 
-export const askpassBinaryName = () =>
+const askpassBinaryName = () =>
   `pilot-askpass-${process.platform === 'win32' ? 'windows' : process.platform}-${hostGoArch()}${process.platform === 'win32' ? '.exe' : ''}`
 
 const helperRoots = (): string[] => {

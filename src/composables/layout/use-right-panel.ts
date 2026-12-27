@@ -1,11 +1,20 @@
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import { ref, shallowRef } from 'vue'
 import { fileNameOf } from '../../../shared/core/file-name.js'
+import { isLocalConnectionId } from '../../../shared/workspace/connections.js'
 import { electronApi } from '../../ipc/electron-api.js'
 
 /** What the panel shows. A new view adds a kind here and one entry to the registry. */
 export type PanelTarget =
   /** `internal` marks a file inside the app bundle: no path to show, copy or open. */
-  | { kind: 'file'; path: string; line?: number; column?: number; internal?: boolean }
+  | {
+      kind: 'file'
+      path: string
+      connectionId?: ConnectionId
+      line?: number
+      column?: number
+      internal?: boolean
+    }
   | { kind: 'changes'; containerId: string }
   | { kind: 'browser'; tab: string }
   /** One file's change in one turn: the checkpoint's "before" against the file as it is. */
@@ -17,6 +26,8 @@ export type PanelTarget =
     }
   /** One conversation's context usage; `title` is what its tab shows. */
   | { kind: 'context'; sessionId: string; title: string }
+  /** The conversation's child subagents; `title` is what its tab shows, the default being the view's name. */
+  | { kind: 'subagents'; sessionId: string; squad?: boolean; title?: string }
   /** The usage overview over every conversation, archived ones included. */
   | { kind: 'usage' }
   /** The entry page with the open-file and open-browser actions. */
@@ -54,6 +65,14 @@ const keyOf = (target: PanelTarget) => {
     return `context:${target.sessionId}`
   }
 
+  if (target.kind === 'subagents') {
+    return `subagents:${target.sessionId}`
+  }
+
+  if (target.kind === 'file' && target.connectionId && !isLocalConnectionId(target.connectionId)) {
+    return `file:${target.connectionId}:${target.path}`
+  }
+
   return `${target.kind}:${target.path}`
 }
 
@@ -61,6 +80,10 @@ const keyOf = (target: PanelTarget) => {
 const titleOf = (target: PanelTarget) => {
   if (target.kind === 'context') {
     return target.title
+  }
+
+  if (target.kind === 'subagents') {
+    return target.title ?? ''
   }
 
   if (target.kind === 'file' || target.kind === 'turn-diff') {

@@ -2,7 +2,7 @@ import type { ProcessHandle } from '../workspace/types.js'
 import type { RemoteToolContext } from './remote-file-tools.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { BashOperations } from '@earendil-works/pi-coding-agent'
-import { createBashTool } from '@earendil-works/pi-coding-agent'
+import { createBashTool } from '../pi-sdk.js'
 import { RemoteError } from '../workspace/protocol.js'
 
 const maxTimeoutMs = 2_147_483_647
@@ -51,7 +51,7 @@ const cleanEnv = (env: NodeJS.ProcessEnv | undefined): Record<string, string> =>
   return result
 }
 
-export const createRemoteBashOperations = (
+const createRemoteBashOperations = (
   context: Pick<RemoteToolContext, 'connectionId' | 'backend'>,
 ): BashOperations => ({
   exec: async (command, cwd, { onData, signal, timeout, env }) => {

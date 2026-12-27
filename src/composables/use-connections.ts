@@ -6,6 +6,7 @@ import type {
 } from '../../shared/workspace/connections.js'
 import { computed, shallowRef } from 'vue'
 import { electronApi as api } from '../ipc/electron-api.js'
+import { whenIdle } from './when-idle.js'
 
 export const connectionOverviews = shallowRef<ConnectionOverview[]>([])
 export const wslDistros = shallowRef<WslDistroListing | null>(null)
@@ -85,7 +86,7 @@ export const initConnections = async () => {
   try {
     const list = await api.connections.list()
     connectionOverviews.value = list
-    probeUnknown(list)
+    whenIdle(() => probeUnknown(list))
   } catch {
     // The sidebar falls back to the container list; a failed read leaves connections unknown
   }

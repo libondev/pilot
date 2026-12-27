@@ -28,6 +28,27 @@ describe('parseProviderDraft', () => {
     expect(() => parseProviderDraft(draft({ imageApi: 'unknown-images' }))).toThrow()
   })
 
+  it('keeps valid decision APIs on providers and models and refuses unknown values', () => {
+    expect(parseProviderDraft(draft({ decisionApi: 'pi-decision' })).decisionApi).toBe(
+      'pi-decision',
+    )
+    expect(parseProviderDraft(draft({ decisionApi: 'google-decisions' })).decisionApi).toBe(
+      'google-decisions',
+    )
+    expect(parseProviderDraft(draft({ decisionApi: 'llama-cpp-classify' })).decisionApi).toBe(
+      'llama-cpp-classify',
+    )
+    expect(
+      parseProviderDraft(
+        draft({
+          models: [{ id: 'chooser', roles: ['decision'], decisionApi: 'pi-decision' }],
+        }),
+      ).models[0]?.decisionApi,
+    ).toBe('pi-decision')
+    expect(parseProviderDraft(draft()).decisionApi).toBeUndefined()
+    expect(() => parseProviderDraft(draft({ decisionApi: 'unknown-decision' }))).toThrow()
+  })
+
   it('takes an image model without token limits, even where the catalog publishes 0', () => {
     const parsed = parseProviderDraft(
       draft({
@@ -73,9 +94,11 @@ describe('parseProviderDraft', () => {
     ).toBeUndefined()
   })
 
-  it('keeps limits for a decision model', () => {
+  it('keeps contextWindow and omits maxTokens for a decision-only model', () => {
     const parsed = parseProviderDraft(
-      draft({ models: [{ id: 'chooser', roles: ['decision'], contextWindow: 64_000 }] }),
+      draft({
+        models: [{ id: 'chooser', roles: ['decision'], contextWindow: 64_000, maxTokens: 0 }],
+      }),
     )
 
     expect(parsed.models[0]).toEqual({
@@ -100,6 +123,25 @@ describe('parseProviderDraft', () => {
 
   it('accepts a provider that declares no model yet', () => {
     expect(parseProviderDraft(draft({ models: [] })).models).toEqual([])
+  })
+
+  it('keeps a website with a scheme and adds https:// to one without', () => {
+    expect(parseProviderDraft(draft({ website: 'http://gateway.test' })).website).toBe(
+      'http://gateway.test',
+    )
+    expect(parseProviderDraft(draft({ website: 'gateway.test/docs' })).website).toBe(
+      'https://gateway.test/docs',
+    )
+  })
+
+  it('treats a blank website as absent', () => {
+    expect(parseProviderDraft(draft({ website: '   ' })).website).toBeUndefined()
+    expect(parseProviderDraft(draft()).website).toBeUndefined()
+  })
+
+  it('refuses a website that is not http or https', () => {
+    expect(() => parseProviderDraft(draft({ website: 'ftp://gateway.test' }))).toThrow()
+    expect(() => parseProviderDraft(draft({ website: 'javascript:alert(1)' }))).toThrow()
   })
 })
 

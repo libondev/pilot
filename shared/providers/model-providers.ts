@@ -16,11 +16,14 @@ import { describeValue, isRecord, omitUndefined } from '../core/guards.js'
 import { isCredentialId } from '../credentials/credentials.js'
 import { dataPath, patchJsonFile, readJson } from '../storage/json-file.js'
 import {
+  isModelDecisionApi,
   isModelImageApi,
   isModelProviderAuth,
   isModelProviderProtocol,
   isModelRole,
   modelRoles,
+  modelUsesContextWindow,
+  modelUsesMaxTokens,
 } from './model-provider-schema.js'
 
 const modelProvidersFileName = 'providers.json'
@@ -203,9 +206,9 @@ const modelSchema: z.ZodType<ModelDefinition> = z.unknown().transform((v) => {
 
   // The default chat-only shape stays implicit; only extra roles need storing.
   const storedRoles = roles.some((role) => role !== 'chat') ? roles : undefined
-  const usesTokenLimits = (roles.length > 0 ? roles : ['chat']).some(
-    (role) => role === 'chat' || role === 'decision',
-  )
+  const roleView = { roles: storedRoles }
+  const usesContextWindow = modelUsesContextWindow(roleView)
+  const usesMaxTokens = modelUsesMaxTokens(roleView)
 
   const levels: ChatThinkingLevel[] = []
 
@@ -233,10 +236,11 @@ const modelSchema: z.ZodType<ModelDefinition> = z.unknown().transform((v) => {
     name: name || undefined,
     roles: storedRoles,
     imageApi: isModelImageApi(r.imageApi) ? r.imageApi : undefined,
-    contextWindow: usesTokenLimits
+    decisionApi: isModelDecisionApi(r.decisionApi) ? r.decisionApi : undefined,
+    contextWindow: usesContextWindow
       ? positiveIntSchema('models.model.contextWindowInvalid').parse(r.contextWindow)
       : undefined,
-    maxTokens: usesTokenLimits
+    maxTokens: usesMaxTokens
       ? positiveIntSchema('models.model.maxTokensInvalid').parse(r.maxTokens)
       : undefined,
     cost: costRatesSchema.parse(r.cost),
@@ -314,6 +318,36 @@ const headersSchema: z.ZodType<ProviderHeaders | undefined> = z
 export const parseProviderHeaders = (value: unknown): ProviderHeaders | undefined =>
   headersSchema.parse(value)
 
+const websiteSchema = z.unknown().transform((v) => {
+  if (v === undefined || v === null) {
+    return undefined
+  }
+
+  if (typeof v !== 'string') {
+    fail('models.provider.websiteInvalid', { url: describeValue(v) })
+  }
+
+  const text = v.trim()
+
+  if (!text) {
+    return undefined
+  }
+
+  const candidate = text.includes('://') ? text : `https://${text}`
+
+  try {
+    const url = new URL(candidate)
+
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      return candidate
+    }
+  } catch {
+    // Falls through to the same coded failure as a wrong scheme.
+  }
+
+  fail('models.provider.websiteInvalid', { url: text })
+})
+
 const endpointSchema = z.unknown().transform((v) => {
   const r = v as Record<string, unknown>
   const baseUrl = nonEmptyStringSchema('models.provider.baseUrlRequired').parse(r.baseUrl)
@@ -323,7 +357,7 @@ const endpointSchema = z.unknown().transform((v) => {
   }
 
   if (!isModelProviderProtocol(r.protocol)) {
-    throw new AppError('models.provider.protocolUnknown', { protocol: describeValue(r.protocol) })
+    fail('models.provider.protocolUnknown', { protocol: describeValue(r.protocol) })
   }
 
   if (!isModelProviderAuth(r.auth)) {
@@ -348,6 +382,10 @@ const providerSchema: z.ZodType<ModelProviderConfig> = z.unknown().transform((v)
     fail('models.provider.imageApiUnknown', { api: describeValue(r.imageApi) })
   }
 
+  if (r.decisionApi !== undefined && !isModelDecisionApi(r.decisionApi)) {
+    fail('models.provider.decisionApiUnknown', { api: describeValue(r.decisionApi) })
+  }
+
   if (r.disabled !== undefined && typeof r.disabled !== 'boolean') {
     fail('models.provider.disabledInvalid')
   }
@@ -363,7 +401,9 @@ const providerSchema: z.ZodType<ModelProviderConfig> = z.unknown().transform((v)
     auth,
     models: modelsSchema.parse(r.models),
     imageApi: r.imageApi as ModelProviderConfig['imageApi'],
+    decisionApi: r.decisionApi as ModelProviderConfig['decisionApi'],
     headers: headersSchema.parse(r.headers),
+    website: websiteSchema.parse(r.website),
     credentialId: r.credentialId as string | undefined,
     disabled: r.disabled === true ? true : undefined,
   })

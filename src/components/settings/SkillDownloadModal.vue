@@ -71,22 +71,26 @@ const roots = computed<WorkspaceLocation[]>(() => {
 const workspaceMissing = computed(() => scope.value === 'workspace' && !roots.value.length)
 
 // The conversation last opened is the workspace the user means; the first saved one is the fallback
-watch(open, (visible) => {
-  if (!visible) {
-    return
-  }
+watch(
+  open,
+  (visible) => {
+    if (!visible) {
+      return
+    }
 
-  source.value = ''
-  catalog.value = null
-  picked.value = []
-  overwriteFor.value = ''
-  scope.value = 'global'
+    source.value = ''
+    catalog.value = null
+    picked.value = []
+    overwriteFor.value = ''
+    scope.value = 'global'
 
-  const recent = lastChat.value?.containerId
-  const known = workspaces.value.some((entry) => entry.id === recent)
+    const recent = lastChat.value?.containerId
+    const known = workspaces.value.some((entry) => entry.id === recent)
 
-  workspaceId.value = known ? (recent ?? '') : (workspaces.value[0]?.id ?? '')
-})
+    workspaceId.value = known ? (recent ?? '') : (workspaces.value[0]?.id ?? '')
+  },
+  { immediate: true },
+)
 
 // A list belongs to the text that produced it: editing the source drops it, so the button can never
 // install skills the dialog no longer shows.

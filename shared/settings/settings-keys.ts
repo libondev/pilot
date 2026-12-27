@@ -36,12 +36,22 @@ export const settingsKeys = {
     efforts: 'chat.efforts',
     // The agent the last new chat was started in; empty is the built-in behaviour
     agent: 'chat.agent',
+    // The squad the last new chat was started in; empty is a normal chat
+    squad: 'chat.squad',
     // Warn before a model switch rebuilds the cache on a conversation with history
     modelSwitchWarning: 'chat.modelSwitchWarning',
     // The empty conversation each workspace is on its way to, so its URL survives a reload
     drafts: 'chat.drafts',
     // The workspaces the user pinned, in the order they were pinned in
     pinnedWorkspaces: 'chat.pinnedWorkspaces',
+    // Global compaction thresholds, background lead, and per-model overrides
+    compaction: 'chat.compaction',
+    // What happens to queued prompts when a run fails: keep, continue, or withdraw
+    afterFailedRun: 'chat.afterFailedRun',
+    // Whether a boundary absorbs one queued steer or all of them
+    steeringMode: 'chat.steeringMode',
+    // Whether draining after a run starts one queued follow-up or merges all of them
+    followUpMode: 'chat.followUpMode',
   },
   tools: {
     // Only the overrides are stored: a tool whose id is absent keeps its own default
@@ -52,6 +62,8 @@ export const settingsKeys = {
     maxCalls: 'tools.maxCalls',
     // How many times that question may be answered with "keep going"; 0 never asks
     maxExtensions: 'tools.maxExtensions',
+    // How many concurrency-safe tool calls of one reply run at the same time
+    maxConcurrency: 'tools.maxConcurrency',
     // "partial" guards the writing tools, "allow" lets everything through, "ask" guards every call
     approvalMode: 'tools.approvalMode',
     approvals: 'tools.approvals',
@@ -63,16 +75,14 @@ export const settingsKeys = {
     autoTitles: 'tools.autoTitles',
     // The model that writes titles; empty follows the conversation's own model
     titleModel: 'tools.titleModel',
-    // The model the explore and worker sub-agents run on, encoded "provider/model"; empty is "inherit"
-    subagentModel: 'tools.subagentModel',
-    // The thinking level explore and worker request; empty keeps the cheapest declared stop
-    subagentEffort: 'tools.subagentEffort',
     // The model the advisor tool consults, same encoding; empty consults the chat's own model
     advisorModel: 'tools.advisorModel',
     // The thinking level the advisor requests; empty follows the chat's effort or the model's default
     advisorEffort: 'tools.advisorEffort',
     // The model generate_image draws with; empty draws with the first image model on offer
     imageModel: 'tools.imageModel',
+    // The model of the decision tool; empty uses the first decision model on offer
+    decisionModel: 'tools.decisionModel',
     advisorTurns: 'tools.advisorTurns',
     webSearchProvider: 'tools.webSearchProvider',
     webFetchProvider: 'tools.webFetchProvider',

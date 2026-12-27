@@ -1,5 +1,5 @@
 import { ipcMain, shell } from 'electron'
-import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, renameSync, statSync, writeSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { redactSecrets } from '../../shared/core/redact.js'
@@ -31,16 +31,65 @@ const openLogFolder = () => {
   return shell.openPath(folder)
 }
 
+const rotateCheckMs = 2000
+let logFd: number | undefined
+let logFdFile = ''
+let logDir = ''
+let rotateCheckedAt = 0
+
+const closeLog = () => {
+  if (logFd !== undefined) {
+    try {
+      closeSync(logFd)
+    } catch {
+      // Closing a handle that is already gone has nothing left to fix
+    }
+  }
+
+  logFd = undefined
+  logFdFile = ''
+}
+
 const rotateIfFull = (file: string) => {
+  const now = Date.now()
+
+  if (now - rotateCheckedAt < rotateCheckMs) {
+    return
+  }
+
+  rotateCheckedAt = now
+
   try {
     if (statSync(file).size < maxBytes) {
       return
     }
-
-    renameSync(file, `${file}.1`)
   } catch {
-    // Absent or unreadable: appending either works or fails on its own terms
+    // A log removed or unreadable is reopened under the same name
+    closeLog()
+    return
   }
+
+  closeLog()
+  renameSync(file, `${file}.1`)
+}
+
+const appendLine = (file: string, data: string) => {
+  const dir = dirname(file)
+
+  if (dir !== logDir) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    logDir = dir
+  }
+
+  rotateIfFull(file)
+
+  if (logFd === undefined || logFdFile !== file) {
+    closeLog()
+    logFd = openSync(file, 'a', 0o600)
+    logFdFile = file
+  }
+
+  writeSync(logFd, data)
 }
 
 /**
@@ -83,7 +132,7 @@ const write = (
   detail?: unknown,
 ) => {
   const reason = detail === undefined ? '' : ` — ${textOf(detail).replace(/\n/g, '\n    ')}`
-  const line = `${new Date().toISOString()} ${level} [${scope}] ${redactSecrets(message)}${redactSecrets(reason)}`
+  const line = `${new Date().toISOString()} ${level} [${scope}] ${redactSecrets(message)}${reason ? redactSecrets(reason) : ''}`
 
   // Mirrored, so a run from a terminal still shows it without opening the file
   if (level === 'error') {
@@ -92,14 +141,19 @@ const write = (
     console.info(line)
   }
 
-  try {
-    const file = logFile()
+  const file = logFile()
 
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-    rotateIfFull(file)
-    appendFileSync(file, `${line}\n`, { mode: 0o600 })
+  try {
+    appendLine(file, `${line}\n`)
   } catch {
-    // Logging is a convenience; the caller's failure is already being handled
+    // A handle gone stale (removed directory, rotated file) gets one fresh open
+    closeLog()
+
+    try {
+      appendLine(file, `${line}\n`)
+    } catch {
+      // Logging is a convenience; the caller's failure is already being handled
+    }
   }
 }
 

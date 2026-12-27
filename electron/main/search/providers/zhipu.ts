@@ -1,15 +1,6 @@
 import type { SearchHit, SearchRequest } from '../types.js'
 import { isRecord } from '../../../../shared/core/guards.js'
-import {
-  codeOf,
-  failureOf,
-  hitOf,
-  postJson,
-  snippetOf,
-  stringOf,
-  truncate,
-} from '../../web/http.js'
-import { searchQueryLimits } from '../types.js'
+import { codeOf, failureOf, hitOf, postJson, snippetOf, stringOf } from '../../web/http.js'
 
 const endpoint = 'https://open.bigmodel.cn/api/paas/v4/web_search'
 
@@ -18,7 +9,7 @@ export const searchZhipu = async (request: SearchRequest): Promise<SearchHit[]> 
     url: endpoint,
     headers: { authorization: `Bearer ${request.apiKey ?? ''}` },
     body: {
-      search_query: truncate(request.query, searchQueryLimits.zhipu),
+      search_query: request.query,
       search_engine: 'search_std',
       search_intent: false,
       count: request.limit,

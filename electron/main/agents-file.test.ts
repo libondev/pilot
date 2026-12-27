@@ -2,11 +2,12 @@ import type { Agent, AgentToolMode } from '../../shared/agents/profile.js'
 import { describe, expect, it } from 'vite-plus/test'
 import { parseAgentDocument, parseAgentInput, serializeAgentDocument } from './agents-file.js'
 
-const agent = (tools: Record<string, AgentToolMode>): Agent => ({
+const agent = (tools: Record<string, AgentToolMode>, effort: Agent['effort'] = null): Agent => ({
   id: 'reviewer',
   name: 'Reviewer',
   description: '',
   model: null,
+  effort,
   prompt: 'Only read.',
   profile: {
     tools,
@@ -80,12 +81,22 @@ describe('agent tools frontmatter', () => {
   })
 
   it('keeps the instruction and skill scopes independent when the editor saves', () => {
-    const agent = parseAgentInput(
+    const parsed = parseAgentInput(
       { profile: { tools: {}, skillScope: 'inherit', instructionScope: 'isolated' } },
       'a.md',
     )
 
-    expect(agent.profile.instructionScope).toBe('isolated')
-    expect(agent.profile.skillScope).toBe('inherit')
+    expect(parsed.profile.instructionScope).toBe('isolated')
+    expect(parsed.profile.skillScope).toBe('inherit')
+  })
+
+  it('writes and reads effort level', () => {
+    const text = serializeAgentDocument(agent({}, 'high'))
+
+    expect(text).toContain('effort: "high"')
+    expect(parseAgentDocument(text, 'a.md').agent.effort).toBe('high')
+    expect(parseAgentDocument('---\nid: a\nname: A\n---\n', 'a.md').agent.effort).toBeNull()
+    expect(parseAgentInput({ effort: 'low' }, 'a.md').effort).toBe('low')
+    expect(parseAgentInput({ effort: 'bogus' }, 'a.md').effort).toBeNull()
   })
 })

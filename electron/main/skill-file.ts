@@ -2,7 +2,7 @@ import { dirname } from 'node:path'
 import { parseFrontmatter } from './frontmatter.js'
 
 /** What a `SKILL.md` says it is: its frontmatter name, and the folder its references resolve against. */
-export type SkillFile = {
+type SkillFile = {
   name: string
   folder: string
 }

@@ -73,7 +73,7 @@ export const effectiveLocale = computed(() => resolveLocale(state.value.locale, 
 let appliedLocale: AppLocale | undefined
 
 // The active messages and the document's lang attribute are the same fact, so they change together
-const applyEffectiveLocale = () => {
+const applyEffectiveLocale = async () => {
   const locale = effectiveLocale.value
 
   if (appliedLocale === locale) {
@@ -81,7 +81,11 @@ const applyEffectiveLocale = () => {
   }
 
   appliedLocale = locale
-  applyLocale(locale)
+  await applyLocale(locale)
+
+  if (appliedLocale !== locale) {
+    return
+  }
 
   // The tray and context menus are drawn outside the renderer, so their text needs the same language
   // pushed over
@@ -101,7 +105,7 @@ const applyEffectiveLocale = () => {
   })
 }
 
-applyEffectiveLocale()
+let initialLocaleReady: Promise<void> = applyEffectiveLocale()
 
 // The content zooms through CSS instead of webContents, so the caption strip above it keeps its
 // natural size. App.vue reads the variable.
@@ -152,36 +156,38 @@ const applyFonts = () => {
   applyFont('--font-user-mono', codeFont)
 }
 
-const applyEffects = () => {
+const applyEffects = async () => {
   applyReduceMotion()
-  applyEffectiveLocale()
   applyZoom()
   applyFonts()
+  await applyEffectiveLocale()
 }
 
-const apply = (next: FileState<Settings>) => {
+const apply = async (next: FileState<Settings>) => {
   const parsed = decodeSettings(next.value)
   error.value = next.error ? errorText(next.error) : ''
 
   // lastRoute changes arrive here on every navigation; the schema ignores keys it does not own, so
   // the comparison keeps them from re-rendering the page
   if (sameSettings(parsed, state.value)) {
+    await initialLocaleReady
     return
   }
 
   state.value = parsed
-  applyEffects()
+  await applyEffects()
 }
 
-// Runs before mount, so the first painted frame already has the reduced-motion override
+// Runs before mount, so the first painted frame already has the reduced-motion and locale overrides
 export const initAppSettings = async () => {
   if (!api) {
+    await initialLocaleReady
     return
   }
 
   try {
-    apply(await api.settings.get())
-    api.settings.onChange(apply)
+    await apply(await api.settings.get())
+    api.settings.onChange((next) => void apply(next))
   } catch (cause) {
     error.value = errorText(cause)
   }
@@ -194,14 +200,14 @@ export const setSetting = async <K extends SettingName>(name: K, value: SettingV
 
   const previous = state.value[name]
   state.value = { ...state.value, [name]: value } as SettingsValues
-  applyEffects()
+  void applyEffects()
 
   try {
     await api.settings.update(encodeSetting(name, value))
   } catch (cause) {
     // Only this key failed, so a concurrent update to another setting must survive the rollback
     state.value = { ...state.value, [name]: previous } as SettingsValues
-    applyEffects()
+    void applyEffects()
     error.value = errorText(cause)
   }
 }

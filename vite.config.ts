@@ -8,7 +8,7 @@ import AutoImport from 'unplugin-auto-import/vite'
 import IconsResolver from 'unplugin-icons/resolver'
 import Icons from 'unplugin-icons/vite'
 import Components from 'unplugin-vue-components/vite'
-import { electronSimple } from 'vite-plugin-electron/multi-env'
+import electron, { simpleOptions } from 'vite-plugin-electron/multi-env'
 import { defineConfig, lazyPlugins } from 'vite-plus'
 import VueRouter from 'vue-router/vite'
 import { modelCatalog } from './build/model-catalog.js'
@@ -20,6 +20,34 @@ const { appId } = JSON.parse(
 if (!appId) {
   throw new Error('electron-builder.json has no appId')
 }
+
+// Electron main never runs pi's terminal UI; stubbing its tool renderers keeps pi-tui, highlight.js
+// and marked out of the main bundle.
+const piToolRendererStub = [
+  'export const BASH_UPDATE_THROTTLE_MS = 100',
+  'export const createShellRenderers = () => ({})',
+  'export const editRenderers = {}',
+  'export const findRenderers = {}',
+  'export const grepRenderers = {}',
+  'export const lsRenderers = {}',
+  'export const readRenderers = {}',
+  'export const writeRenderers = {}',
+  'export const createAllToolRenderers = () => ({})',
+  'export const withBuiltInRenderers = (_name, definition) => definition',
+].join('\n')
+
+const stubPiToolRenderers = () => ({
+  name: 'pilot:stub-pi-tool-renderers',
+  load(id: string) {
+    if (
+      /@earendil-works\/pi-coding-agent\/dist\/core\/tools\/renderers\/[^/]+\.js$/.test(
+        id.replace(/\\/g, '/'),
+      )
+    ) {
+      return piToolRendererStub
+    }
+  },
+})
 
 export default defineConfig(({ command, mode }) => {
   const isServe = command === 'serve'
@@ -52,9 +80,6 @@ export default defineConfig(({ command, mode }) => {
       deps: { alwaysBundle: [/.*/], onlyBundle: false },
       // jsonc-parser otherwise resolves to a UMD build whose internal requires the bundler cannot follow
       alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' },
-      // The CLI reaches electron/main/model-catalog.ts through the hook runner, so the
-      // compiled catalog virtual module needs the same plugin the main build registers.
-      plugins: [modelCatalog()],
       minify: isBuild,
     },
     fmt: {
@@ -83,16 +108,14 @@ export default defineConfig(({ command, mode }) => {
     },
     test: {
       environment: 'node',
-      // Off: the only stateful tests (chat-db, chat-store) point the data directory at a fresh temp
-      // dir via setDataDirForTest() and chatDatabase() reopens on a path change, so shared workers
-      // stay independent.
-      isolate: false,
     },
     lint: {
       jsPlugins: [{ name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' }],
       rules: {
         curly: 'error',
         'vite-plus/prefer-vite-plus-imports': 'error',
+        'no-eval': 'error',
+        'typescript/no-floating-promises': 'error',
       },
       plugins: ['oxc', 'eslint', 'import', 'promise', 'unicorn', 'typescript', 'vue'],
       ignorePatterns,
@@ -136,33 +159,70 @@ export default defineConfig(({ command, mode }) => {
         scale: 1,
         compiler: 'vue3',
       }),
-      electronSimple({
-        main: {
-          input: 'electron/main/index.ts',
-          plugins: [modelCatalog()],
+      electron([
+        ...simpleOptions({
+          main: {
+            input: 'electron/main/index.ts',
+            plugins: [modelCatalog(), stubPiToolRenderers()],
+            options: {
+              define: { __APP_ID__: JSON.stringify(appId) },
+              // Production ships as one bundle instead of thousands of node_modules files to cut
+              // cold-start I/O. pi-codemode locates its worker and pi-images locates its wasm on
+              // disk; dev resolves packages straight from node_modules for faster reloads.
+              resolve: isBuild
+                ? {
+                    noExternal: true,
+                    external: ['@earendil-works/pi-codemode', '@earendil-works/pi-images'],
+                  }
+                : {
+                    external: true,
+                  },
+              build: {
+                sourcemap: isServe,
+                minify: isBuild,
+                outDir: 'dist-electron/main',
+                // Empty per build instead of a config-time rmSync: vp lint/fmt load this config too
+                emptyOutDir: true,
+              },
+            },
+          },
+          preload: {
+            input: 'electron/preload/index.ts',
+            options: {
+              build: {
+                sourcemap: isServe ? 'inline' : undefined,
+                minify: isBuild,
+                outDir: 'dist-electron/preload',
+                emptyOutDir: true,
+              },
+            },
+          },
+        }),
+        {
+          name: 'image_worker',
+          input: { index: 'electron/main/images/pi-images-worker.ts' },
+          onstart: () => {},
           options: {
-            define: { __APP_ID__: JSON.stringify(appId) },
+            resolve: isBuild
+              ? {
+                  noExternal: true,
+                  external: ['@earendil-works/pi-images'],
+                }
+              : {
+                  external: true,
+                },
             build: {
               sourcemap: isServe,
               minify: isBuild,
-              outDir: 'dist-electron/main',
-              // Empty per build instead of a config-time rmSync: vp lint/fmt load this config too
+              outDir: 'dist-electron/image-worker',
               emptyOutDir: true,
+              rolldownOptions: {
+                platform: 'node',
+              },
             },
           },
         },
-        preload: {
-          input: 'electron/preload/index.ts',
-          options: {
-            build: {
-              sourcemap: isServe ? 'inline' : undefined,
-              minify: isBuild,
-              outDir: 'dist-electron/preload',
-              emptyOutDir: true,
-            },
-          },
-        },
-      }),
+      ]),
     ]),
     optimizeDeps: {
       // The pi-* barrels pull in whole module graphs (pi-coding-agent alone is ~1.7s unbundled);
@@ -175,23 +235,18 @@ export default defineConfig(({ command, mode }) => {
     },
     build: {
       reportCompressedSize: false,
-      rolldownOptions: {
-        output: {
-          codeSplitting: {
-            minShareCount: 3,
-            groups: [{ name: 'vendor', test: /node_modules/ }],
-          },
-        },
-      },
     },
     environments: {
       client: {
         build: {
-          // Deep-merges over the root build.rolldownOptions rather than replacing it: inlineChunks
-          // stays browser-only while the vendor group and minShareCount still apply.
           rolldownOptions: {
             output: {
               codeSplitting: {
+                minShareCount: 3,
+                groups: [
+                  { name: 'codemirror', test: /node_modules[\\/](@codemirror|@lezer)[\\/]/ },
+                  { name: 'vendor', test: /node_modules/ },
+                ],
                 inlineChunks: {
                   maxSize: 32 * 1024,
                 },

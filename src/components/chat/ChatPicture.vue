@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import type { ChatPicture as ChatPictureData } from '../../../shared/chat/chat.js'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
+import { useIntersectionObserver } from 'pxd/composables/use-intersection-observer'
 import { isNil } from 'pxd/utils/is'
-import { computed, shallowRef, watch } from 'vue'
+import { computed, onMounted, shallowRef, watch } from 'vue'
 import ITablerCopy from '~icons/tabler/copy'
 import ITablerDownload from '~icons/tabler/download'
 import ITablerPhotoOff from '~icons/tabler/photo-off'
+import { attachmentSrc } from '../../composables/chat/attachments.js'
 import { useImageViewer } from '../../composables/chat/image-viewer.js'
 import { imageLoader, thumbLoader } from '../../composables/chat/images.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -19,6 +22,9 @@ const props = defineProps<{
   /** Save and copy on hover, for a picture a person keeps. */
   actions?: boolean
   openWith?: () => void
+  /** A local picture read through the main process; takes precedence over `src`. */
+  filePath?: string
+  connectionId?: ConnectionId
 }>()
 
 const { t } = useI18n()
@@ -31,13 +37,45 @@ const stored = computed(() => !isNil(props.messageId) && !isNil(props.image))
 
 const shown = shallowRef('')
 const failed = shallowRef(false)
+const rootEl = shallowRef<HTMLElement>()
+const observeTarget = shallowRef<HTMLElement>()
 
 // One counter, not a cleanup: a retry cancels the read it replaces even when nothing else changed
 let generation = 0
 let shownIdentity = ''
+let nearViewport = false
+
+const settle = async (current: number, request: Promise<string | null | undefined>) => {
+  const value = await request.catch(() => null)
+
+  if (current !== generation) {
+    return
+  }
+
+  if (value) {
+    shown.value = value
+  } else {
+    failed.value = true
+  }
+}
 
 const read = () => {
+  const current = (generation += 1)
+
   failed.value = false
+
+  if (props.filePath) {
+    shownIdentity = ''
+    shown.value = ''
+    void settle(
+      current,
+      Promise.resolve(api?.files.image(props.filePath, props.connectionId)).then((image) =>
+        image ? attachmentSrc(image) : null,
+      ),
+    )
+
+    return
+  }
 
   if (!props.messageId || !props.image) {
     shownIdentity = ''
@@ -46,7 +84,6 @@ const read = () => {
     return
   }
 
-  const current = (generation += 1)
   const identity = `${props.image.id}:${props.layout ?? 'inline'}`
 
   // A fork copies the picture under a new message id; the bytes are the same, so the shown copy
@@ -58,19 +95,41 @@ const read = () => {
 
   const load = thumb.value ? thumbLoader : imageLoader
 
-  void load(props.messageId, props.image)().then(
-    (value) => {
-      if (current === generation) {
-        shown.value = value
-      }
-    },
-    () => {
-      if (current === generation) {
-        failed.value = true
-      }
-    },
-  )
+  void settle(current, load(props.messageId, props.image)())
 }
+
+// Off-screen pictures must not read the bytes: a long conversation carries many of them, and each
+// read decodes and re-encodes on the main process. The read starts once the picture approaches the view.
+useIntersectionObserver(
+  observeTarget,
+  (items) => {
+    if (!items.some(({ entry }) => entry.isIntersecting)) {
+      return
+    }
+
+    observeTarget.value = undefined
+    nearViewport = true
+    read()
+  },
+  { rootMargin: '400px' },
+)
+
+onMounted(() => {
+  const element = rootEl.value
+
+  if (!element) {
+    return
+  }
+
+  if (typeof IntersectionObserver === 'undefined') {
+    nearViewport = true
+    read()
+
+    return
+  }
+
+  observeTarget.value = element
+})
 
 // Field by field: a run event rebuilds every part object, and a new object alone must not reload
 watch(
@@ -80,8 +139,14 @@ watch(
     () => props.image?.data,
     () => props.src,
     () => props.layout,
+    () => props.filePath,
+    () => props.connectionId,
   ],
-  read,
+  () => {
+    if (nearViewport) {
+      read()
+    }
+  },
   { immediate: true },
 )
 
@@ -151,7 +216,7 @@ const placeholderClass = computed(() => (fill.value ? 'size-full' : 'size-48'))
 </script>
 
 <template>
-  <div :class="rootClass">
+  <div ref="rootEl" :class="rootClass" data-chat-find-skip>
     <template v-if="thumb">
       <img
         v-if="shown && !failed"

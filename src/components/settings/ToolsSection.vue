@@ -21,7 +21,7 @@ import {
   toolModes,
   upFrontSuggestionThreshold,
 } from '../../../shared/tools/tool-catalog.js'
-import { toolLimitBounds } from '../../../shared/tools/tool-limits.js'
+import { toolConcurrencyBounds, toolLimitBounds } from '../../../shared/tools/tool-limits.js'
 import {
   defaultWebFetchProvider,
   isWebFetchProvider,
@@ -303,7 +303,6 @@ const modelOptions = computed(() => [
 const knownModel = (stored: string) =>
   modelOptions.value.some((option) => option.value === stored) ? stored : ''
 
-const subagentModelValue = computed(() => knownModel(appSettings.value.toolsSubagentModel))
 const advisorModelValue = computed(() => knownModel(appSettings.value.toolsAdvisorModel))
 
 // Leaving the model empty follows the chat's model, which is per conversation, so the full scale is
@@ -322,20 +321,16 @@ const effortOptionsOf = (modelValue: string) => {
   ]
 }
 
-const subagentEffortOptions = computed(() => effortOptionsOf(subagentModelValue.value))
 const advisorEffortOptions = computed(() => effortOptionsOf(advisorModelValue.value))
 
 const effortValueOf = (stored: string, options: readonly { value: string }[]) =>
   options.some((option) => option.value === stored) ? stored : ''
 
-const subagentEffortValue = computed(() =>
-  effortValueOf(appSettings.value.toolsSubagentEffort, subagentEffortOptions.value),
-)
 const advisorEffortValue = computed(() =>
   effortValueOf(appSettings.value.toolsAdvisorEffort, advisorEffortOptions.value),
 )
 
-const setSideEffort = (key: 'toolsSubagentEffort' | 'toolsAdvisorEffort', value: unknown) => {
+const setSideEffort = (key: 'toolsAdvisorEffort', value: unknown) => {
   if (typeof value === 'string' && (value === '' || isChatThinkingLevel(value))) {
     void setSetting(key, value)
   }
@@ -359,13 +354,29 @@ const imageModelValue = computed(() =>
     : '',
 )
 
+const decisionModelOptions = computed(() => [
+  { value: '', label: t('settings.tools.decisionModel.auto') },
+  ...(chatCatalog.value.decisionModels ?? [])
+    .filter((model) => model.available)
+    .map((model) => ({
+      value: modelValueOf(model),
+      label: `${model.providerName}/${model.modelName}`,
+    })),
+])
+
+const decisionModelValue = computed(() =>
+  decisionModelOptions.value.some((option) => option.value === appSettings.value.toolsDecisionModel)
+    ? appSettings.value.toolsDecisionModel
+    : '',
+)
+
 const setModelSetting = (
   key:
     | 'toolsTitleModel'
     | 'toolsSuggestionModel'
-    | 'toolsSubagentModel'
     | 'toolsAdvisorModel'
-    | 'toolsImageModel',
+    | 'toolsImageModel'
+    | 'toolsDecisionModel',
   value: unknown,
 ) => {
   if (typeof value === 'string') {
@@ -397,6 +408,12 @@ const setToolLimit = (
 ) => {
   if (typeof value === 'number' && Number.isFinite(value)) {
     void setSetting(key, Math.round(value))
+  }
+}
+
+const setToolMaxConcurrency = (value: unknown) => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    void setSetting('toolMaxConcurrency', Math.round(value))
   }
 }
 
@@ -575,34 +592,18 @@ const revoke = (rule: ApprovalRule) => {
         </SettingRow>
 
         <SettingRow
-          :label="t('settings.tools.subagentModel.label')"
-          :hint="t('settings.tools.subagentModel.hint')"
+          :label="t('settings.tools.decisionModel.label')"
+          :hint="t('settings.tools.decisionModel.hint')"
         >
           <template #default="{ labelId }">
             <PSelect
               class="w-40"
               filterable
               position="bottom-end"
-              :model-value="subagentModelValue"
-              :options="modelOptions"
+              :model-value="decisionModelValue"
+              :options="decisionModelOptions"
               :aria-labelledby="labelId"
-              @update:model-value="(value) => setModelSetting('toolsSubagentModel', value)"
-            />
-          </template>
-        </SettingRow>
-
-        <SettingRow
-          :label="t('settings.tools.subagentEffort.label')"
-          :hint="t('settings.tools.subagentEffort.hint')"
-        >
-          <template #default="{ labelId }">
-            <PSelect
-              class="w-40"
-              position="bottom-end"
-              :model-value="subagentEffortValue"
-              :options="subagentEffortOptions"
-              :aria-labelledby="labelId"
-              @update:model-value="(value) => setSideEffort('toolsSubagentEffort', value)"
+              @update:model-value="(value) => setModelSetting('toolsDecisionModel', value)"
             />
           </template>
         </SettingRow>
@@ -702,6 +703,21 @@ const revoke = (rule: ApprovalRule) => {
               class="w-40"
               :aria-labelledby="labelId"
               @change="(value) => setToolLimit('toolMaxExtensions', value)"
+            />
+          </template>
+        </SettingRow>
+        <SettingRow
+          :label="t('settings.tools.maxConcurrency.label')"
+          :hint="t('settings.tools.maxConcurrency.hint')"
+        >
+          <template #default="{ labelId }">
+            <PInputNumber
+              :model-value="appSettings.toolMaxConcurrency"
+              :min="toolConcurrencyBounds.min"
+              :max="toolConcurrencyBounds.max"
+              class="w-40"
+              :aria-labelledby="labelId"
+              @change="setToolMaxConcurrency"
             />
           </template>
         </SettingRow>

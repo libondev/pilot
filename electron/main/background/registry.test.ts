@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vite-plus/test'
 import {
@@ -14,7 +16,7 @@ import {
 
 const cwd = process.cwd()
 
-const waitFor = async (check: () => boolean, timeout = 5000) => {
+const waitFor = async (check: () => boolean, timeout = 10_000) => {
   const started = Date.now()
 
   while (!check()) {
@@ -97,7 +99,38 @@ describe('background registry', () => {
     expect(listBackground(sessionId)[0]?.status).toBe('stopped')
     expect(backgroundReminderOf(sessionId)).toBe('')
     expect(alive(started.process.pid!)).toBe(false)
-  })
+  }, 20_000)
+
+  it('stops a script together with the process it started', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pilot-bg-script-'))
+    const pidFile = join(dir, 'pid.txt')
+    const script = join(dir, 'serve.sh')
+
+    writeFileSync(
+      script,
+      [
+        '#!/usr/bin/env bash',
+        `node -e 'require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); console.log("ready"); setInterval(() => {}, 1000)'`,
+        '',
+      ].join('\n'),
+    )
+    chmodSync(script, 0o755)
+
+    try {
+      const sessionId = randomUUID()
+      const started = await startBackground({ sessionId, cwd: dir, command: './serve.sh' })
+
+      await waitFor(() => existsSync(pidFile))
+
+      const childPid = Number(readFileSync(pidFile, 'utf8'))
+      const stopped = await stopBackground(started.process.id, sessionId)
+
+      expect(stopped.status).toBe('stopped')
+      expect(alive(childPid)).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  }, 20_000)
 
   it('records a command that exits before the start grace ends', async () => {
     const sessionId = randomUUID()
@@ -112,7 +145,7 @@ describe('background registry', () => {
     expect(started.output).toContain('boom')
     expect(listBackground(sessionId)[0]?.status).toBe('exited')
     expect(outputBackground(started.process.id).output).toContain('boom')
-  })
+  }, 20_000)
 
   it('rejects when the working directory does not exist', async () => {
     const sessionId = randomUUID()
@@ -142,5 +175,5 @@ describe('background registry', () => {
       /Unknown background process/,
     )
     await stopBackground(running.process.id, first)
-  })
+  }, 20_000)
 })

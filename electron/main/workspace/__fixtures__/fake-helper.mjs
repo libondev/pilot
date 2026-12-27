@@ -6,7 +6,7 @@ const protocol = process.argv.includes('--protocol')
   : 1
 const versionArg = process.argv.includes('--version')
   ? process.argv[process.argv.indexOf('--version') + 1]
-  : '0.1.2'
+  : '0.2.0'
 
 const procs = new Map()
 let nextProc = 1

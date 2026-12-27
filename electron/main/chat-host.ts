@@ -6,32 +6,44 @@ import type { DispatchContext } from './hooks/dispatch.js'
 import type {
   NestedCallInput,
   NestedCallOutcome,
+  SquadToolsHost,
+  SubagentHost,
   ToolDeclaration,
   ToolHost,
 } from './tools/types.js'
 import type { Api, Message, Model, Models } from '@earendil-works/pi-ai'
-import { updateSessionTodos } from '../../shared/chat/chat-store.js'
+import {
+  applyCodemodeStoreWrites,
+  readCodemodeStore,
+  updateSessionTodos,
+} from '../../shared/chat/chat-store.js'
 import { isChatThinkingLevel } from '../../shared/chat/chat.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readAdvisorTurns } from '../../shared/tools/advisor-context.js'
 import { runAdvisor } from './advisor.js'
 import { askUser } from './chat-questions.js'
+import { makeDecision } from './decision.js'
 import { dispatch } from './hooks/dispatch.js'
 import { readHookEnv } from './hooks/env-file.js'
 import { drawPicture } from './image-draw.js'
 import { logError } from './log.js'
+import {
+  mcpToolsOfServer,
+  pendingMcpNamespaces,
+  snapshot as mcpSnapshot,
+  whenMcpServerReady,
+} from './mcp/manager.js'
 import { currentSettings } from './settings-store.js'
-import { configuredModelOf, runExplore, runWorker } from './subagent.js'
-import { toolLimits } from './tools/index.js'
+import { configuredModelOf } from './subagent.js'
+import { createCodemodeModelsGlobals } from './tools/codemode-models.js'
 import { createPathResolver } from './tools/paths.js'
 import { workspacePathOptions } from './workspace/registry.js'
 
 /** A stored side-job thinking level; empty or stale values keep the job's own default. */
 const sideEffortOf = (raw: unknown) => (isChatThinkingLevel(raw) ? raw : undefined)
 
-export type ToolHostDeps = {
+type ToolHostDeps = {
   session: ChatSession
-  runId: string
   roots: readonly NamedRoot[]
   cwd: string
   signal: AbortSignal
@@ -51,6 +63,8 @@ export type ToolHostDeps = {
   addSideUsage: (requests: readonly ChatUsageRequest[]) => void
   callable: () => readonly ToolDeclaration[]
   callTool: (input: NestedCallInput) => Promise<NestedCallOutcome>
+  subagents?: SubagentHost
+  squad?: SquadToolsHost
 }
 
 export const createToolHost = (deps: ToolHostDeps): ToolHost => {
@@ -62,61 +76,11 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
     resolvePath: createPathResolver(roots, workspacePathOptions()),
     roots,
     notify: deps.notify,
-    ask: (questions) => askUser(session.id, questions, signal, deps.notifyPause),
-    explore: async (prompt, abortSignal) => {
-      const settings = currentSettings()
-      const subagentEffort = sideEffortOf(settings[settingsKeys.tools.subagentEffort])
-      const result = await runExplore({
-        prompt,
-        roots,
-        host,
-        agent,
-        models,
-        limits: toolLimits(),
-        model: configuredModelOf({
-          providers: deps.providers,
-          models,
-          fallback: model,
-          stored: settings[settingsKeys.tools.subagentModel],
-        }),
-        ...(subagentEffort ? { effort: subagentEffort } : {}),
-        signal: abortSignal ?? signal,
-        sessionId: session.id,
-      })
-
-      deps.addSideUsage(result.requests)
-
-      return { text: result.text, steps: result.steps }
-    },
-    work: async (prompt, abortSignal, parentId) => {
-      const settings = currentSettings()
-      const subagentEffort = sideEffortOf(settings[settingsKeys.tools.subagentEffort])
-      const result = await runWorker({
-        prompt,
-        roots,
-        host,
-        agent,
-        models,
-        limits: toolLimits(),
-        model: configuredModelOf({
-          providers: deps.providers,
-          models,
-          fallback: model,
-          stored: settings[settingsKeys.tools.subagentModel],
-        }),
-        ...(subagentEffort ? { effort: subagentEffort } : {}),
-        signal: abortSignal ?? signal,
-        sessionId: session.id,
-        parentId,
-        callTool: deps.callTool,
-      })
-
-      deps.addSideUsage(result.requests)
-
-      return { text: result.text, steps: result.steps, files: result.files }
-    },
+    ask: (questions, callId) => askUser(session.id, questions, signal, deps.notifyPause, callId),
+    ...(deps.subagents ? { subagents: deps.subagents } : {}),
+    ...(deps.squad ? { squad: deps.squad } : {}),
     // Read when the tool runs, not when the host is built: the run keeps appending to this list
-    advise: (question, abortSignal) => {
+    advise: async (question, abortSignal) => {
       const settings = currentSettings()
       const advisorModel = configuredModelOf({
         providers: deps.providers,
@@ -126,7 +90,7 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
       })
       const advisorEffort = sideEffortOf(settings[settingsKeys.tools.advisorEffort])
 
-      return runAdvisor({
+      const result = await runAdvisor({
         question,
         transcript: deps.transcript(),
         turns: readAdvisorTurns(settings[settingsKeys.tools.advisorTurns]),
@@ -141,6 +105,10 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
         sessionId: session.id,
         signal: abortSignal ?? signal,
       })
+
+      deps.addSideUsage(result.requests)
+
+      return { text: result.text, trimmed: result.trimmed }
     },
     generateImage: async (prompt, options) => {
       const result = await drawPicture(prompt, {
@@ -158,8 +126,60 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
 
       return result
     },
+    decide: async (context, options) => {
+      const result = await makeDecision(context, {
+        ...options,
+        sessionId: session.id,
+        signal: options?.signal ?? signal,
+        models,
+      })
+
+      if (result.request) {
+        deps.addSideUsage([result.request])
+      }
+
+      return result
+    },
     callable: deps.callable,
     callTool: deps.callTool,
+    codemodeStore: {
+      read: () => readCodemodeStore(session.id),
+      apply: (writes) => applyCodemodeStoreWrites(session.id, writes),
+    },
+    pendingMcp: pendingMcpNamespaces,
+    resolvePendingMcpTool: async (serverId, name, abortSignal, timeoutMs) => {
+      await whenMcpServerReady(serverId, timeoutMs, abortSignal)
+
+      const state = mcpSnapshot().servers.find((entry) => entry.id === serverId)
+
+      if (state?.status === 'connecting') {
+        throw new Error(`MCP server "${serverId}" is still connecting; retry shortly.`)
+      }
+
+      const modules = mcpToolsOfServer(serverId)
+      const { findToolNamed } = await import('@earendil-works/pi-codemode')
+      const matched = findToolNamed(modules, name)
+
+      if (!matched) {
+        const available = modules.map((entry) => entry.name)
+        const reason =
+          available.length > 0
+            ? `Available tools: ${available.join(', ')}.`
+            : state?.error
+              ? `Server error: ${state.error}`
+              : 'The server exposed no tools.'
+
+        throw new Error(`MCP tool "${name}" was not found on server "${serverId}". ${reason}`)
+      }
+
+      return matched.create(host)
+    },
+    codemodeModels: () =>
+      createCodemodeModelsGlobals({
+        models,
+        addSideUsage: deps.addSideUsage,
+        signal,
+      }),
     setTodos: async (todos) => {
       const before = session.todos ?? []
       const ctx = deps.hookCtx(deps.cwd)

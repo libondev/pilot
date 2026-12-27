@@ -80,7 +80,7 @@ export type ModelImageApi = (typeof modelImageApis)[number]
 export const defaultImageApi: ModelImageApi = 'openai-images'
 
 /** Default image API per wire protocol; adding a protocol requires declaring its fallback here. */
-export const defaultImageApiByProtocol: Record<ModelProviderProtocol, ModelImageApi> = {
+const defaultImageApiByProtocol: Record<ModelProviderProtocol, ModelImageApi> = {
   'openai-completions': 'openai-images',
   'openai-responses': 'openai-images',
   'anthropic-messages': 'openai-images',
@@ -104,6 +104,72 @@ export const imageApiPaths: Record<ModelImageApi, string> = {
   'sd-webui': '/sdapi/v1/txt2img',
 }
 
+/** The classifier wire protocols implemented by `@earendil-works/pi-ai`. */
+export const modelDecisionApis = [
+  'openai-decisions',
+  'google-decisions',
+  'typesafe-system-one',
+  'cloudflare-workers-ai-system-one',
+  'llama-cpp-classify',
+  'pi-decision',
+] as const
+
+export type ModelDecisionApi = (typeof modelDecisionApis)[number]
+
+export const defaultDecisionApi: ModelDecisionApi = 'openai-decisions'
+
+export const isModelDecisionApi = (value: unknown): value is ModelDecisionApi =>
+  typeof value === 'string' && (modelDecisionApis as readonly string[]).includes(value)
+
+/** Where each decision API posts; the settings row names the wire protocol this way. */
+export const decisionApiPaths: Record<ModelDecisionApi, string> = {
+  'openai-decisions': '/decisions',
+  'google-decisions': '/decisions',
+  'typesafe-system-one': '/systemone',
+  'cloudflare-workers-ai-system-one': '/run',
+  'llama-cpp-classify': '/completion',
+  'pi-decision': '/decision',
+}
+
+export const hostnameOf = (url: string | undefined): string => {
+  if (!url) {
+    return ''
+  }
+
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+/** Host/model/protocol-aware fallback when neither the model nor provider names a decision API. */
+export const defaultDecisionApiFor = (
+  baseUrl: string,
+  modelId?: string,
+  protocol?: ModelProviderProtocol,
+): ModelDecisionApi => {
+  const host = hostnameOf(baseUrl)
+
+  if (host.includes('cloudflare.com')) {
+    return 'cloudflare-workers-ai-system-one'
+  }
+
+  if (
+    host.includes('typesafe.ai') ||
+    host.includes('openrouter.ai') ||
+    modelId?.includes('system-one')
+  ) {
+    return 'typesafe-system-one'
+  }
+
+  if (protocol === 'google-generative-ai' || host.includes('googleapis.com')) {
+    return 'google-decisions'
+  }
+
+  return defaultDecisionApi
+}
+
 /** The purposes a model can serve; a model may carry several, e.g. chat and image. */
 export const modelRoles = ['chat', 'image', 'decision'] as const
 
@@ -112,7 +178,7 @@ export type ModelRole = (typeof modelRoles)[number]
 export const isModelRole = (value: unknown): value is ModelRole =>
   typeof value === 'string' && (modelRoles as readonly string[]).includes(value)
 
-export const defaultModelRoles: readonly ModelRole[] = ['chat']
+const defaultModelRoles: readonly ModelRole[] = ['chat']
 
 export const modelRolesOf = (model: { roles?: readonly ModelRole[] }): readonly ModelRole[] =>
   model.roles?.length ? model.roles : defaultModelRoles
@@ -120,12 +186,16 @@ export const modelRolesOf = (model: { roles?: readonly ModelRole[] }): readonly 
 export const modelHasRole = (model: { roles?: readonly ModelRole[] }, role: ModelRole): boolean =>
   modelRolesOf(model).includes(role)
 
-/** Token limits describe a text or decision model; an image-only model has neither. */
-export const modelUsesTokenLimits = (model: { roles?: readonly ModelRole[] }): boolean => {
+/** Context windows apply to chat and decision models; image-only models do not use one. */
+export const modelUsesContextWindow = (model: { roles?: readonly ModelRole[] }): boolean => {
   const roles = modelRolesOf(model)
 
   return roles.includes('chat') || roles.includes('decision')
 }
+
+/** Output token limits apply only to chat models; decision and image-only models emit no text stream. */
+export const modelUsesMaxTokens = (model: { roles?: readonly ModelRole[] }): boolean =>
+  modelHasRole(model, 'chat')
 
 export type ModelDefinition = {
   id: string
@@ -142,6 +212,8 @@ export type ModelDefinition = {
   roles?: readonly ModelRole[]
   /** Which image API answers; absent uses the provider's, and then `openai-images`. */
   imageApi?: ModelImageApi
+  /** Which decision API answers; absent uses the provider's, then host/model detection. */
+  decisionApi?: ModelDecisionApi
   /**
    * The thinking stops the model offers in scale order. `off` present means the endpoint can be
    * switched off; absent or empty hides the slider. `max` is the tier past `high`.
@@ -166,8 +238,12 @@ export type ModelProviderConfig = {
   auth: ModelProviderAuth
   /** Written to providers.json as given; tenant or version headers live here. */
   headers?: ProviderHeaders
+  /** The provider's website, opened from the settings list; absent when none was given. */
+  website?: string
   /** The image API its image models speak unless a model overrides it; absent means `openai-images`. */
   imageApi?: ModelImageApi
+  /** The decision API its decision models speak unless a model overrides it. */
+  decisionApi?: ModelDecisionApi
   /** Name of the entry in secrets.json, not the key itself; never inferred from `id`. */
   credentialId?: string
   /** `true` parks the provider without deleting it; absent means enabled. */
@@ -196,6 +272,10 @@ export type RemoteModel = {
   maxTokens?: number
   /** USD per million tokens. */
   cost?: ModelCostRates
+  /** Input/output modalities declared by the listing; absent admits the catalog's values. */
+  modalities?: ModelModalities
+  /** Roles inferred from the listing's declared type or generation methods. */
+  roles?: readonly ModelRole[]
   /** The level the endpoint says it thinks at by default; absent when the listing does not say. */
   defaultThinkingLevel?: ChatThinkingLevel
   /** The stops the endpoint declares it accepts; empty or absent when it declared none. */
@@ -228,7 +308,10 @@ export type ProviderDraft = {
   auth: ModelProviderAuth
   /** The image API this provider's image models speak; the editor always writes one. */
   imageApi?: ModelImageApi
+  /** The decision API this provider's decision models speak when unset on a model. */
+  decisionApi?: ModelDecisionApi
   headers?: ProviderHeaders
+  website?: string
   /** Copied from the edited provider so an edit does not switch a disabled provider back on. */
   disabled?: boolean
   models: ModelDefinition[]

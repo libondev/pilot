@@ -1,8 +1,8 @@
-import type { ChatMessage } from '../../../shared/chat/chat.js'
+import type { ChatMessage, ChatPart } from '../../../shared/chat/chat.js'
 import type { Ref } from 'vue'
 import { computed } from 'vue'
 
-export type StreamingItem = { id: string; kind: 'streaming' }
+type StreamingItem = { id: string; kind: 'streaming' }
 
 export type ChatListItem = ChatMessage | StreamingItem
 
@@ -20,8 +20,26 @@ type CapabilityContext = {
 export const suggestionsFor = (item: ChatMessage) =>
   (item.parts ?? []).flatMap((part) => (part.type === 'suggestions' ? part.items : []))
 
-const changesPartOf = (item: ChatMessage) =>
-  (item.parts ?? []).findLast((part) => part.type === 'changes')
+type ChangesPart = Extract<ChatPart, { type: 'changes' }>
+
+const changesParts = new WeakMap<readonly ChatPart[], ChangesPart | undefined>()
+
+const changesPartOf = (item: ChatMessage) => {
+  const parts = item.parts
+
+  if (!parts) {
+    return undefined
+  }
+
+  if (changesParts.has(parts)) {
+    return changesParts.get(parts)
+  }
+
+  const part = parts.findLast((entry): entry is ChangesPart => entry.type === 'changes')
+  changesParts.set(parts, part)
+
+  return part
+}
 
 export const changesFor = (item: ChatMessage) => changesPartOf(item)?.files ?? []
 
@@ -57,13 +75,18 @@ export const createMessageCapabilities = ({
 
   const canRegenerate = (item: ChatMessage) => isLastReply(item) && writable.value
 
-  /** Only a reply the reader stopped has a rest to write. */
+  /** A stop before the first token leaves nothing to continue; a tool call already written is a rest to write. */
+  const wroteSomething = (item: ChatMessage) =>
+    (item.parts ?? []).some(
+      (part) =>
+        ['tool', 'output-image'].includes(part.type) ||
+        ((part.type === 'text' || part.type === 'thinking') && part.text.length > 0),
+    )
+
   const canContinue = (item: ChatMessage) =>
     isLastReply(item) &&
     writable.value &&
-    hasReplyText(item) &&
-    !item.interrupted &&
-    item.stopped === true
+    (item.interrupted === true || (item.stopped === true && wroteSomething(item)))
 
   const canForkReply = (item: ChatMessage) => hasReplyText(item) && writable.value
 

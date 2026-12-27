@@ -2,6 +2,16 @@
 
 This is a brand-new project in rapid iteration: do not write any compatibility code for historical behavior or data, and breaking changes are allowed.
 
+## Checks
+
+Run these before finishing an edit; each exits non-zero on failure.
+
+- `vp install` — sync dependencies (uses the Volta/Catalog pins).
+- `vp check --fix <files>` — format, lint and tsrs type-check the touched files; `vp check --continue-on-error` reports all checks in one pass.
+- `vpr typecheck` — `vue-tsc` for Vue templates plus `tsrs` for `tsconfig.node.json`; still required because the tsrs type-check inside `vp check` does not report Vue template diagnostics.
+- `vp test run` — full suite before finishing. `vp test run --since-last-run` (experimental) gives faster feedback after an edit; `--last-failed` only retries known failures, never selects tests after a new edit.
+- `vpr build:app` — validates the remote helper manifest and builds the CLI, renderer and Electron main process.
+
 ## PXD docs
 
 Read the docs shipped with the installed package before using a PXD component: `node_modules/pxd/docs/README.md` is the index (`components/<name>.md`, `composables/<name>.md`, `guide/`), and you take props, slots, events and methods from the tables there, never guess names. They match the installed version; <https://pxd.libondev.cn/llms.txt> is only the online mirror of the latest release.
@@ -49,6 +59,10 @@ The renderer bridge (`src/ipc/agent-bridge.ts`) is reached through `pilot_ui` (`
 - `data-agent-confirm` wins over everything: the step is refused and the mark's sentence goes back to the model. There is no confirmation UI yet, so never approve a marked step silently.
 - `data-agent-secret`, or a password / one-time-code field, keeps a value out of `snapshot`, `query` and `act` results.
 - Do not register `registerTools` / WebMCP: that would hand the window's controls to any browser agent.
+
+## Observers
+
+In renderer code, never construct `IntersectionObserver`, `MutationObserver` or `ResizeObserver` directly. Use the PXD composables `useIntersectionObserver`, `useMutationObserver` and `useResizeObserver` (`pxd/composables/<name>`): they pool/share native instances where possible, handle target changes and release observers with the component scope. The only exception is script injected into third-party pages (`electron/main/browser/page-script.ts`), which runs in the page's own world rather than the Vue renderer.
 
 ## Reactivity
 

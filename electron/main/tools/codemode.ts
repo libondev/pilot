@@ -10,13 +10,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as z from 'zod'
 import { messageOf } from '../../../shared/core/guards.js'
 import { codemodeName } from '../../../shared/tools/codemode.js'
-import { workerName } from '../../../shared/tools/worker.js'
+import { delegateName } from '../../../shared/tools/delegate.js'
 import { maxToolResultChars } from '../chat-prune.js'
 import { askUserName } from './ask-user.js'
-import { createDiscovery } from './codemode-discovery.js'
+import { codemodeTypesOf, createDiscovery } from './codemode-discovery.js'
 import { defineTool } from './define.js'
 import { pilotUiName } from './pilot-ui.js'
 import { toolSearchName } from './tool-search.js'
+import { isCallableBy } from './types.js'
 
 /**
  * Code mode: one model-visible tool that runs a small JavaScript program whose only capability is
@@ -34,9 +35,12 @@ const notCallable: ReadonlySet<string> = new Set([
   toolSearchName,
   // It drives the window the user is looking at, which is not something a batch should do
   pilotUiName,
-  // Parallel worker calls inside a script can deadlock the shared nested-call concurrency limiter
-  workerName,
+  // Parallel delegation calls inside a script can deadlock the shared nested-call concurrency limiter
+  delegateName,
 ])
+
+export const isCodemodeCallable = (declaration: ToolDeclaration): boolean =>
+  !notCallable.has(declaration.name) && isCallableBy(declaration.callers, 'tools')
 
 /** A script that allocates past this fails inside the VM instead of taking the app down. */
 const memoryLimitBytes = 256 * 1024 * 1024
@@ -412,6 +416,12 @@ export const scriptValueOf = (
   outcome: NestedCallOutcome,
 ): unknown => {
   if (outcome.isError) {
+    // Schema-declared tools returning structured payloads (e.g. bash nonzero exit) resolve so
+    // scripts can inspect exit_code/output; denied, aborted, and throwing calls carry none.
+    if (declaration.outputSchema && outcome.structured !== undefined) {
+      return outcome.structured
+    }
+
     const structuredError = outcome.structured !== undefined ? valueTextOf(outcome.structured) : ''
 
     throw new Error(outcome.output || structuredError || `Tool "${declaration.name}" failed`)
@@ -435,39 +445,6 @@ export const scriptValueOf = (
   return outcome.output
 }
 
-const textOutput = { type: 'string' }
-const textOrImages = {
-  anyOf: [
-    textOutput,
-    {
-      type: 'object',
-      required: ['text', 'images'],
-      properties: {
-        text: textOutput,
-        images: {
-          type: 'array',
-          items: {
-            type: 'object',
-            required: ['type', 'data', 'mimeType'],
-            properties: { type: { const: 'image' }, data: textOutput, mimeType: textOutput },
-          },
-        },
-      },
-    },
-  ],
-}
-const textTools = new Set(['bash', 'edit', 'write', 'find', 'grep', 'ls'])
-
-const typesOf = (declaration: ToolDeclaration) => {
-  const inputSchema = declaration.parameters as Record<string, unknown> | undefined
-  const outputSchema = declaration.outputSchema as Record<string, unknown> | undefined
-
-  return {
-    inputSchema,
-    outputSchema: outputSchema ?? (textTools.has(declaration.name) ? textOutput : textOrImages),
-  }
-}
-
 const formatSeconds = (ms: number) => (ms % 1000 === 0 ? String(ms / 1000) : (ms / 1000).toFixed(1))
 
 export const codemodeModule = defineTool({
@@ -475,13 +452,16 @@ export const codemodeModule = defineTool({
   label: 'Code mode',
   group: 'chat',
   defaultMode: 'off',
+  callers: ['model'],
   guideline:
     'Use codemode to chain dependent calls or filter large results. Prefer direct tools for single operations and dedicated file tools over shell commands.',
   description: [
     'Run an async JavaScript body to chain tools or filter results. No direct filesystem, network, imports or timers.',
-    '- Call known tools directly: `await tools[name](args)`. Deferred tools work too. Each call uses normal permissions and budget; failures reject with Error.',
-    '- For unfamiliar tools, await `searchTools(query)` (top 5), `describeTool(name)` or `describeTool([names])` (full schemas). `await listTools()` lists summaries.',
-    '- Await every call. Use Promise.allSettled for independent reads; serialize dependent calls and overlapping writes. Never batch explore or advisor.',
+    '- Call known tools directly: `await tools[name](args)`. Deferred tools, script-only tools, and connecting MCP namespaces work too. Each call uses normal permissions and budget; `tools.bash()` resolves to `{ output, truncated, exit_code, wall_time_seconds }` even for nonzero exit codes.',
+    '- Before first use of unfamiliar tools, `return await api(...)` shows APIs: a namespace, tool names, or `{ query, namespace? }`. `searchTools(query)`, `describeTool(name | [names])`, `describeNamespace(name)` and `listTools()` are also available.',
+    '- Use `await store(key, value)` / `await load(key)` to persist small JSON values across scripts in this conversation (forked sessions inherit snapshots).',
+    '- Use `models.getModelsOfType(type, provider?)`, `models.getAvailableOfType(type, provider?)`, `models.getModelOfType(type, provider, id)`, `models.classify(model, context)` and `models.generateImages(model, context)` (max 4 concurrent calls).',
+    '- Await every call. Use Promise.allSettled for independent reads; serialize dependent calls and overlapping writes. Never batch advisor.',
     '- Return or print only relevant results with return, text(value) or console.log. For pictures use image(result.images[0]).',
     `- Unavailable: ${[...notCallable].join(', ')}.`,
     `- Optional first line: \`// @options: {"timeout_ms": 60000, "max_output_tokens": 4000}\`. Default deadline: ${defaultTimeoutMs} ms excluding approval waits. Output defaults to ${defaultMaxOutputTokens} tokens, capped at ${maxAllowedOutputTokens}, keeping its start and end.`,
@@ -542,52 +522,65 @@ export const codemodeModule = defineTool({
       const scriptDeadline = createScriptDeadline(Math.max(1, deadlineMs - waitedMs), abort)
       deadline = scriptDeadline
 
-      const declarations = host
-        .callable()
-        .filter((declaration) => !notCallable.has(declaration.name))
+      const declarations = host.callable().filter(isCodemodeCallable)
+      const invokeNested = async (
+        target: ToolDeclaration,
+        inputSchema: Record<string, unknown> | undefined,
+        args: unknown,
+        callSignal: AbortSignal,
+        resolvedTool?: Parameters<NonNullable<ToolHost['callTool']>>[0]['tool'],
+      ) => {
+        const outcome = await host.callTool?.({
+          parentId: toolCallId,
+          parentTool: codemodeName,
+          name: target.name,
+          args,
+          signal: callSignal,
+          ...(resolvedTool ? { tool: resolvedTool } : {}),
+          onApprovalWait: (waiting) => {
+            if (waiting) {
+              scriptDeadline.pause()
+            } else {
+              scriptDeadline.resume()
+            }
+          },
+        })
+
+        if (!outcome) {
+          throw new Error('codemode runs only inside a conversation')
+        }
+
+        if (outcome.isError && outcome.output.startsWith('Invalid arguments for tool ')) {
+          throw new Error(
+            `${outcome.output}\nSignature: ${codemode.renderToolSignature({ name: target.name, inputSchema })}`,
+          )
+        }
+
+        return scriptValueOf(target, outcome)
+      }
+
       const tools: CodemodeTool[] = declarations.map((declaration) => {
-        const { inputSchema, outputSchema } = typesOf(declaration)
+        const { inputSchema, outputSchema } = codemodeTypesOf(declaration)
 
         return {
           name: declaration.name,
           description: declaration.description,
           inputSchema,
           outputSchema,
-          execute: async (args, context) => {
-            const outcome = await host.callTool?.({
-              parentId: toolCallId,
-              parentTool: codemodeName,
-              name: declaration.name,
-              args,
-              signal: context.signal,
-              onApprovalWait: (waiting) => {
-                if (waiting) {
-                  scriptDeadline.pause()
-                } else {
-                  scriptDeadline.resume()
-                }
-              },
-            })
-
-            if (!outcome) {
-              throw new Error('codemode runs only inside a conversation')
-            }
-
-            if (outcome.isError && outcome.output.startsWith('Invalid arguments for tool ')) {
-              throw new Error(
-                `${outcome.output}\nSignature: ${codemode.renderToolSignature({ name: declaration.name, inputSchema })}`,
-              )
-            }
-
-            return scriptValueOf(declaration, outcome)
-          },
+          execute: (args, context) => invokeNested(declaration, inputSchema, args, context.signal),
         }
       })
 
-      const discovery = createDiscovery(tools, codemode)
+      const pendingEntries = host.pendingMcp?.() ?? []
+      const pendingByNamespace = new Map(pendingEntries.map((entry) => [entry.namespace, entry]))
+      const pendingNamespaces = pendingEntries.map((entry) => entry.namespace)
+      const discovery = createDiscovery(tools, codemode, pendingNamespaces)
+      const modelGlobals = host.codemodeModels?.() ?? []
+      const initialStore = host.codemodeStore?.read()
+
       sandbox = new codemode.CodemodeSandbox({
         tools,
-        globals: discovery.globals,
+        globals: [...discovery.globals, ...modelGlobals],
         // Deadline is enforced by `scriptDeadline` so approval waits do not count against `timeout_ms`
         timeoutMs: Number.POSITIVE_INFINITY,
         memoryLimitBytes,
@@ -606,7 +599,53 @@ export const codemodeModule = defineTool({
         },
       })
 
-      const raw = await sandbox.execute(scriptBody(parsed.code), { signal: scriptDeadline.signal })
+      const raw = await sandbox.execute(scriptBody(parsed.code), {
+        signal: scriptDeadline.signal,
+        ...(initialStore ? { store: initialStore } : {}),
+        ...(pendingNamespaces.length > 0
+          ? {
+              pendingNamespaces,
+              executePending: async (name, args, context) => {
+                const ns = codemode.pendingNamespaceOf(name, pendingNamespaces)
+                const pending = ns ? pendingByNamespace.get(ns) : undefined
+
+                if (!pending || !host.resolvePendingMcpTool) {
+                  throw new Error(`Tool "${name}" is not available.`)
+                }
+
+                scriptDeadline.pause()
+                let resolvedTool
+
+                try {
+                  resolvedTool = await host.resolvePendingMcpTool(
+                    pending.serverId,
+                    name,
+                    context.signal,
+                    60_000,
+                  )
+                } finally {
+                  scriptDeadline.resume()
+                }
+
+                return invokeNested(
+                  resolvedTool,
+                  resolvedTool.parameters as Record<string, unknown>,
+                  args,
+                  context.signal,
+                  resolvedTool,
+                )
+              },
+            }
+          : {}),
+      })
+
+      if (
+        raw.ok &&
+        host.codemodeStore &&
+        (Object.keys(raw.storeWrites.set).length > 0 || raw.storeWrites.delete.length > 0)
+      ) {
+        host.codemodeStore.apply(raw.storeWrites)
+      }
       const result: CodemodeResult =
         !raw.ok && raw.error.kind === 'aborted' && scriptDeadline.timedOut
           ? {

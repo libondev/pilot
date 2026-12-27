@@ -9,9 +9,9 @@ import {
   parseAgentSkillNames,
   parseAgentTools,
 } from '../../shared/agents/profile.js'
-import { parseModelValue } from '../../shared/chat/chat.js'
+import { isChatEffortLevel, parseModelValue } from '../../shared/chat/chat.js'
 import { isRecord } from '../../shared/core/guards.js'
-import { parseFrontmatter } from './frontmatter.js'
+import { emitFrontmatter, parseFrontmatter } from './frontmatter.js'
 import { markdownStem } from './markdown.js'
 
 /**
@@ -21,7 +21,16 @@ import { markdownStem } from './markdown.js'
  */
 
 /** The frontmatter keys this module owns. Anything else is carried through a rewrite untouched. */
-const knownKeys = new Set(['id', 'name', 'description', 'model', 'tools', 'skills', 'instructions'])
+const knownKeys = new Set([
+  'id',
+  'name',
+  'description',
+  'model',
+  'effort',
+  'tools',
+  'skills',
+  'instructions',
+])
 
 type AgentDocument = {
   agent: Agent
@@ -60,6 +69,7 @@ export const parseAgentDocument = (text: string, path: string): AgentDocument =>
     name: asText(frontmatter.name, 120).trim() || markdownStem(path),
     description: asText(frontmatter.description, 500).trim(),
     model: parseModelValue(typeof frontmatter.model === 'string' ? frontmatter.model : null),
+    effort: isChatEffortLevel(frontmatter.effort) ? frontmatter.effort : null,
     prompt: parsed.body.trim().slice(0, agentPromptLimit),
     profile: {
       ...emptyAgentProfile(),
@@ -74,44 +84,6 @@ export const parseAgentDocument = (text: string, path: string): AgentDocument =>
 
   return { agent, extra }
 }
-
-/** A value on one line: JSON is valid YAML, and it is the one form that never needs escaping rules. */
-const inline = (value: unknown): string =>
-  typeof value === 'string' || isRecord(value) || Array.isArray(value)
-    ? JSON.stringify(value)
-    : String(value)
-
-const keyText = (key: string) => (/^[A-Za-z0-9_.-]+$/.test(key) ? key : JSON.stringify(key))
-
-const emitValue = (value: unknown, indent: number): string => {
-  if (Array.isArray(value)) {
-    if (!value.length) {
-      return ' []'
-    }
-
-    return value.map((entry) => `\n${' '.repeat(indent + 2)}- ${inline(entry)}`).join('')
-  }
-
-  if (isRecord(value)) {
-    const entries = Object.entries(value)
-
-    if (!entries.length) {
-      return ' {}'
-    }
-
-    return entries
-      .map(
-        ([key, entry]) =>
-          `\n${' '.repeat(indent + 2)}${keyText(key)}:${emitValue(entry, indent + 2)}`,
-      )
-      .join('')
-  }
-
-  return ` ${inline(value)}`
-}
-
-const emitFrontmatter = (entries: [string, unknown][]): string =>
-  entries.map(([key, value]) => `${keyText(key)}:${emitValue(value, 0)}`).join('\n')
 
 /**
  * Builds the file from the agent plus the unknown keys the original carried. The output is
@@ -134,6 +106,10 @@ export const serializeAgentDocument = (
 
   if (agent.model) {
     entries.push(['model', `${agent.model.providerId}/${agent.model.modelId}`])
+  }
+
+  if (agent.effort !== null) {
+    entries.push(['effort', agent.effort])
   }
 
   const toolEntries = Object.entries(profile.tools)
@@ -187,6 +163,7 @@ export const parseAgentInput = (value: unknown, path: string): Agent => {
     name: asText(value.name, 120).trim() || markdownStem(path),
     description: asText(value.description, 500).trim(),
     model,
+    effort: isChatEffortLevel(value.effort) ? value.effort : null,
     prompt: asText(value.prompt, agentPromptLimit),
     profile: {
       ...emptyAgentProfile(),

@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmod as fsChmod } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -29,7 +30,7 @@ describe('local workspace backend', () => {
   let root: string
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'pilot-local-backend-'))
+    root = realpathSync.native(mkdtempSync(join(tmpdir(), 'pilot-local-backend-')))
   })
 
   afterEach(() => {
@@ -68,6 +69,25 @@ describe('local workspace backend', () => {
     expect(await localBackend.fs.exists(location(dir))).toBe(false)
   })
 
+  it('probes many paths in one call and lists missing ones as absent', async () => {
+    const file = join(root, 'probe.txt')
+    const dir = join(root, 'probe-dir')
+    const missing = join(root, 'missing.txt')
+
+    writeFileSync(file, 'hello')
+    mkdirSync(dir)
+
+    const probed = await localBackend.fs.probe([location(file), location(dir), location(missing)])
+
+    expect(probed.map((entry) => [entry.path, entry.exists, entry.type ?? null])).toEqual([
+      [file, true, 'file'],
+      [dir, true, 'dir'],
+      [missing, false, null],
+    ])
+    expect(probed[0]?.size).toBe(5)
+    expect(probed[0]?.mtimeMs).toBeGreaterThan(0)
+  })
+
   it('reports missing paths as not_found and oversized reads as unsupported', async () => {
     const missing = await rejected(localBackend.fs.stat(location(join(root, 'missing'))))
 
@@ -102,7 +122,7 @@ describe('local workspace backend', () => {
         ).mode & 0o777,
       ).toBe(0o755)
 
-      await localBackend.fs.chmod(location(script), 0o600)
+      await fsChmod(script, 0o600)
 
       expect((await localBackend.fs.stat(location(script))).mode & 0o777).toBe(0o600)
     },

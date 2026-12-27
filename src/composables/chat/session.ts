@@ -6,53 +6,52 @@ import type {
   ChatCompactionOutcome,
   ChatDraftImage,
   ChatEffortLevel,
-  ChatEvent,
-  ChatHistory,
   ChatImage,
   ChatLimitDecision,
   ChatMessage,
-  ChatMessageOp,
   ChatModelRef,
   ChatPart,
   ChatQueuedPrompt,
   ChatRollbackRestore,
+  ChatSessionRef,
   ChatSessionState,
   ChatSessionSummary,
 } from '../../../shared/chat/chat.js'
+import type { SquadRow } from '../../../shared/squads/squad.js'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
+import type { ChatSessionEvent } from './chat-reduce.js'
 import { isNil } from 'pxd/utils/is'
 import { escapePlainTextAsHtml, mentionHtmlToText } from 'pxd/utils/mention-html'
 import { computed, readonly, shallowRef, watch } from 'vue'
 import {
   clampEffortLevel,
   defaultChatEffort,
-  historyEntryOf,
   imagesOf,
   maxChatImages,
   modelValueOf,
   parseModelValue,
   promptTextOf,
   sameModel,
+  sessionRefsOf,
 } from '../../../shared/chat/chat.js'
 import { AppError } from '../../../shared/core/app-error.js'
 import { errorText } from '../../i18n/errors.js'
+import { withApi } from '../../ipc/action.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
+import { sendApproval } from './approvals.js'
 import { availableModels, modelEffortLabelsOf, modelEffortLevelsOf } from './catalog.js'
+import { applyChatEvent } from './chat-reduce.js'
 import { clearDraftRow, draftContainerOf, forgetDraft, moveDraft } from './drafts.js'
 import { ensureImage } from './images.js'
-import { rememberLastChat, requestError } from './state.js'
+import { fileMentionHtml, restorePromptHtml } from './session-mentions.js'
+import { rememberLastChat, requestError, sessionById } from './state.js'
 
 /**
  * A chat page owns one of these and releases it on unmount; app-wide lists live in the sibling modules.
  */
 
 export type ChatAttachment = ChatImage & { id: string }
-
-/** The events a page applies itself; the ones about the lists are handled app-wide. */
-type ChatSessionEvent = Extract<
-  ChatEvent,
-  { type: 'session' | 'messages' | 'run' | 'delta' | 'part' }
->
 
 const instances = new Set<ReturnType<typeof createChatSession>>()
 
@@ -62,20 +61,34 @@ const instances = new Set<ReturnType<typeof createChatSession>>()
  */
 const current = shallowRef<ReturnType<typeof createChatSession> | null>(null)
 
+// Started from the startup route so the read overlaps the page chunk and the app's other reads.
+const prefetched = new Map<string, Promise<ChatSessionState | null>>()
+
+export const prefetchChatSession = (id: string) => {
+  if (!api || prefetched.has(id)) {
+    return
+  }
+
+  const request = api.chat.get(id)
+
+  prefetched.set(id, request)
+  request.catch(() => prefetched.delete(id))
+}
+
+const takePrefetched = (id: string) => {
+  const request = prefetched.get(id)
+
+  prefetched.delete(id)
+
+  return request
+}
+
 export const useCurrentChatSession = () => current
 
 const DRAFT_SAVE_DELAY = 400
 
 /** How long a running conversation may go without an event before the page reads the run back. */
 const STALL_MS = 20_000
-
-const withPart = (parts: readonly ChatPart[], part: ChatPart): ChatPart[] => {
-  if (parts.some((entry) => entry.id === part.id)) {
-    return parts.map((entry) => (entry.id === part.id ? part : entry))
-  }
-
-  return [...parts, part]
-}
 
 /**
  * A push repeats the pause the renderer already holds. Every event crosses IPC, so the clone is a new
@@ -120,7 +133,18 @@ const rememberedChatModel = (): ChatModelRef | null => {
  * The agent the last new chat was started in. A deleted file is kept, so the picker shows it as
  * missing rather than silently falling back.
  */
-const rememberedAgent = (): string | null => appSettings.value.chatAgent || null
+const rememberedAgent = (): string | null =>
+  appSettings.value.chatSquad ? null : appSettings.value.chatAgent || null
+
+const rememberedSquad = (): string | null => appSettings.value.chatSquad || null
+
+const effortForAgent = (agent: AgentRow | null, model: ChatModelRef | null): ChatEffortLevel => {
+  if (agent?.effort) {
+    return clampEffortLevel(agent.effort, modelEffortLevelsOf(model))
+  }
+
+  return rememberedChatEffort(model)
+}
 
 const rememberedChatEffort = (model: ChatModelRef | null): ChatEffortLevel =>
   clampEffortLevel(
@@ -143,11 +167,13 @@ const draftState = (
   agentId: string | null,
   createdAt = new Date().toISOString(),
   updatedAt = createdAt,
+  squadId: string | null = null,
 ): ChatSessionState => ({
   session: {
     id,
     containerId,
     agentId,
+    squadId,
     title: '',
     titleAuto: false,
     createdAt,
@@ -165,7 +191,12 @@ const draftState = (
   parts: [],
 })
 
-export const createChatSession = () => {
+/**
+ * A secondary instance (`primary: false`) serves a panel beside the page: it never claims the window's
+ * current conversation, the active-conversation report or the last-chat memory.
+ */
+export const createChatSession = (options: { primary?: boolean } = {}) => {
+  const { primary = true } = options
   const state = shallowRef<ChatSessionState | null>(null)
   // Decoupled from `state` so 30Hz streaming deltas only re-render parts, not the whole chat page.
   const liveParts = shallowRef<readonly ChatPart[]>([])
@@ -193,6 +224,8 @@ export const createChatSession = () => {
   const composerText = shallowRef('')
   /** The box's mention HTML, chips included; `composerText` is what it converts to. */
   const composerHtml = shallowRef('')
+  /** Bumped when another surface adds to the box so the composer can place the caret at its end. */
+  const composerFocus = shallowRef(0)
   const composerImages = shallowRef<readonly ChatAttachment[]>([])
   const composerEdit = shallowRef<{ messageId: string } | undefined>()
   /** The conversation reported to the main process as on screen; `state` outlives navigation. */
@@ -211,6 +244,7 @@ export const createChatSession = () => {
         html: string
         containerId: string
         agentId: string | null
+        squadId: string | null
         model: ChatModelRef | null
       }
     | undefined
@@ -226,6 +260,8 @@ export const createChatSession = () => {
   /** The key a message renders under; a fork's copy keeps the key of the message it was copied from. */
   const rowKeyOf = (message: ChatMessage) => rowOrigins.get(message.id) ?? message.id
 
+  // Streaming deltas mutate the snapshot's parts/revision in place so the page does not rerender;
+  // live parts are read through `parts`, never from `chat.value.parts`.
   const chat = computed(() => state.value)
   const streaming = computed(() => state.value?.streaming ?? false)
   const compacting = computed(() => state.value?.compacting ?? false)
@@ -365,8 +401,9 @@ export const createChatSession = () => {
     containerId: string,
     agentId: string | null,
     model: ChatModelRef | null,
+    squadId: string | null = null,
   ) => {
-    void api?.chat.saveDraft(id, html, containerId, agentId, model).catch(() => undefined)
+    void api?.chat.saveDraft(id, html, containerId, agentId, model, squadId).catch(() => undefined)
   }
 
   const flushComposerSave = () => {
@@ -377,7 +414,7 @@ export const createChatSession = () => {
     }
 
     // A failed save is not worth interrupting typing for: the next keystroke queues another attempt.
-    persistDraft(save.id, save.html, save.containerId, save.agentId, save.model)
+    persistDraft(save.id, save.html, save.containerId, save.agentId, save.model, save.squadId)
   }
 
   /** A plain value is stored as escaped markup. */
@@ -402,6 +439,7 @@ export const createChatSession = () => {
       html: composerHtml.value,
       containerId: current.session.containerId,
       agentId: current.session.agentId,
+      squadId: current.session.squadId ?? null,
       model: current.session.model,
     }
 
@@ -410,6 +448,37 @@ export const createChatSession = () => {
     }
 
     saveTimer = setTimeout(flushComposerSave, DRAFT_SAVE_DELAY)
+  }
+
+  /** Appends given paths that resolve on the target connection as mention chips at the box's end. */
+  const addMentions = async (
+    paths: readonly string[],
+    connectionId?: ConnectionId,
+  ): Promise<boolean> => {
+    const target = state.value?.session.id
+
+    if (!api || !target || !paths.length) {
+      return false
+    }
+
+    const resolved = await withApi(
+      (client) => client.files.mention([...paths], connectionId),
+      [],
+      (cause) => api?.log.error('files:mention failed', String(cause)),
+    )
+
+    if (!resolved.length || state.value?.session.id !== target) {
+      return false
+    }
+
+    const current = composerHtml.value
+    const separator = current && !/\s$/.test(mentionHtmlToText(current)) ? ' ' : ''
+    const html = `${current}${separator}${fileMentionHtml(resolved)}`
+
+    setComposer(mentionHtmlToText(html), html)
+    composerFocus.value += 1
+
+    return true
   }
 
   const draftImagesPayload = (images: readonly ChatAttachment[]): ChatDraftImage[] =>
@@ -493,9 +562,9 @@ export const createChatSession = () => {
     composerEdit.value = { messageId: message.id }
     // A command keeps its shorthand here too: sending re-expands it against the templates of the day
     const shown = promptTextOf(message)
+    const refs = sessionRefsOf(message)
     composerText.value = shown
-    // A stored message is plain text: the box needs escaped markup, not a chip form
-    composerHtml.value = escapePlainTextAsHtml(shown)
+    composerHtml.value = refs.length ? restorePromptHtml(shown, refs) : escapePlainTextAsHtml(shown)
 
     editImagesReady = Promise.all(
       imagesOf(message).map(async (part) => ({
@@ -539,60 +608,6 @@ export const createChatSession = () => {
 
   // --- events -------------------------------------------------------------------------------------
 
-  const applyOps = (
-    messages: readonly ChatMessage[],
-    ops: readonly ChatMessageOp[],
-  ): ChatMessage[] => {
-    let next = [...messages]
-
-    for (const op of ops) {
-      if (op.op === 'reset') {
-        next = [...op.messages]
-        continue
-      }
-
-      if (op.op === 'remove') {
-        next = next.filter((message) => message.id !== op.id)
-        continue
-      }
-
-      const index = next.findIndex((message) => message.id === op.message.id)
-
-      if (index < 0) {
-        next.push(op.message)
-      } else {
-        next[index] = op.message
-      }
-    }
-
-    return next
-  }
-
-  const applyHistoryOps = (history: ChatHistory, ops: readonly ChatMessageOp[]): ChatHistory => {
-    let entries = [...history.entries]
-    let hasEarlier = history.hasEarlier
-
-    for (const op of ops) {
-      if (op.op === 'reset') {
-        entries = [...op.history.entries]
-        hasEarlier = op.history.hasEarlier
-      } else if (op.op === 'remove') {
-        entries = entries.filter((entry) => entry.id !== op.id)
-      } else {
-        const entry = historyEntryOf(op.message)
-        const index = entries.findIndex((item) => item.id === entry.id || item.seq === entry.seq)
-
-        if (index < 0) {
-          entries.push(entry)
-        } else {
-          entries[index] = entry
-        }
-      }
-    }
-
-    return { hasEarlier, entries }
-  }
-
   const applySnapshot = (snapshot: ChatSessionState) => {
     const latest = state.value
 
@@ -611,46 +626,33 @@ export const createChatSession = () => {
   const handleEvent = (event: ChatSessionEvent) => {
     const current = state.value
 
-    if (!current || current.session.id !== event.sessionId || event.revision <= current.revision) {
+    if (!current) {
+      return
+    }
+
+    const next = applyChatEvent(current, event)
+
+    if (!next) {
       return
     }
 
     lastEventAt = Date.now()
 
-    if (event.type === 'session') {
-      state.value = {
-        ...current,
-        session: {
-          ...event.session,
-          messages: current.session.messages,
-          history: current.session.history,
-        },
-        revision: event.revision,
+    if (event.type === 'part' || event.type === 'delta') {
+      if (next.parts === current.parts) {
+        current.revision = next.revision
+        return
       }
 
-      return
-    }
-
-    if (event.type === 'messages') {
-      state.value = {
-        ...current,
-        session: {
-          ...current.session,
-          messages: applyOps(current.session.messages, event.ops),
-          history: applyHistoryOps(current.session.history, event.ops),
-        },
-        revision: event.revision,
-      }
+      current.parts = next.parts
+      current.revision = next.revision
+      liveParts.value = next.parts
 
       return
     }
 
     if (event.type === 'run') {
-      state.value = keepPauses(current, {
-        ...current,
-        ...event.run,
-        revision: event.revision,
-      })
+      state.value = keepPauses(current, next)
 
       // The only report that cannot be stale, so it clears a mark the main process may have missed
       if (current.streaming && !event.run.streaming && focusedId.value === current.session.id) {
@@ -660,36 +662,22 @@ export const createChatSession = () => {
       return
     }
 
-    if (event.type === 'part') {
-      const nextParts = withPart(current.parts, event.part)
-      current.parts = nextParts
-      current.revision = event.revision
-      liveParts.value = nextParts
-
-      return
-    }
-
-    const nextParts = liveParts.value.map((part) =>
-      part.id === event.partId && (part.type === 'text' || part.type === 'thinking')
-        ? { ...part, text: part.text + event.delta }
-        : part,
-    )
-    current.parts = nextParts
-    current.revision = event.revision
-    liveParts.value = nextParts
+    state.value = next
   }
 
   // --- focus --------------------------------------------------------------------------------------
 
   const focus = (id: string | null) => {
-    focusedId.value = id
+    if (primary) {
+      focusedId.value = id
 
-    api?.chat.setActive(id)
+      api?.chat.setActive(id)
+    }
   }
 
   // A hidden window reports nothing to the main process, so coming back re-states what is on screen
   const onVisible = () => {
-    if (!document.hidden) {
+    if (primary && !document.hidden) {
       api?.chat.setActive(focusedId.value)
     }
   }
@@ -750,13 +738,16 @@ export const createChatSession = () => {
     requestError.value = ''
 
     try {
-      const images = api.chat.draftImages(id).catch(() => [])
-
-      const [next, stored] = await Promise.all([
+      const [next, draftRow] = await Promise.all([
         // A known draft cannot be a stored conversation, so it needs no read of its own
-        draftContainer ? Promise.resolve(null) : api.chat.get(id),
-        api.chat.draft(id),
+        draftContainer ? Promise.resolve(null) : (takePrefetched(id) ?? api.chat.get(id)),
+        draftContainer ? api.chat.draft(id) : Promise.resolve(undefined),
       ])
+      const stored = draftContainer ? draftRow : (next?.draft ?? undefined)
+      const shouldLoadImages = draftContainer || next?.hasDraftImages === true
+      const images = shouldLoadImages
+        ? api.chat.draftImages(id).catch(() => [])
+        : Promise.resolve([])
 
       if (!openEpoch.isCurrent(generation)) {
         return
@@ -768,16 +759,20 @@ export const createChatSession = () => {
         state.value = next
         draft.value = false
         // Being on screen is the read receipt, cleared now rather than on the next open
-        void api.chat.markRead(id).catch(() => undefined)
+        if (sessionById.value.get(id)?.unread === true) {
+          void api.chat.markRead(id).catch(() => undefined)
+        }
       } else if (draftContainer) {
         // A new chat has no stored session: its id is the state, the row only refines timestamps
+        const storedSquad = stored?.squadId ?? (stored?.agentId ? null : rememberedSquad())
         state.value = draftState(
           id,
           draftContainer,
           stored?.model ?? rememberedChatModel(),
-          stored?.agentId ?? rememberedAgent(),
+          storedSquad ? (stored?.agentId ?? null) : (stored?.agentId ?? rememberedAgent()),
           stored?.createdAt,
           stored?.updatedAt,
+          storedSquad,
         )
         draft.value = true
       } else {
@@ -958,14 +953,22 @@ export const createChatSession = () => {
       current.session.containerId,
       current.session.agentId,
       current.session.model,
+      current.session.squadId ?? null,
     )
   }
+
+  const payloadSessionRefs = (refs: readonly ChatSessionRef[] | undefined): ChatSessionRef[] =>
+    (refs ?? []).map((ref) => ({ sessionId: ref.sessionId, title: ref.title }))
 
   /** Returns the conversation id, or null when nothing was sent. */
   const send = async (
     value: string,
     html = '',
-    options: { fromSuggestion?: boolean; immediate?: boolean } = {},
+    options: {
+      fromSuggestion?: boolean
+      immediate?: boolean
+      sessionRefs?: readonly ChatSessionRef[]
+    } = {},
   ): Promise<string | null> => {
     const { fromSuggestion = false, immediate = false } = options
     // An edit reads the prompt's images back before it starts; sending first would drop them
@@ -982,18 +985,21 @@ export const createChatSession = () => {
     const model = current?.session.model
     // A chip is not the box, so it leaves the draft and pictures alone.
     const images = fromSuggestion ? [] : payloadImages(composerImages.value)
+    const refs = fromSuggestion ? [] : payloadSessionRefs(options.sessionRefs)
+    const refsArg = refs.length ? refs : undefined
     // The model reads the expanded `value`; the reader's shorthand rides along for the bubble.
     const shown = html ? mentionHtmlToText(html).trim() : ''
 
     // A run cannot start without a model, so a draft needs one picked before its first message
-    if (!api || !current || !model || (!value.trim() && !images.length)) {
+    if (!api || !current || !model || (!value.trim() && !images.length && !refs.length)) {
       return null
     }
 
-    // While streaming, a prompt joins the queue by default and interjects on demand; a message typed
-    // while a graceful stop waits for its thought still joins the queue instead of racing it.
+    // While streaming, a prompt joins the queue by default; with the modifier it steers, taking over
+    // once the current step ends without cutting it off. A message typed while a stop waits for its
+    // thought still joins the queue instead of racing it.
     if (current.streaming) {
-      const interject = immediate && !waitingForThought.value
+      const steer = immediate && !waitingForThought.value
 
       // The box hands over before the call: a second click must not queue the same prompt twice, and
       // the stored draft must not keep text that now lives in the queue
@@ -1002,20 +1008,22 @@ export const createChatSession = () => {
       }
 
       try {
-        if (interject) {
-          const stoppingRun = await api.chat.interject(
+        if (steer) {
+          await api.chat.steer(
             current.session.id,
             value.trim(),
             images,
             shown || undefined,
+            refsArg,
           )
-
-          // The stop waits for the thought; the run's end clears this through `streaming`
-          if (stoppingRun && streaming.value) {
-            stopRequest.value = 'afterThinking'
-          }
         } else {
-          await api.chat.enqueue(current.session.id, value.trim(), images, shown || undefined)
+          await api.chat.enqueue(
+            current.session.id,
+            value.trim(),
+            images,
+            shown || undefined,
+            refsArg,
+          )
         }
       } catch (cause) {
         fail(cause)
@@ -1043,6 +1051,7 @@ export const createChatSession = () => {
           value,
           images,
           shown || undefined,
+          refsArg,
         )
 
         clearBox()
@@ -1083,8 +1092,10 @@ export const createChatSession = () => {
             value,
             images,
             shown || undefined,
+            refsArg,
+            current.session.squadId ?? null,
           )
-        : await api.chat.send(current.session.id, value, images, shown || undefined)
+        : await api.chat.send(current.session.id, value, images, shown || undefined, refsArg)
 
       draft.value = false
       forgetDraft(current.session.id)
@@ -1215,13 +1226,6 @@ export const createChatSession = () => {
     }
   }
 
-  /** Drops the frozen prompt and tool list; the next send rebuilds both from current settings. */
-  const refreshContext = () =>
-    forCurrent(async (current, bridge) => {
-      await bridge.chat.refreshContext(current.session.id)
-      error.value = ''
-    })
-
   /** Hands the answers to the blocked `askUser`. The main process pushes the state that reopens it. */
   const answerQuestion = async (requestId: string, answers: ChatAnswers) => {
     if (!api) {
@@ -1255,15 +1259,8 @@ export const createChatSession = () => {
     decision: ChatApprovalDecision,
     remember = false,
   ) => {
-    if (!api) {
-      return
-    }
-
-    try {
-      await api.chat.answerApproval(requestId, decision, remember)
+    if (await sendApproval(requestId, decision, remember, fail)) {
       error.value = ''
-    } catch (cause) {
-      fail(cause)
     }
   }
 
@@ -1356,6 +1353,7 @@ export const createChatSession = () => {
           current.session.containerId,
           current.session.agentId,
           model,
+          current.session.squadId ?? null,
         )
       } else {
         state.value = await api.chat.setModel(current.session.id, model)
@@ -1393,43 +1391,102 @@ export const createChatSession = () => {
     }
 
     const next = agent?.id ?? null
-    // The file's model applies to this draft only, never to the app-wide default; an unknown model is
-    // left alone rather than naming a provider the request could not reach.
     const appliesModel =
       !isNil(agent?.model) && availableModels.value.some((entry) => sameModel(entry, agent.model!))
     const model = appliesModel ? agent.model : current.session.model
+    const effort =
+      appliesModel || agent?.effort ? effortForAgent(agent, model) : current.session.effort
 
     state.value = {
       ...current,
       session: {
         ...current.session,
         agentId: next,
+        squadId: null,
         model,
-        ...(appliesModel ? { effort: rememberedChatEffort(model) } : {}),
+        effort,
       },
     }
 
     takePendingSave()
+    void setSetting('chatSquad', '')
     void setSetting('chatAgent', next ?? '')
-    // Written now rather than with the next keystroke: a pick is all this draft may ever hold
-    persistDraft(current.session.id, composerHtml.value, current.session.containerId, next, model)
+    persistDraft(
+      current.session.id,
+      composerHtml.value,
+      current.session.containerId,
+      next,
+      model,
+      null,
+    )
+  }
+
+  const setSquad = (squad: SquadRow | null, leader: AgentRow | null = null) => {
+    const current = state.value
+
+    if (!current || !draft.value) {
+      return
+    }
+
+    const nextSquad = squad?.id ?? null
+    const nextAgent = leader?.id ?? squad?.leaderId ?? null
+    const appliesModel =
+      !isNil(leader?.model) &&
+      availableModels.value.some((entry) => sameModel(entry, leader.model!))
+    const model = appliesModel ? leader.model : current.session.model
+    const effort =
+      appliesModel || leader?.effort ? effortForAgent(leader, model) : current.session.effort
+
+    state.value = {
+      ...current,
+      session: {
+        ...current.session,
+        squadId: nextSquad,
+        agentId: nextAgent,
+        model,
+        effort,
+      },
+    }
+
+    takePendingSave()
+    void setSetting('chatAgent', '')
+    void setSetting('chatSquad', nextSquad ?? '')
+    persistDraft(
+      current.session.id,
+      composerHtml.value,
+      current.session.containerId,
+      nextAgent,
+      model,
+      nextSquad,
+    )
   }
 
   /**
-   * v1 clears the agent on every workspace change: the server answers an unknown id with null instead
-   * of an error, so keeping it would show one that no longer applies.
+   * v1 clears the agent and squad on every workspace change: the server answers an unknown id with
+   * null instead of an error, so keeping it would show one that no longer applies.
    */
   const applyContainer = (current: ChatSessionState, containerId: string) => {
     state.value = {
       ...current,
-      session: { ...current.session, containerId, agentId: null },
+      session: { ...current.session, containerId, agentId: null, squadId: null },
     }
 
     if (current.session.agentId) {
       void setSetting('chatAgent', '')
     }
 
-    persistDraft(current.session.id, composerHtml.value, containerId, null, current.session.model)
+    if (current.session.squadId) {
+      void setSetting('chatSquad', '')
+    }
+
+    persistDraft(
+      current.session.id,
+      composerHtml.value,
+      containerId,
+      null,
+      current.session.model,
+      null,
+    )
   }
 
   /** Whether the target draft holds something the user would lose if the move overwrote it. */
@@ -1578,6 +1635,7 @@ export const createChatSession = () => {
         current.session.containerId,
         current.session.agentId,
         current.session.model,
+        current.session.squadId ?? null,
       ),
       api.chat.saveDraftImages(toId, draftImagesPayload(box.images)),
     ])
@@ -1647,7 +1705,9 @@ export const createChatSession = () => {
       }
 
       dropEdit()
-      setComposer(item.display ?? item.text)
+      const shown = item.display ?? item.text
+      const html = item.sessionRefs.length ? restorePromptHtml(shown, item.sessionRefs) : undefined
+      setComposer(shown, html)
       addAttachments(item.images)
     } catch (cause) {
       fail(cause)
@@ -1662,12 +1722,7 @@ export const createChatSession = () => {
     }
 
     try {
-      const stoppingRun = await api.chat.sendQueuedNow(current.session.id, id)
-
-      // Sending it stops the run in the main process; this only mirrors the stop on the button
-      if (stoppingRun && streaming.value) {
-        stopRequest.value = 'afterThinking'
-      }
+      await api.chat.sendQueuedNow(current.session.id, id)
     } catch (cause) {
       fail(cause)
     }
@@ -1680,7 +1735,7 @@ export const createChatSession = () => {
   const stopRemember = watch(
     state,
     (value) => {
-      if (value) {
+      if (value && primary) {
         rememberLastChat(value.session.id, value.session.containerId)
       }
     },
@@ -1745,6 +1800,8 @@ export const createChatSession = () => {
     approval,
     composer: readonly(composerText),
     composerHtml: readonly(composerHtml),
+    composerFocus: readonly(composerFocus),
+    addMentions,
     replyId,
     attachments: readonly(composerImages),
     addAttachments,
@@ -1763,7 +1820,6 @@ export const createChatSession = () => {
     switchVariant,
     rollback,
     previewRollback,
-    refreshContext,
     answerQuestion,
     answerLimit,
     answerApproval,
@@ -1773,6 +1829,7 @@ export const createChatSession = () => {
     setEffort,
     setModel,
     setAgent,
+    setSquad,
     switchDraftWorkspace,
     rehomeContainer,
     duplicate,
@@ -1789,7 +1846,10 @@ export const createChatSession = () => {
   }
 
   instances.add(session)
-  current.value = session
+
+  if (primary) {
+    current.value = session
+  }
 
   return session
 }

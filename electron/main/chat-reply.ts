@@ -2,13 +2,14 @@ import type { ChatEvent, ChatNestedCall, ChatPart } from '../../shared/chat/chat
 import type { Folded } from './chat-parts.js'
 import type { ChatRun } from './chat-runtime.js'
 import { saveReplyParts } from '../../shared/chat/chat-store.js'
-import { partRefOf } from '../../shared/chat/chat.js'
+import { wirePartOf } from '../../shared/chat/chat-wire.js'
 import { createDeltaBuffer } from './chat-delta.js'
 import {
   withNestedCall,
   withOpenToolsClosed,
   withTextDelta,
   withThinkingDelta,
+  withToolChildSession,
 } from './chat-parts.js'
 import { isClaimedBy, runtimeOf } from './chat-runtime.js'
 import { logError } from './log.js'
@@ -31,6 +32,8 @@ export type ReplyWriter = {
   /** Calls a script made are flushed together at the end of the tick that produced them. */
   showNestedCall: (parentId: string, call: ChatNestedCall) => void
   flushNestedShows: () => void
+  /** Links a tool part (`explore` / `worker`) to its persisted child subagent session. */
+  attachChildSession: (callId: string, childSessionId: string) => void
   /** Closes calls the run never answered and emits each closed part. */
   closeOpenTools: () => ChatPart[]
 }
@@ -41,6 +44,8 @@ export const createReplyWriter = (deps: {
   run: ChatRun
   broadcast: (event: ChatEvent) => void
   bumpRevision: (id: string) => number
+  /** Writes the answer streaming right now beside the parts, on the same cadence. */
+  savePartial: () => void
 }): ReplyWriter => {
   const { sessionId, runId, run, broadcast, bumpRevision } = deps
   const partsSnapshotIntervalMs = 1000
@@ -83,6 +88,8 @@ export const createReplyWriter = (deps: {
     } catch (error) {
       logError('chat', 'failed to snapshot the reply', error)
     }
+
+    deps.savePartial()
   }
 
   runtimeOf(sessionId).flusher = () => snapshot(true)
@@ -90,7 +97,8 @@ export const createReplyWriter = (deps: {
   const hasImagePayload = (part: ChatPart) =>
     part.type === 'image' ||
     part.type === 'output-image' ||
-    (part.type === 'tool' && Boolean(part.images?.length))
+    (part.type === 'tool' && Boolean(part.images?.length)) ||
+    (part.type === 'prompt' && Boolean(part.images?.length))
 
   const emit = (part: ChatPart) => {
     if (!isActive()) {
@@ -107,7 +115,7 @@ export const createReplyWriter = (deps: {
     broadcast({
       type: 'part',
       sessionId,
-      part: partRefOf(part),
+      part: wirePartOf(part),
       revision: bumpRevision(sessionId),
     })
 
@@ -222,6 +230,10 @@ export const createReplyWriter = (deps: {
     return closed.closed
   }
 
+  const attachChildSession = (callId: string, childSessionId: string) => {
+    commit(withToolChildSession(parts, callId, childSessionId))
+  }
+
   return {
     parts: () => parts,
     setParts,
@@ -234,6 +246,7 @@ export const createReplyWriter = (deps: {
     snapshot,
     showNestedCall,
     flushNestedShows,
+    attachChildSession,
     closeOpenTools,
   }
 }

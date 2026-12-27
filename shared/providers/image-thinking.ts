@@ -1,5 +1,6 @@
 import type { ChatThinkingLevel } from '../chat/chat.js'
 import type { ImageApi, ImageModel } from '@earendil-works/pi-ai'
+import { usesThinkingLevelById } from '@earendil-works/pi-ai/api/google-model-id'
 import { modelThinkingMeta, type ModelThinkingMeta } from './thinking-meta.js'
 
 const normalizedWire = (meta: ModelThinkingMeta, level: ChatThinkingLevel) =>
@@ -49,23 +50,6 @@ const googleEnumOf = (level: ChatThinkingLevel): string | undefined => {
   }
 }
 
-/**
- * Gemini models that accept `thinkingLevel` instead of `thinkingBudget`, mirroring pi's chat
- * adapter detection: Gemini 3 Pro/Flash and newer, plus Gemma 4.
- */
-const usesGoogleThinkingLevel = (modelId: string) => {
-  const id = modelId.toLowerCase()
-  const version = /gemini(?:-live)?-(\d+)/.exec(id)
-
-  return (
-    /gemini-3(?:\.\d+)?-(?:pro|flash)/.test(id) ||
-    Number.parseInt(version?.[1] ?? '', 10) >= 4 ||
-    id === 'gemini-flash-latest' ||
-    id === 'gemini-flash-lite-latest' ||
-    /gemma-?4/.test(id)
-  )
-}
-
 const googleBudgetOf = (modelId: string, level: ChatThinkingLevel): number => {
   if (level === 'off') {
     return 0
@@ -112,7 +96,7 @@ export const googleImageThinkingConfig = (
   const selected = googleLevelOf(requested)
   const enabled = selected && selected !== 'off' ? selected : undefined
 
-  if (!usesGoogleThinkingLevel(model.id)) {
+  if (!usesThinkingLevelById(model.id)) {
     if (!enabled) {
       const budget = numericWire(normalizedWire(meta, 'off'))
 
@@ -126,27 +110,15 @@ export const googleImageThinkingConfig = (
     return { thinkingBudget: budget ?? googleBudgetOf(model.id, level) }
   }
 
-  if (!enabled) {
-    const wire = normalizedWire(meta, 'off')
-    const budget = numericWire(wire)
-
-    if (budget !== undefined) {
-      return { thinkingBudget: budget }
-    }
-
-    const mapped = googleEnumOf(googleLevelOf(wire) ?? 'off')
-
-    return mapped ? { thinkingLevel: mapped } : { thinkingBudget: 0 }
-  }
-
-  const wire = normalizedWire(meta, enabled)
+  const target: ChatThinkingLevel = enabled ?? 'off'
+  const wire = normalizedWire(meta, target)
   const budget = numericWire(wire)
 
   if (budget !== undefined) {
     return { thinkingBudget: budget }
   }
 
-  const mapped = googleEnumOf(googleLevelOf(wire) ?? enabled)
+  const mapped = googleEnumOf(googleLevelOf(wire) ?? target)
 
   return mapped ? { thinkingLevel: mapped } : { thinkingBudget: 0 }
 }

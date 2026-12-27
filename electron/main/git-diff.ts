@@ -319,13 +319,7 @@ const rootsOf = (containerId: string): NamedRoot[] => {
 
   for (const root of named) {
     if (
-      !roots.some(
-        (seen) =>
-          seen.connectionId === root.connectionId &&
-          (isLocalConnectionId(seen.connectionId)
-            ? isInsideConnection(seen.connectionId, seen.path, root.path)
-            : isInsideOf(seen, root.path)),
-      )
+      !roots.some((seen) => seen.connectionId === root.connectionId && isInsideOf(seen, root.path))
     ) {
       roots.push(root)
     }

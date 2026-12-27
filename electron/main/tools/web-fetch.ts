@@ -410,6 +410,13 @@ export const webFetchName = 'web_fetch'
 
 export const webFetchModule = defineTool({
   name: webFetchName,
+  replay: 'safe',
+  concurrencySafe: true,
+  subject: (args) => {
+    const url = (args as { url?: unknown } | undefined)?.url
+
+    return typeof url === 'string' && url.trim() ? { url } : undefined
+  },
   label: 'Fetch a web page',
   description: [
     'Download a web page and return its readable content as Markdown.',

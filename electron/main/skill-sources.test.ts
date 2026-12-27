@@ -27,8 +27,7 @@ describe('resolvedSkillsAsync', async () => {
     const farther = skillDir(global, 'review', 'The global one.')
 
     const rows = await resolvedSkillsAsync([
-      { path: workspace, workspace: { id: 'w1', name: 'app' } },
-      { path: global },
+      [{ path: workspace, workspace: { id: 'w1', name: 'app' } }, { path: global }],
     ])
 
     expect(rows.map((row) => [row.name, row.description, row.workspace?.name ?? null])).toEqual([
@@ -37,8 +36,50 @@ describe('resolvedSkillsAsync', async () => {
     ])
     expect(rows[0]?.shadowedBy).toBeUndefined()
     expect(rows[1]?.shadowedBy).toContain('review')
-    expect(rows[0]?.folder).toBe(nearest)
-    expect(rows[1]?.folder).toBe(farther)
+    expect(rows[0]?.folder).toBe(canonicalPath(nearest))
+    expect(rows[1]?.folder).toBe(canonicalPath(farther))
+  })
+
+  it('does not let one workspace shadow another workspace with the same name', async () => {
+    const a = tempRoot()
+    const b = tempRoot()
+    const global = tempRoot()
+
+    skillDir(a, 'find-skills', 'From A.')
+    skillDir(b, 'find-skills', 'From B.')
+    skillDir(global, 'find-skills', 'From global.')
+
+    const rows = await resolvedSkillsAsync([
+      [{ path: a, workspace: { id: 'a', name: 'A' } }, { path: global }],
+      [{ path: b, workspace: { id: 'b', name: 'B' } }, { path: global }],
+    ])
+
+    expect(
+      rows.map((row) => [row.workspace?.name ?? null, row.description, Boolean(row.shadowedBy)]),
+    ).toEqual([
+      ['A', 'From A.', false],
+      [null, 'From global.', true],
+      ['B', 'From B.', false],
+    ])
+  })
+
+  it('keeps a shared skill unmarked while one workspace still reads it', async () => {
+    const a = tempRoot()
+    const b = tempRoot()
+    const global = tempRoot()
+
+    skillDir(a, 'find-skills', 'From A.')
+    skillDir(global, 'find-skills', 'From global.')
+
+    const rows = await resolvedSkillsAsync([
+      [{ path: a, workspace: { id: 'a', name: 'A' } }, { path: global }],
+      [{ path: b, workspace: { id: 'b', name: 'B' } }, { path: global }],
+    ])
+
+    expect(rows.map((row) => [row.workspace?.name ?? null, Boolean(row.shadowedBy)])).toEqual([
+      ['A', false],
+      [null, false],
+    ])
   })
 
   it('keeps a folder that cannot be read from hiding the ones below it', async () => {
@@ -46,7 +87,7 @@ describe('resolvedSkillsAsync', async () => {
 
     skillDir(global, 'customizations')
 
-    const rows = await resolvedSkillsAsync([{ path: join(global, 'missing') }, { path: global }])
+    const rows = await resolvedSkillsAsync([[{ path: join(global, 'missing') }, { path: global }]])
 
     expect(rows.map((row) => row.name)).toEqual(['customizations'])
     expect(rows[0]?.shadowedBy).toBeUndefined()
@@ -57,7 +98,7 @@ describe('resolvedSkillsAsync', async () => {
 
     skillDir(added, 'modern-web-guidance')
 
-    expect(await resolvedSkillsAsync([{ path: added, added: true }])).toMatchObject([
+    expect(await resolvedSkillsAsync([[{ path: added, added: true }]])).toMatchObject([
       { name: 'modern-web-guidance', added: true },
     ])
   })
@@ -67,9 +108,9 @@ describe('resolvedSkillsAsync', async () => {
 
     skillDir(both, 'review')
 
-    expect(await resolvedSkillsAsync([{ path: both }, { path: both, added: true }])).toMatchObject([
-      { name: 'review', added: false },
-    ])
+    expect(
+      await resolvedSkillsAsync([[{ path: both }, { path: both, added: true }]]),
+    ).toMatchObject([{ name: 'review', added: false }])
   })
 
   it('reads one skill from an added folder and reports that folder as its root', async () => {
@@ -78,8 +119,10 @@ describe('resolvedSkillsAsync', async () => {
     const two = skillDir(parent, 'review')
 
     const rows = await resolvedSkillsAsync([
-      { path: one, added: true },
-      { path: two, added: true },
+      [
+        { path: one, added: true },
+        { path: two, added: true },
+      ],
     ])
 
     expect(rows.map((row) => [row.name, row.added, row.root])).toEqual([
@@ -108,7 +151,7 @@ describe('skillTrashTarget', async () => {
     const root = tempRoot()
     const folder = skillDir(root, 'review')
 
-    expect(skillTrashTarget((await resolvedSkillsAsync([{ path: root }]))[0]!)).toBe(
+    expect(skillTrashTarget((await resolvedSkillsAsync([[{ path: root }]]))[0]!)).toBe(
       canonicalPath(folder),
     )
   })
@@ -119,7 +162,7 @@ describe('skillTrashTarget', async () => {
 
     writeFileSync(file, skillDoc('Notes.'), 'utf8')
 
-    expect(skillTrashTarget((await resolvedSkillsAsync([{ path: root }]))[0]!)).toBe(
+    expect(skillTrashTarget((await resolvedSkillsAsync([[{ path: root }]]))[0]!)).toBe(
       canonicalPath(file),
     )
   })
@@ -129,7 +172,7 @@ describe('skillTrashTarget', async () => {
 
     writeFileSync(join(root, 'SKILL.md'), skillDoc('A source that is one skill.'), 'utf8')
 
-    expect(skillTrashTarget((await resolvedSkillsAsync([{ path: root }]))[0]!)).toBe(
+    expect(skillTrashTarget((await resolvedSkillsAsync([[{ path: root }]]))[0]!)).toBe(
       canonicalPath(join(root, 'SKILL.md')),
     )
   })

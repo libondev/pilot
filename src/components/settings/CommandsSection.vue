@@ -5,8 +5,7 @@ import ITablerRefresh from '~icons/tabler/refresh'
 import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 import { fileNameOf } from '../../../shared/core/file-name.js'
 import { appActions } from '../../actions/index.js'
-import { isActionEnabled } from '../../composables/chat/builtin-toggles.js'
-import { isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
+import { isActionEnabled, isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
 import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
@@ -152,13 +151,13 @@ const { error: loadError, refresh } = useSectionRefresh(
   },
 )
 
-/** Only switched-off built-ins are written, so one added later is available by default. */
-const toggleBuiltin = (name: string, value: unknown) => {
+/** Only switched-off items are written, so one added later is available by default. */
+const toggleFlag = (setting: 'commandToggles' | 'actionToggles', name: string, value: unknown) => {
   if (typeof value !== 'boolean') {
     return
   }
 
-  const next = { ...appSettings.value.commandToggles }
+  const next = { ...appSettings.value[setting] }
 
   if (value) {
     delete next[name]
@@ -166,24 +165,7 @@ const toggleBuiltin = (name: string, value: unknown) => {
     next[name] = false
   }
 
-  void setSetting('commandToggles', next)
-}
-
-/** Only switched-off actions are written, so one added later is available by default. */
-const toggleAction = (name: string, value: unknown) => {
-  if (typeof value !== 'boolean') {
-    return
-  }
-
-  const next = { ...appSettings.value.actionToggles }
-
-  if (value) {
-    delete next[name]
-  } else {
-    next[name] = false
-  }
-
-  void setSetting('actionToggles', next)
+  void setSetting(setting, next)
 }
 
 const sourceMetaOf = (path: string) => {
@@ -245,7 +227,7 @@ const sourceMetaOf = (path: string) => {
           <template #default>
             <PSwitch
               :model-value="isActionEnabled(action.name)"
-              @change="toggleAction(action.name, $event)"
+              @change="toggleFlag('actionToggles', action.name, $event)"
             />
           </template>
         </SettingRow>
@@ -268,7 +250,7 @@ const sourceMetaOf = (path: string) => {
           <template #default>
             <PSwitch
               :model-value="isBuiltinEnabled(command.name)"
-              @change="toggleBuiltin(command.name, $event)"
+              @change="toggleFlag('commandToggles', command.name, $event)"
             />
           </template>
         </SettingRow>

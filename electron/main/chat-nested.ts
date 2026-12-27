@@ -2,8 +2,50 @@ import type { ChatNestedCall } from '../../shared/chat/chat.js'
 import type { CallGate } from './chat-gate.js'
 import type { Limiter } from './chat-tools.js'
 import type { NestedCallInput, NestedCallOutcome } from './tools/types.js'
+import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
 import { isRecord } from '../../shared/core/guards.js'
+import { logWarn } from './log.js'
+import { subjectOfTool } from './tools/types.js'
+
+const maxSubjectChars = 1024
+
+const computeSubject = (
+  tool: AgentTool<any> | undefined,
+  args: unknown,
+  outcome: { structured?: unknown; output?: string },
+): Record<string, unknown> | undefined => {
+  const fn = subjectOfTool(tool)
+
+  if (!fn) {
+    return undefined
+  }
+
+  try {
+    const value = fn(args, outcome)
+
+    if (!isRecord(value)) {
+      return undefined
+    }
+
+    const encoded = JSON.stringify(value)
+
+    if (encoded === undefined || encoded.length > maxSubjectChars) {
+      logWarn('tools', `dropped oversized subject for ${tool?.name ?? 'tool'}`)
+
+      return undefined
+    }
+
+    return JSON.parse(encoded) as Record<string, unknown>
+  } catch (error) {
+    logWarn(
+      'tools',
+      `subject() failed for ${tool?.name ?? 'tool'}: ${error instanceof Error ? error.message : String(error)}`,
+    )
+
+    return undefined
+  }
+}
 
 /**
  * Not a shortcut: the call is budgeted, shown on its parent's row, cleared and run by the same
@@ -94,15 +136,6 @@ export const createNestedCalls = (deps: {
       return { output: '[aborted before the tool was started]', isError: true }
     }
 
-    let release: (() => void) | undefined
-
-    try {
-      release = await deps.limiter.acquire(signal)
-    } catch {
-      // Waiting for a slot is still waiting to be told to stop
-      return cancelled()
-    }
-
     rootOf.set(id, rootId)
 
     try {
@@ -113,13 +146,29 @@ export const createNestedCalls = (deps: {
       const entry = await deps.gate.clear(toolCall, {
         signal,
         parent: { id: rootId, tool: parentTool },
-        ...(input.forceApproval ? { forceApproval: true } : {}),
         ...(input.tool ? { tool: input.tool } : {}),
         ...(input.onApprovalWait ? { onApprovalWait: input.onApprovalWait } : {}),
       })
 
       if (entry.refused !== true) {
-        await deps.gate.run(entry, { signal })
+        let release: (() => void) | undefined
+
+        // The slot covers execution only: waiting for approval or a hook must not hold one
+        try {
+          try {
+            release = await deps.limiter.acquire(signal)
+          } catch {
+            return cancelled()
+          }
+
+          if (signal.aborted) {
+            return cancelled()
+          }
+
+          await deps.gate.run(entry, { signal })
+        } finally {
+          release?.()
+        }
       }
 
       let status: ChatNestedCall['status'] = 'ok'
@@ -132,10 +181,19 @@ export const createNestedCalls = (deps: {
         status = 'error'
       }
 
+      const subject =
+        entry.refused === true
+          ? undefined
+          : computeSubject(entry.tool, entry.call.arguments, {
+              structured: entry.structured,
+              output: entry.output,
+            })
+
       deps.show(rootId, {
         ...shown,
         status,
         ...(entry.durationMs === undefined ? {} : { durationMs: entry.durationMs }),
+        ...(subject ? { subject } : {}),
       })
 
       if (entry.hookContext) {
@@ -150,7 +208,6 @@ export const createNestedCalls = (deps: {
       }
     } finally {
       rootOf.delete(id)
-      release()
     }
   }
 

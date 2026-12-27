@@ -6,7 +6,12 @@ import { withApi } from '../../ipc/action.js'
 
 /** The model catalog and what is derived from it: the select's options and the effort stops of a model. */
 
-const catalog = shallowRef<ChatModelCatalog>({ models: [], imageModels: [], error: null })
+const catalog = shallowRef<ChatModelCatalog>({
+  models: [],
+  imageModels: [],
+  decisionModels: [],
+  error: null,
+})
 const catalogLoading = shallowRef(false)
 
 export const chatCatalog = readonly(catalog)
@@ -41,7 +46,7 @@ export const refreshChatCatalog = async () => {
     (api) => api.chat.catalog(),
     undefined,
     (cause) => {
-      catalog.value = { models: [], imageModels: [], error: errorText(cause) }
+      catalog.value = { models: [], imageModels: [], decisionModels: [], error: errorText(cause) }
     },
   )
 

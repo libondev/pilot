@@ -1,5 +1,4 @@
 import type {
-  CodespaceListing,
   Connection,
   ConnectionOverview,
   RemoteDirectoryResult,
@@ -391,13 +390,7 @@ export const registerWorkspaceConnections = () => {
 
     return ensureWslConnection(value)
   })
-  ipcMain.handle(ipcChannels.connections.codespaces, async (): Promise<CodespaceListing> => {
-    try {
-      return await listCodespaces()
-    } catch {
-      return { status: 'failed', codespaces: [] }
-    }
-  })
+  ipcMain.handle(ipcChannels.connections.codespaces, () => listCodespaces())
   ipcMain.handle(ipcChannels.connections.ensureCodespace, (_event, value: unknown) =>
     ensureCodespaceConnection(value),
   )

@@ -20,13 +20,19 @@ import type {
   ChatRollbackOutcome,
   ChatRollbackPreview,
   ChatRollbackRestore,
+  ChatSessionRef,
   ChatSessionState,
   ChatSessionSummary,
+  ChatSubagentSummary,
   ChatUsageOverview,
+  ChatUsageRow,
   ChatModelCatalog,
+  SquadBoardEntry,
+  SquadNote,
   WorkspaceRoot,
 } from '../chat/chat.js'
 import type { MentionFile } from '../chat/file-mention.js'
+import type { SubagentTimeline } from '../chat/subagent-activity.js'
 import type { CommandRow, CommandSourceInfo, CommandTemplate } from '../commands/commands.js'
 import type { CredentialInfo, ProtectorAvailability } from '../credentials/credentials.js'
 import type { FilePreviewResult } from '../files/file-preview.js'
@@ -64,6 +70,7 @@ import type {
   SkillRow,
 } from '../settings/skills.js'
 import type { SettingsWorkspace } from '../settings/workspaces.js'
+import type { Squad, SquadRow } from '../squads/squad.js'
 import type { ToolInfo } from '../tools/tool-catalog.js'
 import type { WebFetchProviderId } from '../tools/web-fetch.js'
 import type { WebSearchProviderId } from '../tools/web-search.js'
@@ -71,6 +78,7 @@ import type {
   AddContainerByLocationRequest,
   CodespaceListing,
   CodespaceTarget,
+  ConnectionId,
   ConnectionOverview,
   RemoteDirectoryResult,
   SaveSshConnectionRequest,
@@ -300,6 +308,14 @@ export type ElectronApi = {
     open: (path: string) => Promise<void>
     onChange: (callback: () => void) => () => void
   }
+  squads: {
+    list: (workspaces: SettingsWorkspace[]) => Promise<SquadRow[]>
+    save: (path: string, squad: Squad) => Promise<SquadRow>
+    create: (squad: Squad, workspace: SettingsWorkspace | null) => Promise<SquadRow>
+    delete: (path: string) => Promise<void>
+    open: (path: string) => Promise<void>
+    onChange: (callback: () => void) => () => void
+  }
   commands: {
     list: (roots: readonly WorkspaceLocation[]) => Promise<CommandTemplate[]>
     all: (workspaces: SettingsWorkspace[]) => Promise<CommandRow[]>
@@ -309,14 +325,16 @@ export type ElectronApi = {
   files: {
     /** Files to mention with `@`, best match first; an empty query lists what the roots hold. */
     search: (roots: WorkspaceRoot[], query: string) => Promise<MentionFile[]>
-    /** Dropped paths in a mention's spelling — absolute, `/` separators — in the order given. */
-    mention: (paths: string[]) => Promise<string[]>
+    /** Existing paths on the target connection in a mention's spelling — absolute, `/` separators — in order. */
+    mention: (paths: string[], connectionId?: ConnectionId) => Promise<string[]>
     /** The head of a file for the preview panel. */
-    read: (path: string) => Promise<FilePreviewResult>
+    read: (path: string, connectionId?: ConnectionId) => Promise<FilePreviewResult>
     /** Opens the file's folder with the file selected. */
-    reveal: (path: string) => Promise<void>
+    reveal: (path: string, connectionId?: ConnectionId) => Promise<void>
     pick: () => Promise<string>
     pickMany: () => Promise<string[]>
+    /** Reads a local or workspace picture for a markdown image reference. */
+    image: (path: string, connectionId?: ConnectionId) => Promise<ChatImage | null>
     /** Downloads a picture whose clipboard markup pointed at a remote URL. */
     fetchImage: (url: string) => Promise<ChatImage | null>
   }
@@ -352,6 +370,15 @@ export type ElectronApi = {
   }
   chat: {
     list: () => Promise<ChatSessionSummary[]>
+    listSubagents: (parentSessionId: string) => Promise<ChatSubagentSummary[]>
+    subagentTimeline: (sessionId: string) => Promise<SubagentTimeline>
+    subagentUsage: (sessionId: string) => Promise<ChatUsageRow[]>
+    squadNotes: (sessionId: string) => Promise<SquadNote[]>
+    saveSquadNote: (sessionId: string, name: string, content: string) => Promise<SquadNote>
+    renameSquadNote: (sessionId: string, oldName: string, nextName: string) => Promise<SquadNote>
+    deleteSquadNote: (sessionId: string, name: string) => Promise<boolean>
+    squadBoard: (sessionId: string, fromSeq?: number) => Promise<SquadBoardEntry[]>
+    postSquadBoard: (sessionId: string, body: string) => Promise<SquadBoardEntry>
     /** Token and cost totals over every conversation, archived ones included. */
     usageOverview: () => Promise<ChatUsageOverview>
     containers: () => Promise<ChatContainer[]>
@@ -402,6 +429,7 @@ export type ElectronApi = {
       agentId?: string | null,
       /** The model the first message will use, when an agent applied one to this draft. */
       model?: ChatModelRef | null,
+      squadId?: string | null,
     ) => Promise<void>
     /** The pictures of an unsent prompt, kept as files beside the draft rather than in its row. */
     draftImages: (id: string) => Promise<ChatDraftImage[]>
@@ -420,6 +448,8 @@ export type ElectronApi = {
       images: readonly ChatImage[],
       /** The prompt as the box showed it, when a `/` command expanded into something else. */
       display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
+      squadId?: string | null,
     ) => Promise<ChatSessionState>
     /**
      * Replies with the state the run started from, its `parts` still empty; it can arrive after the
@@ -430,6 +460,7 @@ export type ElectronApi = {
       text: string,
       images: readonly ChatImage[],
       display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
     ) => Promise<ChatSessionState>
     /** Queues a prompt for the run in flight to end; starts it at once when the conversation is idle. */
     enqueue: (
@@ -437,19 +468,23 @@ export type ElectronApi = {
       text: string,
       images: readonly ChatImage[],
       display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
     ) => Promise<void>
-    /** Stops the run and puts the prompt before anything already queued, then sends it. Answers whether a
-     * run took the stop, so the page can show it waiting for its thought. */
-    interject: (
+    /**
+     * Puts the prompt before anything already queued so the run in flight absorbs it at its next
+     * boundary, without an abort. Answers whether a run took the steer.
+     */
+    steer: (
       id: string,
       text: string,
       images: readonly ChatImage[],
       display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
     ) => Promise<boolean>
     removeQueued: (id: string, promptId: string) => Promise<void>
     /** Removes a queued prompt and hands it back with its pictures, for the box to edit. */
     takeQueued: (id: string, promptId: string) => Promise<ChatQueuedPromptContent | null>
-    /** Sends one queued prompt next; answers whether a run took the stop. */
+    /** Moves one queued prompt to the front and steers with it; answers whether a run took the steer. */
     sendQueuedNow: (id: string, promptId: string) => Promise<boolean>
     regenerate: (id: string) => Promise<ChatSessionState>
     continueReply: (id: string) => Promise<ChatSessionState>
@@ -465,6 +500,7 @@ export type ElectronApi = {
       text: string,
       images: readonly ChatImage[],
       display?: string,
+      sessionRefs?: readonly ChatSessionRef[],
     ) => Promise<ChatSessionState>
     /** Rewinds the conversation from a prompt and/or the files later turns changed; files first. */
     rollback: (
@@ -503,8 +539,6 @@ export type ElectronApi = {
     setModel: (id: string, model: ChatModelRef) => Promise<ChatSessionState>
     /** How hard the model thinks on the next request; `off` never asks, `default` sends no level. */
     setEffort: (id: string, effort: ChatEffortLevel) => Promise<ChatSessionState>
-    /** Drops the frozen prompt and tool list; the next run rebuilds both from current settings. */
-    refreshContext: (id: string) => Promise<void>
     renameSession: (id: string, title: string) => Promise<void>
     /** Drops the plan a finished conversation kept; the next run's own list replaces it. */
     clearTodos: (id: string) => Promise<void>

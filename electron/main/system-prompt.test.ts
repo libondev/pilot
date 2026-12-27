@@ -1,11 +1,20 @@
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
+import type { PromptSections } from './system-prompt.js'
 import type { Toolset } from './tools/types.js'
 import { describe, expect, it } from 'vite-plus/test'
-import { buildSystemPrompt, promptSkills, shellPathHint } from './system-prompt.js'
+import {
+  buildPromptUpdate,
+  buildSystemPrompt,
+  promptInputDigests,
+  promptSkills,
+  shellPathHint,
+} from './system-prompt.js'
 
 const baseToolset: Toolset = {
   tools: [],
+  additions: [],
   deferred: [],
+  unavailable: [],
   guidelines: [],
   names: [],
   available: new Map(),
@@ -109,6 +118,13 @@ describe('buildSystemPrompt', () => {
     expect(promptSkills(null)).toEqual([])
   })
 
+  it('lists declared tools that are no longer available', () => {
+    const text = prompt('inherit', '', { ...baseToolset, unavailable: ['edit'] })
+
+    expect(text).toContain('<unavailable-tools>')
+    expect(text).toContain('edit')
+  })
+
   it('keeps the tool layer for an isolated agent', () => {
     const text = prompt('isolated', '', {
       ...baseToolset,
@@ -120,5 +136,177 @@ describe('buildSystemPrompt', () => {
     expect(text).toContain('grep')
     expect(text).not.toContain('GLOBAL RULE')
     expect(text).not.toContain('IDENTITY RULE')
+  })
+})
+
+describe('prompt updates', () => {
+  const sections = (over: Partial<PromptSections> = {}): PromptSections => ({
+    customPrompt: 'GLOBAL RULE',
+    agent: { name: 'Agent', prompt: 'AGENT BODY' },
+    instructions: [],
+    instructionsVersion: 'empty',
+    skills: '',
+    skillsVersion: 'no-skills',
+    toolGuidelines: [],
+    deferredTools: [],
+    unavailableTools: [],
+    ...over,
+  })
+  const file = { path: 'E:/repo/AGENTS.md', content: 'RULE A', scope: 'workspace' as const }
+
+  it('changes the digest of a section only when its input or version changes', () => {
+    const base = promptInputDigests(sections())
+
+    expect(promptInputDigests(sections())).toEqual(base)
+    expect(promptInputDigests(sections({ instructionsVersion: 'v2' })).instructions).not.toBe(
+      base.instructions,
+    )
+    expect(promptInputDigests(sections({ skillsVersion: 'v2' })).skills).not.toBe(base.skills)
+    expect(promptInputDigests(sections({ customPrompt: 'OTHER' })).custom).not.toBe(base.custom)
+    expect(
+      promptInputDigests(sections({ agent: { name: 'Agent', prompt: 'ELSE' } })).agent,
+    ).not.toBe(base.agent)
+  })
+
+  it('carries only the changed sections and nothing when they all match', () => {
+    const same = sections({ instructions: [file] })
+
+    expect(
+      buildPromptUpdate({
+        baseline: promptInputDigests(same),
+        current: promptInputDigests(same),
+        sections: same,
+      }),
+    ).toBeNull()
+
+    const changed = sections({
+      instructions: [file],
+      instructionsVersion: 'rule-a',
+      skills: 'SKILL TEXT',
+      skillsVersion: 'skill-text',
+    })
+    const update = buildPromptUpdate({
+      baseline: promptInputDigests(sections()),
+      current: promptInputDigests(changed),
+      sections: changed,
+    })
+
+    expect(update).toContain('<context-update>')
+    expect(update).toContain('RULE A')
+    expect(update).toContain('<skills>\nSKILL TEXT\n</skills>')
+    expect(update).not.toContain('GLOBAL RULE')
+    expect(update).not.toContain('AGENT BODY')
+  })
+
+  it('replaces the tool sections when the available tools change', () => {
+    const deferred = [{ name: 'grep', description: 'search files' }]
+    const current = sections({ toolGuidelines: ['USE EDIT'], deferredTools: deferred })
+    const update = buildPromptUpdate({
+      baseline: promptInputDigests(sections()),
+      current: promptInputDigests(current),
+      sections: current,
+    })
+
+    expect(update).toContain('<tool-guidelines>')
+    expect(update).toContain('USE EDIT')
+    expect(update).toContain('<deferred-tools>')
+    expect(update).toContain('grep')
+
+    const cleared = sections()
+    const removed = buildPromptUpdate({
+      baseline: promptInputDigests(current),
+      current: promptInputDigests(cleared),
+      sections: cleared,
+    })
+
+    expect(removed).toContain('<tool-guidelines>')
+    expect(removed).toContain('<deferred-tools>')
+    expect(removed).toContain('no longer in effect')
+  })
+
+  it('tells the model which declared tools became unavailable', () => {
+    const current = sections({ unavailableTools: ['edit'] })
+    const update = buildPromptUpdate({
+      baseline: promptInputDigests(sections()),
+      current: promptInputDigests(current),
+      sections: current,
+    })
+
+    expect(update).toContain('<unavailable-tools>')
+    expect(update).toContain('edit')
+
+    const cleared = sections()
+    const removed = buildPromptUpdate({
+      baseline: promptInputDigests(current),
+      current: promptInputDigests(cleared),
+      sections: cleared,
+    })
+
+    expect(removed).toContain('<unavailable-tools>')
+    expect(removed).toContain('no longer in effect')
+  })
+
+  it('tells the model when a changed section no longer exists', () => {
+    const current = sections({ customPrompt: '', instructions: [] })
+    const update = buildPromptUpdate({
+      baseline: promptInputDigests(sections()),
+      current: promptInputDigests(current),
+      sections: current,
+    })
+
+    expect(update).toContain('<user-instructions>')
+    expect(update).toContain('no longer in effect')
+  })
+
+  it('guides squad leaders to avoid duplicate @mentions after delegate and keep file boundaries disjoint', () => {
+    const text = buildSystemPrompt({
+      blocks: { identity: 'IDENTITY', reminder: 'REMINDER' },
+      roots: [],
+      instructions: [],
+      skills: '',
+      toolset: baseToolset,
+      model: { name: 'Test Model', id: 'test-model', provider: 'Test' },
+      customPrompt: '',
+      delegation: {
+        inSquad: true,
+        squadName: 'Dev Team',
+        peerCommunication: true,
+        roster: [
+          { id: 'explore', name: 'Explore', role: 'Search' },
+          { id: 'worker', name: 'Worker', role: 'Edit' },
+        ],
+      },
+    })
+
+    expect(text).toContain('<delegation>')
+    expect(text).toContain(
+      'do not also `@mention` the same agent on `squad_board` immediately after `delegate`',
+    )
+    expect(text).toContain('disjoint file boundaries')
+  })
+
+  it('tells squad members their final reply auto-posts and lists @leader even without other teammates', () => {
+    const text = buildSystemPrompt({
+      blocks: { identity: 'IDENTITY', reminder: 'REMINDER' },
+      roots: [],
+      instructions: [],
+      skills: '',
+      toolset: baseToolset,
+      model: { name: 'Test Model', id: 'test-model', provider: 'Test' },
+      customPrompt: '',
+      subagentContext: {
+        agentName: 'Solo',
+        role: 'Implement',
+        inSquad: true,
+        squadName: 'Solo Squad',
+        peerCommunication: true,
+        teammates: [],
+      },
+    })
+
+    expect(text).toContain('<subagent-context>')
+    expect(text).toContain('automatically summarized onto `squad_board`')
+    expect(text).toContain('do not duplicate your final conclusion')
+    expect(text).toContain('`@leader`')
   })
 })

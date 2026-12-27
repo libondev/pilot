@@ -33,7 +33,7 @@ import { homedir } from 'node:os'
 import process from 'node:process'
 import { messageOf } from '../../../shared/core/guards.js'
 import { isLocalConnectionId, localConnectionId } from '../../../shared/workspace/connections.js'
-import { bashSpawnOf } from '../tools/bash-windows.js'
+import { bashSpawnOf, windowsBashShellPath } from '../tools/bash-windows.js'
 import { captureProcess } from './capture.js'
 import { killProcessTree } from './process-tree.js'
 import { RemoteError } from './protocol.js'
@@ -133,6 +133,27 @@ const localFs: WorkspaceFs = {
         mtimeMs: info.mtimeMs,
       } satisfies FsStat
     }),
+
+  probe: async (locations) =>
+    Promise.all(
+      locations.map(async (location) => {
+        const path = localPath(location)
+
+        try {
+          const info = await fsStat(path)
+
+          return {
+            path,
+            exists: true,
+            type: kindOfMode(info),
+            size: info.size,
+            mtimeMs: info.mtimeMs,
+          }
+        } catch {
+          return { path, exists: false }
+        }
+      }),
+    ),
 
   exists: async (location) => {
     const path = localPath(location)
@@ -256,11 +277,6 @@ const localFs: WorkspaceFs = {
     await wrap(() => fsRename(localPath(from), localPath(to)))
   },
 
-  chmod: (location, mode) =>
-    wrap(async () => {
-      await fsChmod(localPath(location), mode & 0o7777)
-    }),
-
   realpath: (location) => wrap(() => fsRealpath(localPath(location))),
 }
 
@@ -310,6 +326,7 @@ const startLocalProcess = async (
   let args: string[]
   let env: NodeJS.ProcessEnv
   let stdinCommand: string | undefined
+  let bashShell: string | undefined
 
   if (request.mode === 'bash-login') {
     const invocation = bashSpawnOf(request.command ?? '', request.env ?? {})
@@ -317,6 +334,7 @@ const startLocalProcess = async (
     args = invocation.args
     env = invocation.env
     stdinCommand = invocation.stdinCommand
+    bashShell = windowsBashShellPath() ?? undefined
   } else {
     if (!request.program) {
       throw new RemoteError('invalid', 'program is required for argv mode')
@@ -393,8 +411,8 @@ const startLocalProcess = async (
     })
 
     const onAbort = () => {
-      killProcessTree(child, 'TERM')
       scheduleEscalation()
+      void killProcessTree(child, 'TERM', bashShell)
     }
 
     request.signal?.addEventListener('abort', onAbort, { once: true })
@@ -412,7 +430,7 @@ const startLocalProcess = async (
       escalation = undefined
 
       if (!exited) {
-        killProcessTree(child, 'KILL')
+        void killProcessTree(child, 'KILL', bashShell)
       }
     }, killGraceMs)
     escalation.unref?.()
@@ -433,11 +451,11 @@ const startLocalProcess = async (
         return
       }
 
-      killProcessTree(child, signal)
-
       if (signal === 'TERM') {
         scheduleEscalation()
       }
+
+      await killProcessTree(child, signal, bashShell)
     },
   }
 
@@ -470,6 +488,5 @@ export const localBackend: WorkspaceBackend = {
   exec: localExec,
   status: localState,
   ensure: async () => localState(),
-  subscribe: () => () => undefined,
   dispose: async () => undefined,
 }

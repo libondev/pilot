@@ -244,6 +244,8 @@ const remoteFind = async (options: {
 
 export const findModule = defineTool({
   name: 'find',
+  replay: 'safe',
+  concurrencySafe: true,
   label: 'Find files',
   defaultMode: 'always',
   description: [

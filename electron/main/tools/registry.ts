@@ -6,15 +6,19 @@ import { backgroundModule } from './background.js'
 import { browserModule } from './browser.js'
 import { builtinModules } from './builtins.js'
 import { codemodeModule } from './codemode.js'
-import { exploreModule } from './explore.js'
+import { decisionModule } from './decision.js'
+import { delegateModule } from './delegate.js'
 import { findModule } from './find.js'
 import { generateImageModule } from './generate-image.js'
 import { pilotConfigModule } from './pilot-config.js'
 import { pilotUiModule } from './pilot-ui.js'
+import { readSessionModule } from './read-session.js'
+import { squadBoardModule } from './squad-board.js'
+import { squadNoteModule } from './squad-note.js'
+import { subagentModule } from './subagent.js'
 import { todoListModule } from './todo-list.js'
 import { webFetchModule } from './web-fetch.js'
 import { webSearchModule } from './web-search.js'
-import { workerModule } from './worker.js'
 
 /**
  * The one list: the settings page, the toggles and the prompt estimate all read it. MCP tools are
@@ -33,10 +37,14 @@ const builtinToolModules: readonly ToolModule[] = [
   pilotConfigModule,
   pilotUiModule,
   codemodeModule,
-  exploreModule,
-  workerModule,
+  delegateModule,
+  subagentModule,
+  squadNoteModule,
+  squadBoardModule,
   advisorModule,
+  readSessionModule,
   generateImageModule,
+  decisionModule,
 ]
 
 export const toolModules = (): readonly ToolModule[] => [...builtinToolModules, ...mcpToolModules()]

@@ -9,15 +9,17 @@ import type {
 import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import type { DeepReadonly } from 'vue'
 import { useMessage } from 'pxd/composables/use-message'
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { messageOf } from '../../../shared/core/guards.js'
 import { isHookHandlerComplete } from '../../../shared/hooks/fields.js'
 import { chatContainers, containerRootsOf, refreshChatState } from '../../composables/chat/state.js'
+import { useLazyModal } from '../../composables/settings/use-lazy-modal.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useHooks } from '../../composables/use-hooks.js'
-import HookEditorModal from './HookEditorModal.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsSection from './SettingsSection.vue'
+
+const HookEditorModal = defineAsyncComponent(() => import('./HookEditorModal.vue'))
 
 const { t } = useI18n()
 const {
@@ -35,7 +37,7 @@ const {
 } = useHooks()
 const draft = ref<HookConfig>({ version: 1, hooks: {} })
 const busy = shallowRef(false)
-const editorOpen = shallowRef(false)
+const { open: editorOpen, mounted: editorMounted } = useLazyModal()
 const editorIsNew = shallowRef(false)
 const editorOrigin = shallowRef<HookEvent | null>(null)
 const editorDraft = shallowRef<{ event: HookEvent; group: HookMatcherGroup }>({
@@ -264,9 +266,9 @@ const setTrusted = async (workspace: WorkspaceRow, value: unknown) => {
   }
 }
 
-const toggleDisabled = async (value: unknown) => {
+const toggleEnabled = async (value: unknown) => {
   if (typeof value === 'boolean') {
-    await setSetting('hooksEnabled', !value)
+    await setSetting('hooksEnabled', value)
   }
 }
 
@@ -333,7 +335,7 @@ onMounted(() => {
         <PSwitch
           :model-value="appSettings.hooksEnabled"
           :aria-label="t('settings.hooks.enabled.label')"
-          @change="toggleDisabled"
+          @change="toggleEnabled"
         />
       </SettingRow>
 
@@ -485,6 +487,7 @@ onMounted(() => {
     </div>
 
     <HookEditorModal
+      v-if="editorMounted"
       v-model="editorOpen"
       :value="editorDraft"
       :is-new="editorIsNew"

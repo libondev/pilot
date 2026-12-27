@@ -13,7 +13,7 @@ const cacheFileName = 'cache/provider-models.json'
 const cacheVersion = 1
 const maxRecentListings = 20
 
-export type ProviderModelsEndpoint = {
+type ProviderModelsEndpoint = {
   baseUrl: string
   protocol: ModelProviderProtocol
   auth: ModelProviderAuth

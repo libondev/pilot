@@ -1,59 +1,58 @@
 import type { ChatImage } from '../../shared/chat/chat.js'
-import { nativeImage } from 'electron'
-import { readMessageImage } from '../../shared/chat/chat-store.js'
+import { readMessageImageRaw } from '../../shared/chat/chat-store.js'
 import { chatImageBytesOf } from '../../shared/chat/chat.js'
 import { createByteLru, imageCacheKey, imageThumbEdge } from '../../shared/core/byte-lru.js'
+import { fitImage } from './images/index.js'
 
 const cache = createByteLru<ChatImage>(16 * 1024 * 1024, (image) => chatImageBytesOf(image.data))
-
-const thumbOf = (image: ChatImage): ChatImage | undefined => {
-  try {
-    const source = nativeImage.createFromBuffer(Buffer.from(image.data, 'base64'))
-
-    if (source.isEmpty()) {
-      return undefined
-    }
-
-    const { width, height } = source.getSize()
-    const longest = Math.max(width, height)
-
-    if (longest <= imageThumbEdge) {
-      return image
-    }
-
-    const scale = imageThumbEdge / longest
-    const resized = source.resize({
-      width: Math.max(1, Math.round(width * scale)),
-      height: Math.max(1, Math.round(height * scale)),
-      quality: 'good',
-    })
-    const png = resized.toPNG()
-
-    return png.length > 0 ? { data: png.toString('base64'), mimeType: 'image/png' } : undefined
-  } catch {
-    return undefined
-  }
+const inFlight = new Map<string, Promise<ChatImage | null>>()
+const thumbLimits = {
+  maxWidth: imageThumbEdge,
+  maxHeight: imageThumbEdge,
+  maxBytes: 512 * 1024,
 }
 
-export const readMessageThumb = (messageId: string, partId: string): ChatImage | null => {
+const thumbOf = async (bytes: Uint8Array, mimeType: string): Promise<ChatImage | null> => {
+  try {
+    const fitted = await fitImage(bytes, mimeType, thumbLimits)
+
+    if (fitted.kind === 'fitted') {
+      return { data: fitted.image.data, mimeType: fitted.image.mimeType }
+    }
+  } catch {
+    // Fall back to the original image bytes if the worker cannot decode this format.
+  }
+
+  return bytes.length > 0 ? { data: Buffer.from(bytes).toString('base64'), mimeType } : null
+}
+
+export const readMessageThumb = (messageId: string, partId: string): Promise<ChatImage | null> => {
   const key = imageCacheKey(messageId, partId)
   const cached = cache.get(key)
 
   if (cached) {
-    return cached
+    return Promise.resolve(cached)
   }
 
-  const image = readMessageImage(messageId, partId)
+  const pending = inFlight.get(key)
 
-  if (!image) {
-    return null
+  if (pending) {
+    return pending
   }
 
-  const thumb = thumbOf(image)
+  const raw = readMessageImageRaw(messageId, partId)
 
-  if (!thumb) {
-    return null
+  if (!raw) {
+    return Promise.resolve(null)
   }
 
-  return cache.set(key, thumb)
+  const task = thumbOf(raw.bytes, raw.mimeType)
+    .then((thumb) => (thumb ? cache.set(key, thumb) : null))
+    .finally(() => {
+      inFlight.delete(key)
+    })
+
+  inFlight.set(key, task)
+
+  return task
 }

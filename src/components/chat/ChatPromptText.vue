@@ -22,6 +22,7 @@ const scheduleMeasure = (measure: () => void) => {
 import { useResizeObserver } from 'pxd/composables/use-resize-observer'
 import { nextTick, onMounted, shallowRef, watch } from 'vue'
 import ITablerChevronDown from '~icons/tabler/chevron-down'
+import ChatMarkdown from './ChatMarkdown.vue'
 
 const props = defineProps<{ text: string }>()
 
@@ -49,6 +50,10 @@ const toggle = () => {
   }
 }
 
+const expand = () => {
+  expanded.value = true
+}
+
 watch(
   () => props.text,
   () => {
@@ -59,27 +64,27 @@ watch(
 
 useResizeObserver(clipRef, () => scheduleMeasure(measure))
 
-onMounted(measure)
+onMounted(() => scheduleMeasure(measure))
 </script>
 
 <template>
-  <div v-if="text" class="chat-prompt-text flex min-w-0 flex-col">
+  <div v-if="text" class="chat-prompt-text flex min-w-0 flex-col" @chat-find-reveal="expand">
     <div
       ref="clipRef"
       class="min-w-0 overflow-hidden"
       :class="{
-        'max-h-24': !expanded,
+        'max-h-20': !expanded,
         'chat-prompt-text--faded': !expanded && overflowing,
       }"
     >
-      {{ text }}
+      <ChatMarkdown :value="text" searchable />
     </div>
 
     <button
       v-if="overflowing"
       type="button"
-      class="chat-prompt-text--toggle mbs-1 py-1 w-full flex justify-center cursor-pointer items-center gap-0.5 self-start text-xs text-foreground-secondary self-focus-ring hover:text-foreground motion-safe:transition-colors"
       :aria-expanded="expanded"
+      class="chat-prompt-text--toggle bg-gray-100 aria-expanded:sticky aria-expanded:bottom-0 pbs-2 w-full flex justify-start cursor-pointer items-center gap-1 self-start text-sm text-foreground-secondary self-focus-ring hover:text-foreground motion-safe:transition-colors"
       @click="toggle"
     >
       <span>{{ expanded ? t('chat.prompt.less') : t('chat.prompt.more') }}</span>
@@ -95,5 +100,22 @@ onMounted(measure)
 <style>
 .chat-prompt-text--faded {
   mask-image: linear-gradient(to bottom, black calc(100% - 3rem), transparent);
+}
+
+/* The bubble inherits pre-wrap for plain prompts; markdown soft breaks collapse like the reply. */
+.chat-prompt-text .chat-markdown {
+  white-space: normal;
+}
+
+.chat-prompt-text--toggle[aria-expanded='true']::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 200%;
+  background: inherit;
+  pointer-events: none;
 }
 </style>

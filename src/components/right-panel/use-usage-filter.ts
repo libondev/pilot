@@ -41,7 +41,7 @@ export const dayWindow = (days: number) => {
   return { start: dayKeyOf(start), end: dayKeyOf(end) }
 }
 
-export type UsageTotals = {
+type UsageTotals = {
   input: number
   output: number
   cacheRead: number
@@ -65,6 +65,14 @@ const addEntry = (totals: UsageTotals, entry: ChatUsageEntry) => {
   totals.cost += entry.cost
 }
 
+const addTotals = (target: UsageTotals, values: UsageTotals) => {
+  target.input += values.input
+  target.output += values.output
+  target.cacheRead += values.cacheRead
+  target.cacheWrite += values.cacheWrite
+  target.cost += values.cost
+}
+
 export const sumUsage = (entries: readonly ChatUsageEntry[]): UsageTotals => {
   const totals = emptyTotals()
 
@@ -86,7 +94,7 @@ export const cacheHitRateOf = (usage: Pick<UsageTotals, 'input' | 'cacheRead' | 
   return prompt > 0 ? usage.cacheRead / prompt : undefined
 }
 
-export type DailyUsage = {
+type DailyUsage = {
   date: string
   cost: number
   tokens: number
@@ -127,7 +135,7 @@ export const dailySeries = (
   return series
 }
 
-export type UsageGroup = UsageTotals & {
+type UsageGroup = UsageTotals & {
   key: string
   label: string
   detail: string
@@ -164,34 +172,135 @@ export const groupUsage = (
     .sort((left, right) => right.cost - left.cost)
 }
 
-export type SessionUsage = UsageTotals & {
+export type UsageConversationSubagent = UsageTotals & {
   session: ChatUsageOverviewSession
   tokens: number
+  /** 1 for a direct child, 2 for a nested grandchild, and so on. */
+  depth: number
 }
 
-export const sessionUsage = (
-  entries: readonly ChatUsageEntry[],
-  sessions: readonly ChatUsageOverviewSession[],
-): SessionUsage[] => {
-  const byId = new Map(sessions.map((session) => [session.id, session]))
-  const usage = new Map<string, UsageTotals>()
+export type UsageConversation = UsageTotals & {
+  session: ChatUsageOverviewSession
+  tokens: number
+  subagents: UsageConversationSubagent[]
+}
 
-  for (const entry of entries) {
-    const totals = usage.get(entry.sessionId) ?? emptyTotals()
+const rootSessionIdOf = (
+  sessionId: string,
+  sessionsById: ReadonlyMap<string, ChatUsageOverviewSession>,
+) => {
+  let current = sessionId
+  const seen = new Set<string>()
 
-    addEntry(totals, entry)
-    usage.set(entry.sessionId, totals)
+  while (!seen.has(current)) {
+    seen.add(current)
+
+    const parent = sessionsById.get(current)?.parentSessionId
+
+    if (!parent) {
+      return current
+    }
+
+    current = parent
   }
 
-  return [...usage].flatMap(([id, totals]) => {
-    const session = byId.get(id)
+  return current
+}
 
-    return session ? [{ ...totals, session, tokens: tokenTotalOf(totals) }] : []
+/** Usage totals per root conversation; subagent sessions roll up into their ancestor. */
+export const conversationUsage = (
+  entries: readonly ChatUsageEntry[],
+  sessions: readonly ChatUsageOverviewSession[],
+): UsageConversation[] => {
+  const byId = new Map(sessions.map((session) => [session.id, session]))
+  const own = new Map<string, UsageTotals>()
+
+  for (const entry of entries) {
+    if (!byId.has(entry.sessionId)) {
+      continue
+    }
+
+    const totals = own.get(entry.sessionId) ?? emptyTotals()
+
+    addEntry(totals, entry)
+    own.set(entry.sessionId, totals)
+  }
+
+  const groups = new Map<
+    string,
+    { session: ChatUsageOverviewSession; totals: UsageTotals; members: Set<string> }
+  >()
+
+  for (const [sessionId, usage] of own) {
+    const session = byId.get(sessionId)!
+    const rootId = rootSessionIdOf(sessionId, byId)
+    const rootSession = byId.get(rootId) ?? session
+    const group = groups.get(rootSession.id) ?? {
+      session: rootSession,
+      totals: emptyTotals(),
+      members: new Set<string>(),
+    }
+
+    addTotals(group.totals, usage)
+    group.members.add(sessionId)
+    groups.set(rootSession.id, group)
+  }
+
+  return [...groups].map(([rootId, group]) => {
+    const childrenByParent = new Map<string, string[]>()
+
+    for (const memberId of group.members) {
+      if (memberId === rootId) {
+        continue
+      }
+
+      const declaredParent = byId.get(memberId)?.parentSessionId
+      const parentId = declaredParent && group.members.has(declaredParent) ? declaredParent : rootId
+      const siblings = childrenByParent.get(parentId) ?? []
+
+      siblings.push(memberId)
+      childrenByParent.set(parentId, siblings)
+    }
+
+    const subagents: UsageConversationSubagent[] = []
+    const visited = new Set<string>()
+    const visit = (parentId: string, depth: number) => {
+      const children = childrenByParent.get(parentId) ?? []
+
+      children.sort((left, right) => (own.get(right)?.cost ?? 0) - (own.get(left)?.cost ?? 0))
+
+      for (const childId of children) {
+        if (visited.has(childId)) {
+          continue
+        }
+
+        visited.add(childId)
+
+        const usage = own.get(childId)
+        const session = byId.get(childId)
+
+        if (!usage || !session) {
+          continue
+        }
+
+        subagents.push({ ...usage, session, tokens: tokenTotalOf(usage), depth })
+        visit(childId, depth + 1)
+      }
+    }
+
+    visit(rootId, 1)
+
+    return {
+      ...group.totals,
+      session: group.session,
+      tokens: tokenTotalOf(group.totals),
+      subagents,
+    }
   })
 }
 
 export const useUsageFilter = (entries: Ref<ChatUsageEntry[]>) => {
-  const range = shallowRef<keyof typeof rangeDays>('180d')
+  const range = shallowRef<keyof typeof rangeDays>('7d')
   const selectedDay = shallowRef('')
   const graphKey = shallowRef(0)
 

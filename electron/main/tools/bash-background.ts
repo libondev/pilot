@@ -3,7 +3,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { isRecord } from '../../../shared/core/guards.js'
 import { startBackground } from '../background/registry.js'
 import { textResult } from './define.js'
-import { connectionIdOfHost } from './workspace.js'
+import { connectionIdOfHost } from './types.js'
 
 const backgroundHint =
   'Run the command in the background and return at once. Use background: true for long-lived commands such as a dev server; it keeps running until stopped with the background tool.'

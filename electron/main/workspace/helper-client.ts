@@ -23,12 +23,12 @@ const startTimeoutMs = 15_000
 const killTimeoutMs = 5_000
 const stderrTailLimit = 4096
 
-export type RequestOptions = {
+type RequestOptions = {
   timeoutMs?: number
   signal?: AbortSignal
 }
 
-export type RemoteProcessHandle = {
+type RemoteProcessHandle = {
   id: string
   pid: number | null
   onOutput: (listener: (stream: 'stdout' | 'stderr', chunk: Buffer) => void) => () => void

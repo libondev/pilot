@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises'
 import { helperBinaryPath } from '../helper-binary.js'
 import { RemoteError, remoteHelperVersion } from '../protocol.js'
 
-export type ShellResult = { code: number | null; stdout: Buffer; stderr: Buffer }
+type ShellResult = { code: number | null; stdout: Buffer; stderr: Buffer }
 
-export type HelperInstallOptions = {
+type HelperInstallOptions = {
   label: string
   signal?: AbortSignal
   run: (
@@ -40,7 +40,7 @@ const archOf = (raw: string): HelperArch | null => {
 }
 
 /** One remote round-trip answers the arch and whether the versioned helper is already installed. */
-export const installHelper = async (options: HelperInstallOptions): Promise<string> => {
+export const installHelper = async (options: HelperInstallOptions): Promise<void> => {
   const decode = options.decode ?? ((buffer: Buffer) => buffer.toString('utf8'))
 
   const probe = async () => {
@@ -75,7 +75,7 @@ export const installHelper = async (options: HelperInstallOptions): Promise<stri
   const binary = helperBinaryPath(arch)
 
   if (tokens.at(-1) === 'present') {
-    return binary
+    return
   }
 
   const uploaded = await options.run(uploadScript, {
@@ -87,6 +87,4 @@ export const installHelper = async (options: HelperInstallOptions): Promise<stri
   if (uploaded.code !== 0) {
     throw options.uploadFailureOf(uploaded)
   }
-
-  return binary
 }

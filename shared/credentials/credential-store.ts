@@ -1,6 +1,6 @@
 import type { SecretProtector } from './credential-crypto.js'
 import type { CredentialInfo, ProtectorAvailability, SecretsFile } from './credentials.js'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { messageOf } from '../core/guards.js'
 import { readJson, writeTextAtomically } from '../storage/json-file.js'
@@ -105,6 +105,46 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
     return next
   }
 
+  let cachedSecrets: {
+    file: string
+    mtimeMs: number
+    size: number
+    ino: number
+    value: SecretsFile
+  } | null = null
+
+  const readCachedSecrets = (file: string): SecretsFile => {
+    let stats: ReturnType<typeof statSync> | undefined
+
+    try {
+      stats = statSync(file)
+    } catch {
+      cachedSecrets = null
+      return { version: 1, credentials: {} }
+    }
+
+    if (
+      cachedSecrets &&
+      cachedSecrets.file === file &&
+      cachedSecrets.mtimeMs === stats.mtimeMs &&
+      cachedSecrets.size === stats.size &&
+      cachedSecrets.ino === stats.ino
+    ) {
+      return cachedSecrets.value
+    }
+
+    const value = readSecrets(file)
+    cachedSecrets = {
+      file,
+      mtimeMs: stats.mtimeMs,
+      size: stats.size,
+      ino: stats.ino,
+      value,
+    }
+
+    return value
+  }
+
   const write = async (credentialId: string, apiKey: string): Promise<CredentialInfo> => {
     assertAvailable(await deps.availability())
 
@@ -143,6 +183,7 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
       ...current,
       credentials: { ...current.credentials, [id]: entry },
     })
+    cachedSecrets = null
 
     return { id, hint: entry.hint, updatedAt: entry.updatedAt }
   }
@@ -172,7 +213,7 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
   }
 
   const list = (): CredentialInfo[] =>
-    Object.entries(readSecrets(deps.file()).credentials).map(([id, entry]) => ({
+    Object.entries(readCachedSecrets(deps.file()).credentials).map(([id, entry]) => ({
       id,
       hint: entry.hint,
       updatedAt: entry.updatedAt,
@@ -181,7 +222,7 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
   const has = (credentialId: string): boolean => {
     const id = checkId(credentialId)
 
-    return Object.hasOwn(readSecrets(deps.file()).credentials, id)
+    return Object.hasOwn(readCachedSecrets(deps.file()).credentials, id)
   }
 
   const remove = async (credentialId: string): Promise<boolean> => {
@@ -196,6 +237,7 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
     const credentials = { ...current.credentials }
     delete credentials[id]
     writeSecrets(file, { ...current, credentials })
+    cachedSecrets = null
 
     return true
   }

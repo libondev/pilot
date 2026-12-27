@@ -12,12 +12,12 @@ import TimeSeriesChart from '../common/TimeSeriesChart.vue'
 import PanelToolbar from './PanelToolbar.vue'
 import {
   cacheHitRateOf,
+  conversationUsage,
   dailySeries,
   dailyUsage,
   dayTimestamp,
   dayWindow,
   groupUsage,
-  sessionUsage,
   sumUsage,
   tokenTotalOf,
   useUsageFilter,
@@ -83,7 +83,8 @@ const load = async () => {
 
 const totals = computed(() => sumUsage(dayFiltered.value))
 const totalTokens = computed(() => tokenTotalOf(totals.value))
-const sessionCount = computed(() => sessionUsage(dayFiltered.value, sessions.value).length)
+const conversations = computed(() => conversationUsage(dayFiltered.value, sessions.value))
+const sessionCount = computed(() => conversations.value.length)
 const cacheHitRate = computed(() => cacheHitRateOf(totals.value))
 const cacheHitText = computed(() => {
   const rate = cacheHitRate.value
@@ -95,30 +96,10 @@ const composition = computed(() => {
   const usage = totals.value
   const tokens = totalTokens.value
   const parts = [
-    {
-      key: 'input',
-      label: t('rightPanel.usage.tokens.input'),
-      tokens: usage.input,
-      color: 'var(--color-blue-600)',
-    },
-    {
-      key: 'output',
-      label: t('rightPanel.usage.tokens.output'),
-      tokens: usage.output,
-      color: 'var(--color-purple-700)',
-    },
-    {
-      key: 'cacheRead',
-      label: t('rightPanel.usage.tokens.cacheRead'),
-      tokens: usage.cacheRead,
-      color: 'var(--color-teal-700)',
-    },
-    {
-      key: 'cacheWrite',
-      label: t('rightPanel.usage.tokens.cacheWrite'),
-      tokens: usage.cacheWrite,
-      color: 'var(--color-amber-700)',
-    },
+    { key: 'input', label: t('rightPanel.usage.tokens.input'), tokens: usage.input },
+    { key: 'output', label: t('rightPanel.usage.tokens.output'), tokens: usage.output },
+    { key: 'cacheRead', label: t('rightPanel.usage.tokens.cacheRead'), tokens: usage.cacheRead },
+    { key: 'cacheWrite', label: t('rightPanel.usage.tokens.cacheWrite'), tokens: usage.cacheWrite },
   ]
 
   return parts.map((part) => ({
@@ -181,20 +162,33 @@ const activityText = (date: string) => {
     : date
 }
 
+const formatCost = (value: number) => n(value, 'cost')
+const formatTokens = (value: number) => n(value, 'tokens')
+
 const trendSeries = computed(() => [
-  { label: t('rightPanel.usage.costSeries'), color: 'var(--color-primary)', area: true },
+  {
+    label: t('rightPanel.usage.costSeries'),
+    color: 'var(--color-primary)',
+    area: true,
+    format: formatCost,
+  },
+  {
+    label: t('rightPanel.usage.tokenSeries'),
+    color: 'var(--color-blue-700)',
+    axis: 'right' as const,
+    format: formatTokens,
+  },
 ])
 
 const trendChart = computed(() => {
   const points = dailySeries(visible.value, bounds.value)
 
-  return [points.map((point) => dayTimestamp(point.date)), points.map((point) => point.cost)] as [
-    number[],
-    number[],
-  ]
+  return [
+    points.map((point) => dayTimestamp(point.date)),
+    points.map((point) => point.cost),
+    points.map((point) => point.tokens),
+  ] as [number[], number[], number[]]
 })
-
-const formatCost = (value: number) => n(value, 'cost')
 
 const sessionsById = computed(() => new Map(sessions.value.map((session) => [session.id, session])))
 
@@ -222,10 +216,24 @@ const sortOptions = computed(() => [
 ])
 
 const leaderboard = computed(() =>
-  sessionUsage(dayFiltered.value, sessions.value).sort((left, right) =>
+  [...conversations.value].sort((left, right) =>
     sortBy.value === 'tokens' ? right.tokens - left.tokens : right.cost - left.cost,
   ),
 )
+
+const expanded = shallowRef<ReadonlySet<string>>(new Set())
+
+const toggleExpanded = (id: string) => {
+  const next = new Set(expanded.value)
+
+  if (next.has(id)) {
+    next.delete(id)
+  } else {
+    next.add(id)
+  }
+
+  expanded.value = next
+}
 
 const openSession = (id: string, title: string) => {
   panel.open({ kind: 'context', sessionId: id, title: title || t('chat.untitled') })
@@ -264,12 +272,12 @@ onBeforeUnmount(() => {
     <PScrollArea
       v-else-if="data"
       class="flex-1 min-h-0"
-      content-class="p-4 pbe-12"
+      content-class="px-6 pbs-4 pbe-12"
       fader-direction="vertical"
     >
       <div class="@container mx-auto w-full max-w-5xl space-y-6">
         <div class="max-w-124 mx-auto space-y-2">
-          <PSegmented v-model="range" full-width size="sm" :options="rangeOptions" />
+          <PSegmented v-model="range" full-width :options="rangeOptions" />
 
           <div v-if="selectedDay" class="flex items-center justify-between text-xs">
             <span class="tabular-nums text-foreground">{{ selectedDay }}</span>
@@ -283,8 +291,58 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="space-y-3">
-          <dl class="grid grid-cols-2 gap-4 text-xs @sm:grid-cols-4">
+        <!-- One grid for the page: four tracks when wide (each stat fills one, the two chart sections
+             take two), two tracks when narrow so the sections stack and the stats read two per row.
+             The heatmap scrolls inside its own cell when the panel is too narrow to hold it. -->
+        <div class="grid grid-cols-2 gap-6 @3xl:grid-cols-4">
+          <section class="col-span-2 min-w-0">
+            <h2 class="mbe-2 text-xs text-foreground-secondary">
+              {{ t('rightPanel.usage.activity') }}
+            </h2>
+
+            <div class="overflow-x-auto scrollbar-none">
+              <div class="mx-auto w-fit">
+                <PTooltip
+                  position="top"
+                  trigger-selector="[data-date]"
+                  :interactive="false"
+                  max-width="320"
+                >
+                  <PActiveGraph
+                    :key="graphKey"
+                    class="w-fit"
+                    :data="activityData"
+                    :colors="graphColors"
+                    :legend="true"
+                    :transpose="false"
+                    :tooltip="false"
+                    :start-date="graphBounds.start"
+                    :end-date="graphBounds.end"
+                    @change="toggleDay"
+                  />
+
+                  <template #content="{ activeTrigger }">
+                    {{ activeTrigger ? activityText(activeTrigger.dataset.date ?? '') : '' }}
+                  </template>
+                </PTooltip>
+              </div>
+            </div>
+          </section>
+
+          <section class="col-span-2 min-w-0">
+            <h2 class="mbe-2 text-xs text-foreground-secondary">
+              {{ t('rightPanel.usage.trend') }}
+            </h2>
+
+            <TimeSeriesChart
+              :data="trendChart"
+              :series="trendSeries"
+              :format-value="formatCost"
+              :height="160"
+            />
+          </section>
+
+          <dl class="contents text-xs">
             <div>
               <dt class="text-foreground-secondary">{{ t('rightPanel.usage.totalCost') }}</dt>
               <dd class="tabular-nums text-sm text-foreground">{{ n(totals.cost, 'cost') }}</dd>
@@ -301,88 +359,18 @@ onBeforeUnmount(() => {
               <dt class="text-foreground-secondary">{{ t('rightPanel.usage.sessions') }}</dt>
               <dd class="tabular-nums text-sm text-foreground">{{ n(sessionCount) }}</dd>
             </div>
+            <div v-for="part in composition" :key="part.key" class="min-w-0">
+              <dt class="truncate text-foreground-secondary">{{ part.label }}</dt>
+              <dd class="tabular-nums text-sm text-foreground">
+                {{ n(part.tokens, 'tokens') }}
+                <span class="text-xs text-foreground-secondary"
+                  >· {{ percentText(part.share) }}</span
+                >
+              </dd>
+            </div>
           </dl>
 
-          <div class="space-y-2">
-            <div
-              class="h-1.5 flex gap-px overflow-hidden rounded-full bg-gray-alpha-200"
-              aria-hidden="true"
-            >
-              <span
-                v-for="part in composition"
-                :key="part.key"
-                class="min-w-0"
-                :style="{ flexGrow: part.tokens, background: part.color }"
-              />
-            </div>
-
-            <ul class="grid grid-cols-2 gap-2 text-xs @md:grid-cols-4">
-              <li v-for="part in composition" :key="part.key" class="min-w-0">
-                <div class="flex items-center gap-1 text-foreground-secondary">
-                  <i
-                    class="size-2 shrink-0 rounded-xs"
-                    :style="{ background: part.color }"
-                    aria-hidden="true"
-                  />
-                  <span class="truncate">{{ part.label }}</span>
-                </div>
-                <div class="tabular-nums text-foreground">
-                  {{ n(part.tokens, 'tokens') }}
-                  <span class="text-foreground-secondary">· {{ percentText(part.share) }}</span>
-                </div>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        <!-- The heatmap sizes the first column; the other cells are contained so a long title cannot
-             widen it and shift the column line below the charts. -->
-        <div class="grid gap-6 @3xl:grid-cols-[auto_minmax(0,1fr)]">
-          <section class="min-w-0">
-            <div class="w-fit mx-auto @3xl:mx-0">
-              <h2 class="mbe-2 text-xs text-foreground-secondary">
-                {{ t('rightPanel.usage.activity') }}
-              </h2>
-
-              <div class="overflow-x-auto scrollbar-none">
-                <div class="mx-auto w-fit">
-                  <PTooltip position="top" trigger-selector="[data-date]" max-width="320">
-                    <PActiveGraph
-                      :key="graphKey"
-                      class="w-fit"
-                      :data="activityData"
-                      :colors="graphColors"
-                      :legend="true"
-                      :transpose="false"
-                      :tooltip="false"
-                      :start-date="graphBounds.start"
-                      :end-date="graphBounds.end"
-                      @change="toggleDay"
-                    />
-
-                    <template #content="{ activeTrigger }">
-                      {{ activeTrigger ? activityText(activeTrigger.dataset.date ?? '') : '' }}
-                    </template>
-                  </PTooltip>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section class="min-w-0">
-            <h2 class="mbe-2 text-xs text-foreground-secondary">
-              {{ t('rightPanel.usage.trend') }}
-            </h2>
-
-            <TimeSeriesChart
-              :data="trendChart"
-              :series="trendSeries"
-              :format-value="formatCost"
-              :height="160"
-            />
-          </section>
-
-          <section v-if="models.length" class="min-w-0 @3xl:[contain:inline-size]">
+          <section v-if="models.length" class="col-span-2 min-w-0 @3xl:[contain:inline-size]">
             <h2 class="mbe-2 text-xs text-foreground-secondary">
               {{ t('rightPanel.usage.models') }}
             </h2>
@@ -407,7 +395,7 @@ onBeforeUnmount(() => {
             </ol>
           </section>
 
-          <section v-if="workspaces.length" class="min-w-0 @3xl:[contain:inline-size]">
+          <section v-if="workspaces.length" class="col-span-2 min-w-0 @3xl:[contain:inline-size]">
             <h2 class="mbe-2 text-xs text-foreground-secondary">
               {{ t('rightPanel.usage.workspaces') }}
             </h2>
@@ -429,50 +417,112 @@ onBeforeUnmount(() => {
             </ol>
           </section>
 
-          <section
-            v-if="leaderboard.length"
-            class="@3xl:col-span-2 @3xl:grid @3xl:grid-cols-subgrid @3xl:gap-x-6 @3xl:gap-y-2"
-          >
+          <section v-if="leaderboard.length" class="col-span-2 @3xl:col-span-4">
             <h2
-              class="mbe-2 @3xl:mbe-0 @3xl:col-span-2 flex items-center justify-between gap-2 text-xs text-foreground-secondary"
+              class="mbe-2 flex items-center justify-between gap-2 text-xs text-foreground-secondary"
             >
               <span>{{ t('rightPanel.usage.leaderboard') }}</span>
-              <PSegmented v-model="sortBy" size="sm" :options="sortOptions" />
+              <PSegmented v-model="sortBy" :options="sortOptions" />
             </h2>
 
             <ol
-              class="flex flex-col gap-1 @3xl:col-span-2 @3xl:grid @3xl:grid-cols-subgrid @3xl:gap-x-6 @3xl:gap-y-1"
+              class="flex flex-col gap-1 @3xl:grid @3xl:grid-cols-2 @3xl:items-start @3xl:gap-x-6"
             >
               <li
                 v-for="(entry, index) in leaderboard"
                 :key="entry.session.id"
-                class="min-w-0 @3xl:[contain:inline-size] -mx-1.5 flex items-center gap-2 rounded-md py-1 px-1.5 text-xs cursor-pointer hover:bg-background-hover"
-                @click="openSession(entry.session.id, entry.session.title)"
+                class="min-w-0 text-xs"
               >
-                <button
-                  type="button"
-                  class="min-w-0 flex-1 flex flex-col text-left outline-none self-focus-ring cursor-pointer"
-                  :title="entry.session.title"
+                <div
+                  class="-mx-2 flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 hover:bg-background-hover"
+                  @click="openSession(entry.session.id, entry.session.title)"
                 >
-                  <span class="truncate text-sm">{{
-                    entry.session.title || t('chat.untitled')
-                  }}</span>
-                  <span class="truncate text-foreground-secondary">
-                    <span class="tabular-nums">{{ index + 1 }}</span>
-                    <span v-if="workspaceNameOf(entry.session.containerId)">
-                      · {{ workspaceNameOf(entry.session.containerId) }}
+                  <button
+                    v-if="entry.subagents.length"
+                    type="button"
+                    class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-foreground-secondary outline-none self-focus-ring"
+                    :aria-expanded="expanded.has(entry.session.id)"
+                    :aria-label="
+                      t('rightPanel.usage.subagentsOf', {
+                        title: entry.session.title || t('chat.untitled'),
+                      })
+                    "
+                    :title="
+                      t('rightPanel.usage.subagentsOf', {
+                        title: entry.session.title || t('chat.untitled'),
+                      })
+                    "
+                    @click.stop="toggleExpanded(entry.session.id)"
+                  >
+                    <ITablerChevronRight
+                      class="size-3 transition-transform"
+                      :class="{ 'rotate-90': expanded.has(entry.session.id) }"
+                    />
+                  </button>
+                  <span v-else class="size-4 shrink-0" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    class="min-w-0 flex-1 flex flex-col text-left outline-none self-focus-ring cursor-pointer"
+                    :title="entry.session.title"
+                    @click.stop="openSession(entry.session.id, entry.session.title)"
+                  >
+                    <span class="truncate text-sm">{{
+                      entry.session.title || t('chat.untitled')
+                    }}</span>
+                    <span class="min-w-0 flex items-center gap-1 text-foreground-secondary">
+                      <span class="min-w-0 truncate">
+                        <span class="tabular-nums">{{ index + 1 }}</span>
+                        <span v-if="workspaceNameOf(entry.session.containerId)">
+                          · {{ workspaceNameOf(entry.session.containerId) }}
+                        </span>
+                        <template v-if="entry.subagents.length">
+                          ·
+                          {{
+                            t('rightPanel.usage.subagentCount', { count: entry.subagents.length })
+                          }}
+                        </template>
+                      </span>
+                      <ITablerArchive
+                        v-if="entry.session.archived"
+                        class="size-3 shrink-0"
+                        :title="t('rightPanel.usage.archived')"
+                      />
                     </span>
+                  </button>
+
+                  <span class="shrink-0 flex flex-col items-end tabular-nums">
+                    <span class="text-foreground">{{ n(entry.cost, 'cost') }}</span>
+                    <span class="text-foreground-secondary">{{ n(entry.tokens, 'tokens') }}</span>
                   </span>
-                </button>
-                <ITablerArchive
-                  v-if="entry.session.archived"
-                  class="size-3 shrink-0 text-foreground-secondary"
-                  :title="t('rightPanel.usage.archived')"
-                />
-                <span class="shrink-0 flex flex-col items-end tabular-nums">
-                  <span class="text-foreground">{{ n(entry.cost, 'cost') }}</span>
-                  <span class="text-foreground-secondary">{{ n(entry.tokens, 'tokens') }}</span>
-                </span>
+                </div>
+
+                <ul
+                  v-if="entry.subagents.length && expanded.has(entry.session.id)"
+                  class="ms-2 flex flex-col gap-0.5 border-s ps-2"
+                >
+                  <li v-for="child in entry.subagents" :key="child.session.id" class="min-w-0">
+                    <button
+                      type="button"
+                      class="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-0.5 text-left outline-none self-focus-ring hover:bg-background-hover"
+                      :title="child.session.title"
+                      @click="openSession(child.session.id, child.session.title)"
+                    >
+                      <span
+                        class="min-w-0 flex-1 truncate text-foreground-secondary"
+                        :style="{ paddingInlineStart: `${(child.depth - 1) * 10}px` }"
+                      >
+                        {{ child.session.title || t('chat.untitled') }}
+                      </span>
+                      <span class="shrink-0 flex flex-col items-end tabular-nums">
+                        <span class="text-foreground">{{ n(child.cost, 'cost') }}</span>
+                        <span class="text-foreground-secondary">{{
+                          n(child.tokens, 'tokens')
+                        }}</span>
+                      </span>
+                    </button>
+                  </li>
+                </ul>
               </li>
             </ol>
           </section>

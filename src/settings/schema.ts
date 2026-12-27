@@ -1,3 +1,4 @@
+import type { CompactionConfig } from '../../shared/chat/chat-budget.js'
 import type { ChatEffortLevel } from '../../shared/chat/chat.js'
 import type {
   Settings,
@@ -6,8 +7,11 @@ import type {
 } from '../../shared/settings/settings-schema.js'
 import { isNil } from 'pxd/utils/is'
 import { z } from 'zod'
+import { parseCompactionConfig } from '../../shared/chat/chat-budget.js'
 import {
+  chatAfterFailedRunPolicies,
   chatEffortLevels,
+  chatQueueDrainModes,
   chatThinkingLevels,
   isChatEffortLevel,
   isChatThinkingLevel,
@@ -24,7 +28,10 @@ import {
 } from '../../shared/tools/advisor-context.js'
 import { parseToolModes, toolModes } from '../../shared/tools/tool-catalog.js'
 import {
+  clampToolConcurrency,
   clampToolLimit,
+  toolConcurrencyBounds,
+  toolConcurrencyDefault,
   toolLimitBounds,
   toolLimitDefaults,
   type ToolLimit,
@@ -139,6 +146,18 @@ const chatEffortsCodec = z.codec(
   },
 )
 
+const compactionConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+  background: z.boolean().optional(),
+})
+
+const compactionConfigCodec = z.codec(z.record(z.string(), z.any()), compactionConfigSchema, {
+  decode: (raw) => parseCompactionConfig(raw) ?? {},
+  // parseCompactionConfig builds a fresh plain object with no undefined entries or Vue Proxy
+  encode: (value) =>
+    (parseCompactionConfig(value as CompactionConfig) ?? {}) as Record<string, SettingsValue>,
+})
+
 export const settings = {
   locale: define(settingsKeys.language.locale, z.enum(localeValues), 'system'),
   reduceMotion: define(settingsKeys.appearance.reduceMotion, z.boolean(), false),
@@ -148,7 +167,7 @@ export const settings = {
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
   sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
   rightPanelWidth: define(settingsKeys.appearance.rightPanelWidth, pixelCodec, 680),
-  wrapPreview: define(settingsKeys.appearance.wrapPreview, z.boolean(), true),
+  wrapPreview: define(settingsKeys.appearance.wrapPreview, z.boolean(), false),
   zoom: define(settingsKeys.appearance.zoom, z.literal(zoomPercents), 100),
   // Where a conversation without a folder of its own writes generated files; empty is downloads
   defaultWorkspaceDir: define(settingsKeys.workspace.defaultDir, z.string().max(4096), ''),
@@ -159,8 +178,17 @@ export const settings = {
   codeFont: define(settingsKeys.appearance.codeFont, z.string().max(200), ''),
   chatModel: define(settingsKeys.chat.defaultModel, z.string(), ''),
   chatAgent: define(settingsKeys.chat.agent, z.string(), ''),
+  chatSquad: define(settingsKeys.chat.squad, z.string(), ''),
   chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),
   modelSwitchWarning: define(settingsKeys.chat.modelSwitchWarning, z.boolean(), true),
+  afterFailedRun: define(
+    settingsKeys.chat.afterFailedRun,
+    z.enum(chatAfterFailedRunPolicies),
+    'keep',
+  ),
+  steeringMode: define(settingsKeys.chat.steeringMode, z.enum(chatQueueDrainModes), 'one'),
+  followUpMode: define(settingsKeys.chat.followUpMode, z.enum(chatQueueDrainModes), 'one'),
+  chatCompaction: define(settingsKeys.chat.compaction, compactionConfigCodec, {}),
   draftIds: define(settingsKeys.chat.drafts, z.record(z.string(), z.string()), {}),
   // Ids of workspaces the user pinned; they sort ahead of the rest, in this order
   pinnedWorkspaces: define(settingsKeys.chat.pinnedWorkspaces, z.array(z.string()).max(200), []),
@@ -184,6 +212,15 @@ export const settings = {
     countCodec('maxExtensions'),
     toolLimitDefaults.maxExtensions,
   ),
+  toolMaxConcurrency: define(
+    settingsKeys.tools.maxConcurrency,
+    z.codec(
+      z.number(),
+      z.number().int().min(toolConcurrencyBounds.min).max(toolConcurrencyBounds.max),
+      { decode: clampToolConcurrency, encode: clampToolConcurrency },
+    ),
+    toolConcurrencyDefault,
+  ),
   toolApprovalMode: define(
     settingsKeys.tools.approvalMode,
     z.enum(approvalModes),
@@ -198,14 +235,13 @@ export const settings = {
   toolsAutoTitles: define(settingsKeys.tools.autoTitles, z.boolean(), true),
   // The model that writes titles; empty follows the conversation's own model
   toolsTitleModel: define(settingsKeys.tools.titleModel, z.string().max(200), ''),
-  // The model the explore and worker sub-agents run on, spelled "provider/model"; empty is "inherit"
-  toolsSubagentModel: define(settingsKeys.tools.subagentModel, z.string().max(200), ''),
-  toolsSubagentEffort: define(settingsKeys.tools.subagentEffort, sideEffortCodec, ''),
   // The model the advisor consults; empty falls back to the chat's own model
   toolsAdvisorModel: define(settingsKeys.tools.advisorModel, z.string().max(200), ''),
   toolsAdvisorEffort: define(settingsKeys.tools.advisorEffort, sideEffortCodec, ''),
   // The model generate_image draws with; empty leaves the tool reporting that no model is set
   toolsImageModel: define(settingsKeys.tools.imageModel, z.string().max(200), ''),
+  // The model of the decision tool; empty falls back to the first decision model on offer
+  toolsDecisionModel: define(settingsKeys.tools.decisionModel, z.string().max(200), ''),
   // How many of the newest turns the advisor reads; one turn is one user message with its reply
   toolsAdvisorTurns: define(
     settingsKeys.tools.advisorTurns,

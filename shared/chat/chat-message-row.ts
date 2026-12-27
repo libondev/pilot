@@ -11,6 +11,11 @@ export type MessageRow = {
   parts: string | null
   transcript: string | null
   display: string | null
+  parts_len?: number | null
+  shown_len?: number | null
+  toc_preview?: string | null
+  image_count?: number | null
+  tool_call_count?: number | null
   created_at: string
   error: string | null
   interrupted: number
@@ -28,6 +33,20 @@ export type MessageRow = {
   ttft_ms: number | null
   variant_index: number
   variant_count: number
+}
+
+export const parseJsonArray = (raw: string | null): unknown[] | undefined => {
+  if (!raw) {
+    return undefined
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(raw)
+
+    return Array.isArray(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export const usageOf = (row: MessageRow): ChatUsage | undefined => {
@@ -68,6 +87,10 @@ const picturesOf = (part: ChatPart) => {
     return [part]
   }
 
+  if (part.type === 'prompt') {
+    return part.images ?? []
+  }
+
   return []
 }
 
@@ -88,17 +111,24 @@ export const storeParts = (
   const pictures = parts.flatMap(picturesOf)
 
   if (pictures.length) {
-    const known = db.prepare('select 1 from message_images where message_id = ? and part_id = ?')
+    const existing = new Set(
+      (
+        db.prepare('select part_id from message_images where message_id = ?').all(messageId) as {
+          part_id: string
+        }[]
+      ).map((row) => row.part_id),
+    )
     const insert = db.prepare(
       'insert into message_images (message_id, part_id, mime_type, bytes) values (?, ?, ?, ?)',
     )
 
     for (const picture of pictures) {
-      if (picture.data === undefined || known.get(messageId, picture.id)) {
+      if (picture.data === undefined || existing.has(picture.id)) {
         continue
       }
 
       insert.run(messageId, picture.id, picture.mimeType, Buffer.from(picture.data, 'base64'))
+      existing.add(picture.id)
     }
   }
 

@@ -5,6 +5,7 @@ import type {
   ChatMessage,
   ChatPicture,
   ChatSession,
+  ChatUsageRequest,
 } from '../../shared/chat/chat.js'
 import type { SummaryMode } from '../../shared/chat/compaction-chain.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
@@ -43,6 +44,7 @@ import {
   replyFallbackOf,
   transcriptsOf,
 } from './chat-transcript.js'
+import { usageRequestOf } from './chat-usage.js'
 import { logError, logInfo } from './log.js'
 import { providerFetch } from './provider-fetch.js'
 
@@ -73,15 +75,6 @@ const zeroUsage = (): Usage => ({
  * to its plain text.
  */
 
-const readOptionsOf = (
-  _provider: ModelProvider,
-  options: { images: boolean; pruneBefore: number },
-): TranscriptReadOptions => ({
-  images: options.images,
-  pruneBefore: options.pruneBefore,
-  stripThinking: false,
-})
-
 type ToolEvent = { seq: number; tool: Tool }
 
 type Replay = {
@@ -104,7 +97,7 @@ const transcriptFrom = (
   const tokensBySeq = new Map<number, number>()
   const toolEvents: ToolEvent[] = []
   const stored = transcriptsOf(session.id)
-  const read = readOptionsOf(provider, options)
+  const read: TranscriptReadOptions = options
   // The reply that just ended, whose pictures the prompt after it sends back
   let returned: { messageId: string; parts: readonly ChatPicture[] } | undefined
 
@@ -260,6 +253,13 @@ export const contextMessages = (
     ...messages,
   ]
 }
+
+/** The positional system message carrying what changed in the system prompt since it was built. */
+export const promptUpdateMessage = (text: string): Message => ({
+  role: 'system',
+  content: text,
+  timestamp: Date.now(),
+})
 
 export type FixedTokens = {
   systemPrompt: number
@@ -530,8 +530,14 @@ type SummaryRun =
       cutSeq: number
       /** Declarations in force at `cutSeq`, kept so a later replay still sees them. */
       tools: Tool[]
+      /** Every attempt's billed request, including retries that did not produce the summary. */
+      requests: ChatUsageRequest[]
     }
-  | { failed: CompactionFailure; detail?: string }
+  | { failed: CompactionFailure; detail?: string; requests: ChatUsageRequest[] }
+
+type SummaryAttempt =
+  | AssistantMessage
+  | { failed: CompactionFailure; detail?: string; usage?: Usage }
 
 /** One summary request: the run's own prefix up to `cutSeq`, plus an instruction as the last message. */
 const requestSummary = async (
@@ -539,7 +545,7 @@ const requestSummary = async (
   messages: readonly Message[],
   strict: boolean,
   mode: SummaryMode,
-): Promise<AssistantMessage | { failed: CompactionFailure; detail?: string }> => {
+): Promise<SummaryAttempt> => {
   const instruction: UserMessage = {
     role: 'user',
     content: summaryInstruction(input.session, input.budget.summaryBudget, strict, mode),
@@ -586,24 +592,24 @@ const requestSummary = async (
   }
 
   if (input.signal.aborted || final.stopReason === 'aborted') {
-    return { failed: 'aborted' }
+    return { failed: 'aborted', usage: final.usage }
   }
 
   // Checked before the error stop: most providers report an overflow as one
   if (isContextOverflow(final, input.budget.contextWindow)) {
-    return { failed: 'overflow' }
+    return { failed: 'overflow', usage: final.usage }
   }
 
   if (final.stopReason === 'error') {
-    return { failed: 'error', detail: final.errorMessage }
+    return { failed: 'error', detail: final.errorMessage, usage: final.usage }
   }
 
   if (final.stopReason === 'length' || isRecoverableLength(final, input.model.maxTokens)) {
-    return { failed: 'length' }
+    return { failed: 'length', usage: final.usage }
   }
 
   if (hasToolCall(final)) {
-    return { failed: 'toolCall' }
+    return { failed: 'toolCall', usage: final.usage }
   }
 
   return final
@@ -624,6 +630,27 @@ const runSummary = async (
   let strict = false
   let attempts = 0
   let requested = false
+  const requests: ChatUsageRequest[] = []
+  const collect = (usage: Usage | undefined) => {
+    const request = usage ? usageRequestOf(input.model, usage) : undefined
+
+    if (request) {
+      requests.push(request)
+    }
+  }
+  const failed = (failure: {
+    failed: CompactionFailure
+    detail?: string
+    usage?: Usage
+  }): SummaryRun => {
+    collect(failure.usage)
+
+    return {
+      failed: failure.failed,
+      ...(failure.detail ? { detail: failure.detail } : {}),
+      requests,
+    }
+  }
 
   for (;;) {
     // The run's own replay, including repaired prompts, per-turn context and any stored prune boundary
@@ -633,22 +660,31 @@ const runSummary = async (
     const result = await requestSummary(input, messages, strict, mode)
 
     if (!('failed' in result)) {
+      collect(result.usage)
       const text = unwrapSummary(contentText(result.content))
 
       // The point has to be the range the model actually summarised, which a shortened retry moved
       return text
-        ? { text, usage: result.usage, attempts, cutSeq, tools: declaredToolsOf(messages) }
-        : { failed: 'empty' }
+        ? {
+            text,
+            usage: result.usage,
+            attempts,
+            cutSeq,
+            tools: declaredToolsOf(messages),
+            requests,
+          }
+        : { failed: 'empty', requests }
     }
 
     // A stray tool call costs one retry; the prefix, including tool declarations, stays unchanged
     if (result.failed === 'toolCall' && !strict) {
+      collect(result.usage)
       strict = true
       continue
     }
 
     if (result.failed !== 'overflow' || requested) {
-      return result
+      return failed(result)
     }
 
     // Over budget on the summary itself: swallow half of what this compaction could have covered and
@@ -657,7 +693,7 @@ const runSummary = async (
     const shorter = from + Math.floor((cutSeq - from) / 2)
 
     if (shorter <= from || shorter >= cutSeq) {
-      return result
+      return failed(result)
     }
 
     const shorterReplay = transcriptFrom(session, provider, from, shorter, {
@@ -674,9 +710,10 @@ const runSummary = async (
     )
 
     if (input.estimateBefore - estimateAfter < input.budget.minReduction) {
-      return result
+      return failed(result)
     }
 
+    collect(result.usage)
     cutSeq = shorter
   }
 }
@@ -705,6 +742,12 @@ export type CompactionInput = {
   estimateBefore: number
   /** Set by the run that compacts before its first request; only changes the log. */
   automatic: boolean
+  /** False keeps the summary in memory so a background job can place it at a safe boundary. */
+  persist?: boolean
+  /** Upper seq bound for a background snapshot so streaming messages are excluded. */
+  upToSeq?: number
+  /** Reports every summary request the run was billed for, retries and failures included. */
+  onUsage?: (requests: readonly ChatUsageRequest[]) => void
 }
 
 /**
@@ -717,13 +760,15 @@ export type CompactionInput = {
 export const compactContext = async (input: CompactionInput): Promise<CompactionResult> => {
   const { session, provider, budget } = input
   const compaction = session.compaction
-  const replay = transcriptFrom(
-    session,
-    provider,
-    compaction?.compactedSeq ?? 0,
-    Number.POSITIVE_INFINITY,
-    { images: modelReadsImages(provider, session.model.modelId), pruneBefore: input.pruneBefore },
-  )
+  const upToSeq = input.upToSeq ?? Number.POSITIVE_INFINITY
+  const scopedMessages =
+    input.upToSeq === undefined
+      ? session.messages
+      : session.messages.filter((message) => message.seq <= upToSeq)
+  const replay = transcriptFrom(session, provider, compaction?.compactedSeq ?? 0, upToSeq, {
+    images: modelReadsImages(provider, session.model.modelId),
+    pruneBefore: input.pruneBefore,
+  })
 
   // What the chain costs today; the new segment is paid on top of it
   const { mode, summaryTokens } = summaryPlanOf(compaction, budget)
@@ -731,7 +776,7 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
   const snapshotTokensAt = (cutSeq: number) =>
     toolsMessageTokens(toolsAt(baseTools, replay.toolEvents, cutSeq))
   const plan = planCut({
-    messages: session.messages,
+    messages: scopedMessages,
     tokensBySeq: replay.tokensBySeq,
     compactedSeq: compaction?.compactedSeq ?? 0,
     fixed: input.fixed,
@@ -747,6 +792,11 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
 
   const startedAt = performance.now()
   const summary = await runSummary(input, plan, mode)
+
+  // Every attempt was billed, whether or not its summary was kept
+  if (summary.requests.length) {
+    input.onUsage?.(summary.requests)
+  }
 
   if ('failed' in summary) {
     logInfo('chat', 'compaction failed', {
@@ -781,7 +831,7 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
   }
   next.estimatedTokens = estimateAfterCompaction(
     replay.tokensBySeq,
-    session.messages,
+    scopedMessages,
     next,
     input.fixed,
     toolsMessageTokens(summary.tools),
@@ -792,14 +842,16 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
     return { status: 'noop', reason: 'no-reduction' }
   }
 
-  let persisted = true
+  let persisted = input.persist !== false
 
-  try {
-    persisted = updateSessionCompaction(session.id, next)
-  } catch (error) {
-    // The messages are untouched either way; a run can still use the summary it just received
-    persisted = false
-    logError('chat', 'failed to store the compaction', error)
+  if (persisted) {
+    try {
+      persisted = updateSessionCompaction(session.id, next)
+    } catch (error) {
+      // The messages are untouched either way; a run can still use the summary it just received
+      persisted = false
+      logError('chat', 'failed to store the compaction', error)
+    }
   }
 
   logInfo('chat', 'compaction', {
@@ -811,7 +863,7 @@ export const compactContext = async (input: CompactionInput): Promise<Compaction
     segments: segments.length,
     mode,
     cutSeq: next.compactedSeq,
-    retained: session.messages.filter((message) => message.seq > next.compactedSeq).length,
+    retained: scopedMessages.filter((message) => message.seq > next.compactedSeq).length,
     summaryInput: summary.usage?.input,
     summaryCacheRead: summary.usage?.cacheRead,
     summaryCacheWrite: summary.usage?.cacheWrite,

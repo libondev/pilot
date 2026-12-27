@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { enUS, zhCN } from 'pxd/locales'
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import AppHeader from './components/layout/AppHeader.vue'
 import AppRightPanel from './components/layout/AppRightPanel.vue'
 import AppSidebar from './components/layout/AppSidebar.vue'
-import SettingsSidebar from './components/settings/SettingsSidebar.vue'
 import { effectiveLocale } from './composables/use-app-settings.js'
 import { useWindowTitle } from './composables/use-window-title.js'
 import { providePanes } from './contexts/panes.js'
+
+const SettingsSidebar = defineAsyncComponent(
+  () => import('./components/settings/SettingsSidebar.vue'),
+)
 
 const { sidebar, right, sidebarMinSize, rightMinSize } = providePanes()
 const { sizes: sidebarSizes, collapsed: sidebarCollapsed, defaultSizes: sidebarDefaults } = sidebar

@@ -46,7 +46,7 @@ const expandTilde = (value: string) => {
 const isHostAbsolute = (value: string) => /^[A-Za-z]:[\\/]/.test(value) || /^\\\\[^\\]/.test(value)
 
 /** Resolves symlinks along the deepest existing prefix so non-existent leaf targets stay anchored. */
-const canonicalPath = (target: string) => {
+export const canonicalPath = (target: string) => {
   const absolute = resolve(expandTilde(target))
   const trailing: string[] = []
   let current = absolute

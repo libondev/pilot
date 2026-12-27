@@ -2,6 +2,7 @@ import type {
   ChatApprovalPause,
   ChatPart,
   ChatPicture,
+  ChatPromptPart,
   ChatSource,
   ChatToolPart,
 } from '../../../shared/chat/chat.js'
@@ -67,13 +68,25 @@ export const skillNameOf = (part: ChatPart): string => {
   return fieldOf(head, 'name') || (segments.pop() ?? '')
 }
 
-/** An approval card takes the row's place, so its call must not be folded into a batch. */
+/**
+ * An approval card takes the row's place, so its call must not be folded into a batch. A card
+ * restored after a restart stands over the call even though its row was already closed as interrupted.
+ */
 export const heldForApproval = (
   part: ChatPart,
   approval: ChatApprovalPause | undefined,
   streaming?: boolean,
-) =>
-  streaming === true && part.type === 'tool' && isNil(part.output) && approval?.partId === part.id
+) => {
+  if (part.type !== 'tool' || approval?.partId !== part.id) {
+    return false
+  }
+
+  if (approval.restored === true) {
+    return true
+  }
+
+  return streaming === true && isNil(part.output)
+}
 
 /** `ordinal` numbers the reply's pictures from 1, and only for an output image. */
 export type PartEntry = { part: ChatPart; ordinal?: number }
@@ -205,6 +218,48 @@ export const groupParts = (parts: readonly ChatPart[], options: GroupOptions): P
 }
 
 export const partsOf = (entries: readonly PartEntry[]) => entries.map((entry) => entry.part)
+
+export type ReplySegment =
+  | { kind: 'reply'; key: string; parts: ChatPart[]; last: boolean }
+  | { kind: 'prompt'; key: string; part: ChatPromptPart; last: boolean }
+
+/**
+ * A steered prompt splits its reply into surrounding assistant segments. The trailing segment is
+ * always a reply so the message's footer and status have a bubble to sit in.
+ */
+export const splitReplySegments = (parts: readonly ChatPart[] | undefined): ReplySegment[] => {
+  const segments: ReplySegment[] = []
+  let current: ChatPart[] = []
+
+  const flush = () => {
+    if (!current.length) {
+      return
+    }
+
+    segments.push({ kind: 'reply', key: `reply:${current[0]!.id}`, parts: current, last: false })
+    current = []
+  }
+
+  for (const part of parts ?? []) {
+    if (part.type === 'prompt') {
+      flush()
+      segments.push({ kind: 'prompt', key: `prompt:${part.id}`, part, last: false })
+      continue
+    }
+
+    current.push(part)
+  }
+
+  flush()
+
+  if (segments.at(-1)?.kind !== 'reply') {
+    segments.push({ kind: 'reply', key: 'reply:end', parts: [], last: false })
+  }
+
+  segments[segments.length - 1]!.last = true
+
+  return segments
+}
 
 /** The pictures one call returned, drawn outside every fold; the call keeps its arguments and text. */
 export type ToolMedia = {

@@ -14,16 +14,17 @@ Use this reference before creating or repairing a customization. Copy a working 
 | A message the user sends on purpose, with arguments | command |
 | A procedure the model loads when a matching task appears | skill |
 | A separate persona with its own model, tools or instructions | agent |
+| Several agents working a task together | squad |
 | A constraint that must hold on every turn | instruction file (`AGENTS.md`) |
 | Code around a lifecycle event | hook |
 | An external tool server | MCP server |
 
 ## Precedence
 
-- Commands, skills and agents: a workspace's `.agents/...` beats the user's `~/.agents/...`, which beats `resources/builtin/...`. For skills and agents the first file of a name wins; a command from a nearer source replaces the farther one.
+- Commands, skills, agents and squads: a workspace's `.agents/...` beats the user's `~/.agents/...`, which beats `resources/builtin/...`. For skills, agents and squads the first file of a name wins; a command from a nearer source replaces the farther one.
 - Instruction files: the user's enabled files first, then each workspace root's chain from the outermost ancestor down to the root; later files win.
 - Built-in files are read-only in the app. Never edit `resources/builtin`; copy one out to change it.
-- A prompt already built is a snapshot: an edited instruction file reaches the next conversation, or the current one through **Refresh prompt & tools**.
+- A prompt already built is a snapshot: an edited instruction file reaches the current conversation as a context update on the next turn.
 
 ## Commands
 
@@ -41,7 +42,7 @@ Use this reference before creating or repairing a customization. Copy a working 
 - The description is the trigger and the only text in the prompt, truncated to 160 characters. Say when to use the skill, not what it contains.
 - `disable-model-invocation: true` keeps it out of the catalog; `/name` still runs it.
 - The body is read on demand. Keep it focused and move bulk into `references/`, `scripts/` or `examples/` beside it.
-- A skill is also its `/name` command. A skill written now is invocable as `/name` after the next conversation or workspace switch; the model's own catalog is part of the prompt, so it discovers the skill on its own at the same point or after **Refresh prompt & tools**.
+- A skill is also its `/name` command. A skill written now is invocable as `/name` after the next conversation or workspace switch; the model's catalog is part of the prompt, so the current conversation discovers the skill on its next turn.
 
 ## Agents
 
@@ -51,6 +52,14 @@ Use this reference before creating or repairing a customization. Copy a working 
 - `skills`: `{ scope: inherit|isolated, names: [...] }`; `instructions: { scope: inherit|isolated }`. `isolated` makes this file the only source for that layer.
 - The body is the agent's prompt, at most 20,000 characters, and ranks with standing instructions.
 - The `id` survives a file rename; keep it stable so conversations keep pointing at the same agent.
+- Save or delete a global agent with `pilot_config` actions `agent.save` (`id`, `agent`) and `agent.delete` (`id`); `agent.list` lists global and built-in agents. There is no workspace action: write the file with the file tools.
+
+## Squads
+
+- Workspace `<root>/.agents/squads/*.md`; user `~/.agents/squads/*.md`; built-ins `resources/builtin/squads/`.
+- Frontmatter: `id` (`[A-Za-z0-9_-]{1,64}`), `name`, `description`, optional `leader` (an agent id), `members` (`{ agent, role }` entries), `peer_communication`, `max_wakeups`.
+- The body is the squad's coordination prompt, at most 20,000 characters.
+- Save or delete a global squad with `pilot_config` actions `squad.save` (`id`, `squad`) and `squad.delete` (`id`); `squad.list` lists global and built-in squads. There is no workspace action: write the file with the file tools.
 
 ## Instruction files
 

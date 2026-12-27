@@ -486,7 +486,7 @@ const captureCodespace = (
     label: `Codespace · ${connection.name || connection.codespace}`,
   })
 
-export type CodespaceHelperOptions = {
+type CodespaceHelperOptions = {
   connection: CodespaceConnection
   signal?: AbortSignal
 }

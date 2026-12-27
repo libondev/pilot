@@ -1,4 +1,3 @@
-import type { ChatUsageRow } from '../../shared/chat/chat-store.js'
 import type {
   ChatModelRef,
   ChatUsageEntry,
@@ -7,14 +6,34 @@ import type {
   ChatUsageRequest,
   ChatUsage,
   ChatUsageContext,
+  ChatUsageRow,
 } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
-import type { AssistantMessage, Tool } from '@earendil-works/pi-ai'
+import type { Api, AssistantMessage, Model, Tool } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { modelValueOf, promptTokensOf, usageCostOf } from '../../shared/chat/chat.js'
 import { zeroModelCost, type ModelCostRates } from '../../shared/providers/model-catalog.js'
 import { lookupCatalogModels } from './model-catalog.js'
+
+export const usageRequestOf = (
+  model: Model<Api>,
+  usage: AssistantMessage['usage'],
+): ChatUsageRequest | undefined => {
+  if (promptTokensOf(usage) === 0 && usage.totalTokens === 0) {
+    return undefined
+  }
+
+  return {
+    input: usage.input,
+    cacheRead: usage.cacheRead,
+    cacheWrite: usage.cacheWrite,
+    output: usage.output,
+    ...(usage.imageOutput !== undefined ? { imageOutput: usage.imageOutput } : {}),
+    model: { providerId: model.provider, modelId: model.id },
+    totalTokens: usage.totalTokens,
+  }
+}
 
 const usageOf = (message: AssistantMessage): ChatUsage => ({
   input: message.usage.input,
@@ -202,11 +221,18 @@ export const usageOverview = async (
     }
   }
 
+  const providersById = new Map(providers.map((provider) => [provider.id, provider] as const))
+
   await Promise.all(
     Array.from(missing, async ([key, model]) => {
+      const provider = providersById.get(model.providerId)
       const [entry] = await lookupCatalogModels({
         ids: [model.modelId],
-        hints: { providerId: model.providerId },
+        hints: {
+          providerId: model.providerId,
+          baseUrl: provider?.baseUrl,
+          protocol: provider?.protocol,
+        },
       })
       if (entry?.cost) {
         rates.set(key, entry.cost)
@@ -250,6 +276,7 @@ export const usageOverview = async (
     if (!sessions.has(row.id)) {
       sessions.set(row.id, {
         id: row.id,
+        ...(row.parentSessionId ? { parentSessionId: row.parentSessionId } : {}),
         containerId: row.containerId,
         title: row.title,
         archived: row.archived,

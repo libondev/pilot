@@ -25,9 +25,9 @@
     'Noto Sans CJK SC', 'Noto Sans SC', 'Source Han Sans SC', 'WenQuanYi Micro Hei',
     'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', Arial, sans-serif;
   --font-mono:
-    var(--font-user-mono, 'Berkeley Mono Variable'), 'Berkeley Mono', 'MonoLisa', 'Geist Mono',
-    'JetBrains Mono', 'Input Mono', 'Fira Code', Menlo, Consolas, 'Courier New', 'Mono CJK',
-    ui-monospace, monospace;
+    var(--font-user-mono, 'OpenMono Nerd'), 'Berkeley Mono Variable', 'Berkeley Mono', 'MonoLisa',
+    'Geist Mono', 'JetBrains Mono', 'Input Mono', 'Fira Code', Menlo, Consolas, 'Courier New',
+    'Mono CJK', ui-monospace, monospace;
 
   scrollbar-color: var(--color-gray-500) transparent;
   font-family: var(--font-sans);
@@ -51,12 +51,23 @@ pre,
   zoom: var(--app-zoom, 1);
 }
 
-.chat-fold[open] .sticky::before {
+.pxd-disclosure--trigger {
+  min-height: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-reply .pxd-disclosure[open] > .pxd-disclosure--trigger {
+  position: sticky;
+  top: calc(var(--spacing) * 2);
+  z-index: 1;
+}
+
+.chat-reply .pxd-disclosure[open] > .pxd-disclosure--trigger::before {
   content: '';
   position: absolute;
-  top: -0.5rem;
+  top: -0.45rem;
   left: -0.5rem;
-  width: 60rem;
+  width: calc(var(--container-max-width, 58rem) - 2rem);
   height: calc(100% + 0.75rem);
   z-index: -1;
   background-color: var(--color-background-100);

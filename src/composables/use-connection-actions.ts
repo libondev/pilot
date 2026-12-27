@@ -7,7 +7,7 @@ import { connectionDisplayName } from './use-connection-display.js'
 import { ensureConnection } from './use-connections.js'
 
 /** Whether a connection has a running reply or a live remote background process. */
-export const connectionHasActiveWork = async (connectionId: string): Promise<boolean> => {
+const connectionHasActiveWork = async (connectionId: string): Promise<boolean> => {
   const containerIds = new Set(
     chatContainers.value
       .filter((container) => container.roots.some((root) => root.connectionId === connectionId))

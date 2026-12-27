@@ -21,8 +21,13 @@ const agentOf = (id: string): Agent => {
 }
 
 describe('builtin agents', () => {
-  it('ships code mode and minimal under valid ids', () => {
-    expect(agents.map((entry) => entry.id).sort()).toEqual(['codemode', 'minimal'])
+  it('ships builtin agents under valid ids', () => {
+    expect(agents.map((entry) => entry.id).sort()).toEqual([
+      'codemode',
+      'explore',
+      'minimal',
+      'worker',
+    ])
 
     for (const entry of agents) {
       expect(isAgentId(entry.id)).toBe(true)
@@ -43,15 +48,15 @@ describe('builtin agents', () => {
       'ask_user',
       'bash',
       'codemode',
+      'delegate',
       'edit',
-      'explore',
       'find',
       'grep',
       'ls',
       'pilot_config',
+      'subagent',
       'todo_list',
       'web_search',
-      'worker',
       'write',
     ])
   })
@@ -64,5 +69,22 @@ describe('builtin agents', () => {
     // `isolated` makes the agent self-contained: no skill catalog unless it names some
     expect(profile.skillScope).toBe('isolated')
     expect(profile.skillNames).toEqual([])
+  })
+
+  it('ships explore as read-only with low effort and worker with file edits', () => {
+    const explore = agentOf('explore')
+    const worker = agentOf('worker')
+
+    expect(explore.effort).toBe('low')
+    expect(Object.keys(explore.profile.tools).sort()).toEqual(['find', 'grep', 'ls', 'read'])
+    expect(explore.profile.skillScope).toBe('isolated')
+    expect(Object.keys(worker.profile.tools).sort()).toEqual([
+      'edit',
+      'find',
+      'grep',
+      'ls',
+      'read',
+      'write',
+    ])
   })
 })

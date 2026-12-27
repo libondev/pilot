@@ -20,11 +20,6 @@ export const markSessionStarted = (sessionId: string) => {
   }
 }
 
-/** A cleared context reads as a fresh session: its `SessionStart` runs again. */
-export const resetSessionStart = (sessionId: string) => {
-  started.delete(sessionId)
-}
-
 export const setSessionHooks = (sessionId: string, entries: readonly Entry[]) => {
   sessions.set(
     sessionId,

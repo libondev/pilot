@@ -13,3 +13,14 @@ export const provideMarkdownStreaming = (streaming: Ref<boolean>) => {
 const notStreaming = shallowRef(false)
 
 export const useMarkdownStreaming = () => inject(MARKDOWN_STREAMING, notStreaming)
+
+const MARKDOWN_CONTAINER = Symbol.for('fe.markdown.container') as InjectionKey<
+  Ref<string | undefined>
+>
+
+/** The workspace Markdown file links and relative pictures resolve against. */
+export const provideMarkdownContainer = (containerId: Ref<string | undefined>) => {
+  provide(MARKDOWN_CONTAINER, containerId)
+}
+
+export const useMarkdownContainer = () => inject(MARKDOWN_CONTAINER, undefined)

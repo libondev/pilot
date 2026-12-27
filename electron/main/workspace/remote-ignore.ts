@@ -2,10 +2,9 @@ import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import ignore from 'ignore'
 import { posix } from 'node:path'
 import { stripBom } from '../../../shared/core/text-format.js'
-import { isMissingFsError } from './locations.js'
 import { workspaceBackend } from './registry.js'
 
-export type RemoteIgnoreRule = {
+type RemoteIgnoreRule = {
   base: string
   matcher: ReturnType<typeof ignore>
 }
@@ -67,10 +66,8 @@ export const createRemoteIgnoreLookup = (connectionId: ConnectionId, base: strin
       )
 
       rules = parseRemoteIgnoreRule(content.toString('utf8'), folder)
-    } catch (error) {
-      if (!isMissingFsError(error)) {
-        rules = null
-      }
+    } catch {
+      // missing or unreadable .gitignore
     }
 
     folders.set(folder, rules)

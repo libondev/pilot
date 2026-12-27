@@ -54,11 +54,14 @@ export const usePanes = () => {
 
   const browser = useBrowserPanel()
 
-  // Showing the panel always lands on the start page: the tabs are kept, the empty state is the start tab.
+  // The start page is the empty state, so it is only created when the panel has no tabs to show.
   const showRight = () => {
     right.collapsed.value = false
     fitAll()
-    panel.openStart()
+
+    if (!panel.tabs.value.length) {
+      panel.openStart()
+    }
   }
 
   const toggleRight = () => {

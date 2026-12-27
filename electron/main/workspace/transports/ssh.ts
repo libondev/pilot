@@ -30,12 +30,12 @@ type CaptureOptions = {
   secret?: string
 }
 
-export type SshFailure = {
+type SshFailure = {
   code: RpcErrorCode
   message: string
 }
 
-export const sshExecutable = (): string => {
+const sshExecutable = (): string => {
   const override = process.env.PILOT_SSH_BINARY?.trim()
 
   if (override) {
@@ -269,7 +269,7 @@ const secretOf = async (connection: SshConnection): Promise<string | undefined> 
   }
 }
 
-export type SshHelperOptions = {
+type SshHelperOptions = {
   connection: SshConnection
   signal?: AbortSignal
 }

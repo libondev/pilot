@@ -8,7 +8,7 @@ import {
   parseChatParts,
   parseChatUsageTotals,
   parseCompactionSegments,
-  replyCostOf,
+  replyCostPartsOf,
   replyPredatesCompaction,
   usageCostOf,
   type ChatMessage,
@@ -118,14 +118,14 @@ describe('usageCostOf', () => {
 })
 
 /** A tool's model call is billed, but at its own model's rates: the reply's own split stays intact. */
-describe('replyCostOf', () => {
+describe('replyCostPartsOf', () => {
   const chatRates = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }
   const imageRates = { input: 5, output: 50, cacheRead: 0, cacheWrite: 0 }
   const ratesOf = (model: { providerId: string }) =>
     model.providerId === 'images' ? imageRates : chatRates
 
   it('prices a tool call at the model it names', () => {
-    const cost = replyCostOf(
+    const parts = replyCostPartsOf(
       {
         input: 110,
         output: 50,
@@ -148,17 +148,46 @@ describe('replyCostOf', () => {
       ratesOf,
     )
 
-    expect(cost).toBeCloseTo((100 * 1 + 10 * 2 + 10 * 5 + 40 * 50) / 1_000_000)
+    expect(parts.conversation + parts.tools).toBeCloseTo(
+      (100 * 1 + 10 * 2 + 10 * 5 + 40 * 50) / 1_000_000,
+    )
   })
 
   it('reads rows written before calls carried a model as the reply model', () => {
-    const cost = replyCostOf(
+    const parts = replyCostPartsOf(
       { input: 100, output: 50, cacheRead: 0, cacheWrite: 0 },
       chatRates,
       ratesOf,
     )
 
-    expect(cost).toBeCloseTo((100 * 1 + 50 * 2) / 1_000_000)
+    expect(parts.conversation + parts.tools).toBeCloseTo((100 * 1 + 50 * 2) / 1_000_000)
+  })
+
+  it('splits the reply own cost from the calls its tools made', () => {
+    const parts = replyCostPartsOf(
+      {
+        input: 110,
+        output: 50,
+        cacheRead: 0,
+        cacheWrite: 0,
+        requests: [
+          { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 110 },
+          {
+            input: 10,
+            output: 40,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 50,
+            model: { providerId: 'images', modelId: 'drawer' },
+          },
+        ],
+      },
+      chatRates,
+      ratesOf,
+    )
+
+    expect(parts.conversation).toBeCloseTo((100 * 1 + 10 * 2) / 1_000_000)
+    expect(parts.tools).toBeCloseTo((10 * 5 + 40 * 50) / 1_000_000)
   })
 })
 
@@ -402,7 +431,7 @@ describe('history pages', () => {
   })
 
   it('counts folded tool output only by the text it shows, up to the raw ceiling', () => {
-    const toolHeavy = (seq: number, output = 240_000): ChatMessage => ({
+    const toolHeavy = (seq: number, output = 100_000): ChatMessage => ({
       ...message(seq, 'ok'),
       parts: [
         { id: `t${seq}`, type: 'text', text: 'ok' },
@@ -414,7 +443,7 @@ describe('history pages', () => {
     expect(pageOfMessages(few, 1000).messages.map((entry) => entry.seq)).toEqual([1, 2, 3, 4])
 
     const many = [1, 2, 3, 4, 5, 6, 7, 8].map((seq) => toolHeavy(seq))
-    const capped = pageOfMessages(many, 300_000, 1_000_000)
+    const capped = pageOfMessages(many, 300_000)
     expect(capped.messages.map((entry) => entry.seq)).toEqual([5, 6, 7, 8])
     expect(capped.hasEarlier).toBe(true)
   })
@@ -424,6 +453,7 @@ describe('history pages', () => {
       ...message(1, 'answer'),
       model: { providerId: 'p', modelId: 'm' },
       usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3 },
+      ttftMs: 850,
     })
 
     expect(entry).toMatchObject({
@@ -431,6 +461,7 @@ describe('history pages', () => {
       seq: 1,
       model: { providerId: 'p', modelId: 'm' },
       usage: { output: 2 },
+      ttftMs: 850,
     })
     expect('parts' in entry).toBe(false)
   })

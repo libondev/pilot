@@ -64,9 +64,34 @@ export const imageMimeTypeOf = (base64: string): string => {
 
 type InlineImage = { mimeType?: string; data: string }
 
-const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/
+/** Scans the payload once in place; a multi-megabyte picture is tested on every repeated chunk. */
+export const isBase64 = (value: string) => {
+  let end = value.length
 
-export const isBase64 = (value: string) => base64Pattern.test(value)
+  while (end > 0 && value.charCodeAt(end - 1) === 61) {
+    end -= 1
+  }
+
+  if (end === 0 || value.length - end > 2) {
+    return false
+  }
+
+  for (let at = 0; at < end; at += 1) {
+    const code = value.charCodeAt(at)
+    const alphabet =
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      (code >= 48 && code <= 57) ||
+      code === 43 ||
+      code === 47
+
+    if (!alphabet) {
+      return false
+    }
+  }
+
+  return true
+}
 
 /** Inline bytes in either shape a provider uses: a data URI, or bare base64 wrapped in whitespace. */
 export const inlineImageOf = (value: unknown): InlineImage | undefined => {

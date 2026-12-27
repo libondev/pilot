@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { dominantLineEnding, splitFrontmatter, stripBom, stripFrontmatter } from './text-format.js'
+import { dominantLineEnding, splitFrontmatter, stripBom } from './text-format.js'
 
 describe('stripBom', () => {
   it('drops one leading BOM and leaves the rest alone', () => {
@@ -45,6 +45,6 @@ describe('splitFrontmatter', () => {
   })
 
   it('reports an empty body for a block with nothing under it', () => {
-    expect(stripFrontmatter('---\nname: x\n---\n')).toBe('')
+    expect(splitFrontmatter('---\nname: x\n---\n').body).toBe('')
   })
 })

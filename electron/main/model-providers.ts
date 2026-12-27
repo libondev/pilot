@@ -63,6 +63,10 @@ const snapshot = (): ModelProvidersState => {
   return { providers: state.value, error: state.error }
 }
 
+/** Reads the in-memory provider store when registered, avoiding repeated disk parses. */
+export const cachedModelProviders = (): ModelProvider[] =>
+  store ? store.get().value : readModelProviders()
+
 /** Ids used by an orphaned secret must not be reused, or the new provider shows no key while a stale one exists. */
 const reservedIds = () => {
   try {
@@ -136,7 +140,9 @@ const saveProviderDraft = async (
           auth: draft.auth,
           models: draft.models,
           imageApi: draft.imageApi,
+          decisionApi: draft.decisionApi,
           headers: draft.headers,
+          website: draft.website,
           credentialId: storedCredentialId,
           disabled: draft.disabled === true ? true : undefined,
         }),
@@ -208,27 +214,82 @@ const testProviderById = async (id: string): Promise<ModelProviderTestResult> =>
     throw new AppError('models.provider.notFound', { id })
   }
 
-  // The probe is a chat request: a model without the chat role has no reply to test it with
-  const definition = provider.models.find((model) => modelHasRole(model, 'chat'))
+  // Prefer a chat probe; fall back to a classifier probe for decision-only providers.
+  const chatDefinition = provider.models.find((model) => modelHasRole(model, 'chat'))
+  const decisionDefinition = chatDefinition
+    ? undefined
+    : provider.models.find((model) => modelHasRole(model, 'decision'))
 
-  if (!definition) {
-    return { ok: false, message: 'This provider has no chat model to test.' }
+  if (!chatDefinition && !decisionDefinition) {
+    return { ok: false, message: 'This provider has no chat or decision model to test.' }
   }
 
   const models = createModelRuntime([{ ...provider, disabled: false }], (entry) =>
     entry.credentialId ? credentialStore.get(entry.credentialId) : undefined,
   )
-  const model = models.getModel(provider.id, definition.id)
-
-  if (!model) {
-    return { ok: false, message: 'This provider has no model to test.' }
-  }
-
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), probeTimeoutMs)
   const started = Date.now()
 
   try {
+    if (decisionDefinition) {
+      const classifier = models.getModelOfType('classifier', provider.id, decisionDefinition.id)
+
+      if (!classifier) {
+        return { ok: false, message: 'This provider has no model to test.' }
+      }
+
+      const result = await models.classify(
+        classifier,
+        {
+          state: { ping: true },
+          questions: {
+            ok: {
+              type: 'bool',
+              instructions: 'Answer true.',
+              criteria: { true: 'always', false: 'never' },
+            },
+          },
+        },
+        {
+          sessionId: randomUUID(),
+          signal: controller.signal,
+          fetch: providerFetch,
+          ...providerHeaderOverride(provider.headers),
+        },
+      )
+
+      if (controller.signal.aborted) {
+        return {
+          ok: false,
+          message: new AppError('provider.timeout', { seconds: probeTimeoutMs / 1000 }).message,
+        }
+      }
+
+      if (result.stopReason === 'error') {
+        return {
+          ok: false,
+          message: providerFailureText({
+            ...lastProviderFailure(controller.signal),
+            message: result.errorMessage ?? new AppError('provider.rejected').message,
+          }),
+        }
+      }
+
+      return {
+        ok: true,
+        model: decisionDefinition.name || decisionDefinition.id,
+        ms: Date.now() - started,
+      }
+    }
+
+    const definition = chatDefinition!
+    const model = models.getModel(provider.id, definition.id)
+
+    if (!model) {
+      return { ok: false, message: 'This provider has no model to test.' }
+    }
+
     const stream = models.streamSimple(
       atEndpointPreset(model),
       { messages: [{ role: 'user', content: probePrompt, timestamp: started }] },
@@ -394,7 +455,24 @@ export const registerModelProviders = () => {
     )
   })
 
-  ipcMain.handle(ipcChannels.models.lookup, (_event, value: unknown) =>
-    lookupCatalogModels(parseCatalogLookupRequest(value)),
-  )
+  ipcMain.handle(ipcChannels.models.lookup, (_event, value: unknown) => {
+    const request = parseCatalogLookupRequest(value)
+    const providerId = request.hints?.providerId?.trim()
+
+    if (providerId && (!request.hints?.baseUrl || !request.hints?.protocol)) {
+      const saved = models.get().value.find((entry) => entry.id === providerId)
+      if (saved) {
+        return lookupCatalogModels({
+          ...request,
+          hints: {
+            providerId,
+            baseUrl: request.hints?.baseUrl ?? saved.baseUrl,
+            protocol: request.hints?.protocol ?? saved.protocol,
+          },
+        })
+      }
+    }
+
+    return lookupCatalogModels(request)
+  })
 }

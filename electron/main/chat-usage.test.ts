@@ -276,3 +276,27 @@ it('splits a reply between its own model and the model a tool call used', async 
   })
   expect(byModel['image-model']?.cost).toBeCloseTo((100 * 10 + 20 * 20) / 1_000_000)
 })
+
+it('carries the parent link for a child session in the overview', async () => {
+  const overview = await usageOverview(
+    [
+      {
+        id: 'child',
+        parentSessionId: 'root',
+        containerId: 'default',
+        archived: false,
+        title: 'Child',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        usedAt: '2026-12-01T10:00:00.000Z',
+        model: { providerId: 'test', modelId: 'm' },
+        values: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0 },
+      },
+    ],
+    [],
+  )
+
+  expect(overview.sessions).toEqual([
+    expect.objectContaining({ id: 'child', parentSessionId: 'root' }),
+  ])
+})

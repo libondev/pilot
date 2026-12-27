@@ -10,6 +10,7 @@ import type {
   CaptureRequest,
   CaptureResult,
   FsDirEntry,
+  FsProbe,
   FsStat,
   ProcessExit,
   ProcessHandle,
@@ -28,7 +29,7 @@ const defaultReadMaxBytes = 8 * 1024 * 1024
 const readChunkBytes = 2 * 1024 * 1024
 const connectTimeoutMs = 30_000
 
-export type RemoteBackendOptions = {
+type RemoteBackendOptions = {
   connectionId: ConnectionId
   /** Starts the helper process on the remote host (launch script, stdio pipes). */
   connect: (options: { signal?: AbortSignal }) => Promise<HelperTransport>
@@ -91,15 +92,10 @@ export const createRemoteBackend = (options: RemoteBackendOptions): WorkspaceBac
   let connecting: Promise<HelperClient> | null = null
   let unsubscribeClient: (() => void) | null = null
   let disposed = false
-  const listeners = new Set<(state: ConnectionState) => void>()
 
   const setState = (next: ConnectionState) => {
     state = next
     options.onState?.(next)
-
-    for (const listener of listeners) {
-      listener(next)
-    }
   }
 
   const connectClient = async (signal?: AbortSignal): Promise<HelperClient> => {
@@ -236,6 +232,33 @@ export const createRemoteBackend = (options: RemoteBackendOptions): WorkspaceBac
       return { type: result.type, size: result.size, mode: result.mode, mtimeMs: result.mtimeMs }
     },
 
+    probe: async (locations) => {
+      if (!locations.length) {
+        return []
+      }
+
+      const paths = locations.map(pathOf)
+      const ready = await connectClient()
+      const result = await ready.request<{ entries?: FsProbe[] }>('fs.probe', { paths })
+      const entries = Array.isArray(result.entries) ? result.entries : []
+
+      return paths.map((path, index) => {
+        const entry = entries[index]
+
+        if (!entry || entry.exists !== true) {
+          return { path, exists: false }
+        }
+
+        return {
+          path,
+          exists: true,
+          ...(entry.type ? { type: entry.type } : {}),
+          ...(entry.size === undefined ? {} : { size: entry.size }),
+          ...(entry.mtimeMs === undefined ? {} : { mtimeMs: entry.mtimeMs }),
+        }
+      })
+    },
+
     exists: async (location) => {
       const path = pathOf(location)
       const ready = await connectClient()
@@ -348,12 +371,6 @@ export const createRemoteBackend = (options: RemoteBackendOptions): WorkspaceBac
       await ready.request('fs.rename', { from: fromPath, to: toPath })
     },
 
-    chmod: async (location, mode) => {
-      const path = pathOf(location)
-      const ready = await connectClient()
-      await ready.request('fs.chmod', { path, mode: mode & 0o7777 })
-    },
-
     realpath: async (location) => {
       const path = pathOf(location)
       const ready = await connectClient()
@@ -450,13 +467,6 @@ export const createRemoteBackend = (options: RemoteBackendOptions): WorkspaceBac
         return state
       }
     },
-    subscribe: (listener) => {
-      listeners.add(listener)
-
-      return () => {
-        listeners.delete(listener)
-      }
-    },
     dispose: async () => {
       if (disposed) {
         return
@@ -468,12 +478,7 @@ export const createRemoteBackend = (options: RemoteBackendOptions): WorkspaceBac
       unsubscribeClient = null
       const current = client
       client = null
-
-      if (current) {
-        const unsubscribe = current.onClose(() => undefined)
-        current.close()
-        unsubscribe()
-      }
+      current?.close()
 
       setState({ state: 'unavailable', reason: 'missing', message: 'Connection has been removed.' })
     },

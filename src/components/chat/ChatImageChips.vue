@@ -18,12 +18,12 @@ const open = (index: number) =>
 </script>
 
 <template>
-  <div class="flex flex-wrap gap-1 -ms-0.5 pbs-1">
+  <div class="flex flex-wrap gap-1 -ms-0.5 pbs-0.5">
     <button
       v-for="(part, index) in parts"
       :key="part.id"
       type="button"
-      class="inline-flex max-w-52 shadow-none self-focus-ring cursor-zoom-in items-center gap-1 rounded-sm border bg-background-100 px-1 py-0.5 text-xs text-foreground hover:bg-background-200"
+      class="inline-flex max-w-52 shadow-none self-focus-ring cursor-zoom-in items-center gap-1 rounded-md border bg-background-100 px-1 py-0.5 text-xs text-foreground hover:bg-background-200"
       @click="open(index)"
     >
       <ITablerPhoto class="size-3.5 shrink-0 text-foreground-secondary" />

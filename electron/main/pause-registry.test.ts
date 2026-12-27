@@ -115,4 +115,29 @@ describe('pause registry', () => {
     await expect(promise).rejects.toThrow('stopped')
     expect(pauseKindOf('s-abort')).toBeUndefined()
   })
+
+  it('tells the hooks as a pause opens and as it settles', async () => {
+    const asked: { requestId: string; callId?: string }[] = []
+    const settled: string[] = []
+    const pending = createPauseRegistry<Pause, string>('approval', () => ({ resolve: 'stopped' }), {
+      asked: (entry) => asked.push({ requestId: entry.requestId, callId: entry.callId }),
+      settled: (requestId) => settled.push(requestId),
+    })
+    const promise = pending.ask({
+      sessionId: 's-store',
+      pause: { text: 'hold' },
+      callId: 'call-1',
+      signal: undefined,
+      notify: () => undefined,
+    })
+
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.callId).toBe('call-1')
+
+    const requestId = pending.pauseOf('s-store')!.requestId
+
+    pending.answer(requestId, 'ok')
+    await expect(promise).resolves.toBe('ok')
+    expect(settled).toEqual([requestId])
+  })
 })

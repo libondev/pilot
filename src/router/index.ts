@@ -1,6 +1,5 @@
 import type { RouteRecordRaw } from 'vue-router'
 import { createRouter, createWebHashHistory } from 'vue-router'
-import { routes } from 'vue-router/auto-routes'
 import { defaultChatContainerId } from '../../shared/chat/chat.js'
 import { draftIdFor } from '../composables/chat/drafts.js'
 import { chatContainers } from '../composables/chat/state.js'
@@ -19,7 +18,24 @@ const homeRoute: RouteRecordRaw = {
   },
 }
 
+// Both pages stay chunks: the entry must paint the shell and sidebar before the conversation code
+// is parsed. main.ts starts the conversation chunk's load as soon as startup begins.
+const routes: RouteRecordRaw[] = [
+  homeRoute,
+  {
+    path: '/sessions/:id',
+    name: '/sessions/[id]',
+    component: () => import('../pages/sessions/[id].vue'),
+  },
+  {
+    path: '/settings',
+    name: '/settings',
+    component: () => import('../pages/settings.vue'),
+    meta: { sidebar: 'settings' },
+  },
+]
+
 export const router = createRouter({
   history: createWebHashHistory(),
-  routes: [homeRoute, ...routes],
+  routes,
 })

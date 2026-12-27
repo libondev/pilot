@@ -1,16 +1,12 @@
 import { Command } from 'commander'
 import process from 'node:process'
-import { registerHooksCommands } from './commands/hooks.js'
 import { registerSettingsCommands } from './commands/settings.js'
-import { registerSetupCommand } from './commands/setup.js'
 
 const program = new Command('pilot')
 
 program.description('Configure Pilot from the terminal')
 
 registerSettingsCommands(program)
-registerHooksCommands(program)
-registerSetupCommand(program)
 
 try {
   // Pass user args explicitly: commander otherwise reads process.versions.electron and keeps the

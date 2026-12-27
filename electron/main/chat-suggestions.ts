@@ -1,4 +1,4 @@
-import type { ChatSuggestion } from '../../shared/chat/chat.js'
+import type { ChatSuggestion, ChatUsageRequest } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { Api, Model, Models } from '@earendil-works/pi-ai'
 import { contentText } from '@earendil-works/pi-ai'
@@ -9,6 +9,7 @@ import {
   modelRetryOptions,
   providerHeaderOverride,
 } from '../../shared/providers/model-runtime.js'
+import { usageRequestOf } from './chat-usage.js'
 import { providerFetch } from './provider-fetch.js'
 
 // Three buttons still read as a suggestion row rather than a menu
@@ -103,12 +104,12 @@ export const suggestReplies = async (input: {
   models: Models
   model: Model<Api>
   provider: ModelProvider
-  sessionId: string
   signal?: AbortSignal
-}): Promise<ChatSuggestion[]> => {
+}): Promise<{ items: ChatSuggestion[]; requests: ChatUsageRequest[] }> => {
   const exchange = `User:\n${clipped(input.prompt)}\n\nAssistant:\n${clipped(input.answer)}`
 
   const { model: requestModel, reasoning } = lowestThinkingRequest(input.model)
+  const requests: ChatUsageRequest[] = []
 
   try {
     const final = await input.models.completeSimple(
@@ -127,9 +128,14 @@ export const suggestReplies = async (input: {
         ...providerHeaderOverride(input.provider.headers),
       },
     )
+    const usageRequest = usageRequestOf(input.model, final.usage)
 
-    return parse(contentText(final.content))
+    if (usageRequest) {
+      requests.push(usageRequest)
+    }
+
+    return { items: parse(contentText(final.content)), requests }
   } catch {
-    return []
+    return { items: [], requests }
   }
 }

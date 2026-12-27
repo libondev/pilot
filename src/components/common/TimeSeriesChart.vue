@@ -1,14 +1,21 @@
 <script setup lang="ts">
+import { useMutationObserver } from 'pxd/composables/use-mutation-observer'
+import { useResizeObserver } from 'pxd/composables/use-resize-observer'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { createColorResolver } from './css-color.js'
 
 interface ChartSeries {
   label: string
   color: string
   area?: boolean
   dashed?: boolean
+  /** `right` plots against a second y-axis on the right; the left one is the default. */
+  axis?: 'left' | 'right'
+  /** Formats this series' own value; falls back to `formatValue`. */
+  format?: (value: number) => string
 }
 
 const props = withDefaults(
@@ -28,25 +35,8 @@ const plotEl = shallowRef<HTMLDivElement>()
 const plot = shallowRef<uPlot>()
 const hovered = shallowRef<number | null>(null)
 
-const resolved = new Map<string, string>()
-
-const resolveColor = (color: string) => {
-  const cached = resolved.get(color)
-
-  if (cached) {
-    return cached
-  }
-
-  const probe = document.createElement('span')
-  probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none'
-  probe.style.color = color
-  ;(plotEl.value ?? document.body).append(probe)
-  const value = getComputedStyle(probe).color || color
-  probe.remove()
-  resolved.set(color, value)
-
-  return value
-}
+const colors = createColorResolver(() => plotEl.value)
+const resolveColor = colors.resolve
 
 const toAlpha = (color: string, alpha: number) => {
   const channels = color
@@ -79,25 +69,73 @@ const bucketOptions: Record<'month' | 'day' | 'time', Intl.DateTimeFormatOptions
   time: { hour: '2-digit', minute: '2-digit' },
 }
 
+/** The hovered point is named by its exact day, even when the axis ticks only show months. */
+const headerOptions: Record<'month' | 'day' | 'time', Intl.DateTimeFormatOptions> = {
+  month: { year: 'numeric', month: 'short', day: 'numeric' },
+  day: { year: 'numeric', month: 'short', day: 'numeric' },
+  time: { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' },
+}
+
 const formats = new Map<string, Intl.DateTimeFormat>()
 
-const timeFormat = (span: number) => {
+const formatterOf = (
+  span: number,
+  options: Record<'month' | 'day' | 'time', Intl.DateTimeFormatOptions>,
+  tag: string,
+) => {
   const bucket = bucketOf(span)
-  const key = `${locale.value}|${bucket}`
+  const key = `${locale.value}|${tag}|${bucket}`
   const cached = formats.get(key)
 
   if (cached) {
     return cached
   }
 
-  const format = new Intl.DateTimeFormat(locale.value, bucketOptions[bucket])
+  const format = new Intl.DateTimeFormat(locale.value, options[bucket])
   formats.set(key, format)
 
   return format
 }
 
-const formatTime = (seconds: number, span: number) => timeFormat(span).format(seconds * 1000)
+const formatTime = (seconds: number, span: number) =>
+  formatterOf(span, bucketOptions, 'axis').format(seconds * 1000)
+const formatHeaderTime = (seconds: number, span: number) =>
+  formatterOf(span, headerOptions, 'header').format(seconds * 1000)
 const formatValue = (value: number) => props.formatValue?.(value) ?? String(value)
+const formatOf = (item: ChartSeries) => item.format ?? formatValue
+
+// uPlot snaps the range past a 5% pad, so the top gridline can sit at twice the data maximum. A
+// label from the series' whole-value formatter would round 0.5 and 1.5 to $0.00 and $2.00; the
+// tick's increment decides how many decimals it needs before the series' own formatter runs.
+const decimalsOf = (step: number) => {
+  if (!Number.isFinite(step) || step <= 0) {
+    return 2
+  }
+
+  return Math.min(Math.max(Math.ceil(-Math.log10(step)), 0), 6)
+}
+
+const tickFormat =
+  (format: (value: number) => string) =>
+  (_self: uPlot, splits: number[], _axisIdx: number, _space: number, incr: number) => {
+    const decimals = decimalsOf(incr)
+
+    // The zero gridline anchors both axes, so it goes without a label or the two `0`s would sit
+    // side by side across the plot.
+    return splits.map((value) => {
+      const tick = Number(value.toFixed(decimals))
+
+      return tick === 0 ? null : format(tick)
+    })
+  }
+
+// One step of headroom above the data keeps the top gridline from sitting on the last point.
+const rangeWithHeadroom = (_self: uPlot, _min: number, max: number | null) => {
+  const top = max == null || max <= 0 ? 1 : max
+  const step = 10 ** Math.floor(Math.log10(top))
+
+  return [0, top + step] as [number, number]
+}
 
 const span = computed(() => {
   const xs = props.data[0]
@@ -120,6 +158,8 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
   const text = resolveColor('var(--color-foreground-secondary)')
   const grid = resolveColor('var(--color-border)')
   const font = canvasFont(11)
+  const rightSeries = props.series.find((item) => item.axis === 'right')
+  const formatRight = rightSeries ? formatOf(rightSeries) : formatValue
 
   const axes: uPlot.Axis[] = [
     {
@@ -143,9 +183,27 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
       space: 32,
       ticks: { show: false },
       grid: { stroke: grid, width: 1 },
-      values: (_self, splits) => splits.map((value) => formatValue(value)),
+      values: tickFormat(formatValue),
     },
   ]
+
+  if (rightSeries) {
+    axes.push({
+      scale: 'y2',
+      side: 1,
+      stroke: text,
+      font,
+      gap: 6,
+      space: 32,
+      ticks: { show: false },
+      grid: { show: false },
+      values: tickFormat(formatRight),
+    })
+  }
+
+  const dashed = props.series.map((item) => Boolean(item.dashed))
+  const pointSize = 9
+  const pointWidth = 2
 
   const series: uPlot.Series[] = [
     { label: 'time' },
@@ -154,9 +212,12 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
 
       return {
         label: item.label,
+        scale: item.axis === 'right' ? 'y2' : 'y',
         stroke: color,
         width: 1.5,
         dash: item.dashed ? [4, 4] : undefined,
+        // A dashed reference line (the average) carries no markers of its own.
+        ...(item.dashed ? { points: { show: false } } : {}),
         fill: item.area
           ? (self: uPlot) => {
               const gradient = self.ctx.createLinearGradient(
@@ -185,19 +246,43 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
       drag: { x: false, y: false },
       focus: { prox: -1 },
       points: {
-        size: 9,
-        width: 2,
+        size: pointSize,
+        width: pointWidth,
         stroke: 'var(--color-blue-900)',
         fill: '#fff',
+        // uPlot hides a series' hover marker only when `show` returns no element, which its typings omit.
+        show: ((_self: uPlot, seriesIdx: number) => {
+          if (dashed[seriesIdx - 1]) {
+            return null
+          }
+
+          const point = document.createElement('div')
+          point.style.width = `${pointSize}px`
+          point.style.height = `${pointSize}px`
+          point.style.marginLeft = `${-pointSize / 2}px`
+          point.style.marginTop = `${-pointSize / 2}px`
+          point.style.borderWidth = `${pointWidth}px`
+
+          return point
+        }) as unknown as () => HTMLElement,
       },
     },
     scales: {
       x: { time: true },
       y: props.zero
         ? {
-            range: (_self, _min, max) => [0, max == null || max <= 0 ? 1 : max * 1.05],
+            range: rangeWithHeadroom,
           }
         : {},
+      ...(rightSeries
+        ? {
+            y2: props.zero
+              ? {
+                  range: rangeWithHeadroom,
+                }
+              : {},
+          }
+        : {}),
     },
     axes,
     series,
@@ -234,7 +319,7 @@ const build = () => {
   }
 
   plot.value?.destroy()
-  resolved.clear()
+  colors.clear()
   hovered.value = null
   plot.value = new uPlot(buildOptions(width, height), props.data, el)
 }
@@ -250,22 +335,27 @@ const shown = computed(() => {
   const time = Number(xs[idx])
 
   return {
-    time: formatTime(time, span.value),
+    time: formatHeaderTime(time, span.value),
     rows: props.series.map((item, index) => {
       const value = props.data[index + 1]?.[idx]
 
       return {
         label: item.label,
         color: item.color,
-        value: typeof value === 'number' ? formatValue(value) : '—',
+        value: typeof value === 'number' ? formatOf(item)(value) : '—',
       }
     }),
   }
 })
 
 // pxd switches the palette through the root .dark class; the canvas keeps the colors it was built with.
-const themeObserver = new MutationObserver(() => build())
-const resizeObserver = new ResizeObserver(() => {
+useMutationObserver(
+  () => document.documentElement,
+  () => build(),
+  { attributeFilter: ['class'] },
+)
+
+useResizeObserver(plotEl, () => {
   const el = plotEl.value
   const current = plot.value
 
@@ -287,14 +377,10 @@ const resizeObserver = new ResizeObserver(() => {
 })
 
 onMounted(() => {
-  resizeObserver.observe(plotEl.value!)
-  themeObserver.observe(document.documentElement, { attributeFilter: ['class'] })
   build()
 })
 
 onBeforeUnmount(() => {
-  resizeObserver.disconnect()
-  themeObserver.disconnect()
   plot.value?.destroy()
 })
 
@@ -331,9 +417,9 @@ watch(locale, () => build())
       <span
         v-for="row in shown?.rows"
         :key="row.label"
-        class="inline-flex min-w-0 items-center gap-1.5"
+        class="inline-flex min-w-0 items-center gap-1 min-w-20 me-1"
       >
-        <span class="size-1.5 shrink-0 rounded-full" :style="{ background: row.color }" />
+        <span class="size-2 shrink-0 rounded-full" :style="{ background: row.color }" />
         <span class="truncate text-foreground-secondary">{{ row.label }}</span>
         <span class="font-medium tabular-nums">{{ row.value }}</span>
       </span>

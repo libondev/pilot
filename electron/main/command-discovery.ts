@@ -6,7 +6,7 @@ import type {
 } from '../../shared/commands/commands.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
 import type { ConnectionId } from '../../shared/workspace/connections.js'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, posix } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
@@ -20,11 +20,14 @@ import { builtinCommandsDir } from './builtin-assets.js'
 import { parseFrontmatter } from './frontmatter.js'
 import { markdownStem } from './markdown.js'
 import { enabledPathSources } from './path-sources.js'
+import { onPromptInputsInvalidated } from './prompt-invalidation.js'
 import { sourceChain } from './source-chain.js'
 import {
+  dirnameLocationPath,
   isMissingFsError,
   joinLocationPath,
   normalizeConnectionPath,
+  probeGateSignature,
   readLocationText,
 } from './workspace/locations.js'
 import { workspaceBackend } from './workspace/registry.js'
@@ -86,9 +89,12 @@ const parseTemplate = (
   }
 }
 
-const readTemplate = (filePath: string, scope: CommandScope): CommandTemplate | null => {
+const readTemplate = async (
+  filePath: string,
+  scope: CommandScope,
+): Promise<CommandTemplate | null> => {
   try {
-    return parseTemplate(filePath, readFileSync(filePath, 'utf-8'), scope)
+    return parseTemplate(filePath, await readFile(filePath, 'utf-8'), scope)
   } catch {
     return null
   }
@@ -96,17 +102,19 @@ const readTemplate = (filePath: string, scope: CommandScope): CommandTemplate | 
 
 const isMarkdown = (name: string) => name.toLowerCase().endsWith('.md')
 
-const walkSource = (
+const walkSource = async (
   dir: string,
   scope: CommandScope,
   namespace: string,
   into: Map<string, CommandTemplate>,
   depth: number,
+  gatePaths: Set<string>,
 ) => {
+  gatePaths.add(normalizeConnectionPath(localConnectionId, dir))
   let entries
 
   try {
-    entries = readdirSync(dir, { withFileTypes: true })
+    entries = await readdir(dir, { withFileTypes: true })
   } catch {
     return
   }
@@ -118,12 +126,13 @@ const walkSource = (
       // A folder deepens the namespace; dot folders and very deep nests are not commands anyone
       // went looking for
       if (!entry.name.startsWith('.') && depth < MAX_DEPTH) {
-        walkSource(
+        await walkSource(
           absolute,
           scope,
           namespace ? `${namespace}:${entry.name}` : entry.name,
           into,
           depth + 1,
+          gatePaths,
         )
       }
 
@@ -134,7 +143,8 @@ const walkSource = (
       continue
     }
 
-    const template = readTemplate(absolute, scope)
+    gatePaths.add(normalizeConnectionPath(localConnectionId, absolute))
+    const template = await readTemplate(absolute, scope)
 
     if (template) {
       // The namespace belongs to the name the user types, not just to the dedup key
@@ -146,10 +156,17 @@ const walkSource = (
 }
 
 /** A directory of commands (recursive), or a single one; anything unreadable contributes nothing. */
-const readSource = (path: string, scope: CommandScope, into: Map<string, CommandTemplate>) => {
+const readSource = async (
+  path: string,
+  scope: CommandScope,
+  into: Map<string, CommandTemplate>,
+  gatePaths: Set<string>,
+) => {
+  gatePaths.add(normalizeConnectionPath(localConnectionId, path))
+
   try {
-    if (statSync(path).isFile()) {
-      const template = isMarkdown(path) ? readTemplate(path, scope) : null
+    if ((await stat(path)).isFile()) {
+      const template = isMarkdown(path) ? await readTemplate(path, scope) : null
 
       if (template) {
         into.set(template.name, template)
@@ -161,7 +178,7 @@ const readSource = (path: string, scope: CommandScope, into: Map<string, Command
     return
   }
 
-  walkSource(path, scope, '', into, 0)
+  await walkSource(path, scope, '', into, 0, gatePaths)
 }
 
 const walkRemoteSource = async (
@@ -273,6 +290,32 @@ const readRemoteSource = async (
 
 const enabledCommandSources = () => enabledPathSources(settingsKeys.commands.files)
 
+type CommandCacheEntry = {
+  gate: string
+  gatePaths: Map<ConnectionId, Set<string>>
+  rows: CommandTemplate[]
+}
+
+const commandCache = new Map<string, CommandCacheEntry>()
+const commandCacheCap = 32
+
+onPromptInputsInvalidated(() => commandCache.clear())
+
+const addGatePath = (
+  byConnection: Map<ConnectionId, Set<string>>,
+  connectionId: ConnectionId,
+  path: string,
+) => {
+  let paths = byConnection.get(connectionId)
+
+  if (!paths) {
+    paths = new Set()
+    byConnection.set(connectionId, paths)
+  }
+
+  paths.add(normalizeConnectionPath(connectionId, path))
+}
+
 /**
  * Every `/` command the workspace chain offers, by name. A later source replaces an earlier one, so
  * the nearer file wins: a workspace's command beats the global one of the same name, and the primary
@@ -284,7 +327,6 @@ export const commandRows = async (
   // Injectable for tests; production always reads the real home
   home: string = homedir(),
 ): Promise<CommandTemplate[]> => {
-  const found = new Map<string, CommandTemplate>()
   const sources = sourceChain({
     winner: 'last',
     local: roots.map((root) => ({
@@ -295,22 +337,61 @@ export const commandRows = async (
     builtinDir: builtinCommandsDir(),
     imported: enabledCommandSources(),
   })
+  const cacheKey = JSON.stringify([
+    home,
+    sources.map((source) => [source.connectionId ?? '', source.path, source.layer]),
+  ])
+  const cached = commandCache.get(cacheKey)
+
+  if (cached && (await probeGateSignature(cached.gatePaths)) === cached.gate) {
+    return cached.rows
+  }
+
+  const found = new Map<string, CommandTemplate>()
+  const gatePaths = new Map<ConnectionId, Set<string>>()
 
   for (const source of sources) {
     const connectionId = source.connectionId ?? localConnectionId
+    addGatePath(gatePaths, connectionId, source.path)
 
     if (isLocalConnectionId(connectionId)) {
-      if (existsSync(source.path)) {
-        readSource(source.path, source.layer, found)
-      }
+      const localPaths = gatePaths.get(connectionId)!
+      await readSource(source.path, source.layer, found, localPaths)
     } else {
       for (const template of await readRemoteSource(connectionId, source.path, source.layer)) {
+        addGatePath(gatePaths, connectionId, template.path)
+        let current = dirnameLocationPath(connectionId, template.path)
+        const base = normalizeConnectionPath(connectionId, source.path)
+
+        while (current !== base && current.length >= base.length) {
+          addGatePath(gatePaths, connectionId, current)
+          const parent = dirnameLocationPath(connectionId, current)
+
+          if (parent === current) {
+            break
+          }
+
+          current = parent
+        }
+
         found.set(template.name, template)
       }
     }
   }
 
-  return [...found.values()].sort((left, right) => left.name.localeCompare(right.name))
+  const rows = [...found.values()].sort((left, right) => left.name.localeCompare(right.name))
+
+  if (commandCache.size >= commandCacheCap) {
+    commandCache.clear()
+  }
+
+  commandCache.set(cacheKey, {
+    gate: await probeGateSignature(gatePaths),
+    gatePaths,
+    rows,
+  })
+
+  return rows
 }
 
 /**
@@ -344,15 +425,17 @@ export const allCommandRows = async (
 }
 
 /** What the settings page shows per imported source: the commands it holds, or why it holds none. */
-export const inspectCommandSources = (paths: readonly string[]): CommandSourceInfo[] =>
-  paths.map((path) => {
-    const found = new Map<string, CommandTemplate>()
+export const inspectCommandSources = (paths: readonly string[]): Promise<CommandSourceInfo[]> =>
+  Promise.all(
+    paths.map(async (path) => {
+      const found = new Map<string, CommandTemplate>()
 
-    try {
-      readSource(path, 'imported', found)
+      try {
+        await readSource(path, 'imported', found, new Set())
 
-      return { path, names: [...found.keys()] }
-    } catch (error) {
-      return { path, names: [], error: messageOf(error) }
-    }
-  })
+        return { path, names: [...found.keys()] }
+      } catch (error) {
+        return { path, names: [], error: messageOf(error) }
+      }
+    }),
+  )

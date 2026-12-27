@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import PPopover from 'pxd/components/popover'
-import { computed, shallowRef } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { chatCatalog } from '../../composables/chat/catalog.js'
 import { useChatContext } from '../../composables/chat/use-chat-context.js'
+import { useSubagentUsage } from '../../composables/chat/use-subagent-usage.js'
+import { appSettings } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { usePanesContext } from '../../contexts/panes.js'
 
@@ -12,8 +14,11 @@ const { t, n } = useI18n()
 const { chat: activeChat } = useChatSessionContext()
 const { panel } = usePanesContext()
 
+const { rows: subagentRows } = useSubagentUsage(() => activeChat.value?.session.id)
+
 const {
   limit,
+  compactAtPercent,
   estimated,
   used,
   percent,
@@ -21,11 +26,20 @@ const {
   output,
   cachePercentText,
   cost,
+  subagentCost,
   loadCatalogCosts,
 } = useChatContext(
   () => activeChat.value?.session,
   () => chatCatalog.value.models,
+  () => appSettings.value.chatCompaction,
+  subagentRows,
 )
+
+watch(subagentRows, () => {
+  if (subagentRows.value.length) {
+    void loadCatalogCosts()
+  }
+})
 
 // Reads as used, so it matches the provider and drops again after a compaction.
 const contextText = computed(() => {
@@ -43,13 +57,19 @@ const contextText = computed(() => {
   return estimated.value ? t('chat.contextUsageEstimated', values) : t('chat.contextUsage', values)
 })
 
-// Keyed on percent used, like the arc: neutral until the window fills, red before it is full
-const contextGaugeColors = {
-  0: 'var(--color-gray-1000)',
-  70: 'var(--color-amber-600)',
-  80: 'var(--color-red-600)',
-  90: 'var(--color-red-900)',
-}
+// Neutral until the window fills, amber on the approach, red at the line where a run compacts
+const contextGaugeColors = computed(() => {
+  const trigger = compactAtPercent.value
+  const colors: Record<string, string> = { '0': 'var(--color-gray-1000)' }
+
+  if (trigger > 0) {
+    colors[String(Math.floor(trigger * 0.8))] = 'var(--color-amber-600)'
+    colors[String(Math.floor(trigger))] = 'var(--color-red-600)'
+    colors['95'] = 'var(--color-red-900)'
+  }
+
+  return colors
+})
 
 const data = computed(() =>
   [
@@ -99,6 +119,10 @@ const openDetails = () => {
 
       <div v-if="cost > 0" class="text-foreground-secondary">
         {{ t('chat.estimatedCost', { cost: n(cost, 'cost') }) }}
+      </div>
+
+      <div v-if="subagentCost > 0" class="text-foreground-secondary">
+        {{ t('chat.subagentCost', { cost: n(subagentCost, 'cost') }) }}
       </div>
 
       <div v-if="estimated" class="my-1 text-foreground-secondary">

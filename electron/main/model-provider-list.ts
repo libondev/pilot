@@ -1,17 +1,19 @@
-import type { ModelCostRates } from '../../shared/providers/model-catalog.js'
+import type { ModelCostRates, ModelModalities } from '../../shared/providers/model-catalog.js'
 import type {
   ModelListRequest,
   ModelProviderListResult,
   ModelProviderProtocol,
+  ModelRole,
   ProviderHeaders,
   RemoteModel,
 } from '../../shared/providers/model-provider-schema.js'
+import { mergeHeaders } from '@earendil-works/pi-ai'
 import { AppError } from '../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { thinkingDeclarationOf } from '../../shared/providers/default-thinking.js'
+import { catalogRolesOf } from '../../shared/providers/model-catalog.js'
 import { parseEndpoint, parseProviderHeaders } from '../../shared/providers/model-providers.js'
 import { providerFailureText } from '../../shared/providers/provider-failure.js'
-import { mergeProviderHeaders } from '../../shared/providers/provider-headers.js'
 import { logWarn } from './log.js'
 
 const listTimeoutMs = 10_000
@@ -97,10 +99,68 @@ const costOf = (value: Record<string, unknown>): ModelCostRates | undefined => {
   return undefined
 }
 
+const stringListOf = (value: unknown): string[] | undefined => {
+  if (!Array.isArray(value)) {
+    return undefined
+  }
+  const list = value
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => item.trim().toLowerCase())
+  return list.length > 0 ? [...new Set(list)] : undefined
+}
+
+const modalitiesOf = (source: Record<string, unknown>): ModelModalities | undefined => {
+  const direct = isRecord(source.modalities) ? source.modalities : undefined
+  const directIn = stringListOf(direct?.input)
+  const directOut = stringListOf(direct?.output)
+  if (directIn && directOut) {
+    return { input: directIn, output: directOut }
+  }
+
+  const arch = isRecord(source.architecture) ? source.architecture : undefined
+  const archIn = stringListOf(arch?.input_modalities)
+  const archOut = stringListOf(arch?.output_modalities)
+  if (archIn && archOut) {
+    return { input: archIn, output: archOut }
+  }
+
+  return undefined
+}
+
+const googleDecisionMethods = new Set(['decide', 'generatedecisions', 'classify'])
+
+const rolesOf = (
+  source: Record<string, unknown>,
+  modalities: ModelModalities | undefined,
+  protocol?: ModelProviderProtocol,
+): ModelRole[] | undefined => {
+  const declaredType =
+    typeof source.type === 'string' ? source.type.trim().toLowerCase() : undefined
+  const fromCatalogShape = catalogRolesOf({ type: declaredType, modalities })
+  if (fromCatalogShape) {
+    return fromCatalogShape
+  }
+
+  if (protocol === 'google-generative-ai') {
+    const methods = stringListOf(source.supportedGenerationMethods)
+    if (methods && !methods.includes('generatecontent')) {
+      if (methods.some((method) => googleDecisionMethods.has(method))) {
+        return ['decision']
+      }
+      if (methods.includes('predict')) {
+        return ['image']
+      }
+    }
+  }
+
+  return undefined
+}
+
 const entryOf = (
   id: string,
   name: string,
   source?: Record<string, unknown>,
+  protocol?: ModelProviderProtocol,
 ): RemoteModel | undefined => {
   const trimmed = id.trim()
   if (!trimmed) {
@@ -108,6 +168,8 @@ const entryOf = (
   }
   const label = name.trim()
   const cost = source ? costOf(source) : undefined
+  const modalities = source ? modalitiesOf(source) : undefined
+  const roles = source ? rolesOf(source, modalities, protocol) : undefined
   const routed = source && isRecord(source.top_provider) ? source.top_provider : undefined
   const declared = source && isRecord(source.limit) ? source.limit : undefined
   const contextWindow = source
@@ -131,6 +193,8 @@ const entryOf = (
     contextWindow,
     maxTokens,
     cost,
+    modalities,
+    roles,
     thinkingLevels: thinking?.levels.length ? thinking.levels : undefined,
     defaultThinkingLevel: thinking?.defaultLevel,
   }
@@ -142,7 +206,7 @@ const parseEntries = (list: readonly unknown[], protocol: ModelProviderProtocol)
     let model: RemoteModel | undefined
     if (protocol === 'anthropic-messages') {
       if (isRecord(item)) {
-        model = entryOf(textOf(item.id), textOf(item.display_name), item)
+        model = entryOf(textOf(item.id), textOf(item.display_name), item, protocol)
       }
     } else if (protocol === 'google-generative-ai') {
       if (isRecord(item)) {
@@ -150,15 +214,17 @@ const parseEntries = (list: readonly unknown[], protocol: ModelProviderProtocol)
           textOf(item.name).replace(/^models\//, '') || textOf(item.id),
           textOf(item.displayName),
           item,
+          protocol,
         )
       }
     } else if (typeof item === 'string') {
-      model = entryOf(item, '')
+      model = entryOf(item, '', undefined, protocol)
     } else if (isRecord(item)) {
       model = entryOf(
         textOf(item.id) || textOf(item.model) || textOf(item.name),
         textOf(item.name),
         item,
+        protocol,
       )
     }
     if (model) {
@@ -254,7 +320,11 @@ const listHeaders = (request: ModelListRequest, key: string | undefined): Provid
   } else if (key) {
     headers.Authorization = `Bearer ${key}`
   }
-  return mergeProviderHeaders(headers, request.headers)
+  const merged = mergeHeaders(headers, request.headers) ?? headers
+
+  return Object.fromEntries(
+    Object.entries(merged).filter((entry): entry is [string, string] => entry[1] !== null),
+  )
 }
 
 const detailOfBody = async (response: Response): Promise<string> => {

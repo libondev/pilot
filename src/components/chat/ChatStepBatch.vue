@@ -31,13 +31,7 @@ const title = computed(() => t('chat.steps.count', { count: props.parts.length }
 </script>
 
 <template>
-  <PDisclosure
-    class="chat-fold"
-    variant="simple"
-    :expand="false"
-    unmount
-    summary-class="min-h-5 max-w-full bg-background-100 sticky top-2 z-1"
-  >
+  <PDisclosure variant="simple" :expand="false" unmount>
     <template #header>
       <ITablerLoader
         v-if="running"
@@ -48,15 +42,8 @@ const title = computed(() => t('chat.steps.count', { count: props.parts.length }
       <span class="min-w-0 truncate">{{ title }}</span>
     </template>
 
-    <template #toggle="{ isOpen }">
-      <ITablerChevronRight
-        class="size-em shrink-0 motion-safe:transition-transform"
-        :class="{ 'rotate-90': isOpen }"
-      />
-    </template>
-
     <template #default>
-      <div class="min-w-0 flex flex-col gap-1 items-start pbs-2">
+      <div class="min-w-0 flex flex-col gap-1 items-start pbs-1">
         <slot />
       </div>
     </template>

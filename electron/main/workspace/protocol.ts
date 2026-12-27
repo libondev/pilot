@@ -8,7 +8,7 @@ import { messageOf } from '../../../shared/core/guards.js'
 export const remoteProtocolVersion = 1
 
 /** Keep in sync with helper/protocol.go. */
-export const remoteHelperVersion = '0.1.2'
+export const remoteHelperVersion = '0.2.0'
 
 export const maxFrameBytes = 8 * 1024 * 1024
 
@@ -56,13 +56,13 @@ export type RpcRequest = {
   params?: unknown
 }
 
-export type RpcSuccess = {
+type RpcSuccess = {
   id: number
   ok: true
   result?: unknown
 }
 
-export type RpcFailure = {
+type RpcFailure = {
   id: number
   ok: false
   error: { code: string; message: string }
@@ -70,12 +70,7 @@ export type RpcFailure = {
 
 export type RpcResponse = RpcSuccess | RpcFailure
 
-export type RpcEvent = {
-  event: string
-  params?: unknown
-}
-
-export type RemoteStatType = 'file' | 'dir' | 'symlink' | 'other'
+type RemoteStatType = 'file' | 'dir' | 'symlink' | 'other'
 
 export type RemoteStat = {
   type: RemoteStatType
@@ -129,14 +124,23 @@ export const encodeFrame = (message: unknown): Buffer => {
 /** Incremental parser: a chunk may end mid-frame or hold several frames. */
 export class FrameDecoder {
   private chunks: Buffer[] = []
+  /** Index of the first unconsumed chunk; advancing it costs nothing, unlike shift(). */
+  private head = 0
   private buffered = 0
+
+  private compact() {
+    if (this.head > 0 && (this.head >= 64 || this.head * 2 >= this.chunks.length)) {
+      this.chunks.splice(0, this.head)
+      this.head = 0
+    }
+  }
 
   private peek(count: number): Buffer | null {
     if (this.buffered < count) {
       return null
     }
 
-    const head = this.chunks[0]!
+    const head = this.chunks[this.head]!
 
     if (head.length >= count) {
       return head.subarray(0, count)
@@ -145,11 +149,8 @@ export class FrameDecoder {
     const parts: Buffer[] = []
     let remaining = count
 
-    for (const chunk of this.chunks) {
-      if (remaining <= 0) {
-        break
-      }
-
+    for (let at = this.head; at < this.chunks.length && remaining > 0; at += 1) {
+      const chunk = this.chunks[at]!
       const take = Math.min(chunk.length, remaining)
       parts.push(chunk.subarray(0, take))
       remaining -= take
@@ -160,15 +161,15 @@ export class FrameDecoder {
 
   private take(count: number): Buffer {
     this.buffered -= count
-    const head = this.chunks[0]!
+    const head = this.chunks[this.head]!
 
     if (head.length === count) {
-      this.chunks.shift()
+      this.head += 1
       return head
     }
 
     if (head.length > count) {
-      this.chunks[0] = head.subarray(count)
+      this.chunks[this.head] = head.subarray(count)
       return head.subarray(0, count)
     }
 
@@ -176,15 +177,15 @@ export class FrameDecoder {
     let remaining = count
 
     while (remaining > 0) {
-      const chunk = this.chunks[0]!
+      const chunk = this.chunks[this.head]!
       const take = Math.min(chunk.length, remaining)
       parts.push(chunk.subarray(0, take))
       remaining -= take
 
       if (take === chunk.length) {
-        this.chunks.shift()
+        this.head += 1
       } else {
-        this.chunks[0] = chunk.subarray(take)
+        this.chunks[this.head] = chunk.subarray(take)
       }
     }
 
@@ -226,20 +227,23 @@ export class FrameDecoder {
       }
     }
 
-    const head = this.chunks[0]
+    this.compact()
+
+    const head = this.chunks[this.head]
 
     // A tiny leftover view into a large consumed chunk would pin the whole backing buffer
     if (
-      this.chunks.length === 1 &&
+      this.chunks.length - this.head === 1 &&
       head &&
       head.buffer.byteLength > 64 * 1024 &&
       head.length * 2 < head.buffer.byteLength
     ) {
-      this.chunks[0] = Buffer.from(head)
+      this.chunks[this.head] = Buffer.from(head)
     }
 
-    if (!this.chunks.length) {
-      this.buffered = 0
+    if (this.buffered === 0 && this.head >= this.chunks.length) {
+      this.chunks.length = 0
+      this.head = 0
     }
 
     return messages

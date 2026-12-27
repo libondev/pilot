@@ -2,7 +2,7 @@ import type { ChatCompactionOutcome } from '../../shared/chat/chat.js'
 import type { ActionMessage, AppAction } from './types.js'
 import { busyBlocked, editingBlocked } from './guards.js'
 
-/** A compaction that worked needs no notice: the gauge already drops to the new estimate. */
+/** A compaction that worked left its marker in the transcript; only a non-outcome needs a notice. */
 const outcomeMessage = (outcome: ChatCompactionOutcome | 'failed' | null): ActionMessage | null => {
   switch (outcome) {
     case 'compacted':

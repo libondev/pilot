@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vite-plus/test'
 import {
+  catalogProviderHintOf,
+  catalogRolesOf,
   compileCatalog,
   isCatalogPayload,
   lookupCatalogEntry,
-  type PublishedCatalog,
 } from './model-catalog.js'
 
-const published: PublishedCatalog = {
+const published = {
   first: {
     api: 'https://first.test/v1',
     models: {
@@ -249,5 +250,101 @@ describe('compileCatalog', () => {
 
     // An existing bare entry keeps precedence over a prefixed copy.
     expect(lookupCatalogEntry(payload, 'gemini-2.5-pro')?.name).toBe('Gemini 2.5 Pro')
+  })
+
+  it('preserves model type, resolves first-party hosts/protocols and ignores custom hint', () => {
+    const payload = compileCatalog({
+      openrouter: {
+        api: 'https://openrouter.ai/api/v1',
+        models: {
+          'other/gemini-decision-2': {
+            name: 'Other Decision',
+            type: 'decision',
+            limit: { context: 32_000, output: 0 },
+            cost: { input: 9, output: 0 },
+          },
+          'google/gemini-decision-2': {
+            name: 'Gemini Decision 2',
+            type: 'decision',
+            limit: { context: 262_144, output: 0 },
+            cost: { input: 0.1, output: 0 },
+            modalities: { input: ['text', 'image'], output: ['text'] },
+            reasoning: false,
+          },
+          'google/imagen-4': {
+            name: 'Imagen 4',
+            type: 'image',
+            limit: { context: 0, output: 0 },
+            modalities: { input: ['text'], output: ['image'] },
+          },
+        },
+      },
+    })!
+
+    // Google has no `api` field in models.dev, yet baseUrl host and protocol still map to `google`.
+    const viaHost = lookupCatalogEntry(payload, 'gemini-decision-2', {
+      providerId: 'custom',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    })
+    expect(viaHost).toEqual({
+      name: 'Gemini Decision 2',
+      context: 262_144,
+      cost: { input: 0.1, output: 0, cacheRead: 0, cacheWrite: 0 },
+      modalities: { input: ['text', 'image'], output: ['text'] },
+      thinkingLevels: [],
+      type: 'decision',
+    })
+
+    // Custom proxy speaking google-generative-ai resolves via protocol too.
+    expect(
+      lookupCatalogEntry(payload, 'gemini-decision-2-preview', {
+        providerId: 'my-proxy',
+        baseUrl: 'https://proxy.example.com/v1beta',
+        protocol: 'google-generative-ai',
+      })?.name,
+    ).toBe('Gemini Decision 2')
+
+    // First-party vendor wins unprefixed tail collisions even without hints.
+    expect(lookupCatalogEntry(payload, 'gemini-decision-2')?.name).toBe('Gemini Decision 2')
+
+    // Pricing modifiers like `:free` are never stripped into paid base models.
+    expect(lookupCatalogEntry(payload, 'gemini-decision-2:free')).toBeUndefined()
+
+    expect(catalogRolesOf(viaHost!)).toEqual(['decision'])
+    expect(catalogRolesOf(lookupCatalogEntry(payload, 'imagen-4')!)).toEqual(['image'])
+    expect(
+      catalogRolesOf({
+        type: 'image',
+        modalities: { input: ['text', 'image'], output: ['text', 'image'] },
+      }),
+    ).toEqual(['chat', 'image'])
+    expect(catalogRolesOf({ modalities: { input: ['text'], output: ['text'] } })).toBeUndefined()
+  })
+
+  it('derives catalog provider hints from preset, baseUrl, protocol, or saved provider id', () => {
+    expect(catalogProviderHintOf({ presetId: 'mimo' })).toBe('xiaomi-token-plan-cn')
+    expect(
+      catalogProviderHintOf({
+        presetId: 'custom',
+        providerId: 'google-gemini',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        protocol: 'google-generative-ai',
+      }),
+    ).toBe('google')
+    expect(
+      catalogProviderHintOf({
+        presetId: 'custom',
+        baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+        protocol: 'openai-completions',
+      }),
+    ).toBe('opencode-go')
+    expect(
+      catalogProviderHintOf({
+        presetId: 'custom',
+        baseUrl: 'https://relay.example.com/v1',
+        protocol: 'anthropic-messages',
+      }),
+    ).toBe('anthropic')
+    expect(catalogProviderHintOf({ presetId: 'custom', providerId: 'custom' })).toBeUndefined()
   })
 })

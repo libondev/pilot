@@ -1,10 +1,6 @@
-import type { BashToolOptions } from '@earendil-works/pi-coding-agent'
-import {
-  getShellConfig,
-  SHELL_COMMAND_ENV_VAR,
-  type ShellConfig,
-} from '@earendil-works/pi-coding-agent'
+import type { BashToolOptions, ShellConfig } from '@earendil-works/pi-coding-agent'
 import { isWindows } from '../../../shared/platform.js'
+import { getShellConfig, SHELL_COMMAND_ENV_VAR } from '../pi-sdk.js'
 import { withSystemProxy } from './proxy-env.js'
 
 /**
@@ -45,8 +41,6 @@ export const bashToolOptions = (env: () => Record<string, string>): BashToolOpti
   const withCodePage = config !== null && config.commandTransport !== 'stdin'
 
   return {
-    // Otherwise pi probes the disk and PATH again for every command
-    ...(config ? { shellPath: config.shell } : {}),
     ...(withCodePage ? { commandPrefix: codePagePrefix } : {}),
     spawnHook: (ctx) => ({
       ...ctx,
@@ -55,7 +49,14 @@ export const bashToolOptions = (env: () => Record<string, string>): BashToolOpti
   }
 }
 
-export type BashSpawn = {
+/** The shell path when Windows bash runs commands through Cygwin (Git Bash, MSYS2, Cygwin). */
+export const windowsBashShellPath = (): string | null => {
+  const config = shellConfig()
+
+  return config && (config.commandTransport ?? 'argv') === 'env' ? config.shell : null
+}
+
+type BashSpawn = {
   shell: string
   args: string[]
   env: NodeJS.ProcessEnv

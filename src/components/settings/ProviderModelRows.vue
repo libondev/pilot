@@ -2,6 +2,7 @@
 import type { ChatThinkingLevel } from '../../../shared/chat/chat.js'
 import type {
   ModelDefinition,
+  ModelProviderProtocol,
   ModelRole,
   RemoteModel,
   ThinkingLevelAliases,
@@ -13,12 +14,19 @@ import {
   isChatThinkingLevel,
   modelThinkingLevels,
 } from '../../../shared/chat/chat.js'
-import { zeroModelCost, type ModelCostRates } from '../../../shared/providers/model-catalog.js'
+import {
+  catalogRolesOf,
+  zeroModelCost,
+  type ModelCatalogEntry,
+  type ModelCostRates,
+} from '../../../shared/providers/model-catalog.js'
 import {
   isModelRole,
+  modelHasRole,
   modelRoles,
   modelRolesOf,
-  modelUsesTokenLimits,
+  modelUsesContextWindow,
+  modelUsesMaxTokens,
 } from '../../../shared/providers/model-provider-schema.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { fallbackModelLimits, lookupModelMeta } from '../../settings/model-limits.js'
@@ -26,8 +34,9 @@ import { humanizeModelId } from '../../settings/model-names.js'
 import { emptyModel } from '../../settings/provider-drafts.js'
 
 const props = defineProps<{
-  providerId: string
+  providerId?: string
   baseUrl: string
+  protocol: ModelProviderProtocol
   remoteModels: RemoteModel[]
   remoteLoading: boolean
 }>()
@@ -93,46 +102,74 @@ const toggleIn = <T>(set: Set<T>, value: T) => {
   }
 }
 
-/** The id decides limits, price and modalities, so a fill only completes what the row is missing. */
-const fillFromCatalog = async (model: ModelDefinition) => {
-  const id = model.id.trim()
+type CatalogField =
+  | 'modalities'
+  | 'roles'
+  | 'contextWindow'
+  | 'maxTokens'
+  | 'thinkingLevels'
+  | 'cost'
 
-  if (!id) {
+// Tracks fields filled with fallbacks after a catalog miss/timeout so a later refresh can complete
+// them without overwriting values supplied by the remote listing or edited by the user.
+const pendingCatalog = new WeakMap<ModelDefinition, Set<CatalogField>>()
+
+const markEdited = (model: ModelDefinition, field: CatalogField) => {
+  const pending = pendingCatalog.get(model)
+  if (!pending) {
     return
   }
-
-  const meta = await lookupModelMeta(
-    id,
-    { providerId: props.providerId, baseUrl: props.baseUrl },
-    { refreshOnMiss: true },
-  )
-
-  // The id may have moved on — or the user may have typed a value — while the catalog loaded.
-  if (model.id.trim() !== id) {
-    return
+  pending.delete(field)
+  if (pending.size === 0) {
+    pendingCatalog.delete(model)
   }
+}
 
-  if (isNil(model.modalities)) {
-    model.modalities = meta?.modalities
-  }
+const lookupHints = () => ({
+  providerId: props.providerId,
+  baseUrl: props.baseUrl,
+  protocol: props.protocol,
+})
 
-  if (meta?.modalities?.output.includes('image')) {
-    addRole(model, 'image')
-  }
-
-  if (modelUsesTokenLimits(model)) {
-    if (isNil(model.contextWindow)) {
-      model.contextWindow = meta?.context ?? fallbackModelLimits.contextWindow
-    }
-
-    if (isNil(model.maxTokens)) {
-      model.maxTokens = meta?.output ?? fallbackModelLimits.maxTokens
+const applyCatalogMeta = (
+  model: ModelDefinition,
+  meta: ModelCatalogEntry,
+  fillable: ReadonlySet<CatalogField>,
+) => {
+  if (fillable.has('modalities') && meta.modalities) {
+    model.modalities = {
+      input: [...meta.modalities.input],
+      output: [...meta.modalities.output],
     }
   }
 
-  // Remote `/models` wins when present; otherwise use models.dev thinking options, else defaults.
-  if (isNil(model.thinkingLevels)) {
-    const levels = meta?.thinkingLevels ?? defaultModelThinkingLevels
+  if (fillable.has('roles')) {
+    const roles = catalogRolesOf(meta)
+    if (roles) {
+      storeRoles(model, roles)
+    }
+  }
+
+  if (modelUsesContextWindow(model)) {
+    if (fillable.has('contextWindow')) {
+      model.contextWindow = meta.context ?? fallbackModelLimits.contextWindow
+    }
+  } else {
+    model.contextWindow = undefined
+  }
+
+  if (modelUsesMaxTokens(model)) {
+    if (fillable.has('maxTokens')) {
+      model.maxTokens = meta.output ?? fallbackModelLimits.maxTokens
+    }
+  } else {
+    model.maxTokens = undefined
+  }
+
+  // Remote `/models` wins when present; otherwise use models.dev thinking options, else chat defaults.
+  if (fillable.has('thinkingLevels')) {
+    const levels =
+      meta.thinkingLevels ?? (modelHasRole(model, 'chat') ? defaultModelThinkingLevels : [])
 
     model.thinkingLevels = levels.length > 0 ? [...levels] : undefined
 
@@ -141,8 +178,75 @@ const fillFromCatalog = async (model: ModelDefinition) => {
     }
   }
 
-  if (isNil(model.cost) && meta?.cost) {
+  if (fillable.has('cost') && meta.cost) {
     model.cost = { ...meta.cost }
+  }
+}
+
+const fillableFieldsOf = (model: ModelDefinition, hasRemoteRoles: boolean): Set<CatalogField> => {
+  const fields = new Set<CatalogField>()
+  if (isNil(model.modalities)) {
+    fields.add('modalities')
+  }
+  if (!hasRemoteRoles && isNil(model.roles)) {
+    fields.add('roles')
+  }
+  if (isNil(model.contextWindow)) {
+    fields.add('contextWindow')
+  }
+  if (isNil(model.maxTokens)) {
+    fields.add('maxTokens')
+  }
+  if (isNil(model.thinkingLevels)) {
+    fields.add('thinkingLevels')
+  }
+  if (isNil(model.cost)) {
+    fields.add('cost')
+  }
+  return fields
+}
+
+/** The id decides limits, price and modalities, so a fill only completes what the row is missing. */
+const fillFromCatalog = async (model: ModelDefinition, hasRemoteRoles: boolean) => {
+  const id = model.id.trim()
+
+  if (!id) {
+    return
+  }
+
+  const meta = await lookupModelMeta(id, lookupHints(), { refreshOnMiss: true })
+
+  // The id may have moved on — or the user may have typed a value — while the catalog loaded.
+  if (model.id.trim() !== id) {
+    return
+  }
+
+  const fillable = fillableFieldsOf(model, hasRemoteRoles)
+
+  if (meta) {
+    pendingCatalog.delete(model)
+
+    const currentName = model.name?.trim() ?? ''
+    if (meta.name && (!currentName || currentName === id || currentName === humanizeModelId(id))) {
+      model.name = meta.name
+    }
+
+    applyCatalogMeta(model, meta, fillable)
+    return
+  }
+
+  if (fillable.size > 0) {
+    pendingCatalog.set(model, fillable)
+  }
+
+  if (modelUsesContextWindow(model) && fillable.has('contextWindow')) {
+    model.contextWindow = fallbackModelLimits.contextWindow
+  }
+  if (modelUsesMaxTokens(model) && fillable.has('maxTokens')) {
+    model.maxTokens = fallbackModelLimits.maxTokens
+  }
+  if (fillable.has('thinkingLevels')) {
+    model.thinkingLevels = modelHasRole(model, 'chat') ? [...defaultModelThinkingLevels] : undefined
   }
 }
 
@@ -175,18 +279,30 @@ const fillModelName = (model: ModelDefinition) => {
 }
 
 /** Applies whatever the listing declares for this id; absent fields are left for the catalog. */
-const applyRemoteModel = (model: ModelDefinition, id: string) => {
+const applyRemoteModel = (model: ModelDefinition, id: string): boolean => {
   const remote = remoteById.value.get(id)
+
+  if (remote?.modalities) {
+    model.modalities = {
+      input: [...remote.modalities.input],
+      output: [...remote.modalities.output],
+    }
+  }
+
+  const hasRemoteRoles = Boolean(remote?.roles?.length)
+  if (hasRemoteRoles) {
+    storeRoles(model, remote!.roles!)
+  }
 
   if (remote?.cost) {
     model.cost = { ...remote.cost }
   }
 
-  if (!isNil(remote?.contextWindow)) {
+  if (!isNil(remote?.contextWindow) && modelUsesContextWindow(model)) {
     model.contextWindow = remote.contextWindow
   }
 
-  if (!isNil(remote?.maxTokens)) {
+  if (!isNil(remote?.maxTokens) && modelUsesMaxTokens(model)) {
     model.maxTokens = remote.maxTokens
   }
 
@@ -196,6 +312,8 @@ const applyRemoteModel = (model: ModelDefinition, id: string) => {
   }
 
   model.defaultThinkingLevel = remote?.defaultThinkingLevel
+
+  return hasRemoteRoles
 }
 
 // A fetch only names rows still standing at the readable fallback; saved parameters are untouched.
@@ -218,6 +336,7 @@ const setModelId = (model: ModelDefinition, value: unknown) => {
   }
 
   model.id = next
+  pendingCatalog.delete(model)
 
   // The id decides these, so a switch drops everything that described the previous model.
   model.name = nameOf(next.trim())
@@ -230,10 +349,10 @@ const setModelId = (model: ModelDefinition, value: unknown) => {
   model.thinkingLevelAliases = undefined
   model.defaultThinkingLevel = undefined
 
-  applyRemoteModel(model, next.trim())
+  const hasRemoteRoles = applyRemoteModel(model, next.trim())
 
   if (model.id.trim()) {
-    enqueuePrefill(() => fillFromCatalog(model))
+    enqueuePrefill(() => fillFromCatalog(model, hasRemoteRoles))
   } else {
     model.thinkingLevels = [...defaultModelThinkingLevels]
   }
@@ -250,10 +369,7 @@ const fillCost = async (model: ModelDefinition) => {
     return
   }
 
-  const meta = await lookupModelMeta(id, {
-    providerId: props.providerId,
-    baseUrl: props.baseUrl,
-  })
+  const meta = await lookupModelMeta(id, lookupHints())
 
   if (model.id.trim() !== id || !isNil(model.cost) || !meta?.cost) {
     return
@@ -273,12 +389,14 @@ const prefillCosts = () => {
 let active = true
 const backfilling = new WeakSet<ModelDefinition>()
 
-/** Fills prices left unknown by a lookup that timed out before the on-miss refresh completed. */
-const backfillCosts = async () => {
-  const providerId = props.providerId
-  const baseUrl = props.baseUrl
+/** Completes rows whose initial lookup missed/timed out before an on-miss refresh landed. */
+const backfillFromCatalog = async () => {
+  const hints = lookupHints()
   const pending = models.value.filter(
-    (model) => model.id.trim() && isNil(model.cost) && !backfilling.has(model),
+    (model) =>
+      model.id.trim() &&
+      (pendingCatalog.has(model) || isNil(model.cost)) &&
+      !backfilling.has(model),
   )
 
   await Promise.all(
@@ -287,23 +405,29 @@ const backfillCosts = async () => {
       backfilling.add(model)
 
       try {
-        const meta = await lookupModelMeta(id, { providerId, baseUrl })
+        const meta = await lookupModelMeta(id, hints)
 
-        if (!active || !meta?.cost) {
+        if (!active || !meta) {
           return
         }
 
         if (
-          props.providerId !== providerId ||
-          props.baseUrl !== baseUrl ||
+          props.providerId !== hints.providerId ||
+          props.baseUrl !== hints.baseUrl ||
+          props.protocol !== hints.protocol ||
           !models.value.includes(model) ||
-          model.id.trim() !== id ||
-          !isNil(model.cost)
+          model.id.trim() !== id
         ) {
           return
         }
 
-        model.cost = { ...meta.cost }
+        const pendingFields = pendingCatalog.get(model)
+        if (pendingFields) {
+          pendingCatalog.delete(model)
+          applyCatalogMeta(model, meta, pendingFields)
+        } else if (isNil(model.cost) && meta.cost) {
+          model.cost = { ...meta.cost }
+        }
       } finally {
         backfilling.delete(model)
       }
@@ -312,7 +436,7 @@ const backfillCosts = async () => {
 }
 
 const releaseCatalog = api?.models.onCatalogUpdated(() => {
-  void backfillCosts()
+  void backfillFromCatalog()
 })
 
 onBeforeUnmount(() => {
@@ -346,6 +470,7 @@ const setThinkingLevels = (model: ModelDefinition, value: unknown) => {
   const checked = Array.isArray(value) ? value.filter(isChatThinkingLevel) : []
   const levels = modelThinkingLevels.filter((level) => checked.includes(level))
 
+  markEdited(model, 'thinkingLevels')
   model.thinkingLevels = levels.length > 0 ? levels : undefined
   model.thinkingLevelAliases = keptAliases(model.thinkingLevelAliases, levels)
 
@@ -407,6 +532,7 @@ const setLimit = (
 ) => {
   const number = finiteNumber(value)
 
+  markEdited(model, field)
   model[field] = number === undefined ? undefined : Math.max(1, Math.floor(number))
 }
 
@@ -428,6 +554,7 @@ const setCost = (
   field: keyof ModelCostRates,
   value: number | null | undefined,
 ) => {
+  markEdited(model, 'cost')
   model.cost = {
     ...(model.cost ?? zeroModelCost),
     [field]: Math.max(0, finiteNumber(value) ?? 0),
@@ -446,14 +573,6 @@ const storeRoles = (model: ModelDefinition, roles: readonly ModelRole[]) => {
   const ordered = modelRoles.filter((role) => roles.includes(role))
 
   model.roles = ordered.some((role) => role !== 'chat') ? ordered : undefined
-}
-
-const addRole = (model: ModelDefinition, role: ModelRole) => {
-  const roles = modelRolesOf(model)
-
-  if (!roles.includes(role)) {
-    storeRoles(model, [...roles, role])
-  }
 }
 
 const roleLabelKeys: Record<ModelRole, string> = {
@@ -482,6 +601,7 @@ const setRoles = (model: ModelDefinition, value: unknown) => {
     : []
 
   if (selected.length > 0) {
+    markEdited(model, 'roles')
     storeRoles(model, selected)
   }
 }
@@ -510,7 +630,7 @@ const setRoles = (model: ModelDefinition, value: unknown) => {
       </div>
     </div>
 
-    <div v-for="(model, index) in models" :key="index" class="space-y-1 mbs-1">
+    <div v-for="(model, index) in models" :key="index" class="not-last:mbe-2 mbs-1">
       <div class="flex items-center gap-2">
         <PButton
           icon-only
@@ -565,10 +685,10 @@ const setRoles = (model: ModelDefinition, value: unknown) => {
           label-class="text-xs text-foreground-secondary"
         >
           <PInputNumber
-            :model-value="modelUsesTokenLimits(model) ? model.contextWindow : undefined"
+            :model-value="modelUsesContextWindow(model) ? model.contextWindow : undefined"
             :min="1"
             :controls="false"
-            :disabled="!modelUsesTokenLimits(model)"
+            :disabled="!modelUsesContextWindow(model)"
             thousands
             align="left"
             @update:model-value="setLimit(model, 'contextWindow', $event)"
@@ -580,10 +700,10 @@ const setRoles = (model: ModelDefinition, value: unknown) => {
           label-class="text-xs text-foreground-secondary"
         >
           <PInputNumber
-            :model-value="modelUsesTokenLimits(model) ? model.maxTokens : undefined"
+            :model-value="modelUsesMaxTokens(model) ? model.maxTokens : undefined"
             :min="1"
             :controls="false"
-            :disabled="!modelUsesTokenLimits(model)"
+            :disabled="!modelUsesMaxTokens(model)"
             thousands
             align="left"
             @update:model-value="setLimit(model, 'maxTokens', $event)"

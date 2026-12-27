@@ -35,7 +35,8 @@ const merge = computed<Extension>(() =>
 </template>
 
 <style>
-.file-diff .cm-changedLine {
+.file-diff .pxd-editor .cm-line.cm-changedLine {
+  border-left-color: var(--color-green-900);
   background-color: color-mix(in lab, var(--color-green-900) 20%, transparent) !important;
 }
 
@@ -45,7 +46,8 @@ const merge = computed<Extension>(() =>
 }
 
 .file-diff .cm-deletedChunk {
-  padding: 0 12px;
+  padding: 0 12px 0 9px;
+  border-left: 3px solid var(--color-red-900);
   background-color: color-mix(in lab, var(--color-red-900) 20%, transparent) !important;
 }
 

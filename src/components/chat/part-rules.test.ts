@@ -1,7 +1,20 @@
-import type { ChatPart, ChatPicture, ChatSource } from '../../../shared/chat/chat.js'
+import type {
+  ChatApprovalPause,
+  ChatPart,
+  ChatPicture,
+  ChatSource,
+} from '../../../shared/chat/chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import { generateImageName } from '../../../shared/tools/generate-image.js'
-import { groupParts, mediaImagesOf, mediaOf, skillNameOf, sourcesOfParts } from './part-rules.js'
+import {
+  groupParts,
+  heldForApproval,
+  mediaImagesOf,
+  mediaOf,
+  skillNameOf,
+  sourcesOfParts,
+  splitReplySegments,
+} from './part-rules.js'
 
 const source = (url: string): ChatSource => ({ title: url, url })
 
@@ -47,6 +60,39 @@ describe('sourcesOfParts', () => {
 })
 
 describe('groupParts', () => {
+  it('keeps the reply chunks around a steered prompt in order, marking the tail', () => {
+    const prompt: ChatPart = { id: 'steer-1', type: 'prompt', text: 'change course' }
+    const segments = splitReplySegments([
+      tool('one', 'bash'),
+      prompt,
+      { id: 'answer', type: 'text', text: 'ok' },
+    ])
+
+    expect(segments.map((segment) => segment.kind)).toEqual(['reply', 'prompt', 'reply'])
+    expect(segments[0]?.last).toBe(false)
+    expect(segments[1]?.last).toBe(false)
+    expect(segments[2]?.last).toBe(true)
+    expect(segments[2]?.kind === 'reply' ? segments[2].parts.map((part) => part.id) : []).toEqual([
+      'answer',
+    ])
+  })
+
+  it('adds an empty trailing reply when the message ends on a steered prompt', () => {
+    const segments = splitReplySegments([
+      { id: 'answer', type: 'text', text: 'first' },
+      { id: 'steer-1', type: 'prompt', text: 'change course' },
+    ])
+
+    expect(segments.map((segment) => segment.kind)).toEqual(['reply', 'prompt', 'reply'])
+    expect(segments[2]).toMatchObject({ last: true, parts: [] })
+  })
+
+  it('keeps a plain reply as one trailing segment', () => {
+    expect(splitReplySegments([])).toEqual([
+      { kind: 'reply', key: 'reply:end', parts: [], last: true },
+    ])
+  })
+
   it('keeps a picture answer outside the steps around it', () => {
     const blocks = groupParts(
       [
@@ -138,5 +184,40 @@ describe('skillNameOf', () => {
       skillNameOf(read('/home/me/.agents/skills/a/notes.md', doc('description: A skill.'))),
     ).toBe('')
     expect(skillNameOf({ id: 'p', type: 'text', text: 'answer' })).toBe('')
+  })
+})
+
+describe('heldForApproval', () => {
+  const pause = (over: Partial<ChatApprovalPause> = {}): ChatApprovalPause => ({
+    requestId: 'r',
+    partId: 'c1',
+    tool: 'bash',
+    command: ['ls'],
+    reason: 'guarded',
+    rememberable: true,
+    ...over,
+  })
+
+  const call = (output?: string): ChatPart => ({
+    id: 'c1',
+    type: 'tool',
+    name: 'bash',
+    input: '{}',
+    ...(output === undefined ? {} : { output }),
+  })
+
+  it('holds a live approval over its unanswered call only while the run streams', () => {
+    expect(heldForApproval(call(), pause(), true)).toBe(true)
+    expect(heldForApproval(call('ok'), pause(), true)).toBe(false)
+    expect(heldForApproval(call(), pause(), false)).toBe(false)
+  })
+
+  it('holds a restored approval over its call even though the call was closed as interrupted', () => {
+    const restored = pause({ restored: true })
+
+    expect(heldForApproval(call('interrupted'), restored, false)).toBe(true)
+    expect(
+      heldForApproval({ id: 'other', type: 'tool', name: 'bash', input: '{}' }, restored, false),
+    ).toBe(false)
   })
 })

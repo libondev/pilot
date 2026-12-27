@@ -13,13 +13,13 @@ import type { DispatchContext } from './hooks/dispatch.js'
 import type { AssistantMessage, Message } from '@earendil-works/pi-ai'
 import { contentText } from '@earendil-works/pi-ai'
 import { finishRun, readChatSession, saveReplyParts } from '../../shared/chat/chat-store.js'
+import { toolResultText } from '../../shared/chat/tool-result.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { redactSecrets } from '../../shared/core/redact.js'
 import { providerFailureText } from '../../shared/providers/provider-failure.js'
 import { instanceId } from './chat-instance.js'
 import { withNewPart, withTextDelta } from './chat-parts.js'
-import { toolResultText } from './chat-prune.js'
 import { appendedTranscript } from './chat-transcript.js'
 import { replyUsageOf } from './chat-usage.js'
 import { checkpointWindow, commitTurn } from './checkpoints.js'
@@ -124,10 +124,16 @@ export type FinishTurnInput = {
   requests: number
   detail: string | undefined
   limitStop: string | undefined
+  terminatedByTool?: boolean
   droppedImages: number
   hookCtx: () => DispatchContext
   isViewed: () => boolean
-  settle: (session: ChatSession, run: ChatRun, error?: string) => void
+  settle: (
+    session: ChatSession,
+    run: ChatRun,
+    outcome: 'done' | 'error' | 'aborted',
+    error?: string,
+  ) => void
 }
 
 export type FinishTurnResult = {
@@ -178,7 +184,7 @@ export const finishTurn = async (input: FinishTurnInput): Promise<FinishTurnResu
       error = providerFailureText(failure)
     } else if (input.limitStop) {
       error = input.limitStop
-    } else if (!final) {
+    } else if (!final && !input.terminatedByTool) {
       const failure = failureOf(input.detail, signal)
       logError('chat', 'the run ended without a result', { ...from, detail: failure })
       error = providerFailureText(failure)
@@ -308,7 +314,9 @@ export const finishTurn = async (input: FinishTurnInput): Promise<FinishTurnResu
   }
 
   // The renderer renders what is stored, so the state is re-read rather than patched together
-  input.settle(readChatSession(session.id) ?? session, run, error)
+  const settledOutcome: 'done' | 'error' | 'aborted' = error ? 'error' : outcome
+
+  input.settle(readChatSession(session.id) ?? session, run, settledOutcome, error)
 
   return { outcome, error, content }
 }

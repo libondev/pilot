@@ -14,8 +14,8 @@ tools:
   web_search: lazy
   todo_list: lazy
   pilot_config: lazy
-  explore: lazy
-  worker: lazy
+  delegate: lazy
+  subagent: lazy
 ---
 
 Work through codemode: one program per step can call several tools, chain their results, and return only the part that matters.

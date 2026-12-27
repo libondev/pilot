@@ -40,7 +40,7 @@ const notify = () => {
 export const readWorkspaceConnection = (id: ConnectionId): Connection | undefined =>
   isLocalConnectionId(id) ? localConnection : readStoredConnection(id)
 
-export const listWorkspaceConnections = (): Connection[] => {
+const listWorkspaceConnections = (): Connection[] => {
   return [localConnection, ...listStoredConnections()]
 }
 
@@ -74,7 +74,7 @@ export const listConnectionOverviews = (): ConnectionOverview[] =>
     state: cachedStateOf(connection.id),
   }))
 
-export const setWorkspaceConnectionState = (id: ConnectionId, state: ConnectionState): void => {
+const setWorkspaceConnectionState = (id: ConnectionId, state: ConnectionState): void => {
   if (isLocalConnectionId(id)) {
     return
   }
@@ -211,15 +211,6 @@ export const resetWorkspaceConnection = (id: ConnectionId, nextState?: Connectio
   }
 
   notify()
-}
-
-/** Closes the helper and tunnels but keeps stored configuration; the next operation reconnects. */
-export const disconnectWorkspaceConnection = (id: ConnectionId): void => {
-  if (isLocalConnectionId(id)) {
-    return
-  }
-
-  resetWorkspaceConnection(id, { state: 'disconnected' })
 }
 
 /** Codespaces whose helper session or startup is live, for the quit confirmation. */

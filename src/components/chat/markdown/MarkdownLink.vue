@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { containerRootsOf } from '../../../composables/chat/state.js'
-import { useChatSessionContext } from '../../../contexts/chat-session.js'
+import { useMarkdownContainer } from '../../../contexts/markdown.js'
 import { usePanesContext } from '../../../contexts/panes.js'
 import { linkTargetOf } from './link-target.js'
 
 const props = defineProps<{ href?: unknown }>()
 
-const chat = useChatSessionContext()
+const containerId = useMarkdownContainer()
 const { panel, browser } = usePanesContext()
 
 // Comark passes a node's `href` attribute to the component, and a code span hands one in directly.
 const href = computed(() => (typeof props.href === 'string' ? props.href : ''))
 
-const roots = computed(() => containerRootsOf(chat.chat.value?.session.containerId))
+const roots = computed(() => containerRootsOf(containerId?.value))
 
 // A real href keeps the anchor focusable and copyable; a click still routes to the panel instead.
 const target = computed(() => linkTargetOf(href.value, roots.value))
@@ -23,7 +23,13 @@ const open = async (event: MouseEvent) => {
 
   if (value?.kind === 'file') {
     event.preventDefault()
-    panel.open({ kind: 'file', path: value.path, line: value.line, column: value.column })
+    panel.open({
+      kind: 'file',
+      path: value.path,
+      ...(value.connectionId ? { connectionId: value.connectionId } : {}),
+      line: value.line,
+      column: value.column,
+    })
 
     return
   }

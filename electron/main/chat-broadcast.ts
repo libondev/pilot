@@ -8,18 +8,23 @@ import type {
   ChatSessionMeta,
   ChatSessionState,
   ChatSessionSummary,
+  ChatSubagentSummary,
 } from '../../shared/chat/chat.js'
 import {
   listChatContainers,
   listChatSessions,
-  readChatSession,
+  listChildSessions,
+  readChatSessionMeta,
 } from '../../shared/chat/chat-store.js'
-import { historyEntryOf, pageOfMessages, partRefOf } from '../../shared/chat/chat.js'
+import { wireMessageOf, wirePartOf } from '../../shared/chat/chat-wire.js'
+import { historyEntryOf, pageOfMessages } from '../../shared/chat/chat.js'
+import { storedPauseKinds, storedPausesOfSession } from '../../shared/chat/pauses.js'
+import { listLatestSquadBoard, listSquadNotes } from '../../shared/chat/squad-store.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { broadcastToWindows } from './broadcast.js'
-import { approvalPauseOf } from './chat-approval.js'
+import { approvalFromPauses, approvalPauseOf } from './chat-approval.js'
 import { limitPauseOf } from './chat-limits.js'
-import { questionnaireOf } from './chat-questions.js'
+import { questionnaireFromPauses, questionnaireOf } from './chat-questions.js'
 import { queuedPromptsOf } from './chat-queue.js'
 import { bumpRevision, findRuntime, revisionOf, runOf } from './chat-runtime.js'
 import { logError } from './log.js'
@@ -72,12 +77,67 @@ export const broadcastChatEvent = (event: ChatEvent) =>
 
 // `running` and `waiting` are live claims and pauses of this process, which exist before the run's
 // lease row does; the store only holds what has landed in the database.
-export const listSummaries = (): ChatSessionSummary[] =>
-  listChatSessions().map((session) => ({
+export const listSummaries = (): ChatSessionSummary[] => {
+  const pauses = storedPauseKinds()
+
+  return listChatSessions().map((session) => ({
     ...session,
     running: runOf(session.id) !== undefined,
-    waiting: pauseKindOf(session.id) ?? null,
+    waiting: pauseKindOf(session.id) ?? pauses.get(session.id) ?? null,
   }))
+}
+
+export const listSubagentSummaries = (parentSessionId: string): ChatSubagentSummary[] => {
+  const children = listChildSessions(parentSessionId)
+
+  if (children.length === 0) {
+    return []
+  }
+
+  const pauses = storedPauseKinds()
+
+  return children.map((child) => ({
+    ...child,
+    running: runOf(child.id) !== undefined,
+    waiting: pauseKindOf(child.id) ?? pauses.get(child.id) ?? null,
+  }))
+}
+
+export const emitSubagents = (parentSessionId: string) => {
+  try {
+    broadcastChatEvent({
+      type: 'subagents',
+      parentSessionId,
+      subagents: listSubagentSummaries(parentSessionId),
+    })
+  } catch (error) {
+    logError('chat', 'failed to list subagents', error)
+  }
+}
+
+export const emitSquadNotes = (sessionId: string) => {
+  try {
+    broadcastChatEvent({
+      type: 'squad-notes',
+      sessionId,
+      notes: listSquadNotes(sessionId),
+    })
+  } catch (error) {
+    logError('chat', 'failed to list squad notes', error)
+  }
+}
+
+export const emitSquadBoard = (sessionId: string) => {
+  try {
+    broadcastChatEvent({
+      type: 'squad-board',
+      sessionId,
+      entries: listLatestSquadBoard(sessionId, 500),
+    })
+  } catch (error) {
+    logError('chat', 'failed to list squad board', error)
+  }
+}
 
 export const broadcastSessions = () => {
   try {
@@ -96,20 +156,25 @@ export const broadcastContainers = () => {
 }
 
 /** Drops an image's bytes: the renderer asks for them by part id when it first draws the picture. */
-export const messageRefOf = (message: ChatMessage): ChatMessage => ({
-  ...message,
-  ...(message.parts ? { parts: message.parts.map(partRefOf) } : {}),
-})
+export const messageRefOf = (message: ChatMessage): ChatMessage => wireMessageOf(message)
 
-const metaOf = (session: ChatSession): ChatSessionMeta => {
-  const { messages: _messages, ...meta } = session
+const metaOf = (session: ChatSession | ChatSessionMeta): ChatSessionMeta => {
+  if ('messages' in session) {
+    const { messages: _messages, ...meta } = session
 
-  return meta
+    return meta
+  }
+
+  return session
 }
 
 const runStateOf = (sessionId: string): ChatRunState => {
   const run = runOf(sessionId)
   const runtime = findRuntime(sessionId)
+  const liveQuestionnaire = questionnaireOf(sessionId)
+  const liveApproval = approvalPauseOf(sessionId)
+  const storedPauses =
+    !run && (!liveQuestionnaire || !liveApproval) ? storedPausesOfSession(sessionId) : undefined
 
   return {
     streaming: Boolean(run),
@@ -121,12 +186,15 @@ const runStateOf = (sessionId: string): ChatRunState => {
     startedAt: run?.startedAt,
     resumeDurationMs: run?.resumeDurationMs,
     durationMs: run?.durationMs,
-    parts: (run?.parts ?? []).map(partRefOf),
+    parts: (run?.parts ?? []).map(wirePartOf),
     error: runtime?.error,
     retrying: runtime?.retry,
-    questionnaire: questionnaireOf(sessionId),
+    // A pause of a run this process still holds comes from memory; one left by a process that died
+    // is read back from its row, and is offered only while no run is live
+    questionnaire:
+      liveQuestionnaire ?? (storedPauses ? questionnaireFromPauses(storedPauses) : undefined),
     pause: limitPauseOf(sessionId),
-    approval: approvalPauseOf(sessionId),
+    approval: liveApproval ?? (storedPauses ? approvalFromPauses(storedPauses) : undefined),
   }
 }
 
@@ -147,7 +215,6 @@ const stateWith = (
 ): ChatSessionState => {
   flushRunDeltas(session.id)
 
-  // Stored parts already hold image refs; only the live run's parts still carry bytes.
   return {
     session: { ...session, messages, history },
     revision: revisionOf(session.id),
@@ -158,15 +225,15 @@ const stateWith = (
 export const stateOf = (session: ChatSession): ChatSessionState => {
   const page = pageOfMessages(session.messages)
 
-  return stateWith(session, page.messages, historyOf(session, page.hasEarlier))
+  return stateWith(session, page.messages.map(wireMessageOf), historyOf(session, page.hasEarlier))
 }
 
-/** The store already split the window and history; no message is parsed twice here. */
+/** The store already split the window and wired image refs; no message is parsed twice here. */
 export const stateOfWindow = (session: ChatSession, history: ChatHistory): ChatSessionState =>
   stateWith(session, session.messages, history)
 
 /** The durable half changed; the transcript is not part of this event. */
-export const emitSession = (session: ChatSession) => {
+export const emitSession = (session: ChatSession | ChatSessionMeta) => {
   flushRunDeltas(session.id)
 
   broadcastChatEvent({
@@ -175,25 +242,33 @@ export const emitSession = (session: ChatSession) => {
     revision: bumpRevision(session.id),
     session: metaOf(session),
   })
+
+  if (session.parentSessionId) {
+    emitSubagents(session.parentSessionId)
+  }
 }
 
-export const emitRun = (session: ChatSession) => {
-  flushRunDeltas(session.id)
+export const emitRun = (sessionId: string) => {
+  flushRunDeltas(sessionId)
 
   broadcastChatEvent({
     type: 'run',
-    sessionId: session.id,
-    revision: bumpRevision(session.id),
-    run: runStateOf(session.id),
+    sessionId,
+    revision: bumpRevision(sessionId),
+    run: runStateOf(sessionId),
   })
+
+  const parentId = readChatSessionMeta(sessionId)?.parentSessionId
+
+  if (parentId) {
+    emitSubagents(parentId)
+  }
 }
 
 /** The queue is part of the run's transient state, so a queue change re-sends only that half. */
 export const emitQueue = (id: string) => {
-  const session = readChatSession(id)
-
-  if (session) {
-    emitRun(session)
+  if (readChatSessionMeta(id)) {
+    emitRun(id)
   }
 }
 
@@ -218,15 +293,15 @@ export const emitMessagesReset = (session: ChatSession) => {
 
 export const emitState = (session: ChatSession) => {
   emitSession(session)
-  emitRun(session)
+  emitRun(session.id)
 }
 
 /** Reads the session back and re-emits it, for work that wrote rows outside the turn runner. */
 export const refreshSession = (id: string) => {
-  const latest = readChatSession(id)
+  const meta = readChatSessionMeta(id)
 
-  if (latest) {
-    emitSession(latest)
+  if (meta) {
+    emitSession(meta)
     broadcastSessions()
   }
 }

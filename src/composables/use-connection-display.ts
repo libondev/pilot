@@ -1,11 +1,11 @@
-import type { ChatContainer, ChatToolEnvironment } from '../../shared/chat/chat.js'
+import type { ChatContainer } from '../../shared/chat/chat.js'
 import type {
   Connection,
   ConnectionId,
   ConnectionState,
   WorkspaceRoot,
 } from '../../shared/workspace/connections.js'
-import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
+import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { connectionOverviewOf } from './use-connections.js'
 
 export const remoteConnectionIdOf = (
@@ -35,28 +35,6 @@ export const connectionDisplayName = (connection: Connection): string => {
 /** Renderer text for connections, environments and remote workspace roots. */
 export const useConnectionDisplay = () => {
   const { t } = useI18n()
-
-  const environmentText = (environment: ChatToolEnvironment): string => {
-    if (environment.kind === 'wsl') {
-      return t('chat.environment.wsl', { distro: environment.distro })
-    }
-
-    if (environment.kind === 'ssh') {
-      return t('chat.environment.ssh', { host: environment.hostLabel })
-    }
-
-    if (environment.kind === 'codespace') {
-      return t('chat.environment.codespace', { name: environment.name })
-    }
-
-    if (environment.platform === 'win32') {
-      return t('chat.environment.windows')
-    }
-
-    return environment.platform === 'darwin'
-      ? t('chat.environment.macos')
-      : t('chat.environment.linux')
-  }
 
   const shortPath = (path: string, connectionId: ConnectionId): string => {
     if (isLocalConnectionId(connectionId)) {
@@ -224,13 +202,10 @@ export const useConnectionDisplay = () => {
   }
 
   return {
-    environmentText,
-    shortPath,
     connectionProblemText,
     connectionStatusText,
     remoteWorkspaceTitle,
     remoteWorkspaceDetail,
     containerConnectionUnavailable,
-    localConnectionId,
   }
 }

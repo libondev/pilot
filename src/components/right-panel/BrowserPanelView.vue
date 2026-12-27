@@ -103,7 +103,11 @@ function onKeydown(event: KeyboardEvent) {
 
 watch(
   () => props.visible,
-  (next) => {
+  (next, previous) => {
+    if (previous === undefined && !next && state.value.tabs.length === 0) {
+      return
+    }
+
     browser.setVisible(next)
   },
   { immediate: true },
@@ -169,6 +173,20 @@ onBeforeUnmount(() => {
         <ITablerReload v-else />
       </PButton>
 
+      <PToggleButton
+        icon-only
+        size="xs"
+        :model-value="current?.shared"
+        variant="ghost"
+        :disabled="!current || (!current.shared && !state.canShare)"
+        :aria-label="shareLabel"
+        :title="shareLabel"
+        @change="current && share(current.tab)"
+      >
+        <ITablerShareOff v-if="current?.shared" />
+        <ITablerShare v-else />
+      </PToggleButton>
+
       <PInput
         v-model="address"
         size="xs"
@@ -185,20 +203,6 @@ onBeforeUnmount(() => {
         @blur="typing = false"
         @keydown="onKeydown"
       />
-
-      <PToggleButton
-        icon-only
-        size="xs"
-        :model-value="current?.shared"
-        variant="ghost"
-        :disabled="!current || (!current.shared && !state.canShare)"
-        :aria-label="shareLabel"
-        :title="shareLabel"
-        @change="current && share(current.tab)"
-      >
-        <ITablerShareOff v-if="current?.shared" />
-        <ITablerShare v-else />
-      </PToggleButton>
     </div>
 
     <div class="relative flex-1 min-h-0">

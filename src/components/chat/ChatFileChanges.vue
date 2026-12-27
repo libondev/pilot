@@ -74,7 +74,6 @@ const open = (file: ChatFileChange) => {
 
 <template>
   <PDisclosure
-    class="chat-fold"
     variant="simple"
     :expand="false"
     unmount

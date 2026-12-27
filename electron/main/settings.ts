@@ -15,6 +15,7 @@ import { pickPaths } from './dialogs.js'
 import { downloadsDir } from './downloads.js'
 import { createFileStore } from './file-store.js'
 import { emitConfigChange } from './hooks/emit.js'
+import { invalidatePromptInputs } from './prompt-invalidation.js'
 import { bindSettingsStore } from './settings-store.js'
 import { writeSettings } from './settings-write.js'
 
@@ -84,6 +85,7 @@ export const registerSettings = () => {
   settings.subscribe((state) => {
     broadcastToWindows(ipcChannels.settings.changed, state)
     emitConfigChange(settingsFile())
+    invalidatePromptInputs()
 
     const next = state.value[settingsKeys.workspace.defaultDir]
 

@@ -5,8 +5,10 @@ import type {
   ReadOperations,
   WriteOperations,
 } from '@earendil-works/pi-coding-agent'
-import { createEditTool, createReadTool, createWriteTool } from '@earendil-works/pi-coding-agent'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { detectImageFormat } from '../images/detect.js'
+import { DEFAULT_IMAGE_LIMITS, fitImage } from '../images/index.js'
+import { createEditTool, createReadTool, createWriteTool } from '../pi-sdk.js'
 import {
   editsOf,
   fuzzyMatchNote,
@@ -26,9 +28,29 @@ type CallCapture = {
   writeNote?: string
 }
 
-export const fileToolCapture = new AsyncLocalStorage<CallCapture>()
+const fileToolCapture = new AsyncLocalStorage<CallCapture>()
 
 export const currentFileSignal = (): AbortSignal | undefined => fileToolCapture.getStore()?.signal
+
+/** Detects image MIME type using a 64-byte header probe, expanding to 64 KiB for PNG chunks. */
+export const detectImageMime = async (
+  readHead: (bytes: number) => Promise<Uint8Array>,
+): Promise<string | null> => {
+  const view = await readHead(64)
+
+  // PNG needs scanning chunks up to acTL or IDAT to exclude APNG.
+  if (
+    view.byteLength >= 8 &&
+    view[0] === 0x89 &&
+    view[1] === 0x50 &&
+    view[2] === 0x4e &&
+    view[3] === 0x47
+  ) {
+    return detectImageFormat(await readHead(64 * 1024)) ?? null
+  }
+
+  return detectImageFormat(view) ?? null
+}
 
 /**
  * Appends a note after a tool's output so `read`'s line numbers never shift, and keeps string
@@ -117,6 +139,64 @@ export const createPilotReadTool = (
     ...tool,
     execute: (toolCallId, params, signal, onUpdate) =>
       fileToolCapture.run({ sample: new ByteSample(), signal }, async () => {
+        const rawPath = (params as { path?: unknown } | undefined)?.path
+
+        if (typeof rawPath === 'string' && rawPath.trim() && ops.detectImageMimeType) {
+          if (signal?.aborted) {
+            throw new Error('Operation aborted')
+          }
+
+          let mimeType: string | null | undefined
+
+          try {
+            mimeType = await ops.detectImageMimeType(rawPath)
+          } catch {
+            mimeType = null
+          }
+
+          if (mimeType) {
+            const bytes = await ops.readFile(rawPath)
+
+            if (signal?.aborted) {
+              throw new Error('Operation aborted')
+            }
+
+            // Prepare images with pi-images directly so pi-coding-agent never loads Photon.
+            const fitted = await fitImage(bytes, mimeType, DEFAULT_IMAGE_LIMITS)
+
+            if (fitted.kind === 'omitted') {
+              const textNote = `Read image file ${rawPath} [${mimeType}]\n${fitted.note}`
+
+              return {
+                content: [{ type: 'text' as const, text: textNote }],
+                details: undefined,
+                structuredContent: textNote,
+              }
+            }
+
+            const lines = [`Read image file ${rawPath} [${fitted.image.mimeType}]`, ...fitted.notes]
+            const noteText = lines.join('\n')
+
+            return {
+              content: [
+                { type: 'text' as const, text: noteText },
+                {
+                  type: 'image' as const,
+                  data: fitted.image.data,
+                  mimeType: fitted.image.mimeType,
+                },
+              ],
+              details: undefined,
+              structuredContent: {
+                type: 'image' as const,
+                data: fitted.image.data,
+                mimeType: fitted.image.mimeType,
+                note: noteText,
+              },
+            }
+          }
+        }
+
         const result = await tool.execute(toolCallId, params, signal, onUpdate)
 
         if (result.content.some((block) => block.type === 'image')) {

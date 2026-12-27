@@ -1,15 +1,21 @@
-import type { ChatApprovalDecision } from '../../shared/chat/chat.js'
+import type { ChatApprovalDecision, ChatImage } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { HookInputLike } from '../../shared/hooks/types.js'
+import type { ConnectionId, WorkspaceLocation } from '../../shared/workspace/connections.js'
 import type { PlannedCall } from './chat-tools.js'
 import type { DispatchContext } from './hooks/dispatch.js'
 import type { ResolvedPath } from './tools/paths.js'
+import type { WorkspaceBackend } from './workspace/types.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
 import { messageOf } from '../../shared/core/guards.js'
 import { toolInputOf, toolResponseOf } from '../../shared/hooks/tool-names.js'
 import { cappedToolImages, deniedOutput, toolImagesOf, toolOutputOf } from './chat-tools.js'
+import { safeBackendOf } from './checkpoints.js'
 import { logWarn } from './log.js'
+import { withFileMutationQueue } from './tools/file-mutation-queue.js'
+import { resolveExistingPath } from './tools/path-spelling.js'
+import { callersOfTool, isCallableBy, toolControlOf } from './tools/types.js'
 
 /**
  * The gate every tool call passes: the batch the model asked for and the calls a script makes. Both are
@@ -25,8 +31,6 @@ type ClearOptions = {
    * because a nested call has no part of its own, and hooks learn which tool issued it.
    */
   parent?: { id: string; tool: string }
-  /** A write a side agent may not make without the user seeing it, whatever the approval mode. */
-  forceApproval?: boolean
   /** Pre-resolved tool for a side agent whose fixed tool set is independent of the parent's toggles. */
   tool?: AgentTool<any>
   /** Fires around user approval waits so a script deadline does not expire while waiting on the user. */
@@ -41,7 +45,6 @@ export type CallGate = {
 export type CallGateDeps = {
   sessionId: string
   roots: readonly NamedRoot[]
-  cwd: string
   resolvePath: (path: string) => ResolvedPath
   /** A tool that was loaded mid-turn is executable even when it was not declared. */
   lookup: (name: string) => AgentTool<any> | undefined
@@ -55,11 +58,14 @@ export type CallGateDeps = {
   savePermissions: typeof import('./chat-approval.js').saveHookPermissions
   /** The caller closes over its turn and path resolver; the gate never sees either. */
   captureBefore: (tool: string, args: unknown) => Promise<void>
+  backendOf?: (connectionId: ConnectionId) => WorkspaceBackend | null
+  fitImages?: (
+    images: readonly ChatImage[],
+  ) => Promise<{ images: ChatImage[]; notes: readonly string[] }>
 }
 
 const toolHookInput = (
   call: ToolCall,
-  cwd: string,
   extra: Record<string, unknown> = {},
   parent?: { id: string; tool: string },
 ): HookInputLike => ({
@@ -120,7 +126,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
   }
 
   const clearOne = async (call: ToolCall, options: ClearOptions): Promise<PlannedCall> => {
-    const { signal, parent, forceApproval } = options
+    const { signal, parent } = options
 
     if (signal.aborted) {
       return {
@@ -147,6 +153,30 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
       }
     }
 
+    const callers = callersOfTool(tool)
+
+    if (parent === undefined && !isCallableBy(callers, 'model')) {
+      return {
+        call,
+        tool,
+        parent,
+        output: `Tool "${call.name}" can only be called from codemode scripts.`,
+        isError: true,
+        refused: true,
+      }
+    }
+
+    if (parent !== undefined && !isCallableBy(callers, 'tools')) {
+      return {
+        call,
+        tool,
+        parent,
+        output: `Tool "${call.name}" cannot be called from scripts.`,
+        isError: true,
+        refused: true,
+      }
+    }
+
     try {
       const ctx = deps.hookCtx(signal)
       const refused = (reason?: string, retry?: boolean): PlannedCall => ({
@@ -163,7 +193,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
       const denied = async (reason?: string): Promise<PlannedCall> => {
         const outcome = await deps.dispatch(
           'PermissionDenied',
-          toolHookInput(call, deps.cwd, { reason: reason ?? 'permission denied' }, parent),
+          toolHookInput(call, { reason: reason ?? 'permission denied' }, parent),
           ctx,
         )
 
@@ -178,17 +208,13 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
         resolvePath: deps.resolvePath,
       })
 
-      if (forceApproval === true && review.action !== 'deny') {
-        review = { ...review, action: 'ask', reason: 'worker' }
-      }
-
       if (review.action === 'deny') {
         return denied(review.reason)
       }
 
       const pre = await deps.dispatch(
         'PreToolUse',
-        toolHookInput(call, deps.cwd, { permission_suggestions: [] }, parent),
+        toolHookInput(call, { permission_suggestions: [] }, parent),
         ctx,
       )
 
@@ -205,10 +231,6 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
           resolvePath: deps.resolvePath,
         })
 
-        if (forceApproval === true && review.action !== 'deny') {
-          review = { ...review, action: 'ask', reason: 'worker' }
-        }
-
         if (review.action === 'deny') {
           return denied(review.reason)
         }
@@ -220,9 +242,8 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
 
       // A hook may relax a soft ask; these are the policy's own floor and stay asked
       const hardAsk =
-        forceApproval === true ||
-        (review.action === 'ask' &&
-          (review.reason === 'dangerous' || review.reason === 'pilot-config'))
+        review.action === 'ask' &&
+        (review.reason === 'dangerous' || review.reason === 'pilot-config')
 
       if (hardAsk && pre.permissionDecision === 'allow') {
         logWarn('hooks', 'a PreToolUse hook tried to allow a call the policy still asks about', {
@@ -234,7 +255,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
       if (review.action === 'ask' && (hardAsk || pre.permissionDecision !== 'allow')) {
         const permission = await deps.dispatch(
           'PermissionRequest',
-          toolHookInput(call, deps.cwd, {}, parent),
+          toolHookInput(call, {}, parent),
           ctx,
         )
 
@@ -264,7 +285,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
                 tool: call.name,
                 command: review.command,
                 reason: review.reason,
-                rememberable: forceApproval !== true && review.scope !== null,
+                rememberable: review.scope !== null,
                 ...(parent ? { via: parent.tool } : {}),
               },
               scope: review.scope,
@@ -304,14 +325,53 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
     const startedAt = performance.now()
     let aborted = false
 
-    try {
-      // Before the call, never after: the earlier content is what a rollback restores
-      await deps.captureBefore(entry.call.name, entry.call.arguments)
+    const resolveMutationTarget = async (): Promise<{
+      location: WorkspaceLocation
+      backend: WorkspaceBackend | null
+    } | null> => {
+      if (entry.call.name !== 'edit' && entry.call.name !== 'write') {
+        return null
+      }
 
-      const outcome = await untilAborted(
-        entry.tool.execute(entry.call.id, entry.call.arguments, options.signal),
-        options.signal,
-      )
+      const rawPath = (entry.call.arguments as { path?: unknown } | undefined)?.path
+
+      if (typeof rawPath !== 'string' || !rawPath.trim()) {
+        return null
+      }
+
+      const getBackend = deps.backendOf ?? safeBackendOf
+
+      try {
+        const initial = deps.resolvePath(rawPath)
+        const backend = getBackend(initial.location.connectionId)
+        const resolved =
+          entry.call.name === 'edit'
+            ? await resolveExistingPath(rawPath, deps.resolvePath, { backend })
+            : initial
+
+        return { location: resolved.location, backend }
+      } catch {
+        return null
+      }
+    }
+
+    try {
+      const target = await resolveMutationTarget()
+      const executeWithSnapshot = async () => {
+        // Before the call, never after: the earlier content is what a rollback restores
+        await deps.captureBefore(entry.call.name, entry.call.arguments)
+
+        return untilAborted(
+          entry.tool!.execute(entry.call.id, entry.call.arguments, options.signal),
+          options.signal,
+        )
+      }
+      // Lock across both snapshot capture and tool execution so concurrent mutations stay ordered.
+      const outcome = target
+        ? await withFileMutationQueue(target.location, executeWithSnapshot, {
+            backend: target.backend,
+          })
+        : await executeWithSnapshot()
 
       if (outcome === abortedTool) {
         entry.output = '[aborted before the tool returned a result]'
@@ -319,9 +379,27 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
         aborted = true
       } else {
         entry.output = toolOutputOf(outcome)
-        entry.images = cappedToolImages(toolImagesOf(outcome))
+        const rawImages = toolImagesOf(outcome)
+
+        if (entry.parent === undefined && rawImages.length > 0 && deps.fitImages) {
+          const fitted = await deps.fitImages(rawImages)
+          entry.images = cappedToolImages(fitted.images)
+
+          if (fitted.notes.length > 0) {
+            entry.output = [entry.output, fitted.notes.join(' ')].filter(Boolean).join('\n\n')
+          }
+        } else {
+          entry.images = cappedToolImages(rawImages)
+        }
+
         entry.isError = outcome.isError === true
         entry.structured = outcome.structuredContent
+
+        const control = toolControlOf(outcome)
+
+        if (control?.terminate === true && entry.isError !== true) {
+          entry.terminate = true
+        }
       }
     } catch (error) {
       // A throwing tool still gets its time recorded, and its message is what the model reads
@@ -345,7 +423,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
     try {
       const post = await deps.dispatch(
         entry.isError === true ? 'PostToolUseFailure' : 'PostToolUse',
-        toolHookInput(entry.call, deps.cwd, { tool_response: response }, entry.parent),
+        toolHookInput(entry.call, { tool_response: response }, entry.parent),
         deps.hookCtx(options.signal),
       )
 

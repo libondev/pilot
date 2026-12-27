@@ -1,6 +1,9 @@
 import type { WorkspaceRoot } from '../../../../shared/chat/chat.js'
 import { describe, expect, it } from 'vite-plus/test'
-import { filePathOfUrl, fileUrlOf, linkFilePath } from './file-link.js'
+import { filePathOfUrl, fileTargetOf, fileUrlOf } from './file-link.js'
+
+const linkFilePath = (href: string, targetRoots: readonly WorkspaceRoot[]) =>
+  fileTargetOf(href, targetRoots)?.path ?? ''
 
 const localRoot = (id: string, path: string, name: string | null): WorkspaceRoot => ({
   id,
@@ -108,5 +111,23 @@ describe('fileUrlOf', () => {
 
   it('has no href for a relative path', () => {
     expect(fileUrlOf('tool-test/retest-report.md')).toBe('')
+  })
+})
+
+describe('fileTargetOf', () => {
+  it('reads GitHub-style hash line anchors from file URLs and relative paths', () => {
+    expect(fileTargetOf('file:///e:/Codes/pilot/src/a.ts#L16-L18', roots)).toEqual({
+      path: 'e:/Codes/pilot/src/a.ts',
+      line: 16,
+    })
+    expect(fileTargetOf('src/a.ts#L16-L18', roots)).toEqual({
+      path: 'E:/work/pilot/src/a.ts',
+      line: 16,
+    })
+    expect(fileTargetOf('src/a.ts#L16C4', roots)).toEqual({
+      path: 'E:/work/pilot/src/a.ts',
+      line: 16,
+      column: 4,
+    })
   })
 })
