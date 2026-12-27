@@ -19,7 +19,6 @@ const {
   rewritePauseResult,
   saveStoredPause,
   storedPauseByRequest,
-  storedPauseKindOf,
   storedPauseKinds,
   storedPausesOfSession,
 } = await import('./pauses.js')
@@ -82,13 +81,13 @@ it('keeps a pause on the reply it belongs to until it is answered or cleared', (
     scope: null,
     payload: { questions: [{ header: 'choice' }] },
   })
-  expect(storedPauseKindOf(id)).toBe('question')
+  expect(storedPauseKinds().get(id)).toBe('question')
   expect(storedPausesOfSession(id, 'question')).toHaveLength(1)
   expect(storedPausesOfSession(id, 'approval')).toEqual([])
 
   removeStoredPause('q-1')
   expect(storedPauseByRequest('q-1')).toBeUndefined()
-  expect(storedPauseKindOf(id)).toBeUndefined()
+  expect(storedPauseKinds().get(id)).toBeUndefined()
 
   saveStoredPause({
     requestId: 'a-1',

@@ -2,7 +2,8 @@ import type { ChatPart, ChatToolPart } from './chat.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { isRecord } from '../core/guards.js'
 import { chatDatabase, transaction } from './chat-db.js'
-import { storeParts } from './chat-message-row.js'
+import { parseJsonArray, storeParts } from './chat-message-row.js'
+import { messageMetaOf } from './chat.js'
 import { toolResultText } from './tool-result.js'
 
 /** Whether a crashed call may run again without changing anything: `safe` only reads. */
@@ -66,20 +67,6 @@ type IntentRow = { call_id: string; tool_name: string; replay: ToolReplay }
 
 type StoredToolCall = { id: string; name: string }
 
-const parseArray = (raw: string | null): unknown[] | undefined => {
-  if (!raw) {
-    return undefined
-  }
-
-  try {
-    const parsed: unknown = JSON.parse(raw)
-
-    return Array.isArray(parsed) ? parsed : undefined
-  } catch {
-    return undefined
-  }
-}
-
 const toolCallsOf = (entry: unknown): StoredToolCall[] => {
   if (!isRecord(entry) || entry.role !== 'assistant' || !Array.isArray(entry.content)) {
     return []
@@ -128,7 +115,7 @@ export const repairInterruptedReply = (
         .all(run.id) as IntentRow[]
     ).map((intent) => [intent.call_id, intent]),
   )
-  const entries = parseArray(row.transcript)
+  const entries = parseJsonArray(row.transcript)
   /** Call id → the interruption text, for the cards to carry the same words as the transcript. */
   const added = new Map<string, string>()
   let nextTranscript = row.transcript
@@ -174,8 +161,9 @@ export const repairInterruptedReply = (
     }
   }
 
-  const parts = parseArray(row.parts) as ChatPart[] | undefined
+  const parts = parseJsonArray(row.parts) as ChatPart[] | undefined
   let nextParts: string | null | undefined
+  let nextMeta: ReturnType<typeof messageMetaOf> | undefined
 
   if (parts) {
     let changed = false
@@ -215,13 +203,22 @@ export const repairInterruptedReply = (
 
     if (changed) {
       nextParts = storeParts(db, run.message_id, repaired, 'merge')
+      nextMeta = messageMetaOf('assistant', repaired)
     }
   }
 
-  if (nextParts !== undefined) {
-    db.prepare('update messages set parts = ?, transcript = ? where id = ?').run(
+  if (nextParts !== undefined && nextMeta) {
+    db.prepare(
+      `update messages
+          set parts = ?, transcript = ?, shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ?
+        where id = ?`,
+    ).run(
       nextParts,
       nextTranscript,
+      nextMeta.shownLen,
+      nextMeta.tocPreview,
+      nextMeta.imageCount,
+      nextMeta.toolCallCount,
       run.message_id,
     )
   } else if (nextTranscript !== row.transcript) {

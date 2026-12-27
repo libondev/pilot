@@ -61,14 +61,12 @@ const fakeBackend = (fs: Partial<WorkspaceFs> = {}, calls: Calls = newCalls()): 
       },
       remove: async () => undefined,
       rename: async () => undefined,
-      chmod: async () => undefined,
       realpath: async (location) => location.path,
       ...fs,
     } as WorkspaceFs,
     exec: {} as WorkspaceBackend['exec'],
     status: () => readyState,
     ensure: async () => readyState,
-    subscribe: () => () => undefined,
     dispose: async () => undefined,
   }) as WorkspaceBackend
 

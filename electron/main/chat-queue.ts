@@ -8,10 +8,23 @@ import type {
 import { chatDatabase, transaction } from '../../shared/chat/chat-db.js'
 import {
   chatImageBytesOf,
+  chatQueuePolicyOf,
   chatSessionIdPattern,
   maxChatSessionRefs,
 } from '../../shared/chat/chat.js'
 import { isRecord } from '../../shared/core/guards.js'
+import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import { currentSettings } from './settings-store.js'
+
+export const currentQueuePolicy = () => {
+  const settings = currentSettings()
+
+  return chatQueuePolicyOf({
+    afterFailedRun: settings[settingsKeys.chat.afterFailedRun],
+    steeringMode: settings[settingsKeys.chat.steeringMode],
+    followUpMode: settings[settingsKeys.chat.followUpMode],
+  })
+}
 
 /**
  * Prompts waiting for a conversation's run to end. They live here rather than in the renderer: the run
@@ -212,11 +225,6 @@ export const enqueuePrompt = (sessionId: string, prompt: QueuedPrompt) => {
   write(sessionId, [...queueOf(sessionId), prompt])
 }
 
-/** The front of the queue: a steered prompt goes before what is already waiting. */
-export const enqueuePromptFirst = (sessionId: string, prompt: QueuedPrompt) => {
-  write(sessionId, [prompt, ...queueOf(sessionId)])
-}
-
 /** Inserts a steered prompt after any leading steers and before follow-ups, keeping steer order. */
 export const enqueueSteerPrompt = (sessionId: string, prompt: QueuedPrompt) => {
   const queue = queueOf(sessionId)
@@ -231,10 +239,6 @@ export const enqueueSteerPrompt = (sessionId: string, prompt: QueuedPrompt) => {
   write(sessionId, [...queue.slice(0, insertAt), steered, ...queue.slice(insertAt)])
 }
 
-/** The prompt the run will take next, without removing it. */
-export const peekQueuedPrompt = (sessionId: string): QueuedPrompt | undefined =>
-  queueOf(sessionId)[0]
-
 /** The steered prompts ready to be absorbed at the next boundary, without removing them. */
 export const peekSteerPrompts = (sessionId: string, mode: ChatQueueDrainMode): QueuedPrompt[] => {
   const steers = queueOf(sessionId).filter((entry) => entry.mode === 'steer')
@@ -242,17 +246,7 @@ export const peekSteerPrompts = (sessionId: string, mode: ChatQueueDrainMode): Q
   return mode === 'all' ? steers : steers.slice(0, 1)
 }
 
-export const shiftQueuedPrompt = (sessionId: string): QueuedPrompt | undefined => {
-  const [first, ...rest] = queueOf(sessionId)
-
-  if (first) {
-    write(sessionId, rest)
-  }
-
-  return first
-}
-
-export type QueueBatchLimits = {
+type QueueBatchLimits = {
   maxImages: number
   maxImageBytes: number
   maxSessionRefs: number
@@ -314,10 +308,6 @@ export const shiftQueuedPrompts = (
 
   write(sessionId, queue.slice(taken.length))
   return taken
-}
-
-export const unshiftQueuedPrompt = (sessionId: string, prompt: QueuedPrompt) => {
-  write(sessionId, [prompt, ...queueOf(sessionId)])
 }
 
 export const unshiftQueuedPrompts = (sessionId: string, prompts: readonly QueuedPrompt[]) => {

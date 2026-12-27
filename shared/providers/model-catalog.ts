@@ -5,6 +5,7 @@ import type { ChatThinkingLevel } from '../chat/chat.js'
 import type { ModelProviderProtocol, ModelRole } from './model-provider-schema.js'
 import { chatThinkingLevels } from '../chat/chat.js'
 import { isRecord } from '../core/guards.js'
+import { hostnameOf } from './model-provider-schema.js'
 import { presetCatalogProviders } from './preset-catalog.js'
 
 export type ModelModalities = {
@@ -60,25 +61,6 @@ export type ModelCatalogPayload = {
   readonly hosts: Readonly<Record<string, string>>
   readonly overrides: Readonly<Record<string, Readonly<Record<string, CompactModelTuple>>>>
 }
-
-export type PublishedReasoningOption = {
-  type?: string
-  values?: readonly unknown[]
-}
-
-export type PublishedModel = {
-  name?: string
-  type?: string
-  limit?: { context?: number; output?: number }
-  cost?: { input?: number; output?: number; cache_read?: number; cache_write?: number }
-  modalities?: { input: readonly string[]; output: readonly string[] }
-  reasoning?: boolean
-  reasoning_options?: readonly PublishedReasoningOption[]
-}
-export type PublishedCatalog = Record<
-  string,
-  { api?: string; models: Record<string, PublishedModel> }
->
 
 const firstPartyProviders = new Set([
   'openai',
@@ -204,16 +186,7 @@ const isOptNum = (v: unknown) => v == null || isNum(v)
 const isTextList = (v: unknown): v is readonly string[] =>
   Array.isArray(v) && v.every((item) => typeof item === 'string')
 
-const hostOf = (url: string | undefined): string | undefined => {
-  if (!url) {
-    return undefined
-  }
-  try {
-    return new URL(url).hostname.toLowerCase() || undefined
-  } catch {
-    return undefined
-  }
-}
+const hostOf = (url: string | undefined): string | undefined => hostnameOf(url) || undefined
 
 export const spellingOf = (id: string) =>
   id

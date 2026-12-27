@@ -66,7 +66,6 @@ describe('side request sessionId isolation', () => {
       models,
       model,
       provider,
-      sessionId: 'main-session-1',
     })
 
     expect(items).toHaveLength(1)

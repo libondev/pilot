@@ -2,10 +2,6 @@
   "app": {
     "name": "Pilot"
   },
-  "common": {
-    "loadFailed": "Failed to load this content.",
-    "retry": "Retry"
-  },
   "chat": {
     "newChat": "New chat",
     "usage": "Usage stats",
@@ -66,7 +62,6 @@
     "workspace": "Workspaces",
     "defaultWorkspace": "Default workspace",
     "defaultWorkspaceHint": "A chat with no folder of its own",
-    "createWorkspace": "Create workspace",
     "importWorkspaceFile": "Import workspace file",
     "dropWorkspace": "Drop a folder or .code-workspace file to add a workspace",
     "dropFiles": "Drop images to attach, files or folders to mention",
@@ -109,6 +104,7 @@
     "contextUsageUnknown": "0 / {limit}",
     "cacheHitRate": "Cache hit: {percent}%",
     "estimatedCost": "Estimated cost {cost}",
+    "subagentCost": "Includes subagents {cost}",
     "context": {
       "systemPrompt": "System prompt",
       "skills": "Skills",
@@ -138,7 +134,6 @@
       "alt": "Image {index} returned by a tool"
     },
     "outputSpeed": "{rate} tok/s",
-    "editMessage": "Edit message",
     "fork": "Fork from here",
     "rollback": "Roll back to here",
     "rollbackConfirm": {
@@ -250,6 +245,20 @@
       "minimal": {
         "name": "Minimal",
         "description": "A one-line instruction with the shell and file tools; no inherited persona or skills."
+      },
+      "explore": {
+        "name": "Explore",
+        "description": "Fast read-only codebase search and discovery in an isolated context."
+      },
+      "worker": {
+        "name": "Worker",
+        "description": "Focused code implementation and file editing in an isolated context."
+      }
+    },
+    "builtinSquads": {
+      "dev-team": {
+        "name": "Dev Team",
+        "description": "Default squad with a coordinator leading Explore and Worker members."
       }
     },
     "discard": {
@@ -304,9 +313,13 @@
     "agent": {
       "default": "Default Agent",
       "defaultHint": "The tools, skills and instruction files enabled in settings.",
-      "hint": "Choose the agent this new chat starts as.",
+      "hint": "Choose the agent or squad this new chat starts as.",
       "deleted": "Deleted agent",
       "loading": "Loading agents…"
+    },
+    "squad": {
+      "badge": "Squad",
+      "deleted": "Deleted squad"
     },
     "pause": {
       "title": "Continue this reply?",
@@ -327,7 +340,6 @@
         "pilot-config": "This changes Pilot's own configuration, which affects every chat.",
         "dangerous": "This matches a dangerous pattern and always needs confirmation.",
         "outside": "The target is outside the workspace folders.",
-        "worker": "A worker sub-agent changes files only with your approval.",
         "default": "This writes files or runs commands.",
         "guarded": "Every tool call asks first in this approval mode."
       }
@@ -366,7 +378,6 @@
     },
     "subagents": {
       "title": "Subagents",
-      "open": "View subagent",
       "openList": "Open the subagent list in the right panel",
       "stop": "Stop",
       "status": {
@@ -383,9 +394,6 @@
     "openFolder": "Open folder",
     "openWslFolder": "Open WSL folder",
     "environment": {
-      "windows": "Windows",
-      "macos": "macOS",
-      "linux": "Linux",
       "wsl": "WSL · {distro}",
       "ssh": "SSH · {host}",
       "codespace": "Codespace · {name}"
@@ -474,7 +482,6 @@
       "noCodespaces": "No codespaces found",
       "noGh": "GitHub CLI (gh) is not installed",
       "notAuthed": "GitHub CLI needs the codespace scope",
-      "authCommand": "gh auth refresh -s codespace",
       "listFailed": "Could not load codespaces",
       "start": "Start codespace"
     }
@@ -688,7 +695,6 @@
       "bodyTooLarge": "The provider answered with a body too large to read.",
       "invalidList": "The provider did not return a model list.",
       "invalidResponse": "The provider did not return a valid response.",
-      "noResponse": "The provider did not answer.",
       "rejected": "The provider rejected the request.",
       "stopped": "The provider stopped sending data (nothing for {seconds}s).",
       "timeout": "The provider did not answer within {seconds}s.",
@@ -794,7 +800,9 @@
         "tokens": "Tokens"
       },
       "clearDay": "Clear filter",
-      "archived": "Archived"
+      "archived": "Archived",
+      "subagentCount": "{count} subagent | {count} subagents",
+      "subagentsOf": "Subagents of {title}"
     },
     "context": {
       "session": "Chat",
@@ -815,6 +823,7 @@
       "cost": "Estimated total cost",
       "conversationCost": "Conversation cost",
       "toolCost": "Tool cost",
+      "subagentCost": "Subagent cost",
       "userMessages": "User messages",
       "assistantMessages": "Assistant messages",
       "toolCalls": "Tool calls",
@@ -854,13 +863,51 @@
       "compactionTarget": "Target after cut"
     },
     "subagent": {
-      "steer": "Steer",
       "continue": "Continue",
       "steerPlaceholder": "Send guidance to the running subagent…",
       "messagePlaceholder": "Follow up with this subagent…"
     },
     "subagents": {
-      "empty": "No subagents in this conversation yet"
+      "empty": "No subagents in this conversation yet",
+      "timeline": "Timeline",
+      "timelineEmpty": "No activity yet"
+    },
+    "timeline": {
+      "broadcast": "Team",
+      "close": "Close",
+      "kind": {
+        "turn": "Turn",
+        "task": "Task",
+        "dispatch": "Dispatch",
+        "update": "Update",
+        "result": "Result",
+        "error": "Error",
+        "note": "Note"
+      }
+    },
+    "squad": {
+      "title": "Squad",
+      "open": "Open squad panel",
+      "tabs": {
+        "members": "Members",
+        "notes": "Docs"
+      },
+      "notes": {
+        "new": "New doc",
+        "delete": "Delete doc",
+        "deleteDescription": "Delete {name}? This cannot be undone.",
+        "deleteConfirm": "Delete",
+        "exists": "A doc named {name} already exists.",
+        "updatedExternally": "{name} was changed by a squad member. Saving your edits next will overwrite their change.",
+        "saving": "Saving…",
+        "saved": "Saved",
+        "namePlaceholder": "plan.md",
+        "contentPlaceholder": "Shared document visible to the leader and all squad members…",
+        "empty": "No shared docs yet. Create one here or let squad members write to it."
+      },
+      "board": {
+        "placeholder": "Post to the board… Use {'@'}agent-id or {'@'}leader to wake a member"
+      }
     }
   },
   "settings": {
@@ -954,6 +1001,11 @@
         "none": "Not set",
         "unavailable": "Unavailable: {model}"
       },
+      "effort": {
+        "label": "Thinking level",
+        "hint": "Clamps to the nearest stop the resolved model declares when delegated or started.",
+        "inherit": "Default"
+      },
       "name": {
         "hint": "Shown in the agent picker and in the block the model reads.",
         "label": "Name",
@@ -1016,7 +1068,7 @@
         "offOverridable": "Off on the Tools page; this agent can turn it on.",
         "search": "Delayed tools also add `tool_search`, which can load only the tools listed here.",
         "selectAll": "Select all",
-        "subagents": "The explore and worker sub-agents keep their own fixed tool sets; this list does not change them.",
+        "subagents": "Delegated agents run with their own tools, model, and thinking level; disable `delegate` to keep this agent standalone.",
         "unknown": "Listed in the file but not registered on this computer, so unusable right now: {names}"
       },
       "toolModes": {
@@ -1025,6 +1077,62 @@
         "lazy": "Delayed",
         "off": "Not allowed",
         "pattern": "Use MCP pattern"
+      }
+    },
+    "squads": {
+      "add": "New squad",
+      "addTitle": "New squad",
+      "edit": "Edit squad",
+      "editTitle": "Edit squad",
+      "viewTitle": "View squad",
+      "defaultName": "New squad",
+      "empty": "No squads yet.",
+      "noMatch": "No squad matches the search.",
+      "search": "Filter squads by name, description or instructions",
+      "memberCount": "{count} members",
+      "removeTitle": "Move squad to trash?",
+      "removeDescription": "“{name}”'s squad file goes to the system trash. Member agents are kept.",
+      "name": {
+        "label": "Name",
+        "placeholder": "Fullstack team"
+      },
+      "description": {
+        "label": "Description",
+        "placeholder": "Coordinates research, implementation, and review"
+      },
+      "leader": {
+        "label": "Leader",
+        "hint": "Runs the squad's root session; members wake it with {'@'}leader. Default uses the default assistant with your global tools and instructions.",
+        "default": "Default coordinator",
+        "others": "Other agents"
+      },
+      "members": {
+        "label": "Members",
+        "hint": "Each member runs with its own agent settings when delegated; the role overrides its description inside this squad.",
+        "addPlaceholder": "Add an agent…",
+        "editRole": "Customize role in this squad",
+        "customRole": "Custom role",
+        "rolePrefix": "Role",
+        "rolePlaceholder": "Leave blank to use this agent's default description",
+        "remove": "Remove member"
+      },
+      "wakeups": {
+        "label": "Member wakeups",
+        "summaryOff": "Off",
+        "summaryOn": "Up to {count} per turn"
+      },
+      "peerCommunication": {
+        "label": "Peer {'@'}mention wakeups",
+        "hint": "Allows squad members to wake each other or {'@'}leader directly via squad_board. When off, only you and the leader wake members."
+      },
+      "maxWakeups": {
+        "label": "Max wakeups per turn",
+        "hint": "Caps automatic {'@'}mention wakeups per user message to prevent ping-pong loops (0 disables automatic wakeups)."
+      },
+      "prompt": {
+        "label": "Coordination instructions",
+        "hint": "Shared by the leader and every delegated member of this squad.",
+        "placeholder": "For example: write shared interfaces to shared docs (squad_note) before parallel edits."
       }
     },
     "fonts": {
@@ -1273,6 +1381,10 @@
         "hint": "Editing an agent reaches new chats only; an open chat keeps what it froze until you refresh it.",
         "title": "Agents"
       },
+      "squads": {
+        "hint": "Squads reference existing agents by id; editing an agent updates every squad that includes it on the next chat.",
+        "title": "Squads"
+      },
       "general": {
         "title": "General"
       },
@@ -1362,14 +1474,6 @@
       },
       "effort": {
         "auto": "Automatic"
-      },
-      "subagentModel": {
-        "label": "Sub-agent model",
-        "hint": "The model the explore and worker sub-agents run on; a missing model falls back to the chat's."
-      },
-      "subagentEffort": {
-        "label": "Sub-agent thinking",
-        "hint": "Thinking level for explore and worker. Automatic uses the cheapest stop the selected model declares; a level that model does not declare clamps to the nearest it supports."
       },
       "advisorModel": {
         "label": "Advisor model",
@@ -1552,24 +1656,24 @@
   },
   "tools": {
     "pilot_config": {
-      "description": "Read and change Pilot's own settings, slash commands and MCP servers.",
+      "description": "Read and change Pilot's own settings, slash commands, MCP servers, agents and squads.",
       "label": "Configure Pilot"
     },
     "web_browser": {
       "description": "Open and drive the browser built into Pilot.",
-      "label": "Use built-in browser"
+      "label": "Control browser"
     },
     "pilot_ui": {
       "description": "See what Pilot's own window shows, and change a setting through its control.",
-      "label": "Read and drive the interface"
+      "label": "Control interface"
     },
     "read_session": {
       "description": "Inspect summaries, messages, or search inside another conversation.",
-      "label": "Read chat session"
+      "label": "Read sessions"
     },
     "ask_user": {
       "description": "Pause and show a form when a decision is needed.",
-      "label": "Ask questions"
+      "label": "Ask user"
     },
     "bash": {
       "description": "Execute shell commands inside the workspace, optionally in the background.",
@@ -1577,7 +1681,7 @@
     },
     "background": {
       "description": "Inspect or stop commands started in the background.",
-      "label": "Background process"
+      "label": "Manage background"
     },
     "codemode": {
       "description": "Run JavaScript that calls other tools, and return only what the script prints.",
@@ -1599,13 +1703,21 @@
       "description": "Show the entries of a directory.",
       "label": "List directory"
     },
-    "explore": {
-      "description": "Search and read the codebase in a separate context, and return only the conclusion.",
-      "label": "Explore"
+    "delegate": {
+      "description": "Assign a self-contained task to an agent in your current roster; it runs in a persisted child session with its own model, thinking level, tools, skills, and instructions.",
+      "label": "Delegate tasks"
+    },
+    "squad_note": {
+      "description": "List, read, write, append, or delete shared documents scoped to the current squad conversation.",
+      "label": "Manage squad docs"
+    },
+    "squad_board": {
+      "description": "Read or post concise updates on the current squad conversation's team board.",
+      "label": "Use squad board"
     },
     "advisor": {
       "description": "Consult a stronger model at a decision point; it reads the recent turns of the conversation and answers with guidance only.",
-      "label": "Advisor"
+      "label": "Consult advisor"
     },
     "generate_image": {
       "description": "Draw a picture with the configured image model and show it in the reply.",
@@ -1613,7 +1725,7 @@
     },
     "decision": {
       "description": "Ask the configured decision model to classify, score, or judge structured state with calibrated confidence.",
-      "label": "Decision"
+      "label": "Run decision"
     },
     "read": {
       "description": "Open a file, optionally a range of lines.",
@@ -1621,7 +1733,7 @@
     },
     "todo_list": {
       "description": "Show the plan for the task and keep its steps up to date.",
-      "label": "Track a plan"
+      "label": "Update plan"
     },
     "tool_search": {
       "description": "Search the tools that are not declared up front, and load the matches into this conversation.",
@@ -1633,15 +1745,11 @@
     },
     "web_search": {
       "description": "Search the web and return titles, links and snippets.",
-      "label": "Search the web"
-    },
-    "worker": {
-      "description": "Hand a self-contained edit task to a sub-agent; it can read, search, edit and write files, and returns a summary plus the files it changed.",
-      "label": "Worker"
+      "label": "Search web"
     },
     "subagent": {
       "description": "List, read, wait on, steer, follow up with, or stop persisted child subagent sessions.",
-      "label": "Subagent"
+      "label": "Manage subagents"
     },
     "write": {
       "description": "Create a file or replace all of its content.",
@@ -1657,8 +1765,8 @@
     "quit": "Quit Pilot",
     "show": "Show Pilot",
     "quitPrompt": {
-      "title": "Codespaces are still running",
-      "message": "These Codespaces are still running: {names}",
+      "title": "Tasks are still running on these Codespaces",
+      "message": "These Codespaces still have sessions, background processes, or port forwards running: {names}",
       "detail": "Stop them to avoid billing for running time. Stopping ends their running processes and keeps files. Keeping them running leaves them active and billed.",
       "stop": "Stop and quit",
       "keep": "Keep running and quit",

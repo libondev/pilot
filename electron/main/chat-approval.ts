@@ -13,6 +13,7 @@ import {
   saveStoredPause,
   storedPauseByRequest,
   storedPausesOfSession,
+  type StoredPause,
 } from '../../shared/chat/pauses.js'
 import { isRecord } from '../../shared/core/guards.js'
 import { isApprovalMode, defaultApprovalMode } from '../../shared/settings/approval-mode.js'
@@ -335,9 +336,15 @@ const approvalPayloadOf = (
   return payload as unknown as Omit<ChatApprovalPause, 'requestId' | 'restored'>
 }
 
-/** An approval whose run died: shown again on its tool card until it is answered. */
-export const restoredApprovalOf = (sessionId: string): ChatApprovalPause | undefined => {
-  for (const pause of storedPausesOfSession(sessionId, 'approval')) {
+/** Picks the first valid approval pause from a pre-read session pause list. */
+export const approvalFromPauses = (
+  pauses: readonly StoredPause[],
+): ChatApprovalPause | undefined => {
+  for (const pause of pauses) {
+    if (pause.kind !== 'approval') {
+      continue
+    }
+
     const payload = approvalPayloadOf(pause.payload)
 
     if (payload) {
@@ -347,6 +354,10 @@ export const restoredApprovalOf = (sessionId: string): ChatApprovalPause | undef
 
   return undefined
 }
+
+/** An approval whose run died: shown again on its tool card until it is answered. */
+export const restoredApprovalOf = (sessionId: string): ChatApprovalPause | undefined =>
+  approvalFromPauses(storedPausesOfSession(sessionId, 'approval'))
 
 /**
  * Applies an answer to an approval whose run died. An approval of a call a rule can name is kept as

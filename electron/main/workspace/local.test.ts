@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmod as fsChmod } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -121,7 +122,7 @@ describe('local workspace backend', () => {
         ).mode & 0o777,
       ).toBe(0o755)
 
-      await localBackend.fs.chmod(location(script), 0o600)
+      await fsChmod(script, 0o600)
 
       expect((await localBackend.fs.stat(location(script))).mode & 0o777).toBe(0o600)
     },

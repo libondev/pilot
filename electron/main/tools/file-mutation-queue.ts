@@ -1,5 +1,6 @@
 import type { WorkspaceLocation } from '../../../shared/workspace/connections.js'
 import type { WorkspaceBackend } from '../workspace/types.js'
+import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { posix } from 'node:path'
 import { isWindows } from '../../../shared/platform.js'
@@ -101,5 +102,33 @@ export const withFileMutationQueue = async <T>(
     if (queues.get(key) === tail) {
       queues.delete(key)
     }
+  }
+}
+
+export const withToolMutationQueue = (
+  tool: AgentTool<any>,
+  targetOf: (rawPath: string) => { location: WorkspaceLocation; backend?: WorkspaceBackend | null },
+): AgentTool<any> => {
+  const execute = tool.execute
+
+  return {
+    ...tool,
+    execute: (toolCallId, params, signal, onUpdate) => {
+      const rawPath = (params as { path?: unknown } | undefined)?.path
+
+      if (typeof rawPath !== 'string' || !rawPath.trim()) {
+        return execute(toolCallId, params, signal, onUpdate)
+      }
+
+      const target = targetOf(rawPath)
+
+      return withFileMutationQueue(
+        target.location,
+        () => execute(toolCallId, params, signal, onUpdate),
+        {
+          backend: target.backend,
+        },
+      )
+    },
   }
 }

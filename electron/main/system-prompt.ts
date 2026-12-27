@@ -22,7 +22,7 @@ import { readWorkspaceConnection } from './workspace/registry.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-const systemPromptVersion = 15
+const systemPromptVersion = 18
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -348,6 +348,103 @@ export const promptSkills = (prompt: string | null): ChatPromptSkill[] => {
     })
 }
 
+export type PromptDelegation = {
+  squadName?: string
+  squadPrompt?: string
+  inSquad: boolean
+  peerCommunication?: boolean
+  roster: readonly { id: string; name: string; role: string }[]
+}
+
+export type PromptSubagentContext = {
+  agentName: string
+  role?: string
+  inSquad: boolean
+  squadName?: string
+  squadPrompt?: string
+  peerCommunication?: boolean
+  teammates?: readonly { id: string; name: string; role: string }[]
+}
+
+const delegationHint = (delegation: PromptDelegation | null | undefined) => {
+  if (!delegation || (!delegation.roster.length && !delegation.inSquad)) {
+    return ''
+  }
+
+  const lines: string[] = []
+
+  if (delegation.inSquad && delegation.squadName) {
+    lines.push(`This conversation runs as the "${delegation.squadName}" squad.`)
+  }
+
+  if (delegation.squadPrompt?.trim()) {
+    lines.push(`<squad-instructions>\n${delegation.squadPrompt.trim()}\n</squad-instructions>`)
+  }
+
+  if (delegation.roster.length) {
+    lines.push(
+      'You can delegate self-contained tasks to these agents using the `delegate` tool (and monitor, steer, wait on, or stop them with `subagent`):',
+      ...delegation.roster.map((member) =>
+        member.role
+          ? `- \`${member.id}\` (${member.name}): ${member.role}`
+          : `- \`${member.id}\` (${member.name})`,
+      ),
+    )
+  }
+
+  if (delegation.inSquad) {
+    const peerNote = delegation.peerCommunication
+      ? 'Mention `@<agent-id>` on `squad_board` to wake a member directly; members can also `@mention` teammates or `@leader`.'
+      : 'Mention `@<agent-id>` on `squad_board` to wake a member directly (member-to-member wakeups are disabled).'
+    lines.push(
+      [
+        'Use `squad_note` for shared structured documents (plans, contracts, findings) and reference note names when delegating instead of repeating long summaries.',
+        'Use `delegate` to start a new scoped task (it automatically posts a `dispatch` entry on `squad_board`); do not also `@mention` the same agent on `squad_board` immediately after `delegate`.',
+        'Reuse an existing member via `subagent` (`follow_up` / `steer`) or `@<agent-id>` on `squad_board` rather than spawning duplicates, and assign disjoint file boundaries when members edit in parallel.',
+        peerNote,
+      ].join(' '),
+    )
+  }
+
+  return tag('delegation', lines.join('\n\n'))
+}
+
+const subagentContextHint = (context: PromptSubagentContext | null | undefined) => {
+  if (!context) {
+    return ''
+  }
+
+  const lines = [
+    `You are running as a delegated "${context.agentName}" subagent${context.role ? ` (role: ${context.role})` : ''}.`,
+    'You run in an isolated child session and cannot ask the user questions or spawn further subagents.',
+    'Lead with key findings or what changed, keep exact file paths and line numbers, and omit search noise.',
+  ]
+
+  if (context.inSquad) {
+    lines.push(
+      `You are part of the "${context.squadName ?? 'squad'}" squad. Your final reply is automatically summarized onto \`squad_board\` when your turn finishes — do not duplicate your final conclusion on \`squad_board\`. Only call \`squad_board\` during a turn for intermediate blockers or to \`@mention\` a teammate or \`@leader\` when concrete action is needed. Use \`squad_note\` to read existing notes or save structured artifacts under a named slot.`,
+    )
+
+    if (context.peerCommunication) {
+      lines.push(
+        'To hand off work or ask a concrete question directly, `@mention` a teammate on `squad_board` (only when action is needed; never reply with bare acknowledgments):',
+        '- `@leader` (Squad leader)',
+        ...(context.teammates ?? []).map((member) =>
+          member.role
+            ? `- \`@${member.id}\` (${member.name}): ${member.role}`
+            : `- \`@${member.id}\` (${member.name})`,
+        ),
+      )
+    }
+  }
+
+  if (context.squadPrompt?.trim()) {
+    lines.push(`<squad-instructions>\n${context.squadPrompt.trim()}\n</squad-instructions>`)
+  }
+
+  return tag('subagent-context', lines.join('\n\n'))
+}
+
 export const buildSystemPrompt = (input: {
   blocks: PromptBlocks
   roots: readonly NamedRoot[]
@@ -357,6 +454,8 @@ export const buildSystemPrompt = (input: {
   model: PromptModel
   customPrompt: string
   agent?: { name: string; prompt: string; instructionScope: AgentScope } | null
+  delegation?: PromptDelegation | null
+  subagentContext?: PromptSubagentContext | null
 }) => {
   // `isolated` drops the built-in and user instruction sources; context, rules, tools and skills stay
   if (input.agent?.instructionScope === 'isolated') {
@@ -370,6 +469,8 @@ export const buildSystemPrompt = (input: {
       workspaceHint(input.roots),
       fileLinkHint(),
       skillsHint(input.skills),
+      delegationHint(input.delegation),
+      subagentContextHint(input.subagentContext),
       searchableHint(input.toolset.deferred),
       codemodeHint(input.toolset),
       unavailableHint(input.toolset.unavailable),
@@ -392,6 +493,8 @@ export const buildSystemPrompt = (input: {
     agentHint(input.agent),
     instructionsHint(input.instructions),
     skillsHint(input.skills),
+    delegationHint(input.delegation),
+    subagentContextHint(input.subagentContext),
     searchableHint(input.toolset.deferred),
     codemodeHint(input.toolset),
     unavailableHint(input.toolset.unavailable),

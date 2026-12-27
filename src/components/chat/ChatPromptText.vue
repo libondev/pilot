@@ -64,7 +64,7 @@ watch(
 
 useResizeObserver(clipRef, () => scheduleMeasure(measure))
 
-onMounted(measure)
+onMounted(() => scheduleMeasure(measure))
 </script>
 
 <template>

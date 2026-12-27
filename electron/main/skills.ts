@@ -176,9 +176,16 @@ type SkillsCacheEntry = {
 }
 
 const skillsCache = new Map<string, SkillsCacheEntry>()
+const listedSkillsCache = new Map<
+  string,
+  { gate: string; gatePaths: Map<ConnectionId, Set<string>>; rows: ResolvedSkill[] }
+>()
 const skillsCacheCap = 32
 
-onPromptInputsInvalidated(() => skillsCache.clear())
+onPromptInputsInvalidated(() => {
+  skillsCache.clear()
+  listedSkillsCache.clear()
+})
 
 const skillsCacheKeyOf = (sources: readonly SkillSource[], chosen: ReadonlySet<string> | null) =>
   JSON.stringify([
@@ -238,12 +245,6 @@ export const skillsSnapshot = async (
   return snapshot
 }
 
-/** The system-prompt block, or an empty string when nothing holds a skill. */
-export const skillsHint = async (
-  roots: readonly NamedRoot[],
-  agent?: Agent | null,
-): Promise<string> => (await skillsSnapshot(roots, agent)).text
-
 // Each workspace resolves its own chain: its folders, then the ones every workspace reads. A name in
 // one workspace never hides another workspace's copy, only a farther folder in the same chain.
 const listedSkills = async (workspaces: readonly SettingsWorkspace[]) => {
@@ -256,8 +257,36 @@ const listedSkills = async (workspaces: readonly SettingsWorkspace[]) => {
         ),
       )
     : [skillSources([])]
+  const key = JSON.stringify(
+    contexts.map((sources) =>
+      sources.map((source) => [
+        source.connectionId ?? '',
+        source.path,
+        source.workspace?.id ?? '',
+        source.added === true,
+      ]),
+    ),
+  )
+  const cached = listedSkillsCache.get(key)
 
-  return resolvedSkillsAsync(contexts)
+  if (cached && (await probeGateSignature(cached.gatePaths)) === cached.gate) {
+    return cached.rows
+  }
+
+  const rows = await resolvedSkillsAsync(contexts)
+  const gatePaths = skillGatePathsOf(contexts.flat(), rows)
+
+  if (listedSkillsCache.size >= skillsCacheCap) {
+    listedSkillsCache.clear()
+  }
+
+  listedSkillsCache.set(key, {
+    gate: await probeGateSignature(gatePaths),
+    gatePaths,
+    rows,
+  })
+
+  return rows
 }
 
 /**

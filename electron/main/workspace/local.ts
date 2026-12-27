@@ -277,11 +277,6 @@ const localFs: WorkspaceFs = {
     await wrap(() => fsRename(localPath(from), localPath(to)))
   },
 
-  chmod: (location, mode) =>
-    wrap(async () => {
-      await fsChmod(localPath(location), mode & 0o7777)
-    }),
-
   realpath: (location) => wrap(() => fsRealpath(localPath(location))),
 }
 
@@ -493,6 +488,5 @@ export const localBackend: WorkspaceBackend = {
   exec: localExec,
   status: localState,
   ensure: async () => localState(),
-  subscribe: () => () => undefined,
   dispose: async () => undefined,
 }

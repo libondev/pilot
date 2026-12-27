@@ -1,6 +1,5 @@
 import { createI18n } from 'vue-i18n'
 import en from '../locales/en.json'
-import zhCN from '../locales/zh-CN.json'
 import { DEFAULT_LOCALE, type AppLocale } from './locales.js'
 
 const numberFormats = {
@@ -23,7 +22,6 @@ export const i18n = createI18n({
   fallbackLocale: DEFAULT_LOCALE,
   messages: {
     en,
-    'zh-CN': zhCN,
   },
   numberFormats: {
     en: numberFormats,
@@ -67,8 +65,32 @@ export const i18n = createI18n({
   },
 })
 
+const loadedLocales = new Set<AppLocale>(['en'])
+let localeSeq = 0
+
+const loadLocaleMessages = async (locale: AppLocale) => {
+  if (loadedLocales.has(locale)) {
+    return
+  }
+
+  if (locale === 'zh-CN') {
+    const mod = await import('../locales/zh-CN.json')
+    i18n.global.setLocaleMessage(locale, mod.default)
+  }
+
+  loadedLocales.add(locale)
+}
+
 // The active locale and the document language are the same fact, so they change together
-export const applyLocale = (locale: AppLocale) => {
+export const applyLocale = async (locale: AppLocale) => {
+  const seq = ++localeSeq
+
+  await loadLocaleMessages(locale)
+
+  if (seq !== localeSeq) {
+    return
+  }
+
   i18n.global.locale.value = locale
   document.documentElement.lang = locale
 }

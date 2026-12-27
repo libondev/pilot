@@ -10,6 +10,7 @@ import ITablerSettings from '~icons/tabler/settings'
 import ITablerSparkles from '~icons/tabler/sparkles'
 import ITablerTerminal from '~icons/tabler/terminal'
 import ITablerTool from '~icons/tabler/tool'
+import ITablerUsersGroup from '~icons/tabler/users-group'
 import ITablerWebhook from '~icons/tabler/webhook'
 import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
 import {
@@ -32,6 +33,7 @@ const sectionIcons: Record<SettingsSection, Component> = {
   general: ITablerSettings,
   appearance: ITablerPalette,
   agents: ITablerRobot,
+  squads: ITablerUsersGroup,
   mcp: ITablerPlugConnected,
   tools: ITablerTool,
   instructions: ITablerFileText,

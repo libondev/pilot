@@ -630,7 +630,7 @@ const setRoles = (model: ModelDefinition, value: unknown) => {
       </div>
     </div>
 
-    <div v-for="(model, index) in models" :key="index" class="space-y-1 mbs-1">
+    <div v-for="(model, index) in models" :key="index" class="not-last:mbe-2 mbs-1">
       <div class="flex items-center gap-2">
         <PButton
           icon-only

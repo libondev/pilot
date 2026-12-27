@@ -1,8 +1,7 @@
-import type { ChatModelRef } from '../chat/chat.js'
+import type { ChatEffortLevel, ChatModelRef } from '../chat/chat.js'
 import type { ToolMode } from '../tools/tool-catalog.js'
-import { fileNameOf } from '../core/file-name.js'
+import { fallbackEntityId, isEntityId } from '../core/file-name.js'
 import { isRecord } from '../core/guards.js'
-import { fnv1a } from '../core/hash.js'
 
 // Global tool settings are the default agent's defaults: an agent may override them for the tools it
 // lists, and a tool it does not list is off.
@@ -41,6 +40,7 @@ export type Agent = {
   name: string
   description: string
   model: ChatModelRef | null
+  effort: ChatEffortLevel | null
   prompt: string
   profile: AgentProfile
 }
@@ -69,25 +69,10 @@ export const emptyAgentProfile = (): AgentProfile => ({
 })
 
 /** An id survives a file rename, which is what keeps a conversation pointing at its agent. */
-const agentIdPattern = /^[A-Za-z0-9_-]{1,64}$/
-
-export const isAgentId = (value: unknown): value is string =>
-  typeof value === 'string' && agentIdPattern.test(value)
-
-const slug = (value: string) =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40)
+export const isAgentId = isEntityId
 
 /** File name plus a digest of its path, so two repositories both carrying `reviewer.md` stay apart. */
-export const fallbackAgentId = (path: string): string => {
-  const stem = fileNameOf(path).replace(/\.md$/i, '')
-  const hash = fnv1a(path)
-
-  return `${slug(stem) || 'agent'}-${hash.toString(16).padStart(8, '0').slice(0, 8)}`
-}
+export const fallbackAgentId = (path: string): string => fallbackEntityId(path, 'agent')
 
 /** `inherit` follows the default agent; `always` and `lazy` override it; `off` excludes. */
 export const narrowToolMode = (global: ToolMode, agent: AgentToolMode | undefined): ToolMode =>

@@ -57,6 +57,19 @@ const readBase64 = async (file: string): Promise<string | undefined> => {
   }
 }
 
+/** Fast check for whether a draft has any saved images without reading image bytes. */
+export const hasDraftImages = (draftId: string): boolean => {
+  if (!usableId(draftId)) {
+    return false
+  }
+
+  try {
+    return statSync(indexPath(draftId)).size > 2
+  } catch {
+    return false
+  }
+}
+
 /**
  * In the order the box shows them. Asynchronous because these are files: a synchronous read in the main
  * process blocks every other reply the window waits for.

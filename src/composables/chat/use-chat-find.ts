@@ -1,3 +1,4 @@
+import { useMutationObserver } from 'pxd/composables/use-mutation-observer'
 import { nextTick, onBeforeUnmount, shallowRef, watch } from 'vue'
 import {
   collectBodyChunks,
@@ -13,7 +14,7 @@ const BOTTOM_INSET = 16
 const EARLIER_DEBOUNCE_MS = 180
 const MAX_SELECTION_LENGTH = 200
 
-export type UseChatFindOptions = {
+type UseChatFindOptions = {
   scrollContainer: () => HTMLElement | null
   hasEarlier: () => boolean
   loadEarlier: () => Promise<void>
@@ -51,8 +52,7 @@ export const useChatFind = (options: UseChatFindOptions) => {
   let epoch = 0
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
   let mutationFrame = 0
-  let observer: MutationObserver | undefined
-  let observedContainer: HTMLElement | null = null
+  const observedContainer = shallowRef<HTMLElement>()
 
   const cancelTimers = () => {
     if (debounceTimer !== undefined) {
@@ -67,9 +67,7 @@ export const useChatFind = (options: UseChatFindOptions) => {
   }
 
   const stopObserver = () => {
-    observer?.disconnect()
-    observer = undefined
-    observedContainer = null
+    observedContainer.value = undefined
   }
 
   const applyHighlights = () => {
@@ -276,21 +274,9 @@ export const useChatFind = (options: UseChatFindOptions) => {
     }
   }
 
-  const startObserver = () => {
-    const container = options.scrollContainer()
-
-    if (!container || typeof MutationObserver === 'undefined') {
-      stopObserver()
-      return
-    }
-
-    if (observer && observedContainer === container) {
-      return
-    }
-
-    stopObserver()
-    observedContainer = container
-    observer = new MutationObserver(() => {
+  useMutationObserver(
+    observedContainer,
+    () => {
       if (mutationFrame) {
         return
       }
@@ -305,8 +291,23 @@ export const useChatFind = (options: UseChatFindOptions) => {
         refreshMatches('preserve')
         applyHighlights()
       })
-    })
-    observer.observe(container, { childList: true, subtree: true, characterData: true })
+    },
+    { childList: true, subtree: true, characterData: true },
+  )
+
+  const startObserver = () => {
+    const container = options.scrollContainer()
+
+    if (!container) {
+      stopObserver()
+      return
+    }
+
+    if (observedContainer.value === container) {
+      return
+    }
+
+    observedContainer.value = container
   }
 
   const searchEarlier = async (mode: 'initial' | 'prev') => {

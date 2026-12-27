@@ -1,3 +1,5 @@
+import { isRecord } from '../core/guards.js'
+
 /**
  * The one place these numbers live: the main process compacts with them and the renderer decides
  * where the gauge warns and when "condense" would do anything. A second copy drifts as soon as one
@@ -53,9 +55,6 @@ const summaryChainRatio = 0.15
 const defaultBackgroundCap = 32_768
 const defaultBackgroundRatio = 0.15
 
-const isRecordValue = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
 const configKeys = new Set(['enabled', 'background'])
 
 /** Validates untrusted compaction config input strictly; null/undefined/empty normalize to null. */
@@ -64,7 +63,7 @@ export const validateCompactionConfig = (raw: unknown): CompactionConfig | null 
     return null
   }
 
-  if (!isRecordValue(raw)) {
+  if (!isRecord(raw)) {
     throw new RangeError('compaction must be an object')
   }
 
@@ -86,7 +85,7 @@ export const validateCompactionConfig = (raw: unknown): CompactionConfig | null 
 }
 
 export const parseCompactionConfig = (raw: unknown): CompactionConfig | undefined => {
-  if (!isRecordValue(raw)) {
+  if (!isRecord(raw)) {
     return undefined
   }
 

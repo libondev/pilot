@@ -1,5 +1,6 @@
 import type { ChatContainer, ChatSessionSummary, WorkspaceRoot } from '../../../shared/chat/chat.js'
 import { computed, shallowRef, shallowReadonly } from 'vue'
+import { defaultChatContainerId } from '../../../shared/chat/chat.js'
 import { localConnectionId } from '../../../shared/workspace/connections.js'
 import { errorText } from '../../i18n/errors.js'
 import { withApi } from '../../ipc/action.js'
@@ -22,6 +23,18 @@ export const chatContainers = shallowReadonly(containers)
 
 export const setContainers = (next: ChatContainer[]) => {
   containers.value = next
+}
+
+/** Resolves a container id against loaded containers, falling back to default if removed. */
+export const resolveContainerId = (containerId: string | undefined): string => {
+  if (!containerId) {
+    return ''
+  }
+
+  const known =
+    !containers.value.length || containers.value.some((entry) => entry.id === containerId)
+
+  return known ? containerId : defaultChatContainerId
 }
 
 /** One index for every reader that names a conversation by id; the list arrives whole on a push. */

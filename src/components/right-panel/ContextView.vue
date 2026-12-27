@@ -13,6 +13,7 @@ import { chatCatalog } from '../../composables/chat/catalog.js'
 import { useCurrentChatSession } from '../../composables/chat/session.js'
 import { containerOf, containerRootsOf } from '../../composables/chat/state.js'
 import { useChatContext } from '../../composables/chat/use-chat-context.js'
+import { useSubagentUsage } from '../../composables/chat/use-subagent-usage.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { appSettings } from '../../composables/use-app-settings.js'
 import { useMessageTime } from '../../composables/use-message-time.js'
@@ -63,6 +64,8 @@ const failure = shallowRef('')
 const session = computed(() => state.value?.session)
 const entries = computed(() => session.value?.history.entries ?? [])
 
+const { rows: subagentRows } = useSubagentUsage(() => sessionId.value)
+
 const {
   limit,
   budget,
@@ -73,13 +76,21 @@ const {
   cost,
   conversationCost,
   toolCost,
+  subagentCost,
   loadCatalogCosts,
   estimated,
 } = useChatContext(
   () => session.value,
   () => chatCatalog.value.models,
   () => appSettings.value.chatCompaction,
+  subagentRows,
 )
+
+watch(subagentRows, () => {
+  if (subagentRows.value.length) {
+    void loadCatalogCosts()
+  }
+})
 
 const model = computed(() => session.value?.model)
 
@@ -279,6 +290,13 @@ const overview = computed<Stat[]>(() => {
       },
       { label: t('rightPanel.context.toolCost'), value: n(toolCost.value, 'cost') },
     )
+
+    if (subagentCost.value > 0) {
+      stats.push({
+        label: t('rightPanel.context.subagentCost'),
+        value: n(subagentCost.value, 'cost'),
+      })
+    }
   }
 
   return stats

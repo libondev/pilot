@@ -3,14 +3,15 @@
 export const settingsSections = [
   'general',
   'appearance',
+  'providers',
   'agents',
+  'squads',
   'mcp',
   'tools',
   'instructions',
   'skills',
   'commands',
   'hooks',
-  'providers',
   'about',
 ] as const
 
@@ -23,6 +24,7 @@ const sectionTitleKeys: Record<SettingsSection, string> = {
   general: 'settings.sections.general.title',
   appearance: 'settings.sections.appearance.title',
   agents: 'settings.sections.agents.title',
+  squads: 'settings.sections.squads.title',
   mcp: 'settings.sections.mcp.title',
   tools: 'settings.sections.tools.title',
   instructions: 'settings.sections.instructions.title',
@@ -60,8 +62,6 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
   tools: [
     'settings.tools.autoTitles.label',
     'settings.tools.followUpSuggestions.label',
-    'settings.tools.subagentModel.label',
-    'settings.tools.subagentEffort.label',
     'settings.tools.advisorModel.label',
     'settings.tools.advisorEffort.label',
     'settings.tools.imageModel.label',

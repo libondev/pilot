@@ -75,14 +75,6 @@ const zeroUsage = (): Usage => ({
  * to its plain text.
  */
 
-const readOptionsOf = (
-  _provider: ModelProvider,
-  options: { images: boolean; pruneBefore: number },
-): TranscriptReadOptions => ({
-  images: options.images,
-  pruneBefore: options.pruneBefore,
-})
-
 type ToolEvent = { seq: number; tool: Tool }
 
 type Replay = {
@@ -105,7 +97,7 @@ const transcriptFrom = (
   const tokensBySeq = new Map<number, number>()
   const toolEvents: ToolEvent[] = []
   const stored = transcriptsOf(session.id)
-  const read = readOptionsOf(provider, options)
+  const read: TranscriptReadOptions = options
   // The reply that just ended, whose pictures the prompt after it sends back
   let returned: { messageId: string; parts: readonly ChatPicture[] } | undefined
 

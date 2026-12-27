@@ -25,7 +25,7 @@ import {
   createRemoteWriteTool,
 } from './remote-file-tools.js'
 import { createRemoteGrepTool } from './remote-grep.js'
-import { connectionIdOfHost } from './workspace.js'
+import { connectionIdOfHost } from './types.js'
 
 /**
  * pi's file tools, one module each so they share the list and toggles of the custom ones.
@@ -279,7 +279,7 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
               host.cwd,
               // Windows switches the console to UTF-8 first, so a native program's output reaches
               // the model unbroken; the command itself travels in pi's own environment variable
-              bashToolOptions(typeof env === 'function' ? env : () => env ?? {}),
+              bashToolOptions(envFn),
             )
 
       tool = withBackgroundMode(withSilentFailureHint(syncBash), host)

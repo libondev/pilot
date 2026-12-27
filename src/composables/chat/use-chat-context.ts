@@ -4,6 +4,7 @@ import type {
   ChatModelRef,
   ChatUsage,
   ChatUsageContext,
+  ChatUsageRow,
   ChatUsageTotals,
   ModelChoice,
 } from '../../../shared/chat/chat.js'
@@ -17,7 +18,6 @@ import {
   promptTokensOf,
   replyCostPartsOf,
   replyPredatesCompaction,
-  sameModel,
 } from '../../../shared/chat/chat.js'
 import { zeroModelCost } from '../../../shared/providers/model-catalog.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -71,11 +71,16 @@ export const useChatContext = (
   session: MaybeRefOrGetter<ChatContextSource | undefined>,
   models: MaybeRefOrGetter<readonly ModelChoice[]>,
   compactionSettings?: MaybeRefOrGetter<CompactionConfig | undefined>,
+  subagentRows?: MaybeRefOrGetter<readonly ChatUsageRow[] | undefined>,
 ) => {
+  const modelsByKey = computed(
+    () => new Map(toValue(models).map((entry) => [modelValueOf(entry), entry])),
+  )
+
   const choice = computed(() => {
     const model = toValue(session)?.model
 
-    return model ? toValue(models).find((entry) => sameModel(entry, model)) : undefined
+    return model ? modelsByKey.value.get(modelValueOf(model)) : undefined
   })
 
   const limit = computed(() => choice.value?.contextWindow ?? 0)
@@ -189,13 +194,14 @@ export const useChatContext = (
 
   /** A saved price wins, else the catalog, else free: the same order the reply's own model uses. */
   const ratesOf = (model: ChatModelRef): ModelCostRates => {
-    const choice = toValue(models).find((entry) => sameModel(entry, model))
+    const key = costKey(model)
+    const entry = modelsByKey.value.get(key)
 
-    return choice?.cost ?? catalogCosts.value.get(costKey(model)) ?? zeroModelCost
+    return entry?.cost ?? catalogCosts.value.get(key) ?? zeroModelCost
   }
 
   const costs = computed(() => {
-    const parts = { conversation: 0, tools: 0 }
+    const parts = { conversation: 0, tools: 0, subagents: 0 }
     const source = toValue(session)
 
     if (!source) {
@@ -227,12 +233,18 @@ export const useChatContext = (
       parts.tools += side.conversation + side.tools
     }
 
+    for (const row of toValue(subagentRows) ?? []) {
+      const subagent = replyCostPartsOf(row.values, ratesOf(row.model), ratesOf)
+      parts.subagents += subagent.conversation + subagent.tools
+    }
+
     return parts
   })
 
   const conversationCost = computed(() => costs.value.conversation)
   const toolCost = computed(() => costs.value.tools)
-  const cost = computed(() => costs.value.conversation + costs.value.tools)
+  const subagentCost = computed(() => costs.value.subagents)
+  const cost = computed(() => costs.value.conversation + costs.value.tools + costs.value.subagents)
 
   const loadCatalogCosts = async () => {
     // A refresh finishing after the lookups failed can turn them into hits, and a late reply from
@@ -250,13 +262,13 @@ export const useChatContext = (
     }
 
     const generation = catalogGeneration
-    const catalog = toValue(models)
+    const catalog = modelsByKey.value
     const wanted = new Map<string, ChatModelRef>()
 
     /** A call a tool made names its own model, and needs that model's price too. */
     const want = (model: ChatModelRef) => {
       const key = costKey(model)
-      const choice = catalog.find((entry) => sameModel(entry, model))
+      const choice = catalog.get(key)
 
       if (!choice?.cost && !catalogCosts.value.has(key) && !lookedUp.has(key)) {
         wanted.set(key, model)
@@ -278,6 +290,16 @@ export const useChatContext = (
     for (const request of source.sideUsage?.requests ?? []) {
       if (request.model) {
         want(request.model)
+      }
+    }
+
+    for (const row of toValue(subagentRows) ?? []) {
+      want(row.model)
+
+      for (const request of row.values.requests ?? []) {
+        if (request.model) {
+          want(request.model)
+        }
       }
     }
 
@@ -327,11 +349,11 @@ export const useChatContext = (
     usage,
     breakdown: computed(() => usage.value?.context ?? emptyContext()),
     output,
-    cachePercent,
     cachePercentText,
     cost,
     conversationCost,
     toolCost,
+    subagentCost,
     loadCatalogCosts,
     estimated,
   }

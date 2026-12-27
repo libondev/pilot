@@ -4,7 +4,7 @@ import type { Connection } from '../../../shared/workspace/connections.js'
 import type { ListOptionEntry } from 'pxd'
 import PPopover from 'pxd/components/popover'
 import { useMessage } from 'pxd/composables/use-message'
-import { computed, markRaw, onMounted, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, markRaw, shallowRef, watch } from 'vue'
 import ITablerArchive from '~icons/tabler/archive'
 import ITablerArchiveOff from '~icons/tabler/archive-off'
 import ITablerBrandGithub from '~icons/tabler/brand-github'
@@ -66,15 +66,17 @@ import {
   wslDistros,
 } from '../../composables/use-connections.js'
 import { useFileDrop } from '../../composables/use-file-drop.js'
-import { whenIdle } from '../../composables/when-idle.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
-import ConnectionActionDialog from '../connection/ConnectionActionDialog.vue'
-import CodespaceFolderDialog from './CodespaceFolderDialog.vue'
 import SidebarNodeSuffix from './SidebarNodeSuffix.vue'
-import SshFolderDialog from './SshFolderDialog.vue'
-import WslFolderDialog from './WslFolderDialog.vue'
+
+const ConnectionActionDialog = defineAsyncComponent(
+  () => import('../connection/ConnectionActionDialog.vue'),
+)
+const CodespaceFolderDialog = defineAsyncComponent(() => import('./CodespaceFolderDialog.vue'))
+const SshFolderDialog = defineAsyncComponent(() => import('./SshFolderDialog.vue'))
+const WslFolderDialog = defineAsyncComponent(() => import('./WslFolderDialog.vue'))
 
 const { t } = useI18n()
 const route = useRoute()
@@ -167,9 +169,9 @@ const addContainer = async (kind: 'folder' | 'workspace') => {
 
 const { remoteWorkspaceTitle } = useConnectionDisplay()
 
-onMounted(() => {
-  whenIdle(() => void loadWslDistros())
-})
+const preloadWslDistros = () => {
+  void loadWslDistros()
+}
 
 const addOptions = computed<ListOptionEntry[]>(() => {
   const options: ListOptionEntry[] = [
@@ -395,19 +397,20 @@ const removeTarget = async (target: RemovingTarget) => {
   }
 }
 
-const { renaming, renameText, renameInput, beginRename, commitRename } = useInlineRename({
-  nameOf: (value) => containerOf(value)?.name ?? sessionOf(value)?.title ?? '',
-  commit: (value, next) => {
-    const container = containerOf(value)
-    const session = sessionOf(value)
+const { renaming, renameText, renameInput, beginRename, cancelRename, commitRename } =
+  useInlineRename({
+    nameOf: (value) => containerOf(value)?.name ?? sessionOf(value)?.title ?? '',
+    commit: (value, next) => {
+      const container = containerOf(value)
+      const session = sessionOf(value)
 
-    if (container) {
-      void renameChatContainer(container.id, next)
-    } else if (session) {
-      void renameChatSession(session.id, next)
-    }
-  },
-})
+      if (container) {
+        void renameChatContainer(container.id, next)
+      } else if (session) {
+        void renameChatSession(session.id, next)
+      }
+    },
+  })
 
 // A row menu opens at the pointer, so it is a manual popover rather than one trigger per row.
 const menu = shallowRef<InstanceType<typeof PPopover>>()
@@ -754,13 +757,19 @@ const confirmMenu = () => {
     <div class="flex items-center gap-0.5 px-2">
       <span class="text-[13px] flex-1 text-foreground-secondary">{{ $t('chat.workspace') }}</span>
 
-      <PDropdown :options="addOptions" position="bottom-start" @change="onAddAction">
+      <PDropdown
+        :options="addOptions"
+        position="bottom-start"
+        @show="preloadWslDistros"
+        @change="onAddAction"
+      >
         <PButton
           icon-only
           size="xs"
           variant="ghost"
           :title="t('chat.addWorkspace')"
           :aria-label="t('chat.addWorkspace')"
+          @pointerenter="preloadWslDistros"
         >
           <ITablerPlus />
         </PButton>
@@ -836,10 +845,9 @@ const confirmMenu = () => {
             class="appearance-none outline-none"
             @click.stop
             @keydown.stop
-            @blur.stop="renaming = ''"
-            @change="commitRename"
-            @keydown.escape="renaming = ''"
-            @keydown.enter="commitRename"
+            @blur.stop="commitRename"
+            @keydown.escape.prevent="cancelRename"
+            @keydown.enter.prevent="commitRename"
           />
           <PScrollText
             v-else
@@ -891,6 +899,7 @@ const confirmMenu = () => {
     </PPopover>
 
     <WslFolderDialog
+      v-if="wslDialogOpen"
       v-model="wslDialogOpen"
       :container-id="wslDialogContainerId || undefined"
       :distro="wslDialogDistro || undefined"
@@ -899,6 +908,7 @@ const confirmMenu = () => {
     />
 
     <SshFolderDialog
+      v-if="sshDialogOpen"
       v-model="sshDialogOpen"
       :container-id="sshDialogContainerId || undefined"
       :connection-id="sshDialogConnectionId || undefined"
@@ -907,6 +917,7 @@ const confirmMenu = () => {
     />
 
     <CodespaceFolderDialog
+      v-if="codespaceDialogOpen"
       v-model="codespaceDialogOpen"
       :container-id="codespaceDialogContainerId || undefined"
       :connection-id="codespaceDialogConnectionId || undefined"
@@ -915,6 +926,7 @@ const confirmMenu = () => {
     />
 
     <ConnectionActionDialog
+      v-if="connectionDialogOpen"
       v-model="connectionDialogOpen"
       :action="connectionDialogAction"
       :connection-id="connectionDialogId"

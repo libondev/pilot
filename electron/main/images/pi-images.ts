@@ -1,14 +1,13 @@
 import type { ImageLimits, ImageProcessor, PreparedImage } from './limits.js'
 import type { ImageJob } from '@earendil-works/pi-images'
-import { compileImages, openImageJob } from '@earendil-works/pi-images'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { exifOrientation, imageDimensions } from './detect.js'
 import { encodeToFit, mayReturnAsIs, withinLimits } from './encode.js'
 
-export type InstanceLifetime =
-  | { readonly kind: 'idle'; readonly ms: number }
-  | { readonly kind: 'thread' }
+const loadPiImages = () => import('@earendil-works/pi-images')
+
+type InstanceLifetime = { readonly kind: 'idle'; readonly ms: number } | { readonly kind: 'thread' }
 
 export const DEFAULT_IDLE_MS = 1000
 
@@ -82,7 +81,11 @@ export class PiImages implements ImageProcessor {
       let job: ImageJob
 
       for (;;) {
-        this.#job ??= Promise.resolve(this.#module).then(openImageJob)
+        this.#job ??= Promise.resolve(this.#module).then(async (compiled) => {
+          const { openImageJob } = await loadPiImages()
+
+          return openImageJob(compiled)
+        })
         const opening = this.#job
         job = await this.#opened(opening)
 
@@ -151,7 +154,12 @@ export const installedPiImages = (lifetime: InstanceLifetime): ImageProcessor =>
         const wasmPath = unpackedAsarPath(
           createRequire(import.meta.url).resolve('@earendil-works/pi-images/pi-images.wasm'),
         )
-        images = new PiImages(readFile(wasmPath).then(compileImages), lifetime)
+        images = new PiImages(
+          Promise.all([readFile(wasmPath), loadPiImages()]).then(([wasm, { compileImages }]) =>
+            compileImages(wasm),
+          ),
+          lifetime,
+        )
       }
 
       return images.prepare(bytes, mimeType, limits)

@@ -981,9 +981,12 @@ it('stores child subagent sessions apart from the main list and cascades deletes
   startSession({
     id: childId,
     containerId: defaultChatContainerId,
+    agentId: 'explore',
+    squadId: 'dev-team',
     parentSessionId: parentId,
-    parentToolCallId: 'call-explore-1',
-    subagentKind: 'explore',
+    parentToolCallId: 'call-delegate-1',
+    subagentName: 'Explore',
+    subagentRole: 'Search codebase',
     title: '[Explore] inspect store',
     systemPrompt: 'explore prompt',
     toolNames: ['read', 'grep'],
@@ -1002,15 +1005,21 @@ it('stores child subagent sessions apart from the main list and cascades deletes
     expect.objectContaining({
       id: childId,
       parentSessionId: parentId,
-      parentToolCallId: 'call-explore-1',
-      kind: 'explore',
+      parentToolCallId: 'call-delegate-1',
+      agentId: 'explore',
+      agentName: 'Explore',
+      role: 'Search codebase',
+      model: { providerId: 'test', modelId: 'm' },
       title: '[Explore] inspect store',
     }),
   ])
   expect(readChatSession(childId)).toMatchObject({
     parentSessionId: parentId,
-    parentToolCallId: 'call-explore-1',
-    subagentKind: 'explore',
+    parentToolCallId: 'call-delegate-1',
+    agentId: 'explore',
+    squadId: 'dev-team',
+    subagentName: 'Explore',
+    subagentRole: 'Search codebase',
     title: '[Explore] inspect store',
   })
 

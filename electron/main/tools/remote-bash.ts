@@ -51,7 +51,7 @@ const cleanEnv = (env: NodeJS.ProcessEnv | undefined): Record<string, string> =>
   return result
 }
 
-export const createRemoteBashOperations = (
+const createRemoteBashOperations = (
   context: Pick<RemoteToolContext, 'connectionId' | 'backend'>,
 ): BashOperations => ({
   exec: async (command, cwd, { onData, signal, timeout, env }) => {

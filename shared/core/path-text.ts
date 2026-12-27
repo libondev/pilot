@@ -35,8 +35,5 @@ export const gitBashDrivePath = (value: string) => {
   return `${match[1].toUpperCase()}:${rest || '\\'}`
 }
 
-/** A key for comparing two spellings of one path: separators and case do not matter. */
-export const pathKeyOf = (value: string) => toPosixPath(value).toLowerCase()
-
 /** How many segments a path names, ignoring a leading, trailing or repeated separator. */
 export const pathDepthOf = (value: string) => pathSegmentsOf(value).length

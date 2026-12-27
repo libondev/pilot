@@ -18,12 +18,13 @@ import {
 } from '../../shared/chat/chat-store.js'
 import { wireMessageOf, wirePartOf } from '../../shared/chat/chat-wire.js'
 import { historyEntryOf, pageOfMessages } from '../../shared/chat/chat.js'
-import { storedPauseKinds } from '../../shared/chat/pauses.js'
+import { storedPauseKinds, storedPausesOfSession } from '../../shared/chat/pauses.js'
+import { listLatestSquadBoard, listSquadNotes } from '../../shared/chat/squad-store.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { broadcastToWindows } from './broadcast.js'
-import { approvalPauseOf, restoredApprovalOf } from './chat-approval.js'
+import { approvalFromPauses, approvalPauseOf } from './chat-approval.js'
 import { limitPauseOf } from './chat-limits.js'
-import { questionnaireOf, restoredQuestionnaireOf } from './chat-questions.js'
+import { questionnaireFromPauses, questionnaireOf } from './chat-questions.js'
 import { queuedPromptsOf } from './chat-queue.js'
 import { bumpRevision, findRuntime, revisionOf, runOf } from './chat-runtime.js'
 import { logError } from './log.js'
@@ -87,9 +88,15 @@ export const listSummaries = (): ChatSessionSummary[] => {
 }
 
 export const listSubagentSummaries = (parentSessionId: string): ChatSubagentSummary[] => {
+  const children = listChildSessions(parentSessionId)
+
+  if (children.length === 0) {
+    return []
+  }
+
   const pauses = storedPauseKinds()
 
-  return listChildSessions(parentSessionId).map((child) => ({
+  return children.map((child) => ({
     ...child,
     running: runOf(child.id) !== undefined,
     waiting: pauseKindOf(child.id) ?? pauses.get(child.id) ?? null,
@@ -105,6 +112,30 @@ export const emitSubagents = (parentSessionId: string) => {
     })
   } catch (error) {
     logError('chat', 'failed to list subagents', error)
+  }
+}
+
+export const emitSquadNotes = (sessionId: string) => {
+  try {
+    broadcastChatEvent({
+      type: 'squad-notes',
+      sessionId,
+      notes: listSquadNotes(sessionId),
+    })
+  } catch (error) {
+    logError('chat', 'failed to list squad notes', error)
+  }
+}
+
+export const emitSquadBoard = (sessionId: string) => {
+  try {
+    broadcastChatEvent({
+      type: 'squad-board',
+      sessionId,
+      entries: listLatestSquadBoard(sessionId, 500),
+    })
+  } catch (error) {
+    logError('chat', 'failed to list squad board', error)
   }
 }
 
@@ -140,6 +171,10 @@ const metaOf = (session: ChatSession | ChatSessionMeta): ChatSessionMeta => {
 const runStateOf = (sessionId: string): ChatRunState => {
   const run = runOf(sessionId)
   const runtime = findRuntime(sessionId)
+  const liveQuestionnaire = questionnaireOf(sessionId)
+  const liveApproval = approvalPauseOf(sessionId)
+  const storedPauses =
+    !run && (!liveQuestionnaire || !liveApproval) ? storedPausesOfSession(sessionId) : undefined
 
   return {
     streaming: Boolean(run),
@@ -157,9 +192,9 @@ const runStateOf = (sessionId: string): ChatRunState => {
     // A pause of a run this process still holds comes from memory; one left by a process that died
     // is read back from its row, and is offered only while no run is live
     questionnaire:
-      questionnaireOf(sessionId) ?? (run ? undefined : restoredQuestionnaireOf(sessionId)),
+      liveQuestionnaire ?? (storedPauses ? questionnaireFromPauses(storedPauses) : undefined),
     pause: limitPauseOf(sessionId),
-    approval: approvalPauseOf(sessionId) ?? (run ? undefined : restoredApprovalOf(sessionId)),
+    approval: liveApproval ?? (storedPauses ? approvalFromPauses(storedPauses) : undefined),
   }
 }
 
@@ -180,9 +215,8 @@ const stateWith = (
 ): ChatSessionState => {
   flushRunDeltas(session.id)
 
-  // Stored parts already hold image refs; only the live run's parts still carry bytes.
   return {
-    session: { ...session, messages: messages.map(wireMessageOf), history },
+    session: { ...session, messages, history },
     revision: revisionOf(session.id),
     ...runStateOf(session.id),
   }
@@ -191,10 +225,10 @@ const stateWith = (
 export const stateOf = (session: ChatSession): ChatSessionState => {
   const page = pageOfMessages(session.messages)
 
-  return stateWith(session, page.messages, historyOf(session, page.hasEarlier))
+  return stateWith(session, page.messages.map(wireMessageOf), historyOf(session, page.hasEarlier))
 }
 
-/** The store already split the window and history; no message is parsed twice here. */
+/** The store already split the window and wired image refs; no message is parsed twice here. */
 export const stateOfWindow = (session: ChatSession, history: ChatHistory): ChatSessionState =>
   stateWith(session, session.messages, history)
 

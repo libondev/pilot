@@ -2,7 +2,13 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync, type PrepareOptions, type StatementSync } from 'node:sqlite'
 import { dataDir } from '../storage/json-file.js'
-import { chatEffortLevels, defaultChatContainerId } from './chat.js'
+import {
+  chatEffortLevels,
+  defaultChatContainerId,
+  messageMetaOf,
+  parseChatParts,
+  type ChatRole,
+} from './chat.js'
 
 /**
  * One database file replaces the directory of JSON files; SQLite because a crashed run has to be
@@ -42,6 +48,7 @@ const sessionsBody = `
   -- Null is the built-in behaviour. The id only names the preset: what it resolved to is frozen in
   -- agent_tools.
   agent_id    text,
+  squad_id    text,
   todos       text,
   -- Frozen so every turn sends the same prefix: providers cache it, and a prompt rebuilt per turn loses
   -- the cache.
@@ -64,11 +71,12 @@ const sessionsBody = `
   -- Child subagent linkage; null for top-level user conversations.
   parent_session_id        text references sessions (id) on delete cascade,
   parent_tool_call_id      text,
-  subagent_kind            text
+  subagent_name            text,
+  subagent_role            text
 `
 
 export const sessionsColumns =
-  'id, title, title_auto, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, agent_id, todos, system_prompt, prompt_stamp, tool_names, agent_tools, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens, prune_before_seq'
+  'id, title, title_auto, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, agent_id, squad_id, todos, system_prompt, prompt_stamp, tool_names, agent_tools, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens, prune_before_seq'
 
 export const messagesColumns =
   'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, response_ms, ttft_ms, finished, variant_index, variant_count, transcript, display'
@@ -125,6 +133,11 @@ create table if not exists messages (
   parts              text,
   -- length(parts) kept in-row by trigger: reading it otherwise walks every overflow page.
   parts_len          integer,
+  -- In-row display/outline metadata maintained on write so view reads skip overflow parts blobs.
+  shown_len          integer,
+  toc_preview        text,
+  image_count        integer,
+  tool_call_count    integer,
   created_at         text    not null,
   error              text,
   interrupted        integer not null default 0,
@@ -256,6 +269,7 @@ create table if not exists drafts (
   container_id text,
   html        text not null default '',
   agent_id    text,
+  squad_id    text,
   model       text,
   created_at  text not null,
   updated_at  text not null
@@ -323,6 +337,37 @@ create table if not exists codemode_store (
   updated_at text not null,
   primary key (session_id, key)
 ) strict;
+
+-- Shared scratchpad notes scoped to a squad's root conversation.
+create table if not exists squad_notes (
+  session_id      text not null references sessions (id) on delete cascade,
+  name            text not null,
+  content         text not null,
+  author_agent_id text,
+  author_name     text not null default '',
+  updated_at      text not null,
+  primary key (session_id, name)
+) strict;
+
+-- Append-only squad feed scoped to a squad's root conversation.
+create table if not exists squad_board (
+  id                text    primary key,
+  session_id        text    not null references sessions (id) on delete cascade,
+  seq               integer not null,
+  author_session_id text,
+  author_agent_id   text,
+  author_name       text    not null default '',
+  kind              text    not null check (kind in ('dispatch', 'update', 'result', 'error', 'note')),
+  body              text    not null,
+  mentions          text,
+  thread_id         text,
+  target_agent_id   text,
+  reply_to_seq      integer,
+  created_at        text    not null,
+  unique (session_id, seq)
+) strict;
+
+create index if not exists squad_board_by_session on squad_board (session_id, seq);
 
 ${checkpointFilesTriggers}
 `
@@ -392,8 +437,40 @@ const ensureSessionSubagentColumns = (db: DatabaseSync) => {
     db.exec('alter table sessions add column parent_tool_call_id text')
   }
 
-  if (!columns.some((column) => column.name === 'subagent_kind')) {
-    db.exec('alter table sessions add column subagent_kind text')
+  if (!columns.some((column) => column.name === 'squad_id')) {
+    db.exec('alter table sessions add column squad_id text')
+  }
+
+  if (!columns.some((column) => column.name === 'subagent_name')) {
+    db.exec('alter table sessions add column subagent_name text')
+  }
+
+  if (!columns.some((column) => column.name === 'subagent_role')) {
+    db.exec('alter table sessions add column subagent_role text')
+  }
+
+  const draftColumns = db.prepare('pragma table_info(drafts)').all() as { name: string }[]
+
+  if (!draftColumns.some((column) => column.name === 'squad_id')) {
+    db.exec('alter table drafts add column squad_id text')
+  }
+
+  const boardColumns = db.prepare('pragma table_info(squad_board)').all() as { name: string }[]
+
+  if (!boardColumns.some((column) => column.name === 'mentions')) {
+    db.exec('alter table squad_board add column mentions text')
+  }
+
+  if (!boardColumns.some((column) => column.name === 'thread_id')) {
+    db.exec('alter table squad_board add column thread_id text')
+  }
+
+  if (!boardColumns.some((column) => column.name === 'target_agent_id')) {
+    db.exec('alter table squad_board add column target_agent_id text')
+  }
+
+  if (!boardColumns.some((column) => column.name === 'reply_to_seq')) {
+    db.exec('alter table squad_board add column reply_to_seq integer')
   }
 
   db.exec(
@@ -401,6 +478,53 @@ const ensureSessionSubagentColumns = (db: DatabaseSync) => {
        on sessions (parent_session_id, created_at, id)
        where parent_session_id is not null`,
   )
+  db.exec(
+    `create index if not exists sessions_root_by_updated
+       on sessions (updated_at desc, created_at desc, id)
+       where parent_session_id is null`,
+  )
+}
+
+const ensureMessageMetaColumns = (db: DatabaseSync) => {
+  const columns = db.prepare('pragma table_info(messages)').all() as { name: string }[]
+  const names = new Set(columns.map((column) => column.name))
+
+  for (const [name, type] of [
+    ['shown_len', 'integer'],
+    ['toc_preview', 'text'],
+    ['image_count', 'integer'],
+    ['tool_call_count', 'integer'],
+  ] as const) {
+    if (!names.has(name)) {
+      db.exec(`alter table messages add column ${name} ${type}`)
+    }
+  }
+
+  const pending = db
+    .prepare('select id, role, parts, display from messages where shown_len is null')
+    .all() as { id: string; role: ChatRole; parts: string | null; display: string | null }[]
+
+  if (pending.length === 0) {
+    return
+  }
+
+  const update = db.prepare(
+    'update messages set shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ? where id = ?',
+  )
+
+  db.exec('begin immediate')
+
+  try {
+    for (const row of pending) {
+      const meta = messageMetaOf(row.role, parseChatParts(row.parts) ?? [], row.display)
+      update.run(meta.shownLen, meta.tocPreview, meta.imageCount, meta.toolCallCount, row.id)
+    }
+
+    db.exec('commit')
+  } catch (error) {
+    db.exec('rollback')
+    throw error
+  }
 }
 
 const ensureMessagePartsLenColumn = (db: DatabaseSync) => {
@@ -478,6 +602,8 @@ class CachedDatabase extends DatabaseSync {
   }
 }
 
+const CURRENT_SCHEMA_VERSION = 2
+
 const connect = (file: string) => {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
 
@@ -491,13 +617,21 @@ const connect = (file: string) => {
   // Set before the first table, which is the only time SQLite accepts the mode without a rewrite.
   db.exec('pragma auto_vacuum = incremental')
 
-  db.exec(schema)
-  ensureQueuedPromptColumns(db)
-  ensureSessionSideUsageColumn(db)
-  ensureSessionSubagentColumns(db)
-  ensureMessagePartsLenColumn(db)
-  ensureCheckpointFilesTable(db)
-  seedDefaultContainer(db)
+  const { user_version: schemaVersion } = db.prepare('pragma user_version').get() as {
+    user_version: number
+  }
+
+  if (schemaVersion < CURRENT_SCHEMA_VERSION) {
+    db.exec(schema)
+    ensureQueuedPromptColumns(db)
+    ensureSessionSideUsageColumn(db)
+    ensureSessionSubagentColumns(db)
+    ensureMessagePartsLenColumn(db)
+    ensureMessageMetaColumns(db)
+    ensureCheckpointFilesTable(db)
+    seedDefaultContainer(db)
+    db.exec(`pragma user_version = ${CURRENT_SCHEMA_VERSION}`)
+  }
 
   return db
 }

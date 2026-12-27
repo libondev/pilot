@@ -6,6 +6,7 @@ import type { DispatchContext } from './hooks/dispatch.js'
 import type {
   NestedCallInput,
   NestedCallOutcome,
+  SquadToolsHost,
   SubagentHost,
   ToolDeclaration,
   ToolHost,
@@ -33,18 +34,16 @@ import {
   whenMcpServerReady,
 } from './mcp/manager.js'
 import { currentSettings } from './settings-store.js'
-import { configuredModelOf, runExplore, runWorker } from './subagent.js'
+import { configuredModelOf } from './subagent.js'
 import { createCodemodeModelsGlobals } from './tools/codemode-models.js'
-import { toolLimits } from './tools/index.js'
 import { createPathResolver } from './tools/paths.js'
 import { workspacePathOptions } from './workspace/registry.js'
 
 /** A stored side-job thinking level; empty or stale values keep the job's own default. */
 const sideEffortOf = (raw: unknown) => (isChatThinkingLevel(raw) ? raw : undefined)
 
-export type ToolHostDeps = {
+type ToolHostDeps = {
   session: ChatSession
-  runId: string
   roots: readonly NamedRoot[]
   cwd: string
   signal: AbortSignal
@@ -65,6 +64,7 @@ export type ToolHostDeps = {
   callable: () => readonly ToolDeclaration[]
   callTool: (input: NestedCallInput) => Promise<NestedCallOutcome>
   subagents?: SubagentHost
+  squad?: SquadToolsHost
 }
 
 export const createToolHost = (deps: ToolHostDeps): ToolHost => {
@@ -78,58 +78,7 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
     notify: deps.notify,
     ask: (questions, callId) => askUser(session.id, questions, signal, deps.notifyPause, callId),
     ...(deps.subagents ? { subagents: deps.subagents } : {}),
-    explore: async (prompt, abortSignal) => {
-      const settings = currentSettings()
-      const subagentEffort = sideEffortOf(settings[settingsKeys.tools.subagentEffort])
-      const result = await runExplore({
-        prompt,
-        roots,
-        host,
-        agent,
-        models,
-        limits: toolLimits(),
-        model: configuredModelOf({
-          providers: deps.providers,
-          models,
-          fallback: model,
-          stored: settings[settingsKeys.tools.subagentModel],
-        }),
-        ...(subagentEffort ? { effort: subagentEffort } : {}),
-        signal: abortSignal ?? signal,
-        sessionId: session.id,
-      })
-
-      deps.addSideUsage(result.requests)
-
-      return { text: result.text, steps: result.steps }
-    },
-    work: async (prompt, abortSignal, parentId) => {
-      const settings = currentSettings()
-      const subagentEffort = sideEffortOf(settings[settingsKeys.tools.subagentEffort])
-      const result = await runWorker({
-        prompt,
-        roots,
-        host,
-        agent,
-        models,
-        limits: toolLimits(),
-        model: configuredModelOf({
-          providers: deps.providers,
-          models,
-          fallback: model,
-          stored: settings[settingsKeys.tools.subagentModel],
-        }),
-        ...(subagentEffort ? { effort: subagentEffort } : {}),
-        signal: abortSignal ?? signal,
-        sessionId: session.id,
-        parentId,
-        callTool: deps.callTool,
-      })
-
-      deps.addSideUsage(result.requests)
-
-      return { text: result.text, steps: result.steps, files: result.files }
-    },
+    ...(deps.squad ? { squad: deps.squad } : {}),
     // Read when the tool runs, not when the host is built: the run keeps appending to this list
     advise: async (question, abortSignal) => {
       const settings = currentSettings()

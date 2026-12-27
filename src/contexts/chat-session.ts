@@ -5,9 +5,9 @@ import { createChatSession } from '../composables/chat/session.js'
 // Symbol.for survives a hot update, so provide and inject still resolve to the same symbol.
 const CHAT_SESSION = Symbol.for('fe.chat.session') as InjectionKey<ChatSession>
 
-/** One per chat page: the page releases what must not outlive the view. */
-export const provideChatSession = () => {
-  const session = createChatSession()
+/** One per chat page, or per panel beside it with `primary: false`; the owner releases what must not outlive the view. */
+export const provideChatSession = (options?: { primary?: boolean }) => {
+  const session = createChatSession(options)
 
   provide(CHAT_SESSION, session)
 

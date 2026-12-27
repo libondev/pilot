@@ -5,10 +5,9 @@ import {
   compileCatalog,
   isCatalogPayload,
   lookupCatalogEntry,
-  type PublishedCatalog,
 } from './model-catalog.js'
 
-const published: PublishedCatalog = {
+const published = {
   first: {
     api: 'https://first.test/v1',
     models: {

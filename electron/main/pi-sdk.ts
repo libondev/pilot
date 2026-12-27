@@ -8,17 +8,12 @@ export {
   createLsTool,
   createReadTool,
   createWriteTool,
-} from '../../node_modules/@earendil-works/pi-coding-agent/dist/core/sdk.js'
-export {
   DEFAULT_MAX_BYTES,
   formatSize,
   truncateHead,
   truncateLine,
 } from '../../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/index.js'
-export { loadSkills } from '../../node_modules/@earendil-works/pi-coding-agent/dist/core/skills.js'
 export { createToolSearchExtension } from '../../node_modules/@earendil-works/pi-coding-agent/dist/extensions/tool-search/index.js'
-export { parseFrontmatter } from '../../node_modules/@earendil-works/pi-coding-agent/dist/utils/frontmatter.js'
-export { detectSupportedImageMimeTypeFromFile } from '../../node_modules/@earendil-works/pi-coding-agent/dist/utils/mime.js'
 export {
   getShellConfig,
   SHELL_COMMAND_ENV_VAR,

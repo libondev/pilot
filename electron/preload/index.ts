@@ -28,10 +28,14 @@ import type {
   ChatSessionSummary,
   ChatSubagentSummary,
   ChatUsageOverview,
+  ChatUsageRow,
   ChatModelCatalog,
+  SquadBoardEntry,
+  SquadNote,
   WorkspaceRoot,
 } from '../../shared/chat/chat.js'
 import type { MentionFile } from '../../shared/chat/file-mention.js'
+import type { SubagentTimeline } from '../../shared/chat/subagent-activity.js'
 import type {
   CommandRow,
   CommandSourceInfo,
@@ -86,6 +90,7 @@ import type {
   SkillRow,
 } from '../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../shared/settings/workspaces.js'
+import type { Squad, SquadRow } from '../../shared/squads/squad.js'
 import type { ToolInfo } from '../../shared/tools/tool-catalog.js'
 import type { WebFetchProviderId } from '../../shared/tools/web-fetch.js'
 import type { WebSearchProviderId } from '../../shared/tools/web-search.js'
@@ -104,11 +109,42 @@ import type {
 import { ipcRenderer, contextBridge, webUtils, type IpcRendererEvent } from 'electron'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 
-// Allowlist for the renderer: exposing `ipcRenderer` itself would hand it every ipcMain channel
+// Allowlist for the renderer: exposing `ipcRenderer` itself would hand it every ipcMain channel.
+// Components subscribe by the dozen (every composer, panel and list), so each channel keeps one
+// `ipcRenderer` listener and fans out here, below Node's per-emitter listener limit.
+type Channel = { callbacks: Set<(payload: never) => void>; detach: () => void }
+
+const channels = new Map<string, Channel>()
+
 const subscribe = <T>(channel: string, callback: (payload: T) => void) => {
-  const listener = (_event: IpcRendererEvent, payload: T) => callback(payload)
-  ipcRenderer.on(channel, listener)
-  return () => ipcRenderer.off(channel, listener)
+  let entry = channels.get(channel)
+
+  if (!entry) {
+    const callbacks = new Set<(payload: never) => void>()
+    const listener = (_event: IpcRendererEvent, payload: unknown) => {
+      for (const fn of callbacks) {
+        fn(payload as never)
+      }
+    }
+
+    ipcRenderer.on(channel, listener)
+    entry = { callbacks, detach: () => ipcRenderer.off(channel, listener) }
+    channels.set(channel, entry)
+  }
+
+  const joined = entry
+  const fn = callback as (payload: never) => void
+
+  joined.callbacks.add(fn)
+
+  return () => {
+    joined.callbacks.delete(fn)
+
+    if (joined.callbacks.size === 0 && channels.get(channel) === joined) {
+      joined.detach()
+      channels.delete(channel)
+    }
+  }
 }
 
 const invoke = <T>(channel: string, ...args: unknown[]) =>
@@ -267,6 +303,16 @@ const api: ElectronApi = {
     open: (path: string) => invoke<void>(ipcChannels.agents.open, path),
     onChange: (callback: () => void) => subscribe(ipcChannels.agents.changed, callback),
   },
+  squads: {
+    list: (workspaces: SettingsWorkspace[]) =>
+      invoke<SquadRow[]>(ipcChannels.squads.list, workspaces),
+    save: (path: string, squad: Squad) => invoke<SquadRow>(ipcChannels.squads.save, path, squad),
+    create: (squad: Squad, workspace: SettingsWorkspace | null) =>
+      invoke<SquadRow>(ipcChannels.squads.create, squad, workspace),
+    delete: (path: string) => invoke<void>(ipcChannels.squads.delete, path),
+    open: (path: string) => invoke<void>(ipcChannels.squads.open, path),
+    onChange: (callback: () => void) => subscribe(ipcChannels.squads.changed, callback),
+  },
   commands: {
     list: (roots: readonly WorkspaceLocation[]) =>
       invoke<CommandTemplate[]>(ipcChannels.commands.list, roots),
@@ -323,6 +369,21 @@ const api: ElectronApi = {
     list: () => invoke<ChatSessionSummary[]>(ipcChannels.chat.list),
     listSubagents: (parentSessionId: string) =>
       invoke<ChatSubagentSummary[]>(ipcChannels.chat.listSubagents, parentSessionId),
+    subagentTimeline: (sessionId: string) =>
+      invoke<SubagentTimeline>(ipcChannels.chat.subagentTimeline, sessionId),
+    subagentUsage: (sessionId: string) =>
+      invoke<ChatUsageRow[]>(ipcChannels.chat.subagentUsage, sessionId),
+    squadNotes: (sessionId: string) => invoke<SquadNote[]>(ipcChannels.chat.squadNotes, sessionId),
+    saveSquadNote: (sessionId: string, name: string, content: string) =>
+      invoke<SquadNote>(ipcChannels.chat.saveSquadNote, sessionId, name, content),
+    renameSquadNote: (sessionId: string, oldName: string, nextName: string) =>
+      invoke<SquadNote>(ipcChannels.chat.renameSquadNote, sessionId, oldName, nextName),
+    deleteSquadNote: (sessionId: string, name: string) =>
+      invoke<boolean>(ipcChannels.chat.deleteSquadNote, sessionId, name),
+    squadBoard: (sessionId: string, fromSeq?: number) =>
+      invoke<SquadBoardEntry[]>(ipcChannels.chat.squadBoard, sessionId, fromSeq),
+    postSquadBoard: (sessionId: string, body: string) =>
+      invoke<SquadBoardEntry>(ipcChannels.chat.postSquadBoard, sessionId, body),
     usageOverview: () => invoke<ChatUsageOverview>(ipcChannels.chat.usageOverview),
     containers: () => invoke<ChatContainer[]>(ipcChannels.chat.containers),
     addContainer: (kind: 'folder' | 'workspace') =>
@@ -367,7 +428,8 @@ const api: ElectronApi = {
       containerId: string,
       agentId?: string | null,
       model?: ChatModelRef | null,
-    ) => invoke<void>(ipcChannels.chat.saveDraft, id, html, containerId, agentId, model),
+      squadId?: string | null,
+    ) => invoke<void>(ipcChannels.chat.saveDraft, id, html, containerId, agentId, model, squadId),
     draftImages: (id: string) => invoke<ChatDraftImage[]>(ipcChannels.chat.draftImages, id),
     saveDraftImages: (id: string, images: readonly ChatDraftImage[]) =>
       invoke<void>(ipcChannels.chat.saveDraftImages, id, images),
@@ -381,6 +443,7 @@ const api: ElectronApi = {
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
+      squadId?: string | null,
     ) =>
       invoke<ChatSessionState>(
         ipcChannels.chat.start,
@@ -393,6 +456,7 @@ const api: ElectronApi = {
         images,
         display,
         sessionRefs,
+        squadId,
       ),
     send: (
       id: string,

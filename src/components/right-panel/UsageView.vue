@@ -12,12 +12,12 @@ import TimeSeriesChart from '../common/TimeSeriesChart.vue'
 import PanelToolbar from './PanelToolbar.vue'
 import {
   cacheHitRateOf,
+  conversationUsage,
   dailySeries,
   dailyUsage,
   dayTimestamp,
   dayWindow,
   groupUsage,
-  sessionUsage,
   sumUsage,
   tokenTotalOf,
   useUsageFilter,
@@ -83,7 +83,8 @@ const load = async () => {
 
 const totals = computed(() => sumUsage(dayFiltered.value))
 const totalTokens = computed(() => tokenTotalOf(totals.value))
-const sessionCount = computed(() => sessionUsage(dayFiltered.value, sessions.value).length)
+const conversations = computed(() => conversationUsage(dayFiltered.value, sessions.value))
+const sessionCount = computed(() => conversations.value.length)
 const cacheHitRate = computed(() => cacheHitRateOf(totals.value))
 const cacheHitText = computed(() => {
   const rate = cacheHitRate.value
@@ -215,10 +216,24 @@ const sortOptions = computed(() => [
 ])
 
 const leaderboard = computed(() =>
-  sessionUsage(dayFiltered.value, sessions.value).sort((left, right) =>
+  [...conversations.value].sort((left, right) =>
     sortBy.value === 'tokens' ? right.tokens - left.tokens : right.cost - left.cost,
   ),
 )
+
+const expanded = shallowRef<ReadonlySet<string>>(new Set())
+
+const toggleExpanded = (id: string) => {
+  const next = new Set(expanded.value)
+
+  if (next.has(id)) {
+    next.delete(id)
+  } else {
+    next.add(id)
+  }
+
+  expanded.value = next
+}
 
 const openSession = (id: string, title: string) => {
   panel.open({ kind: 'context', sessionId: id, title: title || t('chat.untitled') })
@@ -402,52 +417,112 @@ onBeforeUnmount(() => {
             </ol>
           </section>
 
-          <section
-            v-if="leaderboard.length"
-            class="col-span-2 @3xl:col-span-4 @3xl:grid @3xl:grid-cols-subgrid @3xl:gap-x-6 @3xl:gap-y-2"
-          >
+          <section v-if="leaderboard.length" class="col-span-2 @3xl:col-span-4">
             <h2
-              class="mbe-2 @3xl:mbe-0 @3xl:col-span-4 flex items-center justify-between gap-2 text-xs text-foreground-secondary"
+              class="mbe-2 flex items-center justify-between gap-2 text-xs text-foreground-secondary"
             >
               <span>{{ t('rightPanel.usage.leaderboard') }}</span>
               <PSegmented v-model="sortBy" :options="sortOptions" />
             </h2>
 
             <ol
-              class="flex flex-col gap-1 @3xl:col-span-4 @3xl:grid @3xl:grid-cols-subgrid @3xl:gap-x-6 @3xl:gap-y-1"
+              class="flex flex-col gap-1 @3xl:grid @3xl:grid-cols-2 @3xl:items-start @3xl:gap-x-6"
             >
               <li
                 v-for="(entry, index) in leaderboard"
                 :key="entry.session.id"
-                class="min-w-0 @3xl:col-span-2 @3xl:[contain:inline-size] -mx-2 flex items-center gap-2 rounded-md py-1 px-2 text-xs cursor-pointer hover:bg-background-hover"
-                @click="openSession(entry.session.id, entry.session.title)"
+                class="min-w-0 text-xs"
               >
-                <button
-                  type="button"
-                  class="min-w-0 flex-1 flex flex-col text-left outline-none self-focus-ring cursor-pointer"
-                  :title="entry.session.title"
+                <div
+                  class="-mx-2 flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 hover:bg-background-hover"
+                  @click="openSession(entry.session.id, entry.session.title)"
                 >
-                  <span class="truncate text-sm">{{
-                    entry.session.title || t('chat.untitled')
-                  }}</span>
-                  <span class="min-w-0 flex items-center gap-1 text-foreground-secondary">
-                    <span class="min-w-0 truncate">
-                      <span class="tabular-nums">{{ index + 1 }}</span>
-                      <span v-if="workspaceNameOf(entry.session.containerId)">
-                        · {{ workspaceNameOf(entry.session.containerId) }}
-                      </span>
-                    </span>
-                    <ITablerArchive
-                      v-if="entry.session.archived"
-                      class="size-3 shrink-0"
-                      :title="t('rightPanel.usage.archived')"
+                  <button
+                    v-if="entry.subagents.length"
+                    type="button"
+                    class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-foreground-secondary outline-none self-focus-ring"
+                    :aria-expanded="expanded.has(entry.session.id)"
+                    :aria-label="
+                      t('rightPanel.usage.subagentsOf', {
+                        title: entry.session.title || t('chat.untitled'),
+                      })
+                    "
+                    :title="
+                      t('rightPanel.usage.subagentsOf', {
+                        title: entry.session.title || t('chat.untitled'),
+                      })
+                    "
+                    @click.stop="toggleExpanded(entry.session.id)"
+                  >
+                    <ITablerChevronRight
+                      class="size-3 transition-transform"
+                      :class="{ 'rotate-90': expanded.has(entry.session.id) }"
                     />
+                  </button>
+                  <span v-else class="size-4 shrink-0" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    class="min-w-0 flex-1 flex flex-col text-left outline-none self-focus-ring cursor-pointer"
+                    :title="entry.session.title"
+                    @click.stop="openSession(entry.session.id, entry.session.title)"
+                  >
+                    <span class="truncate text-sm">{{
+                      entry.session.title || t('chat.untitled')
+                    }}</span>
+                    <span class="min-w-0 flex items-center gap-1 text-foreground-secondary">
+                      <span class="min-w-0 truncate">
+                        <span class="tabular-nums">{{ index + 1 }}</span>
+                        <span v-if="workspaceNameOf(entry.session.containerId)">
+                          · {{ workspaceNameOf(entry.session.containerId) }}
+                        </span>
+                        <template v-if="entry.subagents.length">
+                          ·
+                          {{
+                            t('rightPanel.usage.subagentCount', { count: entry.subagents.length })
+                          }}
+                        </template>
+                      </span>
+                      <ITablerArchive
+                        v-if="entry.session.archived"
+                        class="size-3 shrink-0"
+                        :title="t('rightPanel.usage.archived')"
+                      />
+                    </span>
+                  </button>
+
+                  <span class="shrink-0 flex flex-col items-end tabular-nums">
+                    <span class="text-foreground">{{ n(entry.cost, 'cost') }}</span>
+                    <span class="text-foreground-secondary">{{ n(entry.tokens, 'tokens') }}</span>
                   </span>
-                </button>
-                <span class="shrink-0 flex flex-col items-end tabular-nums">
-                  <span class="text-foreground">{{ n(entry.cost, 'cost') }}</span>
-                  <span class="text-foreground-secondary">{{ n(entry.tokens, 'tokens') }}</span>
-                </span>
+                </div>
+
+                <ul
+                  v-if="entry.subagents.length && expanded.has(entry.session.id)"
+                  class="ms-2 flex flex-col gap-0.5 border-s ps-2"
+                >
+                  <li v-for="child in entry.subagents" :key="child.session.id" class="min-w-0">
+                    <button
+                      type="button"
+                      class="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-0.5 text-left outline-none self-focus-ring hover:bg-background-hover"
+                      :title="child.session.title"
+                      @click="openSession(child.session.id, child.session.title)"
+                    >
+                      <span
+                        class="min-w-0 flex-1 truncate text-foreground-secondary"
+                        :style="{ paddingInlineStart: `${(child.depth - 1) * 10}px` }"
+                      >
+                        {{ child.session.title || t('chat.untitled') }}
+                      </span>
+                      <span class="shrink-0 flex flex-col items-end tabular-nums">
+                        <span class="text-foreground">{{ n(child.cost, 'cost') }}</span>
+                        <span class="text-foreground-secondary">{{
+                          n(child.tokens, 'tokens')
+                        }}</span>
+                      </span>
+                    </button>
+                  </li>
+                </ul>
               </li>
             </ol>
           </section>

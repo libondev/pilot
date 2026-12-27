@@ -5,9 +5,19 @@ export const nodeText = (node: unknown): string => {
     return node
   }
 
-  if (Array.isArray(node)) {
-    return node.slice(2).map(nodeText).join('')
+  if (!Array.isArray(node)) {
+    return ''
   }
 
-  return ''
+  if (node.length === 3) {
+    return nodeText(node[2])
+  }
+
+  let text = ''
+
+  for (let i = 2; i < node.length; i += 1) {
+    text += nodeText(node[i])
+  }
+
+  return text
 }

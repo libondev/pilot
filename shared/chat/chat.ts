@@ -1,7 +1,6 @@
 import type { ModelCostRates } from '../providers/model-catalog.js'
 import type { WorkspaceRoot } from '../workspace/connections.js'
 import type { Tool } from '@earendil-works/pi-ai'
-import { z } from 'zod'
 import { isRecord } from '../core/guards.js'
 
 export type { WorkspaceRoot } from '../workspace/connections.js'
@@ -250,73 +249,51 @@ export const maxChatImagesTotalBytes = 15 * 1024 * 1024
 
 export const chatImageBytesOf = (data: string): number => Math.ceil((data.length * 3) / 4)
 
-/** A stored part names its picture, a live one still carries it; more bytes than an upload is neither. */
-const pictureData = z
-  .string()
-  .refine((data) => chatImageBytesOf(data) <= maxChatImageBytes, {
-    message: 'the picture is larger than an upload may be',
-  })
-  .optional()
-
 /** `data` is present only while the picture is live; once stored it is read back by part id. */
-const chatPictureSchema = z.object({
-  id: z.string(),
-  data: pictureData,
-  mimeType: z.string(),
-})
-
-export type ChatPicture = z.infer<typeof chatPictureSchema>
+export type ChatPicture = {
+  id: string
+  data?: string
+  mimeType: string
+}
 
 export const isChatImageMimeType = (value: unknown): value is ChatImageMimeType =>
   typeof value === 'string' && (chatImageMimeTypes as readonly string[]).includes(value)
 
 /** One page a web tool returned, as the renderer draws it; the text output stays the source of truth. */
-const chatSourceSchema = z.object({
-  title: z.string(),
-  url: z.string(),
-  snippet: z.string().optional(),
-  publishedAt: z.string().optional(),
-})
-
-export type ChatSource = z.infer<typeof chatSourceSchema>
+export type ChatSource = {
+  title: string
+  url: string
+  snippet?: string
+  publishedAt?: string
+}
 
 /** Only paths travel: a diff's content comes from the turn's checkpoint. */
-const chatFileChangeSchema = z.object({
+export type ChatFileChange = {
   /** Absolute, so the panel can open it and a diff can read it without the workspace in hand. */
-  path: z.string(),
-  status: z.enum(['created', 'modified', 'deleted']),
-  added: z.number().optional(),
-  removed: z.number().optional(),
-})
-
-export type ChatFileChange = z.infer<typeof chatFileChangeSchema>
+  path: string
+  status: 'created' | 'modified' | 'deleted'
+  added?: number
+  removed?: number
+}
 
 /**
  * Display only: it rides with the parent's part so a long script is not one silent step, and the model
  * never sees it.
  */
-const chatNestedCallSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  args: z.string(),
-  status: z.enum(['running', 'ok', 'error', 'denied', 'cancelled']),
-  durationMs: z.number().optional(),
-  subject: z.record(z.string(), z.unknown()).optional(),
-})
-
-export type ChatNestedCall = z.infer<typeof chatNestedCallSchema>
+export type ChatNestedCall = {
+  id: string
+  name: string
+  args: string
+  status: 'running' | 'ok' | 'error' | 'denied' | 'cancelled'
+  durationMs?: number
+  subject?: Record<string, unknown>
+}
 
 /** A follow-up offered under a finished reply: `label` is the button, `text` what it sends. */
-const chatSuggestionSchema = z.object({ label: z.string(), text: z.string() })
-
-export type ChatSuggestion = z.infer<typeof chatSuggestionSchema>
-
-/**
- * A stored value may carry more fields than this build knows, so a part keeps them. Display-only
- * fields fall back to absent instead of costing the whole part: a stored part nobody can draw is
- * still a part the model wrote.
- */
-const displayOnly = <T extends z.ZodType>(schema: T) => schema.optional().catch(undefined)
+export type ChatSuggestion = {
+  label: string
+  text: string
+}
 
 /** Display-only provenance of a tool call: which environment ran it and where. */
 export type ChatToolEnvironment =
@@ -325,151 +302,137 @@ export type ChatToolEnvironment =
   | { kind: 'ssh'; hostLabel: string; cwd: string }
   | { kind: 'codespace'; name: string; cwd: string }
 
-const chatToolEnvironmentSchema = z.union([
-  z.object({
-    kind: z.literal('local'),
-    platform: z.enum(['win32', 'darwin', 'linux']),
-    cwd: z.string(),
-  }),
-  z.object({ kind: z.literal('wsl'), distro: z.string(), cwd: z.string() }),
-  z.object({ kind: z.literal('ssh'), hostLabel: z.string(), cwd: z.string() }),
-  z.object({ kind: z.literal('codespace'), name: z.string(), cwd: z.string() }),
-])
-
-const chatPartSchemas = {
-  text: z.looseObject({
-    id: z.string(),
-    type: z.literal('text'),
-    text: z.string(),
-    /** Hook-provided display override; never stored in the transcript or sent to the model. */
-    displayText: displayOnly(z.string()),
-  }),
-  thinking: z.looseObject({
-    id: z.string(),
-    type: z.literal('thinking'),
-    text: z.string(),
-    durationMs: z.number().optional(),
-    /** True when safety filtering replaced the content with an encrypted payload. */
-    redacted: z.boolean().optional(),
-  }),
-  tool: z.looseObject({
-    id: z.string(),
-    type: z.literal('tool'),
-    name: z.string(),
-    /** Pretty-printed, parsed again when the turn is replayed. */
-    input: z.string(),
-    /** Absent while the call is still running. */
-    output: z.string().optional(),
-    isError: z.boolean().optional(),
-    durationMs: z.number().optional(),
-    /** Images the call returned (`read` on a png); replayed as blocks on the tool result. */
-    images: z.array(chatPictureSchema).optional(),
-    /** Display only: the model reads `output`, and the transcript never replays these. */
-    sources: z.array(chatSourceSchema).optional(),
-    /** Calls this tool's script made; display only, like `sources`. */
-    calls: z.array(chatNestedCallSchema).optional(),
-    /** Persisted child subagent session linked to this tool call; display only. */
-    childSessionId: displayOnly(z.string()),
-    /** Which environment ran the call; display only, written by the main process at call start. */
-    environment: displayOnly(chatToolEnvironmentSchema),
-  }),
-  image: z.looseObject({
-    /** An image the user attached to a prompt; the text of the prompt stays in `content`. */
-    id: z.string(),
-    type: z.literal('image'),
-    /** Absent once stored, like every picture: the bytes live in `message_images`. */
-    data: pictureData,
-    mimeType: z.string(),
-    name: z.string().optional(),
-  }),
-  'session-ref': z.looseObject({
-    /** A conversation referenced by a prompt; its content freezes into `transcript` on run start. */
-    id: z.string(),
-    type: z.literal('session-ref'),
-    sessionId: z.string(),
-    title: z.string(),
-  }),
-  prompt: z.looseObject({
-    /** A steered prompt absorbed by the reply in flight; its id is the queue item's. */
-    id: z.string(),
-    type: z.literal('prompt'),
-    text: z.string(),
-    display: displayOnly(z.string()),
-    images: z
-      .array(
-        z.looseObject({
-          id: z.string(),
-          type: z.literal('image'),
-          data: pictureData,
-          mimeType: z.string(),
-          name: z.string().optional(),
-        }),
-      )
-      .optional(),
-    sessionRefs: z
-      .array(
-        z.looseObject({
-          id: z.string(),
-          type: z.literal('session-ref'),
-          sessionId: z.string(),
-          title: z.string(),
-        }),
-      )
-      .optional(),
-  }),
-  'output-image': z.looseObject({
-    /** A picture the model returned beside its words; the provider has no block to replay it as. */
-    id: z.string(),
-    type: z.literal('output-image'),
-    data: pictureData,
-    mimeType: z.string(),
-  }),
-  notice: z.union([
-    z.looseObject({
+export type ChatPart =
+  | {
+      id: string
+      type: 'text'
+      text: string
+      /** Hook-provided display override; never stored in the transcript or sent to the model. */
+      displayText?: string
+      [key: string]: unknown
+    }
+  | {
+      id: string
+      type: 'thinking'
+      text: string
+      durationMs?: number
+      /** True when safety filtering replaced the content with an encrypted payload. */
+      redacted?: boolean
+      [key: string]: unknown
+    }
+  | {
+      id: string
+      type: 'tool'
+      name: string
+      /** Pretty-printed, parsed again when the turn is replayed. */
+      input: string
+      /** Absent while the call is still running. */
+      output?: string
+      isError?: boolean
+      durationMs?: number
+      /** Images the call returned (`read` on a png); replayed as blocks on the tool result. */
+      images?: ChatPicture[]
+      /** Display only: the model reads `output`, and the transcript never replays these. */
+      sources?: ChatSource[]
+      /** Calls this tool's script made; display only, like `sources`. */
+      calls?: ChatNestedCall[]
+      /** Persisted child subagent session linked to this tool call; display only. */
+      childSessionId?: string
+      /** Which environment ran the call; display only, written by the main process at call start. */
+      environment?: ChatToolEnvironment
+      [key: string]: unknown
+    }
+  | {
+      /** An image the user attached to a prompt; the text of the prompt stays in `content`. */
+      id: string
+      type: 'image'
+      /** Absent once stored, like every picture: the bytes live in `message_images`. */
+      data?: string
+      mimeType: string
+      name?: string
+      [key: string]: unknown
+    }
+  | {
+      /** A conversation referenced by a prompt; its content freezes into `transcript` on run start. */
+      id: string
+      type: 'session-ref'
+      sessionId: string
+      title: string
+      [key: string]: unknown
+    }
+  | {
+      /** A steered prompt absorbed by the reply in flight; its id is the queue item's. */
+      id: string
+      type: 'prompt'
+      text: string
+      display?: string
+      images?: {
+        id: string
+        type: 'image'
+        data?: string
+        mimeType: string
+        name?: string
+        [key: string]: unknown
+      }[]
+      sessionRefs?: {
+        id: string
+        type: 'session-ref'
+        sessionId: string
+        title: string
+        [key: string]: unknown
+      }[]
+      [key: string]: unknown
+    }
+  | {
+      /** A picture the model returned beside its words; the provider has no block to replay it as. */
+      id: string
+      type: 'output-image'
+      data?: string
+      mimeType: string
+      [key: string]: unknown
+    }
+  | {
       /** Something about the reply itself rather than the answer; never replayed. */
-      id: z.string(),
-      type: z.literal('notice'),
-      code: z.literal('imageOmitted'),
-      count: z.number(),
-    }),
-    z.looseObject({
-      id: z.string(),
-      type: z.literal('notice'),
-      code: z.literal('hookMessage'),
-      message: z.string(),
+      id: string
+      type: 'notice'
+      code: 'imageOmitted'
+      count: number
+      [key: string]: unknown
+    }
+  | {
+      id: string
+      type: 'notice'
+      code: 'hookMessage'
+      message: string
       /** Present when Pilot wrote the text itself; a hook's own output has no key. */
-      translation: displayOnly(
-        z.object({ key: z.string(), params: z.record(z.string(), z.string()).optional() }),
-      ),
-    }),
-  ]),
-  tools: z.looseObject({
-    /** They travel in the transcript because the `tools` list is part of the cached prefix. */
-    id: z.string(),
-    type: z.literal('tools'),
-    declarations: z.array(z.custom<Tool>()).optional(),
-    /** Sent to the renderer in place of the declarations: the tokens they occupy. */
-    tokens: z.number().optional(),
-  }),
-  suggestions: z.looseObject({
-    /** Follow-ups for a finished reply; written after the run, never replayed to the model. */
-    id: z.string(),
-    type: z.literal('suggestions'),
-    items: z.array(chatSuggestionSchema),
-  }),
-  changes: z.looseObject({
-    /** What the turn changed on disk, written after the run and never replayed. */
-    id: z.string(),
-    type: z.literal('changes'),
-    /** The prompt this turn answered: what the diff reads its "before" snapshot by. */
-    seq: z.number(),
-    files: z.array(chatFileChangeSchema),
-  }),
-}
-
-type ChatPartSchema = (typeof chatPartSchemas)[keyof typeof chatPartSchemas]
-
-export type ChatPart = z.infer<ChatPartSchema>
+      translation?: { key: string; params?: Record<string, string> }
+      [key: string]: unknown
+    }
+  | {
+      /** They travel in the transcript because the `tools` list is part of the cached prefix. */
+      id: string
+      type: 'tools'
+      declarations?: Tool[]
+      /** Sent to the renderer in place of the declarations: the tokens they occupy. */
+      tokens?: number
+      [key: string]: unknown
+    }
+  | {
+      /** Follow-ups for a finished reply; written after the run, never replayed to the model. */
+      id: string
+      type: 'suggestions'
+      items: ChatSuggestion[]
+      [key: string]: unknown
+    }
+  | {
+      /** What the turn changed on disk, written after the run and never replayed. */
+      id: string
+      type: 'changes'
+      /** The prompt this turn answered: what the diff reads its "before" snapshot by. */
+      seq: number
+      files: ChatFileChange[]
+      [key: string]: unknown
+    }
 
 export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
 export type ChatPromptPart = Extract<ChatPart, { type: 'prompt' }>
@@ -600,9 +563,9 @@ export const chatHistoryPageChars = 50_000
 export const chatHistoryPageRawChars = 500_000
 
 /** A picture part keeps only its id, so its raw size misses the space its thumbnail takes. */
-export const imagePartChars = 2048
-export const outputImagePartChars = 4096
-export const sessionRefPartChars = 128
+const imagePartChars = 2048
+const outputImagePartChars = 4096
+const sessionRefPartChars = 128
 
 const stringSizeOf = (value: unknown): number => {
   if (typeof value === 'string') {
@@ -693,17 +656,129 @@ export const pageOfMessages = (
 /** Long enough for a tooltip, short enough that every question stays a one-line entry. */
 const outlinePromptChars = 120
 
-const outlinePromptOf = (message: ChatMessage): ChatHistoryPrompt => {
-  const text = promptTextOf(message).replace(/\s+/g, ' ').trim()
+/** What the metadata columns store per row so list/view reads never parse `parts` blobs. */
+export type ChatMessageMeta = {
+  shownLen: number
+  tocPreview: string | null
+  imageCount: number
+  toolCallCount: number
+}
+
+const truncateOutlineText = (raw: string) => {
+  const text = raw.replace(/\s+/g, ' ').trim()
+
+  return text.length > outlinePromptChars ? `${text.slice(0, outlinePromptChars)}…` : text
+}
+
+const outlinePromptOf = (message: ChatMessage): ChatHistoryPrompt => ({
+  text: truncateOutlineText(promptTextOf(message)),
+  images: imagesOf(message).length,
+})
+
+/** Computes the in-row metadata written alongside `messages.parts`. */
+export const messageMetaOf = (
+  role: ChatRole,
+  parts: readonly ChatPart[],
+  display?: string | null,
+): ChatMessageMeta => {
+  let shownLen = 128
+  let imageCount = 0
+  let toolCallCount = 0
+  let text = ''
+
+  for (const part of parts) {
+    if (part.type === 'text') {
+      shownLen += part.text.length
+      if (role === 'user' && !display) {
+        text += part.text
+      }
+    } else if (part.type === 'image') {
+      shownLen += imagePartChars
+      if (role === 'user') {
+        imageCount += 1
+      }
+    } else if (part.type === 'output-image') {
+      shownLen += outputImagePartChars
+    } else if (part.type === 'session-ref') {
+      shownLen += sessionRefPartChars
+    } else if (part.type === 'prompt') {
+      shownLen += part.text.length + (part.display?.length ?? 0)
+      shownLen += (part.images?.length ?? 0) * imagePartChars
+      shownLen += (part.sessionRefs?.length ?? 0) * sessionRefPartChars
+    } else if (part.type === 'tool') {
+      toolCallCount += 1
+    }
+  }
 
   return {
-    text: text.length > outlinePromptChars ? `${text.slice(0, outlinePromptChars)}…` : text,
-    images: imagesOf(message).length,
+    shownLen,
+    tocPreview: role === 'user' ? truncateOutlineText(display ?? text) : null,
+    imageCount,
+    toolCallCount,
+  }
+}
+
+const compactHistoryRequests = (
+  requests: readonly ChatUsageRequest[] | undefined,
+): ChatUsageRequest[] | undefined => {
+  if (!requests || requests.length <= 1) {
+    return requests ? [...requests] : undefined
+  }
+
+  const byModel = new Map<string, ChatUsageRequest>()
+
+  for (const request of requests) {
+    const key = request.model ? modelValueOf(request.model) : ''
+    const existing = byModel.get(key)
+
+    if (!existing) {
+      byModel.set(key, { ...request })
+      continue
+    }
+
+    existing.input += request.input
+    existing.cacheRead += request.cacheRead
+    existing.cacheWrite += request.cacheWrite
+    existing.output += request.output
+    existing.totalTokens += request.totalTokens
+
+    if (request.imageOutput !== undefined) {
+      existing.imageOutput = (existing.imageOutput ?? 0) + request.imageOutput
+    }
+
+    if (request.decodeMs !== undefined) {
+      existing.decodeMs = (existing.decodeMs ?? 0) + request.decodeMs
+    }
+
+    if (request.decodeTokens !== undefined) {
+      existing.decodeTokens = (existing.decodeTokens ?? 0) + request.decodeTokens
+    }
+
+    if (request.usedAt && (!existing.usedAt || request.usedAt > existing.usedAt)) {
+      existing.usedAt = request.usedAt
+    }
+  }
+
+  return [...byModel.values()]
+}
+
+const compactHistoryUsage = (usage: ChatUsage | undefined): ChatUsage | undefined => {
+  if (!usage?.totals?.requests || usage.totals.requests.length <= 1) {
+    return usage
+  }
+
+  return {
+    ...usage,
+    totals: {
+      ...usage.totals,
+      requests: compactHistoryRequests(usage.totals.requests),
+    },
   }
 }
 
 export const historyEntryOf = (message: ChatMessage): ChatHistoryEntry => {
-  const { id, seq, role, createdAt, model, usage, ttftMs } = message
+  const { id, seq, role, createdAt, model, ttftMs } = message
+  const usage = compactHistoryUsage(message.usage)
 
   return {
     id,
@@ -747,7 +822,7 @@ export const usageCostOf = (
 }
 
 /** Conversation tokens paid at the reply's own model, and tool-call tokens paid at the model each call named. */
-export type ReplyCost = {
+type ReplyCost = {
   conversation: number
   tools: number
 }
@@ -786,24 +861,6 @@ export const replyCostPartsOf = (
     conversation: usageCostOf(own, chatCost),
     tools: tools.reduce((sum, request) => sum + usageCostOf(request, costOf(request.model)), 0),
   }
-}
-
-/**
- * What a reply cost: its own requests at the model that answered it, and every call a tool made at
- * the model that call named.
- */
-export const replyCostOf = (
-  usage:
-    | (Pick<ChatUsageTotals, 'input' | 'output' | 'cacheRead' | 'cacheWrite'> & {
-        requests?: readonly ChatUsageRequest[]
-      })
-    | undefined,
-  chatCost: ModelCostRates,
-  costOf: (model: ChatModelRef) => ModelCostRates,
-): number => {
-  const parts = replyCostPartsOf(usage, chatCost, costOf)
-
-  return parts.conversation + parts.tools
 }
 
 /** Minimum streamed decode window (ms) before trusting delta-to-delta timing over a burst. */
@@ -937,17 +994,45 @@ export type ChatCompactionOutcome =
   | 'not-worth-cutting'
   | 'cancelled'
 
-export const chatSubagentKinds = ['explore', 'worker'] as const
-export type ChatSubagentKind = (typeof chatSubagentKinds)[number]
+export type SquadNote = {
+  sessionId: string
+  name: string
+  content: string
+  authorAgentId: string | null
+  authorName: string
+  updatedAt: string
+}
 
-export const isChatSubagentKind = (value: unknown): value is ChatSubagentKind =>
-  typeof value === 'string' && (chatSubagentKinds as readonly string[]).includes(value)
+const squadBoardKinds = ['dispatch', 'update', 'result', 'error', 'note'] as const
+export type SquadBoardKind = (typeof squadBoardKinds)[number]
+
+export type SquadBoardEntry = {
+  id: string
+  sessionId: string
+  seq: number
+  authorSessionId: string | null
+  authorAgentId: string | null
+  authorName: string
+  kind: SquadBoardKind
+  body: string
+  mentions?: string[]
+  /** Task thread shared by a dispatch, the posts of the member it spawned, and its result. */
+  threadId?: string
+  /** Direct recipient agent id for one-to-one entries such as a dispatch. */
+  targetAgentId?: string
+  /** seq of the entry this one answers, e.g. a result or error pointing at its dispatch. */
+  replyToSeq?: number
+  createdAt: string
+}
 
 export type ChatSubagentSummary = {
   id: string
   parentSessionId: string
   parentToolCallId?: string
-  kind: ChatSubagentKind
+  agentId: string | null
+  agentName: string
+  role?: string
+  model: ChatModelRef
   title: string
   createdAt: string
   updatedAt: string
@@ -964,8 +1049,12 @@ export type ChatSession = {
   parentSessionId?: string
   /** Parent tool call that spawned this child session. */
   parentToolCallId?: string
-  /** Subagent role (`explore` or `worker`) when this session is a child subagent. */
-  subagentKind?: ChatSubagentKind
+  /** Delegated agent display name snapshot for child sessions. */
+  subagentName?: string
+  /** Squad role snapshot for delegated child sessions. */
+  subagentRole?: string
+  /** Set when this session belongs to a squad. */
+  squadId?: string | null
   /**
    * Fixed from the first message. Null is the built-in behaviour. Editing the agent later never
    * reaches this conversation: its prompt and tool set were frozen beside this id.
@@ -1021,6 +1110,8 @@ export type ChatDraft = {
   containerId: string
   /** Null is the built-in behaviour. */
   agentId: string | null
+  /** Set when a squad is picked for this new conversation. */
+  squadId?: string | null
   /** An agent's model applies to this draft without becoming the app-wide default. */
   model: ChatModelRef | null
   /** The box's mention HTML, chips included. Empty when the box is empty. */
@@ -1043,13 +1134,7 @@ export type ChatLimitPause = {
   extensionsLeft: number
 }
 
-export type ChatApprovalReason =
-  | 'dangerous'
-  | 'outside'
-  | 'pilot-config'
-  | 'worker'
-  | 'default'
-  | 'guarded'
+export type ChatApprovalReason = 'dangerous' | 'outside' | 'pilot-config' | 'default' | 'guarded'
 
 export type ChatApprovalDecision = 'approved' | 'rejected'
 
@@ -1178,6 +1263,11 @@ export type ChatSessionState = {
   session: ChatSessionMeta & { messages: ChatMessage[]; history: ChatHistory }
   /** Monotonic; orders a snapshot against the events sent while it was read. */
   revision: number
+  /** Bundled by `chat.get` to avoid extra round-trips on session switch. */
+  draft?: ChatDraft | null
+  hasDraftImages?: boolean
+  subagents?: ChatSubagentSummary[]
+  hasSquadActivity?: boolean
 } & ChatRunState
 
 /** One skill the frozen prompt offered, read back out of it: plain text, `…` when the prompt cut it short. */
@@ -1262,12 +1352,30 @@ export type ChatModelCatalog = {
 /** One conversation's identity in the usage overview, kept apart from what it spent. */
 export type ChatUsageOverviewSession = {
   id: string
+  /** Set for a child subagent session; its usage rolls up to the ancestor without one. */
+  parentSessionId?: string
   /** The workspace the conversation lives in. */
   containerId: string
   title: string
   archived: boolean
   createdAt: string
   updatedAt: string
+}
+
+/** One persisted billing line (an assistant reply or a side call) before it is priced. */
+export type ChatUsageRow = {
+  id: string
+  parentSessionId?: string
+  containerId: string
+  archived: boolean
+  createdAt: string
+  updatedAt: string
+  title: string
+  model: ChatModelRef
+  /** The reply's own timestamp: the day its usage was billed, not the day the conversation started. */
+  usedAt: string
+  /** The reply's own usage: its requests at the model that answered it. */
+  values: Pick<ChatUsageTotals, 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'requests'>
 }
 
 /** What one model cost on one reply, so the page can slice by day, model, workspace or chat. */
@@ -1300,18 +1408,257 @@ export type ChatEvent =
   | { type: 'part'; sessionId: string; revision: number; part: ChatPart }
   | { type: 'sessions'; sessions: ChatSessionSummary[] }
   | { type: 'subagents'; parentSessionId: string; subagents: ChatSubagentSummary[] }
+  | { type: 'squad-notes'; sessionId: string; notes: SquadNote[] }
+  | { type: 'squad-board'; sessionId: string; entries: SquadBoardEntry[] }
   | { type: 'containers'; containers: ChatContainer[] }
 
-/** JSON, so a hand-edited or truncated value falls back to the plain text. */
-const parseChatPart = (value: unknown): ChatPart | undefined => {
-  if (!isRecord(value) || typeof value.type !== 'string') {
+const isOptionalNumber = (value: unknown) => value === undefined || typeof value === 'number'
+const isOptionalBoolean = (value: unknown) => value === undefined || typeof value === 'boolean'
+const isOptionalString = (value: unknown) => value === undefined || typeof value === 'string'
+const isPictureData = (value: unknown) =>
+  value === undefined || (typeof value === 'string' && chatImageBytesOf(value) <= maxChatImageBytes)
+
+const isValidPicture = (value: unknown): value is ChatPicture =>
+  isRecord(value) &&
+  typeof value.id === 'string' &&
+  typeof value.mimeType === 'string' &&
+  isPictureData(value.data)
+
+const isValidSource = (value: unknown): value is ChatSource =>
+  isRecord(value) &&
+  typeof value.title === 'string' &&
+  typeof value.url === 'string' &&
+  isOptionalString(value.snippet) &&
+  isOptionalString(value.publishedAt)
+
+const isValidFileChange = (value: unknown): value is ChatFileChange =>
+  isRecord(value) &&
+  typeof value.path === 'string' &&
+  (value.status === 'created' || value.status === 'modified' || value.status === 'deleted') &&
+  isOptionalNumber(value.added) &&
+  isOptionalNumber(value.removed)
+
+const nestedCallStatuses = new Set(['running', 'ok', 'error', 'denied', 'cancelled'])
+
+const isValidNestedCall = (value: unknown): value is ChatNestedCall =>
+  isRecord(value) &&
+  typeof value.id === 'string' &&
+  typeof value.name === 'string' &&
+  typeof value.args === 'string' &&
+  typeof value.status === 'string' &&
+  nestedCallStatuses.has(value.status) &&
+  isOptionalNumber(value.durationMs) &&
+  (value.subject === undefined || isRecord(value.subject))
+
+const isValidSuggestion = (value: unknown): value is ChatSuggestion =>
+  isRecord(value) && typeof value.label === 'string' && typeof value.text === 'string'
+
+const isValidToolEnvironment = (value: unknown): value is ChatToolEnvironment => {
+  if (!isRecord(value) || typeof value.cwd !== 'string') {
+    return false
+  }
+
+  if (value.kind === 'local') {
+    return value.platform === 'win32' || value.platform === 'darwin' || value.platform === 'linux'
+  }
+
+  if (value.kind === 'wsl') {
+    return typeof value.distro === 'string'
+  }
+
+  if (value.kind === 'ssh') {
+    return typeof value.hostLabel === 'string'
+  }
+
+  if (value.kind === 'codespace') {
+    return typeof value.name === 'string'
+  }
+
+  return false
+}
+
+const isValidPromptImage = (value: unknown) =>
+  isRecord(value) &&
+  typeof value.id === 'string' &&
+  value.type === 'image' &&
+  typeof value.mimeType === 'string' &&
+  isPictureData(value.data) &&
+  isOptionalString(value.name)
+
+const isValidSessionRefPart = (value: unknown) =>
+  isRecord(value) &&
+  typeof value.id === 'string' &&
+  value.type === 'session-ref' &&
+  typeof value.sessionId === 'string' &&
+  typeof value.title === 'string'
+
+const isValidTranslation = (value: unknown) =>
+  isRecord(value) &&
+  typeof value.key === 'string' &&
+  (value.params === undefined ||
+    (isRecord(value.params) &&
+      Object.values(value.params).every((item) => typeof item === 'string')))
+
+const dropDisplayField = (value: Record<string, unknown>, field: string): ChatPart => {
+  const copy = { ...value }
+  delete copy[field]
+
+  return copy as ChatPart
+}
+
+const parseToolPart = (value: Record<string, unknown>): ChatPart | undefined => {
+  if (
+    typeof value.name !== 'string' ||
+    typeof value.input !== 'string' ||
+    !isOptionalString(value.output) ||
+    !isOptionalBoolean(value.isError) ||
+    !isOptionalNumber(value.durationMs)
+  ) {
     return undefined
   }
 
-  const schema = chatPartSchemas[value.type as keyof typeof chatPartSchemas]
-  const parsed = schema?.safeParse(value)
+  if (
+    value.images !== undefined &&
+    (!Array.isArray(value.images) || !value.images.every(isValidPicture))
+  ) {
+    return undefined
+  }
 
-  return parsed?.success ? parsed.data : undefined
+  if (
+    value.sources !== undefined &&
+    (!Array.isArray(value.sources) || !value.sources.every(isValidSource))
+  ) {
+    return undefined
+  }
+
+  if (
+    value.calls !== undefined &&
+    (!Array.isArray(value.calls) || !value.calls.every(isValidNestedCall))
+  ) {
+    return undefined
+  }
+
+  let next: Record<string, unknown> | undefined
+
+  if (value.childSessionId !== undefined && typeof value.childSessionId !== 'string') {
+    next = { ...value }
+    delete next.childSessionId
+  }
+
+  if (value.environment !== undefined && !isValidToolEnvironment(value.environment)) {
+    next ??= { ...value }
+    delete next.environment
+  }
+
+  return (next ?? value) as ChatPart
+}
+
+/** Fast structural validator preserving loose extra fields and display-only fallback semantics. */
+const parseChatPart = (value: unknown): ChatPart | undefined => {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.type !== 'string') {
+    return undefined
+  }
+
+  switch (value.type) {
+    case 'text':
+      if (typeof value.text !== 'string') {
+        return undefined
+      }
+
+      if (value.displayText !== undefined && typeof value.displayText !== 'string') {
+        return dropDisplayField(value, 'displayText')
+      }
+
+      return value as ChatPart
+
+    case 'thinking':
+      return typeof value.text === 'string' &&
+        isOptionalNumber(value.durationMs) &&
+        isOptionalBoolean(value.redacted)
+        ? (value as ChatPart)
+        : undefined
+
+    case 'tool':
+      return parseToolPart(value)
+
+    case 'image':
+      return typeof value.mimeType === 'string' &&
+        isPictureData(value.data) &&
+        isOptionalString(value.name)
+        ? (value as ChatPart)
+        : undefined
+
+    case 'session-ref':
+      return typeof value.sessionId === 'string' && typeof value.title === 'string'
+        ? (value as ChatPart)
+        : undefined
+
+    case 'prompt':
+      if (typeof value.text !== 'string') {
+        return undefined
+      }
+
+      if (
+        value.images !== undefined &&
+        (!Array.isArray(value.images) || !value.images.every(isValidPromptImage))
+      ) {
+        return undefined
+      }
+
+      if (
+        value.sessionRefs !== undefined &&
+        (!Array.isArray(value.sessionRefs) || !value.sessionRefs.every(isValidSessionRefPart))
+      ) {
+        return undefined
+      }
+
+      if (value.display !== undefined && typeof value.display !== 'string') {
+        return dropDisplayField(value, 'display')
+      }
+
+      return value as ChatPart
+
+    case 'output-image':
+      return typeof value.mimeType === 'string' && isPictureData(value.data)
+        ? (value as ChatPart)
+        : undefined
+
+    case 'notice':
+      if (value.code === 'imageOmitted') {
+        return typeof value.count === 'number' ? (value as ChatPart) : undefined
+      }
+
+      if (value.code === 'hookMessage' && typeof value.message === 'string') {
+        if (value.translation !== undefined && !isValidTranslation(value.translation)) {
+          return dropDisplayField(value, 'translation')
+        }
+
+        return value as ChatPart
+      }
+
+      return undefined
+
+    case 'tools':
+      return (value.declarations === undefined || Array.isArray(value.declarations)) &&
+        isOptionalNumber(value.tokens)
+        ? (value as ChatPart)
+        : undefined
+
+    case 'suggestions':
+      return Array.isArray(value.items) && value.items.every(isValidSuggestion)
+        ? (value as ChatPart)
+        : undefined
+
+    case 'changes':
+      return typeof value.seq === 'number' &&
+        Array.isArray(value.files) &&
+        value.files.every(isValidFileChange)
+        ? (value as ChatPart)
+        : undefined
+
+    default:
+      return undefined
+  }
 }
 
 export const parseChatParts = (value: unknown): ChatPart[] | undefined => {

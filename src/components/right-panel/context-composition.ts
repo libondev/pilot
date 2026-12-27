@@ -36,13 +36,13 @@ export type CompositionColumn = {
   failedTools: number
 }
 
-export type SessionComposition = {
+type SessionComposition = {
   columns: CompositionColumn[]
   totals: Record<CompositionKind, number>
   failedTools: number
 }
 
-export type CompositionInput = {
+type CompositionInput = {
   messages: readonly ChatMessage[]
   /** The fixed system prompt, skills and declarations; measured when a reply reported them. */
   systemPromptTokens?: number

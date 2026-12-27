@@ -11,8 +11,7 @@ setDataDirForTest(home)
 const { closeChatDatabase } = await import('./chat-db.js')
 const { defaultChatContainerId } = await import('./chat.js')
 const { deleteChatSession, startSession } = await import('./chat-store.js')
-const { clearPromptState, readPromptState, readPromptUpdates, savePromptState } =
-  await import('./prompt-updates.js')
+const { readPromptState, readPromptUpdates, savePromptState } = await import('./prompt-updates.js')
 
 afterAll(() => {
   closeChatDatabase()
@@ -63,9 +62,6 @@ it('round trips the baseline and the current update', () => {
 
   expect(readPromptState(id)).toEqual({ inputs, updates: null })
   expect(readPromptUpdates(id)).toBeNull()
-
-  clearPromptState(id)
-  expect(readPromptState(id)).toBeUndefined()
 })
 
 it('drops the state with its session', () => {

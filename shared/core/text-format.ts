@@ -21,9 +21,6 @@ export const splitFrontmatter = (text: string): { head: string; body: string } =
   return { head: normalized.slice(4, end), body: normalized.slice(end + 4).trim() }
 }
 
-/** The markdown a file carries below its frontmatter; the block itself is metadata, not content. */
-export const stripFrontmatter = (text: string) => splitFrontmatter(text).body
-
 /**
  * The line ending a file already uses, so an edit does not turn the document into mixed endings.
  * CRLF wins only when it is at least half of all breaks, which keeps a mostly-LF file on LF.

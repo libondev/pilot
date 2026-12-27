@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process'
 import { RemoteError } from '../protocol.js'
 
-export type ChildCaptureResult = { code: number | null; stdout: Buffer; stderr: Buffer }
+type ChildCaptureResult = { code: number | null; stdout: Buffer; stderr: Buffer }
 
-export type ChildCaptureOptions = {
+type ChildCaptureOptions = {
   env?: NodeJS.ProcessEnv
   timeoutMs?: number
   input?: Buffer

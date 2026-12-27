@@ -58,6 +58,3 @@ export const thinkingDeclarationOf = (entry: unknown): ThinkingDeclaration | und
   }
   return undefined
 }
-
-export const thinkingLevelsOf = (entry: unknown) => thinkingDeclarationOf(entry)?.levels ?? []
-export const defaultThinkingLevelOf = (entry: unknown) => thinkingDeclarationOf(entry)?.defaultLevel

@@ -7,7 +7,7 @@ import { escapePlainTextAsHtml, parseMentionHtml } from 'pxd/utils/mention-html'
 import { chatSessionIdPattern, maxChatSessionRefs } from '../../../shared/chat/chat.js'
 import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 
-export const maxSessionSuggestions = 5
+const maxSessionSuggestions = 5
 
 const escapeAttr = (value: string) =>
   value
@@ -22,8 +22,7 @@ const escapeText = (value: string) =>
 const sessionChipHtml = (ref: ChatSessionRef) =>
   `<mention key="${escapeAttr(ref.sessionId)}" data-kind="session">${escapeText(ref.title)}</mention>`
 
-export const sessionMentionHtml = (refs: readonly ChatSessionRef[]) =>
-  refs.map(sessionChipHtml).join(' ')
+const sessionMentionHtml = (refs: readonly ChatSessionRef[]) => refs.map(sessionChipHtml).join(' ')
 
 /** File chips carry their absolute path as both key and label. */
 export const fileMentionHtml = (paths: readonly string[]) =>
@@ -152,7 +151,7 @@ export const restorePromptHtml = (text: string, refs: readonly ChatSessionRef[])
   return body ? `${prefix} ${body}` : prefix
 }
 
-export type SessionMentionSuggestion = {
+type SessionMentionSuggestion = {
   id: string
   title: string
   description: string

@@ -27,24 +27,24 @@ const { t } = useI18n()
 
     <div
       v-if="!streaming && stopped"
-      class="h-5 flex items-center gap-2 text-sm text-foreground-secondary not-first:mbs-1"
+      class="min-h-5 flex items-center gap-2 text-sm text-foreground-secondary not-first:mbs-1"
     >
       <ITablerInfoCircle class="text-sm shrink-0" />
       <span class="min-w-0 truncate">{{ t('chat.stopped') }}</span>
     </div>
     <div
       v-else-if="!streaming && error"
-      class="h-5 flex items-center gap-2 text-sm text-red-900 not-first:mbs-1"
+      class="min-h-5 flex items-center gap-2 text-sm text-red-900 not-first:mbs-1"
     >
       <ITablerAlertTriangle class="text-sm shrink-0" />
-      <span class="min-w-0 truncate">{{ errorText(error) }}</span>
+      <span class="min-w-0">{{ errorText(error) }}</span>
     </div>
     <div
       v-else-if="!streaming && interrupted"
-      class="h-5 flex items-center gap-2 text-sm text-amber-900 not-first:mbs-1"
+      class="min-h-5 flex items-center gap-2 text-sm text-amber-900 not-first:mbs-1"
     >
       <ITablerInfoOctagon class="text-sm shrink-0" />
-      <span class="min-w-0 truncate">{{ t('chat.interrupted') }}</span>
+      <span class="min-w-0">{{ t('chat.interrupted') }}</span>
     </div>
 
     <slot name="after" />

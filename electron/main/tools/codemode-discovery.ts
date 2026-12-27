@@ -11,7 +11,7 @@ import {
 
 type Runtime = typeof import('@earendil-works/pi-codemode')
 
-export const DEFAULT_CODEMODE_INLINE_BUDGET = 1200
+const DEFAULT_CODEMODE_INLINE_BUDGET = 1200
 
 const textOutput = { type: 'string' }
 const textOrImages = {
@@ -69,7 +69,7 @@ const toDiscoveryTool = (tool: {
   }
 }
 
-export const buildDiscoveryCatalog = (
+const buildDiscoveryCatalog = (
   tools: readonly CodemodeTool[],
   pendingNamespaces: readonly string[] = [],
 ): DiscoveryCatalog => {
@@ -105,44 +105,27 @@ export const renderCodemodePromptHint = (input: {
   pendingNamespaces?: readonly string[]
   inlineBudget?: number
 }): string => {
-  const toEntry = (declaration: ToolDeclaration): DiscoveryTool => {
+  const toTool = (declaration: ToolDeclaration): CodemodeTool => {
     const { inputSchema, outputSchema } = codemodeTypesOf(declaration)
 
-    return toDiscoveryTool({
+    return {
       name: declaration.name,
       description: declaration.description,
       inputSchema,
       outputSchema,
-    })
-  }
-
-  const offeredEntries = input.offered.map(toEntry)
-  const extraTools = [...input.scriptOnly, ...input.deferred].map(toEntry)
-  const pendingNamespaces = input.pendingNamespaces ?? []
-  const namespacesByName = new Map<string, DiscoveryNamespace>()
-
-  for (const tool of extraTools) {
-    if (tool.namespace && !namespacesByName.has(tool.namespace)) {
-      namespacesByName.set(tool.namespace, { name: tool.namespace })
+      execute: () => undefined,
     }
   }
 
-  for (const pending of pendingNamespaces) {
-    if (!namespacesByName.has(pending)) {
-      namespacesByName.set(pending, {
-        name: pending,
-        description: 'Connecting MCP server; direct calls wait up to 60s for it to become ready.',
-        pending: true,
-      })
-    }
-  }
+  const offeredEntries = input.offered.map((declaration) => toDiscoveryTool(toTool(declaration)))
+  const catalog = buildDiscoveryCatalog(
+    [...input.scriptOnly, ...input.deferred].map(toTool),
+    input.pendingNamespaces,
+  )
 
   const parts = [
     offeredToolsLine(offeredEntries),
-    codemodeSection(
-      { tools: extraTools, namespaces: [...namespacesByName.values()] },
-      input.inlineBudget ?? DEFAULT_CODEMODE_INLINE_BUDGET,
-    ),
+    codemodeSection(catalog, input.inlineBudget ?? DEFAULT_CODEMODE_INLINE_BUDGET),
   ].filter((part): part is string => Boolean(part))
 
   return parts.join('\n')

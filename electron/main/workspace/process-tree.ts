@@ -1,10 +1,17 @@
 import type { ChildProcess } from 'node:child_process'
 import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 
 type CygwinProcess = {
   pid: number
   ppid: number
   winpid: number
+}
+
+type Win32Process = {
+  pid: number
+  ppid: number
 }
 
 const systemExe = (name: string) => `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\${name}`
@@ -21,11 +28,14 @@ const readQuiet = (file: string, args: string[], timeoutMs: number): Promise<str
     )
   })
 
-const parsePsTable = (stdout: string): CygwinProcess[] => {
+/** Parses Cygwin `ps -efl` rows, tolerating an optional leading single-letter state column. */
+export const parsePsTable = (stdout: string): CygwinProcess[] => {
   const rows: CygwinProcess[] = []
 
   for (const line of stdout.split(/\r?\n/)) {
-    const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\S+)\s+/)
+    const match = line.match(
+      /^\s*(?:[A-Z]\s+)?(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\S+)\s+/,
+    )
 
     if (match) {
       rows.push({ pid: Number(match[1]), ppid: Number(match[2]), winpid: Number(match[4]) })
@@ -35,18 +45,58 @@ const parsePsTable = (stdout: string): CygwinProcess[] => {
   return rows
 }
 
-const windowsChildPids = async (pid: number): Promise<number[]> => {
-  const script = `(Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid}").ProcessId`
+export const parseWin32ProcessTable = (stdout: string): Win32Process[] => {
+  const rows: Win32Process[] = []
+
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim()
+
+    if (!trimmed) {
+      continue
+    }
+
+    const match = trimmed.match(/^(\d+)\s+(\d+)$/)
+
+    if (!match) {
+      continue
+    }
+
+    const pid = Number(match[1])
+    const ppid = Number(match[2])
+
+    if (Number.isInteger(pid) && pid > 0 && Number.isInteger(ppid) && ppid >= 0) {
+      rows.push({ pid, ppid })
+    }
+  }
+
+  return rows
+}
+
+const windowsProcessTable = async (): Promise<Win32Process[]> => {
+  const script =
+    'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'
   const stdout = await readQuiet(
     systemExe('WindowsPowerShell\\v1.0\\powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-Command', script],
     3000,
   )
 
-  return stdout
-    .split(/\s+/)
-    .map(Number)
-    .filter((value) => Number.isInteger(value) && value > 0)
+  return parseWin32ProcessTable(stdout)
+}
+
+// Git Bash may live in `bin/bash.exe` (wrapper) or `usr/bin/bash.exe`, while `ps.exe` lives in
+// `usr/bin`; non-login `bash -c ps` fails whenever `usr/bin` is absent from Windows PATH.
+const findPsExe = (shell: string): string | null => {
+  const dir = dirname(shell)
+  const candidates = [join(dir, 'ps.exe'), resolve(dir, '..', 'usr', 'bin', 'ps.exe')]
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate
+    }
+  }
+
+  return null
 }
 
 /**
@@ -54,49 +104,97 @@ const windowsChildPids = async (pid: number): Promise<number[]> => {
  * exit, so a command's descendants lose their Windows parent chain and `taskkill /T` misses them.
  * Cygwin's own process table still has the tree; its WINPIDs are what taskkill needs.
  */
-const cygwinDescendantWinPids = async (shell: string, spawnedPid: number): Promise<number[]> => {
-  const [childPids, psOutput] = await Promise.all([
-    windowsChildPids(spawnedPid),
-    readQuiet(shell, ['-c', 'ps -efl'], 3000),
-  ])
-  const table = parsePsTable(psOutput)
+const readCygwinPsTable = async (shell: string): Promise<CygwinProcess[]> => {
+  const psExe = findPsExe(shell)
+  const stdout = psExe
+    ? await readQuiet(psExe, ['-efl'], 3000)
+    : await readQuiet(shell, ['-lc', 'ps -efl'], 3000)
 
-  if (!table.length) {
-    return []
+  return parsePsTable(stdout)
+}
+
+/**
+ * Walks Win32 and Cygwin parent links together so descendants that crossed a Cygwin `exec`
+ * boundary or spawned further native Windows children are all found. Returns leaves first,
+ * excluding `rootPid`.
+ */
+export const collectDescendantWinPids = (
+  rootPid: number,
+  win32: readonly Win32Process[],
+  cygwin: readonly CygwinProcess[],
+): number[] => {
+  const winChildren = new Map<number, number[]>()
+
+  for (const row of win32) {
+    const list = winChildren.get(row.ppid)
+
+    if (list) {
+      list.push(row.pid)
+    } else {
+      winChildren.set(row.ppid, [row.pid])
+    }
   }
 
-  const roots = new Set([spawnedPid, ...childPids])
-  const byParent = new Map<number, CygwinProcess[]>()
+  const cygByWinPid = new Map<number, CygwinProcess[]>()
+  const cygChildren = new Map<number, CygwinProcess[]>()
 
-  for (const row of table) {
-    const children = byParent.get(row.ppid) ?? []
+  for (const row of cygwin) {
+    const byWin = cygByWinPid.get(row.winpid)
 
-    children.push(row)
-    byParent.set(row.ppid, children)
+    if (byWin) {
+      byWin.push(row)
+    } else {
+      cygByWinPid.set(row.winpid, [row])
+    }
+
+    const byParent = cygChildren.get(row.ppid)
+
+    if (byParent) {
+      byParent.push(row)
+    } else {
+      cygChildren.set(row.ppid, [row])
+    }
   }
 
-  const winPids: number[] = []
-  const seen = new Set<number>()
-  const visit = (row: CygwinProcess) => {
-    if (seen.has(row.pid)) {
+  const seenWin = new Set<number>([rootPid])
+  const seenCyg = new Set<number>()
+  const queue: number[] = [rootPid]
+  const order: number[] = []
+
+  const enqueueWin = (winPid: number) => {
+    if (winPid > 0 && !seenWin.has(winPid)) {
+      seenWin.add(winPid)
+      queue.push(winPid)
+      order.push(winPid)
+    }
+  }
+
+  const walkCygwin = (row: CygwinProcess) => {
+    if (seenCyg.has(row.pid)) {
       return
     }
 
-    seen.add(row.pid)
-    winPids.push(row.winpid)
+    seenCyg.add(row.pid)
+    enqueueWin(row.winpid)
 
-    for (const child of byParent.get(row.pid) ?? []) {
-      visit(child)
+    for (const child of cygChildren.get(row.pid) ?? []) {
+      walkCygwin(child)
     }
   }
 
-  for (const row of table) {
-    if (roots.has(row.winpid)) {
-      visit(row)
+  for (let index = 0; index < queue.length; index += 1) {
+    const current = queue[index]!
+
+    for (const childPid of winChildren.get(current) ?? []) {
+      enqueueWin(childPid)
+    }
+
+    for (const cygRow of cygByWinPid.get(current) ?? []) {
+      walkCygwin(cygRow)
     }
   }
 
-  return winPids
+  return order.reverse()
 }
 
 const taskkill = (pid: number): Promise<boolean> =>
@@ -124,11 +222,23 @@ export const killProcessTree = async (
   }
 
   if (process.platform === 'win32') {
-    const extra = bashShell ? await cygwinDescendantWinPids(bashShell, pid) : []
-    const targets = [...new Set([pid, ...extra])]
-    const results = await Promise.all(targets.map(taskkill))
+    // Only Cygwin/Git Bash `exec` breaks the Win32 parent chain; pure Win32 trees are handled
+    // directly by `taskkill /F /T` without paying a PowerShell CIM scan.
+    if (bashShell) {
+      const [win32, cygwin] = await Promise.all([
+        windowsProcessTable(),
+        readCygwinPsTable(bashShell),
+      ])
+      const descendants = collectDescendantWinPids(pid, win32, cygwin)
 
-    if (!results[0]) {
+      if (descendants.length) {
+        await Promise.all(descendants.map(taskkill))
+      }
+    }
+
+    const rootKilled = await taskkill(pid)
+
+    if (!rootKilled) {
       try {
         child.kill()
       } catch {

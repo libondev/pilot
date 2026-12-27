@@ -5,6 +5,7 @@ import type {
 } from '../../../shared/credentials/credentials.js'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, shallowRef } from 'vue'
+import { keyringMessageOf } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
 import SettingRow from './SettingRow.vue'
 
@@ -40,19 +41,7 @@ const saving = shallowRef(false)
 
 const placeholder = computed(() => props.credential?.hint ?? props.keyPlaceholder)
 
-const keyringMessage = computed(() => {
-  const state = props.availability
-
-  if (state.available) {
-    return ''
-  }
-
-  return t(
-    state.reason === 'insecure'
-      ? 'settings.providers.keyUnavailableInsecure'
-      : 'settings.providers.keyUnavailable',
-  )
-})
+const keyringMessage = computed(() => keyringMessageOf(props.availability, t))
 
 const changeProvider = (value: unknown) => {
   if (typeof value !== 'string') {

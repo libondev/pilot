@@ -146,7 +146,6 @@ export const createNestedCalls = (deps: {
       const entry = await deps.gate.clear(toolCall, {
         signal,
         parent: { id: rootId, tool: parentTool },
-        ...(input.forceApproval ? { forceApproval: true } : {}),
         ...(input.tool ? { tool: input.tool } : {}),
         ...(input.onApprovalWait ? { onApprovalWait: input.onApprovalWait } : {}),
       })

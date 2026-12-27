@@ -1,8 +1,9 @@
-import type { ChatPart, ChatToolPart } from './chat.js'
+import type { ChatPart, ChatRole, ChatToolPart } from './chat.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { isRecord } from '../core/guards.js'
 import { chatDatabase } from './chat-db.js'
-import { storeParts } from './chat-message-row.js'
+import { parseJsonArray, storeParts } from './chat-message-row.js'
+import { messageMetaOf } from './chat.js'
 import { toolResultText } from './tool-result.js'
 
 /** The pauses the user can answer; a budget pause lives only as long as the run that hit its limit. */
@@ -119,31 +120,9 @@ export const storedPauseKinds = (): Map<string, PausedKind> => {
   return new Map(rows.map((row) => [row.session_id, row.kind]))
 }
 
-export const storedPauseKindOf = (sessionId: string): PausedKind | undefined => {
-  const row = chatDatabase()
-    .prepare('select kind from pauses where session_id = ? order by created_at limit 1')
-    .get(sessionId) as { kind: PausedKind } | undefined
-
-  return row?.kind
-}
-
 /** A new run answers the conversation afresh; a pause nobody answered belongs to the old one. */
 export const clearSessionPauses = (sessionId: string, db: DatabaseSync = chatDatabase()) => {
   db.prepare('delete from pauses where session_id = ?').run(sessionId)
-}
-
-const parseArray = (raw: string | null): unknown[] | undefined => {
-  if (!raw) {
-    return undefined
-  }
-
-  try {
-    const parsed: unknown = JSON.parse(raw)
-
-    return Array.isArray(parsed) ? parsed : undefined
-  } catch {
-    return undefined
-  }
 }
 
 /**
@@ -159,15 +138,17 @@ export const rewritePauseResult = (input: {
   const { pause, output, isError } = input
   const db = chatDatabase()
   const row = db
-    .prepare('select parts, transcript from messages where id = ?')
-    .get(pause.messageId) as { parts: string | null; transcript: string | null } | undefined
+    .prepare('select role, parts, transcript, display from messages where id = ?')
+    .get(pause.messageId) as
+    | { role: ChatRole; parts: string | null; transcript: string | null; display: string | null }
+    | undefined
 
   if (!row || !pause.callId) {
     return
   }
 
   const callId = pause.callId
-  const entries = parseArray(row.transcript)
+  const entries = parseJsonArray(row.transcript)
   let nextTranscript = row.transcript
 
   if (entries) {
@@ -190,8 +171,9 @@ export const rewritePauseResult = (input: {
     }
   }
 
-  const parts = parseArray(row.parts) as ChatPart[] | undefined
+  const parts = parseJsonArray(row.parts) as ChatPart[] | undefined
   let nextParts: string | null | undefined
+  let nextMeta: ReturnType<typeof messageMetaOf> | undefined
 
   if (parts) {
     let changed = false
@@ -212,13 +194,22 @@ export const rewritePauseResult = (input: {
 
     if (changed) {
       nextParts = storeParts(db, pause.messageId, rewritten, 'merge')
+      nextMeta = messageMetaOf(row.role, rewritten, row.display)
     }
   }
 
-  if (nextParts !== undefined) {
-    db.prepare('update messages set parts = ?, transcript = ? where id = ?').run(
+  if (nextParts !== undefined && nextMeta) {
+    db.prepare(
+      `update messages
+          set parts = ?, transcript = ?, shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ?
+        where id = ?`,
+    ).run(
       nextParts,
       nextTranscript,
+      nextMeta.shownLen,
+      nextMeta.tocPreview,
+      nextMeta.imageCount,
+      nextMeta.toolCallCount,
       pause.messageId,
     )
   } else if (nextTranscript !== row.transcript) {

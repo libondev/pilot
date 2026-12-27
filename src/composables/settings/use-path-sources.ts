@@ -8,7 +8,7 @@ import { appSettings, setSetting } from '../use-app-settings.js'
 type PathSourceSetting = 'commandSources' | 'instructionFiles' | 'skillSources'
 
 /** What a picker answered: the paths to add, and the ones it would not take, with why. */
-export type PickedSources = { paths: string[]; refused?: string[] }
+type PickedSources = { paths: string[]; refused?: string[] }
 
 export const usePathSources = (
   name: PathSourceSetting,

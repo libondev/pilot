@@ -5,6 +5,7 @@ import {
   saveStoredPause,
   storedPauseByRequest,
   storedPausesOfSession,
+  type StoredPause,
 } from '../../shared/chat/pauses.js'
 import { isRecord } from '../../shared/core/guards.js'
 import { createPauseRegistry } from './pause-registry.js'
@@ -55,9 +56,15 @@ const questionsOf = (payload: unknown): ChatQuestion[] | undefined =>
     ? (payload.questions as ChatQuestion[])
     : undefined
 
-/** A question whose run died: read back so the form still shows until it is answered. */
-export const restoredQuestionnaireOf = (sessionId: string): ChatQuestionnaire | undefined => {
-  for (const pause of storedPausesOfSession(sessionId, 'question')) {
+/** Picks the first valid question pause from a pre-read session pause list. */
+export const questionnaireFromPauses = (
+  pauses: readonly StoredPause[],
+): ChatQuestionnaire | undefined => {
+  for (const pause of pauses) {
+    if (pause.kind !== 'question') {
+      continue
+    }
+
     const questions = questionsOf(pause.payload)
 
     if (questions) {
@@ -67,6 +74,10 @@ export const restoredQuestionnaireOf = (sessionId: string): ChatQuestionnaire | 
 
   return undefined
 }
+
+/** A question whose run died: read back so the form still shows until it is answered. */
+export const restoredQuestionnaireOf = (sessionId: string): ChatQuestionnaire | undefined =>
+  questionnaireFromPauses(storedPausesOfSession(sessionId, 'question'))
 
 /** The answer takes the interrupted call's place in the transcript; the caller continues the reply. */
 export const answerRestoredQuestion = (

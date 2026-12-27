@@ -7,13 +7,12 @@ import ITablerDownload from '~icons/tabler/download'
 import ITablerFileDiff from '~icons/tabler/file-diff'
 import ITablerUpload from '~icons/tabler/upload'
 import ITablerWand from '~icons/tabler/wand'
-import { defaultChatContainerId } from '../../../shared/chat/chat.js'
 import { regenerateChatTitle, renameChatSession } from '../../composables/chat/conversations.js'
 import { useCurrentChatSession } from '../../composables/chat/session.js'
 import {
-  chatContainers,
   containerOf,
   requestError,
+  resolveContainerId,
   sessionById,
 } from '../../composables/chat/state.js'
 import { useChatTransfer } from '../../composables/chat/use-chat-transfer.js'
@@ -47,19 +46,9 @@ const title = computed(() => {
   return sessionTitle
 })
 
-const currentContainerId = computed(() => {
-  const containerId = stored.value?.containerId || open.value?.containerId
-
-  if (!containerId) {
-    return ''
-  }
-
-  const known =
-    !chatContainers.value.length || chatContainers.value.some((entry) => entry.id === containerId)
-
-  // A removed workspace resolves to the default one
-  return known ? containerId : defaultChatContainerId
-})
+const currentContainerId = computed(() =>
+  resolveContainerId(stored.value?.containerId || open.value?.containerId),
+)
 
 const workspaceName = computed(() => {
   const container = sessionId.value ? containerOf(currentContainerId.value) : undefined
@@ -79,10 +68,11 @@ const { exporting, importing, copySessionId, exportChat, importChat } = useChatT
 
 const retitling = shallowRef(false)
 
-const { renaming, renameText, renameInput, beginRename, commitRename } = useInlineRename({
-  nameOf: (id) => sessionById.value.get(id)?.title ?? '',
-  commit: (id, next) => void renameChatSession(id, next),
-})
+const { renaming, renameText, renameInput, beginRename, cancelRename, commitRename } =
+  useInlineRename({
+    nameOf: (id) => sessionById.value.get(id)?.title ?? '',
+    commit: (id, next) => void renameChatSession(id, next),
+  })
 
 const canRename = computed(() => Boolean(sessionId.value && stored.value))
 
@@ -182,17 +172,16 @@ const runHeaderAction = (value: unknown) => {
       ref="renameInput"
       v-model="renameText"
       spellcheck="false"
-      class="header-session-title min-w-0 w-max appearance-none px-1.5 bg-transparent truncate outline-none"
+      class="header-session-title w-60 min-w-0 appearance-none px-1.5 bg-transparent truncate outline-none"
       @click.stop
       @keydown.stop
-      @blur.stop="renaming = ''"
-      @change="commitRename"
-      @keydown.escape="renaming = ''"
-      @keydown.enter="commitRename"
+      @blur.stop="commitRename"
+      @keydown.escape.prevent="cancelRename"
+      @keydown.enter.prevent="commitRename"
     />
     <h1
       v-else
-      class="min-w-0 truncate px-1.5 py-1 rounded-md hover:bg-gray-alpha-200"
+      class="min-w-0 truncate max-w-60 px-1.5 py-1 rounded-md hover:bg-gray-alpha-200"
       :class="{ 'header-session-title': canRename }"
       @dblclick="startRename"
     >

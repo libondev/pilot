@@ -36,6 +36,8 @@ export const settingsKeys = {
     efforts: 'chat.efforts',
     // The agent the last new chat was started in; empty is the built-in behaviour
     agent: 'chat.agent',
+    // The squad the last new chat was started in; empty is a normal chat
+    squad: 'chat.squad',
     // Warn before a model switch rebuilds the cache on a conversation with history
     modelSwitchWarning: 'chat.modelSwitchWarning',
     // The empty conversation each workspace is on its way to, so its URL survives a reload
@@ -73,10 +75,6 @@ export const settingsKeys = {
     autoTitles: 'tools.autoTitles',
     // The model that writes titles; empty follows the conversation's own model
     titleModel: 'tools.titleModel',
-    // The model the explore and worker sub-agents run on, encoded "provider/model"; empty is "inherit"
-    subagentModel: 'tools.subagentModel',
-    // The thinking level explore and worker request; empty keeps the cheapest declared stop
-    subagentEffort: 'tools.subagentEffort',
     // The model the advisor tool consults, same encoding; empty consults the chat's own model
     advisorModel: 'tools.advisorModel',
     // The thinking level the advisor requests; empty follows the chat's effort or the model's default

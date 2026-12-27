@@ -1,12 +1,13 @@
 import type { ChatApprovalDecision, ChatApprovalPause } from '../../shared/chat/chat.js'
 import type { Ref } from 'vue'
 import { inject, provide, type InjectionKey } from 'vue'
+import { provideMarkdownContainer } from './markdown.js'
 
 /**
  * What a transcript needs from its host: the workspace its file links resolve against, the
- * approval card the run is holding, and how to answer it or open a child session.
+ * approval card the run is holding, and how to answer it.
  */
-export type ChatTranscriptContext = {
+type ChatTranscriptContext = {
   containerId: Ref<string | undefined>
   approval: Ref<ChatApprovalPause | undefined>
   answerApproval: (
@@ -14,13 +15,13 @@ export type ChatTranscriptContext = {
     decision: ChatApprovalDecision,
     remember: boolean,
   ) => Promise<void>
-  openSubagent: (childId: string, title: string) => void
 }
 
 const CHAT_TRANSCRIPT = Symbol.for('fe.chat.transcript') as InjectionKey<ChatTranscriptContext>
 
 export const provideChatTranscript = (context: ChatTranscriptContext) => {
   provide(CHAT_TRANSCRIPT, context)
+  provideMarkdownContainer(context.containerId)
 }
 
 export const useChatTranscript = () => {

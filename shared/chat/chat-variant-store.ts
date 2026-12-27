@@ -7,7 +7,7 @@ import { chatDatabase, transaction } from './chat-db.js'
 import { assertSessionId } from './chat-ids.js'
 import { ensureSessionIdle } from './chat-lease.js'
 import { storeParts, usageOf } from './chat-message-row.js'
-import { parseChatParts } from './chat.js'
+import { messageMetaOf, parseChatParts } from './chat.js'
 
 export type ReplySnapshot = {
   createdAt: string
@@ -120,15 +120,18 @@ export const archiveReply = (
 /** Its picture rows are kept, hence `merge`. */
 const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnapshot) => {
   const usage = snapshot.usage
+  const parts = snapshot.parts ?? []
+  const meta = messageMetaOf('assistant', parts)
 
   db.prepare(
     `update messages set parts = ?, transcript = ?, provider_id = ?, model_id = ?, error = ?,
          interrupted = ?, stopped = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
          cache_write_tokens = ?, total_tokens = ?, context_breakdown = ?, usage_totals = ?,
-         duration_ms = ?, response_ms = ?, ttft_ms = ?, created_at = ?, finished = 1
+         duration_ms = ?, response_ms = ?, ttft_ms = ?, created_at = ?, finished = 1,
+         shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ?
        where id = ?`,
   ).run(
-    storeParts(db, messageId, snapshot.parts ?? [], 'merge'),
+    storeParts(db, messageId, parts, 'merge'),
     snapshot.transcript ?? null,
     snapshot.providerId ?? null,
     snapshot.modelId ?? null,
@@ -146,6 +149,10 @@ const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnaps
     snapshot.responseMs ?? null,
     snapshot.ttftMs ?? null,
     snapshot.createdAt,
+    meta.shownLen,
+    meta.tocPreview,
+    meta.imageCount,
+    meta.toolCallCount,
     messageId,
   )
 }

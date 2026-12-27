@@ -39,6 +39,7 @@ import {
   defaultDecisionApiFor,
   defaultImageApiFor,
   defaultModelInput,
+  hostnameOf,
   isRequestModality,
   keylessApiKeyPlaceholder,
   modelHasRole,
@@ -86,14 +87,6 @@ const anthropicCatalogModel = (id: string): Model<'anthropic-messages'> | undefi
       )?.[1]
     : undefined
 }
-const hostnameOf = (url: string) => {
-  try {
-    return new URL(url).hostname.toLowerCase()
-  } catch {
-    return ''
-  }
-}
-
 const compatThinkingFormatOf = (host: string) => {
   if (host.includes('xiaomimimo.com')) {
     return 'deepseek' as const
@@ -231,9 +224,7 @@ const toImageModel = (
   model: ModelDefinition,
 ): ImageModel<ModelImageApi> => {
   const input = (model.modalities?.input ?? []).filter(isRequestModality)
-  const output = (model.modalities?.output ?? []).filter(
-    (m): m is 'text' | 'image' => m === 'text' || m === 'image',
-  )
+  const output = (model.modalities?.output ?? []).filter(isRequestModality)
   const imageModel: ImageModel<ModelImageApi> = {
     id: model.id,
     name: model.name ?? model.id,

@@ -56,7 +56,7 @@ export const windowsBashShellPath = (): string | null => {
   return config && (config.commandTransport ?? 'argv') === 'env' ? config.shell : null
 }
 
-export type BashSpawn = {
+type BashSpawn = {
   shell: string
   args: string[]
   env: NodeJS.ProcessEnv

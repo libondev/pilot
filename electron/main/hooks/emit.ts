@@ -10,7 +10,6 @@ import { dispatch } from './dispatch.js'
 type EmitContext = {
   signal?: AbortSignal
   sessionId?: string
-  runId?: string
   cwd?: string
   roots?: readonly string[]
   rootConnectionId?: ConnectionId
@@ -28,7 +27,6 @@ export const emitHookEvent = (event: HookEvent, input: HookInputLike, ctx: EmitC
   void dispatch(event, input, {
     signal: ctx.signal ?? new AbortController().signal,
     sessionId: ctx.sessionId ?? '',
-    runId: ctx.runId ?? '',
     cwd: ctx.cwd ?? process.cwd(),
     roots: ctx.roots ?? [],
     rootConnectionId: ctx.rootConnectionId,

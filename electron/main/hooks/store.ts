@@ -34,7 +34,13 @@ import { hookRecords } from './records.js'
 import { clearSessionHookEntries } from './session-hooks.js'
 
 const empty: ParsedHooks = { config: emptyHooksConfig(), warnings: [] }
-const globalStore: FileStore<ParsedHooks> = createFileStore(hooksFile(), readHooks, empty)
+let globalStore: FileStore<ParsedHooks> | undefined
+
+const getGlobalStore = (): FileStore<ParsedHooks> => {
+  globalStore ??= createFileStore(hooksFile(), readHooks, empty)
+
+  return globalStore
+}
 const remoteReadMaxBytes = 1024 * 1024
 
 type CacheEntry = {
@@ -281,7 +287,7 @@ const workspaceSources = async (
 
 const userSource = (): { source: HookSource; config: HookConfig } => ({
   source: 'user',
-  config: globalStore.get().value.config,
+  config: getGlobalStore().get().value.config,
 })
 
 export const groupsFor = async (
@@ -346,7 +352,7 @@ const remoteWorkspaceWarnings = (): string[] =>
     .sort()
 
 export const hookState = async (): Promise<FileState<HookState>> => {
-  const state = globalStore.get()
+  const state = getGlobalStore().get()
   const config = mergeHookSources([
     userSource(),
     ...(await workspaceSources(localConnectionId, knownRoots())),
@@ -410,9 +416,9 @@ export const broadcastState = async () => {
   broadcastToWindows(ipcChannels.hooks.changed, await hookState())
 }
 
-export const registerStore = () => globalStore.subscribe(() => void broadcastState())
+export const registerStore = () => getGlobalStore().subscribe(() => void broadcastState())
 
-export const reloadUserHooks = () => globalStore.reload()
+export const reloadUserHooks = () => getGlobalStore().reload()
 
 const setTrustedRoots = (roots: Iterable<HookTrustedRoot>) => {
   writeSettings({

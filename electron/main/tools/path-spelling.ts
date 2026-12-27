@@ -62,7 +62,7 @@ export const spellings = (rawPath: string): string[] => {
   return [...new Set(urls === undefined ? forms(rawPath) : [rawPath, ...urls])]
 }
 
-export type ResolvedExistingPath = ResolvedPath & {
+type ResolvedExistingPath = ResolvedPath & {
   /** Alternate spelling that matched on disk/remote, or null when the written path was used. */
   matchedSpelling: string | null
 }

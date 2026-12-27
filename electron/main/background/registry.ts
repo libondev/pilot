@@ -22,7 +22,7 @@ const maxOutputChars = 16 * 1024
 const maxRunning = 8
 const maxEntries = 20
 const killGraceMs = 2000
-const stopWaitMs = 3000
+const stopWaitMs = 5000
 const startGraceMs = 2000
 const startSettleMs = 200
 
@@ -111,6 +111,13 @@ export const listBackground = (sessionId: string): ChatBackgroundProcess[] =>
         Number(right.status === 'running') - Number(left.status === 'running') ||
         right.startedAt - left.startedAt,
     )
+
+export const runningBackgroundConnections = (): Set<ConnectionId> =>
+  new Set(
+    [...entries.values()]
+      .filter((entry) => entry.info.status === 'running')
+      .map((entry) => entry.connectionId),
+  )
 
 const logTextOf = (entry: Entry) => {
   const text = entry.logParts.slice(entry.logHead).join('')

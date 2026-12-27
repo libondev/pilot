@@ -1,19 +1,26 @@
 import type {
   ChatAnswers,
   ChatQuestion,
-  ChatSubagentKind,
   ChatSubagentSummary,
   ChatTodo,
+  SquadBoardEntry,
+  SquadBoardKind,
+  SquadNote,
 } from '../../../shared/chat/chat.js'
 import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import type { DecideOptions, DecideResult } from '../../../shared/tools/decision.js'
 import type { DrawImageOptions, GeneratedImages } from '../../../shared/tools/generate-image.js'
 import type { ToolGroup, ToolMode } from '../../../shared/tools/tool-catalog.js'
+import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import type { ResolvedPath } from './paths.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { ClassifierContext } from '@earendil-works/pi-ai'
 import type { CodemodeTool } from '@earendil-works/pi-codemode'
 import { isRecord } from '../../../shared/core/guards.js'
+import { localConnectionId } from '../../../shared/workspace/connections.js'
+
+export const connectionIdOfHost = (host: Pick<ToolHost, 'roots'>): ConnectionId =>
+  host.roots[0]?.connectionId ?? localConnectionId
 
 /** Declared here so the approval gate recognises config writes without importing `pilot-config.ts`. */
 export const pilotConfigName = 'pilot_config'
@@ -26,6 +33,12 @@ export const pilotConfigActions = [
   'mcp.list',
   'mcp.save',
   'mcp.delete',
+  'agent.list',
+  'agent.save',
+  'agent.delete',
+  'squad.list',
+  'squad.save',
+  'squad.delete',
 ] as const
 
 export const pilotConfigWriteActions: ReadonlySet<string> = new Set([
@@ -34,6 +47,10 @@ export const pilotConfigWriteActions: ReadonlySet<string> = new Set([
   'command.delete',
   'mcp.save',
   'mcp.delete',
+  'agent.save',
+  'agent.delete',
+  'squad.save',
+  'squad.delete',
 ])
 
 export type ToolCaller = 'model' | 'tools'
@@ -61,8 +78,6 @@ export type NestedCallInput = {
   name: string
   args: unknown
   signal: AbortSignal
-  /** Forces an approval card regardless of approval mode. */
-  forceApproval?: boolean
   /** Pre-resolved tool for a side agent whose fixed tool set is independent of parent toggles. */
   tool?: AgentTool<any>
   /** Fires around user approval waits so a caller's script deadline can pause while blocked on the UI. */
@@ -76,12 +91,6 @@ export type NestedCallOutcome = {
   images?: readonly { mimeType: string; data: string }[]
 }
 
-export type WorkerResult = {
-  text: string
-  steps: number
-  files: readonly string[]
-}
-
 export type ToolSubjectFn = (
   args: unknown,
   outcome?: { structured?: unknown; output?: string },
@@ -93,16 +102,20 @@ export type PendingMcpNamespace = {
 }
 
 export type SubagentSpawnInput = {
-  kind: ChatSubagentKind
+  agentId: string
   prompt: string
   title?: string
   background?: boolean
   parentToolCallId?: string
   signal?: AbortSignal
+  /** Skips auto-posting a dispatch board entry when spawned by an @mention already on the board. */
+  skipDispatchBoard?: boolean
 }
 
 export type SubagentSpawnResult = {
   id: string
+  agentId: string
+  agentName: string
   status: 'running' | 'done' | 'error' | 'aborted'
   text: string
   steps: number
@@ -112,9 +125,43 @@ export type SubagentSpawnResult = {
 export type SubagentReadResult = {
   id: string
   title: string
-  kind: ChatSubagentKind
+  agentId: string | null
+  agentName: string
   status: 'running' | 'done' | 'error' | 'interrupted' | 'idle'
   messages: readonly { seq: number; role: 'user' | 'assistant'; text: string; error?: string }[]
+}
+
+export type SquadBoardWakeFailure = {
+  target: string
+  reason: string
+}
+
+export type SquadBoardPostResult = {
+  entry: SquadBoardEntry
+  woken: string[]
+  skippedBudget: string[]
+  failed: SquadBoardWakeFailure[]
+  ignoredMentions: string[]
+  availableTargets: string[]
+  truncated: boolean
+  peerDisabled: boolean
+}
+
+export type SquadToolsHost = {
+  notes: {
+    list: () => readonly SquadNote[]
+    read: (name: string) => SquadNote | null
+    write: (name: string, content: string, expectedUpdatedAt?: string) => SquadNote
+    append: (name: string, content: string) => SquadNote
+    delete: (name: string) => boolean
+  }
+  board: {
+    list: (fromSeq?: number, limit?: number) => readonly SquadBoardEntry[]
+    post: (
+      kind: Exclude<SquadBoardKind, 'dispatch'>,
+      body: string,
+    ) => Promise<SquadBoardPostResult> | SquadBoardPostResult
+  }
 }
 
 export type SubagentHost = {
@@ -145,16 +192,11 @@ export type ToolHost = {
   notify: () => void
   ask: (questions: ChatQuestion[], callId?: string) => Promise<ChatAnswers>
   setTodos: (todos: ChatTodo[]) => void | Promise<void>
-  explore?: (prompt: string, signal?: AbortSignal) => Promise<{ text: string; steps: number }>
-  work?: (
-    prompt: string,
-    signal: AbortSignal | undefined,
-    parentId: string,
-  ) => Promise<WorkerResult>
   advise?: (question: string, signal?: AbortSignal) => Promise<{ text: string; trimmed: boolean }>
   generateImage?: (prompt: string, options: DrawImageOptions) => Promise<GeneratedImages>
   decide?: (context: ClassifierContext, options?: DecideOptions) => Promise<DecideResult>
   subagents?: SubagentHost
+  squad?: SquadToolsHost
   /** Declarations only, so scripts cannot bypass the gate by invoking `execute` directly. */
   callable?: () => readonly ToolDeclaration[]
   callTool?: (input: NestedCallInput) => Promise<NestedCallOutcome>

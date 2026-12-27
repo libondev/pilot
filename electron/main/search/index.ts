@@ -11,7 +11,16 @@ import { hitOf, snippetOf, truncate } from '../web/http.js'
 import { webKeyOf } from '../web/key.js'
 import { cachedHits, rememberHits } from './cache.js'
 import { searchAdapters } from './providers/index.js'
-import { searchQueryLimits } from './types.js'
+
+/** The provider's own query cap; the cache keys on the truncated text, which is what is sent. */
+const searchQueryLimits: Record<WebSearchProviderId, number> = {
+  exa: 200,
+  deepseek: 128,
+  zhipu: 70,
+  volcano: 100,
+  baidu: 200,
+  bocha: 200,
+}
 
 /** What the tool reports: the service actually used, and nothing it had to guess. */
 export type WebSearchResult = {

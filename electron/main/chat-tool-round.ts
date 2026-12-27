@@ -38,7 +38,7 @@ export type ToolRoundDeps = {
   concurrency: number
 }
 
-export type ToolRound = {
+type ToolRound = {
   /** Clears and runs one model batch, writing its results into the transcript. */
   run: (calls: readonly ToolCall[]) => Promise<{ terminate: boolean }>
 }
@@ -52,7 +52,7 @@ type ToolBatch = {
  * Consecutive concurrency-safe calls form one parallel batch; every other call is a barrier of its
  * own, so a write in the middle of a reply cannot overlap a read or another write.
  */
-export const toolBatchesOf = (entries: readonly PlannedCall[]): ToolBatch[] => {
+const toolBatchesOf = (entries: readonly PlannedCall[]): ToolBatch[] => {
   const batches: ToolBatch[] = []
 
   for (const entry of entries) {

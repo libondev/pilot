@@ -17,7 +17,7 @@ export const alignElementToTop = (container: HTMLElement, element: HTMLElement):
   return false
 }
 
-export type TocRevealerOptions = {
+type TocRevealerOptions = {
   getSessionId: () => string | undefined
   getIndex: (entryId: string) => number | undefined
   getMessageCount: () => number

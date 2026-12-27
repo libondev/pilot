@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { defaultThinkingLevelOf, thinkingLevelsOf } from './default-thinking.js'
+import { thinkingDeclarationOf } from './default-thinking.js'
 
-describe('defaultThinkingLevelOf', () => {
+const defaultThinkingLevelOf = (entry: unknown) => thinkingDeclarationOf(entry)?.defaultLevel
+const thinkingLevelsOf = (entry: unknown) => thinkingDeclarationOf(entry)?.levels ?? []
+
+describe('thinkingDeclarationOf defaultLevel', () => {
   it('reads OpenRouter reasoning.default_effort', () => {
     expect(
       defaultThinkingLevelOf({

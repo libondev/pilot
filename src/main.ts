@@ -5,7 +5,6 @@ import { prefetchChatSession } from './composables/chat/session.js'
 import { initAppSettings, trackLastRoute } from './composables/use-app-settings.js'
 import { initConnections } from './composables/use-connections.js'
 import { i18n } from './i18n/index.js'
-import { startAgentBridge } from './ipc/agent-bridge.js'
 import { electronApi as api } from './ipc/electron-api.js'
 import { router } from './router/index.js'
 import './styles/global.css'
@@ -58,10 +57,9 @@ const bootstrap = async () => {
     void import('./pages/sessions/[id].vue')
   }
 
-  // Settings decide locale and motion before first paint; chat lists hydrate without blocking mount.
-  await initAppSettings()
-
-  // The list read goes first so the sidebar is up as soon as the window paints.
+  // Kick off settings, lists, and initial session prefetch in parallel before waiting on settings
+  // so locale, zoom, fonts, and motion still apply before the first painted frame.
+  const settingsReady = initAppSettings()
   const chatReady = initChat()
 
   if (sessionId) {
@@ -69,6 +67,7 @@ const bootstrap = async () => {
   }
 
   const connectionsReady = initConnections()
+  await settingsReady
   trackLastRoute(router)
 
   const app = createApp(App)
@@ -77,7 +76,7 @@ const bootstrap = async () => {
   app.use(router)
 
   await app.mount('#app').$nextTick()
-  startAgentBridge()
+  void import('./ipc/agent-bridge.js').then(({ startAgentBridge }) => startAgentBridge())
   void chatReady
   void connectionsReady
 }

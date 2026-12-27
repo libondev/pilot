@@ -7,7 +7,13 @@ import { useMessage } from 'pxd/composables/use-message'
 import { isNil } from 'pxd/utils/is'
 import { computed, shallowRef, watch } from 'vue'
 import { agentToolModeValues, emptyAgentProfile } from '../../../shared/agents/profile.js'
-import { parseModelValue, modelValueOf, sameModel } from '../../../shared/chat/chat.js'
+import {
+  chatThinkingLevels,
+  isChatEffortLevel,
+  modelValueOf,
+  parseModelValue,
+  sameModel,
+} from '../../../shared/chat/chat.js'
 import { plain } from '../../../shared/ipc/plain.js'
 import {
   isMcpToolPattern,
@@ -15,7 +21,7 @@ import {
   toolPatternMatches,
 } from '../../../shared/tools/tool-catalog.js'
 import { availableModels, chatModelOptions } from '../../composables/chat/catalog.js'
-import { lastChat } from '../../composables/chat/state.js'
+import { useTargetWorkspaceScope } from '../../composables/settings/use-workspace-scope.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -42,15 +48,22 @@ const showMessage = useMessage
 const draft = shallowRef<Agent | null>(null)
 const saving = shallowRef(false)
 
-const scope = shallowRef<'global' | 'workspace'>('global')
-const workspaceId = shallowRef('')
+const isNew = computed(() => !props.agent)
+const writable = computed(() => props.agent?.writable !== false)
+const deletable = computed(() => props.agent?.source === 'global' && props.agent.writable)
+const {
+  scope,
+  workspaceId,
+  scopeOptions,
+  workspaceOptions,
+  targetWorkspace,
+  workspaceMissing,
+  initScope,
+} = useTargetWorkspaceScope(() => props.workspaces, isNew)
 
 const tools = shallowRef<ToolInfo[]>([])
 const skills = shallowRef<SkillRow[]>([])
 
-const isNew = computed(() => !props.agent)
-const writable = computed(() => props.agent?.writable !== false)
-const deletable = computed(() => props.agent?.source === 'global' && props.agent.writable)
 const title = computed(() => {
   if (isNew.value) {
     return t('settings.agents.addTitle')
@@ -63,30 +76,14 @@ const title = computed(() => {
   return t('settings.agents.viewTitle')
 })
 
-const scopeOptions = computed(() => [
-  { value: 'global', label: t('settings.agents.target.global') },
-  { value: 'workspace', label: t('settings.agents.target.workspace') },
-])
-
-const workspaceOptions = computed(() =>
-  props.workspaces.map((entry) => ({ value: entry.id, label: entry.name })),
-)
-
-const targetWorkspace = computed(
-  () => props.workspaces.find((entry) => entry.id === workspaceId.value) ?? null,
-)
-
 const targetRootCount = computed(() => targetWorkspace.value?.roots.length ?? 0)
-
-const workspaceMissing = computed(
-  () => isNew.value && scope.value === 'workspace' && targetRootCount.value === 0,
-)
 
 const blank = (): Agent => ({
   id: crypto.randomUUID(),
   name: t('settings.agents.defaultName'),
   description: '',
   model: null,
+  effort: null,
   prompt: '',
   profile: emptyAgentProfile(),
 })
@@ -103,6 +100,7 @@ const prepare = async () => {
         name: source.name,
         description: source.description,
         model: source.model,
+        effort: source.effort ?? null,
         prompt: source.prompt,
         profile: {
           ...emptyAgentProfile(),
@@ -113,22 +111,7 @@ const prepare = async () => {
       }
     : blank()
 
-  // The conversation last opened is the workspace the user means; the first saved one is the fallback
-  const recent = lastChat.value?.containerId
-  const known = props.workspaces.some((entry) => entry.id === recent)
-  // A fork starts in the workspace it came from; a builtin or global one starts global
-  const presetWorkspace = !agent && preset ? (preset.workspace?.id ?? null) : null
-  const presetKnown = props.workspaces.some((entry) => entry.id === presetWorkspace)
-
-  scope.value = presetKnown ? 'workspace' : 'global'
-
-  if (presetKnown) {
-    workspaceId.value = presetWorkspace ?? ''
-  } else if (known) {
-    workspaceId.value = recent ?? ''
-  } else {
-    workspaceId.value = props.workspaces[0]?.id ?? ''
-  }
+  initScope(Boolean(agent), preset?.workspace?.id)
 
   if (!api) {
     return
@@ -254,6 +237,35 @@ const draftModelValue = computed(() => modelValueOf(draft.value?.model))
 
 const setModel = (value: unknown) => {
   update({ model: typeof value === 'string' ? parseModelValue(value) : null })
+}
+
+const effortOptions = computed(() => {
+  const model = draft.value?.model
+    ? availableModels.value.find((entry) => sameModel(entry, draft.value!.model!))
+    : undefined
+  const levels = model && model.thinkingLevels.length ? model.thinkingLevels : chatThinkingLevels
+  const labels = model?.thinkingLevelLabels ?? {}
+
+  return [
+    { value: '', label: t('settings.agents.effort.inherit') },
+    ...levels.map((level) => ({
+      value: level,
+      label: labels[level] ?? level.charAt(0).toUpperCase() + level.slice(1),
+    })),
+  ]
+})
+
+const draftEffortValue = computed(() => draft.value?.effort ?? '')
+
+const setEffort = (value: unknown) => {
+  if (value === '') {
+    update({ effort: null })
+    return
+  }
+
+  if (isChatEffortLevel(value)) {
+    update({ effort: value })
+  }
 }
 
 const mcpPatternFor = (tools: Agent['profile']['tools'], name: string) =>
@@ -509,6 +521,25 @@ const setInstructionScope = (value: unknown) => {
           />
         </PFormItem>
       </div>
+
+      <PFormItem label-class="text-xs font-medium">
+        <template #label>
+          <span class="flex items-center gap-1">
+            {{ t('settings.agents.effort.label') }}
+            <InfoHint
+              :label="t('settings.agents.effort.label')"
+              :text="t('settings.agents.effort.hint')"
+            />
+          </span>
+        </template>
+
+        <PSelect
+          class="w-full sm:w-1/2"
+          :model-value="draftEffortValue"
+          :options="effortOptions"
+          @update:model-value="setEffort"
+        />
+      </PFormItem>
 
       <PFormItem label-class="text-xs font-medium">
         <template #label>

@@ -60,6 +60,10 @@ The renderer bridge (`src/ipc/agent-bridge.ts`) is reached through `pilot_ui` (`
 - `data-agent-secret`, or a password / one-time-code field, keeps a value out of `snapshot`, `query` and `act` results.
 - Do not register `registerTools` / WebMCP: that would hand the window's controls to any browser agent.
 
+## Observers
+
+In renderer code, never construct `IntersectionObserver`, `MutationObserver` or `ResizeObserver` directly. Use the PXD composables `useIntersectionObserver`, `useMutationObserver` and `useResizeObserver` (`pxd/composables/<name>`): they pool/share native instances where possible, handle target changes and release observers with the component scope. The only exception is script injected into third-party pages (`electron/main/browser/page-script.ts`), which runs in the page's own world rather than the Vue renderer.
+
 ## Reactivity
 
 Use `shallowRef` as the default for reactive state. Use `ref` only when deep reactivity is genuinely required — a nested field is mutated in place and read by a render, computed or deep watcher. Prefer replacing values over mutating them so `ref` stays the exception, and mark the place that needs the deep behavior.

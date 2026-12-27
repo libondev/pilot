@@ -10,18 +10,21 @@ import type {
   ChatSessionRef,
 } from '../../../shared/chat/chat.js'
 import type { ChatAttachment } from '../../composables/chat/session.js'
-import type {
-  AnchorItem,
-  BubbleGroup,
-  VirtualListScrollSource,
-  VirtualListScrollToOptions,
-} from 'pxd'
+import type { AnchorItem, BubbleGroup, VirtualListScrollSource } from 'pxd'
 import { useHotkey } from '@tanstack/vue-hotkeys'
 import { useDelayChange } from 'pxd/composables/use-delay-change'
 import { useMessage } from 'pxd/composables/use-message'
 import { useResizeObserver } from 'pxd/composables/use-resize-observer'
 import { isNil } from 'pxd/utils/is'
-import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  shallowRef,
+  watch,
+} from 'vue'
 import { useRouter } from 'vue-router'
 import ITablerChevronLeft from '~icons/tabler/chevron-left'
 import ITablerChevronRight from '~icons/tabler/chevron-right'
@@ -57,22 +60,19 @@ import { connectionOverviewOf, ensureConnection } from '../../composables/use-co
 import { useMessageTime } from '../../composables/use-message-time.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
 import { provideChatTranscript } from '../../contexts/chat-transcript.js'
-import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi } from '../../ipc/electron-api.js'
 import ChatComposer from './ChatComposer.vue'
 import ChatFileChanges from './ChatFileChanges.vue'
-import ChatFindBar from './ChatFindBar.vue'
-import ChatImageChips from './ChatImageChips.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 import ChatPromptBubble from './ChatPromptBubble.vue'
 import ChatPromptMessage from './ChatPromptMessage.vue'
-import ChatPromptText from './ChatPromptText.vue'
 import ChatReplyBubble from './ChatReplyBubble.vue'
-import ChatRollbackDialog from './ChatRollbackDialog.vue'
 import ChatRunPanels from './ChatRunPanels.vue'
-import ChatSessionChips from './ChatSessionChips.vue'
 import ChatTocRail from './ChatTocRail.vue'
+
+const ChatFindBar = defineAsyncComponent(() => import('./ChatFindBar.vue'))
+const ChatRollbackDialog = defineAsyncComponent(() => import('./ChatRollbackDialog.vue'))
 import {
   createMessageCapabilities,
   changesFor,
@@ -109,21 +109,10 @@ const {
   queue,
 } = chat
 
-const { panel } = usePanesContext()
-
 provideChatTranscript({
   containerId: computed(() => chat.chat.value?.session.containerId),
   approval: chat.approval,
   answerApproval: chat.answerApproval,
-  openSubagent: (childId, title) => {
-    const current = chat.chat.value
-
-    if (!current) {
-      return
-    }
-
-    panel.open({ kind: 'subagents', sessionId: current.session.id, childId, title })
-  },
 })
 
 const { value: showLoadingMask, setValue: setShowLoadingMask } = useDelayChange(false, {
@@ -143,7 +132,7 @@ watch(
 )
 
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const showMessage = useMessage
 
 const notifyRequestError = (message: string) => {
@@ -548,23 +537,19 @@ const viewIndexById = computed(() => {
   return indexes
 })
 
-const bindScrollCancel = (onCancel: () => void) => {
-  const container = scrollContainer()
-
-  if (!container) {
-    return () => undefined
-  }
-
-  const abort = new AbortController()
-  const { signal } = abort
-
-  container.addEventListener('wheel', onCancel, { passive: true, signal })
-  container.addEventListener('touchmove', onCancel, { passive: true, signal })
+const bindScrollActivity = (
+  container: HTMLElement,
+  signal: AbortSignal,
+  onActivity: () => void,
+  onScrollbarDown?: () => void,
+) => {
+  container.addEventListener('wheel', onActivity, { passive: true, signal })
+  container.addEventListener('touchmove', onActivity, { passive: true, signal })
   container.addEventListener(
     'pointerdown',
     (event) => {
       if (event.target === container) {
-        onCancel()
+        ;(onScrollbarDown ?? onActivity)()
       }
     },
     { signal },
@@ -578,11 +563,22 @@ const bindScrollCancel = (onCancel: () => void) => {
         (target.isContentEditable || editableTags.includes(target.tagName))
 
       if (scrollKeys.includes(key) && !editable) {
-        onCancel()
+        onActivity()
       }
     },
     { signal },
   )
+}
+
+const bindScrollCancel = (onCancel: () => void) => {
+  const container = scrollContainer()
+
+  if (!container) {
+    return () => undefined
+  }
+
+  const abort = new AbortController()
+  bindScrollActivity(container, abort.signal, onCancel)
 
   return () => abort.abort()
 }
@@ -918,33 +914,7 @@ const loadEarlierOnce = async () => {
     return
   }
 
-  const { signal } = abort
-
-  container.addEventListener('wheel', stop, { passive: true, signal })
-  container.addEventListener('touchmove', stop, { passive: true, signal })
-  container.addEventListener(
-    'pointerdown',
-    (event) => {
-      if (event.target === container) {
-        stop()
-      }
-    },
-    { signal },
-  )
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      const { key, target } = event as KeyboardEvent
-      const editable =
-        target instanceof HTMLElement &&
-        (target.isContentEditable || editableTags.includes(target.tagName))
-
-      if (scrollKeys.includes(key) && !editable) {
-        stop()
-      }
-    },
-    { signal },
-  )
+  bindScrollActivity(container, abort.signal, stop)
 
   try {
     await chat.loadEarlier()
@@ -1085,39 +1055,17 @@ const bindEarlierAutoload = () => {
   }
 
   container.addEventListener('scroll', onScroll, { passive: true, signal })
-  container.addEventListener('wheel', markIntent, { passive: true, signal })
-  container.addEventListener('touchmove', markIntent, { passive: true, signal })
-  container.addEventListener(
-    'pointerdown',
-    (event) => {
-      if (event.target === container) {
-        draggingScrollbar = true
-      }
-    },
-    { signal },
-  )
+  bindScrollActivity(container, signal, markIntent, () => {
+    draggingScrollbar = true
+  })
   window.addEventListener('pointerup', () => (draggingScrollbar = false), { signal })
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      const target = event.target
-      const editable =
-        target instanceof HTMLElement &&
-        (target.isContentEditable || editableTags.includes(target.tagName))
-
-      if (scrollKeys.includes(event.key) && !editable) {
-        markIntent()
-      }
-    },
-    { signal },
-  )
 
   stopEarlierAutoload = () => abort.abort()
 }
 
 const focusComposer = () => composerRef.value?.focus()
 
-const findBarRef = shallowRef<InstanceType<typeof ChatFindBar>>()
+const findBarRef = shallowRef<{ focusInput: () => void }>()
 
 const chatFind = useChatFind({
   scrollContainer,
@@ -1191,6 +1139,7 @@ onBeforeUnmount(() => {
       <ChatTocRail :data="tocData" :source="scrollSource" />
 
       <ChatFindBar
+        v-if="chatFind.open.value"
         ref="findBarRef"
         v-model:query="chatFind.query.value"
         v-model:case-sensitive="chatFind.caseSensitive.value"
@@ -1221,7 +1170,7 @@ onBeforeUnmount(() => {
       </div>
 
       <PBubbleGroup
-        v-else
+        v-show="!isDraft"
         ref="bubbleGroupRef"
         class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
         data-key="viewKey"
@@ -1480,23 +1429,15 @@ onBeforeUnmount(() => {
             </template>
           </template>
 
-          <PBubble
+          <ChatPromptBubble
             v-else
+            v-memo="[item.id, item.content, item.display, item.parts, canRewind, locale]"
             :data-message-id="item.id"
-            role="user"
-            variant="secondary"
-            class="pbe-1.5"
+            :message-id="item.id"
+            :text="promptTextOf(item)"
+            :images="imagesOf(item)"
+            :session-refs="sessionRefsOf(item)"
           >
-            <ChatPromptText v-if="promptTextOf(item)" :text="promptTextOf(item)" />
-
-            <ChatImageChips
-              v-if="imagesOf(item).length"
-              :message-id="item.id"
-              :parts="imagesOf(item)"
-            />
-
-            <ChatSessionChips v-if="sessionRefsOf(item).length" :parts="sessionRefsOf(item)" />
-
             <template #footer>
               <PButton
                 v-if="canRewind"
@@ -1519,7 +1460,7 @@ onBeforeUnmount(() => {
                 :title="t('chat.copy')"
               />
             </template>
-          </PBubble>
+          </ChatPromptBubble>
         </template>
       </PBubbleGroup>
     </div>
@@ -1586,6 +1527,7 @@ onBeforeUnmount(() => {
     </div>
 
     <ChatRollbackDialog
+      v-if="rollbackTarget"
       :target="rollbackTarget"
       @close="rollbackTarget = null"
       @applied="rolledBack"

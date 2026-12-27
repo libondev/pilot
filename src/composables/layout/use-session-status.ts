@@ -7,9 +7,9 @@ import ITablerCircleCheckFilled from '~icons/tabler/circle-check-filled'
 import ITablerLoader from '~icons/tabler/loader'
 import ITablerPlugConnectedX from '~icons/tabler/plug-connected-x'
 
-export type SessionStatus = ChatRunStatus | 'running' | 'waiting'
+type SessionStatus = ChatRunStatus | 'running' | 'waiting'
 
-export type SessionStatusMark = {
+type SessionStatusMark = {
   icon: Component
   class: string
 }
@@ -22,7 +22,7 @@ const statusMark: Record<SessionStatus, SessionStatusMark> = {
   interrupted: { icon: ITablerPlugConnectedX, class: 'text-purple-700' },
 }
 
-export const sessionStatusOf = (
+const sessionStatusOf = (
   session: Pick<ChatSessionSummary, 'waiting' | 'running' | 'unread' | 'runStatus'> | undefined,
 ): SessionStatus | null => {
   if (!session) {
@@ -40,7 +40,7 @@ export const sessionStatusOf = (
   return session.unread ? session.runStatus : null
 }
 
-export const sessionStatusMarkOf = (
+const sessionStatusMarkOf = (
   session: Pick<ChatSessionSummary, 'waiting' | 'running' | 'unread' | 'runStatus'> | undefined,
 ): SessionStatusMark | null => {
   const status = sessionStatusOf(session)
@@ -69,7 +69,6 @@ export const useSessionStatus = () => {
   }
 
   return {
-    statusOf: sessionStatusOf,
     markOf: sessionStatusMarkOf,
     labelOf,
   }

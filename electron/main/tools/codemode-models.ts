@@ -259,16 +259,34 @@ export const createCodemodeModelsGlobals = (deps: {
   signal?: AbortSignal
 }): CodemodeTool[] => {
   const limiter = createLimiter(MAX_CONCURRENT_MODEL_CALLS)
-  const withLimit = async <T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> => {
+  const withLimit = async <T>(
+    signal: AbortSignal,
+    fn: (combined: AbortSignal) => Promise<T>,
+  ): Promise<T> => {
     const combined = deps.signal ? AbortSignal.any([deps.signal, signal]) : signal
     const release = await limiter.acquire(combined)
 
     try {
-      return await fn()
+      return await fn(combined)
     } finally {
       release()
     }
   }
+  const runModelCall = async <T extends { usage?: Parameters<typeof toUsageRequest>[1] }>(
+    model: Parameters<typeof toUsageRequest>[0],
+    signal: AbortSignal,
+    call: (combined: AbortSignal) => Promise<T>,
+  ) =>
+    withLimit(signal, async (combined) => {
+      const result = await call(combined)
+      const usage = toUsageRequest(model, result.usage)
+
+      if (usage) {
+        deps.addSideUsage([usage])
+      }
+
+      return JSON.parse(JSON.stringify(result))
+    })
 
   return [
     {
@@ -322,22 +340,9 @@ export const createCodemodeModelsGlobals = (deps: {
         const model = resolveModel('models.classify', 'classifier', list[0], deps.models)
         const checked = checkClassifierContext(list[1])
 
-        return withLimit(context.signal, async () => {
-          const signal = deps.signal
-            ? AbortSignal.any([deps.signal, context.signal])
-            : context.signal
-          const result = await deps.models.classify(model, checked, {
-            signal,
-            fetch: providerFetch,
-          })
-          const usage = toUsageRequest(model, result.usage)
-
-          if (usage) {
-            deps.addSideUsage([usage])
-          }
-
-          return JSON.parse(JSON.stringify(result))
-        })
+        return runModelCall(model, context.signal, (signal) =>
+          deps.models.classify(model, checked, { signal, fetch: providerFetch }),
+        )
       },
     },
     {
@@ -348,22 +353,9 @@ export const createCodemodeModelsGlobals = (deps: {
         const model = resolveModel('models.generateImages', 'image', list[0], deps.models)
         const checked = checkImagesContext(list[1])
 
-        return withLimit(context.signal, async () => {
-          const signal = deps.signal
-            ? AbortSignal.any([deps.signal, context.signal])
-            : context.signal
-          const result = await deps.models.generateImages(model, checked, {
-            signal,
-            fetch: providerFetch,
-          })
-          const usage = toUsageRequest(model, result.usage)
-
-          if (usage) {
-            deps.addSideUsage([usage])
-          }
-
-          return JSON.parse(JSON.stringify(result))
-        })
+        return runModelCall(model, context.signal, (signal) =>
+          deps.models.generateImages(model, checked, { signal, fetch: providerFetch }),
+        )
       },
     },
   ]

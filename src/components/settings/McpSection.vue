@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import type { McpServerConfig, McpServerInfo } from '../../../shared/mcp/mcp-schema.js'
 import type { DeepReadonly } from 'vue'
-import { computed, defineAsyncComponent, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, shallowRef } from 'vue'
 import { useActionError } from '../../composables/settings/use-action-error.js'
+import { useLazyModal } from '../../composables/settings/use-lazy-modal.js'
 import { useMcpServers } from '../../composables/use-mcp-servers.js'
-import { errorText } from '../../i18n/errors.js'
 import RemoveButton from './RemoveButton.vue'
 import RemoveConfirm from './RemoveConfirm.vue'
 import SettingRow from './SettingRow.vue'
@@ -26,15 +26,8 @@ const {
   saveMcpServer,
 } = useMcpServers()
 
-const editorOpen = shallowRef(false)
-const editorMounted = shallowRef(false)
+const { open: editorOpen, mounted: editorMounted } = useLazyModal()
 const editing = shallowRef<ServerView | null>(null)
-
-watch(editorOpen, (visible) => {
-  if (visible) {
-    editorMounted.value = true
-  }
-})
 
 // The section's own failures: the connection errors belong to the server row that produced them
 const { run: runAction } = useActionError()

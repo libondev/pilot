@@ -1,9 +1,5 @@
 <script setup lang="ts">
-import type { MarkdownNode } from './node.js'
-
 defineOptions({ inheritAttrs: false })
-
-defineProps<{ __node?: MarkdownNode }>()
 </script>
 
 <template>

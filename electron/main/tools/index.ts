@@ -146,13 +146,16 @@ type ResolveOptions = {
   modes?: Record<string, ToolMode>
   /** The names an agent allowed, so a later-registered tool cannot pass; locked tools ignore the list. */
   allow?: readonly string[] | null
+  /** Tools suppressed for this conversation regardless of toggles or allowlists. */
+  exclude?: readonly string[]
 }
 
 export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset => {
   // An agent's frozen map replaces the global one wholesale; the settings file is read once per call
   const toggles = options.modes ?? readToolSettings().toggles
   // Read once: a server that finishes connecting mid-turn must not change this run's declarations
-  const modules = toolModules()
+  const excluded = new Set(options.exclude)
+  const modules = toolModules().filter((module) => !excluded.has(module.name))
   const allowed = (module: ToolModule) => toolAllowed(module, options.allow)
   const active = modules.filter((module) =>
     options.only

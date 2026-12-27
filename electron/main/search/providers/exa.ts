@@ -1,15 +1,6 @@
 import type { SearchHit, SearchRequest } from '../types.js'
 import { isRecord, messageOf } from '../../../../shared/core/guards.js'
-import {
-  failureOf,
-  hitOf,
-  isAbort,
-  postJson,
-  snippetOf,
-  stringOf,
-  truncate,
-} from '../../web/http.js'
-import { searchQueryLimits } from '../types.js'
+import { failureOf, hitOf, isAbort, postJson, snippetOf, stringOf } from '../../web/http.js'
 
 /**
  * Exa has two faces: the REST API a key unlocks, and a hosted JSON-RPC endpoint that answers without
@@ -47,7 +38,7 @@ const searchRest = async (request: SearchRequest, apiKey: string) => {
     url: restUrl,
     headers: { 'x-api-key': apiKey },
     body: {
-      query: truncate(request.query, searchQueryLimits.exa),
+      query: request.query,
       numResults: request.limit,
       type: 'auto',
       contents: { highlights: true },
@@ -204,7 +195,7 @@ export const searchExa = async (request: SearchRequest): Promise<SearchHit[]> =>
     return searchRest(request, request.apiKey)
   }
 
-  const query = truncate(request.query, searchQueryLimits.exa)
+  const query = request.query
 
   try {
     const text = await callMcp(

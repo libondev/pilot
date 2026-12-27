@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import PPopover from 'pxd/components/popover'
-import { computed, shallowRef } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { chatCatalog } from '../../composables/chat/catalog.js'
 import { useChatContext } from '../../composables/chat/use-chat-context.js'
+import { useSubagentUsage } from '../../composables/chat/use-subagent-usage.js'
 import { appSettings } from '../../composables/use-app-settings.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { usePanesContext } from '../../contexts/panes.js'
@@ -12,6 +13,8 @@ const { t, n } = useI18n()
 
 const { chat: activeChat } = useChatSessionContext()
 const { panel } = usePanesContext()
+
+const { rows: subagentRows } = useSubagentUsage(() => activeChat.value?.session.id)
 
 const {
   limit,
@@ -23,12 +26,20 @@ const {
   output,
   cachePercentText,
   cost,
+  subagentCost,
   loadCatalogCosts,
 } = useChatContext(
   () => activeChat.value?.session,
   () => chatCatalog.value.models,
   () => appSettings.value.chatCompaction,
+  subagentRows,
 )
+
+watch(subagentRows, () => {
+  if (subagentRows.value.length) {
+    void loadCatalogCosts()
+  }
+})
 
 // Reads as used, so it matches the provider and drops again after a compaction.
 const contextText = computed(() => {
@@ -108,6 +119,10 @@ const openDetails = () => {
 
       <div v-if="cost > 0" class="text-foreground-secondary">
         {{ t('chat.estimatedCost', { cost: n(cost, 'cost') }) }}
+      </div>
+
+      <div v-if="subagentCost > 0" class="text-foreground-secondary">
+        {{ t('chat.subagentCost', { cost: n(subagentCost, 'cost') }) }}
       </div>
 
       <div v-if="estimated" class="my-1 text-foreground-secondary">

@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as z from 'zod'
 import { messageOf } from '../../../shared/core/guards.js'
 import { codemodeName } from '../../../shared/tools/codemode.js'
-import { workerName } from '../../../shared/tools/worker.js'
+import { delegateName } from '../../../shared/tools/delegate.js'
 import { maxToolResultChars } from '../chat-prune.js'
 import { askUserName } from './ask-user.js'
 import { codemodeTypesOf, createDiscovery } from './codemode-discovery.js'
@@ -35,8 +35,8 @@ const notCallable: ReadonlySet<string> = new Set([
   toolSearchName,
   // It drives the window the user is looking at, which is not something a batch should do
   pilotUiName,
-  // Parallel worker calls inside a script can deadlock the shared nested-call concurrency limiter
-  workerName,
+  // Parallel delegation calls inside a script can deadlock the shared nested-call concurrency limiter
+  delegateName,
 ])
 
 export const isCodemodeCallable = (declaration: ToolDeclaration): boolean =>
@@ -461,7 +461,7 @@ export const codemodeModule = defineTool({
     '- Before first use of unfamiliar tools, `return await api(...)` shows APIs: a namespace, tool names, or `{ query, namespace? }`. `searchTools(query)`, `describeTool(name | [names])`, `describeNamespace(name)` and `listTools()` are also available.',
     '- Use `await store(key, value)` / `await load(key)` to persist small JSON values across scripts in this conversation (forked sessions inherit snapshots).',
     '- Use `models.getModelsOfType(type, provider?)`, `models.getAvailableOfType(type, provider?)`, `models.getModelOfType(type, provider, id)`, `models.classify(model, context)` and `models.generateImages(model, context)` (max 4 concurrent calls).',
-    '- Await every call. Use Promise.allSettled for independent reads; serialize dependent calls and overlapping writes. Never batch explore or advisor.',
+    '- Await every call. Use Promise.allSettled for independent reads; serialize dependent calls and overlapping writes. Never batch advisor.',
     '- Return or print only relevant results with return, text(value) or console.log. For pictures use image(result.images[0]).',
     `- Unavailable: ${[...notCallable].join(', ')}.`,
     `- Optional first line: \`// @options: {"timeout_ms": 60000, "max_output_tokens": 4000}\`. Default deadline: ${defaultTimeoutMs} ms excluding approval waits. Output defaults to ${defaultMaxOutputTokens} tokens, capped at ${maxAllowedOutputTokens}, keeping its start and end.`,
@@ -523,6 +523,42 @@ export const codemodeModule = defineTool({
       deadline = scriptDeadline
 
       const declarations = host.callable().filter(isCodemodeCallable)
+      const invokeNested = async (
+        target: ToolDeclaration,
+        inputSchema: Record<string, unknown> | undefined,
+        args: unknown,
+        callSignal: AbortSignal,
+        resolvedTool?: Parameters<NonNullable<ToolHost['callTool']>>[0]['tool'],
+      ) => {
+        const outcome = await host.callTool?.({
+          parentId: toolCallId,
+          parentTool: codemodeName,
+          name: target.name,
+          args,
+          signal: callSignal,
+          ...(resolvedTool ? { tool: resolvedTool } : {}),
+          onApprovalWait: (waiting) => {
+            if (waiting) {
+              scriptDeadline.pause()
+            } else {
+              scriptDeadline.resume()
+            }
+          },
+        })
+
+        if (!outcome) {
+          throw new Error('codemode runs only inside a conversation')
+        }
+
+        if (outcome.isError && outcome.output.startsWith('Invalid arguments for tool ')) {
+          throw new Error(
+            `${outcome.output}\nSignature: ${codemode.renderToolSignature({ name: target.name, inputSchema })}`,
+          )
+        }
+
+        return scriptValueOf(target, outcome)
+      }
+
       const tools: CodemodeTool[] = declarations.map((declaration) => {
         const { inputSchema, outputSchema } = codemodeTypesOf(declaration)
 
@@ -531,34 +567,7 @@ export const codemodeModule = defineTool({
           description: declaration.description,
           inputSchema,
           outputSchema,
-          execute: async (args, context) => {
-            const outcome = await host.callTool?.({
-              parentId: toolCallId,
-              parentTool: codemodeName,
-              name: declaration.name,
-              args,
-              signal: context.signal,
-              onApprovalWait: (waiting) => {
-                if (waiting) {
-                  scriptDeadline.pause()
-                } else {
-                  scriptDeadline.resume()
-                }
-              },
-            })
-
-            if (!outcome) {
-              throw new Error('codemode runs only inside a conversation')
-            }
-
-            if (outcome.isError && outcome.output.startsWith('Invalid arguments for tool ')) {
-              throw new Error(
-                `${outcome.output}\nSignature: ${codemode.renderToolSignature({ name: declaration.name, inputSchema })}`,
-              )
-            }
-
-            return scriptValueOf(declaration, outcome)
-          },
+          execute: (args, context) => invokeNested(declaration, inputSchema, args, context.signal),
         }
       })
 
@@ -618,33 +627,13 @@ export const codemodeModule = defineTool({
                   scriptDeadline.resume()
                 }
 
-                const outcome = await host.callTool?.({
-                  parentId: toolCallId,
-                  parentTool: codemodeName,
-                  name: resolvedTool.name,
+                return invokeNested(
+                  resolvedTool,
+                  resolvedTool.parameters as Record<string, unknown>,
                   args,
-                  signal: context.signal,
-                  tool: resolvedTool,
-                  onApprovalWait: (waiting) => {
-                    if (waiting) {
-                      scriptDeadline.pause()
-                    } else {
-                      scriptDeadline.resume()
-                    }
-                  },
-                })
-
-                if (!outcome) {
-                  throw new Error('codemode runs only inside a conversation')
-                }
-
-                if (outcome.isError && outcome.output.startsWith('Invalid arguments for tool ')) {
-                  throw new Error(
-                    `${outcome.output}\nSignature: ${codemode.renderToolSignature({ name: resolvedTool.name, inputSchema: resolvedTool.parameters as Record<string, unknown> })}`,
-                  )
-                }
-
-                return scriptValueOf(resolvedTool, outcome)
+                  context.signal,
+                  resolvedTool,
+                )
               },
             }
           : {}),

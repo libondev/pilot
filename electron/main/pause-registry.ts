@@ -25,7 +25,7 @@ type PauseEntry<P, A, M> = {
   answer: (value: A) => void
 }
 
-export type PauseHooks<P extends { requestId: string }, M> = {
+type PauseHooks<P extends { requestId: string }, M> = {
   /** Runs as the pause is kept; a throw is logged and the live pause goes on. */
   asked?: (entry: {
     sessionId: string

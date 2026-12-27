@@ -11,6 +11,11 @@ export type MessageRow = {
   parts: string | null
   transcript: string | null
   display: string | null
+  parts_len?: number | null
+  shown_len?: number | null
+  toc_preview?: string | null
+  image_count?: number | null
+  tool_call_count?: number | null
   created_at: string
   error: string | null
   interrupted: number
@@ -28,6 +33,20 @@ export type MessageRow = {
   ttft_ms: number | null
   variant_index: number
   variant_count: number
+}
+
+export const parseJsonArray = (raw: string | null): unknown[] | undefined => {
+  if (!raw) {
+    return undefined
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(raw)
+
+    return Array.isArray(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export const usageOf = (row: MessageRow): ChatUsage | undefined => {

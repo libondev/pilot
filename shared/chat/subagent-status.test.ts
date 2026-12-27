@@ -5,7 +5,9 @@ import { subagentStatusOf } from './subagent-status.js'
 const summaryOf = (patch: Partial<ChatSubagentSummary>): ChatSubagentSummary => ({
   id: 'child-1',
   parentSessionId: 'parent-1',
-  kind: 'explore',
+  agentId: 'explore',
+  agentName: 'Explore',
+  model: { providerId: 'test', modelId: 'm' },
   title: 'Explore',
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',

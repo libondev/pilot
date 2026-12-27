@@ -126,8 +126,7 @@ const onExpandChange = (open: boolean) => {
             <PButton
               icon-only
               size="xxs"
-              variant="ghost"
-              class="text-red-900 bg-red-200 active:bg-red-500 hover:bg-red-400"
+              variant="error-subtle"
               :loading="stopping.has(process.id)"
               :disabled="stopping.has(process.id)"
               :title="t('chat.background.stop')"

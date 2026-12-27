@@ -6,18 +6,8 @@ import { DEFAULT_IDLE_MS, installedPiImages, unpackedAsarPath } from './pi-image
 import { threadedImages } from './thread.js'
 
 export { detectImageFormat, exifOrientation, imageDimensions } from './detect.js'
-export { type FittedImage } from './fit.js'
-export {
-  DEFAULT_IMAGE_LIMITS,
-  type ImageLimits,
-  type ImageProcessor,
-  INLINE_IMAGE_TYPES,
-  type ModelImageResizeLike,
-  type PreparedImage,
-  preparedNotes,
-  resolveImageLimits,
-} from './limits.js'
-export { installedPiImages, PiImages, unpackedAsarPath } from './pi-images.js'
+export { DEFAULT_IMAGE_LIMITS, resolveImageLimits } from './limits.js'
+export { installedPiImages, unpackedAsarPath } from './pi-images.js'
 
 const defaultWorkerIdleMs = 30_000
 
@@ -33,7 +23,7 @@ const workerFileUrl = (): URL => {
   return pathToFileURL(unpackedAsarPath(built))
 }
 
-export const defaultImageProcessor = (): ImageProcessor => {
+const defaultImageProcessor = (): ImageProcessor => {
   sharedProcessor ??= threadedImages(workerFileUrl(), defaultWorkerIdleMs, async () =>
     installedPiImages({ kind: 'idle', ms: DEFAULT_IDLE_MS }),
   )

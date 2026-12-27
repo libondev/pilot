@@ -11,16 +11,13 @@ import { setDataDirForTest } from '../../shared/storage/json-file.js'
 import {
   clearQueuedPrompts,
   enqueuePrompt,
-  enqueuePromptFirst,
   enqueueSteerPrompt,
   peekSteerPrompts,
   promoteQueuedPrompt,
   queuedPromptsOf,
   removeQueuedPrompt,
   removeQueuedPrompts,
-  shiftQueuedPrompt,
   shiftQueuedPrompts,
-  unshiftQueuedPrompt,
   unshiftQueuedPrompts,
 } from './chat-queue.js'
 
@@ -65,14 +62,14 @@ describe('chat queue', () => {
     enqueuePrompt(sessionId, prompt('b'))
 
     expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['a', 'b'])
-    expect(shiftQueuedPrompt(sessionId)?.id).toBe('a')
+    expect(shiftQueuedPrompts(sessionId, 'one')[0]?.id).toBe('a')
     expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['b'])
   })
 
   it('puts a steered prompt before what is already waiting', () => {
     enqueuePrompt(sessionId, prompt('a'))
-    enqueuePromptFirst(sessionId, prompt('now'))
-    unshiftQueuedPrompt(sessionId, prompt('retry'))
+    unshiftQueuedPrompts(sessionId, [prompt('now')])
+    unshiftQueuedPrompts(sessionId, [prompt('retry')])
 
     expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['retry', 'now', 'a'])
   })
@@ -96,7 +93,7 @@ describe('chat queue', () => {
     enqueuePrompt(sessionId, prompt('b'))
 
     expect(queuedPromptsOf(sessionId).map((entry) => entry.mode)).toEqual(['steer', 'followUp'])
-    expect(shiftQueuedPrompt(sessionId)).toMatchObject({ id: 'a', mode: 'steer' })
+    expect(shiftQueuedPrompts(sessionId, 'one')[0]).toMatchObject({ id: 'a', mode: 'steer' })
   })
 
   it('answers a removed prompt with its pictures and drops an unknown id', () => {
@@ -130,7 +127,7 @@ describe('queued prompt persistence', () => {
       { id: 'a', text: 'look', imageCount: 1, mode: 'followUp' },
       { id: 'b', text: 'b', imageCount: 0, mode: 'followUp' },
     ])
-    expect(shiftQueuedPrompt(sessionId)).toMatchObject({ id: 'a', images: [image] })
+    expect(shiftQueuedPrompts(sessionId, 'one')[0]).toMatchObject({ id: 'a', images: [image] })
   })
 
   it('persists session references across restarts and omits count when empty', () => {

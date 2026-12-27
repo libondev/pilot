@@ -12,7 +12,7 @@ type DiscoverySource = {
   workspace?: { id: string; name: string }
 }
 
-export type LocalSource = {
+type LocalSource = {
   path: string
   connectionId?: ConnectionId
   workspace?: { id: string; name: string }
@@ -42,17 +42,9 @@ export const workspaceSources = (
     }))
   })
 
-type FirstInput = {
-  winner: 'first'
-  local: readonly LocalSource[]
-  globalDir: string
-  builtinDir: string
-  imported?: readonly string[]
-}
-
-type LastInput = {
-  /** The last entry wins, as a `Map.set` over the list does. */
-  winner: 'last'
+type SourceChainInput = {
+  /** `first` reads nearest to furthest; `last` orders weakest first for map overwrites. */
+  winner: 'first' | 'last'
   local: readonly LocalSource[]
   globalDir: string
   builtinDir: string
@@ -65,9 +57,7 @@ type LastInput = {
  * reads nearest to furthest, "last wins" is the weakest first so iterating and setting gives the
  * nearest entry the final word.
  */
-export function sourceChain(input: FirstInput): DiscoverySource[]
-export function sourceChain(input: LastInput): DiscoverySource[]
-export function sourceChain(input: FirstInput | LastInput): DiscoverySource[] {
+export function sourceChain(input: SourceChainInput): DiscoverySource[] {
   if (input.winner === 'first') {
     return [
       ...input.local.map((source) => ({ ...source, layer: 'workspace' as const })),

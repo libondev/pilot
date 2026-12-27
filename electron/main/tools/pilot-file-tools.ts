@@ -6,6 +6,7 @@ import type {
   WriteOperations,
 } from '@earendil-works/pi-coding-agent'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { detectImageFormat } from '../images/detect.js'
 import { DEFAULT_IMAGE_LIMITS, fitImage } from '../images/index.js'
 import { createEditTool, createReadTool, createWriteTool } from '../pi-sdk.js'
 import {
@@ -27,9 +28,29 @@ type CallCapture = {
   writeNote?: string
 }
 
-export const fileToolCapture = new AsyncLocalStorage<CallCapture>()
+const fileToolCapture = new AsyncLocalStorage<CallCapture>()
 
 export const currentFileSignal = (): AbortSignal | undefined => fileToolCapture.getStore()?.signal
+
+/** Detects image MIME type using a 64-byte header probe, expanding to 64 KiB for PNG chunks. */
+export const detectImageMime = async (
+  readHead: (bytes: number) => Promise<Uint8Array>,
+): Promise<string | null> => {
+  const view = await readHead(64)
+
+  // PNG needs scanning chunks up to acTL or IDAT to exclude APNG.
+  if (
+    view.byteLength >= 8 &&
+    view[0] === 0x89 &&
+    view[1] === 0x50 &&
+    view[2] === 0x4e &&
+    view[3] === 0x47
+  ) {
+    return detectImageFormat(await readHead(64 * 1024)) ?? null
+  }
+
+  return detectImageFormat(view) ?? null
+}
 
 /**
  * Appends a note after a tool's output so `read`'s line numbers never shift, and keeps string

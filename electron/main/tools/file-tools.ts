@@ -11,12 +11,12 @@ import {
 } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { localConnectionId } from '../../../shared/workspace/connections.js'
-import { detectImageFormat } from '../images/detect.js'
-import { withFileMutationQueue } from './file-mutation-queue.js'
+import { withToolMutationQueue } from './file-mutation-queue.js'
 import {
   createPilotEditTool as createGuardedEditTool,
   createPilotReadTool as createGuardedReadTool,
   createPilotWriteTool as createGuardedWriteTool,
+  detectImageMime,
 } from './pilot-file-tools.js'
 
 export { appendToolNote } from './pilot-file-tools.js'
@@ -50,25 +50,12 @@ const detectLocalImageMimeType = async (path: string): Promise<string | null> =>
   const handle = await fsOpen(path, 'r')
 
   try {
-    const header = Buffer.alloc(64)
-    const { bytesRead } = await handle.read(header, 0, header.length, 0)
-    const view = header.subarray(0, bytesRead)
+    return await detectImageMime(async (bytes) => {
+      const buffer = Buffer.alloc(bytes)
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
 
-    // PNG needs scanning chunks up to acTL or IDAT to exclude APNG.
-    if (
-      bytesRead >= 8 &&
-      view[0] === 0x89 &&
-      view[1] === 0x50 &&
-      view[2] === 0x4e &&
-      view[3] === 0x47
-    ) {
-      const scan = Buffer.alloc(64 * 1024)
-      const rest = await handle.read(scan, 0, scan.length, 0)
-
-      return detectImageFormat(scan.subarray(0, rest.bytesRead)) ?? null
-    }
-
-    return detectImageFormat(view) ?? null
+      return buffer.subarray(0, bytesRead)
+    })
   } finally {
     await handle.close()
   }
@@ -95,25 +82,10 @@ const localWriteOperations: PilotWriteOperations = {
   writeFile: (path, content) => fsWriteFile(path, content, 'utf-8'),
 }
 
-const withLocalMutationQueue = (cwd: string, tool: AgentTool<any>): AgentTool<any> => {
-  const execute = tool.execute
-
-  return {
-    ...tool,
-    execute: (toolCallId, params, signal, onUpdate) => {
-      const rawPath = (params as { path?: unknown } | undefined)?.path
-
-      if (typeof rawPath !== 'string' || !rawPath.trim()) {
-        return execute(toolCallId, params, signal, onUpdate)
-      }
-
-      return withFileMutationQueue(
-        { connectionId: localConnectionId, path: resolve(cwd, rawPath) },
-        () => execute(toolCallId, params, signal, onUpdate),
-      )
-    },
-  }
-}
+const withLocalMutationQueue = (cwd: string, tool: AgentTool<any>): AgentTool<any> =>
+  withToolMutationQueue(tool, (rawPath) => ({
+    location: { connectionId: localConnectionId, path: resolve(cwd, rawPath) },
+  }))
 
 export const createPilotReadTool = (cwd: string): AgentTool<any> =>
   createGuardedReadTool(cwd, localReadOperations, (path) =>

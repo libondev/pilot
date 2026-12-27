@@ -11,24 +11,22 @@ import type { ChatRun } from './chat-runtime.js'
 import { randomUUID } from 'node:crypto'
 import { beginRun } from '../../shared/chat/chat-store.js'
 import {
-  chatQueuePolicyOf,
   maxChatImages,
   maxChatImagesTotalBytes,
   maxChatSessionRefs,
 } from '../../shared/chat/chat.js'
 import { AppError } from '../../shared/core/app-error.js'
-import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { emitQueue } from './chat-broadcast.js'
 import { instanceId } from './chat-instance.js'
 import {
   clearQueuedPrompts,
+  currentQueuePolicy,
   enqueuePrompt,
   enqueueSteerPrompt,
   promoteQueuedPrompt,
   removeQueuedPrompt,
   shiftQueuedPrompts,
-  unshiftQueuedPrompt,
   unshiftQueuedPrompts,
   type QueuedPrompt,
 } from './chat-queue.js'
@@ -37,7 +35,6 @@ import { claimRun, isBusy, releaseRun, runInFlight } from './chat-runtime.js'
 import { workspaceRootsOf } from './default-workspace.js'
 import { dispatch } from './hooks/dispatch.js'
 import { logError, logInfo } from './log.js'
-import { currentSettings } from './settings-store.js'
 import {
   ensureWorkspaceConnection,
   readWorkspaceConnection,
@@ -51,7 +48,7 @@ export type PromptInput = {
   sessionRefs: ChatSessionRef[]
 }
 
-export type ChatQueueActionsDeps = {
+type ChatQueueActionsDeps = {
   readPrompt: (
     text: unknown,
     images: unknown,
@@ -107,6 +104,11 @@ export type ChatQueueActions = {
   takeQueued: (id: string, promptId: string) => ChatQueuedPromptContent | null
   sendQueuedNow: (id: string, promptId: string) => Promise<boolean>
   withRunClaim: <T>(id: string, start: (run: ChatRun) => Promise<T>) => Promise<T>
+  fitAttached: (
+    attached: ChatImage[],
+    body: string,
+    modelRef?: ChatModelRef,
+  ) => Promise<{ images: ChatImage[]; body: string }>
   beginClaimedRun: (options: {
     id: string
     run: ChatRun
@@ -160,7 +162,6 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       {
         signal: new AbortController().signal,
         sessionId: id,
-        runId: '',
         cwd,
         roots: roots.map((root) => root.path),
         rootConnectionId: roots[0]?.connectionId,
@@ -274,16 +275,6 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     })
   }
 
-  const queuePolicy = () => {
-    const settings = currentSettings()
-
-    return chatQueuePolicyOf({
-      afterFailedRun: settings[settingsKeys.chat.afterFailedRun],
-      steeringMode: settings[settingsKeys.chat.steeringMode],
-      followUpMode: settings[settingsKeys.chat.followUpMode],
-    })
-  }
-
   const mergeQueuedPrompts = (prompts: readonly QueuedPrompt[]) => {
     if (prompts.length === 1) {
       const [only] = prompts
@@ -329,7 +320,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       return
     }
 
-    const prompts = shiftQueuedPrompts(id, queuePolicy().followUpMode, {
+    const prompts = shiftQueuedPrompts(id, currentQueuePolicy().followUpMode, {
       maxImages: maxChatImages,
       maxImageBytes: maxChatImagesTotalBytes,
       maxSessionRefs: maxChatSessionRefs,
@@ -358,7 +349,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       return
     }
 
-    const policy = queuePolicy().afterFailedRun
+    const policy = currentQueuePolicy().afterFailedRun
 
     if (policy === 'continue') {
       await drain(id)
@@ -478,7 +469,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       try {
         await send(id, prompt.text, prompt.images, prompt.display, prompt.sessionRefs)
       } catch (error) {
-        unshiftQueuedPrompt(id, prompt)
+        unshiftQueuedPrompts(id, [prompt])
         emitQueue(id)
         throw error
       }
@@ -514,6 +505,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     withRunClaim,
     beginClaimedRun,
     submitHooks,
+    fitAttached,
     assertWorkspaceConnection,
   }
 }

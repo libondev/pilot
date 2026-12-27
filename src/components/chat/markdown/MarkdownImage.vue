@@ -1,44 +1,40 @@
 <script setup lang="ts">
-import type { MarkdownNode } from './node.js'
 import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import { containerRootsOf } from '../../../composables/chat/state.js'
-import { useChatTranscript } from '../../../contexts/chat-transcript.js'
-import { useMarkdownStreaming } from '../../../contexts/markdown.js'
+import { useMarkdownContainer, useMarkdownStreaming } from '../../../contexts/markdown.js'
 import ChatPicture from '../ChatPicture.vue'
 import { fileTargetOf } from './file-link.js'
 
-const props = defineProps<{ __node?: MarkdownNode }>()
+const props = defineProps<{ src?: string; alt?: string }>()
 
 const streaming = useMarkdownStreaming()
-const transcript = useChatTranscript()
+const containerId = useMarkdownContainer()
 const shown = shallowRef('')
 
 let timer: ReturnType<typeof setTimeout> | undefined
 
-const src = computed(() => {
-  const value = props.__node?.[1]?.src
-  return typeof value === 'string' ? value : ''
-})
-
-const alt = computed(() => {
-  const value = props.__node?.[1]?.alt
-  return typeof value === 'string' ? value : undefined
-})
+// A link is not a request to fetch anything: loading it would tell that host the user is reading
+// this conversation, so a remote picture waits for a click. Inline data never leaves.
+const roots = computed(() => containerRootsOf(containerId?.value))
+const file = computed(() => fileTargetOf(shown.value, roots.value))
+const remote = computed(() => /^https?:\/\//i.test(shown.value))
+const allowedSrc = shallowRef('')
+const blocked = computed(() => remote.value && allowedSrc.value !== shown.value)
 
 // A URL arrives a character at a time while streaming; every prefix would fail to load
 watch(
-  () => src.value,
+  () => props.src,
   (value) => {
     clearTimeout(timer)
 
     if (!streaming.value) {
-      shown.value = value
+      shown.value = value ?? ''
 
       return
     }
 
     timer = setTimeout(() => {
-      shown.value = value
+      shown.value = value ?? ''
     }, 200)
   },
   { immediate: true },
@@ -50,18 +46,10 @@ watch(
   (value) => {
     if (!value) {
       clearTimeout(timer)
-      shown.value = src.value
+      shown.value = props.src ?? ''
     }
   },
 )
-
-// A link is not a request to fetch anything: loading it would tell that host the user is reading
-// this conversation, so a remote picture waits for a click. Inline data never leaves.
-const roots = computed(() => containerRootsOf(transcript.containerId.value))
-const file = computed(() => fileTargetOf(shown.value, roots.value))
-const remote = computed(() => /^https?:\/\//i.test(shown.value))
-const allowedSrc = shallowRef('')
-const blocked = computed(() => remote.value && allowedSrc.value !== shown.value)
 
 onUnmounted(() => clearTimeout(timer))
 </script>

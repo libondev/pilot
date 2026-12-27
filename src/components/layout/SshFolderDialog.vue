@@ -124,7 +124,6 @@ const selectedLabel = computed(() => {
     : host.value.trim() || activeConnectionId.value
 })
 
-const showFields = computed(() => editing.value)
 const keepsPassword = computed(() => Boolean(formId.value && editingAuthKind.value === 'password'))
 const keepsPassphrase = computed(() =>
   Boolean(
@@ -326,7 +325,7 @@ const trustHostKey = async () => {
     await electronApi.connections.trustSshHost(activeConnectionId.value)
     hostKeyInfo.value = null
     hostKeyPending.value = false
-    await connectSaved(activeConnectionId.value, !props.containerId && showFields.value)
+    await connectSaved(activeConnectionId.value, !props.containerId && editing.value)
   } catch (cause) {
     connectionError.value = errorText(cause)
   } finally {
@@ -461,7 +460,7 @@ const submit = async () => {
 }
 
 const onPrimary = () => {
-  if (showFields.value) {
+  if (editing.value) {
     void saveAndConnect()
     return
   }
@@ -477,7 +476,7 @@ const onPrimary = () => {
 }
 
 const primaryLabel = computed(() => {
-  if (showFields.value) {
+  if (editing.value) {
     return t('chat.ssh.connect')
   }
 
@@ -493,7 +492,7 @@ const primaryLoading = computed(() =>
 )
 
 const primaryDisabled = computed(() => {
-  if (showFields.value) {
+  if (editing.value) {
     return !canConnect.value
   }
 
@@ -560,7 +559,7 @@ const primaryDisabled = computed(() => {
         </div>
       </div>
 
-      <div v-if="showFields" class="flex flex-col gap-2">
+      <div v-if="editing" class="flex flex-col gap-2">
         <div class="grid grid-cols-3 gap-2">
           <div class="col-span-2 flex flex-col gap-1">
             <PLabel for="ssh-folder-host">{{ t('chat.ssh.host') }}</PLabel>
@@ -708,7 +707,7 @@ const primaryDisabled = computed(() => {
       </PButton>
 
       <PButton
-        v-if="showFields || connected || selectedId"
+        v-if="editing || connected || selectedId"
         variant="primary"
         :loading="primaryLoading"
         :disabled="primaryDisabled"

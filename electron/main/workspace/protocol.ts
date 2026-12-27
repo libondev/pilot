@@ -56,13 +56,13 @@ export type RpcRequest = {
   params?: unknown
 }
 
-export type RpcSuccess = {
+type RpcSuccess = {
   id: number
   ok: true
   result?: unknown
 }
 
-export type RpcFailure = {
+type RpcFailure = {
   id: number
   ok: false
   error: { code: string; message: string }
@@ -70,12 +70,7 @@ export type RpcFailure = {
 
 export type RpcResponse = RpcSuccess | RpcFailure
 
-export type RpcEvent = {
-  event: string
-  params?: unknown
-}
-
-export type RemoteStatType = 'file' | 'dir' | 'symlink' | 'other'
+type RemoteStatType = 'file' | 'dir' | 'symlink' | 'other'
 
 export type RemoteStat = {
   type: RemoteStatType

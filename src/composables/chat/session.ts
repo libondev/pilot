@@ -17,6 +17,7 @@ import type {
   ChatSessionState,
   ChatSessionSummary,
 } from '../../../shared/chat/chat.js'
+import type { SquadRow } from '../../../shared/squads/squad.js'
 import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import type { ChatSessionEvent } from './chat-reduce.js'
 import { isNil } from 'pxd/utils/is'
@@ -44,7 +45,7 @@ import { applyChatEvent } from './chat-reduce.js'
 import { clearDraftRow, draftContainerOf, forgetDraft, moveDraft } from './drafts.js'
 import { ensureImage } from './images.js'
 import { fileMentionHtml, restorePromptHtml } from './session-mentions.js'
-import { rememberLastChat, requestError } from './state.js'
+import { rememberLastChat, requestError, sessionById } from './state.js'
 
 /**
  * A chat page owns one of these and releases it on unmount; app-wide lists live in the sibling modules.
@@ -132,7 +133,18 @@ const rememberedChatModel = (): ChatModelRef | null => {
  * The agent the last new chat was started in. A deleted file is kept, so the picker shows it as
  * missing rather than silently falling back.
  */
-const rememberedAgent = (): string | null => appSettings.value.chatAgent || null
+const rememberedAgent = (): string | null =>
+  appSettings.value.chatSquad ? null : appSettings.value.chatAgent || null
+
+const rememberedSquad = (): string | null => appSettings.value.chatSquad || null
+
+const effortForAgent = (agent: AgentRow | null, model: ChatModelRef | null): ChatEffortLevel => {
+  if (agent?.effort) {
+    return clampEffortLevel(agent.effort, modelEffortLevelsOf(model))
+  }
+
+  return rememberedChatEffort(model)
+}
 
 const rememberedChatEffort = (model: ChatModelRef | null): ChatEffortLevel =>
   clampEffortLevel(
@@ -155,11 +167,13 @@ const draftState = (
   agentId: string | null,
   createdAt = new Date().toISOString(),
   updatedAt = createdAt,
+  squadId: string | null = null,
 ): ChatSessionState => ({
   session: {
     id,
     containerId,
     agentId,
+    squadId,
     title: '',
     titleAuto: false,
     createdAt,
@@ -177,7 +191,12 @@ const draftState = (
   parts: [],
 })
 
-export const createChatSession = () => {
+/**
+ * A secondary instance (`primary: false`) serves a panel beside the page: it never claims the window's
+ * current conversation, the active-conversation report or the last-chat memory.
+ */
+export const createChatSession = (options: { primary?: boolean } = {}) => {
+  const { primary = true } = options
   const state = shallowRef<ChatSessionState | null>(null)
   // Decoupled from `state` so 30Hz streaming deltas only re-render parts, not the whole chat page.
   const liveParts = shallowRef<readonly ChatPart[]>([])
@@ -225,6 +244,7 @@ export const createChatSession = () => {
         html: string
         containerId: string
         agentId: string | null
+        squadId: string | null
         model: ChatModelRef | null
       }
     | undefined
@@ -381,8 +401,9 @@ export const createChatSession = () => {
     containerId: string,
     agentId: string | null,
     model: ChatModelRef | null,
+    squadId: string | null = null,
   ) => {
-    void api?.chat.saveDraft(id, html, containerId, agentId, model).catch(() => undefined)
+    void api?.chat.saveDraft(id, html, containerId, agentId, model, squadId).catch(() => undefined)
   }
 
   const flushComposerSave = () => {
@@ -393,7 +414,7 @@ export const createChatSession = () => {
     }
 
     // A failed save is not worth interrupting typing for: the next keystroke queues another attempt.
-    persistDraft(save.id, save.html, save.containerId, save.agentId, save.model)
+    persistDraft(save.id, save.html, save.containerId, save.agentId, save.model, save.squadId)
   }
 
   /** A plain value is stored as escaped markup. */
@@ -418,6 +439,7 @@ export const createChatSession = () => {
       html: composerHtml.value,
       containerId: current.session.containerId,
       agentId: current.session.agentId,
+      squadId: current.session.squadId ?? null,
       model: current.session.model,
     }
 
@@ -646,14 +668,16 @@ export const createChatSession = () => {
   // --- focus --------------------------------------------------------------------------------------
 
   const focus = (id: string | null) => {
-    focusedId.value = id
+    if (primary) {
+      focusedId.value = id
 
-    api?.chat.setActive(id)
+      api?.chat.setActive(id)
+    }
   }
 
   // A hidden window reports nothing to the main process, so coming back re-states what is on screen
   const onVisible = () => {
-    if (!document.hidden) {
+    if (primary && !document.hidden) {
       api?.chat.setActive(focusedId.value)
     }
   }
@@ -714,13 +738,16 @@ export const createChatSession = () => {
     requestError.value = ''
 
     try {
-      const images = api.chat.draftImages(id).catch(() => [])
-
-      const [next, stored] = await Promise.all([
+      const [next, draftRow] = await Promise.all([
         // A known draft cannot be a stored conversation, so it needs no read of its own
         draftContainer ? Promise.resolve(null) : (takePrefetched(id) ?? api.chat.get(id)),
-        api.chat.draft(id),
+        draftContainer ? api.chat.draft(id) : Promise.resolve(undefined),
       ])
+      const stored = draftContainer ? draftRow : (next?.draft ?? undefined)
+      const shouldLoadImages = draftContainer || next?.hasDraftImages === true
+      const images = shouldLoadImages
+        ? api.chat.draftImages(id).catch(() => [])
+        : Promise.resolve([])
 
       if (!openEpoch.isCurrent(generation)) {
         return
@@ -732,16 +759,20 @@ export const createChatSession = () => {
         state.value = next
         draft.value = false
         // Being on screen is the read receipt, cleared now rather than on the next open
-        void api.chat.markRead(id).catch(() => undefined)
+        if (sessionById.value.get(id)?.unread === true) {
+          void api.chat.markRead(id).catch(() => undefined)
+        }
       } else if (draftContainer) {
         // A new chat has no stored session: its id is the state, the row only refines timestamps
+        const storedSquad = stored?.squadId ?? (stored?.agentId ? null : rememberedSquad())
         state.value = draftState(
           id,
           draftContainer,
           stored?.model ?? rememberedChatModel(),
-          stored?.agentId ?? rememberedAgent(),
+          storedSquad ? (stored?.agentId ?? null) : (stored?.agentId ?? rememberedAgent()),
           stored?.createdAt,
           stored?.updatedAt,
+          storedSquad,
         )
         draft.value = true
       } else {
@@ -922,6 +953,7 @@ export const createChatSession = () => {
       current.session.containerId,
       current.session.agentId,
       current.session.model,
+      current.session.squadId ?? null,
     )
   }
 
@@ -1061,6 +1093,7 @@ export const createChatSession = () => {
             images,
             shown || undefined,
             refsArg,
+            current.session.squadId ?? null,
           )
         : await api.chat.send(current.session.id, value, images, shown || undefined, refsArg)
 
@@ -1320,6 +1353,7 @@ export const createChatSession = () => {
           current.session.containerId,
           current.session.agentId,
           model,
+          current.session.squadId ?? null,
         )
       } else {
         state.value = await api.chat.setModel(current.session.id, model)
@@ -1357,43 +1391,102 @@ export const createChatSession = () => {
     }
 
     const next = agent?.id ?? null
-    // The file's model applies to this draft only, never to the app-wide default; an unknown model is
-    // left alone rather than naming a provider the request could not reach.
     const appliesModel =
       !isNil(agent?.model) && availableModels.value.some((entry) => sameModel(entry, agent.model!))
     const model = appliesModel ? agent.model : current.session.model
+    const effort =
+      appliesModel || agent?.effort ? effortForAgent(agent, model) : current.session.effort
 
     state.value = {
       ...current,
       session: {
         ...current.session,
         agentId: next,
+        squadId: null,
         model,
-        ...(appliesModel ? { effort: rememberedChatEffort(model) } : {}),
+        effort,
       },
     }
 
     takePendingSave()
+    void setSetting('chatSquad', '')
     void setSetting('chatAgent', next ?? '')
-    // Written now rather than with the next keystroke: a pick is all this draft may ever hold
-    persistDraft(current.session.id, composerHtml.value, current.session.containerId, next, model)
+    persistDraft(
+      current.session.id,
+      composerHtml.value,
+      current.session.containerId,
+      next,
+      model,
+      null,
+    )
+  }
+
+  const setSquad = (squad: SquadRow | null, leader: AgentRow | null = null) => {
+    const current = state.value
+
+    if (!current || !draft.value) {
+      return
+    }
+
+    const nextSquad = squad?.id ?? null
+    const nextAgent = leader?.id ?? squad?.leaderId ?? null
+    const appliesModel =
+      !isNil(leader?.model) &&
+      availableModels.value.some((entry) => sameModel(entry, leader.model!))
+    const model = appliesModel ? leader.model : current.session.model
+    const effort =
+      appliesModel || leader?.effort ? effortForAgent(leader, model) : current.session.effort
+
+    state.value = {
+      ...current,
+      session: {
+        ...current.session,
+        squadId: nextSquad,
+        agentId: nextAgent,
+        model,
+        effort,
+      },
+    }
+
+    takePendingSave()
+    void setSetting('chatAgent', '')
+    void setSetting('chatSquad', nextSquad ?? '')
+    persistDraft(
+      current.session.id,
+      composerHtml.value,
+      current.session.containerId,
+      nextAgent,
+      model,
+      nextSquad,
+    )
   }
 
   /**
-   * v1 clears the agent on every workspace change: the server answers an unknown id with null instead
-   * of an error, so keeping it would show one that no longer applies.
+   * v1 clears the agent and squad on every workspace change: the server answers an unknown id with
+   * null instead of an error, so keeping it would show one that no longer applies.
    */
   const applyContainer = (current: ChatSessionState, containerId: string) => {
     state.value = {
       ...current,
-      session: { ...current.session, containerId, agentId: null },
+      session: { ...current.session, containerId, agentId: null, squadId: null },
     }
 
     if (current.session.agentId) {
       void setSetting('chatAgent', '')
     }
 
-    persistDraft(current.session.id, composerHtml.value, containerId, null, current.session.model)
+    if (current.session.squadId) {
+      void setSetting('chatSquad', '')
+    }
+
+    persistDraft(
+      current.session.id,
+      composerHtml.value,
+      containerId,
+      null,
+      current.session.model,
+      null,
+    )
   }
 
   /** Whether the target draft holds something the user would lose if the move overwrote it. */
@@ -1542,6 +1635,7 @@ export const createChatSession = () => {
         current.session.containerId,
         current.session.agentId,
         current.session.model,
+        current.session.squadId ?? null,
       ),
       api.chat.saveDraftImages(toId, draftImagesPayload(box.images)),
     ])
@@ -1641,7 +1735,7 @@ export const createChatSession = () => {
   const stopRemember = watch(
     state,
     (value) => {
-      if (value) {
+      if (value && primary) {
         rememberLastChat(value.session.id, value.session.containerId)
       }
     },
@@ -1735,6 +1829,7 @@ export const createChatSession = () => {
     setEffort,
     setModel,
     setAgent,
+    setSquad,
     switchDraftWorkspace,
     rehomeContainer,
     duplicate,
@@ -1751,7 +1846,10 @@ export const createChatSession = () => {
   }
 
   instances.add(session)
-  current.value = session
+
+  if (primary) {
+    current.value = session
+  }
 
   return session
 }

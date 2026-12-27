@@ -8,10 +8,10 @@ import {
   parseCompactionSegments,
 } from '../../shared/chat/chat.js'
 
-export const inlineSessionTokenBudget = 3_000
-export const totalInlineSessionTokenBudget = 6_000
-export const fallbackTruncatedTokenBudget = 3_000
-export const readSessionCharLimit = 16_000
+const inlineSessionTokenBudget = 3_000
+const totalInlineSessionTokenBudget = 6_000
+const fallbackTruncatedTokenBudget = 3_000
+const readSessionCharLimit = 16_000
 export const readSessionDefaultLimit = 12
 export const readSessionMaxLimit = 30
 
@@ -43,7 +43,7 @@ type RawMessageRow = {
   created_at: string
 }
 
-export type ReadSessionMode = 'summary' | 'messages' | 'search'
+type ReadSessionMode = 'summary' | 'messages' | 'search'
 
 const escapeAttr = (value: string) =>
   value

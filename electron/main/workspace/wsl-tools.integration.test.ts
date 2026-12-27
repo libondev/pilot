@@ -332,7 +332,7 @@ describe.skipIf(!enabled)('WSL workspace tools integration', () => {
 
     const { searchWorkspaceFiles } = await import('../file-index.js')
     const { instructionFiles } = await import('../instructions.js')
-    const { skillsHint } = await import('../skills.js')
+    const { skillsSnapshot } = await import('../skills.js')
     const { commandRows } = await import('../command-discovery.js')
     const { agentFor } = await import('../agents.js')
 
@@ -350,7 +350,7 @@ describe.skipIf(!enabled)('WSL workspace tools integration', () => {
       'M4 remote instructions',
     ])
 
-    const skills = await skillsHint([rootNamed], null)
+    const skills = (await skillsSnapshot([rootNamed], null)).text
 
     expect(skills).toContain('<name>m4-demo</name>')
     expect(skills).toContain(`<location>${pathOf('.agents/skills/m4-demo/SKILL.md')}</location>`)

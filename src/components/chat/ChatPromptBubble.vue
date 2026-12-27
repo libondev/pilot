@@ -20,5 +20,9 @@ defineProps<{
       :session-refs="sessionRefs"
       :message-id="messageId"
     />
+
+    <template v-if="$slots.footer" #footer>
+      <slot name="footer" />
+    </template>
   </PBubble>
 </template>

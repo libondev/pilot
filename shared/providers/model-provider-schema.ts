@@ -80,7 +80,7 @@ export type ModelImageApi = (typeof modelImageApis)[number]
 export const defaultImageApi: ModelImageApi = 'openai-images'
 
 /** Default image API per wire protocol; adding a protocol requires declaring its fallback here. */
-export const defaultImageApiByProtocol: Record<ModelProviderProtocol, ModelImageApi> = {
+const defaultImageApiByProtocol: Record<ModelProviderProtocol, ModelImageApi> = {
   'openai-completions': 'openai-images',
   'openai-responses': 'openai-images',
   'anthropic-messages': 'openai-images',
@@ -131,7 +131,11 @@ export const decisionApiPaths: Record<ModelDecisionApi, string> = {
   'pi-decision': '/decision',
 }
 
-const hostnameOf = (url: string) => {
+export const hostnameOf = (url: string | undefined): string => {
+  if (!url) {
+    return ''
+  }
+
   try {
     return new URL(url).hostname.toLowerCase()
   } catch {
@@ -174,7 +178,7 @@ export type ModelRole = (typeof modelRoles)[number]
 export const isModelRole = (value: unknown): value is ModelRole =>
   typeof value === 'string' && (modelRoles as readonly string[]).includes(value)
 
-export const defaultModelRoles: readonly ModelRole[] = ['chat']
+const defaultModelRoles: readonly ModelRole[] = ['chat']
 
 export const modelRolesOf = (model: { roles?: readonly ModelRole[] }): readonly ModelRole[] =>
   model.roles?.length ? model.roles : defaultModelRoles

@@ -13,6 +13,7 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowRef
 import { messageOf } from '../../../shared/core/guards.js'
 import { isHookHandlerComplete } from '../../../shared/hooks/fields.js'
 import { chatContainers, containerRootsOf, refreshChatState } from '../../composables/chat/state.js'
+import { useLazyModal } from '../../composables/settings/use-lazy-modal.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useHooks } from '../../composables/use-hooks.js'
 import SettingRow from './SettingRow.vue'
@@ -36,15 +37,8 @@ const {
 } = useHooks()
 const draft = ref<HookConfig>({ version: 1, hooks: {} })
 const busy = shallowRef(false)
-const editorOpen = shallowRef(false)
-const editorMounted = shallowRef(false)
+const { open: editorOpen, mounted: editorMounted } = useLazyModal()
 const editorIsNew = shallowRef(false)
-
-watch(editorOpen, (visible) => {
-  if (visible) {
-    editorMounted.value = true
-  }
-})
 const editorOrigin = shallowRef<HookEvent | null>(null)
 const editorDraft = shallowRef<{ event: HookEvent; group: HookMatcherGroup }>({
   event: 'PreToolUse',
@@ -272,9 +266,9 @@ const setTrusted = async (workspace: WorkspaceRow, value: unknown) => {
   }
 }
 
-const toggleDisabled = async (value: unknown) => {
+const toggleEnabled = async (value: unknown) => {
   if (typeof value === 'boolean') {
-    await setSetting('hooksEnabled', !value)
+    await setSetting('hooksEnabled', value)
   }
 }
 
@@ -341,7 +335,7 @@ onMounted(() => {
         <PSwitch
           :model-value="appSettings.hooksEnabled"
           :aria-label="t('settings.hooks.enabled.label')"
-          @change="toggleDisabled"
+          @change="toggleEnabled"
         />
       </SettingRow>
 

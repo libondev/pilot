@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import type { AgentRow } from '../../../shared/agents/profile.js'
-import { computed, defineAsyncComponent, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, shallowRef } from 'vue'
 import ITablerEye from '~icons/tabler/eye'
 import ITablerFolderOpen from '~icons/tabler/folder-open'
 import ITablerGitFork from '~icons/tabler/git-fork'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerRefresh from '~icons/tabler/refresh'
-import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
+import { useLazyModal } from '../../composables/settings/use-lazy-modal.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
+import { groupByResourceScope } from '../../composables/settings/use-workspace-scope.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import RemoveButton from './RemoveButton.vue'
 import RemoveConfirm from './RemoveConfirm.vue'
@@ -34,16 +35,9 @@ const { run } = useActionError()
 const headingOf = useGroupTitle()
 
 const query = shallowRef('')
-const open = shallowRef(false)
-const editorMounted = shallowRef(false)
+const { open, mounted: editorMounted } = useLazyModal()
 const editing = shallowRef<AgentRow | null>(null)
 const forking = shallowRef<AgentRow | null>(null)
-
-watch(open, (visible) => {
-  if (visible) {
-    editorMounted.value = true
-  }
-})
 
 const searchFieldsOf = (row: AgentRow) => [
   nameOf(row),
@@ -52,22 +46,6 @@ const searchFieldsOf = (row: AgentRow) => [
   row.description,
   row.prompt,
 ]
-
-type ScoredAgent = { row: AgentRow; score: number }
-
-const matched = computed<ScoredAgent[]>(() => {
-  const q = query.value.trim()
-
-  if (!q) {
-    return rows.value.map((row) => ({ row, score: 0 }))
-  }
-
-  return rows.value.flatMap((row) => {
-    const score = bestFuzzyScore(q, searchFieldsOf(row))
-
-    return score ? [{ row, score }] : []
-  })
-})
 
 const add = () => {
   editing.value = null
@@ -118,50 +96,18 @@ const confirmRemove = async () => {
 const summaryOf = (row: AgentRow) =>
   row.error || agentDescriptionOf(row) || row.prompt.trim().split('\n')[0] || ''
 
-type AgentGroup = { key: string; title: string; rows: AgentRow[] }
-
-const groups = computed<AgentGroup[]>(() => {
-  const grouped = new Map<string, { key: string; title: string; matched: ScoredAgent[] }>()
-
-  for (const entry of matched.value) {
-    const row = entry.row
-    const key = row.source === 'builtin' ? 'builtin' : (row.workspace?.id ?? '')
-    let group = grouped.get(key)
-
-    if (!group) {
-      const title =
-        row.source === 'builtin'
-          ? t('settings.agents.source.builtin')
-          : (row.workspace?.name ?? t('settings.agents.source.global'))
-
-      group = { key, title, matched: [] }
-      grouped.set(key, group)
-    }
-
-    group.matched.push(entry)
-  }
-
-  const list = [...grouped.values()].map((group) => ({
-    key: group.key,
-    title: group.title,
-    rows: [...group.matched]
-      .sort((left, right) => right.score - left.score)
-      .map((entry) => entry.row),
-  }))
-
-  // Built-in, then the user's own, then each workspace: the order reads from the bundle outwards
-  const rank = (group: AgentGroup) => {
-    if (group.key === 'builtin') {
-      return 0
-    }
-
-    return group.key === '' ? 1 : 2
-  }
-
-  return list
-    .sort((a, b) => rank(a) - rank(b))
-    .map((group) => ({ ...group, title: headingOf(group.title, group.rows.length) }))
-})
+const groups = computed(() =>
+  groupByResourceScope(
+    rows.value,
+    query.value,
+    searchFieldsOf,
+    {
+      builtin: t('settings.agents.source.builtin'),
+      global: t('settings.agents.source.global'),
+    },
+    headingOf,
+  ),
+)
 </script>
 
 <template>
@@ -293,7 +239,7 @@ const groups = computed<AgentGroup[]>(() => {
         </div>
       </RemoveConfirm>
 
-      <PAlert v-if="query.trim() && !matched.length" :text="t('settings.agents.noMatch')" />
+      <PAlert v-if="query.trim() && !groups.length" :text="t('settings.agents.noMatch')" />
     </div>
 
     <AgentEditorModal

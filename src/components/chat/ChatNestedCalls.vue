@@ -4,14 +4,13 @@ import PCodeBlock from 'pxd/components/code-block'
 import PToolCall from 'pxd/components/tool-call'
 import { isNil } from 'pxd/utils/is'
 import { computed } from 'vue'
-import { workerName } from '../../../shared/tools/worker.js'
+import { delegateName } from '../../../shared/tools/delegate.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
-import { useChatTranscript } from '../../contexts/chat-transcript.js'
 import { prettyJson } from '../../utils/code-output.js'
 import ChatMarkdown from './ChatMarkdown.vue'
 import { parseToolInput, toolStatus } from './part-rules.js'
 
-/** A tool whose work is its nested calls: codemode's script, or the task handed to the worker. */
+/** A tool whose work is its nested calls: codemode's script, or a delegated agent task. */
 
 const props = defineProps<{
   part: ChatToolPart
@@ -21,15 +20,6 @@ const props = defineProps<{
 const { t } = useI18n()
 
 const toolLabel = useToolLabel()
-const transcript = useChatTranscript()
-
-const openSubagent = () => {
-  if (!props.part.childSessionId) {
-    return
-  }
-
-  transcript.openSubagent(props.part.childSessionId, toolLabel(props.part.name))
-}
 
 const inputOf = computed(() => {
   const parsed = parseToolInput(props.part.input)
@@ -94,13 +84,7 @@ const detailOf = (call: ChatNestedCall) => {
     </template>
 
     <template #output>
-      <div class="flex flex-col gap-1.5">
-        <div v-if="part.childSessionId" class="flex justify-end">
-          <PButton size="xxs" variant="ghost" @click="openSubagent">
-            {{ t('chat.subagents.open') }}
-          </PButton>
-        </div>
-
+      <div class="flex flex-col gap-1.5 p-3 border rounded-lg bg-background-100">
         <div
           v-if="part.calls?.length"
           role="list"
@@ -125,7 +109,7 @@ const detailOf = (call: ChatNestedCall) => {
         </div>
 
         <ChatMarkdown
-          v-if="part.name === workerName && outputOf.text"
+          v-if="part.name === delegateName && outputOf.text"
           :value="outputOf.text"
           compact
         />

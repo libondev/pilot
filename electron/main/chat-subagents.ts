@@ -1,25 +1,27 @@
 import type { Agent } from '../../shared/agents/profile.js'
-import type { ChatSession, ChatSubagentKind, ChatSubagentSummary } from '../../shared/chat/chat.js'
+import type { ChatEffortLevel, ChatSession, ChatSubagentSummary } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
+import type { AgentToolSnapshot } from '../../shared/tools/tool-catalog.js'
 import type { ChatQueueActions } from './chat-queue-actions.js'
+import type { ResolvedSquadContext } from './squad-runtime.js'
 import type { SubagentHost, SubagentReadResult, SubagentSpawnResult } from './tools/types.js'
 import type { Api, Model, Models } from '@earendil-works/pi-ai'
 import { randomUUID } from 'node:crypto'
 import { startSession } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
-import { isChatThinkingLevel } from '../../shared/chat/chat.js'
+import { clampEffortLevel } from '../../shared/chat/chat.js'
+import { dispatchSeqOfThread, postSquadBoard } from '../../shared/chat/squad-store.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
-import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { subagentProfiles } from '../../shared/tools/subagent-profiles.js'
-import { emitSubagents, listSubagentSummaries } from './chat-broadcast.js'
+import { delegateName, subagentName } from '../../shared/tools/delegate.js'
+import { emitSquadBoard, emitSubagents, listSubagentSummaries } from './chat-broadcast.js'
 import { instanceId } from './chat-instance.js'
 import { beginTurn, onRunSettled } from './chat-run.js'
 import { abortRun, isBusy } from './chat-runtime.js'
-import { currentSettings } from './settings-store.js'
-import { buildSubagentSystemPrompt, configuredModelOf } from './subagent.js'
-import { toolLimits } from './tools/index.js'
+import { logWarn } from './log.js'
+import { buildSquadBrief, withSquadTools } from './squad-runtime.js'
+import { agentToolSnapshot } from './tools/index.js'
 
 export type SubagentHostFactoryInput = {
   session: ChatSession
@@ -28,11 +30,12 @@ export type SubagentHostFactoryInput = {
   model: Model<Api>
   agent: Agent | null
   roots: readonly NamedRoot[]
+  squadContext: ResolvedSquadContext
   signal: AbortSignal
   attachChildSession?: (callId: string, childSessionId: string) => void
 }
 
-export type SubagentManagerDeps = {
+type SubagentManagerDeps = {
   queueActions: ChatQueueActions
   readSession: (id: string) => ChatSession | undefined
   load: (id: string) => ChatSession
@@ -76,18 +79,27 @@ const extractResult = (
     (status === 'aborted'
       ? 'The sub-agent was stopped before producing a conclusion.'
       : 'The sub-agent did not produce a conclusion.')
-  const fileNote =
-    child.subagentKind === 'worker'
-      ? `\n\n${changed.length ? `Files changed: ${changed.join(', ')}` : 'No files changed.'}`
-      : ''
+  const fileNote = changed.length ? `\n\nFiles changed: ${changed.join(', ')}` : ''
 
   return {
     id: child.id,
+    agentId: child.agentId ?? '',
+    agentName: child.subagentName ?? child.agentId ?? 'Member',
     status,
     text: `${baseText}${fileNote}`,
     steps,
     files: changed,
   }
+}
+
+const buildChildToolSnapshot = (agent: Agent, inSquad: boolean): AgentToolSnapshot => {
+  const snapshot = withSquadTools(agentToolSnapshot(agent.profile), inSquad)
+
+  // One level of delegation in phase 1 prevents recursive spawn loops.
+  snapshot.modes[delegateName] = 'off'
+  snapshot.modes[subagentName] = 'off'
+
+  return snapshot
 }
 
 export const createSubagentManager = (deps: SubagentManagerDeps) => {
@@ -149,6 +161,8 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
     if (outcome === 'timeout') {
       return {
         id: childId,
+        agentId: child.agentId ?? '',
+        agentName: child.subagentName ?? child.agentId ?? 'Member',
         status: 'running',
         text: `Subagent "${childId}" is still running after ${Math.round(timeoutMs / 1000)}s.`,
         steps: 0,
@@ -161,38 +175,61 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
 
   const forParent = (input: SubagentHostFactoryInput): SubagentHost => {
     const parent = input.session
+    const inSquad = Boolean(parent.squadId)
 
     return {
-      spawn: async ({ kind, prompt, title, background, parentToolCallId, signal }) => {
-        const settings = currentSettings()
-        const resolvedModel = configuredModelOf({
-          providers: input.providers,
-          models: input.models,
-          fallback: input.model,
-          stored: settings[settingsKeys.tools.subagentModel],
-        })
-        const found = findProviderModel([...input.providers], {
-          providerId: resolvedModel.provider,
-          modelId: resolvedModel.id,
-        })
+      spawn: async ({
+        agentId,
+        prompt,
+        title,
+        background,
+        parentToolCallId,
+        signal,
+        skipDispatchBoard,
+      }) => {
+        const roster = input.squadContext.roster
+        const member = roster.find((entry) => entry.agent.id === agentId)
 
-        if (!found) {
-          throw new Error(
-            `No provider found for subagent model ${resolvedModel.provider}/${resolvedModel.id}.`,
-          )
+        if (!member) {
+          const valid = roster.map((entry) => entry.agent.id)
+          const hint = valid.length
+            ? `Available agents: ${valid.join(', ')}.`
+            : 'No agents are available in the current roster.'
+
+          throw new Error(`Agent "${agentId}" is not in the current delegation roster. ${hint}`)
         }
 
-        const rawEffort = settings[settingsKeys.tools.subagentEffort]
-        const effort = isChatThinkingLevel(rawEffort) ? rawEffort : 'off'
-        const systemPrompt = await buildSubagentSystemPrompt(
-          kind,
-          input.roots,
-          toolLimits().limitsEnabled,
-          input.agent,
-        )
-        const toolNames = [...subagentProfiles[kind].toolNames]
-        const label = kind === 'worker' ? 'Worker' : 'Explore'
-        const resolvedTitle = title?.trim() || `[${label}] ${titleFromPrompt(prompt)}`
+        const targetModelRef = member.agent.model
+        let found = targetModelRef ? findProviderModel([...input.providers], targetModelRef) : null
+
+        if (!found || found.provider.disabled === true) {
+          found = findProviderModel([...input.providers], {
+            providerId: input.model.provider,
+            modelId: input.model.id,
+          })
+        }
+
+        if (!found) {
+          throw new Error(`No enabled provider found for agent "${member.agent.id}" model.`)
+        }
+
+        const levels = found.model.thinkingLevels ?? []
+        let effort: ChatEffortLevel
+
+        if (member.agent.effort !== null) {
+          effort = levels.length
+            ? clampEffortLevel(member.agent.effort, levels)
+            : member.agent.effort === 'default'
+              ? 'default'
+              : 'off'
+        } else {
+          effort = levels.length ? 'default' : 'off'
+        }
+
+        const agentTools = buildChildToolSnapshot(member.agent, inSquad)
+        const resolvedTitle = title?.trim() || `[${member.agent.name}] ${titleFromPrompt(prompt)}`
+        const brief = inSquad ? buildSquadBrief(parent.id) : ''
+        const childPrompt = brief ? `${brief}\n\n${prompt}` : prompt
         const childId = randomUUID()
         const runId = randomUUID()
         const replyId = randomUUID()
@@ -201,16 +238,17 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
           startSession({
             id: childId,
             containerId: parent.containerId,
-            agentId: parent.agentId,
+            agentId: member.agent.id,
+            squadId: parent.squadId ?? null,
             parentSessionId: parent.id,
             parentToolCallId,
-            subagentKind: kind,
+            subagentName: member.agent.name,
+            subagentRole: member.role,
             title: resolvedTitle,
-            systemPrompt,
-            toolNames,
+            agentTools,
             model: { providerId: found.provider.id, modelId: found.model.id },
             effort,
-            prompt,
+            prompt: childPrompt,
             runId,
             owner: instanceId(),
             replyId,
@@ -220,6 +258,29 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
             input.attachChildSession?.(parentToolCallId, childId)
           }
 
+          if (inSquad && !skipDispatchBoard) {
+            const leaderName = input.agent?.name ?? 'Leader'
+
+            try {
+              postSquadBoard(parent.id, {
+                authorSessionId: parent.id,
+                authorAgentId: input.agent?.id ?? null,
+                authorName: leaderName,
+                kind: 'dispatch',
+                body: `Assigned "${resolvedTitle}" to ${member.agent.name}:\n${prompt.trim()}`,
+                threadId: childId,
+                targetAgentId: member.agent.id,
+              })
+              emitSquadBoard(parent.id)
+            } catch (error) {
+              logWarn('squad', 'failed to post dispatch entry to squad board', {
+                rootSessionId: parent.id,
+                childId,
+                error: messageOf(error),
+              })
+            }
+          }
+
           emitSubagents(parent.id)
           beginTurn(deps.load(childId), runId, run, [...input.providers], found.provider, 'reset')
         })
@@ -227,8 +288,10 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         if (background === true) {
           return {
             id: childId,
+            agentId: member.agent.id,
+            agentName: member.agent.name,
             status: 'running',
-            text: `Started background ${kind} subagent.\nSubagent ID: ${childId}\nUse the \`subagent\` tool with actions "read", "wait", "steer", "follow_up", or "stop" to monitor or guide it.`,
+            text: `Started background task for ${member.agent.name} (${member.agent.id}).\nSubagent ID: ${childId}\nUse the \`subagent\` tool with actions "read", "wait", "steer", "follow_up", or "stop" to monitor or guide it.`,
             steps: 0,
             files: [],
           }
@@ -260,7 +323,8 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         return {
           id: child.id,
           title: child.title,
-          kind: (child.subagentKind ?? 'explore') as ChatSubagentKind,
+          agentId: child.agentId,
+          agentName: child.subagentName ?? child.agentId ?? 'Member',
           status,
           messages: child.messages
             .filter((message) => message.seq >= fromSeq)
@@ -299,8 +363,47 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
     }
   }
 
+  const recordSettled = (child: ChatSession, outcome: 'done' | 'error' | 'aborted') => {
+    const parentId = child.parentSessionId
+
+    if (!parentId || !child.squadId || !deps.readSession(parentId)) {
+      return
+    }
+
+    const result = extractResult(child, outcome)
+    let kind: 'error' | 'update' | 'result' = 'result'
+
+    if (result.status === 'error') {
+      kind = 'error'
+    } else if (result.status === 'aborted') {
+      kind = 'update'
+    }
+
+    try {
+      const replyToSeq = dispatchSeqOfThread(parentId, child.id)
+
+      postSquadBoard(parentId, {
+        authorSessionId: child.id,
+        authorAgentId: child.agentId ?? null,
+        authorName: child.subagentName ?? child.agentId ?? 'Member',
+        kind,
+        body: result.text.trim(),
+        threadId: child.id,
+        ...(replyToSeq === null ? {} : { replyToSeq }),
+      })
+      emitSquadBoard(parentId)
+    } catch (error) {
+      logWarn('squad', 'failed to post settled member result to squad board', {
+        rootSessionId: parentId,
+        childId: child.id,
+        error: messageOf(error),
+      })
+    }
+  }
+
   return {
     forParent,
     list: (parentSessionId: string) => listSubagentSummaries(parentSessionId),
+    recordSettled,
   }
 }

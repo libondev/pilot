@@ -1,15 +1,18 @@
 import type { BrowserPanelState } from '../../../shared/ipc/ipc-api.js'
 import { onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { electronApi } from '../../ipc/electron-api.js'
+import { whenIdle } from '../when-idle.js'
 
 const emptyState = (): BrowserPanelState => ({ active: null, tabs: [], canShare: false })
 
 export const useBrowserPanel = () => {
   const api = electronApi?.browser
   const state = shallowRef<BrowserPanelState>(emptyState())
+  let loaded = false
 
   const apply = (next: BrowserPanelState | undefined) => {
     if (next) {
+      loaded = true
       state.value = next
     }
   }
@@ -31,9 +34,17 @@ export const useBrowserPanel = () => {
 
   let stopState: (() => void) | undefined
 
-  onMounted(async () => {
+  onMounted(() => {
     stopState = api?.onState(apply)
-    apply(await api?.current().catch(() => undefined))
+    // Main pushes browser state whenever a tab opens; read the initial snapshot once idle.
+    whenIdle(() => {
+      if (!loaded) {
+        void api
+          ?.current()
+          .then(apply)
+          .catch(() => undefined)
+      }
+    })
   })
 
   onBeforeUnmount(() => stopState?.())

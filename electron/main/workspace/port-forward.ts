@@ -18,7 +18,7 @@ export type PortForwardSpawner = (
   signal?: AbortSignal,
 ) => Promise<ChildProcess>
 
-export type PortForwardManager = {
+type PortForwardManager = {
   ensurePortForward: (
     connection: Connection,
     remotePort: number,
@@ -30,6 +30,7 @@ export type PortForwardManager = {
     signal?: AbortSignal,
   ) => Promise<string>
   closeForConnection: (connectionId: ConnectionId) => void
+  activeConnectionIds: () => Set<ConnectionId>
   closeAll: () => void
 }
 
@@ -315,6 +316,17 @@ export const createPortForwardManager = (
         dispose(entry)
       }
     },
+    activeConnectionIds: () => {
+      const active = new Set<ConnectionId>()
+
+      for (const entry of forwards.values()) {
+        if (!entry.disposed && !entry.exited) {
+          active.add(entry.connectionId)
+        }
+      }
+
+      return active
+    },
     closeAll: () => {
       for (const entry of forwards.values()) {
         dispose(entry)
@@ -353,6 +365,9 @@ export const forwardRemoteUrl = (
 export const closePortForwardsForConnection = (connectionId: ConnectionId): void => {
   defaultManager.closeForConnection(connectionId)
 }
+
+export const portForwardConnectionIds = (): Set<ConnectionId> =>
+  defaultManager.activeConnectionIds()
 
 export const closeAllPortForwards = (): void => {
   defaultManager.closeAll()

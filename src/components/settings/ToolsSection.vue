@@ -303,7 +303,6 @@ const modelOptions = computed(() => [
 const knownModel = (stored: string) =>
   modelOptions.value.some((option) => option.value === stored) ? stored : ''
 
-const subagentModelValue = computed(() => knownModel(appSettings.value.toolsSubagentModel))
 const advisorModelValue = computed(() => knownModel(appSettings.value.toolsAdvisorModel))
 
 // Leaving the model empty follows the chat's model, which is per conversation, so the full scale is
@@ -322,20 +321,16 @@ const effortOptionsOf = (modelValue: string) => {
   ]
 }
 
-const subagentEffortOptions = computed(() => effortOptionsOf(subagentModelValue.value))
 const advisorEffortOptions = computed(() => effortOptionsOf(advisorModelValue.value))
 
 const effortValueOf = (stored: string, options: readonly { value: string }[]) =>
   options.some((option) => option.value === stored) ? stored : ''
 
-const subagentEffortValue = computed(() =>
-  effortValueOf(appSettings.value.toolsSubagentEffort, subagentEffortOptions.value),
-)
 const advisorEffortValue = computed(() =>
   effortValueOf(appSettings.value.toolsAdvisorEffort, advisorEffortOptions.value),
 )
 
-const setSideEffort = (key: 'toolsSubagentEffort' | 'toolsAdvisorEffort', value: unknown) => {
+const setSideEffort = (key: 'toolsAdvisorEffort', value: unknown) => {
   if (typeof value === 'string' && (value === '' || isChatThinkingLevel(value))) {
     void setSetting(key, value)
   }
@@ -379,7 +374,6 @@ const setModelSetting = (
   key:
     | 'toolsTitleModel'
     | 'toolsSuggestionModel'
-    | 'toolsSubagentModel'
     | 'toolsAdvisorModel'
     | 'toolsImageModel'
     | 'toolsDecisionModel',
@@ -610,39 +604,6 @@ const revoke = (rule: ApprovalRule) => {
               :options="decisionModelOptions"
               :aria-labelledby="labelId"
               @update:model-value="(value) => setModelSetting('toolsDecisionModel', value)"
-            />
-          </template>
-        </SettingRow>
-
-        <SettingRow
-          :label="t('settings.tools.subagentModel.label')"
-          :hint="t('settings.tools.subagentModel.hint')"
-        >
-          <template #default="{ labelId }">
-            <PSelect
-              class="w-40"
-              filterable
-              position="bottom-end"
-              :model-value="subagentModelValue"
-              :options="modelOptions"
-              :aria-labelledby="labelId"
-              @update:model-value="(value) => setModelSetting('toolsSubagentModel', value)"
-            />
-          </template>
-        </SettingRow>
-
-        <SettingRow
-          :label="t('settings.tools.subagentEffort.label')"
-          :hint="t('settings.tools.subagentEffort.hint')"
-        >
-          <template #default="{ labelId }">
-            <PSelect
-              class="w-40"
-              position="bottom-end"
-              :model-value="subagentEffortValue"
-              :options="subagentEffortOptions"
-              :aria-labelledby="labelId"
-              @update:model-value="(value) => setSideEffort('toolsSubagentEffort', value)"
             />
           </template>
         </SettingRow>

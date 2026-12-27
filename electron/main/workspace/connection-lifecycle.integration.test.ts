@@ -40,7 +40,7 @@ describe.skipIf(!enabled)('connection lifecycle integration', () => {
     expect(first.state).toBe('ready')
     expect(registry.workspaceConnectionState(connectionId).state).toBe('ready')
 
-    registry.disconnectWorkspaceConnection(connectionId)
+    registry.resetWorkspaceConnection(connectionId, { state: 'disconnected' })
 
     expect(registry.workspaceConnectionState(connectionId).state).toBe('disconnected')
     expect(registry.readWorkspaceConnection(connectionId)).toMatchObject({ id: connectionId })

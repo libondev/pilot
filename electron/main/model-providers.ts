@@ -63,6 +63,10 @@ const snapshot = (): ModelProvidersState => {
   return { providers: state.value, error: state.error }
 }
 
+/** Reads the in-memory provider store when registered, avoiding repeated disk parses. */
+export const cachedModelProviders = (): ModelProvider[] =>
+  store ? store.get().value : readModelProviders()
+
 /** Ids used by an orphaned secret must not be reused, or the new provider shows no key while a stale one exists. */
 const reservedIds = () => {
   try {

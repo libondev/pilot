@@ -6,12 +6,13 @@ import type { EditOperations, ReadOperations } from '@earendil-works/pi-coding-a
 import { posix } from 'node:path'
 import { createLsTool, DEFAULT_MAX_BYTES, formatSize, truncateHead } from '../pi-sdk.js'
 import { RemoteError } from '../workspace/protocol.js'
-import { withFileMutationQueue } from './file-mutation-queue.js'
+import { withToolMutationQueue } from './file-mutation-queue.js'
 import {
   createPilotEditTool,
   createPilotReadTool,
   createPilotWriteTool,
   currentFileSignal,
+  detectImageMime,
 } from './pilot-file-tools.js'
 
 export type RemoteToolContext = {
@@ -51,40 +52,6 @@ const mapAbort = (error: unknown): never => {
   }
 
   throw error
-}
-
-export const imageMimeOf = (buffer: Buffer): string | null => {
-  if (
-    buffer.length >= 8 &&
-    buffer[0] === 0x89 &&
-    buffer[1] === 0x50 &&
-    buffer[2] === 0x4e &&
-    buffer[3] === 0x47
-  ) {
-    return 'image/png'
-  }
-
-  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    return 'image/jpeg'
-  }
-
-  if (buffer.length >= 6 && buffer.subarray(0, 6).toString('latin1').startsWith('GIF8')) {
-    return 'image/gif'
-  }
-
-  if (
-    buffer.length >= 12 &&
-    buffer.subarray(0, 4).toString('latin1') === 'RIFF' &&
-    buffer.subarray(8, 12).toString('latin1') === 'WEBP'
-  ) {
-    return 'image/webp'
-  }
-
-  if (buffer.length >= 2 && buffer[0] === 0x42 && buffer[1] === 0x4d) {
-    return 'image/bmp'
-  }
-
-  return null
 }
 
 const readRemoteFile = (context: RemoteToolContext, path: string): Promise<Buffer> =>
@@ -136,14 +103,14 @@ const remoteReadOperations = (context: RemoteToolContext): ReadOperations => ({
   createReadStream: (path, options) => streamRemoteFile(context, path, options.signal),
   detectImageMimeType: async (path) => {
     try {
-      const head = await context.backend.fs.readRange(
-        locationOf(context.connectionId, path),
-        0,
-        16,
-        currentFileSignal(),
+      return await detectImageMime((bytes) =>
+        context.backend.fs.readRange(
+          locationOf(context.connectionId, path),
+          0,
+          bytes,
+          currentFileSignal(),
+        ),
       )
-
-      return imageMimeOf(head)
     } catch (error) {
       if (error instanceof RemoteError && error.code === 'aborted') {
         throw abortError()
@@ -211,29 +178,14 @@ const remoteWriteOperations = (context: RemoteToolContext): PilotWriteOperations
 const withRemoteMutationQueue = (
   context: RemoteToolContext,
   tool: AgentTool<any>,
-): AgentTool<any> => {
-  const execute = tool.execute
-
-  return {
-    ...tool,
-    execute: (toolCallId, params, signal, onUpdate) => {
-      const rawPath = (params as { path?: unknown } | undefined)?.path
-
-      if (typeof rawPath !== 'string' || !rawPath.trim()) {
-        return execute(toolCallId, params, signal, onUpdate)
-      }
-
-      return withFileMutationQueue(
-        {
-          connectionId: context.connectionId,
-          path: posix.resolve(context.cwd, remotePathOf(rawPath)),
-        },
-        () => execute(toolCallId, params, signal, onUpdate),
-        { backend: context.backend },
-      )
+): AgentTool<any> =>
+  withToolMutationQueue(tool, (rawPath) => ({
+    location: {
+      connectionId: context.connectionId,
+      path: posix.resolve(context.cwd, remotePathOf(rawPath)),
     },
-  }
-}
+    backend: context.backend,
+  }))
 
 export const createRemoteReadTool = (context: RemoteToolContext): AgentTool<any> =>
   createPilotReadTool(context.cwd, remoteReadOperations(context), remotePathOf)

@@ -74,40 +74,59 @@ const wireInput = (context: ClassifierContext) => {
   ]
 }
 
+const pickRecord = (
+  obj: Record<string, unknown>,
+  snakeKey: string,
+  camelKey: string,
+): Record<string, unknown> | undefined => {
+  const snake = obj[snakeKey]
+
+  if (isRecord(snake)) {
+    return snake
+  }
+
+  const camel = obj[camelKey]
+
+  return isRecord(camel) ? camel : undefined
+}
+
+const pickNonEmptyString = (
+  obj: Record<string, unknown>,
+  snakeKey: string,
+  camelKey: string,
+): string | undefined => {
+  const snake = obj[snakeKey]
+
+  if (typeof snake === 'string' && snake) {
+    return snake
+  }
+
+  const camel = obj[camelKey]
+
+  return typeof camel === 'string' && camel ? camel : undefined
+}
+
 const blockMessageOf = (body: unknown): string | undefined => {
   if (!isRecord(body)) {
     return undefined
   }
 
-  const feedback = isRecord(body.prompt_feedback)
-    ? body.prompt_feedback
-    : isRecord(body.promptFeedback)
-      ? body.promptFeedback
-      : undefined
+  const feedback = pickRecord(body, 'prompt_feedback', 'promptFeedback')
 
   if (!feedback) {
     return undefined
   }
 
-  const reason =
-    typeof feedback.block_reason === 'string' && feedback.block_reason
-      ? feedback.block_reason
-      : typeof feedback.blockReason === 'string' && feedback.blockReason
-        ? feedback.blockReason
-        : undefined
+  const reason = pickNonEmptyString(feedback, 'block_reason', 'blockReason')
 
   if (!reason) {
     return undefined
   }
 
-  const message =
-    typeof feedback.block_reason_message === 'string' && feedback.block_reason_message
-      ? feedback.block_reason_message
-      : typeof feedback.blockReasonMessage === 'string' && feedback.blockReasonMessage
-        ? feedback.blockReasonMessage
-        : undefined
-
-  return message ?? `Request blocked: ${reason}`
+  return (
+    pickNonEmptyString(feedback, 'block_reason_message', 'blockReasonMessage') ??
+    `Request blocked: ${reason}`
+  )
 }
 
 const finiteNumber = (value: unknown): value is number =>

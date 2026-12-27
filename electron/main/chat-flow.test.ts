@@ -25,7 +25,9 @@ const h = vi.hoisted(() => {
     /** The session the fake ask_user tool parks its question on. */
     sessionId: '11111111-1111-4111-8111-111111111118',
     scripts: [] as Script[],
-    scriptFor: null as ((options: { signal: AbortSignal; sessionId?: string }) => unknown) | null,
+    scriptFor: null as
+      | ((options: { signal: AbortSignal; sessionId?: string }, context?: unknown) => unknown)
+      | null,
     signals: [] as AbortSignal[],
     contexts: [] as unknown[],
     executed: [] as string[],
@@ -114,7 +116,7 @@ vi.mock('../../shared/providers/model-runtime.js', async (importOriginal) => {
         context: unknown,
         options: { signal: AbortSignal; sessionId?: string },
       ) => {
-        const routed = h.scriptFor ? h.scriptFor(options) : undefined
+        const routed = h.scriptFor ? h.scriptFor(options, context) : undefined
         const script = routed !== undefined ? () => routed : h.scripts.shift()
 
         h.signals.push(options.signal)
@@ -195,7 +197,7 @@ vi.mock('./tools/index.js', () => {
             background?: boolean
           }
           const result = await host.subagents!.spawn({
-            kind: 'explore',
+            agentId: 'explore',
             prompt,
             title,
             background,
@@ -257,6 +259,105 @@ vi.mock('./tools/index.js', () => {
           return { content: [{ type: 'text', text: 'invalid' }], isError: true }
         },
       })
+      available.set('delegate', {
+        name: 'delegate',
+        description: '',
+        parameters: {},
+        execute: async (callId: string, args: unknown, signal?: AbortSignal) => {
+          const { agent, prompt, title, background } = args as {
+            agent: string
+            prompt: string
+            title?: string
+            background?: boolean
+          }
+          const result = await host.subagents!.spawn({
+            agentId: agent,
+            prompt,
+            title,
+            background,
+            parentToolCallId: callId,
+            signal,
+          })
+
+          return {
+            content: [{ type: 'text', text: result.text }],
+            details: { subagentId: result.id, status: result.status, steps: result.steps },
+          }
+        },
+      })
+    }
+
+    if (host?.squad) {
+      available.set('squad_note', {
+        name: 'squad_note',
+        description: '',
+        parameters: {},
+        execute: async (_callId: string, args: unknown) => {
+          const { action, name, content, expected_updated_at } = args as {
+            action: 'list' | 'read' | 'write' | 'append' | 'delete'
+            name?: string
+            content?: string
+            expected_updated_at?: string
+          }
+          const notes = host.squad!.notes
+
+          if (action === 'list') {
+            return { content: [{ type: 'text', text: JSON.stringify(notes.list()) }] }
+          }
+
+          if (action === 'read' && name) {
+            const note = notes.read(name)
+            return {
+              content: [{ type: 'text', text: note ? note.content : 'missing' }],
+              ...(note ? {} : { isError: true }),
+            }
+          }
+
+          if (action === 'write' && name && content !== undefined) {
+            const note = notes.write(name, content, expected_updated_at)
+            return { content: [{ type: 'text', text: `saved:${note.name}` }] }
+          }
+
+          if (action === 'append' && name && content !== undefined) {
+            const note = notes.append(name, content)
+            return { content: [{ type: 'text', text: `appended:${note.name}` }] }
+          }
+
+          if (action === 'delete' && name) {
+            return { content: [{ type: 'text', text: `deleted:${notes.delete(name)}` }] }
+          }
+
+          return { content: [{ type: 'text', text: 'invalid' }], isError: true }
+        },
+      })
+      available.set('squad_board', {
+        name: 'squad_board',
+        description: '',
+        parameters: {},
+        execute: async (_callId: string, args: unknown) => {
+          const { action, from_seq, limit, kind, body } = args as {
+            action: 'read' | 'post'
+            from_seq?: number
+            limit?: number
+            kind?: 'update' | 'result' | 'error' | 'note'
+            body?: string
+          }
+          const board = host.squad!.board
+
+          if (action === 'read') {
+            return {
+              content: [{ type: 'text', text: JSON.stringify(board.list(from_seq, limit)) }],
+            }
+          }
+
+          if (action === 'post' && body) {
+            const outcome = await board.post(kind ?? 'update', body)
+            return { content: [{ type: 'text', text: JSON.stringify(outcome) }] }
+          }
+
+          return { content: [{ type: 'text', text: 'invalid' }], isError: true }
+        },
+      })
     }
 
     return {
@@ -295,7 +396,6 @@ vi.mock('./system-prompt.js', () => ({
 }))
 
 vi.mock('./skills.js', () => ({
-  skillsHint: async () => '',
   skillsSnapshot: async () => ({ text: '', version: '' }),
 }))
 
@@ -345,7 +445,74 @@ vi.mock('./chat-title.js', () => ({
 vi.mock('./chat-suggestions.js', () => ({
   suggestReplies: async () => ({ items: [], requests: [] }),
 }))
-vi.mock('./agents.js', () => ({ agentFor: async () => null }))
+vi.mock('./agents.js', () => {
+  const mockAgents = [
+    {
+      id: 'explore',
+      name: 'Explore',
+      description: 'Read-only search agent',
+      model: null,
+      effort: 'low',
+      prompt: 'Search files.',
+      profile: {
+        tools: { read: 'always' },
+        skillScope: 'isolated',
+        skillNames: [],
+        instructionScope: 'inherit',
+      },
+      path: '/builtin/explore.md',
+      source: 'builtin',
+      workspace: null,
+      writable: false,
+    },
+    {
+      id: 'worker',
+      name: 'Worker',
+      description: 'Focused edit agent',
+      model: null,
+      effort: 'medium',
+      prompt: 'Edit scoped files.',
+      profile: {
+        tools: { read: 'always', edit: 'always', write: 'always' },
+        skillScope: 'isolated',
+        skillNames: [],
+        instructionScope: 'inherit',
+      },
+      path: '/builtin/worker.md',
+      source: 'builtin',
+      workspace: null,
+      writable: false,
+    },
+  ]
+
+  return {
+    agentFor: async (_roots: unknown, id: string) =>
+      mockAgents.find((agent) => agent.id === id) ?? null,
+    agentsForRoots: async () => mockAgents,
+  }
+})
+vi.mock('./squads.js', () => ({
+  squadFor: async (_roots: unknown, squadId: string) =>
+    squadId === 'dev-team'
+      ? {
+          id: 'dev-team',
+          name: 'Dev Team',
+          description: 'Team',
+          leaderId: null,
+          members: [
+            { agentId: 'explore', role: 'Search' },
+            { agentId: 'worker', role: 'Edit' },
+          ],
+          peerCommunication: true,
+          maxWakeups: 6,
+          prompt: 'Share findings in squad_note.',
+          path: '/builtin/dev-team.md',
+          source: 'builtin',
+          workspace: null,
+          writable: false,
+        }
+      : null,
+}))
 
 const replyMessage = (text: string, tools?: unknown[]) => ({
   role: 'assistant',
@@ -462,7 +629,7 @@ const nextSessionId = () => {
   return `11111111-1111-4111-8111-${String(sessionSeq).padStart(12, '0')}`
 }
 
-const startSession = (id: string, text: string) =>
+const startSession = (id: string, text: string, squadId?: string) =>
   invoke(
     'chat:start',
     id,
@@ -473,6 +640,8 @@ const startSession = (id: string, text: string) =>
     text,
     [],
     undefined,
+    undefined,
+    squadId,
   ) as Promise<ChatSessionState>
 
 const seedCompactableSession = async () => {
@@ -2394,7 +2563,8 @@ describe('chat run flow', () => {
 
     expect(subagents).toHaveLength(1)
     expect(subagents[0]).toMatchObject({
-      kind: 'explore',
+      agentId: 'explore',
+      agentName: 'Explore',
       title: 'Widget scan',
       running: false,
       runStatus: 'done',
@@ -2485,5 +2655,206 @@ describe('chat run flow', () => {
 
     await invoke('chat:delete', id)
     expect(await stateOf(beforeAbort[0]!.id)).toBeNull()
+  })
+
+  it('runs an end-to-end squad workflow across delegate, squad_note, @mention handoff, and @leader wakeup', async () => {
+    const id = nextSessionId()
+    const nonSquadId = nextSessionId()
+    let leaderTurns = 0
+    let exploreTurns = 0
+    let workerTurns = 0
+    let workerSawMention = false
+    let workerSawFindings = false
+
+    const contextText = (context: unknown) => {
+      const messages =
+        (context as { messages?: { role?: string; content?: unknown }[] })?.messages ?? []
+
+      return messages
+        .map((message) => {
+          if (typeof message.content === 'string') {
+            return message.content
+          }
+
+          if (Array.isArray(message.content)) {
+            return message.content
+              .map((block) =>
+                block && typeof block === 'object' && 'text' in block ? String(block.text) : '',
+              )
+              .join('\n')
+          }
+
+          return ''
+        })
+        .join('\n')
+    }
+
+    h.scripts.push(textStream('Regular chat reply.'))
+    await startSession(nonSquadId, 'normal chat')
+    await waitFor(async () => !isBusy(nonSquadId))
+
+    h.scriptFor = (options, context) => {
+      const joined = contextText(context)
+
+      if (options.sessionId === id) {
+        leaderTurns += 1
+
+        if (leaderTurns === 1) {
+          return toolScript({
+            id: 'call-delegate-explore',
+            name: 'delegate',
+            arguments: {
+              agent: 'explore',
+              prompt: 'Locate route file',
+              title: 'Locate routes',
+              background: false,
+            },
+          })()
+        }
+
+        if (leaderTurns === 2) {
+          return textStream('Delegated to explore.')()
+        }
+
+        return textStream('Health endpoint ready.')()
+      }
+
+      if (joined.includes('<squad-mention')) {
+        workerTurns += 1
+
+        if (joined.includes('findings.md')) {
+          workerSawMention = true
+        }
+
+        if (workerTurns === 1) {
+          return toolScript({
+            id: 'call-read-note',
+            name: 'squad_note',
+            arguments: { action: 'read', name: 'findings.md' },
+          })()
+        }
+
+        if (joined.includes('Routes live in src/routes.ts')) {
+          workerSawFindings = true
+        }
+
+        if (workerTurns === 2) {
+          return toolScript({
+            id: 'call-post-leader',
+            name: 'squad_board',
+            arguments: {
+              action: 'post',
+              body: '@leader implemented health route.',
+            },
+          })()
+        }
+
+        return textStream('Implemented health route.')()
+      }
+
+      exploreTurns += 1
+
+      if (exploreTurns === 1) {
+        return toolScript({
+          id: 'call-write-note',
+          name: 'squad_note',
+          arguments: {
+            action: 'write',
+            name: 'findings.md',
+            content: 'Routes live in src/routes.ts',
+          },
+        })()
+      }
+
+      if (exploreTurns === 2) {
+        return toolScript({
+          id: 'call-post-worker',
+          name: 'squad_board',
+          arguments: {
+            action: 'post',
+            body: '@worker please implement based on findings.md',
+          },
+        })()
+      }
+
+      return textStream('Located src/routes.ts and handed off to worker.')()
+    }
+
+    await startSession(id, 'Add a health endpoint', 'dev-team')
+
+    await waitFor(async () => {
+      const state = await stateOf(id)
+      const subagents = (await invoke('chat:listSubagents', id)) as {
+        agentId: string
+        running: boolean
+        runStatus: string | null
+      }[]
+
+      return (
+        !isBusy(id) &&
+        state?.session.messages.some((m) => m.content === 'Health endpoint ready.') === true &&
+        subagents.length === 2 &&
+        subagents.every((child) => !child.running && child.runStatus === 'done')
+      )
+    })
+
+    expect(workerSawMention).toBe(true)
+    expect(workerSawFindings).toBe(true)
+
+    const notes = (await invoke('chat:squadNotes', id)) as { name: string; content: string }[]
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toMatchObject({
+      name: 'findings.md',
+      content: 'Routes live in src/routes.ts',
+    })
+
+    const renamed = (await invoke('chat:renameSquadNote', id, 'findings.md', 'report.md')) as {
+      name: string
+      content: string
+    }
+    expect(renamed).toMatchObject({ name: 'report.md', content: 'Routes live in src/routes.ts' })
+    const afterRename = (await invoke('chat:squadNotes', id)) as { name: string }[]
+    expect(afterRename.map((note) => note.name)).toEqual(['report.md'])
+
+    const board = (await invoke('chat:squadBoard', id)) as {
+      kind: string
+      authorAgentId: string | null
+      body: string
+    }[]
+    expect(board.some((entry) => entry.kind === 'dispatch')).toBe(true)
+    expect(
+      board.some(
+        (entry) =>
+          entry.authorAgentId === 'explore' && entry.body.includes('@worker please implement'),
+      ),
+    ).toBe(true)
+    expect(
+      board.some(
+        (entry) =>
+          entry.authorAgentId === 'explore' &&
+          entry.kind === 'result' &&
+          entry.body.includes('Located src/routes.ts'),
+      ),
+    ).toBe(true)
+    expect(
+      board.some(
+        (entry) =>
+          entry.authorAgentId === 'worker' && entry.body.includes('@leader implemented health'),
+      ),
+    ).toBe(true)
+    expect(
+      board.some(
+        (entry) =>
+          entry.authorAgentId === 'worker' &&
+          entry.kind === 'result' &&
+          entry.body.includes('Implemented health route.'),
+      ),
+    ).toBe(true)
+
+    await expect(invoke('chat:squadBoard', id, Number.NaN)).rejects.toThrow()
+    await expect(invoke('chat:squadNotes', nonSquadId)).rejects.toThrow()
+
+    await invoke('chat:delete', id)
+    await expect(invoke('chat:squadNotes', id)).rejects.toThrow()
   })
 })

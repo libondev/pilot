@@ -10,6 +10,21 @@ import { errorText } from '../i18n/errors.js'
 import { whenApi, withApi } from '../ipc/action.js'
 import { electronApi as api } from '../ipc/electron-api.js'
 
+export const keyringMessageOf = (
+  state: ProtectorAvailability,
+  t: (key: string) => string,
+): string => {
+  if (state.available) {
+    return ''
+  }
+
+  return t(
+    state.reason === 'insecure'
+      ? 'settings.providers.keyUnavailableInsecure'
+      : 'settings.providers.keyUnavailable',
+  )
+}
+
 // The renderer only ever sees provider metadata and key hints. There is deliberately no IPC channel
 // that returns a decrypted key, so keeping this state in memory is safe.
 export const useModelProviders = () => {
@@ -29,19 +44,7 @@ export const useModelProviders = () => {
     provider.credentialId ? credentials.value[provider.credentialId] : undefined
 
   /** The provider list and the editor share one wording for a keyring that cannot hold a secret. */
-  const keyringMessage = computed(() => {
-    const state = availability.value
-
-    if (state.available) {
-      return ''
-    }
-
-    return t(
-      state.reason === 'insecure'
-        ? 'settings.providers.keyUnavailableInsecure'
-        : 'settings.providers.keyUnavailable',
-    )
-  })
+  const keyringMessage = computed(() => keyringMessageOf(availability.value, t))
 
   const apply = (state: ModelProvidersState) => {
     providers.value = state.providers

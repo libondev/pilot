@@ -146,7 +146,6 @@ describe('follow-ups after a finished turn', () => {
       models,
       model,
       provider,
-      sessionId: 'chips',
       signal: expect.any(AbortSignal),
     })
     expect(runtimeOf('chips').suggestion).toBeUndefined()

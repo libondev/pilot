@@ -29,8 +29,16 @@ export const useInlineRename = (options: {
     },
   )
 
+  const cancelRename = () => {
+    renaming.value = ''
+  }
+
   const commitRename = () => {
     const value = renaming.value
+
+    if (!value) {
+      return
+    }
 
     renaming.value = ''
 
@@ -43,5 +51,5 @@ export const useInlineRename = (options: {
     options.commit(value, next)
   }
 
-  return { renaming, renameText, renameInput, beginRename, commitRename }
+  return { renaming, renameText, renameInput, beginRename, cancelRename, commitRename }
 }

@@ -1,10 +1,10 @@
-export type TextSegment = {
+type TextSegment = {
   node: Text
   start: number
   end: number
 }
 
-export type TextChunk = {
+type TextChunk = {
   text: string
   segments: TextSegment[]
 }

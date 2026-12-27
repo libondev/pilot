@@ -110,27 +110,15 @@ export const googleImageThinkingConfig = (
     return { thinkingBudget: budget ?? googleBudgetOf(model.id, level) }
   }
 
-  if (!enabled) {
-    const wire = normalizedWire(meta, 'off')
-    const budget = numericWire(wire)
-
-    if (budget !== undefined) {
-      return { thinkingBudget: budget }
-    }
-
-    const mapped = googleEnumOf(googleLevelOf(wire) ?? 'off')
-
-    return mapped ? { thinkingLevel: mapped } : { thinkingBudget: 0 }
-  }
-
-  const wire = normalizedWire(meta, enabled)
+  const target: ChatThinkingLevel = enabled ?? 'off'
+  const wire = normalizedWire(meta, target)
   const budget = numericWire(wire)
 
   if (budget !== undefined) {
     return { thinkingBudget: budget }
   }
 
-  const mapped = googleEnumOf(googleLevelOf(wire) ?? enabled)
+  const mapped = googleEnumOf(googleLevelOf(wire) ?? target)
 
   return mapped ? { thinkingLevel: mapped } : { thinkingBudget: 0 }
 }

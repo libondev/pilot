@@ -107,8 +107,7 @@ export const makeDecision = async (
     : undefined
 
   return runDecision(models, context, {
-    ...(typeof stored === 'string' && stored ? { stored } : {}),
-    ...(options.model ? { explicit: options.model } : {}),
+    ...(target ? { explicit: { providerId: target.provider, modelId: target.id } } : {}),
     ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
     ...(options.sessionId ? { sessionId: options.sessionId } : {}),
     ...(options.signal ? { signal: options.signal } : {}),

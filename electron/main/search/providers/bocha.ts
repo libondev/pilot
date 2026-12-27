@@ -1,15 +1,6 @@
 import type { SearchHit, SearchRequest } from '../types.js'
 import { isRecord } from '../../../../shared/core/guards.js'
-import {
-  codeOf,
-  failureOf,
-  hitOf,
-  postJson,
-  snippetOf,
-  stringOf,
-  truncate,
-} from '../../web/http.js'
-import { searchQueryLimits } from '../types.js'
+import { codeOf, failureOf, hitOf, postJson, snippetOf, stringOf } from '../../web/http.js'
 
 const endpoint = 'https://api.bochaai.com/v1/web-search'
 
@@ -18,7 +9,7 @@ export const searchBocha = async (request: SearchRequest): Promise<SearchHit[]> 
     url: endpoint,
     headers: { authorization: `Bearer ${request.apiKey ?? ''}` },
     body: {
-      query: truncate(request.query, searchQueryLimits.bocha),
+      query: request.query,
       count: request.limit,
       freshness: 'noLimit',
       summary: true,

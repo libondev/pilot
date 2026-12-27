@@ -25,10 +25,14 @@ import type {
   ChatSessionSummary,
   ChatSubagentSummary,
   ChatUsageOverview,
+  ChatUsageRow,
   ChatModelCatalog,
+  SquadBoardEntry,
+  SquadNote,
   WorkspaceRoot,
 } from '../chat/chat.js'
 import type { MentionFile } from '../chat/file-mention.js'
+import type { SubagentTimeline } from '../chat/subagent-activity.js'
 import type { CommandRow, CommandSourceInfo, CommandTemplate } from '../commands/commands.js'
 import type { CredentialInfo, ProtectorAvailability } from '../credentials/credentials.js'
 import type { FilePreviewResult } from '../files/file-preview.js'
@@ -66,6 +70,7 @@ import type {
   SkillRow,
 } from '../settings/skills.js'
 import type { SettingsWorkspace } from '../settings/workspaces.js'
+import type { Squad, SquadRow } from '../squads/squad.js'
 import type { ToolInfo } from '../tools/tool-catalog.js'
 import type { WebFetchProviderId } from '../tools/web-fetch.js'
 import type { WebSearchProviderId } from '../tools/web-search.js'
@@ -303,6 +308,14 @@ export type ElectronApi = {
     open: (path: string) => Promise<void>
     onChange: (callback: () => void) => () => void
   }
+  squads: {
+    list: (workspaces: SettingsWorkspace[]) => Promise<SquadRow[]>
+    save: (path: string, squad: Squad) => Promise<SquadRow>
+    create: (squad: Squad, workspace: SettingsWorkspace | null) => Promise<SquadRow>
+    delete: (path: string) => Promise<void>
+    open: (path: string) => Promise<void>
+    onChange: (callback: () => void) => () => void
+  }
   commands: {
     list: (roots: readonly WorkspaceLocation[]) => Promise<CommandTemplate[]>
     all: (workspaces: SettingsWorkspace[]) => Promise<CommandRow[]>
@@ -358,6 +371,14 @@ export type ElectronApi = {
   chat: {
     list: () => Promise<ChatSessionSummary[]>
     listSubagents: (parentSessionId: string) => Promise<ChatSubagentSummary[]>
+    subagentTimeline: (sessionId: string) => Promise<SubagentTimeline>
+    subagentUsage: (sessionId: string) => Promise<ChatUsageRow[]>
+    squadNotes: (sessionId: string) => Promise<SquadNote[]>
+    saveSquadNote: (sessionId: string, name: string, content: string) => Promise<SquadNote>
+    renameSquadNote: (sessionId: string, oldName: string, nextName: string) => Promise<SquadNote>
+    deleteSquadNote: (sessionId: string, name: string) => Promise<boolean>
+    squadBoard: (sessionId: string, fromSeq?: number) => Promise<SquadBoardEntry[]>
+    postSquadBoard: (sessionId: string, body: string) => Promise<SquadBoardEntry>
     /** Token and cost totals over every conversation, archived ones included. */
     usageOverview: () => Promise<ChatUsageOverview>
     containers: () => Promise<ChatContainer[]>
@@ -408,6 +429,7 @@ export type ElectronApi = {
       agentId?: string | null,
       /** The model the first message will use, when an agent applied one to this draft. */
       model?: ChatModelRef | null,
+      squadId?: string | null,
     ) => Promise<void>
     /** The pictures of an unsent prompt, kept as files beside the draft rather than in its row. */
     draftImages: (id: string) => Promise<ChatDraftImage[]>
@@ -427,6 +449,7 @@ export type ElectronApi = {
       /** The prompt as the box showed it, when a `/` command expanded into something else. */
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
+      squadId?: string | null,
     ) => Promise<ChatSessionState>
     /**
      * Replies with the state the run started from, its `parts` still empty; it can arrive after the

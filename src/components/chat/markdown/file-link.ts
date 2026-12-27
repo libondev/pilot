@@ -20,15 +20,16 @@ const normaliseNetwork = (path: string) => `//${pathSegmentsOf(path).join('/')}`
 
 /** A location is part of a citation, not of the file: `src/a.ts:42` opens `src/a.ts`. */
 const location = /:(\d+)(?::(\d+))?$/
+const hashLocationPattern = /#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?$/i
 
 /** A drive path an answer wrote with a leading slash is still that drive: `/E:/dir` is `E:/dir`, not
  * a path inside the workspace. */
 const strayLeadingSlash = /^\/([a-z]:[\\/])/i
 
-export type FileLocation = { line?: number; column?: number }
+type FileLocation = { line?: number; column?: number }
 
 /** Splits a citation's `:line[:column]` off the path. */
-export const splitLocation = (value: string): { path: string } & FileLocation => {
+const splitLocation = (value: string): { path: string } & FileLocation => {
   const match = location.exec(value)
 
   if (!match) {
@@ -207,7 +208,7 @@ const resolveTarget = (
   return connectionId ? { path: resolved, connectionId } : { path: resolved }
 }
 
-export type FileTarget = { path: string; connectionId?: ConnectionId } & FileLocation
+type FileTarget = { path: string; connectionId?: ConnectionId } & FileLocation
 
 const withLocation = (
   target: { path: string; connectionId?: ConnectionId },
@@ -230,10 +231,37 @@ const withLocation = (
   return result
 }
 
-export const linkFilePath = (href: string, roots: readonly WorkspaceRoot[]): string => {
-  const { path } = splitLocation(decodeHref(href.trim()))
+const splitHashLocation = (value: string): { value: string } & FileLocation => {
+  const match = hashLocationPattern.exec(value)
 
-  return resolveTarget(path.replace(strayLeadingSlash, '$1'), roots)?.path ?? ''
+  if (!match) {
+    return { value }
+  }
+
+  return {
+    value: value.slice(0, match.index),
+    line: Number(match[1]),
+    ...(match[2] === undefined ? {} : { column: Number(match[2]) }),
+  }
+}
+
+const hashLocationOfUrl = (href: string): FileLocation => {
+  try {
+    const hash = new URL(href).hash
+
+    if (!hash) {
+      return {}
+    }
+
+    const { line, column } = splitHashLocation(hash)
+
+    return {
+      ...(line === undefined ? {} : { line }),
+      ...(column === undefined ? {} : { column }),
+    }
+  } catch {
+    return {}
+  }
 }
 
 /** Resolves a file link or a `file:` URL to a path without touching the disk. */
@@ -241,14 +269,29 @@ export const fileTargetOf = (href: string, roots: readonly WorkspaceRoot[]): Fil
   const address = filePathOfUrl(href)
 
   if (address) {
-    const { path, line, column } = splitLocation(address)
-    const connectionId = isPosixAbsolute.test(path) ? posixConnectionOf(path, roots) : undefined
+    const pathLocation = splitLocation(address)
+    const hashLocation = hashLocationOfUrl(href)
+    const connectionId = isPosixAbsolute.test(pathLocation.path)
+      ? posixConnectionOf(pathLocation.path, roots)
+      : undefined
 
-    return withLocation(connectionId ? { path, connectionId } : { path }, { line, column })
+    return withLocation(
+      connectionId ? { path: pathLocation.path, connectionId } : { path: pathLocation.path },
+      {
+        line: pathLocation.line ?? hashLocation.line,
+        column: pathLocation.column ?? hashLocation.column,
+      },
+    )
   }
 
-  const { path: raw, line, column } = splitLocation(decodeHref(href.trim()))
+  const { value, line: hashLine, column: hashColumn } = splitHashLocation(decodeHref(href.trim()))
+  const { path: raw, line, column } = splitLocation(value)
   const target = resolveTarget(raw.replace(strayLeadingSlash, '$1'), roots)
 
-  return target ? withLocation(target, { line, column }) : null
+  return target
+    ? withLocation(target, {
+        line: line ?? hashLine,
+        column: column ?? hashColumn,
+      })
+    : null
 }

@@ -103,7 +103,11 @@ function onKeydown(event: KeyboardEvent) {
 
 watch(
   () => props.visible,
-  (next) => {
+  (next, previous) => {
+    if (previous === undefined && !next && state.value.tabs.length === 0) {
+      return
+    }
+
     browser.setVisible(next)
   },
   { immediate: true },

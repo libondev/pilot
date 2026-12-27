@@ -1,8 +1,7 @@
 import * as z from 'zod'
 import { messageOf } from '../../../shared/core/guards.js'
+import { subagentName } from '../../../shared/tools/delegate.js'
 import { defineTool, textResult } from './define.js'
-
-const subagentName = 'subagent'
 
 const subagentSchema = z.object({
   action: z
@@ -31,7 +30,7 @@ export const subagentModule = defineTool({
   group: 'chat',
   defaultMode: 'always',
   description:
-    'Inspect, wait on, steer, follow up with, or stop persisted child subagent sessions spawned by explore or worker.',
+    'Inspect, wait on, steer, follow up with, or stop persisted child subagent sessions spawned by delegate.',
   schema: subagentSchema,
   execute: async (params, host, { signal }) => {
     if (!host.subagents) {
@@ -54,7 +53,9 @@ export const subagentModule = defineTool({
                 : 'running'
               : (item.runStatus ?? 'idle')
 
-            return `${item.id} [${item.kind}] ${state} (${item.messageCount} msgs) — ${item.title}`
+            const role = item.role ? ` — ${item.role}` : ''
+
+            return `${item.id} [${item.agentName}] ${state} (${item.messageCount} msgs) — ${item.title}${role}`
           })
           .join('\n'),
       )
@@ -77,7 +78,7 @@ export const subagentModule = defineTool({
             : '(no messages)'
 
           return textResult(
-            `${result.id} [${result.kind}] ${result.status} — ${result.title}\n\n${body}`,
+            `${result.id} [${result.agentName}] ${result.status} — ${result.title}\n\n${body}`,
           )
         }
         case 'wait': {

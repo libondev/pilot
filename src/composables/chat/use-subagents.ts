@@ -3,7 +3,10 @@ import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import { electronApi } from '../../ipc/electron-api.js'
 
 /** Child subagent sessions of one conversation, kept current by the main process. */
-export const useSubagents = (sessionId: () => string | undefined) => {
+export const useSubagents = (
+  sessionId: () => string | undefined,
+  initial?: () => readonly ChatSubagentSummary[] | undefined,
+) => {
   const items = shallowRef<ChatSubagentSummary[]>([])
   const activeCount = computed(
     () => items.value.filter((item) => item.running || item.waiting).length,
@@ -22,6 +25,13 @@ export const useSubagents = (sessionId: () => string | undefined) => {
   watch(
     sessionId,
     (id) => {
+      const seeded = initial?.()
+
+      if (id && seeded !== undefined) {
+        items.value = [...seeded]
+        return
+      }
+
       items.value = []
 
       if (id) {

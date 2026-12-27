@@ -5,6 +5,8 @@ import type {
   CompositionKind,
   CompositionSystem,
 } from './context-composition.js'
+import { useMutationObserver } from 'pxd/composables/use-mutation-observer'
+import { useResizeObserver } from 'pxd/composables/use-resize-observer'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
@@ -467,9 +469,13 @@ const tooltipStyle = computed(() => {
   return { left: `${center}px`, top: '0px', transform: 'translateX(-50%)' }
 })
 
-const themeObserver = new MutationObserver(() => build())
+useMutationObserver(
+  () => document.documentElement,
+  () => build(),
+  { attributeFilter: ['class'] },
+)
 
-const resizeObserver = new ResizeObserver(() => {
+useResizeObserver(chartEl, () => {
   const el = chartEl.value
   const current = plot.value
 
@@ -495,14 +501,10 @@ const resizeObserver = new ResizeObserver(() => {
 })
 
 onMounted(() => {
-  resizeObserver.observe(chartEl.value!)
-  themeObserver.observe(document.documentElement, { attributeFilter: ['class'] })
   build()
 })
 
 onBeforeUnmount(() => {
-  resizeObserver.disconnect()
-  themeObserver.disconnect()
   plot.value?.destroy()
 })
 

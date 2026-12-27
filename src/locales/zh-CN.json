@@ -2,10 +2,6 @@
   "app": {
     "name": "Pilot"
   },
-  "common": {
-    "loadFailed": "该内容加载失败",
-    "retry": "重试"
-  },
   "chat": {
     "newChat": "新建对话",
     "usage": "用量统计",
@@ -66,7 +62,6 @@
     "workspace": "工作区",
     "defaultWorkspace": "默认工作区",
     "defaultWorkspaceHint": "不属于任何文件夹的对话",
-    "createWorkspace": "创建工作区",
     "importWorkspaceFile": "导入工作区文件",
     "dropWorkspace": "拖入文件夹或 .code-workspace 文件以添加工作区",
     "dropFiles": "拖入图片添加附件，拖入文件或文件夹以提及",
@@ -109,6 +104,7 @@
     "contextUsageUnknown": "0 / {limit}",
     "cacheHitRate": "缓存命中 {percent}%",
     "estimatedCost": "预估费用 {cost}",
+    "subagentCost": "含子代理 {cost}",
     "context": {
       "systemPrompt": "系统提示词",
       "skills": "技能",
@@ -138,7 +134,6 @@
       "alt": "工具返回的第 {index} 张图片"
     },
     "outputSpeed": "{rate} tok/s",
-    "editMessage": "编辑消息",
     "fork": "从此处分叉",
     "rollback": "回滚到此消息",
     "rollbackConfirm": {
@@ -250,6 +245,20 @@
       "minimal": {
         "name": "极简模式",
         "description": "一行指令加上 shell 和文件工具，不继承内置身份和技能"
+      },
+      "explore": {
+        "name": "探索助手",
+        "description": "在独立上下文中快速只读检索与梳理代码"
+      },
+      "worker": {
+        "name": "执行助手",
+        "description": "在独立上下文中专注完成代码实现与文件编辑"
+      }
+    },
+    "builtinSquads": {
+      "dev-team": {
+        "name": "开发小队",
+        "description": "由主控协调探索助手与执行助手协作的默认小队"
       }
     },
     "discard": {
@@ -293,7 +302,7 @@
     "editingNotice": "正在编辑历史消息，发送后会替换该消息及其之后的内容",
     "regenerate": "重新生成",
     "cancelRegenerate": "取消重绘",
-    "continue": "继续写作",
+    "continue": "继续",
     "previousVersion": "上一版本",
     "nextVersion": "下一版本",
     "exportChat": "导出对话",
@@ -304,9 +313,13 @@
     "agent": {
       "default": "默认模式",
       "defaultHint": "设置里启用的工具、技能和指令文件",
-      "hint": "选择这条新对话使用的智能体",
+      "hint": "选择这条新对话使用的智能体或小队",
       "deleted": "已删除的智能体",
       "loading": "正在加载智能体…"
+    },
+    "squad": {
+      "badge": "小队",
+      "deleted": "已删除的小队"
     },
     "pause": {
       "title": "继续本次回复？",
@@ -327,7 +340,6 @@
         "pilot-config": "该操作会修改 Pilot 自身的配置，对所有对话生效",
         "dangerous": "该命令命中了危险命令模式，每次都需要确认",
         "outside": "目标路径在工作区文件夹之外",
-        "worker": "worker 子代理修改文件必须得到你的批准",
         "default": "该操作会写入文件或执行命令",
         "guarded": "当前审批模式下每次工具调用都会先询问"
       }
@@ -366,7 +378,6 @@
     },
     "subagents": {
       "title": "子代理",
-      "open": "查看子会话",
       "openList": "在右侧面板查看子代理列表",
       "stop": "停止",
       "status": {
@@ -383,9 +394,6 @@
     "openFolder": "打开文件夹",
     "openWslFolder": "打开 WSL 文件夹",
     "environment": {
-      "windows": "Windows",
-      "macos": "macOS",
-      "linux": "Linux",
       "wsl": "WSL · {distro}",
       "ssh": "SSH · {host}",
       "codespace": "Codespace · {name}"
@@ -474,7 +482,6 @@
       "noCodespaces": "没有可用的 Codespace",
       "noGh": "未安装 GitHub CLI（gh）",
       "notAuthed": "GitHub CLI 需要 codespace 权限",
-      "authCommand": "gh auth refresh -s codespace",
       "listFailed": "无法加载 Codespace 列表",
       "start": "启动 Codespace"
     }
@@ -516,7 +523,7 @@
       "notFound": "这个对话不存在",
       "providerDisabled": "服务商 {provider} 已停用，请先在设置中启用",
       "regenerateMissingReply": "最后一条不是回复，没有可重新生成的内容",
-      "continueMissingReply": "最后一条不是已完成的回复，无法继续写作",
+      "continueMissingReply": "最后一条不是已完成的回复，无法继续",
       "importInvalid": "这个文件不是 Pilot 对话",
       "importTooLarge": "文件过大，无法导入",
       "rollbackChanged": "预览后文件又有改动，请重新核对后再回滚",
@@ -688,7 +695,6 @@
       "bodyTooLarge": "服务商返回的内容过大，无法读取",
       "invalidList": "服务商没有返回模型列表",
       "invalidResponse": "服务商返回的内容无效",
-      "noResponse": "服务商没有响应",
       "rejected": "服务商拒绝了请求",
       "stopped": "服务商停止发送数据已达 {seconds} 秒",
       "timeout": "服务商在 {seconds} 秒内没有响应",
@@ -794,7 +800,9 @@
         "tokens": "Token"
       },
       "clearDay": "清除筛选",
-      "archived": "已归档"
+      "archived": "已归档",
+      "subagentCount": "{count} 个子代理",
+      "subagentsOf": "{title} 的子代理"
     },
     "context": {
       "session": "会话",
@@ -815,6 +823,7 @@
       "cost": "预估总费用",
       "conversationCost": "会话费用",
       "toolCost": "工具费用",
+      "subagentCost": "子代理费用",
       "userMessages": "用户消息",
       "assistantMessages": "助手消息",
       "toolCalls": "工具调用",
@@ -854,13 +863,51 @@
       "compactionTarget": "压缩后目标"
     },
     "subagent": {
-      "steer": "插话",
       "continue": "继续",
       "steerPlaceholder": "向运行中的子代理发送引导…",
       "messagePlaceholder": "继续向这个子代理发送指令…"
     },
     "subagents": {
-      "empty": "这个对话还没有子代理"
+      "empty": "这个对话还没有子代理",
+      "timeline": "时间线",
+      "timelineEmpty": "暂无活动"
+    },
+    "timeline": {
+      "broadcast": "团队",
+      "close": "关闭",
+      "kind": {
+        "turn": "轮次",
+        "task": "任务",
+        "dispatch": "派单",
+        "update": "进展",
+        "result": "交卷",
+        "error": "异常",
+        "note": "备注"
+      }
+    },
+    "squad": {
+      "title": "小队",
+      "open": "打开小队面板",
+      "tabs": {
+        "members": "成员",
+        "notes": "文档"
+      },
+      "notes": {
+        "new": "新建文档",
+        "delete": "删除文档",
+        "deleteDescription": "删除 {name}？此操作无法撤销。",
+        "deleteConfirm": "删除",
+        "exists": "已存在名为 {name} 的文档",
+        "updatedExternally": "{name} 已被小队成员修改，你继续保存会覆盖对方的改动。",
+        "saving": "保存中…",
+        "saved": "已保存",
+        "namePlaceholder": "plan.md",
+        "contentPlaceholder": "主控与所有小队成员共享的公共文档内容…",
+        "empty": "还没有共享文档，可在这里新建或由成员写入"
+      },
+      "board": {
+        "placeholder": "发送动态… 可用 {'@'}agent-id 或 {'@'}leader 唤醒成员"
+      }
     }
   },
   "settings": {
@@ -954,6 +1001,11 @@
         "none": "不设置",
         "unavailable": "不可用：{model}"
       },
+      "effort": {
+        "label": "思考强度",
+        "hint": "启动或被委派时会自动对齐到目标模型声明的最近档位",
+        "inherit": "默认"
+      },
       "name": {
         "hint": "显示在智能体选择器和模型读到的区块中",
         "label": "名称",
@@ -1016,7 +1068,7 @@
         "offOverridable": "已在“工具”页关闭，这个智能体可以重新启用",
         "search": "改为延迟的工具会自动带上 `tool_search`，它只能加载这里列出的工具",
         "selectAll": "全选",
-        "subagents": "explore 和 worker 子智能体使用各自固定的工具集，不受这份列表影响",
+        "subagents": "被委派的智能体使用各自配置的模型、思考强度和工具集；禁用 `delegate` 可保持此智能体单兵运行",
         "unknown": "文件里列了、但这台电脑当前没有注册，因此暂时不可用：{names}"
       },
       "toolModes": {
@@ -1025,6 +1077,62 @@
         "lazy": "延迟",
         "off": "禁用",
         "pattern": "跟随 MCP 模式"
+      }
+    },
+    "squads": {
+      "add": "新建小队",
+      "addTitle": "新建小队",
+      "edit": "编辑小队",
+      "editTitle": "编辑小队",
+      "viewTitle": "查看小队",
+      "defaultName": "新小队",
+      "empty": "还没有小队",
+      "noMatch": "没有匹配的小队",
+      "search": "按名称、说明或协作指令筛选小队",
+      "memberCount": "{count} 名成员",
+      "removeTitle": "移到回收站？",
+      "removeDescription": "「{name}」的小队文件会被移到系统回收站；成员智能体本身不会被删除",
+      "name": {
+        "label": "名称",
+        "placeholder": "全栈开发小队"
+      },
+      "description": {
+        "label": "说明",
+        "placeholder": "协同完成调研、实现与审查"
+      },
+      "leader": {
+        "label": "主控",
+        "hint": "小队根会话由它运行；成员可用 {'@'}leader 唤醒它。选默认时使用默认助手与全局工具与指令",
+        "default": "默认主控",
+        "others": "其他智能体"
+      },
+      "members": {
+        "label": "成员",
+        "hint": "被委派时各成员按自身配置运行；这里的职责说明仅在本小队内覆盖其默认描述",
+        "addPlaceholder": "添加成员智能体…",
+        "editRole": "自定义在本小队中的职责",
+        "customRole": "自定义职责",
+        "rolePrefix": "职责",
+        "rolePlaceholder": "留空则沿用该智能体的默认说明",
+        "remove": "移除成员"
+      },
+      "wakeups": {
+        "label": "成员唤醒",
+        "summaryOff": "已关闭",
+        "summaryOn": "每轮最多 {count} 次"
+      },
+      "peerCommunication": {
+        "label": "成员 {'@'}mention 互唤醒",
+        "hint": "允许成员在动态板上直接 {'@'}其他成员或 {'@'}leader 触发唤醒；关闭后仅你和主控可以唤醒成员"
+      },
+      "maxWakeups": {
+        "label": "每轮最大唤醒次数",
+        "hint": "限制每条用户消息内由 {'@'}mention 触发的自动唤醒总数，避免互相回复死循环（0 为关闭自动唤醒）"
+      },
+      "prompt": {
+        "label": "协作指令",
+        "hint": "同时注入本小队的主控与所有被委派成员",
+        "placeholder": "例如：并行修改代码前先在共享文档中写明接口约定"
       }
     },
     "fonts": {
@@ -1273,8 +1381,12 @@
         "hint": "修改智能体只影响新对话；已打开的对话会一直用它开始时冻结的那份，直到你刷新",
         "title": "智能体"
       },
+      "squads": {
+        "hint": "小队按 id 引用已有智能体；修改成员智能体后，新对话里所有引用它的小队都会同步生效",
+        "title": "小队"
+      },
       "general": {
-        "title": "常规"
+        "title": "通用"
       },
       "instructions": {
         "hint": "靠后的文件覆盖靠前的；工作区的规则优先于共享的 ~/.agents/AGENTS.md",
@@ -1362,14 +1474,6 @@
       },
       "effort": {
         "auto": "自动"
-      },
-      "subagentModel": {
-        "label": "子代理模型",
-        "hint": "explore 与 worker 子代理使用的模型；模型不可用时回退到当前对话的模型"
-      },
-      "subagentEffort": {
-        "label": "子代理思考等级",
-        "hint": "explore 与 worker 使用的思考等级。自动时使用所选模型声明的最低非 off 等级；所选等级不在模型声明内时，会收紧到其支持的最近等级"
       },
       "advisorModel": {
         "label": "顾问模型",
@@ -1552,8 +1656,8 @@
   },
   "tools": {
     "pilot_config": {
-      "description": "读写 Pilot 自身的设置、斜杠命令与 MCP 服务",
-      "label": "应用配置"
+      "description": "读写 Pilot 自身的设置、斜杠命令、MCP 服务、智能体与小队",
+      "label": "配置应用"
     },
     "web_browser": {
       "description": "打开并操作 Pilot 内置的浏览器",
@@ -1577,7 +1681,7 @@
     },
     "background": {
       "description": "查看或停止后台运行的命令",
-      "label": "后台进程"
+      "label": "管理后台进程"
     },
     "codemode": {
       "description": "运行一段调用其它工具的 JavaScript，只把脚本的输出返回给模型",
@@ -1599,9 +1703,17 @@
       "description": "显示某个目录下的条目",
       "label": "列出目录"
     },
-    "explore": {
-      "description": "在独立的上下文里搜索和阅读代码，只返回结论",
-      "label": "探索文件"
+    "delegate": {
+      "description": "将独立任务指派给当前成员列表中的智能体；子会话使用该智能体自身的模型、思考强度、工具、技能和指令",
+      "label": "委派任务"
+    },
+    "squad_note": {
+      "description": "查看、读取、写入、追加或删除当前小队会话的共享文档",
+      "label": "读写小队文档"
+    },
+    "squad_board": {
+      "description": "读取或发布当前小队会话的团队动态更新",
+      "label": "读写小队动态"
     },
     "advisor": {
       "description": "在关键决策点咨询更强的模型；它读取最近几轮对话，只返回建议",
@@ -1613,7 +1725,7 @@
     },
     "decision": {
       "description": "用已配置的决策模型对结构化状态进行分类、评分或布尔判断，并返回置信度",
-      "label": "结构化决策"
+      "label": "执行决策"
     },
     "read": {
       "description": "打开文件，可指定行范围",
@@ -1635,13 +1747,9 @@
       "description": "联网搜索，返回标题、链接和摘要",
       "label": "搜索网页"
     },
-    "worker": {
-      "description": "把独立的编辑任务交给子代理；它可以读取、搜索、编辑和写入文件，只返回摘要和改动的文件列表",
-      "label": "执行修改"
-    },
     "subagent": {
       "description": "列出、查看、等待、插话、追问或停止持久化的子代理会话",
-      "label": "子代理"
+      "label": "管理子代理"
     },
     "write": {
       "description": "新建文件，或覆盖文件的全部内容",
@@ -1657,8 +1765,8 @@
     "quit": "退出 Pilot",
     "show": "显示 Pilot",
     "quitPrompt": {
-      "title": "仍有 Codespace 在运行",
-      "message": "这些 Codespace 仍在运行：{names}",
+      "title": "这些 Codespace 上仍有任务在运行",
+      "message": "这些 Codespace 上还有正在运行的会话、后台进程或端口转发：{names}",
       "detail": "停止可避免继续计费；停止会终止其中运行的进程并保留文件。保持运行会让它们继续运行并计费。",
       "stop": "停止并退出",
       "keep": "保持运行并退出",

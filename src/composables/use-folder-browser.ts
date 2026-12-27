@@ -10,7 +10,41 @@ import { electronApi } from '../ipc/electron-api.js'
 import { setContainers } from './chat/state.js'
 import { listRemoteDirs } from './use-connections.js'
 
-export type BrowserPathError = 'not_found' | 'not_dir' | 'permission'
+type BrowserPathError = 'not_found' | 'not_dir' | 'permission'
+
+export const pathErrorMessage = (
+  reason: BrowserPathError | null,
+  t: (key: string) => string,
+): string => {
+  switch (reason) {
+    case 'not_found':
+      return t('chat.wsl.pathMissing')
+    case 'not_dir':
+      return t('chat.wsl.pathNotDirectory')
+    case 'permission':
+      return t('chat.wsl.pathPermission')
+    default:
+      return ''
+  }
+}
+
+export const attachRemoteLocation = async (
+  containerId: string | undefined,
+  location: WorkspaceLocation,
+): Promise<{ kind: 'added' | 'opened'; container: ChatContainer }> => {
+  if (!electronApi) {
+    throw new Error('Electron API unavailable')
+  }
+
+  const kind = containerId ? 'added' : 'opened'
+  const container = containerId
+    ? await electronApi.chat.addContainerRootByLocation(containerId, location)
+    : await electronApi.chat.addContainerByLocation({ kind: 'folder', ...location })
+
+  setContainers(await electronApi.chat.containers())
+
+  return { kind, container }
+}
 
 export const useFolderBrowser = (options: {
   /** Connection label used when a directory request reports the connection is unavailable. */
@@ -35,18 +69,7 @@ export const useFolderBrowser = (options: {
   let connectGeneration = 0
   let fetchSequence = 0
 
-  const pathErrorText = computed(() => {
-    switch (pathError.value) {
-      case 'not_found':
-        return t('chat.wsl.pathMissing')
-      case 'not_dir':
-        return t('chat.wsl.pathNotDirectory')
-      case 'permission':
-        return t('chat.wsl.pathPermission')
-      default:
-        return ''
-    }
-  })
+  const pathErrorText = computed(() => pathErrorMessage(pathError.value, t))
 
   const canSubmit = computed(
     () =>
@@ -146,8 +169,6 @@ export const useFolderBrowser = (options: {
 
   const isCurrent = (generation: number) => generation === connectGeneration
 
-  const nextGeneration = () => ++connectGeneration
-
   const cancelPending = () => {
     ++connectGeneration
     ++fetchSequence
@@ -206,14 +227,9 @@ export const useFolderBrowser = (options: {
       }
 
       const location = { connectionId: targetListing.connectionId, path: targetListing.path }
-      const kind = containerId ? 'added' : 'opened'
-      const container = containerId
-        ? await electronApi.chat.addContainerRootByLocation(containerId, location)
-        : await electronApi.chat.addContainerByLocation({ kind: 'folder', ...location })
-
-      setContainers(await electronApi.chat.containers())
+      const attached = await attachRemoteLocation(containerId, location)
       await options.beforeEmit?.(location)
-      return { kind, container }
+      return attached
     } catch (cause) {
       submitError.value = errorText(cause)
       return null
@@ -235,15 +251,12 @@ export const useFolderBrowser = (options: {
     submitError,
     pathErrorText,
     canSubmit,
-    fetchPath,
     onPathInput,
-    loadInput,
     onPathCommit,
     navigate,
     beginConnection,
     finishConnection,
     isCurrent,
-    nextGeneration,
     cancelPending,
     resetBrowser,
     openAt,

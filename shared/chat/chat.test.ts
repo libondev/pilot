@@ -8,7 +8,6 @@ import {
   parseChatParts,
   parseChatUsageTotals,
   parseCompactionSegments,
-  replyCostOf,
   replyCostPartsOf,
   replyPredatesCompaction,
   usageCostOf,
@@ -119,14 +118,14 @@ describe('usageCostOf', () => {
 })
 
 /** A tool's model call is billed, but at its own model's rates: the reply's own split stays intact. */
-describe('replyCostOf', () => {
+describe('replyCostPartsOf', () => {
   const chatRates = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }
   const imageRates = { input: 5, output: 50, cacheRead: 0, cacheWrite: 0 }
   const ratesOf = (model: { providerId: string }) =>
     model.providerId === 'images' ? imageRates : chatRates
 
   it('prices a tool call at the model it names', () => {
-    const cost = replyCostOf(
+    const parts = replyCostPartsOf(
       {
         input: 110,
         output: 50,
@@ -149,17 +148,19 @@ describe('replyCostOf', () => {
       ratesOf,
     )
 
-    expect(cost).toBeCloseTo((100 * 1 + 10 * 2 + 10 * 5 + 40 * 50) / 1_000_000)
+    expect(parts.conversation + parts.tools).toBeCloseTo(
+      (100 * 1 + 10 * 2 + 10 * 5 + 40 * 50) / 1_000_000,
+    )
   })
 
   it('reads rows written before calls carried a model as the reply model', () => {
-    const cost = replyCostOf(
+    const parts = replyCostPartsOf(
       { input: 100, output: 50, cacheRead: 0, cacheWrite: 0 },
       chatRates,
       ratesOf,
     )
 
-    expect(cost).toBeCloseTo((100 * 1 + 50 * 2) / 1_000_000)
+    expect(parts.conversation + parts.tools).toBeCloseTo((100 * 1 + 50 * 2) / 1_000_000)
   })
 
   it('splits the reply own cost from the calls its tools made', () => {

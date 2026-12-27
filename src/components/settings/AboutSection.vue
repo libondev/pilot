@@ -25,18 +25,22 @@ const checkUpdate = async () => {
 
   const check = await withApi(
     (api) => api.app.checkUpdate(),
-    { status: 'failed' as const },
+    null,
     (cause) => {
       useMessage(errorText(cause), { variant: 'error' })
     },
   )
 
-  if (check.status === 'current') {
-    useMessage(t('settings.about.version.current'), { variant: 'success' })
-  } else if (check.status === 'newer') {
-    latestVersion.value = check.version
-    releaseUrl.value = check.url
-    status.value = 'newer'
+  if (check) {
+    if (check.status === 'current') {
+      useMessage(t('settings.about.version.current'), { variant: 'success' })
+    } else if (check.status === 'newer') {
+      latestVersion.value = check.version
+      releaseUrl.value = check.url
+      status.value = 'newer'
+    } else {
+      useMessage(t('settings.about.version.failed'), { variant: 'error' })
+    }
   }
 
   checking.value = false

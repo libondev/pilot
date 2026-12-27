@@ -31,8 +31,6 @@ type ClearOptions = {
    * because a nested call has no part of its own, and hooks learn which tool issued it.
    */
   parent?: { id: string; tool: string }
-  /** A write a side agent may not make without the user seeing it, whatever the approval mode. */
-  forceApproval?: boolean
   /** Pre-resolved tool for a side agent whose fixed tool set is independent of the parent's toggles. */
   tool?: AgentTool<any>
   /** Fires around user approval waits so a script deadline does not expire while waiting on the user. */
@@ -47,7 +45,6 @@ export type CallGate = {
 export type CallGateDeps = {
   sessionId: string
   roots: readonly NamedRoot[]
-  cwd: string
   resolvePath: (path: string) => ResolvedPath
   /** A tool that was loaded mid-turn is executable even when it was not declared. */
   lookup: (name: string) => AgentTool<any> | undefined
@@ -69,7 +66,6 @@ export type CallGateDeps = {
 
 const toolHookInput = (
   call: ToolCall,
-  cwd: string,
   extra: Record<string, unknown> = {},
   parent?: { id: string; tool: string },
 ): HookInputLike => ({
@@ -130,7 +126,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
   }
 
   const clearOne = async (call: ToolCall, options: ClearOptions): Promise<PlannedCall> => {
-    const { signal, parent, forceApproval } = options
+    const { signal, parent } = options
 
     if (signal.aborted) {
       return {
@@ -197,7 +193,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
       const denied = async (reason?: string): Promise<PlannedCall> => {
         const outcome = await deps.dispatch(
           'PermissionDenied',
-          toolHookInput(call, deps.cwd, { reason: reason ?? 'permission denied' }, parent),
+          toolHookInput(call, { reason: reason ?? 'permission denied' }, parent),
           ctx,
         )
 
@@ -212,17 +208,13 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
         resolvePath: deps.resolvePath,
       })
 
-      if (forceApproval === true && review.action !== 'deny') {
-        review = { ...review, action: 'ask', reason: 'worker' }
-      }
-
       if (review.action === 'deny') {
         return denied(review.reason)
       }
 
       const pre = await deps.dispatch(
         'PreToolUse',
-        toolHookInput(call, deps.cwd, { permission_suggestions: [] }, parent),
+        toolHookInput(call, { permission_suggestions: [] }, parent),
         ctx,
       )
 
@@ -239,10 +231,6 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
           resolvePath: deps.resolvePath,
         })
 
-        if (forceApproval === true && review.action !== 'deny') {
-          review = { ...review, action: 'ask', reason: 'worker' }
-        }
-
         if (review.action === 'deny') {
           return denied(review.reason)
         }
@@ -254,9 +242,8 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
 
       // A hook may relax a soft ask; these are the policy's own floor and stay asked
       const hardAsk =
-        forceApproval === true ||
-        (review.action === 'ask' &&
-          (review.reason === 'dangerous' || review.reason === 'pilot-config'))
+        review.action === 'ask' &&
+        (review.reason === 'dangerous' || review.reason === 'pilot-config')
 
       if (hardAsk && pre.permissionDecision === 'allow') {
         logWarn('hooks', 'a PreToolUse hook tried to allow a call the policy still asks about', {
@@ -268,7 +255,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
       if (review.action === 'ask' && (hardAsk || pre.permissionDecision !== 'allow')) {
         const permission = await deps.dispatch(
           'PermissionRequest',
-          toolHookInput(call, deps.cwd, {}, parent),
+          toolHookInput(call, {}, parent),
           ctx,
         )
 
@@ -298,7 +285,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
                 tool: call.name,
                 command: review.command,
                 reason: review.reason,
-                rememberable: forceApproval !== true && review.scope !== null,
+                rememberable: review.scope !== null,
                 ...(parent ? { via: parent.tool } : {}),
               },
               scope: review.scope,
@@ -436,7 +423,7 @@ export const createCallGate = (deps: CallGateDeps): CallGate => {
     try {
       const post = await deps.dispatch(
         entry.isError === true ? 'PostToolUseFailure' : 'PostToolUse',
-        toolHookInput(entry.call, deps.cwd, { tool_response: response }, entry.parent),
+        toolHookInput(entry.call, { tool_response: response }, entry.parent),
         deps.hookCtx(options.signal),
       )
 

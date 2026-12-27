@@ -1,4 +1,3 @@
-import type { ChatEvent } from '../../../shared/chat/chat.js'
 import type {
   CommonHookHandler,
   HookEvent,
@@ -33,14 +32,12 @@ import { groupsFor, rememberRoots, untrustedWithHooks } from './store.js'
 export type DispatchContext = {
   signal: AbortSignal
   sessionId: string
-  runId: string
   cwd: string
   roots: readonly string[]
   /** Absent means local; remote project/local hooks are read and run through this connection. */
   rootConnectionId?: ConnectionId
   /** The session's thinking level, exposed to hooks as `effort` and `$PILOT_EFFORT`. */
   effort?: string
-  emit?: (event: ChatEvent) => void
   onNotice?: (notice: HookNotice) => void
   onStop?: (reason: string, event: HookEvent) => void
 }

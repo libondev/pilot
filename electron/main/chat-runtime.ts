@@ -87,6 +87,9 @@ export const runOf = (id: string): ChatRun | undefined => {
 
 export const isBusy = (id: string) => runtimes.get(id)?.claim !== undefined
 
+export const busySessionIds = (): string[] =>
+  [...runtimes.entries()].filter(([, runtime]) => runtime.claim !== undefined).map(([id]) => id)
+
 /** Whether a live run holds the slot and can absorb a steered prompt at its next boundary. */
 export const runInFlight = (id: string) => runOf(id) !== undefined
 
@@ -112,9 +115,6 @@ export const abortBackgroundCompaction = (id: string) => {
   runtime.backgroundCompaction.abort()
   runtime.backgroundCompaction = undefined
 }
-
-export const hasBackgroundCompaction = (id: string) =>
-  runtimes.get(id)?.backgroundCompaction !== undefined
 
 let cascadeAbort: ((id: string) => void) | undefined
 
@@ -231,8 +231,6 @@ export const bumpRevision = (id: string) => {
 
   return runtime.revision
 }
-
-export const runRetryOf = (id: string) => runtimes.get(id)?.retry
 
 export const setRunRetry = (id: string, retry: ChatRetryNotice | undefined) => {
   if (retry) {

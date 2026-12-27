@@ -1,11 +1,25 @@
-<script setup lang="ts">
-import { Markdown } from '@comark/vue'
+<script lang="ts">
 import { fade } from 'comark/effects'
-import { computed } from 'vue'
+
+// fade() only holds AST-keyed WeakMaps; per-document animation state lives in MarkdownDocument.
+const streamEffects = [fade({ animation: 'fade', duration: 150 })]
+</script>
+
+<script setup lang="ts">
+import type { ComarkParseFn, MarkdownDocument as MarkdownAst } from 'comark'
+import { MarkdownDocument } from '@comark/vue'
+import { useIntersectionObserver } from 'pxd/composables/use-intersection-observer'
+import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import { useThrottleMarkdownRender } from '../../composables/use-throttle-markdown-render.js'
+import { whenIdle } from '../../composables/when-idle.js'
 import { provideMarkdownStreaming } from '../../contexts/markdown.js'
 import { markdownComponents } from './markdown/index.js'
-import { markdownPlugins } from './markdown/options.js'
+import { isNearViewport, PARSE_MARGIN_PX } from './markdown/near-viewport.js'
+import {
+  createStreamingMarkdownParser,
+  getCachedMarkdown,
+  parseStaticMarkdown,
+} from './markdown/parser.js'
 
 const props = defineProps<{
   value: string
@@ -21,28 +35,174 @@ const shown = useThrottleMarkdownRender(
   () => props.streaming === true,
 )
 
-const effects = [fade({ animation: 'fade', duration: 200 })]
+const everStreamed = shallowRef(props.streaming === true)
+const initialStreaming = props.streaming === true
+const initialText = shown.value.trim()
+const initialTree = initialStreaming ? null : (getCachedMarkdown(initialText) ?? null)
+const tree = shallowRef<MarkdownAst | null>(initialTree)
+
+const fallbackRef = shallowRef<HTMLElement>()
+const observeTarget = shallowRef<HTMLElement>()
+let streamingParser: ComarkParseFn | undefined
+let renderedText = initialTree ? initialText : undefined
+let renderedStreaming: boolean | undefined = initialTree ? false : undefined
+let requestSeq = 0
+let deferredPending: { text: string; seq: number } | undefined
+
+const flushDeferred = () => {
+  observeTarget.value = undefined
+  const pending = deferredPending
+  deferredPending = undefined
+
+  if (!pending || pending.seq !== requestSeq || props.streaming) {
+    return
+  }
+
+  void parseStaticMarkdown(pending.text).then((result) => {
+    if (pending.seq === requestSeq) {
+      tree.value = result
+    }
+  })
+}
+
+useIntersectionObserver(
+  observeTarget,
+  (items) => {
+    if (items.some(({ entry }) => entry.isIntersecting)) {
+      flushDeferred()
+    }
+  },
+  { rootMargin: `${PARSE_MARGIN_PX}px` },
+)
+
+const armFallback = (el: HTMLElement) => {
+  if (!deferredPending) {
+    return
+  }
+
+  const rect = el.getBoundingClientRect()
+
+  if (isNearViewport(rect, { width: window.innerWidth, height: window.innerHeight })) {
+    flushDeferred()
+    return
+  }
+
+  observeTarget.value = el
+}
+
+const scheduleDeferred = (trimmed: string, seq: number) => {
+  deferredPending = { text: trimmed, seq }
+
+  if (typeof IntersectionObserver === 'undefined') {
+    flushDeferred()
+    return
+  }
+
+  whenIdle(() => {
+    if (deferredPending?.seq === seq) {
+      flushDeferred()
+    }
+  })
+
+  if (fallbackRef.value) {
+    armFallback(fallbackRef.value)
+  }
+}
+
+const render = (raw: string, streaming: boolean) => {
+  const trimmed = raw.trim()
+
+  if (trimmed === renderedText && streaming === renderedStreaming) {
+    return
+  }
+
+  observeTarget.value = undefined
+  deferredPending = undefined
+
+  if (streaming) {
+    everStreamed.value = true
+    streamingParser ??= createStreamingMarkdownParser()
+  } else {
+    streamingParser = undefined
+    const cached = getCachedMarkdown(trimmed)
+
+    if (cached) {
+      requestSeq += 1
+      renderedText = trimmed
+      renderedStreaming = false
+      tree.value = cached
+      return
+    }
+  }
+
+  const seq = ++requestSeq
+  renderedText = trimmed
+  renderedStreaming = streaming
+
+  if (!streaming) {
+    scheduleDeferred(trimmed, seq)
+    return
+  }
+
+  void streamingParser!(trimmed, { streaming: true }).then((result) => {
+    if (seq === requestSeq) {
+      tree.value = result
+    }
+  })
+}
+
+watch(fallbackRef, (el) => {
+  if (el) {
+    armFallback(el)
+  }
+})
+
+watch(
+  [shown, () => props.streaming === true],
+  ([text, streaming]) => {
+    render(text, streaming)
+  },
+  { immediate: true },
+)
+
+onUnmounted(() => {
+  deferredPending = undefined
+  requestSeq += 1
+  streamingParser = undefined
+})
 </script>
 
 <template>
-  <Suspense>
-    <Markdown
+  <Suspense v-if="tree">
+    <MarkdownDocument
       class="chat-markdown"
-      :class="{ 'chat-markdown--compact': compact }"
+      :class="{ 'chat-markdown--compact': compact, 'comark-stream': streaming }"
       :data-chat-find-body="searchable ? '' : undefined"
-      :value="shown"
+      :value="tree"
       :streaming="streaming"
-      :effects="effects"
+      :effects="everStreamed ? streamEffects : undefined"
       :components="markdownComponents"
-      :plugins="markdownPlugins"
     />
 
     <template #fallback>
-      <span class="whitespace-pre-wrap" :data-chat-find-body="searchable ? '' : undefined">{{
-        shown
-      }}</span>
+      <span
+        class="chat-markdown whitespace-pre-wrap"
+        :class="{ 'chat-markdown--compact': compact }"
+        :data-chat-find-body="searchable ? '' : undefined"
+      >
+        {{ shown }}
+      </span>
     </template>
   </Suspense>
+
+  <span
+    v-else
+    ref="fallbackRef"
+    class="chat-markdown whitespace-pre-wrap"
+    :class="{ 'chat-markdown--compact': compact }"
+    :data-chat-find-body="searchable ? '' : undefined"
+    >{{ shown }}</span
+  >
 </template>
 
 <style lang="postcss">

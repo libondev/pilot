@@ -9,7 +9,7 @@ import type {
   Usage,
 } from '@earendil-works/pi-ai'
 import { calculateCost } from '@earendil-works/pi-ai'
-import { isRecord } from '../core/guards.js'
+import { isRecord, messageOf } from '../core/guards.js'
 
 export const countOf = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
@@ -227,7 +227,7 @@ export const createHttpImageApi = (strategy: HttpImageStrategy): ProviderImages 
       return {
         ...result,
         stopReason: options?.signal?.aborted ? 'aborted' : 'error',
-        errorMessage: error instanceof Error ? error.message : String(error),
+        errorMessage: messageOf(error),
       }
     }
   },

@@ -1,4 +1,3 @@
-import type { DatabaseSync } from 'node:sqlite'
 import { isRecord } from '../core/guards.js'
 import { chatDatabase } from './chat-db.js'
 
@@ -83,8 +82,4 @@ export const savePromptState = (
        on conflict(session_id) do update set inputs = excluded.inputs, updates = excluded.updates`,
     )
     .run(sessionId, JSON.stringify(inputs), updates)
-}
-
-export const clearPromptState = (sessionId: string, db: DatabaseSync = chatDatabase()) => {
-  db.prepare('delete from prompt_state where session_id = ?').run(sessionId)
 }

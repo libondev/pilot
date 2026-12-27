@@ -1,22 +1,5 @@
-import type { ZodError, ZodType } from 'zod'
+import type { ZodError } from 'zod'
 import { z } from 'zod'
-
-/**
- * The items a schema accepts, with the ones it rejects dropped: one bad entry costs its own row, not
- * the whole list. For a value where a rejection should reach the user, use `safeParse` and build the
- * sentence from `issuesText`.
- */
-export const parseAll = <T>(schema: ZodType<T>, value: unknown): T[] => {
-  if (!Array.isArray(value)) {
-    return []
-  }
-
-  return value.flatMap((item) => {
-    const parsed = schema.safeParse(item)
-
-    return parsed.success ? [parsed.data] : []
-  })
-}
 
 /**
  * "path: message; path: message", one line for a log or a tool error. `fallback` names the value when

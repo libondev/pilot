@@ -4,11 +4,11 @@ import type { AssistantMessage, AssistantMessageEvent, ToolCall } from '@earendi
  * What one model request offers to the reply: the normalized event stream and the final message
  * the SDK resolves for it. The round owns the open thought, the deferred stop and the decode stats.
  */
-export type ModelRoundStream = AsyncIterable<AssistantMessageEvent> & {
+type ModelRoundStream = AsyncIterable<AssistantMessageEvent> & {
   result(): Promise<AssistantMessage>
 }
 
-export type ModelRoundHooks = {
+type ModelRoundHooks = {
   /** A text delta arrived; any open thought was closed before it. */
   text(delta: string): void
   /** Whether the thinking delta was added to the open thought part. */
@@ -23,7 +23,7 @@ export type ModelRoundHooks = {
   flushDeltas(): void
 }
 
-export type ModelRoundDeps = {
+type ModelRoundDeps = {
   controller: AbortController
   /** Monotonic ms the request was dispatched, so `firstTokenMs` describes the wait the user saw. */
   startedAt: number

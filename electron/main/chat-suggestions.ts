@@ -104,7 +104,6 @@ export const suggestReplies = async (input: {
   models: Models
   model: Model<Api>
   provider: ModelProvider
-  sessionId: string
   signal?: AbortSignal
 }): Promise<{ items: ChatSuggestion[]; requests: ChatUsageRequest[] }> => {
   const exchange = `User:\n${clipped(input.prompt)}\n\nAssistant:\n${clipped(input.answer)}`

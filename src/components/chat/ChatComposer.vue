@@ -13,7 +13,7 @@ import PImagePreview from 'pxd/components/image-preview'
 import PMention from 'pxd/components/mention'
 import { isNil } from 'pxd/utils/is'
 import { mentionHtmlToText } from 'pxd/utils/mention-html'
-import { computed, nextTick, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onUnmounted, shallowRef, watch } from 'vue'
 import ITablerBolt from '~icons/tabler/bolt'
 import ITablerBook from '~icons/tabler/book'
 import ITablerCornerDownLeft from '~icons/tabler/corner-down-left'
@@ -27,10 +27,12 @@ import ITablerRobot from '~icons/tabler/robot'
 import ITablerSend from '~icons/tabler/send'
 import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerTool from '~icons/tabler/tool'
+import ITablerUsersGroup from '~icons/tabler/users-group'
 import ITablerWorld from '~icons/tabler/world'
 import {
   chatImageBytesOf,
   chatImageExtensionOf,
+  defaultChatContainerId,
   maxChatImages,
   maxChatImagesTotalBytes,
   maxChatSessionRefs,
@@ -49,10 +51,16 @@ import {
   extractSessionRefs,
   searchMentionSessions,
 } from '../../composables/chat/session-mentions.js'
-import { containerById, containerRootsOf, sessions } from '../../composables/chat/state.js'
+import {
+  chatContainers,
+  containerById,
+  containerRootsOf,
+  sessions,
+} from '../../composables/chat/state.js'
 import { useSubagents } from '../../composables/chat/use-subagents.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
+import { whenIdle } from '../../composables/when-idle.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import { usePanesContext } from '../../contexts/panes.js'
 import { errorText } from '../../i18n/errors.js'
@@ -65,9 +73,10 @@ import ChatApprovalSelect from './ChatApprovalSelect.vue'
 import ChatConnectionStatus from './ChatConnectionStatus.vue'
 import ChatContextUsage from './ChatContextUsage.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
-import ChatModelSwitchDialog from './ChatModelSwitchDialog.vue'
 import ChatWorkspaceSelect from './ChatWorkspaceSelect.vue'
 import { filterCommandGroups } from './composer-completion.js'
+
+const ChatModelSwitchDialog = defineAsyncComponent(() => import('./ChatModelSwitchDialog.vue'))
 
 /** Sending is emitted, not navigated: the URL already names the conversation. */
 const emit = defineEmits<{
@@ -76,6 +85,11 @@ const emit = defineEmits<{
 }>()
 
 const { t, te } = useI18n()
+
+const props = defineProps<{ variant?: 'subagent' }>()
+
+/** A subagent's composer talks to one child run: no model, approval, workspace or app actions of its own. */
+const embedded = computed(() => props.variant === 'subagent')
 const containerName = useContainerName()
 
 const chat = useChatSessionContext()
@@ -94,7 +108,10 @@ const {
 } = chat
 
 const currentModel = computed(() => activeChat.value?.session.model)
-const { items: subagents } = useSubagents(() => activeChat.value?.session.id)
+const { items: subagents, activeCount: subagentActiveCount } = useSubagents(
+  () => (chatDraft.value ? undefined : activeChat.value?.session.id),
+  () => (chatDraft.value ? undefined : activeChat.value?.subagents),
+)
 
 // The conversation's own tabs run unseen in the background until the panel shows them
 const hasConversationBrowser = computed(() => browser.state.value.tabs.some((tab) => tab.shared))
@@ -103,13 +120,72 @@ const showConversationBrowser = () => {
   void browser.show()
 }
 
+const squadNotesActive = shallowRef<boolean | null>(null)
+const squadBoardActive = shallowRef<boolean | null>(null)
+
+watch(
+  () => activeChat.value?.session.id,
+  () => {
+    squadNotesActive.value = null
+    squadBoardActive.value = null
+  },
+)
+
+const stopSquadActivityWatch = api?.chat.onEvent((event) => {
+  const id = activeChat.value?.session.id
+
+  if (!id) {
+    return
+  }
+
+  if (event.type === 'squad-notes' && event.sessionId === id) {
+    squadNotesActive.value = event.notes.length > 0
+  } else if (event.type === 'squad-board' && event.sessionId === id) {
+    squadBoardActive.value = event.entries.length > 0
+  }
+})
+onUnmounted(() => stopSquadActivityWatch?.())
+
+const hasSquadWorkspaceActivity = computed(() => {
+  if (!activeChat.value?.session.squadId) {
+    return false
+  }
+
+  if (squadNotesActive.value === true || squadBoardActive.value === true) {
+    return true
+  }
+
+  if (squadNotesActive.value === false && squadBoardActive.value === false) {
+    return false
+  }
+
+  return activeChat.value.hasSquadActivity === true
+})
+
+const showSubagentsButton = computed(
+  () =>
+    !embedded.value &&
+    !chatDraft.value &&
+    Boolean(subagents.value.length || hasSquadWorkspaceActivity.value),
+)
+
+const subagentLabel = computed(() => activeChat.value?.session.subagentName ?? '')
+
 const openSubagents = () => {
   const current = activeChat.value
 
   if (current) {
-    panel.open({ kind: 'subagents', sessionId: current.session.id })
+    panel.open({
+      kind: 'subagents',
+      sessionId: current.session.id,
+      squad: Boolean(current.session.squadId),
+      title: current.session.squadId ? t('rightPanel.squad.title') : undefined,
+    })
   }
 }
+
+// A subagent held for an answer is only reachable through this button
+const subagentWaiting = computed(() => subagents.value.some((item) => item.waiting))
 
 const pendingModel = shallowRef<ChatModelRef | null>(null)
 
@@ -401,22 +477,70 @@ const rootLocations = computed(() =>
   containerRoots.value.map((root) => ({ connectionId: root.connectionId, path: root.path })),
 )
 
-const rootPaths = computed(() => containerRoots.value.map((root) => root.path))
+const commandsReadyKey = computed(() => {
+  const session = activeChat.value?.session
 
-// Waits until the conversation is on screen: its roots decide what the box can offer, and the
-// globals alone would be read once for nothing before the session arrives.
+  if (!session) {
+    return null
+  }
+
+  if (session.containerId !== defaultChatContainerId && !chatContainers.value.length) {
+    return null
+  }
+
+  return rootLocations.value.map((root) => `${root.connectionId}\0${root.path}`).join('\n')
+})
+
+let loadedCommandsKey: string | null = null
+let pendingCommandsLoad: { key: string; promise: Promise<void> } | null = null
+
+const ensureCommandsLoaded = (): Promise<void> => {
+  const key = commandsReadyKey.value
+
+  if (key === null) {
+    return Promise.resolve()
+  }
+
+  if (loadedCommandsKey === key) {
+    return Promise.resolve()
+  }
+
+  if (pendingCommandsLoad?.key === key) {
+    return pendingCommandsLoad.promise
+  }
+
+  const roots = rootLocations.value
+  const promise = Promise.all([loadChatCommands(roots), loadChatSkills(roots)])
+    .then(() => {
+      if (commandsReadyKey.value === key) {
+        loadedCommandsKey = key
+      }
+    })
+    .finally(() => {
+      if (pendingCommandsLoad?.promise === promise) {
+        pendingCommandsLoad = null
+      }
+    })
+
+  pendingCommandsLoad = { key, promise }
+
+  return promise
+}
+
+// Wait for session roots and containers before reading commands/skills, and load during idle time
+// unless the user opens `/` or submits a command first.
 watch(
-  () =>
-    activeChat.value
-      ? rootLocations.value.map((root) => `${root.connectionId}\0${root.path}`).join('\n')
-      : null,
+  commandsReadyKey,
   (key) => {
-    if (key === null) {
+    if (key === null || key === loadedCommandsKey) {
       return
     }
 
-    void loadChatCommands(rootLocations.value)
-    void loadChatSkills(rootLocations.value)
+    whenIdle(() => {
+      if (commandsReadyKey.value === key) {
+        void ensureCommandsLoaded()
+      }
+    })
   },
   { immediate: true },
 )
@@ -628,7 +752,9 @@ const mentionIconOf = (kind: string | undefined, trigger: string) =>
   (kind ? mentionIcons[kind] : undefined) ??
   (trigger === '/' ? mentionIcons.command : mentionIcons.file)
 
-const availableActions = computed(() => appActions.filter((action) => isActionEnabled(action.name)))
+const availableActions = computed(() =>
+  embedded.value ? [] : appActions.filter((action) => isActionEnabled(action.name)),
+)
 
 const actionDescription = (action: AppAction) => {
   const key = `chat.action.${action.name}`
@@ -833,9 +959,15 @@ const atOptions = async (query: string, range = ''): Promise<ListOptions> => {
   return groups
 }
 
-const composerHint = computed(() =>
-  currentModel.value ? t('chat.hint.placeholder') : t('chat.pickModel'),
-)
+const composerHint = computed(() => {
+  if (embedded.value) {
+    return chatStreaming.value
+      ? t('rightPanel.subagent.steerPlaceholder')
+      : t('rightPanel.subagent.messagePlaceholder')
+  }
+
+  return currentModel.value ? t('chat.hint.placeholder') : t('chat.pickModel')
+})
 
 const mentionQuery = shallowRef('')
 
@@ -845,6 +977,10 @@ const optionsFor = (trigger: string): ListOptions | Promise<ListOptions> => {
 
   if (trigger === '@') {
     return atOptions('')
+  }
+
+  if (commandsReadyKey.value !== null && loadedCommandsKey !== commandsReadyKey.value) {
+    return ensureCommandsLoaded().then(() => commandGroups.value)
   }
 
   return commandGroups.value
@@ -979,10 +1115,15 @@ const submit = async (immediate = false) => {
   hookNotice.value = ''
   commandNotice.value = null
 
-  // An action runs here, with no model: the box only holds the command itself
-  const targets = { templates: expandableTemplates.value, skills: chatSkills.value }
   // The box is read once: the awaits below let the reader type, and this send carries what was there
   const html = composerHtml.value
+
+  if (html.includes('data-mention-trigger="/"')) {
+    await ensureCommandsLoaded()
+  }
+
+  // An action runs here, with no model: the box only holds the command itself
+  const targets = { templates: expandableTemplates.value, skills: chatSkills.value }
   const action = composerActionOf(html, availableActions.value)
 
   if (action) {
@@ -1064,7 +1205,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 </script>
 
 <template>
-  <div v-show="chatDraft" class="absolute top-0 px-1 inset-x-2 flex items-center gap-1">
+  <div v-if="chatDraft" class="absolute top-0 px-1 inset-x-2 flex items-center gap-1">
     <ChatWorkspaceSelect />
 
     <ChatConnectionStatus />
@@ -1221,13 +1362,21 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
           </template>
         </PDropdown>
 
-        <ChatApprovalSelect />
+        <ChatApprovalSelect v-if="!embedded" />
 
         <div class="flex min-w-0 items-center gap-1 me-auto">
-          <ChatModelSelect :model-value="currentModel" @update:model-value="onModelChange" />
+          <span
+            v-if="embedded"
+            class="min-w-0 truncate px-2 text-sm text-foreground-secondary"
+            :title="subagentLabel"
+          >
+            {{ subagentLabel }}
+          </span>
+
+          <ChatModelSelect v-else :model-value="currentModel" @update:model-value="onModelChange" />
 
           <PButton
-            v-if="hasConversationBrowser"
+            v-if="hasConversationBrowser && !embedded"
             icon-only
             variant="ghost"
             data-press-ok
@@ -1239,15 +1388,36 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
           </PButton>
 
           <PButton
-            v-if="subagents.length"
-            icon-only
+            v-if="showSubagentsButton"
+            :icon-only="subagentActiveCount === 0"
             variant="ghost"
+            class="gap-1.5"
             data-press-ok
-            :aria-label="t('chat.subagents.openList')"
-            :title="t('chat.subagents.openList')"
+            :aria-label="
+              activeChat?.session.squadId
+                ? t('rightPanel.squad.open')
+                : t('chat.subagents.openList')
+            "
+            :title="
+              activeChat?.session.squadId
+                ? t('rightPanel.squad.open')
+                : t('chat.subagents.openList')
+            "
             @click="openSubagents"
           >
-            <ITablerRobot />
+            <ITablerUsersGroup v-if="activeChat?.session.squadId" class="size-em shrink-0" />
+            <ITablerRobot v-else class="size-em shrink-0" />
+            <span
+              v-if="subagentActiveCount > 0"
+              class="inline-flex items-center gap-1 tabular-nums text-xs font-medium text-foreground-secondary"
+            >
+              <span
+                aria-hidden="true"
+                class="size-1.5 shrink-0 rounded-full"
+                :class="subagentWaiting ? 'bg-amber-700' : 'bg-green-700 animate-pulse'"
+              />
+              {{ subagentActiveCount }}
+            </span>
           </PButton>
         </div>
 
@@ -1277,11 +1447,8 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
         <PButton
           icon-only
-          variant="primary"
+          :variant="mainIsStop ? 'error-subtle' : 'primary'"
           class="rounded-br-lg"
-          :class="{
-            'text-red-900 bg-red-200 active:bg-red-500 border-red-300 hover:bg-red-400': mainIsStop,
-          }"
           :title="mainButtonTitle"
           :disabled="mainIsStop ? false : sendBtnDisabled"
           :data-agent-confirm="t('chat.sendConfirm')"
@@ -1294,6 +1461,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
     </PBorderBeam>
 
     <ChatModelSwitchDialog
+      v-if="pendingModel"
       :target="pendingModel"
       :message-count="activeChat?.session.history.entries.length ?? 0"
       @close="pendingModel = null"

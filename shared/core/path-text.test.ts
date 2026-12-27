@@ -5,7 +5,6 @@ import {
   isDrivePath,
   isUncPath,
   pathDepthOf,
-  pathKeyOf,
   pathSegmentsOf,
   toPosixPath,
 } from './path-text.js'
@@ -61,12 +60,6 @@ describe('gitBashDrivePath', () => {
     expect(gitBashDrivePath('/usr/bin')).toBeNull()
     expect(gitBashDrivePath('E:/src')).toBeNull()
     expect(gitBashDrivePath('src/app.ts')).toBeNull()
-  })
-})
-
-describe('pathKeyOf', () => {
-  it('makes two spellings of one path compare equal', () => {
-    expect(pathKeyOf('E:\\Work\\A.ts')).toBe(pathKeyOf('e:/work/a.ts'))
   })
 })
 

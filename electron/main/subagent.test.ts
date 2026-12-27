@@ -12,7 +12,7 @@ import type {
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { createModelRuntime } from '../../shared/providers/model-runtime.js'
 import { maxSubagentToolResultChars } from './chat-prune.js'
-import { runExplore, runWorker } from './subagent.js'
+import { runExplore } from './subagent.js'
 
 const bigOutput = `${'a'.repeat(12_000)}MIDDLE${'z'.repeat(12_000)}`
 
@@ -690,50 +690,7 @@ describe('subagent prompt stability and execution', () => {
     expect(seenOrder).toEqual(['c1', 'c2'])
   })
 
-  it('passes pre-resolved tools to the worker gate with forceApproval on writes', async () => {
-    const gatedCalls: { name: string; forceApproval?: boolean; hasTool: boolean }[] = []
-    let turn = 0
-    const models = {
-      getProvider: () => undefined,
-      streamSimple: () => {
-        turn += 1
-
-        if (turn === 1) {
-          return streamOf(toolCallMessage('w1', 'edit', { path: 'src/app.ts' }))
-        }
-
-        return streamOf(finalMessage('Updated app.ts.'))
-      },
-    } as unknown as Models
-
-    const result = await runWorker({
-      prompt: 'update app',
-      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
-      host: baseHost(),
-      models,
-      limits: savedLimits,
-      model,
-      signal: new AbortController().signal,
-      skipHooks: true,
-      parentId: 'parent-1',
-      callTool: async (call) => {
-        gatedCalls.push({
-          name: call.name,
-          forceApproval: call.forceApproval,
-          hasTool: Boolean(call.tool),
-        })
-
-        return { output: 'edited', isError: false }
-      },
-    })
-
-    expect(gatedCalls).toEqual([{ name: 'edit', forceApproval: true, hasTool: true }])
-    expect(result.files).toEqual(['src/app.ts'])
-    expect(result.text).toContain('Updated app.ts.')
-    expect(result.text).toContain('Files changed: src/app.ts')
-  })
-
-  it('returns a conclusion longer than 4000 characters intact for explore and worker', async () => {
+  it('returns a conclusion longer than 4000 characters intact for explore', async () => {
     const conclusion = `${'a'.repeat(4500)}TAIL-MARKER`
     const models = {
       getProvider: () => undefined,
@@ -752,22 +709,6 @@ describe('subagent prompt stability and execution', () => {
     })
 
     expect(explored.text).toBe(conclusion)
-
-    const worked = await runWorker({
-      prompt: 'long report',
-      roots: [{ label: 'repo', path: '/repo', connectionId: 'local' }],
-      host: baseHost(),
-      models,
-      limits: savedLimits,
-      model,
-      signal: new AbortController().signal,
-      skipHooks: true,
-      parentId: 'parent-1',
-      callTool: async () => ({ output: 'ok', isError: false }),
-    })
-
-    expect(worked.text).toContain(conclusion)
-    expect(worked.text).not.toContain('[truncated]')
   })
 
   it('keeps the token-limit note on a long conclusion instead of cutting it', async () => {

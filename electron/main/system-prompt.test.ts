@@ -257,4 +257,56 @@ describe('prompt updates', () => {
     expect(update).toContain('<user-instructions>')
     expect(update).toContain('no longer in effect')
   })
+
+  it('guides squad leaders to avoid duplicate @mentions after delegate and keep file boundaries disjoint', () => {
+    const text = buildSystemPrompt({
+      blocks: { identity: 'IDENTITY', reminder: 'REMINDER' },
+      roots: [],
+      instructions: [],
+      skills: '',
+      toolset: baseToolset,
+      model: { name: 'Test Model', id: 'test-model', provider: 'Test' },
+      customPrompt: '',
+      delegation: {
+        inSquad: true,
+        squadName: 'Dev Team',
+        peerCommunication: true,
+        roster: [
+          { id: 'explore', name: 'Explore', role: 'Search' },
+          { id: 'worker', name: 'Worker', role: 'Edit' },
+        ],
+      },
+    })
+
+    expect(text).toContain('<delegation>')
+    expect(text).toContain(
+      'do not also `@mention` the same agent on `squad_board` immediately after `delegate`',
+    )
+    expect(text).toContain('disjoint file boundaries')
+  })
+
+  it('tells squad members their final reply auto-posts and lists @leader even without other teammates', () => {
+    const text = buildSystemPrompt({
+      blocks: { identity: 'IDENTITY', reminder: 'REMINDER' },
+      roots: [],
+      instructions: [],
+      skills: '',
+      toolset: baseToolset,
+      model: { name: 'Test Model', id: 'test-model', provider: 'Test' },
+      customPrompt: '',
+      subagentContext: {
+        agentName: 'Solo',
+        role: 'Implement',
+        inSquad: true,
+        squadName: 'Solo Squad',
+        peerCommunication: true,
+        teammates: [],
+      },
+    })
+
+    expect(text).toContain('<subagent-context>')
+    expect(text).toContain('automatically summarized onto `squad_board`')
+    expect(text).toContain('do not duplicate your final conclusion')
+    expect(text).toContain('`@leader`')
+  })
 })

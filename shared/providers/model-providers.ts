@@ -22,6 +22,8 @@ import {
   isModelProviderProtocol,
   isModelRole,
   modelRoles,
+  modelUsesContextWindow,
+  modelUsesMaxTokens,
 } from './model-provider-schema.js'
 
 const modelProvidersFileName = 'providers.json'
@@ -204,9 +206,9 @@ const modelSchema: z.ZodType<ModelDefinition> = z.unknown().transform((v) => {
 
   // The default chat-only shape stays implicit; only extra roles need storing.
   const storedRoles = roles.some((role) => role !== 'chat') ? roles : undefined
-  const effectiveRoles = roles.length > 0 ? roles : (['chat'] as const)
-  const usesContextWindow = effectiveRoles.some((role) => role === 'chat' || role === 'decision')
-  const usesMaxTokens = effectiveRoles.includes('chat')
+  const roleView = { roles: storedRoles }
+  const usesContextWindow = modelUsesContextWindow(roleView)
+  const usesMaxTokens = modelUsesMaxTokens(roleView)
 
   const levels: ChatThinkingLevel[] = []
 
@@ -355,7 +357,7 @@ const endpointSchema = z.unknown().transform((v) => {
   }
 
   if (!isModelProviderProtocol(r.protocol)) {
-    throw new AppError('models.provider.protocolUnknown', { protocol: describeValue(r.protocol) })
+    fail('models.provider.protocolUnknown', { protocol: describeValue(r.protocol) })
   }
 
   if (!isModelProviderAuth(r.auth)) {

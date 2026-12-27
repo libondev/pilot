@@ -17,6 +17,9 @@ export const builtinSkillsDir = () => join(appRoot(), 'resources', 'builtin', 's
 /** Agents shipped with the app. */
 export const builtinAgentsDir = () => join(appRoot(), 'resources', 'builtin', 'agents')
 
+/** Squads shipped with the app. */
+export const builtinSquadsDir = () => join(appRoot(), 'resources', 'builtin', 'squads')
+
 /**
  * The static blocks of the system prompt: product behavior rather than user content, read-only and
  * with no override hook — a user who wants different behavior writes `~/.agents/AGENTS.md`.

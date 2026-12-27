@@ -30,7 +30,6 @@ const makeGate = (overrides: Partial<CallGateDeps> = {}) => {
   const deps: CallGateDeps = {
     sessionId: 'session',
     roots: [],
-    cwd: '/work',
     resolvePath: (path) => ({
       path: path,
       location: { connectionId: 'local', path: path },
@@ -38,7 +37,7 @@ const makeGate = (overrides: Partial<CallGateDeps> = {}) => {
     }),
     lookup: (name) => (name === 'edit' ? editTool : undefined),
     isDisabled: () => false,
-    hookCtx: (signal) => ({ signal, sessionId: 'session', runId: 'run', cwd: '/work', roots: [] }),
+    hookCtx: (signal) => ({ signal, sessionId: 'session', cwd: '/work', roots: [] }),
     notifyPause: () => {},
     dispatch: async () => emptyOutcome(),
     review: () => ({
@@ -63,44 +62,26 @@ const makeGate = (overrides: Partial<CallGateDeps> = {}) => {
 const signal = new AbortController().signal
 
 describe('call gate', () => {
-  it('asks before a side agent writes, whatever the policy said', async () => {
-    const { gate, asked } = makeGate()
-
-    const entry = await gate.clear(editCall, {
-      signal,
-      parent: { id: 'part-7', tool: 'worker' },
-      forceApproval: true,
-    })
-
-    expect(entry.output).toBeUndefined()
-    expect(asked).toEqual([
-      {
-        partId: 'part-7',
-        tool: 'edit',
-        command: ['src/a.ts'],
-        reason: 'worker',
-        // No rule may grow past this ask: the next worker write asks too
-        rememberable: false,
-        via: 'worker',
-      },
-    ])
-  })
-
-  it('keeps the ask even when a hook allows the call', async () => {
+  it('keeps the ask even when a hook allows the call for a hard ask', async () => {
     const { gate, asked } = makeGate({
+      review: () => ({
+        action: 'ask',
+        reason: 'dangerous',
+        scope: null,
+        command: ['src/a.ts'],
+      }),
       dispatch: async () => ({ ...emptyOutcome(), permissionDecision: 'allow' }),
     })
 
     await gate.clear(editCall, {
       signal,
-      parent: { id: 'part-7', tool: 'worker' },
-      forceApproval: true,
+      parent: { id: 'part-7', tool: 'codemode' },
     })
 
     expect(asked).toHaveLength(1)
   })
 
-  it('does not ask when nothing forces approval', async () => {
+  it('does not ask when the policy allows the call', async () => {
     const { gate, asked } = makeGate()
 
     await gate.clear(editCall, { signal })
@@ -113,23 +94,28 @@ describe('call gate', () => {
       review: () => ({ action: 'deny', reason: 'outside', scope: null, command: [] }),
     })
 
-    const entry = await gate.clear(editCall, { signal, forceApproval: true })
+    const entry = await gate.clear(editCall, { signal })
 
     expect(entry.refused).toBe(true)
     expect(entry.isError).toBe(true)
     expect(asked).toEqual([])
   })
 
-  it('runs a pre-resolved side-agent tool even when the parent disabled it, while keeping forced approval', async () => {
+  it('runs a pre-resolved side-agent tool even when the parent disabled it', async () => {
     const { gate, asked } = makeGate({
       lookup: () => undefined,
       isDisabled: () => true,
+      review: () => ({
+        action: 'ask',
+        reason: 'dangerous',
+        scope: null,
+        command: ['src/a.ts'],
+      }),
     })
 
     const entry = await gate.clear(editCall, {
       signal,
-      parent: { id: 'part-9', tool: 'worker' },
-      forceApproval: true,
+      parent: { id: 'part-9', tool: 'codemode' },
       tool: editTool,
     })
 
@@ -146,7 +132,6 @@ describe('call gate', () => {
 
     const entry = await gate.clear(editCall, {
       signal: controller.signal,
-      forceApproval: true,
     })
 
     expect(entry.refused).toBe(true)
@@ -205,17 +190,16 @@ describe('call gate', () => {
     let nested!: ReturnType<typeof createNestedCalls>
 
     const outerTool = {
-      name: 'worker',
+      name: 'outer',
       description: '',
       parameters: {},
       execute: async (toolCallId: string) => {
         await nested.call({
           parentId: toolCallId,
-          parentTool: 'worker',
+          parentTool: 'outer',
           name: 'edit',
           args: { path: 'src/a.ts' },
           signal,
-          forceApproval: true,
         })
 
         return { content: [{ type: 'text', text: 'done' }] }
@@ -224,7 +208,7 @@ describe('call gate', () => {
 
     const { gate } = makeGate({
       lookup: (name) => {
-        if (name === 'worker') {
+        if (name === 'outer') {
           return outerTool
         }
 
@@ -234,6 +218,10 @@ describe('call gate', () => {
 
         return undefined
       },
+      review: ({ tool }) =>
+        tool === 'edit'
+          ? { action: 'ask', reason: 'dangerous', scope: null, command: ['src/a.ts'] }
+          : { action: 'allow', reason: 'default', scope: null, command: [] },
       askApproval: async (input) => {
         asked.push(input.pause)
 
@@ -256,7 +244,7 @@ describe('call gate', () => {
     await nested.call({
       parentId: 'root-part',
       parentTool: 'codemode',
-      name: 'worker',
+      name: 'outer',
       args: { prompt: 'edit file' },
       signal,
       onApprovalWait: (waiting) => events.push(waiting),
@@ -268,11 +256,17 @@ describe('call gate', () => {
     expect(nested.takeHookContext('root-part')).toContain('remember this')
 
     // Direct approval wait callback fires true then false around askApproval
-    const { gate: waitGate } = makeGate()
+    const { gate: waitGate } = makeGate({
+      review: () => ({
+        action: 'ask',
+        reason: 'dangerous',
+        scope: null,
+        command: ['src/a.ts'],
+      }),
+    })
     await waitGate.clear(editCall, {
       signal,
       parent: { id: 'root-part', tool: 'codemode' },
-      forceApproval: true,
       onApprovalWait: (waiting) => events.push(waiting),
     })
     expect(events).toEqual([true, false])

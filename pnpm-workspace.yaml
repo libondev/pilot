@@ -18,10 +18,10 @@ catalog:
   '@codemirror/state': ^6.7.6
   '@codemirror/view': ^6.44.5
   '@comark/vue': ^0.10.1
-  '@earendil-works/pi-agent-core': ^1.11.0
-  '@earendil-works/pi-ai': ^1.11.0
-  '@earendil-works/pi-codemode': ^1.11.0
-  '@earendil-works/pi-coding-agent': ^1.11.0
+  '@earendil-works/pi-agent-core': ^1.12.0
+  '@earendil-works/pi-ai': ^1.12.0
+  '@earendil-works/pi-codemode': ^1.12.0
+  '@earendil-works/pi-coding-agent': ^1.12.0
   '@earendil-works/pi-images': 0.1.1
   '@iconify-json/tabler': ^1.2.54
   '@intlify/unplugin-vue-i18n': ^11.2.10
@@ -42,8 +42,8 @@ catalog:
   ignore: ^7.0.18
   jsonc-parser: ^3.3.1
   linkedom: ^0.18.15
-  lru-cache: ^11.6.6
-  pxd: ^0.6.3
+  lru-cache: ^11.6.8
+  pxd: ^0.7.0
   skills: 1.10.0
   tailwindcss: ^4.3.5
   turndown: ^7.2.5
@@ -57,9 +57,9 @@ catalog:
   vite-plugin-electron-renderer: ^1.0.0
   vite-plus: 1.12.0
   vue: ^3.5.48
-  vue-i18n: ^11.6.0
+  vue-i18n: ^11.7.0
   vue-router: ^5.7.7
-  vue-tsc: ^3.4.4
+  vue-tsc: ^3.4.5
   zod: ^4.6.7
 
 minimumReleaseAgeExclude:

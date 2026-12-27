@@ -23,7 +23,7 @@ const MAX_BYTES = 512 * 1024
 
 // Only files the preview IPC explicitly authorized can be streamed through this scheme, so an
 // untrusted frame or XSS payload cannot read arbitrary paths from disk.
-export const previewScheme = 'pilot-preview'
+const previewScheme = 'pilot-preview'
 const previewHost = 'pdf'
 const maxTokens = 64
 

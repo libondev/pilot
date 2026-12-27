@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useHotkey } from '@tanstack/vue-hotkeys'
-import { computed, shallowRef } from 'vue'
+import { computed, onMounted, shallowRef } from 'vue'
 import ITablerChevronDown from '~icons/tabler/chevron-down'
 import ITablerChevronUp from '~icons/tabler/chevron-up'
 import ITablerLetterCase from '~icons/tabler/letter-case'
@@ -71,6 +71,8 @@ const focusInput = () => {
   inputRef.value?.focus()
   inputRef.value?.select()
 }
+
+onMounted(focusInput)
 
 useHotkey('F3', () => emit('next'), {
   enabled: () => props.open,

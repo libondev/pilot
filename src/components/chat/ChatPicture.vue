@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import type { ChatPicture as ChatPictureData } from '../../../shared/chat/chat.js'
 import type { ConnectionId } from '../../../shared/workspace/connections.js'
+import { useIntersectionObserver } from 'pxd/composables/use-intersection-observer'
 import { isNil } from 'pxd/utils/is'
-import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
+import { computed, onMounted, shallowRef, watch } from 'vue'
 import ITablerCopy from '~icons/tabler/copy'
 import ITablerDownload from '~icons/tabler/download'
 import ITablerPhotoOff from '~icons/tabler/photo-off'
@@ -37,12 +38,12 @@ const stored = computed(() => !isNil(props.messageId) && !isNil(props.image))
 const shown = shallowRef('')
 const failed = shallowRef(false)
 const rootEl = shallowRef<HTMLElement>()
+const observeTarget = shallowRef<HTMLElement>()
 
 // One counter, not a cleanup: a retry cancels the read it replaces even when nothing else changed
 let generation = 0
 let shownIdentity = ''
 let nearViewport = false
-let observer: IntersectionObserver | undefined
 
 const settle = async (current: number, request: Promise<string | null | undefined>) => {
   const value = await request.catch(() => null)
@@ -99,35 +100,35 @@ const read = () => {
 
 // Off-screen pictures must not read the bytes: a long conversation carries many of them, and each
 // read decodes and re-encodes on the main process. The read starts once the picture approaches the view.
+useIntersectionObserver(
+  observeTarget,
+  (items) => {
+    if (!items.some(({ entry }) => entry.isIntersecting)) {
+      return
+    }
+
+    observeTarget.value = undefined
+    nearViewport = true
+    read()
+  },
+  { rootMargin: '400px' },
+)
+
 onMounted(() => {
   const element = rootEl.value
 
-  if (!element || typeof IntersectionObserver !== 'function') {
+  if (!element) {
+    return
+  }
+
+  if (typeof IntersectionObserver === 'undefined') {
     nearViewport = true
     read()
 
     return
   }
 
-  observer = new IntersectionObserver(
-    (entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) {
-        return
-      }
-
-      observer?.disconnect()
-      observer = undefined
-      nearViewport = true
-      read()
-    },
-    { rootMargin: '400px' },
-  )
-  observer.observe(element)
-})
-
-onBeforeUnmount(() => {
-  observer?.disconnect()
-  observer = undefined
+  observeTarget.value = element
 })
 
 // Field by field: a run event rebuilds every part object, and a new object alone must not reload

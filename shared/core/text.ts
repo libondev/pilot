@@ -2,7 +2,7 @@ const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff
 
 /** Counts Unicode code points without allocating a character array. */
-export const codePointLength = (value: string): number => {
+const codePointLength = (value: string): number => {
   let count = 0
 
   for (let i = 0; i < value.length; i += 1) {
@@ -21,7 +21,7 @@ export const codePointLength = (value: string): number => {
 }
 
 /** Slices the first `max` code points in O(max) without allocating an array of characters. */
-export const sliceCodePointsHead = (value: string, max: number): string => {
+const sliceCodePointsHead = (value: string, max: number): string => {
   if (max <= 0 || value.length === 0) {
     return ''
   }
@@ -47,7 +47,7 @@ export const sliceCodePointsHead = (value: string, max: number): string => {
 }
 
 /** Slices the last `max` code points in O(max) without allocating an array of characters. */
-export const sliceCodePointsTail = (value: string, max: number): string => {
+const sliceCodePointsTail = (value: string, max: number): string => {
   if (max <= 0 || value.length === 0) {
     return ''
   }

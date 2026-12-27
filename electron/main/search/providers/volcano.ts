@@ -1,15 +1,6 @@
 import type { SearchHit, SearchRequest } from '../types.js'
 import { isRecord } from '../../../../shared/core/guards.js'
-import {
-  codeOf,
-  failureOf,
-  hitOf,
-  postJson,
-  snippetOf,
-  stringOf,
-  truncate,
-} from '../../web/http.js'
-import { searchQueryLimits } from '../types.js'
+import { codeOf, failureOf, hitOf, postJson, snippetOf, stringOf } from '../../web/http.js'
 
 const endpoint = 'https://open.feedcoopapi.com/search_api/web_search'
 
@@ -18,7 +9,7 @@ export const searchVolcano = async (request: SearchRequest): Promise<SearchHit[]
     url: endpoint,
     headers: { authorization: `Bearer ${request.apiKey ?? ''}` },
     body: {
-      Query: truncate(request.query, searchQueryLimits.volcano),
+      Query: request.query,
       SearchType: 'web',
       Count: request.limit,
       Filter: { NeedUrl: true },

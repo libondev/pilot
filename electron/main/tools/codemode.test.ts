@@ -153,7 +153,7 @@ describe('codemode execution', () => {
     const call = vi.fn()
     const tool = codemodeModule.create(
       makeHost(
-        ['remote-find', 'worker', 'read'].map((name) => makeDeclaration({ name })),
+        ['remote-find', 'delegate', 'read'].map((name) => makeDeclaration({ name })),
         call,
       ),
     )
@@ -163,7 +163,7 @@ describe('codemode execution', () => {
         code: `
       const entries = await listTools()
       const one = await describeTool('remote_find')
-      const batch = await describeTool(['read','remote-find','worker'])
+      const batch = await describeTool(['read','remote-find','delegate'])
       return [entries.map(t=>t.name), one.parameters.type, one.signature, batch.map(t=>t.name), batch[2].error]
     `,
       },
@@ -171,7 +171,7 @@ describe('codemode execution', () => {
     )
     const text = result.content[0]?.type === 'text' ? result.content[0].text : ''
     expect(text).toContain('["remote-find","read"],"object","remote_find(')
-    expect(text).toContain('["read","remote-find","worker"],"Unknown tool')
+    expect(text).toContain('["read","remote-find","delegate"],"Unknown tool')
     expect(call).not.toHaveBeenCalled()
   })
 
@@ -196,7 +196,7 @@ describe('codemode execution', () => {
   it('omits non-callable tools from listings and search results', async () => {
     const declarations = [
       makeDeclaration({ name: 'read', description: 'Read a file from disk' }),
-      makeDeclaration({ name: 'worker', description: 'Run a sub-agent' }),
+      makeDeclaration({ name: 'delegate', description: 'Run a sub-agent' }),
       makeDeclaration({ name: 'ask_user', description: 'Ask the user' }),
       makeDeclaration({ name: 'codemode', description: 'Run JS' }),
       makeDeclaration({ name: 'tool_search', description: 'Search deferred tools' }),
@@ -211,7 +211,7 @@ describe('codemode execution', () => {
         code: `
           const names = (await listTools()).map((t) => t.name);
           const found = await searchTools('file');
-          return { names, found: found.map((t) => t.name), hasWorker: 'worker' in tools };
+          return { names, found: found.map((t) => t.name), hasDelegate: 'delegate' in tools };
         `,
       },
       new AbortController().signal,
@@ -221,7 +221,7 @@ describe('codemode execution', () => {
     const text = result.content[0]?.type === 'text' ? result.content[0].text : ''
     expect(text).toContain('"names":["read"]')
     expect(text).toContain('"found":["read"]')
-    expect(text).toContain('"hasWorker":false')
+    expect(text).toContain('"hasDelegate":false')
   })
 
   it('pauses timeout_ms while a nested call waits on approval and caps oversized max_output_tokens', async () => {

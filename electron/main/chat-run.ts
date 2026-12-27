@@ -14,8 +14,8 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { FixedTokens } from './chat-compaction.js'
 import type { ChatRun } from './chat-runtime.js'
 import type { SubagentHostFactoryInput } from './chat-subagents.js'
-import type { Toolset } from './tools/types.js'
-import type { SubagentHost } from './tools/types.js'
+import type { SquadBoardPostInput, SquadBoardPostOutcome } from './squad-board-router.js'
+import type { SubagentHost, Toolset } from './tools/types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { Api, AssistantMessage, Context, Message, Model } from '@earendil-works/pi-ai'
 import { isContextOverflow, isRecoverableLength } from '@earendil-works/pi-ai'
@@ -42,17 +42,23 @@ import {
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
-import {
-  chatQueuePolicyOf,
-  clampEffortLevel,
-  promptTokensOf,
-  sessionRefsOf,
-} from '../../shared/chat/chat.js'
+import { clampEffortLevel, promptTokensOf, sessionRefsOf } from '../../shared/chat/chat.js'
 import {
   readPromptState,
   readPromptUpdates,
   savePromptState,
 } from '../../shared/chat/prompt-updates.js'
+import {
+  appendSquadNote,
+  deleteSquadNote,
+  dispatchSeqOfThread,
+  listSquadBoard,
+  listSquadNotes,
+  normalizeBoardBody,
+  postSquadBoard,
+  readSquadNote,
+  writeSquadNote,
+} from '../../shared/chat/squad-store.js'
 import { clearToolIntents, recordToolIntents } from '../../shared/chat/tool-intents.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
@@ -67,7 +73,12 @@ import {
 } from '../../shared/providers/model-runtime.js'
 import { providerFailureText } from '../../shared/providers/provider-failure.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { subagentProfiles } from '../../shared/tools/subagent-profiles.js'
+import {
+  delegateName,
+  squadBoardName,
+  squadNoteName,
+  subagentName,
+} from '../../shared/tools/delegate.js'
 import { agentFor } from './agents.js'
 import { withBackgroundReminder } from './background/reminder.js'
 import { broadcastToWindows } from './broadcast.js'
@@ -80,6 +91,8 @@ import {
   emitQueue,
   emitRun,
   emitSession,
+  emitSquadBoard,
+  emitSquadNotes,
   emitState,
   emitSubagents,
   flushRunDeltas,
@@ -110,7 +123,12 @@ import {
   withThinkingEnd,
   withToolCall,
 } from './chat-parts.js'
-import { peekSteerPrompts, removeQueuedPrompts, type QueuedPrompt } from './chat-queue.js'
+import {
+  currentQueuePolicy,
+  peekSteerPrompts,
+  removeQueuedPrompts,
+  type QueuedPrompt,
+} from './chat-queue.js'
 import { createReplyWriter } from './chat-reply.js'
 import { createContextRoom, runCompaction } from './chat-room.js'
 import { createRunBudget } from './chat-run-budget.js'
@@ -133,7 +151,6 @@ import { isThinTitlePrompt, cleanTitle, suggestChatTitle } from './chat-title.js
 import { createToolRound } from './chat-tool-round.js'
 import { createLimiter, toolConcurrencyLimit } from './chat-tools.js'
 import {
-  appendedTranscript,
   createTranscriptWriter,
   encodeTranscript,
   leadingReplyOf,
@@ -159,6 +176,7 @@ import { providerFetch, watchProviderAttempts } from './provider-fetch.js'
 import { buildReferencedSessionsContext } from './session-context.js'
 import { currentSettings } from './settings-store.js'
 import { skillsSnapshot, type SkillsSnapshot } from './skills.js'
+import { resolveSquadContext, withSquadTools, type ResolvedSquadContext } from './squad-runtime.js'
 import {
   buildPromptUpdate,
   buildSystemPrompt,
@@ -167,8 +185,10 @@ import {
   promptStampOf,
   readCustomPrompt,
   readPromptBlocks,
+  type PromptDelegation,
   type PromptModel,
   type PromptSections,
+  type PromptSubagentContext,
 } from './system-prompt.js'
 import {
   agentToolSnapshot,
@@ -201,7 +221,6 @@ const budgetOfSession = (model: Model<Api>) => {
 
 const hookCtx = (
   sessionId: string,
-  runId: string,
   signal: AbortSignal,
   roots: readonly NamedRoot[],
   cwd: string,
@@ -209,23 +228,12 @@ const hookCtx = (
 ) => ({
   signal,
   sessionId,
-  runId,
   cwd,
   roots: roots.map((root) => root.path),
   rootConnectionId: roots[0]?.connectionId,
   ...(effort ? { effort } : {}),
   onNotice: (notice: HookNotice) => broadcastToWindows(ipcChannels.hooks.notice, notice),
 })
-
-const queuePolicy = () => {
-  const settings = currentSettings()
-
-  return chatQueuePolicyOf({
-    afterFailedRun: settings[settingsKeys.chat.afterFailedRun],
-    steeringMode: settings[settingsKeys.chat.steeringMode],
-    followUpMode: settings[settingsKeys.chat.followUpMode],
-  })
-}
 
 /** Set by chat-sessions; the queue and how a prompt starts belong to it. */
 let drainQueueAfterRun: ((id: string, outcome: 'done' | 'error' | 'aborted') => void) | undefined
@@ -242,6 +250,23 @@ export const setSubagentHostFactory = (
   factory: (input: SubagentHostFactoryInput) => SubagentHost,
 ) => {
   subagentHostFactory = factory
+}
+
+let squadBoardPoster: ((input: SquadBoardPostInput) => Promise<SquadBoardPostOutcome>) | undefined
+let squadChildSettledHandler:
+  | ((session: ChatSession, outcome: 'done' | 'error' | 'aborted') => void)
+  | undefined
+
+export const setSquadBoardPoster = (
+  poster: (input: SquadBoardPostInput) => Promise<SquadBoardPostOutcome>,
+) => {
+  squadBoardPoster = poster
+}
+
+export const setSquadChildSettledHandler = (
+  handler: (session: ChatSession, outcome: 'done' | 'error' | 'aborted') => void,
+) => {
+  squadChildSettledHandler = handler
 }
 
 type RunSettledListener = (outcome: 'done' | 'error' | 'aborted') => void
@@ -263,6 +288,10 @@ export const onRunSettled = (sessionId: string, listener: RunSettledListener): (
   }
 }
 
+export const clearRunSettledListeners = (sessionId: string) => {
+  runSettledListeners.delete(sessionId)
+}
+
 const notifyRunSettled = (sessionId: string, outcome: 'done' | 'error' | 'aborted') => {
   const listeners = runSettledListeners.get(sessionId)
 
@@ -271,7 +300,11 @@ const notifyRunSettled = (sessionId: string, outcome: 'done' | 'error' | 'aborte
   }
 
   for (const listener of listeners) {
-    listener(outcome)
+    try {
+      listener(outcome)
+    } catch (error) {
+      logError('chat', 'run settled listener failed', error)
+    }
   }
 }
 
@@ -348,6 +381,14 @@ const settle = (
     broadcastSessions()
   }
 
+  if (session.parentSessionId && session.squadId && squadChildSettledHandler) {
+    try {
+      squadChildSettledHandler(session, outcome)
+    } catch (error) {
+      logError('chat', 'squad settled handler failed', error)
+    }
+  }
+
   notifyRunSettled(session.id, outcome)
   drainQueueAfterRun?.(session.id, outcome)
 }
@@ -367,9 +408,75 @@ const whenAborted = (signal: AbortSignal) =>
 // A crash costs at most one flush window of the reply. Writing on every token would commit thousands
 // of times per answer; writing less often would lose more than a sentence.
 
-/** Null for the built-in behaviour and for a file deleted since, which keeps a plain prompt as it was. */
-const agentOf = (session: ChatSession, roots: readonly NamedRoot[]): Promise<AgentRow | null> =>
-  agentFor(roots, session.agentId)
+const agentOf = async (
+  session: ChatSession,
+  roots: readonly NamedRoot[],
+  squadContext?: ResolvedSquadContext,
+): Promise<AgentRow | null> => {
+  if (session.agentId) {
+    return agentFor(roots, session.agentId)
+  }
+
+  if (!session.parentSessionId && session.squadId) {
+    return squadContext?.leader ?? null
+  }
+
+  return null
+}
+
+const delegationOf = (
+  session: ChatSession,
+  squadContext: ResolvedSquadContext,
+  delegateReachable: boolean,
+): PromptDelegation | null => {
+  if (session.parentSessionId) {
+    return null
+  }
+
+  const inSquad = Boolean(session.squadId)
+  const roster = delegateReachable
+    ? squadContext.roster.map((entry) => ({
+        id: entry.agent.id,
+        name: entry.agent.name,
+        role: entry.role,
+      }))
+    : []
+
+  if (!inSquad && !roster.length) {
+    return null
+  }
+
+  return {
+    inSquad,
+    peerCommunication: squadContext.squad?.peerCommunication ?? true,
+    squadName: squadContext.squad?.name,
+    squadPrompt: squadContext.squad?.prompt,
+    roster,
+  }
+}
+
+const subagentContextOf = (
+  session: ChatSession,
+  squadContext: ResolvedSquadContext,
+): PromptSubagentContext | null => {
+  if (!session.parentSessionId) {
+    return null
+  }
+
+  const teammates = squadContext.roster
+    .filter((entry) => entry.agent.id !== session.agentId)
+    .map((entry) => ({ id: entry.agent.id, name: entry.agent.name, role: entry.role }))
+
+  return {
+    agentName: session.subagentName ?? session.agentId ?? 'Member',
+    ...(session.subagentRole ? { role: session.subagentRole } : {}),
+    inSquad: Boolean(session.squadId),
+    peerCommunication: squadContext.squad?.peerCommunication ?? true,
+    squadName: squadContext.squad?.name,
+    squadPrompt: squadContext.squad?.prompt,
+    ...(teammates.length ? { teammates } : {}),
+  }
+}
 
 /** Its runtime resolves the key from the credential store; sending and compacting both need the pair. */
 const openModel = (session: ChatSession, providers: ModelProvider[], provider: ModelProvider) => {
@@ -433,6 +540,8 @@ const composePrompt = async (input: {
   model: PromptModel
   skills: SkillsSnapshot
   customPrompt: string
+  delegation?: PromptDelegation | null
+  subagentContext?: PromptSubagentContext | null
   sessionId?: string
 }): Promise<{ prompt: string; sections: PromptSections }> => {
   const snapshot = await instructionsSnapshot(input.roots, input.agent, input.sessionId)
@@ -464,6 +573,8 @@ const composePrompt = async (input: {
             instructionScope: input.agent.profile.instructionScope,
           }
         : null,
+      delegation: input.delegation,
+      subagentContext: input.subagentContext,
     }),
     sections,
   }
@@ -485,12 +596,14 @@ const promptFor = async (
   agent: Agent | null,
   model: PromptModel,
   skills: SkillsSnapshot,
+  delegation: PromptDelegation | null,
+  subagentContext: PromptSubagentContext | null,
 ): Promise<BuiltPrompt> => {
   const blocks = readPromptBlocks()
   const frozen = readSessionSystemPrompt(session.id)
   const customPrompt = readCustomPrompt()
 
-  if (session.subagentKind && frozen !== null) {
+  if (session.parentSessionId && frozen !== null) {
     return { prompt: frozen, update: null }
   }
 
@@ -572,6 +685,8 @@ const promptFor = async (
     model,
     skills,
     customPrompt,
+    delegation,
+    subagentContext,
     sessionId: session.id,
   })
 
@@ -758,7 +873,7 @@ const executeRun = async (
   }
 
   const runHookCtx = (signal: AbortSignal, hookRoots: readonly NamedRoot[], cwd: string) => ({
-    ...hookCtx(id, runId, signal, hookRoots, cwd, session.effort),
+    ...hookCtx(id, signal, hookRoots, cwd, session.effort),
     onNotice: emitHookNotice,
     onStop: stopFromHook,
   })
@@ -920,15 +1035,18 @@ const executeRun = async (
 
     opened = runtime
 
+    const isChild = Boolean(session.parentSessionId)
+    const inSquad = Boolean(session.squadId)
+    const rootSessionId = session.parentSessionId ?? session.id
+
     // A prompt that already names a task is titled now; a greeting waits for the reply to say what
     // the chat is actually about. The delay lets the answer's own request reach the provider first.
-    if (!session.subagentKind && !isThinTitlePrompt(firstPromptOf(session))) {
+    if (!isChild && !isThinTitlePrompt(firstPromptOf(session))) {
       maybeTitle(session, providers, models, model, provider, { delayMs: 1000 })
     }
 
-    // Resolved before the tool host: the explore sub-agent and the advisor read the agent's own
-    // instructions too, so a conversation does not change its rules when it delegates.
-    const agent = await agentOf(session, roots)
+    const squadContext = await resolveSquadContext(roots, session.squadId ?? null)
+    const agent = await agentOf(session, roots, squadContext)
     const profile = agent?.profile ?? null
     // Once per session per process: what it injects is read back from the transcript, so a per-turn
     // dispatch would only stack the same text again
@@ -955,7 +1073,7 @@ const executeRun = async (
       emitHookEvent(
         'CwdChanged',
         { hook_event_name: 'CwdChanged', cwd, previous_cwd: previousCwd },
-        hookCtx(id, runId, controller.signal, roots, cwd, session.effort),
+        hookCtx(id, controller.signal, roots, cwd, session.effort),
       )
     }
 
@@ -978,7 +1096,6 @@ const executeRun = async (
 
     const host = createToolHost({
       session,
-      runId,
       roots,
       cwd,
       signal: controller.signal,
@@ -990,7 +1107,7 @@ const executeRun = async (
       notifyPause,
       notify: () => emitState(session),
       notifySession: () => emitSession(session),
-      hookCtx: (hookCwd) => hookCtx(id, runId, controller.signal, roots, hookCwd, session.effort),
+      hookCtx: (hookCwd) => hookCtx(id, controller.signal, roots, hookCwd, session.effort),
       transcript: () => messages,
       addSideUsage,
       callable: () =>
@@ -1004,7 +1121,7 @@ const executeRun = async (
             callers: callersOfTool(tool),
           })),
       callTool: (input) => nested.call(input),
-      subagents: session.subagentKind
+      subagents: isChild
         ? undefined
         : subagentHostFactory?.({
             session,
@@ -1013,9 +1130,93 @@ const executeRun = async (
             model,
             agent,
             roots,
+            squadContext,
             signal: controller.signal,
             attachChildSession: reply.attachChildSession,
           }),
+      squad: inSquad
+        ? {
+            notes: {
+              list: () => listSquadNotes(rootSessionId),
+              read: (name) => readSquadNote(rootSessionId, name),
+              write: (name, content, expectedUpdatedAt) => {
+                const note = writeSquadNote(rootSessionId, {
+                  name,
+                  content,
+                  authorAgentId: agent?.id ?? null,
+                  authorName:
+                    session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader'),
+                  expectedUpdatedAt,
+                })
+                emitSquadNotes(rootSessionId)
+                return note
+              },
+              append: (name, content) => {
+                const note = appendSquadNote(rootSessionId, {
+                  name,
+                  content,
+                  authorAgentId: agent?.id ?? null,
+                  authorName:
+                    session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader'),
+                })
+                emitSquadNotes(rootSessionId)
+                return note
+              },
+              delete: (name) => {
+                const deleted = deleteSquadNote(rootSessionId, name)
+                if (deleted) {
+                  emitSquadNotes(rootSessionId)
+                }
+                return deleted
+              },
+            },
+            board: {
+              list: (fromSeq, limit) => listSquadBoard(rootSessionId, fromSeq, limit),
+              post: async (kind, body) => {
+                const authorName =
+                  session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader')
+                const threadId = isChild ? session.id : null
+                const replyToSeq = threadId ? dispatchSeqOfThread(rootSessionId, threadId) : null
+
+                if (squadBoardPoster) {
+                  return squadBoardPoster({
+                    rootSessionId,
+                    authorSessionId: session.id,
+                    authorAgentId: agent?.id ?? null,
+                    authorName,
+                    kind,
+                    body,
+                    threadId,
+                    replyToSeq,
+                  })
+                }
+
+                const normalized = normalizeBoardBody(body)
+                const entry = postSquadBoard(rootSessionId, {
+                  authorSessionId: session.id,
+                  authorAgentId: agent?.id ?? null,
+                  authorName,
+                  kind,
+                  body: normalized.body,
+                  threadId,
+                  replyToSeq,
+                })
+                emitSquadBoard(rootSessionId)
+
+                return {
+                  entry,
+                  woken: [],
+                  skippedBudget: [],
+                  failed: [],
+                  ignoredMentions: [],
+                  availableTargets: [],
+                  truncated: normalized.truncated,
+                  peerDisabled: false,
+                }
+              },
+            },
+          }
+        : undefined,
     })
     // Executable calls, which grows when the model loads a tool mid-turn
     const byName = new Map<string, AgentTool<any>>()
@@ -1027,7 +1228,9 @@ const executeRun = async (
     // An agent's current narrowing comes from its profile and the global toggles; a deleted agent
     // keeps the last stored snapshot so a later run can never widen what it allowed.
     const storedAgentTools = readSessionAgentTools(session.id)
-    const agentTools = profile ? agentToolSnapshot(profile) : storedAgentTools
+    const rawAgentTools = profile ? agentToolSnapshot(profile) : storedAgentTools
+    const agentTools =
+      rawAgentTools && inSquad ? withSquadTools(rawAgentTools, true) : rawAgentTools
 
     // Let starting servers appear before this run decides its tool set; a server that finishes later
     // still reaches the next run as an announcement.
@@ -1109,25 +1312,41 @@ const executeRun = async (
       initialPruneBefore,
     )
 
+    const excludeTools: string[] = []
+
+    if (!inSquad) {
+      excludeTools.push(squadNoteName, squadBoardName)
+    }
+
+    const canDelegate =
+      !isChild &&
+      squadContext.roster.length > 0 &&
+      isToolReachable(delegateName, {
+        frozen: toolNames ?? undefined,
+        modes: agentTools?.modes,
+        allow: agentTools?.allow,
+      })
+
+    if (!canDelegate) {
+      excludeTools.push(delegateName, subagentName)
+    }
+
     // Resolved once; only an explicit load changes it during the turn. Loads from earlier turns come
     // from the replayed transcript, so a rollback that drops one makes it searchable again.
-    const toolset = session.subagentKind
-      ? resolveTools(host, {
-          only: subagentProfiles[session.subagentKind].toolNames,
-        })
-      : resolveTools(host, {
-          ...(toolNames ? { frozen: toolNames } : {}),
-          ...(agentTools ? { modes: agentTools.modes, allow: agentTools.allow } : {}),
-          loaded: loadedToolsOf(messages),
-          onLoaded: (loaded) => {
-            for (const tool of loaded) {
-              byName.set(tool.name, tool)
-            }
+    const toolset = resolveTools(host, {
+      ...(toolNames ? { frozen: toolNames } : {}),
+      ...(agentTools ? { modes: agentTools.modes, allow: agentTools.allow } : {}),
+      ...(excludeTools.length ? { exclude: excludeTools } : {}),
+      loaded: loadedToolsOf(messages),
+      onLoaded: (loaded) => {
+        for (const tool of loaded) {
+          byName.set(tool.name, tool)
+        }
 
-            // Not added to `tools`: the declaration reaches the model through the transcript instead
-            declared.push(...loaded)
-          },
-        })
+        // Not added to `tools`: the declaration reaches the model through the transcript instead
+        declared.push(...loaded)
+      },
+    })
     const { tools, disabled } = toolset
 
     /**
@@ -1137,7 +1356,6 @@ const executeRun = async (
     const gate = createCallGate({
       sessionId: id,
       roots,
-      cwd: host.cwd,
       resolvePath: host.resolvePath,
       lookup: (name) => byName.get(name),
       isDisabled: (name) => disabled.has(name),
@@ -1190,6 +1408,8 @@ const executeRun = async (
       agent,
       promptModelOf(model, provider),
       skills,
+      delegationOf(session, squadContext, canDelegate),
+      subagentContextOf(session, squadContext),
     )
     const prompt = promptContext.prompt
     const promptUpdate = promptContext.update
@@ -1340,7 +1560,8 @@ const executeRun = async (
     })
 
     /** The steered prompts ready to be absorbed at the next boundary. */
-    const pendingSteers = (): QueuedPrompt[] => peekSteerPrompts(id, queuePolicy().steeringMode)
+    const pendingSteers = (): QueuedPrompt[] =>
+      peekSteerPrompts(id, currentQueuePolicy().steeringMode)
 
     /**
      * Absorbs steered prompts into the reply in flight: each prompt part keeps its queue item's id,
@@ -1711,13 +1932,13 @@ const executeRun = async (
     limitStop: runBudget.stopReason(),
     terminatedByTool,
     droppedImages: outputImages.dropped,
-    hookCtx: () => hookCtx(id, runId, controller.signal, roots, cwd, session.effort),
+    hookCtx: () => hookCtx(id, controller.signal, roots, cwd, session.effort),
     isViewed: () => isBeingViewed(id),
     settle,
   })
 
   // Chips are proposed after the reply is on screen, outside its transcript and tool budget
-  if (!session.subagentKind) {
+  if (!session.parentSessionId) {
     scheduleFollowUps({
       session,
       runId,
@@ -1816,7 +2037,6 @@ export const compactChatSession = async (
     const ctx = {
       signal: controller.signal,
       sessionId: id,
-      runId: '',
       cwd: roots[0].path,
       roots: roots.map((root) => root.path),
       rootConnectionId: roots[0]?.connectionId,

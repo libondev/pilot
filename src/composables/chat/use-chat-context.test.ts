@@ -1,4 +1,4 @@
-import type { ChatUsage, ModelChoice } from '../../../shared/chat/chat.js'
+import type { ChatUsage, ChatUsageRow, ModelChoice } from '../../../shared/chat/chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import { useChatContext } from './use-chat-context.js'
 
@@ -235,7 +235,7 @@ describe('useChatContext', () => {
 
     expect(ctx.used.value).toBe(249_000)
     expect(ctx.estimated.value).toBe(true)
-    expect(ctx.cachePercent.value).toBeUndefined()
+    expect(ctx.cachePercentText.value).toBeUndefined()
   })
 
   it('applies global auto and background compaction switches', () => {
@@ -274,4 +274,31 @@ describe('useChatContext', () => {
     expect(disabledAll.budget.value?.backgroundTrigger).toBe(0)
     expect(disabledAll.compactAtPercent.value).toBe(0)
   })
+})
+
+it('adds descendant usage rows to the conversation cost', () => {
+  const subagent: ChatUsageRow = {
+    id: 'child',
+    parentSessionId: 'parent',
+    containerId: 'default',
+    archived: false,
+    title: 'Child',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:01:00.000Z',
+    usedAt: '2026-01-01T00:00:30.000Z',
+    model: modelRef,
+    values: { input: 1_000_000, output: 500_000, cacheRead: 0, cacheWrite: 0 },
+  }
+  const ctx = useChatContext(
+    () => ({ model: modelRef, messages: [] }),
+    () => models,
+    undefined,
+    () => [subagent],
+  )
+
+  // 1M input at $1/M plus 500k output at $2/M
+  expect(ctx.conversationCost.value).toBe(0)
+  expect(ctx.toolCost.value).toBe(0)
+  expect(ctx.subagentCost.value).toBeCloseTo(2)
+  expect(ctx.cost.value).toBeCloseTo(2)
 })

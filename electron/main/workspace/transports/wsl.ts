@@ -92,7 +92,7 @@ export const listWslDistros = async (options: CaptureOptions = {}): Promise<stri
     .filter(Boolean)
 }
 
-export type WslHelperOptions = {
+type WslHelperOptions = {
   distro: string
   signal?: AbortSignal
 }

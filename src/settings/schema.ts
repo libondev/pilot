@@ -178,6 +178,7 @@ export const settings = {
   codeFont: define(settingsKeys.appearance.codeFont, z.string().max(200), ''),
   chatModel: define(settingsKeys.chat.defaultModel, z.string(), ''),
   chatAgent: define(settingsKeys.chat.agent, z.string(), ''),
+  chatSquad: define(settingsKeys.chat.squad, z.string(), ''),
   chatEfforts: define(settingsKeys.chat.efforts, chatEffortsCodec, {}),
   modelSwitchWarning: define(settingsKeys.chat.modelSwitchWarning, z.boolean(), true),
   afterFailedRun: define(
@@ -234,9 +235,6 @@ export const settings = {
   toolsAutoTitles: define(settingsKeys.tools.autoTitles, z.boolean(), true),
   // The model that writes titles; empty follows the conversation's own model
   toolsTitleModel: define(settingsKeys.tools.titleModel, z.string().max(200), ''),
-  // The model the explore and worker sub-agents run on, spelled "provider/model"; empty is "inherit"
-  toolsSubagentModel: define(settingsKeys.tools.subagentModel, z.string().max(200), ''),
-  toolsSubagentEffort: define(settingsKeys.tools.subagentEffort, sideEffortCodec, ''),
   // The model the advisor consults; empty falls back to the chat's own model
   toolsAdvisorModel: define(settingsKeys.tools.advisorModel, z.string().max(200), ''),
   toolsAdvisorEffort: define(settingsKeys.tools.advisorEffort, sideEffortCodec, ''),

@@ -39,7 +39,7 @@ const handleEvent = (event: ChatEvent) => {
     return
   }
 
-  if (event.type === 'subagents') {
+  if (event.type === 'subagents' || event.type === 'squad-notes' || event.type === 'squad-board') {
     return
   }
 

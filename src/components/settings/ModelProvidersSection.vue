@@ -4,12 +4,13 @@ import type {
   ModelProviderTestResult,
 } from '../../../shared/providers/model-provider-schema.js'
 import type { DeepReadonly } from 'vue'
-import { defineAsyncComponent, onMounted, reactive, shallowRef, watch } from 'vue'
+import { defineAsyncComponent, onMounted, reactive, shallowRef } from 'vue'
 import ITablerLoader from '~icons/tabler/loader'
 import ITablerPlugConnected from '~icons/tabler/plug-connected'
 import ITablerPlugConnectedX from '~icons/tabler/plug-connected-x'
 import ITablerWorld from '~icons/tabler/world'
 import { useActionError } from '../../composables/settings/use-action-error.js'
+import { useLazyModal } from '../../composables/settings/use-lazy-modal.js'
 import { useModelProviders } from '../../composables/use-model-providers.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -37,15 +38,8 @@ const {
   setProviderDisabled,
 } = useModelProviders()
 
-const editorOpen = shallowRef(false)
-const editorMounted = shallowRef(false)
+const { open: editorOpen, mounted: editorMounted } = useLazyModal()
 const editing = shallowRef<ProviderView | null>(null)
-
-watch(editorOpen, (visible) => {
-  if (visible) {
-    editorMounted.value = true
-  }
-})
 
 const keyLost = (provider: ProviderView) =>
   provider.auth === 'api-key' && Boolean(provider.credentialId) && !credentialOf(provider)

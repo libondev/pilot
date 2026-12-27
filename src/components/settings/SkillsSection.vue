@@ -6,6 +6,7 @@ import ITablerHandFinger from '~icons/tabler/hand-finger'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
+import { useLazyModal } from '../../composables/settings/use-lazy-modal.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
 import { useSectionRefresh } from '../../composables/settings/use-section-refresh.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
@@ -44,15 +45,8 @@ watch(refused, (paths) => {
 
 const rows = shallowRef<SkillRow[]>([])
 const query = shallowRef('')
-const downloading = shallowRef(false)
-const downloadMounted = shallowRef(false)
+const { open: downloading, mounted: downloadMounted } = useLazyModal()
 const removingSkill = shallowRef<SkillRow | null>(null)
-
-watch(downloading, (visible) => {
-  if (visible) {
-    downloadMounted.value = true
-  }
-})
 
 const workspaces = useSettingsWorkspaces()
 

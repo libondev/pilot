@@ -57,16 +57,15 @@ pre,
 }
 
 .chat-reply .pxd-disclosure[open] > .pxd-disclosure--trigger {
-  z-index: 1;
   position: sticky;
   top: calc(var(--spacing) * 2);
-  color: var(--color-foreground);
+  z-index: 1;
 }
 
 .chat-reply .pxd-disclosure[open] > .pxd-disclosure--trigger::before {
   content: '';
   position: absolute;
-  top: -0.5rem;
+  top: -0.45rem;
   left: -0.5rem;
   width: calc(var(--container-max-width, 58rem) - 2rem);
   height: calc(100% + 0.75rem);

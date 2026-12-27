@@ -12,7 +12,6 @@ import {
   releaseRun,
   revisionOf,
   runOf,
-  runRetryOf,
   runtimeOf,
   setRunRetry,
 } from './chat-runtime.js'
@@ -98,10 +97,10 @@ describe('chat runtime', () => {
 
     runtimeOf('s-rev').error = 'failed'
     setRunRetry('s-rev', { attempt: 1, attempts: 3 })
-    expect(runRetryOf('s-rev')).toEqual({ attempt: 1, attempts: 3 })
+    expect(findRuntime('s-rev')?.retry).toEqual({ attempt: 1, attempts: 3 })
 
     setRunRetry('s-rev', undefined)
-    expect(runRetryOf('s-rev')).toBeUndefined()
+    expect(findRuntime('s-rev')?.retry).toBeUndefined()
     expect(findRuntime('s-rev')?.error).toBe('failed')
   })
 

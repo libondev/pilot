@@ -4,7 +4,7 @@ import type {
   WorkspaceLocation,
 } from '../../../shared/workspace/connections.js'
 
-export type FsStatType = 'file' | 'dir' | 'symlink' | 'other'
+type FsStatType = 'file' | 'dir' | 'symlink' | 'other'
 
 export type FsStat = {
   type: FsStatType
@@ -57,7 +57,6 @@ export interface WorkspaceFs {
   mkdir(location: WorkspaceLocation, options?: { recursive?: boolean }): Promise<void>
   remove(location: WorkspaceLocation, options?: { recursive?: boolean }): Promise<void>
   rename(from: WorkspaceLocation, to: WorkspaceLocation): Promise<void>
-  chmod(location: WorkspaceLocation, mode: number): Promise<void>
   realpath(location: WorkspaceLocation): Promise<string>
 }
 
@@ -106,6 +105,5 @@ export interface WorkspaceBackend {
   exec: WorkspaceExec
   status(): ConnectionState
   ensure(signal?: AbortSignal): Promise<ConnectionState>
-  subscribe(listener: (state: ConnectionState) => void): () => void
   dispose(): Promise<void>
 }

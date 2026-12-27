@@ -19,7 +19,7 @@ import { instanceId } from './chat-instance.js'
 import { abortBackgroundCompaction, isBusy } from './chat-runtime.js'
 import { workspaceRootsOf } from './default-workspace.js'
 
-export type ChatSessionActionsDeps = {
+type ChatSessionActionsDeps = {
   readPrompt: (
     text: unknown,
     images: unknown,
@@ -33,36 +33,22 @@ export type ChatSessionActionsDeps = {
   readSession: (id: string) => ChatSession | undefined
   load: (id: string) => ChatSession
   asAgentId: (value: unknown, roots: readonly NamedRoot[]) => Promise<string | null>
+  asSquadId?: (value: unknown, roots: readonly NamedRoot[]) => Promise<string | null>
   asModelRef: (value: unknown) => ChatModelRef
   asEffort: (value: unknown) => ChatEffortLevel
   queue: Pick<
     ChatQueueActions,
-    'send' | 'withRunClaim' | 'beginClaimedRun' | 'submitHooks' | 'assertWorkspaceConnection'
+    | 'send'
+    | 'withRunClaim'
+    | 'beginClaimedRun'
+    | 'submitHooks'
+    | 'fitAttached'
+    | 'assertWorkspaceConnection'
   >
 }
 
 export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
   const { queue } = deps
-
-  const fitAttached = async (
-    attached: ChatImage[],
-    body: string,
-    modelRef?: ChatModelRef,
-  ): Promise<{ images: ChatImage[]; body: string }> => {
-    if (attached.length === 0 || !deps.fitPromptImages) {
-      return { images: attached, body }
-    }
-
-    const fitted = await deps.fitPromptImages(attached, modelRef)
-
-    if (fitted.notes.length === 0) {
-      return { images: fitted.images, body }
-    }
-
-    const noteText = fitted.notes.join(' ')
-
-    return { images: fitted.images, body: body ? `${body}\n\n${noteText}` : noteText }
-  }
 
   /**
    * First message of a draft: the session row is created in the same transaction, so an
@@ -78,6 +64,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     images: unknown,
     display?: unknown,
     sessionRefs?: unknown,
+    squadId?: unknown,
   ): Promise<ChatSessionState> => {
     const {
       attached,
@@ -87,6 +74,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     } = deps.readPrompt(text, images, display, sessionRefs)
     const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
     const roots = workspaceRootsOf(containerId)
+    const squad = deps.asSquadId ? await deps.asSquadId(squadId, roots) : null
     // A file deleted between the pick and the send falls back to the built-in behaviour
     const agent = await deps.asAgentId(agentId, roots)
 
@@ -99,7 +87,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     return queue.withRunClaim(id, async (run) => {
       const ref = deps.asModelRef(model)
       const level = deps.asEffort(effort)
-      const prepared = await fitAttached(attached, body, ref)
+      const prepared = await queue.fitAttached(attached, body, ref)
       const hookContext = await queue.submitHooks(id, prepared.body)
 
       if (hookContext) {
@@ -116,6 +104,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
             id,
             containerId,
             agentId: agent,
+            squadId: squad,
             model: ref,
             effort: level,
             runId,
@@ -210,7 +199,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
 
     await queue.assertWorkspaceConnection(session.containerId)
     abortBackgroundCompaction(id)
-    const prepared = await fitAttached(attached, body, session.model)
+    const prepared = await queue.fitAttached(attached, body, session.model)
 
     return queue.withRunClaim(id, async (run) =>
       queue.beginClaimedRun({

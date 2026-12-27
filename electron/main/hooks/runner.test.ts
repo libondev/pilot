@@ -184,12 +184,13 @@ describe('hook model handlers', () => {
     mocks.targetKind = 'chat'
     mocks.addSessionUsage.mockClear()
 
-    await runHookHandler(input, handler, 'user', {
+    const result = await runHookHandler(input, handler, 'user', {
       signal: new AbortController().signal,
       sessionId: '',
       cwd: 'C:\\work',
     })
 
+    expect(result.status).toBe('ok')
     expect(mocks.addSessionUsage).not.toHaveBeenCalled()
   })
 

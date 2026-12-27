@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useMutationObserver } from 'pxd/composables/use-mutation-observer'
+import { useResizeObserver } from 'pxd/composables/use-resize-observer'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
@@ -347,8 +349,13 @@ const shown = computed(() => {
 })
 
 // pxd switches the palette through the root .dark class; the canvas keeps the colors it was built with.
-const themeObserver = new MutationObserver(() => build())
-const resizeObserver = new ResizeObserver(() => {
+useMutationObserver(
+  () => document.documentElement,
+  () => build(),
+  { attributeFilter: ['class'] },
+)
+
+useResizeObserver(plotEl, () => {
   const el = plotEl.value
   const current = plot.value
 
@@ -370,14 +377,10 @@ const resizeObserver = new ResizeObserver(() => {
 })
 
 onMounted(() => {
-  resizeObserver.observe(plotEl.value!)
-  themeObserver.observe(document.documentElement, { attributeFilter: ['class'] })
   build()
 })
 
 onBeforeUnmount(() => {
-  resizeObserver.disconnect()
-  themeObserver.disconnect()
   plot.value?.destroy()
 })
 

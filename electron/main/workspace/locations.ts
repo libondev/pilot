@@ -39,7 +39,7 @@ export const isMissingFsError = (error: unknown): boolean => {
 }
 
 /** One backend call answers many paths on the same connection, in the order given. */
-export const probeLocationPaths = async (
+const probeLocationPaths = async (
   connectionId: ConnectionId,
   paths: readonly string[],
 ): Promise<FsProbe[]> => {
@@ -141,6 +141,3 @@ export const readLocationText = async (
     throw error
   }
 }
-
-export const readPathText = (path: string, options: { maxBytes?: number } = {}) =>
-  readLocationText(locationOfPathInContainers(path), options)

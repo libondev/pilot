@@ -709,10 +709,10 @@ export const registerMcp = () => {
   const config = createFileStore(mcpServersFile(), readMcpServers, [])
   serverConfigStore = config
 
-  try {
-    rememberConfigs(readMcpServers())
-  } catch {
-    // A broken file has no baseline; fixing it later reconciles every entry
+  const initial = config.get()
+
+  if (!initial.error) {
+    rememberConfigs(initial.value)
   }
 
   config.subscribe(() => {

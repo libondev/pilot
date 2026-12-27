@@ -1,7 +1,6 @@
 import type { SearchHit, SearchRequest } from '../types.js'
 import { isRecord } from '../../../../shared/core/guards.js'
-import { failureOf, hitOf, postJson, snippetOf, stringOf, truncate } from '../../web/http.js'
-import { searchQueryLimits } from '../types.js'
+import { failureOf, hitOf, postJson, snippetOf, stringOf } from '../../web/http.js'
 
 const endpoint = 'https://api.deepseek.com/v1/tools/search'
 
@@ -10,7 +9,7 @@ export const searchDeepSeek = async (request: SearchRequest): Promise<SearchHit[
     url: endpoint,
     headers: { authorization: `Bearer ${request.apiKey ?? ''}` },
     body: {
-      query: truncate(request.query, searchQueryLimits.deepseek),
+      query: request.query,
       count: request.limit,
       need_content: false,
     },

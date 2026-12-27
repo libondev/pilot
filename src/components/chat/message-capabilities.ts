@@ -2,7 +2,7 @@ import type { ChatMessage, ChatPart } from '../../../shared/chat/chat.js'
 import type { Ref } from 'vue'
 import { computed } from 'vue'
 
-export type StreamingItem = { id: string; kind: 'streaming' }
+type StreamingItem = { id: string; kind: 'streaming' }
 
 export type ChatListItem = ChatMessage | StreamingItem
 

@@ -1,4 +1,3 @@
-import type { ChatUsageRow } from '../../shared/chat/chat-store.js'
 import type {
   ChatModelRef,
   ChatUsageEntry,
@@ -7,6 +6,7 @@ import type {
   ChatUsageRequest,
   ChatUsage,
   ChatUsageContext,
+  ChatUsageRow,
 } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { Api, AssistantMessage, Model, Tool } from '@earendil-works/pi-ai'
@@ -276,6 +276,7 @@ export const usageOverview = async (
     if (!sessions.has(row.id)) {
       sessions.set(row.id, {
         id: row.id,
+        ...(row.parentSessionId ? { parentSessionId: row.parentSessionId } : {}),
         containerId: row.containerId,
         title: row.title,
         archived: row.archived,

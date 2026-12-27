@@ -2,9 +2,9 @@ import type { ImageLimits, PreparedImage } from './limits.js'
 import { detectImageFormat } from './detect.js'
 import { base64Length, INLINE_IMAGE_TYPES } from './limits.js'
 
-export type ImageSize = { readonly width: number; readonly height: number }
+type ImageSize = { readonly width: number; readonly height: number }
 
-export type ImageEncoder = {
+type ImageEncoder = {
   shrink(size: ImageSize): void
   png(): Uint8Array | undefined
   jpeg(quality: number): Uint8Array | undefined
@@ -54,15 +54,6 @@ export const mayReturnAsIs = (
 
 export const withinLimits = (size: ImageSize, limits: ImageLimits): boolean =>
   size.width <= limits.maxWidth && size.height <= limits.maxHeight
-
-export const fittedSize = (size: ImageSize, limits: ImageLimits): ImageSize => {
-  const scale = Math.min(1, limits.maxWidth / size.width, limits.maxHeight / size.height)
-
-  return {
-    width: Math.max(1, Math.round(size.width * scale)),
-    height: Math.max(1, Math.round(size.height * scale)),
-  }
-}
 
 export const encodeToFit = (
   encoder: ImageEncoder,

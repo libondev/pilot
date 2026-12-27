@@ -201,7 +201,6 @@ export const scheduleFollowUps = (input: FollowUpInput) => {
     models: runtime.models,
     model,
     provider: providers.find((entry) => entry.id === model.provider) ?? provider,
-    sessionId: session.id,
     signal: controller.signal,
   }).then(({ items, requests }) => {
     for (const request of requests) {
