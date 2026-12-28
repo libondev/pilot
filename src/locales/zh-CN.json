@@ -385,7 +385,6 @@
     "subagents": {
       "title": "子代理",
       "openList": "在右侧面板查看子代理列表",
-      "stop": "停止",
       "status": {
         "running": "运行中",
         "waiting": "等待审批",

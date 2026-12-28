@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import type { ChatSubagentSummary } from '../../../shared/chat/chat.js'
 import type { SubagentStatus } from '../../../shared/chat/subagent-status.js'
-import { computed } from 'vue'
-import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
 import { subagentStatusOf } from '../../../shared/chat/subagent-status.js'
 
 const props = defineProps<{ items: readonly ChatSubagentSummary[]; selectedId: string }>()
 
-const emit = defineEmits<{ select: [id: string]; stop: [id: string] }>()
+const emit = defineEmits<{ select: [id: string] }>()
 
 const { t } = useI18n()
 
@@ -18,8 +16,6 @@ const statusClass = {
   interrupted: 'text-amber-900',
   done: 'text-foreground-secondary',
 } as const satisfies Record<SubagentStatus, string>
-
-const selected = computed(() => props.items.find((item) => item.id === props.selectedId))
 
 const onPick = (value: unknown) => {
   if (typeof value === 'string' && value !== props.selectedId) {
@@ -57,17 +53,5 @@ const onPick = (value: unknown) => {
         </PToggleButton>
       </PToggleButtonGroup>
     </div>
-
-    <PButton
-      v-if="selected?.running"
-      icon-only
-      size="xs"
-      variant="error-subtle"
-      :title="t('chat.subagents.stop')"
-      :aria-label="t('chat.subagents.stop')"
-      @click="emit('stop', selected.id)"
-    >
-      <ITablerPlayerStopFilled />
-    </PButton>
   </div>
 </template>

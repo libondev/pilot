@@ -11,7 +11,6 @@ import { useSharedWorkspace } from '../../composables/chat/use-shared-workspace.
 import { useSubagents } from '../../composables/chat/use-subagents.js'
 import { useInlineRename } from '../../composables/layout/use-inline-rename.js'
 import { errorText } from '../../i18n/errors.js'
-import { electronApi } from '../../ipc/electron-api.js'
 import SubagentHeader from './SubagentHeader.vue'
 import SubagentThread from './SubagentThread.vue'
 import SubagentTimeline from './SubagentTimeline.vue'
@@ -84,10 +83,6 @@ watch(
   },
   { immediate: true },
 )
-
-const stop = (id: string) => {
-  void electronApi?.chat.abort(id, 'now')
-}
 
 // Notes state
 const activeNoteName = shallowRef('')
@@ -413,7 +408,6 @@ const handleDeleteNote = async () => {
       :items="items"
       :selected-id="viewValue"
       @select="handleSelect"
-      @stop="stop"
     >
       <template #extra>
         <PToggleButton value="timeline">
@@ -424,7 +418,7 @@ const handleDeleteNote = async () => {
           <ITablerFileText class="size-em" />
           {{ t('rightPanel.shared.tabs.notes') }}
         </PToggleButton>
-        <span class="h-4 w-px shrink-0 self-center bg-gray-400" />
+        <span class="h-4 w-px shrink-0 self-center bg-gray-400 last:hidden" />
       </template>
     </SubagentHeader>
 

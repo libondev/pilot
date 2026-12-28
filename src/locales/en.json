@@ -385,7 +385,6 @@
     "subagents": {
       "title": "Subagents",
       "openList": "Open the subagent list in the right panel",
-      "stop": "Stop",
       "status": {
         "running": "Running",
         "waiting": "Waiting approval",
