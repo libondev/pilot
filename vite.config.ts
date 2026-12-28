@@ -2,6 +2,7 @@ import VueI18n from '@intlify/unplugin-vue-i18n/vite'
 import Tailwindcss from '@tailwindcss/vite'
 import Vue from '@vitejs/plugin-vue'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import PxdDev from 'pxd/dev'
 import PxdResolver from 'pxd/resolver'
 import AutoImport from 'unplugin-auto-import/vite'
@@ -108,6 +109,7 @@ export default defineConfig(({ command, mode }) => {
     },
     test: {
       environment: 'node',
+      env: { APP_ROOT: fileURLToPath(new URL('.', import.meta.url)) },
     },
     lint: {
       jsPlugins: [{ name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' }],
