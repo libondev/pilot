@@ -67,7 +67,9 @@ const openFile = (path: string) => {
   void api?.squads.open(path)
 }
 
-const canRemove = (row: SquadRow) => row.source === 'global' && row.writable
+const canRemove = (row: SquadRow) => row.source !== 'builtin' && row.writable
+
+const canReveal = (row: SquadRow) => row.source !== 'builtin' && row.canReveal !== false
 
 const removing = shallowRef<SquadRow | null>(null)
 
@@ -221,7 +223,7 @@ const groups = computed(() =>
                   </PButton>
 
                   <PButton
-                    v-if="row.source !== 'builtin'"
+                    v-if="canReveal(row)"
                     icon-only
                     size="xs"
                     variant="ghost"

@@ -44,6 +44,7 @@ export type SquadRow = Squad & {
   source: SquadSource
   workspace: { id: string; name: string } | null
   writable: boolean
+  canReveal?: boolean
   shadowedBy?: string
   error?: string
 }

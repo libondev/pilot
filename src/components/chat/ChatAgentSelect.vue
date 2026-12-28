@@ -35,7 +35,17 @@ const workspaces = computed<SettingsWorkspace[]>(() => {
   const current = container.value
 
   return current && roots.value.length
-    ? [{ id: current.id, name: current.name, roots: roots.value.map((root) => root.path) }]
+    ? [
+        {
+          id: current.id,
+          name: current.name,
+          roots: roots.value.map((root) => root.path),
+          locations: roots.value.map((root) => ({
+            connectionId: root.connectionId,
+            path: root.path,
+          })),
+        },
+      ]
     : []
 })
 

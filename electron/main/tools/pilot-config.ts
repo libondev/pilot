@@ -1,7 +1,9 @@
 import type { AgentRow } from '../../../shared/agents/profile.js'
 import type { ChatModelRef } from '../../../shared/chat/chat.js'
+import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import type { McpServerConfig } from '../../../shared/mcp/mcp-schema.js'
 import type { SettingsPatch, SettingsValue } from '../../../shared/settings/settings-schema.js'
+import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { SquadRow } from '../../../shared/squads/squad.js'
 import { existsSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -440,8 +442,20 @@ const squadSummary = (row: SquadRow) => ({
   ...(row.error ? { error: row.error } : {}),
 })
 
-const agentListText = async () => {
-  const rows = await listAgents([])
+const workspacesOfRoots = (roots: readonly NamedRoot[] | undefined): SettingsWorkspace[] =>
+  roots?.length
+    ? [
+        {
+          id: 'workspace',
+          name: 'Workspace',
+          roots: roots.map((root) => root.path),
+          locations: roots.map((root) => ({ connectionId: root.connectionId, path: root.path })),
+        },
+      ]
+    : []
+
+const agentListText = async (roots?: readonly NamedRoot[]) => {
+  const rows = await listAgents(workspacesOfRoots(roots))
 
   if (!rows.length) {
     return 'No agents are configured. Add a global one with action "agent.save": it needs id and agent, with agent.name on a create.'
@@ -450,8 +464,8 @@ const agentListText = async () => {
   return JSON.stringify(rows.map(agentSummary), null, 2)
 }
 
-const squadListText = async () => {
-  const rows = await listSquads([])
+const squadListText = async (roots?: readonly NamedRoot[]) => {
+  const rows = await listSquads(workspacesOfRoots(roots))
 
   if (!rows.length) {
     return 'No squads are configured. Add a global one with action "squad.save": it needs id and squad, with squad.name on a create.'
@@ -684,7 +698,7 @@ export const pilotConfigModule = defineTool({
   group: 'app',
   // On demand: configuring Pilot is rare, and the identity block already names pilot_config
   schema: pilotConfigSchema,
-  execute: async (params) => {
+  execute: async (params, host) => {
     switch (params.action) {
       case 'settings.get':
         return textResult(settingsText())
@@ -728,7 +742,7 @@ export const pilotConfigModule = defineTool({
         return textResult(await removeServer(params.name))
 
       case 'agent.list':
-        return textResult(await agentListText())
+        return textResult(await agentListText(host?.roots))
 
       case 'agent.save':
         return textResult(await saveAgentEntry(params.id, params.agent))
@@ -737,7 +751,7 @@ export const pilotConfigModule = defineTool({
         return textResult(await deleteAgentEntry(params.id))
 
       case 'squad.list':
-        return textResult(await squadListText())
+        return textResult(await squadListText(host?.roots))
 
       case 'squad.save':
         return textResult(await saveSquadEntry(params.id, params.squad))

@@ -36,6 +36,7 @@ const catalog = createMarkdownCatalog({
     maxWakeups: defaultSquadMaxWakeups,
     prompt: '',
   }),
+  workspaceMissingError: 'squads.workspaceMissing',
   disabled: (row) =>
     row.source === 'builtin' && toggledOff(currentSettings()[settingsKeys.squads.toggles], row.id),
 })

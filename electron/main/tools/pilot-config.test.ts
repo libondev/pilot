@@ -1,5 +1,13 @@
 import type { ToolHost } from './types.js'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vite-plus/test'
@@ -119,7 +127,13 @@ describe('pilot_config agents', () => {
 
     expect(deleted).toContain('Deleted agent "reviewer"')
     expect(existsSync(file)).toBe(false)
-    expect(await textOf({ action: 'agent.list' })).not.toContain('"id": "reviewer"')
+    const afterDelete = JSON.parse(await textOf({ action: 'agent.list' })) as {
+      id: string
+      source: string
+    }[]
+    expect(afterDelete.some((entry) => entry.id === 'reviewer' && entry.source === 'global')).toBe(
+      false,
+    )
   })
 
   it('reports a missing id and an invalid model', async () => {
@@ -197,5 +211,40 @@ describe('pilot_config squads', () => {
     await expect(textOf({ action: 'squad.delete', id: 'nope' })).resolves.toContain(
       'There is no global squad called "nope"',
     )
+  })
+
+  it('lists workspace agents and squads when host roots are provided', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'pilot-config-ws-'))
+
+    try {
+      mkdirSync(join(ws, '.agents', 'agents'), { recursive: true })
+      mkdirSync(join(ws, '.agents', 'squads'), { recursive: true })
+      writeFileSync(
+        join(ws, '.agents', 'agents', 'ws-helper.md'),
+        '---\nid: ws-helper\nname: WS Helper\n---\n\nWorkspace agent.\n',
+      )
+      writeFileSync(
+        join(ws, '.agents', 'squads', 'ws-squad.md'),
+        '---\nid: ws-squad\nname: WS Squad\n---\n\nWorkspace squad.\n',
+      )
+
+      const wsTool = pilotConfigModule.create({
+        roots: [{ label: 'ws', path: ws, connectionId: 'local' }],
+      } as unknown as ToolHost)
+
+      const readText = async (args: Record<string, unknown>) => {
+        const result = await wsTool.execute('call', args, undefined)
+        const content = (result?.content ?? []) as { type: string; text?: string }[]
+
+        return content
+          .flatMap((block) => (block.type === 'text' && block.text ? [block.text] : []))
+          .join('\n')
+      }
+
+      expect(await readText({ action: 'agent.list' })).toContain('"id": "ws-helper"')
+      expect(await readText({ action: 'squad.list' })).toContain('"id": "ws-squad"')
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+    }
   })
 })

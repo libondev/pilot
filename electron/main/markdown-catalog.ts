@@ -28,8 +28,9 @@ import {
   readLocationText,
   statLocation,
 } from './workspace/locations.js'
+import { RemoteError } from './workspace/protocol.js'
 import { workspaceBackend } from './workspace/registry.js'
-import { revealPathOf } from './workspace/reveal.js'
+import { revealPathOf, revealPathOfLocation } from './workspace/reveal.js'
 
 type CatalogSource = 'workspace' | 'global' | 'builtin'
 type CatalogWorkspace = { id: string; name: string } | null
@@ -39,6 +40,7 @@ type CatalogRow<T extends { id: string }> = T & {
   source: CatalogSource
   workspace: CatalogWorkspace
   writable: boolean
+  canReveal: boolean
   shadowedBy?: string
   error?: string
 }
@@ -55,6 +57,7 @@ type MarkdownCatalogConfig<T extends { id: string }> = {
   parseInput: (value: unknown, path: string) => T
   serializeDocument: (entity: T, extra?: Record<string, unknown>) => string
   fallbackEntity: (path: string) => T
+  workspaceMissingError: string
   /** A row that stays listed (for settings) but is not active for conversations. */
   disabled?: (row: CatalogRow<T>) => boolean
 }
@@ -103,7 +106,8 @@ export const createMarkdownCatalog = <T extends { id: string }>(
     writable: boolean,
     connectionId: ConnectionId = localConnectionId,
   ): Promise<CatalogRow<T>> => {
-    const identity = { path, source, workspace, writable }
+    const canReveal = source !== 'builtin' && revealPathOfLocation({ connectionId, path }) !== null
+    const identity = { path, source, workspace, writable, canReveal }
 
     try {
       const text = await textOf(connectionId, path)
@@ -338,7 +342,7 @@ export const createMarkdownCatalog = <T extends { id: string }>(
       }
     }
 
-    throw new AppError('agents.workspaceMissing')
+    throw new AppError(config.workspaceMissingError)
   }
 
   const uniquePath = (name: string, dir: string, connectionId: ConnectionId) => {
@@ -381,7 +385,7 @@ export const createMarkdownCatalog = <T extends { id: string }>(
     const workspace = isGlobal ? null : (parseSettingsWorkspaces([target])[0] ?? null)
 
     if (!isGlobal && !workspace) {
-      throw new AppError('agents.workspaceMissing')
+      throw new AppError(config.workspaceMissingError)
     }
 
     const { dir, connectionId, workspace: owner } = await createDirOf(workspace)
@@ -412,23 +416,28 @@ export const createMarkdownCatalog = <T extends { id: string }>(
   }
 
   const remove = async (path: string) => {
-    const location = locationOfPathInContainers(path)
+    const location = ensureWritable(path)
 
-    if (!isLocalConnectionId(location.connectionId)) {
-      throw new Error(`${path} is not ${label} file this app may delete.`)
+    if (isLocalConnectionId(location.connectionId)) {
+      const target = canonicalPath(location.path)
+
+      if (existsSync(target) && statSync(target).isFile()) {
+        await shell.trashItem(target)
+        cache.clear()
+      }
+
+      return
     }
 
-    const target = canonicalPath(location.path)
-    const base = canonicalPath(globalDir())
-
-    if (!target.startsWith(`${base}${sep}`)) {
-      throw new Error(`${path} is not ${label} file this app may delete.`)
+    try {
+      await workspaceBackend(location.connectionId).fs.remove(location, { recursive: false })
+    } catch (error) {
+      if (!(error instanceof RemoteError && error.code === 'not_found')) {
+        throw error
+      }
     }
 
-    if (existsSync(target) && statSync(target).isFile()) {
-      await shell.trashItem(target)
-      cache.clear()
-    }
+    cache.clear()
   }
 
   const open = (path: unknown) => {
