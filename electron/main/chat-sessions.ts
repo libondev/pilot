@@ -15,7 +15,6 @@ import type {
   ChatRollbackRestore,
   ChatSession,
   ChatSessionRef,
-  ChatSessionState,
   ChatThinkingLabels,
   ChatThinkingLevel,
   ChatModelCatalog,
@@ -132,10 +131,10 @@ import {
   emitSharedBoard,
   emitSharedNotes,
   emitState,
+  emitSubagents,
   listSubagentSummaries,
   listSummaries,
   setActiveSession,
-  stateOf,
   stateOfWindow,
 } from './chat-broadcast.js'
 import { instanceId, startInstance } from './chat-instance.js'
@@ -520,6 +519,8 @@ const subagentManager = createSubagentManager({
   queueActions,
   readSession,
   load,
+  notifyParent: (parentId, prompt, display) =>
+    queueActions.enqueue(parentId, prompt, [], display, undefined, undefined, { internal: true }),
 })
 
 const sharedBoardRouter = createSharedBoardRouter({
@@ -527,7 +528,8 @@ const sharedBoardRouter = createSharedBoardRouter({
   listChildren: (parentId) => listSubagentSummaries(parentId),
   rootsOf: workspaceRootsOf,
   resolveSquadContext,
-  enqueue: (sessionId, prompt) => queueActions.enqueue(sessionId, prompt, [], undefined),
+  enqueue: (sessionId, prompt, display) =>
+    queueActions.enqueue(sessionId, prompt, [], display, undefined, undefined, { internal: true }),
   spawnMember: async ({ rootSession, roots, squadContext, agentId, prompt, title }) => {
     const { providers, provider } = await assertModel(rootSession.model)
     const models = createModelRuntime(providers, async (entry) =>
@@ -574,6 +576,15 @@ const { start, regenerate, continueReply, editResend } = createChatSessionAction
   readPrompt,
   fitPromptImages,
   readSession,
+  readViewState: (id) => {
+    const view = readChatSessionView(id)
+
+    if (!view) {
+      throw new AppError('chat.notFound')
+    }
+
+    return stateOfWindow(view.session, view.history)
+  },
   load,
   asAgentId,
   asSquadId,
@@ -1120,6 +1131,15 @@ const rollback = async (
 
   const mode: ChatRollbackRestore =
     restore === 'code' || restore === 'both' ? restore : 'conversation'
+
+  if (mode !== 'code') {
+    subagentManager.clearPending(id)
+
+    for (const childId of childSessionIdsOf(id)) {
+      abortRun(childId, 'now')
+    }
+  }
+
   const plan = await planRollback(id, messageId)
 
   if (!plan) {
@@ -1131,7 +1151,9 @@ const rollback = async (
       ? { restored: 0, deleted: 0, failed: [] }
       : await applyRollback(plan, confirmation)
 
-  if (mode !== 'code' && applied.failed.length === 0) {
+  const cutConversation = mode !== 'code' && applied.failed.length === 0
+
+  if (cutConversation) {
     abortBackgroundCompaction(id)
 
     try {
@@ -1139,18 +1161,20 @@ const rollback = async (
     } catch (error) {
       throw failedFrom(error)
     }
+
+    // The cut took the checkpoints with it; their blobs are what the disk can have back right away
+    collectSnapshots()
+    reclaimSpace()
+
+    const next = load(id)
+    emitMessagesReset(next)
+    emitSubagents(id)
+    emitSharedBoard(id)
+    emitState(next)
+    broadcastSessions()
   }
 
-  // The cut took the checkpoints with it; their blobs are what the disk can have back right away
-  collectSnapshots()
-  reclaimSpace()
-
-  const next = load(id)
-  emitMessagesReset(next)
-  emitState(next)
-  broadcastSessions()
-
-  return { state: stateOf(next), ...applied }
+  return applied
 }
 
 const rollbackPreview = async (
@@ -1175,7 +1199,7 @@ const rollbackPreview = async (
 
 const modelRefText = (ref: ChatModelRef) => `${ref.providerId}/${ref.modelId}`
 
-const setModel = async (id: string, ref: ChatModelRef): Promise<ChatSessionState> => {
+const setModel = async (id: string, ref: ChatModelRef): Promise<void> => {
   if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
@@ -1235,17 +1259,9 @@ const setModel = async (id: string, ref: ChatModelRef): Promise<ChatSessionState
     { hook_event_name: 'PostModelSwitch', from_model: fromModel, to_model: toModel },
     { sessionId: id, cwd: roots[0].path, roots: roots.map((root) => root.path) },
   )
-
-  const view = readChatSessionView(id)
-
-  if (!view) {
-    throw new AppError('chat.notFound')
-  }
-
-  return stateOfWindow(view.session, view.history)
 }
 
-const setEffort = (id: string, value: unknown): ChatSessionState => {
+const setEffort = (id: string, value: unknown): void => {
   if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
@@ -1259,14 +1275,6 @@ const setEffort = (id: string, value: unknown): ChatSessionState => {
 
   updateSessionEffort(id, effort)
   emitSession({ ...meta, effort })
-
-  const view = readChatSessionView(id)
-
-  if (!view) {
-    throw new AppError('chat.notFound')
-  }
-
-  return stateOfWindow(view.session, view.history)
 }
 
 const archiveFileName = (title: string) => {
@@ -1297,11 +1305,27 @@ const isChatArchive = (value: unknown): value is ChatArchive => {
     typeof session.modelId !== 'string' ||
     !isChatEffortLevel(session.effort) ||
     (session.agentId !== undefined && typeof session.agentId !== 'string') ||
+    (session.squadId !== undefined && typeof session.squadId !== 'string') ||
     (session.agentTools !== undefined && typeof session.agentTools !== 'string') ||
     !Array.isArray(archive.messages) ||
     archive.messages.length > 100_000 ||
     !Array.isArray(archive.variants) ||
-    archive.variants.length > 10_000
+    archive.variants.length > 10_000 ||
+    (archive.sharedNotes !== undefined &&
+      (!Array.isArray(archive.sharedNotes) ||
+        !archive.sharedNotes.every(
+          (note) =>
+            isRecord(note) && typeof note.name === 'string' && typeof note.content === 'string',
+        ))) ||
+    (archive.sharedBoard !== undefined &&
+      (!Array.isArray(archive.sharedBoard) ||
+        !archive.sharedBoard.every(
+          (entry) =>
+            isRecord(entry) &&
+            typeof entry.seq === 'number' &&
+            typeof entry.kind === 'string' &&
+            typeof entry.body === 'string',
+        )))
   ) {
     return false
   }
@@ -1447,9 +1471,19 @@ export const registerChatSessions = () => {
 
   setQueueDrain((id, outcome) => void handleRunSettled(id, outcome))
   setSubagentHostFactory((input) => subagentManager.forParent(input))
-  setSharedBoardPoster((input) => sharedBoardRouter.post(input))
+  setSharedBoardPoster(async (input) => {
+    const outcome = await sharedBoardRouter.post(input)
+
+    if (input.authorSessionId && outcome.woken.includes('leader')) {
+      subagentManager.markReportedByBoard(input.rootSessionId, input.authorSessionId)
+    }
+
+    return outcome
+  })
   setChildSettledHandler((session, outcome) => subagentManager.recordSettled(session, outcome))
   setCascadeAbort((id) => {
+    subagentManager.clearPending(id)
+
     for (const childId of childSessionIdsOf(id)) {
       abortRun(childId, 'now')
     }
@@ -1618,10 +1652,18 @@ export const registerChatSessions = () => {
     return container
   })
 
-  ipcMain.handle(ipcChannels.chat.get, (_event, value: unknown) => {
+  ipcMain.handle(ipcChannels.chat.get, (_event, value: unknown, fromSeq: unknown) => {
     try {
       const id = asId(value)
-      const view = readChatSessionView(id)
+
+      if (
+        fromSeq !== undefined &&
+        (typeof fromSeq !== 'number' || !Number.isInteger(fromSeq) || fromSeq < 0)
+      ) {
+        throw invalidRequest('message seq')
+      }
+
+      const view = readChatSessionView(id, fromSeq !== undefined ? { fromSeq } : undefined)
 
       if (!view) {
         return null
@@ -1900,7 +1942,7 @@ export const registerChatSessions = () => {
 
   ipcMain.handle(
     ipcChannels.chat.editResend,
-    (
+    async (
       _event,
       value: unknown,
       messageId: unknown,
@@ -1912,8 +1954,13 @@ export const registerChatSessions = () => {
     ) => {
       const sessionId = asId(value)
       resetWakeupsIfUserRoot(sessionId)
+      subagentManager.clearPending(sessionId)
 
-      return editResend(
+      for (const childId of childSessionIdsOf(sessionId)) {
+        abortRun(childId, 'now')
+      }
+
+      const result = await editResend(
         sessionId,
         asId(messageId, 'message id'),
         text,
@@ -1922,6 +1969,11 @@ export const registerChatSessions = () => {
         sessionRefs,
         agentRefs,
       )
+
+      emitSubagents(sessionId)
+      emitSharedBoard(sessionId)
+
+      return result
     },
   )
 
@@ -2126,7 +2178,17 @@ export const registerChatSessions = () => {
 
     forgetInstructionAnnouncements(id)
     sharedBoardRouter.resetWakeups(id)
+    subagentManager.clearPending(id)
+    abortRun(id, 'now')
     closeTabsOfSession(id)
+    void stopSessionBackground(id)
+
+    for (const childId of childSessionIdsOf(id)) {
+      abortRun(childId, 'now')
+      closeTabsOfSession(childId)
+      void stopSessionBackground(childId)
+    }
+
     emitSessionEnd(id, 'other', roots)
     broadcastSessions()
   })

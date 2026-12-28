@@ -20,7 +20,9 @@ import { instanceId } from './chat-instance.js'
 import { beginTurn, onRunSettled } from './chat-run.js'
 import { abortRun, isBusy } from './chat-runtime.js'
 import { logWarn } from './log.js'
+import { pauseKindOf } from './pause-registry.js'
 import { buildSharedBrief, withSharedTools } from './squad-runtime.js'
+import { askUserName } from './tools/ask-user.js'
 import { agentToolSnapshot } from './tools/index.js'
 
 export type SubagentHostFactoryInput = {
@@ -39,9 +41,48 @@ type SubagentManagerDeps = {
   queueActions: ChatQueueActions
   readSession: (id: string) => ChatSession | undefined
   load: (id: string) => ChatSession
+  notifyParent?: (parentId: string, prompt: string, display: string) => Promise<void>
 }
 
 const defaultWaitTimeoutMs = 300_000
+const waitTickMs = 1_000
+
+const escapeXmlAttr = (value: string): string =>
+  value
+    .replace(/[\r\n]+/g, ' ')
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+
+const escapeClosingResultTag = (value: string): string =>
+  value.replace(
+    /<\/(subagent-results|subagent-result|system-reminder)(\b[^>]*)>/gi,
+    '&lt;/$1$2&gt;',
+  )
+
+const buildBackgroundReportPrompt = (results: readonly SubagentSpawnResult[]) => {
+  const names = [...new Set(results.map((item) => item.agentName))]
+  const display = `[${names.join(', ')}] Background ${results.length === 1 ? 'task' : 'tasks'} finished`
+  const blocks = results.map((item) => {
+    const name = escapeXmlAttr(item.agentName)
+    const id = escapeXmlAttr(item.id)
+    const status = escapeXmlAttr(item.status)
+    const body = escapeClosingResultTag(item.text.trim())
+
+    return `  <subagent-result id="${id}" agent="${name}" status="${status}">\n${body}\n  </subagent-result>`
+  })
+  const prompt = [
+    '<subagent-results>',
+    ...blocks,
+    '</subagent-results>',
+    '<system-reminder>',
+    'Background subagent task(s) finished. Synthesize the results or take the next step for the user.',
+    '</system-reminder>',
+  ].join('\n')
+
+  return { prompt, display }
+}
 
 const extractResult = (
   child: ChatSession,
@@ -95,14 +136,139 @@ const extractResult = (
 const buildChildToolSnapshot = (agent: Agent): AgentToolSnapshot => {
   const snapshot = withSharedTools(agentToolSnapshot(agent.profile), true)
 
-  // One level of delegation in phase 1 prevents recursive spawn loops.
+  // One level of delegation prevents recursive spawn loops; child runs cannot prompt the user directly.
   snapshot.modes[delegateName] = 'off'
   snapshot.modes[subagentName] = 'off'
+  snapshot.modes[askUserName] = 'off'
 
   return snapshot
 }
 
 export const createSubagentManager = (deps: SubagentManagerDeps) => {
+  const pendingBgByParent = new Map<string, Set<string>>()
+  const settledBgByParent = new Map<string, Map<string, SubagentSpawnResult>>()
+  const parentWatchers = new Map<string, () => void>()
+
+  const dropParentWatcher = (parentId: string) => {
+    const stop = parentWatchers.get(parentId)
+
+    if (stop) {
+      stop()
+      parentWatchers.delete(parentId)
+    }
+  }
+
+  const clearPending = (parentId: string) => {
+    pendingBgByParent.delete(parentId)
+    settledBgByParent.delete(parentId)
+    dropParentWatcher(parentId)
+  }
+
+  const maybeFlushBackgroundReports = (parentId: string) => {
+    if (!deps.notifyParent) {
+      return
+    }
+
+    const pending = pendingBgByParent.get(parentId)
+
+    if (pending) {
+      for (const childId of pending) {
+        if (isBusy(childId)) {
+          return
+        }
+      }
+    }
+
+    if (isBusy(parentId)) {
+      return
+    }
+
+    const settled = settledBgByParent.get(parentId)
+
+    if (!settled?.size) {
+      if (!pending?.size) {
+        dropParentWatcher(parentId)
+      }
+
+      return
+    }
+
+    const results = [...settled.values()]
+
+    pendingBgByParent.delete(parentId)
+    settledBgByParent.delete(parentId)
+    dropParentWatcher(parentId)
+
+    const { prompt, display } = buildBackgroundReportPrompt(results)
+
+    void deps.notifyParent(parentId, prompt, display).catch((error) => {
+      logWarn('shared', 'failed to notify parent of background subagent completion', {
+        parentId,
+        error: messageOf(error),
+      })
+    })
+  }
+
+  const ensureParentWatcher = (parentId: string) => {
+    if (!deps.notifyParent || parentWatchers.has(parentId)) {
+      return
+    }
+
+    const stop = onRunSettled(parentId, (outcome) => {
+      if (outcome === 'aborted') {
+        clearPending(parentId)
+        return
+      }
+
+      maybeFlushBackgroundReports(parentId)
+    })
+
+    parentWatchers.set(parentId, stop)
+  }
+
+  const trackBackground = (parentId: string, childId: string) => {
+    if (!deps.notifyParent) {
+      return
+    }
+
+    let set = pendingBgByParent.get(parentId)
+
+    if (!set) {
+      set = new Set()
+      pendingBgByParent.set(parentId, set)
+    }
+
+    set.add(childId)
+    settledBgByParent.get(parentId)?.delete(childId)
+    ensureParentWatcher(parentId)
+  }
+
+  const untrackBackground = (parentId: string, childId: string) => {
+    const pending = pendingBgByParent.get(parentId)
+
+    if (pending) {
+      pending.delete(childId)
+
+      if (!pending.size) {
+        pendingBgByParent.delete(parentId)
+      }
+    }
+
+    const settled = settledBgByParent.get(parentId)
+
+    if (settled) {
+      settled.delete(childId)
+
+      if (!settled.size) {
+        settledBgByParent.delete(parentId)
+      }
+    }
+
+    if (!pendingBgByParent.get(parentId)?.size && !settledBgByParent.get(parentId)?.size) {
+      dropParentWatcher(parentId)
+    }
+  }
+
   const assertChildOf = (parentSessionId: string, childId: string): ChatSession => {
     const child = deps.readSession(childId)
 
@@ -125,6 +291,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
     }
 
     const timeoutMs = options.timeoutMs ?? defaultWaitTimeoutMs
+    let remainingMs = timeoutMs
 
     const outcome = await new Promise<'done' | 'error' | 'aborted' | 'timeout'>((resolve) => {
       let settled = false
@@ -134,7 +301,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         }
 
         settled = true
-        clearTimeout(timer)
+        clearInterval(timer)
         options.signal?.removeEventListener('abort', onAbort)
         stopListening()
         resolve(value)
@@ -148,7 +315,18 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
 
         finish('aborted')
       }
-      const timer = setTimeout(() => finish('timeout'), timeoutMs)
+      // Pause the execution deadline while the child waits on user approval or a limit prompt.
+      const timer = setInterval(() => {
+        if (pauseKindOf(childId)) {
+          return
+        }
+
+        remainingMs -= waitTickMs
+
+        if (remainingMs <= 0) {
+          finish('timeout')
+        }
+      }, waitTickMs)
       timer.unref()
 
       if (options.signal?.aborted) {
@@ -159,6 +337,8 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
     })
 
     if (outcome === 'timeout') {
+      trackBackground(parentSessionId, childId)
+
       return {
         id: childId,
         agentId: child.agentId ?? '',
@@ -169,6 +349,8 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         files: [],
       }
     }
+
+    untrackBackground(parentSessionId, childId)
 
     return extractResult(assertChildOf(parentSessionId, childId), outcome)
   }
@@ -289,6 +471,8 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         })
 
         if (background === true) {
+          trackBackground(parent.id, childId)
+
           return {
             id: childId,
             agentId: member.agent.id,
@@ -310,6 +494,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
 
       read: (childId: string, fromSeq = 1): SubagentReadResult => {
         const child = assertChildOf(parent.id, childId)
+        untrackBackground(parent.id, childId)
         const summary = listSubagentSummaries(parent.id).find((entry) => entry.id === childId)
         let status: SubagentReadResult['status'] = 'idle'
 
@@ -344,22 +529,26 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
 
       steer: async (childId, prompt) => {
         assertChildOf(parent.id, childId)
+        trackBackground(parent.id, childId)
 
         return deps.queueActions.steer(childId, prompt, [], undefined)
       },
 
       followUp: async (childId, prompt) => {
         assertChildOf(parent.id, childId)
+        trackBackground(parent.id, childId)
 
         try {
           await deps.queueActions.enqueue(childId, prompt, [], undefined)
         } catch (error) {
+          untrackBackground(parent.id, childId)
           throw new Error(messageOf(error))
         }
       },
 
       stop: (childId) => {
         assertChildOf(parent.id, childId)
+        untrackBackground(parent.id, childId)
 
         return abortRun(childId, 'now')
       },
@@ -402,11 +591,37 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         error: messageOf(error),
       })
     }
+
+    const pending = pendingBgByParent.get(parentId)
+
+    if (pending?.has(child.id)) {
+      pending.delete(child.id)
+
+      if (!pending.size) {
+        pendingBgByParent.delete(parentId)
+      }
+
+      if (outcome !== 'aborted') {
+        let settled = settledBgByParent.get(parentId)
+
+        if (!settled) {
+          settled = new Map()
+          settledBgByParent.set(parentId, settled)
+        }
+
+        settled.set(child.id, result)
+      }
+
+      maybeFlushBackgroundReports(parentId)
+    }
   }
 
   return {
     forParent,
     list: (parentSessionId: string) => listSubagentSummaries(parentSessionId),
     recordSettled,
+    markReportedByBoard: (parentId: string, childId: string) =>
+      untrackBackground(parentId, childId),
+    clearPending,
   }
 }

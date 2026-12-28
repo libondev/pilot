@@ -77,6 +77,12 @@ const matcherFieldOf: Partial<Record<HookEvent, string>> = {
 }
 
 const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
+  if (event === 'SubagentStart' || event === 'SubagentStop') {
+    return [stringOf(input.agent_type), stringOf(input.pilot_agent_name)].filter(
+      (value): value is string => value !== undefined && value.length > 0,
+    )
+  }
+
   const values = [
     stringOf(input.tool_name),
     stringOf(input.tool_name_raw),
