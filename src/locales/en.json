@@ -244,10 +244,6 @@
       "retry": "Resume the task an interruption or failure cut short, with the same scope"
     },
     "builtinAgents": {
-      "minimal": {
-        "name": "Minimal",
-        "description": "A one-line instruction with the shell and file tools; no inherited persona or skills."
-      },
       "explore": {
         "name": "Explore",
         "description": "Fast read-only codebase search and discovery in an isolated context."

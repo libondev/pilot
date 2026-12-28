@@ -244,10 +244,6 @@
       "retry": "任务被中断或失败后原地续跑：只补没跑完的部分，不扩大范围"
     },
     "builtinAgents": {
-      "minimal": {
-        "name": "极简模式",
-        "description": "一行指令加上 shell 和文件工具，不继承内置身份和技能"
-      },
       "explore": {
         "name": "探索助手",
         "description": "在独立上下文中快速只读检索与梳理代码"
