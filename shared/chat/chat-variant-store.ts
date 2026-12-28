@@ -20,6 +20,7 @@ export type ReplySnapshot = {
   error?: string
   interrupted?: boolean
   stopped?: boolean
+  truncated?: boolean
   usage?: ChatUsage
   durationMs?: number
   responseMs?: number
@@ -44,6 +45,7 @@ export const parseSnapshot = (text: string): ReplySnapshot | undefined => {
       ...(typeof value.error === 'string' ? { error: value.error } : {}),
       ...(value.interrupted ? { interrupted: true } : {}),
       ...(value.stopped ? { stopped: true } : {}),
+      ...(value.truncated ? { truncated: true } : {}),
       ...(value.usage && typeof value.usage === 'object'
         ? { usage: value.usage as ChatUsage }
         : {}),
@@ -69,6 +71,7 @@ const snapshotOf = (row: MessageRow): ReplySnapshot => {
     ...(row.error ? { error: row.error } : {}),
     ...(row.interrupted ? { interrupted: true } : {}),
     ...(row.stopped ? { stopped: true } : {}),
+    ...(row.truncated ? { truncated: true } : {}),
     ...(usage ? { usage } : {}),
     ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
     ...(typeof row.response_ms === 'number' ? { responseMs: row.response_ms } : {}),
@@ -95,7 +98,7 @@ export const archiveReply = (
   promptId: string,
   row: MessageRow,
 ) => {
-  if (!row.parts && !row.error && !row.stopped && !row.interrupted) {
+  if (!row.parts && !row.error && !row.stopped && !row.interrupted && !row.truncated) {
     return
   }
 
@@ -125,7 +128,7 @@ const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnaps
 
   db.prepare(
     `update messages set parts = ?, transcript = ?, provider_id = ?, model_id = ?, error = ?,
-         interrupted = ?, stopped = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
+         interrupted = ?, stopped = ?, truncated = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
          cache_write_tokens = ?, total_tokens = ?, context_breakdown = ?, usage_totals = ?,
          duration_ms = ?, response_ms = ?, ttft_ms = ?, created_at = ?, finished = 1,
          shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ?
@@ -138,6 +141,7 @@ const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnaps
     snapshot.error ?? null,
     snapshot.interrupted ? 1 : 0,
     snapshot.stopped ? 1 : 0,
+    snapshot.truncated ? 1 : 0,
     usage?.input ?? null,
     usage?.output ?? null,
     usage?.cacheRead ?? null,

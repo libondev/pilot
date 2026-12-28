@@ -20,6 +20,7 @@ export type MessageRow = {
   error: string | null
   interrupted: number
   stopped: number
+  truncated: number
   finished: number
   input_tokens: number | null
   output_tokens: number | null

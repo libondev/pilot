@@ -1,6 +1,7 @@
 import type { ChatMessage, ChatPart } from '../../../shared/chat/chat.js'
 import type { Ref } from 'vue'
 import { computed } from 'vue'
+import { isIncompleteReply } from '../../../shared/chat/chat.js'
 
 type StreamingItem = { id: string; kind: 'streaming' }
 
@@ -73,20 +74,11 @@ export const createMessageCapabilities = ({
 
   const hasVariants = (item: ChatMessage) => (item.variantCount ?? 1) > 1
 
-  const canRegenerate = (item: ChatMessage) => isLastReply(item) && writable.value
-
-  /** A stop before the first token leaves nothing to continue; a tool call already written is a rest to write. */
-  const wroteSomething = (item: ChatMessage) =>
-    (item.parts ?? []).some(
-      (part) =>
-        ['tool', 'output-image'].includes(part.type) ||
-        ((part.type === 'text' || part.type === 'thinking') && part.text.length > 0),
-    )
+  const canRegenerate = (item: ChatMessage) =>
+    isLastReply(item) && writable.value && !isIncompleteReply(item)
 
   const canContinue = (item: ChatMessage) =>
-    isLastReply(item) &&
-    writable.value &&
-    (item.interrupted === true || (item.stopped === true && wroteSomething(item)))
+    isLastReply(item) && writable.value && isIncompleteReply(item)
 
   const canForkReply = (item: ChatMessage) => hasReplyText(item) && writable.value
 

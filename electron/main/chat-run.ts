@@ -3,9 +3,9 @@ import type {
   ChatAgentRef,
   ChatImage,
   ChatMessage,
+  ChatPart,
   ChatPromptPart,
   ChatSession,
-  ChatSessionState,
   ChatSubagentSummary,
   ChatUsageRequest,
 } from '../../shared/chat/chat.js'
@@ -109,7 +109,6 @@ import {
   listSubagentSummaries,
   messageRefOf,
   refreshSession,
-  stateOf,
 } from './chat-broadcast.js'
 import {
   contextMessages,
@@ -206,6 +205,7 @@ import {
   type PromptSections,
   type PromptSubagentContext,
 } from './system-prompt.js'
+import { askUserName } from './tools/ask-user.js'
 import {
   agentToolSnapshot,
   createToolsByNames,
@@ -223,6 +223,15 @@ import { hostEnvironmentOf } from './workspace/environment.js'
 /** The turn a continue sends; it asks for the next words without becoming a stored message. */
 const continueInstruction =
   'Continue from exactly where the previous reply stopped. Do not repeat anything already written; begin with the next word or sentence.'
+
+/** Whether a continued reply holds work to resume; one that wrote nothing retries the original request as it stands. */
+const hasReplyProgress = (parts: readonly ChatPart[]) =>
+  parts.some(
+    (part) =>
+      part.type === 'tool' ||
+      part.type === 'output-image' ||
+      ((part.type === 'text' || part.type === 'thinking') && part.text.length > 0),
+  )
 
 /** Below this, a prompt is too short for caching to matter and too noisy to report a miss on. */
 const cacheMissMinPromptTokens = 4096
@@ -538,7 +547,9 @@ const sameInputs = (left: PromptInputDigests, right: PromptInputDigests) =>
   left.skills === right.skills &&
   left.toolGuidelines === right.toolGuidelines &&
   left.deferredTools === right.deferredTools &&
-  left.unavailableTools === right.unavailableTools
+  left.unavailableTools === right.unavailableTools &&
+  left.delegation === right.delegation &&
+  left.subagentContext === right.subagentContext
 
 const rememberPrompt = (sessionId: string, inputs: PromptInputDigests, update: string | null) => {
   if (promptMemo.size >= promptMemoCap) {
@@ -576,6 +587,8 @@ const composePrompt = async (input: {
     toolGuidelines: input.toolset.guidelines,
     deferredTools: input.toolset.deferred,
     unavailableTools: input.toolset.unavailable,
+    delegation: input.delegation,
+    subagentContext: input.subagentContext,
   }
 
   return {
@@ -624,10 +637,6 @@ const promptFor = async (
   const frozen = readSessionSystemPrompt(session.id)
   const customPrompt = readCustomPrompt()
 
-  if (session.parentSessionId && frozen !== null) {
-    return { prompt: frozen, update: null }
-  }
-
   if (frozen !== null) {
     // The agent was deleted after this conversation started: a rebuild would silently drop the
     // instructions the chat was started with.
@@ -652,6 +661,8 @@ const promptFor = async (
           toolGuidelines: toolset.guidelines,
           deferredTools: toolset.deferred,
           unavailableTools: toolset.unavailable,
+          delegation,
+          subagentContext,
         }
         const current = promptInputDigests(sections)
         const memo = promptMemo.get(session.id)
@@ -829,6 +840,10 @@ const executeRun = async (
   // What this turn is about to change on disk, so `/rewind` can put it back
   const turn = openTurn(id)
   let final: AssistantMessage | undefined
+  /** Whether `final` was already written into `sent` at a round boundary, so finishing must not add it twice. */
+  let finalRecorded = false
+  /** Length of `reply.text()` the transcript already carries, so a failure adds only the unwritten tail. */
+  let recordedText = 0
   // Last request whose provider reported a prompt; an aborted follow-up arrives with zero usage
   let measuredFinal: AssistantMessage | undefined
   // The endpoint's time for every request, summed over this turn and over an earlier half it continues
@@ -934,6 +949,25 @@ const executeRun = async (
     }
   }
 
+  /** The words streamed so far as an `aborted` assistant entry: what a crash or failed request left the model able to read back. */
+  const abortedAssistantOf = (text: string, timestamp: number): AssistantMessage => ({
+    role: 'assistant',
+    content: [{ type: 'text', text }],
+    api: provider.protocol as Api,
+    provider: provider.id,
+    model: session.model.modelId,
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: 'aborted',
+    timestamp,
+  })
+
   /**
    * The in-flight answer, written beside the parts snapshot as an `aborted` assistant entry: a crash
    * leaves the next turn its words to read instead of a bubble the model never saw. Replaced by the
@@ -946,23 +980,7 @@ const executeRun = async (
       return
     }
 
-    const partial: AssistantMessage = {
-      role: 'assistant',
-      content: [{ type: 'text', text }],
-      api: provider.protocol as Api,
-      provider: provider.id,
-      model: session.model.modelId,
-      usage: {
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        totalTokens: 0,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      },
-      stopReason: 'aborted',
-      timestamp: streaming.since,
-    }
+    const partial = abortedAssistantOf(text, streaming.since)
 
     try {
       saveReplyTranscript(runId, transcript.partial(sent, { message: partial }))
@@ -1096,7 +1114,12 @@ const executeRun = async (
     // keeps the last stored snapshot so a later run can never widen what it allowed.
     const storedAgentTools = readSessionAgentTools(session.id)
     const rawAgentTools = profile ? agentToolSnapshot(profile) : storedAgentTools
-    const agentTools = rawAgentTools ? withSharedTools(rawAgentTools, shared) : rawAgentTools
+    const agentTools = rawAgentTools
+      ? withSharedTools(rawAgentTools, shared, {
+          squadLeader: inSquad && !isChild,
+          ...(profile ? { delegateExplicitlyOff: profile.tools[delegateName] === 'off' } : {}),
+        })
+      : rawAgentTools
     const delegatePolicyAllowed =
       !isChild &&
       isToolReachable(delegateName, {
@@ -1105,16 +1128,34 @@ const executeRun = async (
       })
 
     const runSquadContext: ResolvedSquadContext = { ...squadContext, roster: activeRoster }
+    const subagentType = agent?.id ?? session.agentId ?? session.subagentName ?? 'subagent'
+    const subagentLabel = agent?.name ?? session.subagentName ?? subagentType
     // Once per session per process: what it injects is read back from the transcript, so a per-turn
     // dispatch would only stack the same text again
     const resumed = session.messages.some((message) => message.role === 'assistant')
-    const sessionStart = hasSessionStarted(id)
-      ? emptyOutcome()
-      : await dispatch(
+    let sessionStart = emptyOutcome()
+
+    if (!hasSessionStarted(id)) {
+      if (isChild) {
+        sessionStart = await dispatch(
+          'SubagentStart',
+          {
+            hook_event_name: 'SubagentStart',
+            agent_id: id,
+            agent_type: subagentType,
+            pilot_agent_name: subagentLabel,
+            prompt: promptMessage?.content ?? '',
+          },
+          runHookCtx(controller.signal, roots, cwd),
+        )
+      } else {
+        sessionStart = await dispatch(
           'SessionStart',
           { source: resumed ? 'resume' : 'startup', model: model.id },
           runHookCtx(controller.signal, roots, cwd),
         )
+      }
+    }
 
     markSessionStarted(id)
 
@@ -1165,7 +1206,6 @@ const executeRun = async (
       notify: () => emitState(session),
       notifySession: () => emitSession(session),
       hookCtx: (hookCwd) => hookCtx(id, controller.signal, roots, hookCwd, session.effort),
-      transcript: () => messages,
       addSideUsage,
       callable: () =>
         [...byName.values()]
@@ -1377,6 +1417,10 @@ const executeRun = async (
       excludeTools.push(sharedNoteName, sharedBoardName)
     }
 
+    if (isChild) {
+      excludeTools.push(askUserName)
+    }
+
     const hasDelegationDemand = shared || loadedToolsOf(messages).includes(delegateName)
     const canDelegate = delegatePolicyAllowed && hasDelegationDemand
 
@@ -1481,11 +1525,15 @@ const executeRun = async (
     // A continue has no prompt row of its own: the turn it sends rides on the reply it continues, so it
     // is recorded there and read back like every other message
     if (run.continuing && !controller.signal.aborted) {
-      record({
-        role: 'user',
-        content: withContext(continueInstruction, contextText),
-        timestamp: Date.now(),
-      })
+      const content = withContext(
+        hasReplyProgress(reply.parts()) ? continueInstruction : '',
+        contextText,
+      )
+
+      if (content) {
+        record({ role: 'user', content, timestamp: Date.now() })
+      }
+
       storeSent()
     }
 
@@ -1674,7 +1722,7 @@ const executeRun = async (
             (name) =>
               !byName.has(name) &&
               delegatePolicyAllowed &&
-              toolModeOf(name, policyOptions) === 'always',
+              toolModeOf(name, policyOptions) !== 'off',
           ),
         ]
 
@@ -1897,6 +1945,7 @@ const executeRun = async (
 
           if ((await room.compactNow()).status === 'compacted') {
             overflowRetried = true
+            recordedText = reply.text().length
             dropPendingOutputImages()
             continue
           }
@@ -1911,6 +1960,8 @@ const executeRun = async (
 
           if (steers.length > 0) {
             record(forModel(current))
+            recordedText = reply.text().length
+            finalRecorded = false
             final = undefined
             absorbSteers(steers)
             continue
@@ -1918,14 +1969,31 @@ const executeRun = async (
         }
 
         if (!controller.signal.aborted && stopBlocks < 3) {
-          const stop = await dispatch(
-            'Stop',
-            {
-              stop_hook_active: stopBlocks > 0,
-              last_assistant_message: reply.text().slice(roundStartAt),
-            },
-            runHookCtx(controller.signal, roots, host.cwd),
-          )
+          let stop
+
+          if (isChild) {
+            stop = await dispatch(
+              'SubagentStop',
+              {
+                hook_event_name: 'SubagentStop',
+                agent_id: id,
+                agent_type: subagentType,
+                pilot_agent_name: subagentLabel,
+                stop_hook_active: stopBlocks > 0,
+                last_assistant_message: reply.text().slice(roundStartAt),
+              },
+              runHookCtx(controller.signal, roots, host.cwd),
+            )
+          } else {
+            stop = await dispatch(
+              'Stop',
+              {
+                stop_hook_active: stopBlocks > 0,
+                last_assistant_message: reply.text().slice(roundStartAt),
+              },
+              runHookCtx(controller.signal, roots, host.cwd),
+            )
+          }
           const feedback = [stop.blockReason, ...stop.additionalContext]
             .filter(Boolean)
             .join('\n\n')
@@ -1933,6 +2001,7 @@ const executeRun = async (
           if (feedback && !stop.stop) {
             stopBlocks += 1
             record(forModel(current))
+            recordedText = reply.text().length
             record({
               role: 'user',
               content: [
@@ -1950,12 +2019,15 @@ const executeRun = async (
 
         await appendOutputImages()
         final = current
+        finalRecorded = false
         break
       }
 
       await appendOutputImages()
       final = current
       record(forModel(current))
+      recordedText = reply.text().length
+      finalRecorded = true
 
       // A batch goes in whole or not at all: half a batch is not a valid transcript
       if (!(await runBudget.admitCalls(calls.length))) {
@@ -1984,6 +2056,7 @@ const executeRun = async (
 
         if (steers.length > 0) {
           final = undefined
+          finalRecorded = false
           absorbSteers(steers)
           continue
         }
@@ -1991,6 +2064,7 @@ const executeRun = async (
         if (roundOutcome.terminate) {
           terminatedByTool = true
           final = undefined
+          finalRecorded = false
           break
         }
       }
@@ -2023,6 +2097,14 @@ const executeRun = async (
   run.durationMs = durationMs
   emitRun(session.id)
 
+  // The stream can end before its final message carries the words written since the previous round:
+  // keep that tail in the transcript so a continue reads the half-written answer instead of an empty one.
+  const trailingText = reply.text().slice(recordedText)
+
+  if (trailingText && (finalRecorded || !final?.content.length)) {
+    sent.push({ message: abortedAssistantOf(trailingText, Date.now()) })
+  }
+
   const finished = await finishTurn({
     session,
     runId,
@@ -2030,6 +2112,7 @@ const executeRun = async (
     signal: controller.signal,
     providerId: provider.id,
     final,
+    finalRecorded,
     reply,
     closed,
     sent,
@@ -2078,9 +2161,9 @@ export const beginTurn = (
   run: ChatRun,
   providers: ModelProvider[],
   provider: ModelProvider,
-  /** `append` for a new prompt; `reset` when a cut left rows the renderer still holds. */
-  transcript: 'append' | 'reset' = 'reset',
-): ChatSessionState => {
+  /** `append` for a new prompt; `reopen` hides a trailing reply row; `reset` replaces the transcript. */
+  transcript: 'append' | 'reopen' | 'reset' = 'reset',
+): void => {
   const replyId = replyMessageIdOf(runId)
 
   if (replyId) {
@@ -2097,6 +2180,10 @@ export const beginTurn = (
 
   if (transcript === 'reset') {
     emitMessagesReset(session)
+  } else if (transcript === 'reopen') {
+    if (replyId) {
+      emitMessages(session.id, [{ op: 'remove', id: replyId }])
+    }
   } else {
     const prompt = session.messages.at(-1)
 
@@ -2128,8 +2215,6 @@ export const beginTurn = (
 
     settle(readChatSession(session.id) ?? session, run, 'error', message)
   })
-
-  return stateOf(session)
 }
 
 /** Manual compaction: the automatic path, on a conversation the user asked to shrink. */

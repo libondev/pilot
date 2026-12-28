@@ -30,41 +30,80 @@ const capabilitiesOf = (items: ChatListItem[]) =>
     followUps: ref(false),
   })
 
-describe('canContinue', () => {
-  it('offers continue for an interrupted reply, with or without text', () => {
-    const interrupted = reply('r1', { content: '', interrupted: true })
+describe('canContinue and canRegenerate', () => {
+  it('offers continue and not regenerate for a stopped, interrupted, failed or truncated reply', () => {
+    for (const extra of [
+      { stopped: true },
+      { interrupted: true },
+      { error: 'chat.requestFailed' },
+      { truncated: true },
+      { stopped: true, content: '' },
+      { interrupted: true, content: '' },
+      { error: 'chat.requestFailed', content: '' },
+      { truncated: true, content: '' },
+    ] satisfies Partial<ChatMessage>[]) {
+      const incomplete = reply('r1', extra)
+      const capabilities = capabilitiesOf([prompt('p1'), incomplete])
 
-    expect(capabilitiesOf([prompt('p1'), interrupted]).canContinue(interrupted)).toBe(true)
+      expect(capabilities.canContinue(incomplete)).toBe(true)
+      expect(capabilities.canRegenerate(incomplete)).toBe(false)
+    }
   })
 
-  it('offers continue for a stopped reply with words or a tool call, and not for one that wrote nothing', () => {
-    const stopped = reply('r1', {
-      stopped: true,
-      parts: [{ id: 't1', type: 'text', text: 'answer' }],
-    })
-    const toolOnly = reply('r2', {
-      stopped: true,
-      content: '',
-      parts: [{ id: 'c1', type: 'tool', name: 'read', input: '{}' }],
-    })
-    const empty = reply('r3', {
-      stopped: true,
-      content: '',
-      parts: [{ id: 's1', type: 'suggestions', items: [] }],
-    })
-
-    expect(capabilitiesOf([prompt('p1'), stopped]).canContinue(stopped)).toBe(true)
-    expect(capabilitiesOf([prompt('p1'), toolOnly]).canContinue(toolOnly)).toBe(true)
-    expect(capabilitiesOf([prompt('p1'), empty]).canContinue(empty)).toBe(false)
-  })
-
-  it('does not offer continue for a plain answer or a reply that is not the last', () => {
+  it('offers regenerate and not continue for a reply that finished normally', () => {
     const plain = reply('r1')
-    const interrupted = reply('r1', { interrupted: true })
+    const capabilities = capabilitiesOf([prompt('p1'), plain])
 
-    expect(capabilitiesOf([prompt('p1'), plain]).canContinue(plain)).toBe(false)
-    expect(capabilitiesOf([prompt('p1'), interrupted, prompt('p2')]).canContinue(interrupted)).toBe(
-      false,
-    )
+    expect(capabilities.canRegenerate(plain)).toBe(true)
+    expect(capabilities.canContinue(plain)).toBe(false)
+  })
+
+  it('offers neither for a reply that is not the last or while the chat is read-only', () => {
+    const interrupted = reply('r1', { interrupted: true })
+    const plain = reply('r2')
+    const earlier = capabilitiesOf([prompt('p1'), interrupted, prompt('p2'), plain])
+
+    expect(earlier.canContinue(interrupted)).toBe(false)
+    expect(earlier.canRegenerate(plain)).toBe(true)
+
+    const readOnlyPlain = createMessageCapabilities({
+      items: ref([prompt('p1'), plain]),
+      streaming: ref(false),
+      writable: ref(false),
+      editing: ref(false),
+      followUps: ref(false),
+    })
+    const readOnlyIncomplete = createMessageCapabilities({
+      items: ref([prompt('p1'), interrupted]),
+      streaming: ref(false),
+      writable: ref(false),
+      editing: ref(false),
+      followUps: ref(false),
+    })
+
+    expect(readOnlyPlain.canRegenerate(plain)).toBe(false)
+    expect(readOnlyIncomplete.canContinue(interrupted)).toBe(false)
+  })
+
+  it('offers neither while a reply is still streaming', () => {
+    const plain = reply('r1')
+    const streaming = createMessageCapabilities({
+      items: ref([prompt('p1'), plain]),
+      streaming: ref(true),
+      writable: ref(true),
+      editing: ref(false),
+      followUps: ref(false),
+    })
+    const interrupted = reply('r2', { interrupted: true })
+    const streamingIncomplete = createMessageCapabilities({
+      items: ref([prompt('p1'), interrupted]),
+      streaming: ref(true),
+      writable: ref(true),
+      editing: ref(false),
+      followUps: ref(false),
+    })
+
+    expect(streaming.canRegenerate(plain)).toBe(false)
+    expect(streamingIncomplete.canContinue(interrupted)).toBe(false)
   })
 })

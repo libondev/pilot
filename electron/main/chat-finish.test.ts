@@ -88,6 +88,7 @@ const makeInput = (overrides: Partial<FinishTurnInput> = {}) => {
     signal: run.controller.signal,
     providerId: 'test',
     final: assistant(),
+    finalRecorded: false,
     reply,
     closed: [],
     sent: [],
@@ -147,6 +148,17 @@ describe('finishing a turn', () => {
       expect.objectContaining({ outcome: 'error', error: 'rate limited' }),
     )
     expect(settle).toHaveBeenCalledWith(session, input.run, 'error', undefined)
+  })
+
+  it('marks a reply cut at the output token limit as truncated', async () => {
+    const { input } = makeInput({ final: assistant({ stopReason: 'length' }) })
+
+    const result = await finishTurn(input)
+
+    expect(result.outcome).toBe('done')
+    expect(mocks.finishRun).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'done', truncated: true }),
+    )
   })
 
   it('turns a failed reply write into chat.replyNotSaved and reports it to settle', async () => {
