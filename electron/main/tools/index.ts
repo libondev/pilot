@@ -8,6 +8,7 @@ import { ipcMain } from 'electron'
 import { narrowToolMode } from '../../../shared/agents/profile.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
+import { delegateName, subagentName } from '../../../shared/tools/delegate.js'
 import {
   defaultToolMode,
   isMcpToolPattern,
@@ -98,6 +99,17 @@ export const agentToolSnapshot = (profile: AgentProfile): AgentToolSnapshot => {
     }
 
     modes[name] ??= narrowToolMode(toggles[name] ?? defaultToolMode, profile.tools[name])
+  }
+
+  // Enabling `delegate` brings its companion `subagent` control tool unless explicitly configured.
+  const delegateMode = modes[delegateName]
+
+  if (delegateMode && delegateMode !== 'off' && profile.tools[subagentName] === undefined) {
+    modes[subagentName] = delegateMode
+
+    if (!allow.includes(subagentName)) {
+      allow.push(subagentName)
+    }
   }
 
   return { modes, allow }

@@ -51,7 +51,7 @@ type SharedBoardRouterDeps = {
     roots: readonly NamedRoot[],
     squadId: string | null | undefined,
   ) => Promise<ResolvedSquadContext>
-  enqueue: (sessionId: string, prompt: string) => Promise<void>
+  enqueue: (sessionId: string, prompt: string, display: string) => Promise<void>
   spawnMember: (input: {
     rootSession: ChatSession
     roots: readonly NamedRoot[]
@@ -74,6 +74,13 @@ const escapeXmlAttr = (value: string): string =>
 // Escape closing delimiter tags so board text cannot break out of the wake wrapper.
 const escapeWakeBody = (value: string): string =>
   value.replace(/<\/(shared-mention|system-reminder)(\b[^>]*)>/gi, '&lt;/$1$2&gt;')
+
+const buildWakeDisplay = (entry: SharedBoardEntry): string => {
+  const author = entry.authorName || 'Teammate'
+  const preview = entry.body.replace(/\s+/g, ' ').trim().slice(0, 160)
+
+  return preview ? `[@${author} #${entry.seq}] ${preview}` : `[@${author} #${entry.seq}]`
+}
 
 const buildWakePrompt = (entry: SharedBoardEntry, remaining: number): string => {
   const author = escapeXmlAttr(entry.authorName || 'Teammate')
@@ -229,8 +236,13 @@ export const createSharedBoardRouter = (deps: SharedBoardRouterDeps) => {
     }
 
     const peerCommunication = squadContext.squad?.peerCommunication ?? true
+    const runnableMentions =
+      !peerCommunication && !isLeaderAuthor
+        ? mentions.filter((target) => target === leaderMentionTarget)
+        : mentions
+    const peerDisabled = runnableMentions.length < mentions.length
 
-    if (!peerCommunication && !isLeaderAuthor) {
+    if (!runnableMentions.length) {
       return {
         entry,
         woken: [],
@@ -239,7 +251,7 @@ export const createSharedBoardRouter = (deps: SharedBoardRouterDeps) => {
         ignoredMentions,
         availableTargets,
         truncated,
-        peerDisabled: true,
+        peerDisabled,
       }
     }
 
@@ -247,8 +259,9 @@ export const createSharedBoardRouter = (deps: SharedBoardRouterDeps) => {
     const woken: string[] = []
     const skippedBudget: string[] = []
     const failed: SharedBoardWakeFailure[] = []
+    const wakeDisplay = buildWakeDisplay(entry)
 
-    for (const target of mentions) {
+    for (const target of runnableMentions) {
       const used = wakeupsUsedOf(rootSession.id)
 
       if (used >= maxWakeups) {
@@ -262,7 +275,7 @@ export const createSharedBoardRouter = (deps: SharedBoardRouterDeps) => {
 
       try {
         if (target === leaderMentionTarget) {
-          await deps.enqueue(rootSession.id, wakePrompt)
+          await deps.enqueue(rootSession.id, wakePrompt, wakeDisplay)
           woken.push(leaderMentionTarget)
           continue
         }
@@ -270,7 +283,7 @@ export const createSharedBoardRouter = (deps: SharedBoardRouterDeps) => {
         const existing = pickMemberSession(rootSession.id, target)
 
         if (existing) {
-          await deps.enqueue(existing.id, wakePrompt)
+          await deps.enqueue(existing.id, wakePrompt, wakeDisplay)
           woken.push(target)
           continue
         }
@@ -308,7 +321,7 @@ export const createSharedBoardRouter = (deps: SharedBoardRouterDeps) => {
       ignoredMentions,
       availableTargets,
       truncated,
-      peerDisabled: false,
+      peerDisabled,
     }
   }
 

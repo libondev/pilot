@@ -83,7 +83,7 @@ Use this reference before creating or repairing a customization. Copy a working 
 
 ## Tool names
 
-Read `electron/main/tools/registry.ts` for the live list. The stable built-ins are `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `web_fetch`, `web_search`, `web_browser`, `ask_user`, `todo_list`, `pilot_config`, `pilot_ui`, `codemode`, `explore`, `worker`, `advisor` and `generate_image`. `tool_search` exists when some tools are lazy. An MCP tool is `mcp__<server>__<tool>`.
+Read `electron/main/tools/registry.ts` for the live list. The stable built-ins are `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `background`, `web_fetch`, `web_search`, `web_browser`, `ask_user`, `todo_list`, `pilot_config`, `pilot_ui`, `codemode`, `delegate`, `subagent`, `shared_note`, `shared_board`, `advisor`, `read_session`, `generate_image` and `decision`. `tool_search` exists when some tools are lazy. An MCP tool is `mcp__<server>__<tool>`.
 
 ## Before finishing
 

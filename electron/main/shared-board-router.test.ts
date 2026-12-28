@@ -144,6 +144,7 @@ describe('shared-board-router', () => {
     expect(enqueue).toHaveBeenCalledWith(
       'child-explore',
       expect.stringContaining('<shared-mention'),
+      expect.stringContaining('[@Leader #1]'),
     )
     expect(spawnMember).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -203,7 +204,7 @@ describe('shared-board-router', () => {
     expect(router.wakeupsUsedOf(root.id)).toBe(1)
   })
 
-  it('blocks child-to-peer wakeups when peerCommunication is false but allows leader', async () => {
+  it('blocks child-to-peer wakeups when peerCommunication is false while keeping @leader and leader wakeups', async () => {
     const root = createRoot()
     const enqueue = vi.fn(async () => undefined)
     const spawnMember = vi.fn(async () => undefined)
@@ -228,6 +229,24 @@ describe('shared-board-router', () => {
 
     expect(peer.peerDisabled).toBe(true)
     expect(peer.woken).toEqual([])
+    expect(spawnMember).not.toHaveBeenCalled()
+
+    const toLeader = await router.post({
+      rootSessionId: root.id,
+      authorSessionId: 'child-explore',
+      authorAgentId: 'explore',
+      authorName: 'Explore',
+      kind: 'update',
+      body: '@leader and @worker need attention.',
+    })
+
+    expect(toLeader.peerDisabled).toBe(true)
+    expect(toLeader.woken).toEqual(['leader'])
+    expect(enqueue).toHaveBeenCalledWith(
+      root.id,
+      expect.stringContaining('<shared-mention'),
+      expect.stringContaining('[@Explore #2]'),
+    )
     expect(spawnMember).not.toHaveBeenCalled()
 
     const leaderPost = await router.post({
@@ -395,7 +414,7 @@ describe('shared-board-router', () => {
 
   it('escapes XML wrapper boundaries and caps wake prompt body length', async () => {
     const root = createRoot()
-    const enqueue = vi.fn<(_sessionId: string, _prompt: string) => Promise<void>>(
+    const enqueue = vi.fn<(_sessionId: string, _prompt: string, _display: string) => Promise<void>>(
       async () => undefined,
     )
     const router = createSharedBoardRouter({

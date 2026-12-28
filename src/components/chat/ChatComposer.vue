@@ -141,7 +141,10 @@ const showConversationBrowser = () => {
 }
 
 const showSubagentsButton = computed(
-  () => !embedded.value && !chatDraft.value && subagents.value.length > 0,
+  () =>
+    !embedded.value &&
+    !chatDraft.value &&
+    (Boolean(activeChat.value?.session.squadId) || subagents.value.length > 0),
 )
 
 const subagentLabel = computed(() => activeChat.value?.session.subagentName ?? '')
@@ -150,17 +153,17 @@ const openSubagents = () => {
   const current = activeChat.value
 
   if (current) {
+    const waitingChild = subagents.value.find((item) => item.waiting)
+
     panel.open({
       kind: 'subagents',
       sessionId: current.session.id,
       shared: true,
       title: current.session.squadId ? t('rightPanel.squad.title') : undefined,
+      ...(waitingChild ? { childId: waitingChild.id } : {}),
     })
   }
 }
-
-// A subagent held for an answer is only reachable through this button
-const subagentWaiting = computed(() => subagents.value.some((item) => item.waiting))
 
 const pendingModel = shallowRef<ChatModelRef | null>(null)
 
@@ -459,7 +462,17 @@ const mentionWorkspaces = computed<SettingsWorkspace[]>(() => {
   const roots = containerRoots.value
 
   return container && roots.length
-    ? [{ id: container.id, name: container.name, roots: roots.map((root) => root.path) }]
+    ? [
+        {
+          id: container.id,
+          name: container.name,
+          roots: roots.map((root) => root.path),
+          locations: roots.map((root) => ({
+            connectionId: root.connectionId,
+            path: root.path,
+          })),
+        },
+      ]
     : []
 })
 
@@ -502,21 +515,27 @@ const canMentionAgents = computed(() => {
     return false
   }
 
-  const globalMode = appSettings.value.toolToggles.delegate ?? 'always'
-
-  if (globalMode === 'off') {
-    return false
-  }
-
   const row = currentAgentRow.value
 
+  if (activeChat.value?.session.squadId && currentSquad.value) {
+    return row?.profile.tools.delegate !== 'off'
+  }
+
+  const globalMode = appSettings.value.toolToggles.delegate ?? 'always'
+
   if (!row) {
-    return true
+    return globalMode !== 'off'
   }
 
   const agentMode = row.profile.tools.delegate
 
-  return agentMode !== undefined && (agentMode === 'inherit' ? globalMode : agentMode) !== 'off'
+  if (agentMode === undefined) {
+    return false
+  }
+
+  const effective = agentMode === 'inherit' ? globalMode : agentMode
+
+  return effective !== 'off'
 })
 
 const rootLocations = computed(() =>
@@ -1443,7 +1462,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         <template #empty>{{ t('chat.mention.noMatch') }}</template>
 
         <template #prefix="{ data, trigger }">
-          <component :is="mentionIconOf(data?.kind, trigger)" class="size-em -mbs-px" />
+          <component :is="mentionIconOf(data?.kind, trigger)" class="size-em mbs-px" />
         </template>
       </PMention>
 
@@ -1494,9 +1513,8 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
           <PButton
             v-if="showSubagentsButton"
-            :icon-only="subagentActiveCount === 0"
+            icon-only
             variant="ghost"
-            class="gap-1.5"
             data-press-ok
             :aria-label="
               activeChat?.session.squadId
@@ -1510,19 +1528,16 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
             "
             @click="openSubagents"
           >
-            <ITablerUsersGroup v-if="activeChat?.session.squadId" class="size-em shrink-0" />
-            <ITablerRobot v-else class="size-em shrink-0" />
-            <span
-              v-if="subagentActiveCount > 0"
-              class="inline-flex items-center gap-1 tabular-nums text-xs font-medium text-foreground-secondary"
-            >
-              <span
-                aria-hidden="true"
-                class="size-1.5 shrink-0 rounded-full"
-                :class="subagentWaiting ? 'bg-amber-700' : 'bg-green-700 animate-pulse'"
-              />
-              {{ subagentActiveCount }}
-            </span>
+            <ITablerUsersGroup
+              v-if="activeChat?.session.squadId"
+              class="size-em shrink-0"
+              :class="subagentActiveCount > 0 ? 'text-blue-900' : undefined"
+            />
+            <ITablerRobot
+              v-else
+              class="size-em shrink-0"
+              :class="subagentActiveCount > 0 ? 'text-blue-900' : undefined"
+            />
           </PButton>
         </div>
 

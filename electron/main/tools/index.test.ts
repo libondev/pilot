@@ -31,7 +31,7 @@ vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 vi.mock('../settings-store.js', () => ({ currentSettings: () => ({}) }))
 vi.mock('./registry.js', () => ({ toolModules: () => modules }))
 
-const { resolveTools, toolReplayOf } = await import('./index.js')
+const { agentToolSnapshot, resolveTools, toolReplayOf } = await import('./index.js')
 
 const host = {
   cwd: 'E:/tmp',
@@ -225,5 +225,30 @@ describe('toolReplayOf', () => {
     expect(toolReplayOf('tool_search')).toBe('safe')
     expect(toolReplayOf('mcp_paint')).toBe('unsafe')
     expect(toolReplayOf('unknown_tool')).toBe('unsafe')
+  })
+})
+
+describe('agentToolSnapshot', () => {
+  it('enables companion subagent with the same mode when delegate is enabled', () => {
+    const snapshot = agentToolSnapshot({
+      tools: { delegate: 'lazy' },
+      skillScope: 'inherit',
+      skillNames: [],
+      instructionScope: 'inherit',
+    })
+
+    expect(snapshot.modes.delegate).toBe('lazy')
+    expect(snapshot.modes.subagent).toBe('lazy')
+    expect(snapshot.allow).toContain('subagent')
+
+    const explicitOff = agentToolSnapshot({
+      tools: { delegate: 'always', subagent: 'off' },
+      skillScope: 'inherit',
+      skillNames: [],
+      instructionScope: 'inherit',
+    })
+
+    expect(explicitOff.modes.delegate).toBe('always')
+    expect(explicitOff.modes.subagent).toBe('off')
   })
 })

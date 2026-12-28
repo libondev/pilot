@@ -10,6 +10,8 @@ export type PromptInputDigests = {
   toolGuidelines: string
   deferredTools: string
   unavailableTools: string
+  delegation: string
+  subagentContext: string
 }
 
 export type PromptState = {
@@ -29,8 +31,17 @@ const digestsOf = (raw: string): PromptInputDigests | undefined => {
       return undefined
     }
 
-    const { custom, agent, instructions, skills, toolGuidelines, deferredTools, unavailableTools } =
-      parsed
+    const {
+      custom,
+      agent,
+      instructions,
+      skills,
+      toolGuidelines,
+      deferredTools,
+      unavailableTools,
+      delegation,
+      subagentContext,
+    } = parsed
 
     if (
       typeof custom !== 'string' ||
@@ -39,12 +50,24 @@ const digestsOf = (raw: string): PromptInputDigests | undefined => {
       typeof skills !== 'string' ||
       typeof toolGuidelines !== 'string' ||
       typeof deferredTools !== 'string' ||
-      typeof unavailableTools !== 'string'
+      typeof unavailableTools !== 'string' ||
+      typeof delegation !== 'string' ||
+      typeof subagentContext !== 'string'
     ) {
       return undefined
     }
 
-    return { custom, agent, instructions, skills, toolGuidelines, deferredTools, unavailableTools }
+    return {
+      custom,
+      agent,
+      instructions,
+      skills,
+      toolGuidelines,
+      deferredTools,
+      unavailableTools,
+      delegation,
+      subagentContext,
+    }
   } catch {
     return undefined
   }

@@ -4,7 +4,12 @@ import type { SquadRow } from '../../shared/squads/squad.js'
 import type { AgentToolSnapshot } from '../../shared/tools/tool-catalog.js'
 import { listLatestSharedBoard, listSharedNotes } from '../../shared/chat/shared-store.js'
 import { squadDelegateMembers } from '../../shared/squads/squad.js'
-import { sharedBoardName, sharedNoteName } from '../../shared/tools/delegate.js'
+import {
+  delegateName,
+  sharedBoardName,
+  sharedNoteName,
+  subagentName,
+} from '../../shared/tools/delegate.js'
 import { agentsForRoots } from './agents.js'
 import { squadFor } from './squads.js'
 
@@ -118,6 +123,7 @@ export const buildSharedBrief = (rootSessionId: string): string => {
 export const withSharedTools = (
   snapshot: AgentToolSnapshot,
   shared: boolean,
+  options?: { squadLeader?: boolean; delegateExplicitlyOff?: boolean },
 ): AgentToolSnapshot => {
   const modes = { ...snapshot.modes }
   const allow = snapshot.allow === null ? null : [...snapshot.allow]
@@ -138,6 +144,29 @@ export const withSharedTools = (
   } else {
     modes[sharedNoteName] = 'off'
     modes[sharedBoardName] = 'off'
+  }
+
+  if (options?.squadLeader) {
+    const explicitlyDisabled =
+      options.delegateExplicitlyOff ??
+      (snapshot.allow !== null &&
+        snapshot.allow.includes(delegateName) &&
+        snapshot.modes[delegateName] === 'off')
+
+    if (!explicitlyDisabled) {
+      modes[delegateName] = 'always'
+      modes[subagentName] = 'always'
+
+      if (allow !== null) {
+        if (!allow.includes(delegateName)) {
+          allow.push(delegateName)
+        }
+
+        if (!allow.includes(subagentName)) {
+          allow.push(subagentName)
+        }
+      }
+    }
   }
 
   return { modes, allow }

@@ -13,6 +13,7 @@ import {
   squadDelegateMembers,
   squadMaxWakeupsBounds,
 } from '../../../shared/squads/squad.js'
+import { delegateName } from '../../../shared/tools/delegate.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { isBuiltinAgentEnabled } from '../../composables/settings/builtin-resource-toggles.js'
@@ -41,7 +42,9 @@ const { nameOf: agentNameOf, descriptionOf: agentDescriptionOf } = useAgentCopy(
 
 const isNew = computed(() => !props.squad)
 const writable = computed(() => props.squad?.writable !== false)
-const deletable = computed(() => props.squad?.source === 'global' && props.squad.writable)
+const deletable = computed(
+  () => props.squad?.source !== 'builtin' && props.squad?.writable === true,
+)
 const {
   scope,
   workspaceId,
@@ -57,14 +60,30 @@ const saving = shallowRef(false)
 const memberToAdd = shallowRef('')
 const editingRoleId = shallowRef<string | null>(null)
 
-const { rows: agentRows } = useAgents(
-  computed(() => props.workspaces),
-  open,
-)
+const effectiveWorkspaces = computed<SettingsWorkspace[]>(() => {
+  if (isNew.value) {
+    return scope.value === 'workspace' && targetWorkspace.value ? [targetWorkspace.value] : []
+  }
+
+  const targetId = props.squad?.workspace?.id
+  const match = targetId ? props.workspaces.find((entry) => entry.id === targetId) : undefined
+
+  return match ? [match] : []
+})
+
+const { rows: agentRows, loading: agentsLoading } = useAgents(effectiveWorkspaces, open)
 const validAgents = computed<AgentRow[]>(() =>
   agentRows.value.filter((row) => !row.error && !row.shadowedBy),
 )
 const activeAgents = computed<AgentRow[]>(() => validAgents.value.filter(isBuiltinAgentEnabled))
+const selectedLeader = computed(() => {
+  const leaderId = draft.value?.leaderId
+
+  return leaderId ? (validAgents.value.find((row) => row.id === leaderId) ?? null) : null
+})
+const leaderDelegateDisabled = computed(
+  () => selectedLeader.value?.profile.tools[delegateName] === 'off',
+)
 const title = computed(() => {
   if (isNew.value) {
     return t('settings.squads.addTitle')
@@ -236,6 +255,23 @@ const setMaxWakeups = (value: unknown) => {
   update({ maxWakeups: clampSquadMaxWakeups(parsed) })
 }
 
+watch([scope, workspaceId, validAgents], () => {
+  const current = draft.value
+
+  if (!isNew.value || agentsLoading.value || !current) {
+    return
+  }
+
+  const allowedIds = new Set(validAgents.value.map((row) => row.id))
+  const nextLeaderId =
+    current.leaderId && allowedIds.has(current.leaderId) ? current.leaderId : null
+  const nextMembers = current.members.filter((member) => allowedIds.has(member.agentId))
+
+  if (nextLeaderId !== current.leaderId || nextMembers.length !== current.members.length) {
+    update({ leaderId: nextLeaderId, members: nextMembers })
+  }
+})
+
 watch(memberToAdd, (id) => {
   const current = draft.value
 
@@ -283,16 +319,6 @@ const removeMember = (index: number) => {
 
   update({ members: current.members.filter((_member, idx) => idx !== index) })
 }
-
-const wakeupsSummary = computed(() => {
-  const current = draft.value
-
-  if (!current || !current.peerCommunication) {
-    return t('settings.squads.wakeups.summaryOff')
-  }
-
-  return t('settings.squads.wakeups.summaryOn', { count: current.maxWakeups })
-})
 
 const commit = async () => {
   const current = draft.value
@@ -379,7 +405,7 @@ const remove = async () => {
         </div>
       </div>
 
-      <PAlert v-if="workspaceMissing" :text="t('settings.agents.target.workspaceMissing')" />
+      <PAlert v-if="workspaceMissing" :text="t('settings.squads.target.workspaceMissing')" />
 
       <div class="grid gap-3 sm:grid-cols-2">
         <PFormItem label-class="text-xs font-medium">
@@ -423,6 +449,13 @@ const remove = async () => {
           />
         </PFormItem>
       </div>
+
+      <PAlert
+        v-if="leaderDelegateDisabled && selectedLeader"
+        size="sm"
+        variant="warning"
+        :text="t('settings.squads.leader.delegateDisabled', { name: agentNameOf(selectedLeader) })"
+      />
 
       <div v-if="draft.members.length" class="divide-y rounded-lg border bg-background-100">
         <SettingRow
@@ -497,51 +530,38 @@ const remove = async () => {
           :rows="5"
           :max-length="20000"
           trim-overflow
-          show-word-limit
           :placeholder="t('settings.squads.prompt.placeholder')"
           @update:model-value="setText('prompt', $event)"
         />
       </PFormItem>
 
-      <PDisclosure :expand="false" content-class="p-0">
-        <template #header>
-          <span class="flex min-w-0 flex-1 items-center gap-2">
-            <span class="text-xs font-medium">{{ t('settings.squads.wakeups.label') }}</span>
-            <span class="ms-auto me-1 text-xs font-normal text-foreground-secondary">
-              {{ wakeupsSummary }}
-            </span>
-          </span>
-        </template>
+      <div class="divide-y rounded-lg border bg-background-100">
+        <SettingRow
+          :label="t('settings.squads.peerCommunication.label')"
+          :description="t('settings.squads.peerCommunication.hint')"
+        >
+          <PSwitch
+            :disabled="!writable"
+            :model-value="draft.peerCommunication"
+            @update:model-value="setPeerCommunication"
+          />
+        </SettingRow>
 
-        <div class="divide-y">
-          <SettingRow
-            :label="t('settings.squads.peerCommunication.label')"
-            :description="t('settings.squads.peerCommunication.hint')"
-          >
-            <PSwitch
-              :disabled="!writable"
-              :model-value="draft.peerCommunication"
-              @update:model-value="setPeerCommunication"
-            />
-          </SettingRow>
-
-          <SettingRow
-            v-if="draft.peerCommunication"
-            :label="t('settings.squads.maxWakeups.label')"
-            :description="t('settings.squads.maxWakeups.hint')"
-          >
-            <PInputNumber
-              class="w-24"
-              input-mode="numeric"
-              :disabled="!writable"
-              :model-value="draft.maxWakeups"
-              :min="squadMaxWakeupsBounds.min"
-              :max="squadMaxWakeupsBounds.max"
-              @update:model-value="setMaxWakeups"
-            />
-          </SettingRow>
-        </div>
-      </PDisclosure>
+        <SettingRow
+          :label="t('settings.squads.maxWakeups.label')"
+          :description="t('settings.squads.maxWakeups.hint')"
+        >
+          <PInputNumber
+            class="w-24"
+            input-mode="numeric"
+            :disabled="!writable"
+            :model-value="draft.maxWakeups"
+            :min="squadMaxWakeupsBounds.min"
+            :max="squadMaxWakeupsBounds.max"
+            @update:model-value="setMaxWakeups"
+          />
+        </SettingRow>
+      </div>
     </PForm>
 
     <template #footer>

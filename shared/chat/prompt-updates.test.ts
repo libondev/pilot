@@ -46,6 +46,8 @@ it('round trips the baseline and the current update', () => {
     toolGuidelines: 't1',
     deferredTools: 'd1',
     unavailableTools: 'u1',
+    delegation: 'del1',
+    subagentContext: 'sub1',
   }
 
   expect(readPromptState(id)).toBeUndefined()
@@ -77,6 +79,8 @@ it('drops the state with its session', () => {
       toolGuidelines: '',
       deferredTools: '',
       unavailableTools: '',
+      delegation: '',
+      subagentContext: '',
     },
     'update',
   )

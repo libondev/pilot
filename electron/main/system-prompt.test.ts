@@ -309,4 +309,48 @@ describe('prompt updates', () => {
     expect(text).toContain('do not duplicate your final conclusion')
     expect(text).toContain('`@leader`')
   })
+
+  it('emits context updates when delegation or subagent-context changes', () => {
+    const base = sections({
+      delegation: {
+        shared: true,
+        squadName: 'Dev Team',
+        peerCommunication: true,
+        roster: [{ id: 'explore', name: 'Explore', role: 'Search' }],
+      },
+      subagentContext: {
+        agentName: 'Explore',
+        shared: true,
+        peerCommunication: true,
+        teammates: [],
+      },
+    })
+    const updated = sections({
+      delegation: {
+        shared: true,
+        squadName: 'Dev Team',
+        peerCommunication: false,
+        roster: [
+          { id: 'explore', name: 'Explore', role: 'Search' },
+          { id: 'worker', name: 'Worker', role: 'Edit' },
+        ],
+      },
+      subagentContext: {
+        agentName: 'Explore',
+        shared: true,
+        peerCommunication: false,
+        teammates: [{ id: 'worker', name: 'Worker', role: 'Edit' }],
+      },
+    })
+    const update = buildPromptUpdate({
+      baseline: promptInputDigests(base),
+      current: promptInputDigests(updated),
+      sections: updated,
+    })
+
+    expect(update).toContain('<delegation>')
+    expect(update).toContain('worker')
+    expect(update).toContain('<subagent-context>')
+    expect(update).toContain('Member-to-member `@mention` wakeups are disabled')
+  })
 })

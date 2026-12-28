@@ -44,7 +44,8 @@ vi.mock('./squads.js', () => ({
       : null,
 }))
 
-const { appendRosterAgents, resolveSquadContext } = await import('./squad-runtime.js')
+const { appendRosterAgents, resolveSquadContext, withSharedTools } =
+  await import('./squad-runtime.js')
 
 describe('resolveSquadContext', () => {
   it('has no roster without a squad instead of injecting explore', async () => {
@@ -92,5 +93,39 @@ describe('appendRosterAgents', () => {
       squadRoleByAgentId: new Map(),
     })
     expect(plain[0]?.role).toBe('Write docs')
+  })
+})
+
+describe('withSharedTools', () => {
+  it('ensures delegate and subagent for squad leaders unless delegate is explicitly off', () => {
+    const ensured = withSharedTools({ modes: { read: 'always' }, allow: ['read'] }, true, {
+      squadLeader: true,
+    })
+
+    expect(ensured.modes.shared_note).toBe('always')
+    expect(ensured.modes.shared_board).toBe('always')
+    expect(ensured.modes.delegate).toBe('always')
+    expect(ensured.modes.subagent).toBe('always')
+    expect(ensured.allow).toEqual(
+      expect.arrayContaining(['read', 'shared_note', 'shared_board', 'delegate', 'subagent']),
+    )
+
+    const disabled = withSharedTools(
+      { modes: { read: 'always', delegate: 'off' }, allow: ['read', 'delegate'] },
+      true,
+      { squadLeader: true },
+    )
+
+    expect(disabled.modes.delegate).toBe('off')
+    expect(disabled.modes.subagent).toBeUndefined()
+
+    const inheritedOff = withSharedTools(
+      { modes: { read: 'always', delegate: 'off' }, allow: ['read', 'delegate'] },
+      true,
+      { squadLeader: true, delegateExplicitlyOff: false },
+    )
+
+    expect(inheritedOff.modes.delegate).toBe('always')
+    expect(inheritedOff.modes.subagent).toBe('always')
   })
 })

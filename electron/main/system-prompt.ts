@@ -438,6 +438,10 @@ const subagentContextHint = (context: PromptSubagentContext | null | undefined) 
             : `- \`@${member.id}\` (${member.name})`,
         ),
       )
+    } else {
+      lines.push(
+        'Member-to-member `@mention` wakeups are disabled. Mention `@leader` on `shared_board` when blocked or when concrete coordinator action is required (never reply with bare acknowledgments).',
+      )
     }
   }
 
@@ -517,6 +521,8 @@ export type PromptSections = {
   toolGuidelines: readonly string[]
   deferredTools: Toolset['deferred']
   unavailableTools: readonly string[]
+  delegation?: PromptDelegation | null
+  subagentContext?: PromptSubagentContext | null
 }
 
 const digestOf = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
@@ -530,6 +536,8 @@ export const promptInputDigests = (sections: PromptSections): PromptInputDigests
   toolGuidelines: digestOf(JSON.stringify(sections.toolGuidelines)),
   deferredTools: digestOf(JSON.stringify(sections.deferredTools)),
   unavailableTools: digestOf(JSON.stringify(sections.unavailableTools)),
+  delegation: digestOf(delegationHint(sections.delegation)),
+  subagentContext: digestOf(subagentContextHint(sections.subagentContext)),
 })
 
 const removedHint = (name: string) =>
@@ -572,6 +580,16 @@ export const buildPromptUpdate = (input: {
 
   if (input.baseline.unavailableTools !== input.current.unavailableTools) {
     parts.push(unavailableHint(input.sections.unavailableTools) || removedHint('unavailable-tools'))
+  }
+
+  if (input.baseline.delegation !== input.current.delegation) {
+    parts.push(delegationHint(input.sections.delegation) || removedHint('delegation'))
+  }
+
+  if (input.baseline.subagentContext !== input.current.subagentContext) {
+    parts.push(
+      subagentContextHint(input.sections.subagentContext) || removedHint('subagent-context'),
+    )
   }
 
   if (!parts.length) {
