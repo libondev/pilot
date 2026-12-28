@@ -103,7 +103,7 @@ const remoteEnvironmentName = computed(() => {
 
 const toolHeading = computed(() => {
   const heading = headingOf(props.part)
-  return remoteEnvironmentName.value ? `${heading} · ${remoteEnvironmentName.value}` : heading
+  return remoteEnvironmentName.value ? `${heading}: ${remoteEnvironmentName.value}` : heading
 })
 
 /** A bash card shows its command line instead of the raw JSON arguments. */

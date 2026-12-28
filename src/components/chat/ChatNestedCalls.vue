@@ -35,7 +35,7 @@ const heading = computed(() => {
   const agent = typeof input?.agent === 'string' ? input.agent.trim() : ''
   const target = title || (agent ? `@${agent}` : '')
 
-  return target ? `${base} · ${target}` : base
+  return target ? `${base}: ${target}` : base
 })
 
 const inputOf = computed(() => {
