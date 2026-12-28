@@ -461,6 +461,12 @@ export type ChatPart =
       files: ChatFileChange[]
       [key: string]: unknown
     }
+  | {
+      /** Marks a user-role row created by an internal wakeup (e.g. `@leader` or background subagent completion). */
+      id: string
+      type: 'wakeup'
+      [key: string]: unknown
+    }
 
 export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
 export type ChatPromptPart = Extract<ChatPart, { type: 'prompt' }>
@@ -576,10 +582,20 @@ export type ChatMessage = {
   interrupted?: boolean
   /** The user stopped the run: `content` is what had streamed by then, and may be empty. */
   stopped?: boolean
+  /** The model hit its output token limit mid-reply, so the answer stops unfinished. */
+  truncated?: boolean
   /** From 0; only replies have versions. */
   variantIndex?: number
   variantCount?: number
 }
+
+/** A reply cut short: the user stopped it, it hit the output limit, its process died, or a request failed. */
+export const isIncompleteReply = (reply: {
+  error?: string | null
+  interrupted?: boolean | number
+  stopped?: boolean | number
+  truncated?: boolean | number
+}) => Boolean(reply.error || reply.interrupted || reply.stopped || reply.truncated)
 
 /** One stored message's lightweight history for counts, cost and token-speed charts. */
 export type ChatHistoryEntry = Pick<
@@ -611,7 +627,11 @@ export type ChatMessagePage = {
 export const chatHistoryPageChars = 50_000
 
 /** Raw payload one page may still carry: folded tool output is large in bytes but small on screen. */
-export const chatHistoryPageRawChars = 500_000
+export const chatHistoryPageRawChars = 2_000_000
+
+/** Below both floors a short trailing prompt still pulls the message above it onto the same page. */
+export const chatHistoryPageMinChars = 4_000
+const chatHistoryPageMinRawChars = 64_000
 
 /** A picture part keeps only its id, so its raw size misses the space its thumbnail takes. */
 const imagePartChars = 2048
@@ -664,7 +684,10 @@ export const messageShownSizeOf = (message: ChatMessage) => {
   return size
 }
 
-const messageRawSizeOf = (message: ChatMessage) => 128 + stringSizeOf(message)
+const messageRawSizeOf = (message: ChatMessage) =>
+  128 +
+  (message.parts?.length ? stringSizeOf(message.parts) : message.content.length) +
+  (message.display?.length ?? 0)
 
 /**
  * First index of the newest suffix that fits both budgets; one huge item still fits alone. The raw
@@ -677,6 +700,8 @@ export const pageStartOf = <T>(
   rawSizeOf: (item: T) => number = () => 0,
   rawBudget = chatHistoryPageRawChars,
 ): number => {
+  const minShown = Math.min(chatHistoryPageMinChars, Math.floor(budget / 10))
+  const minRaw = Math.min(chatHistoryPageMinRawChars, Math.floor(rawBudget / 10))
   let start = items.length
   let total = 0
   let raw = 0
@@ -685,8 +710,9 @@ export const pageStartOf = <T>(
     const item = items[start - 1]!
     const size = sizeOf(item)
     const rawSize = rawSizeOf(item)
+    const hasEnoughOnPage = start < items.length && (total >= minShown || raw >= minRaw)
 
-    if (start < items.length && (total + size > budget || raw + rawSize > rawBudget)) {
+    if (hasEnoughOnPage && (total + size > budget || raw + rawSize > rawBudget)) {
       break
     }
 
@@ -740,6 +766,7 @@ export const messageMetaOf = (
   let imageCount = 0
   let toolCallCount = 0
   let text = ''
+  let wakeup = false
 
   for (const part of parts) {
     if (part.type === 'text') {
@@ -758,6 +785,8 @@ export const messageMetaOf = (
       shownLen += sessionRefPartChars
     } else if (part.type === 'agent-ref') {
       shownLen += agentRefPartChars
+    } else if (part.type === 'wakeup') {
+      wakeup = true
     } else if (part.type === 'prompt') {
       shownLen += part.text.length + (part.display?.length ?? 0)
       shownLen += (part.images?.length ?? 0) * imagePartChars
@@ -770,7 +799,7 @@ export const messageMetaOf = (
 
   return {
     shownLen,
-    tocPreview: role === 'user' ? truncateOutlineText(display ?? text) : null,
+    tocPreview: role === 'user' && !wakeup ? truncateOutlineText(display ?? text) : null,
     imageCount,
     toolCallCount,
   }
@@ -846,7 +875,7 @@ export const historyEntryOf = (message: ChatMessage): ChatHistoryEntry => {
     ...(model ? { model } : {}),
     ...(usage ? { usage } : {}),
     ...(typeof ttftMs === 'number' ? { ttftMs } : {}),
-    ...(role === 'user' ? { prompt: outlinePromptOf(message) } : {}),
+    ...(role === 'user' && !isWakeupMessage(message) ? { prompt: outlinePromptOf(message) } : {}),
   }
 }
 
@@ -1264,6 +1293,8 @@ export type ChatQueuedPrompt = {
   /** Present when the prompt mentions agents. */
   agentRefCount?: number
   mode: ChatQueuePromptMode
+  /** True when queued by an internal wakeup rather than typed by the user. */
+  internal?: boolean
 }
 
 /** A queued prompt taken back for editing: the pictures come with it, which the state does not carry. */
@@ -1367,7 +1398,6 @@ export type ChatRollbackPreview = {
 }
 
 export type ChatRollbackOutcome = {
-  state: ChatSessionState
   restored: number
   deleted: number
   /** Files the restore could not touch, with the reason shown to the user. */
@@ -1733,10 +1763,16 @@ const parseChatPart = (value: unknown): ChatPart | undefined => {
         ? (value as ChatPart)
         : undefined
 
+    case 'wakeup':
+      return value as ChatPart
+
     default:
       return undefined
   }
 }
+
+export const isWakeupMessage = (message: Pick<ChatMessage, 'parts'>): boolean =>
+  Boolean(message.parts?.some((part) => part.type === 'wakeup'))
 
 export const parseChatParts = (value: unknown): ChatPart[] | undefined => {
   if (typeof value !== 'string' || !value) {

@@ -45,6 +45,7 @@ export type QueuedPrompt = {
   sessionRefs?: readonly ChatSessionRef[]
   agentRefs?: readonly ChatAgentRef[]
   mode?: ChatQueuePromptMode
+  internal?: boolean
 }
 
 type PromptRow = {
@@ -54,6 +55,7 @@ type PromptRow = {
   session_refs: string | null
   agent_refs: string | null
   mode: string | null
+  internal: number | null
 }
 
 const modeOf = (raw: string | null | undefined): ChatQueuePromptMode =>
@@ -66,7 +68,7 @@ type ImageRow = {
   bytes: Uint8Array
 }
 
-const promptColumns = 'id, text, display, session_refs, agent_refs, mode'
+const promptColumns = 'id, text, display, session_refs, agent_refs, mode, internal'
 
 const parseSessionRefs = (raw: string | null): ChatSessionRef[] => {
   if (!raw) {
@@ -189,6 +191,7 @@ const queueOf = (sessionId: string): QueuedPrompt[] => {
       ...(sessionRefs.length ? { sessionRefs } : {}),
       ...(agentRefs.length ? { agentRefs } : {}),
       mode: modeOf(prompt.mode),
+      ...(prompt.internal === 1 ? { internal: true } : {}),
     }
   })
 }
@@ -205,7 +208,7 @@ const write = (sessionId: string, queue: readonly QueuedPrompt[]) => {
     db.prepare('delete from queued_prompts where session_id = ?').run(sessionId)
 
     const insertPrompt = db.prepare(
-      'insert into queued_prompts (session_id, id, position, text, display, session_refs, agent_refs, mode) values (?, ?, ?, ?, ?, ?, ?, ?)',
+      'insert into queued_prompts (session_id, id, position, text, display, session_refs, agent_refs, mode, internal) values (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     )
     const insertImage = db.prepare(
       `insert into queued_prompt_images (session_id, prompt_id, position, mime_type, name, bytes)
@@ -222,6 +225,7 @@ const write = (sessionId: string, queue: readonly QueuedPrompt[]) => {
         prompt.sessionRefs?.length ? JSON.stringify(prompt.sessionRefs) : null,
         prompt.agentRefs?.length ? JSON.stringify(prompt.agentRefs) : null,
         modeOf(prompt.mode),
+        prompt.internal ? 1 : 0,
       )
 
       prompt.images.forEach((image, index) => {
@@ -242,7 +246,7 @@ const write = (sessionId: string, queue: readonly QueuedPrompt[]) => {
 export const queuedPromptsOf = (sessionId: string): readonly ChatQueuedPrompt[] => {
   const rows = chatDatabase()
     .prepare(
-      `select id, text, display, session_refs, agent_refs, mode,
+      `select id, text, display, session_refs, agent_refs, mode, internal,
               (select count(*) from queued_prompt_images i
                where i.session_id = p.session_id and i.prompt_id = p.id) as imageCount
          from queued_prompts p where session_id = ? order by position`,
@@ -259,6 +263,7 @@ export const queuedPromptsOf = (sessionId: string): readonly ChatQueuedPrompt[] 
       ...(prompt.display ? { display: prompt.display } : {}),
       imageCount: prompt.imageCount,
       mode: modeOf(prompt.mode),
+      ...(prompt.internal === 1 ? { internal: true } : {}),
       ...(sessionRefCount > 0 ? { sessionRefCount } : {}),
       ...(agentRefCount > 0 ? { agentRefCount } : {}),
     }
@@ -337,6 +342,10 @@ export const shiftQueuedPrompts = (
 
     for (const ref of entry.agentRefs ?? []) {
       nextAgentRefs.add(ref.agentId)
+    }
+
+    if (taken.length > 0 && Boolean(entry.internal) !== Boolean(taken[0]?.internal)) {
+      break
     }
 
     if (

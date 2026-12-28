@@ -284,6 +284,7 @@ watch(
                 </PButton>
 
                 <PButton
+                  v-if="!item.internal"
                   icon-only
                   size="xxs"
                   variant="ghost"

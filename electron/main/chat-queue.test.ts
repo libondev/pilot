@@ -96,6 +96,23 @@ describe('chat queue', () => {
     expect(shiftQueuedPrompts(sessionId, 'one')[0]).toMatchObject({ id: 'a', mode: 'steer' })
   })
 
+  it('never merges internal wakeup prompts with user prompts in all mode', () => {
+    enqueuePrompt(sessionId, prompt('user-1'))
+    enqueuePrompt(sessionId, { ...prompt('wake-1'), internal: true })
+    enqueuePrompt(sessionId, { ...prompt('wake-2'), internal: true })
+
+    expect(queuedPromptsOf(sessionId).map((entry) => Boolean(entry.internal))).toEqual([
+      false,
+      true,
+      true,
+    ])
+    expect(shiftQueuedPrompts(sessionId, 'all').map((entry) => entry.id)).toEqual(['user-1'])
+    expect(shiftQueuedPrompts(sessionId, 'all').map((entry) => entry.id)).toEqual([
+      'wake-1',
+      'wake-2',
+    ])
+  })
+
   it('answers a removed prompt with its pictures and drops an unknown id', () => {
     enqueuePrompt(sessionId, { id: 'a', text: 'look', display: '/look', images: [image] })
 

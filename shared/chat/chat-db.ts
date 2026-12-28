@@ -79,7 +79,7 @@ export const sessionsColumns =
   'id, title, title_auto, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, agent_id, squad_id, todos, system_prompt, prompt_stamp, tool_names, agent_tools, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens, prune_before_seq'
 
 export const messagesColumns =
-  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, response_ms, ttft_ms, finished, variant_index, variant_count, transcript, display'
+  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, response_ms, ttft_ms, finished, variant_index, variant_count, transcript, display, truncated'
 
 const checkpointFilesBody = `
   checkpoint_id text    not null references checkpoints (id) on delete cascade,
@@ -143,6 +143,8 @@ create table if not exists messages (
   interrupted        integer not null default 0,
   -- Set when the user stopped the run: the reply above may be empty, and still has its place here
   stopped            integer not null default 0,
+  -- Set when the model hit its output token limit mid-reply
+  truncated          integer not null default 0,
   input_tokens       integer,
   output_tokens      integer,
   cache_read_tokens  integer,
@@ -289,6 +291,7 @@ create table if not exists queued_prompts (
   agent_refs   text,
   -- 'steer' joins the reply in flight at its next boundary, 'followUp' waits for the run to end
   mode         text    not null default 'followUp',
+  internal     integer not null default 0,
   primary key (session_id, id)
 ) strict;
 
@@ -419,6 +422,10 @@ const ensureQueuedPromptColumns = (db: DatabaseSync) => {
   if (!columns.some((column) => column.name === 'mode')) {
     db.exec("alter table queued_prompts add column mode text not null default 'followUp'")
   }
+
+  if (!columns.some((column) => column.name === 'internal')) {
+    db.exec('alter table queued_prompts add column internal integer not null default 0')
+  }
 }
 
 const ensureSessionSideUsageColumn = (db: DatabaseSync) => {
@@ -481,6 +488,7 @@ const ensureMessageMetaColumns = (db: DatabaseSync) => {
     ['toc_preview', 'text'],
     ['image_count', 'integer'],
     ['tool_call_count', 'integer'],
+    ['truncated', 'integer not null default 0'],
   ] as const) {
     if (!names.has(name)) {
       db.exec(`alter table messages add column ${name} ${type}`)
@@ -589,7 +597,7 @@ class CachedDatabase extends DatabaseSync {
   }
 }
 
-const CURRENT_SCHEMA_VERSION = 4
+const CURRENT_SCHEMA_VERSION = 6
 
 const connect = (file: string) => {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })

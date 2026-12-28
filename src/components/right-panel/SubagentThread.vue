@@ -10,7 +10,14 @@ import { computed, watch } from 'vue'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPlayerPlay from '~icons/tabler/player-play'
 import ITablerX from '~icons/tabler/x'
-import { agentRefsOf, imagesOf, promptTextOf, sessionRefsOf } from '../../../shared/chat/chat.js'
+import {
+  agentRefsOf,
+  imagesOf,
+  isIncompleteReply,
+  isWakeupMessage,
+  promptTextOf,
+  sessionRefsOf,
+} from '../../../shared/chat/chat.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
 import { provideChatTranscript } from '../../contexts/chat-transcript.js'
 import { errorText } from '../../i18n/errors.js'
@@ -19,6 +26,7 @@ import ChatPromptBubble from '../chat/ChatPromptBubble.vue'
 import ChatPromptMessage from '../chat/ChatPromptMessage.vue'
 import ChatReplyBubble from '../chat/ChatReplyBubble.vue'
 import ChatRunPanels from '../chat/ChatRunPanels.vue'
+import ChatWakeupRow from '../chat/ChatWakeupRow.vue'
 import { splitReplySegments } from '../chat/part-rules.js'
 
 /** One subagent's conversation: the main chat's transcript and composer on a secondary session. */
@@ -122,7 +130,7 @@ const lastMessage = computed(() => messages.value.at(-1))
 const continuableId = computed(() => {
   const last = lastMessage.value
 
-  return !streaming.value && last?.role === 'assistant' && last.interrupted === true
+  return !streaming.value && last?.role === 'assistant' && isIncompleteReply(last)
     ? last.id
     : undefined
 })
@@ -261,6 +269,12 @@ const send = (
             </ChatReplyBubble>
           </template>
         </template>
+
+        <ChatWakeupRow
+          v-else-if="isWakeupMessage(item)"
+          :message-id="item.id"
+          :text="promptTextOf(item)"
+        />
 
         <ChatPromptBubble
           v-else

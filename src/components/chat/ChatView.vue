@@ -39,6 +39,7 @@ import {
   agentRefsOf,
   defaultChatContainerId,
   imagesOf,
+  isWakeupMessage,
   outputRateOf,
   promptTextOf,
   sessionRefsOf,
@@ -73,6 +74,7 @@ import ChatPromptMessage from './ChatPromptMessage.vue'
 import ChatReplyBubble from './ChatReplyBubble.vue'
 import ChatRunPanels from './ChatRunPanels.vue'
 import ChatTocRail from './ChatTocRail.vue'
+import ChatWakeupRow from './ChatWakeupRow.vue'
 
 const ChatFindBar = defineAsyncComponent(() => import('./ChatFindBar.vue'))
 const ChatRollbackDialog = defineAsyncComponent(() => import('./ChatRollbackDialog.vue'))
@@ -521,11 +523,11 @@ const changesSeqOfItem = (item: ChatListItem) =>
 
 const tocEntries = computed<ChatTocEntry[]>(() =>
   (activeChat.value?.session.history.entries ?? []).flatMap((entry) =>
-    entry.role === 'user'
+    entry.role === 'user' && entry.prompt
       ? [
           {
             id: entry.id,
-            label: entry.prompt?.text || t('chat.imageCount', { count: entry.prompt?.images ?? 0 }),
+            label: entry.prompt.text || t('chat.imageCount', { count: entry.prompt.images }),
             seq: entry.seq,
           },
         ]
@@ -819,10 +821,10 @@ const rolledBack = (outcome: ChatRollbackOutcome, restore: ChatRollbackRestore) 
   rollbackTarget.value = null
 
   // The prompt only left the conversation when the messages were cut
-  if (restore !== 'code') {
-    const content = target?.content ?? ''
-    const refs = target ? sessionRefsOf(target.message) : []
-    const agentRefs = target ? agentRefsOf(target.message) : []
+  if (restore !== 'code' && target && !isWakeupMessage(target.message)) {
+    const content = target.content
+    const refs = sessionRefsOf(target.message)
+    const agentRefs = agentRefsOf(target.message)
 
     chat.dropEdit()
     chat.setComposer(
@@ -830,7 +832,7 @@ const rolledBack = (outcome: ChatRollbackOutcome, restore: ChatRollbackRestore) 
       refs.length || agentRefs.length ? restorePromptHtml(content, refs, agentRefs) : undefined,
     )
     chat.clearAttachments()
-    chat.addAttachments(target?.images ?? [])
+    chat.addAttachments(target.images)
   }
 
   if (outcome.failed.length) {
@@ -1453,6 +1455,14 @@ onBeforeUnmount(() => {
             </template>
           </template>
 
+          <ChatWakeupRow
+            v-else-if="isWakeupMessage(item)"
+            v-memo="[item.id, item.content, item.display, locale]"
+            :message-id="item.id"
+            :text="promptTextOf(item)"
+            :time="messageTime(item.createdAt)"
+          />
+
           <ChatPromptBubble
             v-else
             v-memo="[item.id, item.content, item.display, item.parts, canRewind, locale]"
@@ -1466,7 +1476,7 @@ onBeforeUnmount(() => {
           >
             <template #footer>
               <PButton
-                v-if="canRewind"
+                v-if="canRewind && !isWakeupMessage(item)"
                 icon-only
                 size="xxs"
                 variant="ghost"

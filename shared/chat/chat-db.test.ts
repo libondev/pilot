@@ -274,6 +274,7 @@ it('adds queued_prompts.agent_refs when a version 2 database is opened', () => {
     }[]
 
     expect(columns.map((column) => column.name)).toContain('agent_refs')
+    expect(columns.map((column) => column.name)).toContain('internal')
   } finally {
     if (raw.isOpen) {
       raw.close()

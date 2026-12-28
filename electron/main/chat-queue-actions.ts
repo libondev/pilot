@@ -5,7 +5,6 @@ import type {
   ChatQueuedPromptContent,
   ChatSession,
   ChatSessionRef,
-  ChatSessionState,
 } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { ChatRun } from './chat-runtime.js'
@@ -80,7 +79,8 @@ export type ChatQueueActions = {
     display?: unknown,
     sessionRefs?: unknown,
     agentRefs?: unknown,
-  ) => Promise<ChatSessionState>
+    options?: { internal?: boolean },
+  ) => Promise<void>
   /** Starts the prompt(s) a session queued while its last run was still working. */
   drain: (id: string) => Promise<void>
   /** Runs the configured queue policy once a run settles. */
@@ -93,6 +93,7 @@ export type ChatQueueActions = {
     display: unknown,
     sessionRefs?: unknown,
     agentRefs?: unknown,
+    options?: { internal?: boolean },
   ) => Promise<void>
   /**
    * Puts this prompt at the front so the run in flight absorbs it at its next boundary, without an
@@ -120,9 +121,9 @@ export type ChatQueueActions = {
     id: string
     run: ChatRun
     model: ChatModelRef
-    transcript: 'append' | 'reset'
+    transcript: 'append' | 'reopen' | 'reset'
     begin: (runId: string) => void
-  }) => Promise<ChatSessionState>
+  }) => Promise<void>
   submitHooks: (id: string, prompt: string) => Promise<string>
   assertWorkspaceConnection: (containerId: string) => Promise<void>
 }
@@ -247,7 +248,9 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     display,
     sessionRefs,
     agentRefs,
+    options,
   ) => {
+    const internal = options?.internal === true
     const {
       attached,
       body,
@@ -263,10 +266,13 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       await assertWorkspaceConnection(session.containerId)
 
       const prepared = await fitAttached(attached, body, session.model)
-      const hookContext = await submitHooks(id, prepared.body)
 
-      if (hookContext) {
-        run.hookContext.push(hookContext)
+      if (!internal) {
+        const hookContext = await submitHooks(id, prepared.body)
+
+        if (hookContext) {
+          run.hookContext.push(hookContext)
+        }
       }
 
       return beginClaimedRun({
@@ -286,6 +292,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
             images: prepared.images,
             ...(refs.length ? { sessionRefs: refs } : {}),
             ...(parsedAgentRefs.length ? { agentRefs: parsedAgentRefs } : {}),
+            ...(internal ? { internal: true } : {}),
           }),
       })
     })
@@ -301,6 +308,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
         images: [...only.images],
         sessionRefs: [...(only.sessionRefs ?? [])],
         agentRefs: [...(only.agentRefs ?? [])],
+        internal: only.internal === true,
       }
     }
 
@@ -338,7 +346,14 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       }
     }
 
-    return { text, display, images, sessionRefs, agentRefs }
+    return {
+      text,
+      display,
+      images,
+      sessionRefs,
+      agentRefs,
+      internal: prompts.every((entry) => entry.internal === true),
+    }
   }
 
   const drain: ChatQueueActions['drain'] = async (id) => {
@@ -367,6 +382,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
         merged.display,
         merged.sessionRefs,
         merged.agentRefs,
+        merged.internal ? { internal: true } : undefined,
       )
     } catch (error) {
       // They stay queued: the user can fix the model or key, or take them back into the box
@@ -401,7 +417,9 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     display,
     sessionRefs,
     agentRefs,
+    options,
   ) => {
+    const internal = options?.internal === true
     const {
       attached,
       body,
@@ -412,7 +430,15 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
 
     if (!isBusy(id)) {
-      await send(id, body, attached, shown, refs, parsedAgentRefs)
+      await send(
+        id,
+        body,
+        attached,
+        shown,
+        refs,
+        parsedAgentRefs,
+        internal ? { internal: true } : undefined,
+      )
 
       return
     }
@@ -428,6 +454,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       ...(refs.length ? { sessionRefs: refs } : {}),
       ...(parsedAgentRefs.length ? { agentRefs: parsedAgentRefs } : {}),
       mode: 'followUp',
+      ...(internal ? { internal: true } : {}),
     })
     emitQueue(id)
   }
@@ -527,6 +554,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
           prompt.display,
           prompt.sessionRefs,
           prompt.agentRefs,
+          prompt.internal ? { internal: true } : undefined,
         )
       } catch (error) {
         unshiftQueuedPrompts(id, [prompt])
