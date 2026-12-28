@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { collectDescendantWinPids, parsePsTable, parseWin32ProcessTable } from './process-tree.js'
+import {
+  collectDescendantWinPids,
+  parsePsTable,
+  parseWin32ProcessTable,
+  parseWmicProcessTable,
+} from './process-tree.js'
 
 describe('parsePsTable', () => {
   it('parses standard Git Bash ps -efl rows and rows with a leading state flag', () => {
@@ -24,6 +29,24 @@ describe('parseWin32ProcessTable', () => {
 
     expect(parseWin32ProcessTable(output)).toEqual([
       { pid: 4, ppid: 0 },
+      { pid: 1000, ppid: 500 },
+      { pid: 2000, ppid: 1000 },
+    ])
+  })
+})
+
+describe('parseWmicProcessTable', () => {
+  it('parses CSV rows and ignores the header and malformed lines', () => {
+    const output = [
+      'Node,ParentProcessId,ProcessId',
+      'MACHINE,0,0',
+      'MACHINE,500,1000',
+      '',
+      'garbage',
+      'MACHINE,1000,2000',
+    ].join('\r\n')
+
+    expect(parseWmicProcessTable(output)).toEqual([
       { pid: 1000, ppid: 500 },
       { pid: 2000, ppid: 1000 },
     ])

@@ -16,17 +16,39 @@ type Win32Process = {
 
 const systemExe = (name: string) => `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\${name}`
 
-const readQuiet = (file: string, args: string[], timeoutMs: number): Promise<string> =>
+const readQuiet = (file: string, args: string[], timeoutMs: number): Promise<string | null> =>
   new Promise((resolve) => {
     execFile(
       file,
       args,
       { windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 },
       (error, stdout) => {
-        resolve(error ? '' : stdout)
+        resolve(error ? null : stdout)
       },
     )
   })
+
+/** CSV rows are `node,parentPid,pid`; the header line and non-numeric rows are skipped. */
+export const parseWmicProcessTable = (stdout: string): Win32Process[] => {
+  const rows: Win32Process[] = []
+
+  for (const line of stdout.split(/\r?\n/)) {
+    const fields = line.trim().split(',')
+
+    if (fields.length < 3) {
+      continue
+    }
+
+    const ppid = Number(fields[fields.length - 2])
+    const pid = Number(fields[fields.length - 1])
+
+    if (Number.isInteger(pid) && pid > 0 && Number.isInteger(ppid) && ppid >= 0) {
+      rows.push({ pid, ppid })
+    }
+  }
+
+  return rows
+}
 
 /** Parses Cygwin `ps -efl` rows, tolerating an optional leading single-letter state column. */
 export const parsePsTable = (stdout: string): CygwinProcess[] => {
@@ -73,15 +95,32 @@ export const parseWin32ProcessTable = (stdout: string): Win32Process[] => {
 }
 
 const windowsProcessTable = async (): Promise<Win32Process[]> => {
+  // wmic answers in a fraction of the time PowerShell takes to start; it is a legacy tool, so a
+  // missing or failed one falls back to the CIM query. A timeout must not look like an empty table:
+  // the kill walks this tree, and losing it leaves children running.
+  const fast = await readQuiet(
+    systemExe('wbem\\wmic.exe'),
+    ['process', 'get', 'ProcessId,ParentProcessId', '/format:csv'],
+    10_000,
+  )
+
+  if (fast !== null) {
+    const rows = parseWmicProcessTable(fast)
+
+    if (rows.length) {
+      return rows
+    }
+  }
+
   const script =
     'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'
   const stdout = await readQuiet(
     systemExe('WindowsPowerShell\\v1.0\\powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-Command', script],
-    3000,
+    20_000,
   )
 
-  return parseWin32ProcessTable(stdout)
+  return stdout === null ? [] : parseWin32ProcessTable(stdout)
 }
 
 // Git Bash may live in `bin/bash.exe` (wrapper) or `usr/bin/bash.exe`, while `ps.exe` lives in
@@ -107,10 +146,10 @@ const findPsExe = (shell: string): string | null => {
 const readCygwinPsTable = async (shell: string): Promise<CygwinProcess[]> => {
   const psExe = findPsExe(shell)
   const stdout = psExe
-    ? await readQuiet(psExe, ['-efl'], 3000)
-    : await readQuiet(shell, ['-lc', 'ps -efl'], 3000)
+    ? await readQuiet(psExe, ['-efl'], 10_000)
+    : await readQuiet(shell, ['-lc', 'ps -efl'], 10_000)
 
-  return parsePsTable(stdout)
+  return stdout === null ? [] : parsePsTable(stdout)
 }
 
 /**

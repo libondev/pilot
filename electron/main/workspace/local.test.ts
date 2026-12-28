@@ -149,7 +149,7 @@ describe('local workspace backend', () => {
         { stream: 'stderr', text: 'err' },
       ]),
     )
-  })
+  }, 20_000)
 
   it('runs login-shell commands and captures their output', async () => {
     const result = await localBackend.exec.capture(localConnectionId, {
@@ -160,7 +160,7 @@ describe('local workspace backend', () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.stdout.toString('utf8')).toContain('ok')
-  })
+  }, 20_000)
 
   it('rejects capture on timeout, abort and output overflow, and kills the process', async () => {
     const [program, args] = nodeScript('setInterval(() => {}, 1000)')
@@ -211,7 +211,7 @@ describe('local workspace backend', () => {
         }),
       ),
     ).toMatchObject({ code: 'not_found' })
-  })
+  }, 20_000)
 
   it('kills a running process across process groups', async () => {
     const [program, args] = nodeScript('console.log("ready"); setInterval(() => {}, 1000)')
@@ -233,5 +233,5 @@ describe('local workspace backend', () => {
 
     expect(output).toContain('ready')
     expect(exit.exitCode === null ? exit.signal : exit.exitCode).toBeTruthy()
-  })
+  }, 20_000)
 })

@@ -1,7 +1,7 @@
 import type { ToolHost } from './types.js'
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vite-plus/test'
-import { stopAllBackground } from '../background/registry.js'
+import { setBackgroundStartWindowForTest, stopAllBackground } from '../background/registry.js'
 import { backgroundModule } from './background.js'
 import { builtinModules } from './builtins.js'
 
@@ -28,8 +28,9 @@ const textOf = (result: { content: readonly { type: string; text?: string }[] })
 const bashModule = builtinModules.find((module) => module.name === 'bash')!
 
 afterEach(async () => {
+  setBackgroundStartWindowForTest()
   await stopAllBackground()
-})
+}, 20_000)
 
 describe('bash background mode', () => {
   it('advertises background without breaking a normal command', async () => {
@@ -44,7 +45,7 @@ describe('bash background mode', () => {
 
     const listed = await backgroundModule.create(host).execute('call-2', { action: 'list' })
     expect(textOf(listed)).toContain('No background processes.')
-  })
+  }, 20_000)
 
   it('starts a background process, lists, reads and stops it through the background tool', async () => {
     const host = hostOf(randomUUID())
@@ -75,11 +76,13 @@ describe('bash background mode', () => {
     const missing = await background.execute('call-5', { action: 'output', id: 'bg-999999' })
     expect(missing.isError).toBe(true)
     expect(textOf(missing)).toContain('Unknown background process')
-  })
+  }, 20_000)
 
   it('reports a command that exits during the startup window with its code and output', async () => {
     const host = hostOf(randomUUID())
     const bash = bashModule.create(host)
+
+    setBackgroundStartWindowForTest({ graceMs: 10_000, settleMs: 2_000 })
 
     const result = await bash.execute('call-1', {
       command: `node -e "console.error('port in use'); process.exit(1)"`,
@@ -89,5 +92,5 @@ describe('bash background mode', () => {
     expect(result.isError).toBe(true)
     expect(textOf(result)).toContain('exited')
     expect(textOf(result)).toContain('port in use')
-  })
+  }, 20_000)
 })

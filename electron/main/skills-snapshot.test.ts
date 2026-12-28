@@ -70,4 +70,4 @@ it('keeps the skills version while nothing changed and follows edits, additions 
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
-})
+}, 20_000)
