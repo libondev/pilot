@@ -99,6 +99,47 @@ describe('applyTranscriptOps', () => {
     expect(next.messages.map((message) => message.seq)).toEqual([2, 3, 4])
     expect(next.history.hasEarlier).toBe(true)
   })
+
+  it('drops loaded earlier messages when a reset page would leave a middle gap', () => {
+    const loaded = [messageOf('m1', 'm1', 1), messageOf('m2', 'm2', 2)]
+    const entries = [1, 2, 3, 4, 5, 6].map((seq) => ({
+      id: `m${seq}`,
+      seq,
+      role: 'assistant' as const,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    }))
+    const next = applyTranscriptOps(transcriptOf(loaded), [
+      {
+        op: 'reset',
+        messages: [messageOf('m5', 'm5', 5), messageOf('m6', 'm6', 6)],
+        history: { entries, hasEarlier: true },
+      },
+    ])
+
+    expect(next.messages.map((message) => message.seq)).toEqual([5, 6])
+    expect(next.history.hasEarlier).toBe(true)
+  })
+
+  it('updates history without appending an unloaded older message on replace', () => {
+    const loaded = [messageOf('m5', 'm5', 5), messageOf('m6', 'm6', 6)]
+    const transcript = transcriptOf(loaded, true)
+    const next = applyTranscriptOps(transcript, [
+      { op: 'replace', message: messageOf('m2', 'updated', 2) },
+    ])
+
+    expect(next.messages).toBe(transcript.messages)
+    expect(next.messages.map((message) => message.seq)).toEqual([5, 6])
+    expect(next.history.entries.map((entry) => entry.seq)).toEqual([2])
+  })
+
+  it('inserts an unseen replace message within the loaded range in seq order', () => {
+    const loaded = [messageOf('m2', 'm2', 2), messageOf('m4', 'm4', 4)]
+    const next = applyTranscriptOps(transcriptOf(loaded, true), [
+      { op: 'replace', message: messageOf('m3', 'm3', 3) },
+    ])
+
+    expect(next.messages.map((message) => message.seq)).toEqual([2, 3, 4])
+  })
 })
 
 describe('withPart', () => {

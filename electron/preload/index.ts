@@ -402,7 +402,10 @@ const api: ElectronApi = {
     renameContainer: (id: string, name: string) =>
       invoke<ChatContainer>(ipcChannels.chat.renameContainer, id, name),
     catalog: () => invoke<ChatModelCatalog>(ipcChannels.chat.catalog),
-    get: (id: string) => invoke<ChatSessionState | null>(ipcChannels.chat.get, id),
+    get: (id: string, fromSeq?: number) =>
+      fromSeq === undefined
+        ? invoke<ChatSessionState | null>(ipcChannels.chat.get, id)
+        : invoke<ChatSessionState | null>(ipcChannels.chat.get, id, fromSeq),
     earlier: (id: string, beforeSeq: number) =>
       invoke<ChatMessagePage>(ipcChannels.chat.earlier, id, beforeSeq),
     toolCalls: (id: string) => invoke<number>(ipcChannels.chat.toolCalls, id),
@@ -467,16 +470,7 @@ const api: ElectronApi = {
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
       agentRefs?: readonly ChatAgentRef[],
-    ) =>
-      invoke<ChatSessionState>(
-        ipcChannels.chat.send,
-        id,
-        text,
-        images,
-        display,
-        sessionRefs,
-        agentRefs,
-      ),
+    ) => invoke<void>(ipcChannels.chat.send, id, text, images, display, sessionRefs, agentRefs),
     enqueue: (
       id: string,
       text: string,
@@ -499,8 +493,8 @@ const api: ElectronApi = {
       invoke<ChatQueuedPromptContent | null>(ipcChannels.chat.takeQueued, id, promptId),
     sendQueuedNow: (id: string, promptId: string) =>
       invoke<boolean>(ipcChannels.chat.sendQueuedNow, id, promptId),
-    regenerate: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.regenerate, id),
-    continueReply: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.continueReply, id),
+    regenerate: (id: string) => invoke<void>(ipcChannels.chat.regenerate, id),
+    continueReply: (id: string) => invoke<void>(ipcChannels.chat.continueReply, id),
     switchVariant: (id: string, messageId: string, direction: -1 | 1) =>
       invoke<void>(ipcChannels.chat.switchVariant, id, messageId, direction),
     exportChat: (id: string) => invoke<string | null>(ipcChannels.chat.exportChat, id),
@@ -515,7 +509,7 @@ const api: ElectronApi = {
       sessionRefs?: readonly ChatSessionRef[],
       agentRefs?: readonly ChatAgentRef[],
     ) =>
-      invoke<ChatSessionState>(
+      invoke<void>(
         ipcChannels.chat.editResend,
         id,
         messageId,
@@ -545,9 +539,9 @@ const api: ElectronApi = {
     answerApproval: (requestId: string, decision: ChatApprovalDecision, remember: boolean) =>
       invoke<boolean>(ipcChannels.chat.answerApproval, requestId, decision, remember),
     setModel: (id: string, model: ChatModelRef) =>
-      invoke<ChatSessionState>(ipcChannels.chat.setModel, id, model),
+      invoke<void>(ipcChannels.chat.setModel, id, model),
     setEffort: (id: string, effort: ChatEffortLevel) =>
-      invoke<ChatSessionState>(ipcChannels.chat.setEffort, id, effort),
+      invoke<void>(ipcChannels.chat.setEffort, id, effort),
     renameSession: (id: string, title: string) =>
       invoke<void>(ipcChannels.chat.renameSession, id, title),
     clearTodos: (id: string) => invoke<void>(ipcChannels.chat.clearTodos, id),

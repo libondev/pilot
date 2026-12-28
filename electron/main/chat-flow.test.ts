@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
 
   return {
     handlers,
+    sentEvents: [] as { channel: string; payload: unknown }[],
     home: '',
     /** The session the fake ask_user tool parks its question on. */
     sessionId: '11111111-1111-4111-8111-111111111118',
@@ -61,6 +62,8 @@ const h = vi.hoisted(() => {
       toolGuidelines: 't',
       deferredTools: 'd',
       unavailableTools: 'u',
+      delegation: 'del',
+      subagentContext: 'sub',
     },
     ipcMain: {
       handle: (channel: string, handler: Handler) => {
@@ -85,7 +88,19 @@ vi.mock('electron', () => {
       on: noop,
       whenReady: async () => undefined,
     },
-    BrowserWindow: { getAllWindows: () => [], getFocusedWindow: () => null },
+    BrowserWindow: {
+      getAllWindows: () => [
+        {
+          isDestroyed: () => false,
+          webContents: {
+            send: (channel: string, payload: unknown) => {
+              h.sentEvents.push({ channel, payload })
+            },
+          },
+        },
+      ],
+      getFocusedWindow: () => null,
+    },
     dialog: {
       showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
       showSaveDialog: async () => ({ canceled: true, filePath: undefined }),
@@ -624,6 +639,12 @@ const toolScript = (toolCall: { id: string; name: string; arguments: unknown }) 
   result: async () => replyMessage('', [toolCall]),
 })
 
+/** What the stop button leaves on the last reply: the streamed words stay and the row is flagged stopped. */
+const markLastReplyStopped = (sessionId: string) =>
+  chatDatabase()
+    .prepare("update messages set stopped = 1 where session_id = ? and role = 'assistant'")
+    .run(sessionId)
+
 const waitFor = async (check: () => boolean | Promise<boolean>, timeoutMs = 3000) => {
   const deadline = Date.now() + timeoutMs
 
@@ -748,6 +769,7 @@ const seedCompactableSession = async () => {
 
 beforeEach(() => {
   h.scripts.length = 0
+  h.sentEvents.length = 0
   h.scriptFor = null
   h.signals.length = 0
   h.contexts.length = 0
@@ -766,6 +788,8 @@ beforeEach(() => {
     toolGuidelines: 't',
     deferredTools: 'd',
     unavailableTools: 'u',
+    delegation: 'del',
+    subagentContext: 'sub',
   }
   h.model.contextWindow = 128_000
   h.model.maxTokens = 8_192
@@ -1806,6 +1830,7 @@ describe('chat run flow', () => {
       return !isBusy(id) && Boolean(state?.session.messages.some((m) => m.role === 'assistant'))
     })
 
+    markLastReplyStopped(id)
     h.scripts.push(textStream(' continued'))
     await invoke('chat:continueReply', id)
     await waitFor(async () => {
@@ -1832,6 +1857,7 @@ describe('chat run flow', () => {
       return !isBusy(id) && Boolean(state?.session.messages.some((m) => m.role === 'assistant'))
     })
 
+    markLastReplyStopped(id)
     h.contexts.length = 0
     h.scripts.push(textStream(' continued'))
     await invoke('chat:continueReply', id)
@@ -1844,6 +1870,257 @@ describe('chat run flow', () => {
     const sent = h.contexts.at(-1) as { messages: { role: string; content: unknown }[] }
 
     expect(sent.messages.some((message) => message.role === 'assistant')).toBe(true)
+  })
+
+  it('continues a failed reply from its half-written answer', async () => {
+    const id = nextSessionId()
+    const failure = {
+      role: 'assistant',
+      content: [],
+      usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12 },
+      stopReason: 'error',
+      errorMessage: 'rate limited',
+      timestamp: Date.now(),
+    }
+
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'text_delta', delta: 'first half' }
+        yield { type: 'error', reason: 'error', error: failure }
+      },
+      result: async () => failure,
+    }))
+
+    await startSession(id, 'explain')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.error)
+    })
+
+    expect((await stateOf(id))?.session.messages.at(-1)).toMatchObject({
+      content: 'first half',
+      error: 'rate limited',
+    })
+
+    h.contexts.length = 0
+    h.scripts.push(textStream(' continued'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+      const last = state?.session.messages.at(-1)
+
+      return !isBusy(id) && Boolean(last?.content.includes('continued'))
+    })
+
+    const last = (await stateOf(id))?.session.messages.at(-1)
+
+    expect(last?.content).toBe('first half continued')
+    expect(last?.error).toBeUndefined()
+
+    const sent = h.contexts.at(-1) as { messages: { role: string; content: unknown }[] }
+    const assistant = sent.messages.find((message) => message.role === 'assistant') as
+      | { stopReason?: string; content: { type: string; text?: string }[] }
+      | undefined
+
+    expect(assistant).toMatchObject({ stopReason: 'aborted' })
+    expect(assistant?.content[0]).toMatchObject({ type: 'text', text: 'first half' })
+  })
+
+  it('retries the original request when a failed reply wrote nothing', async () => {
+    const id = nextSessionId()
+    const failure = {
+      role: 'assistant',
+      content: [],
+      usage: { input: 10, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10 },
+      stopReason: 'error',
+      errorMessage: 'rate limited',
+      timestamp: Date.now(),
+    }
+
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'error', reason: 'error', error: failure }
+      },
+      result: async () => failure,
+    }))
+
+    await startSession(id, 'explain')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.error)
+    })
+
+    h.contexts.length = 0
+    h.scripts.push(textStream('second try'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'second try'
+    })
+
+    const sent = h.contexts.at(-1) as { messages: { role: string; content: unknown }[] }
+
+    expect(sent.messages.filter((message) => message.role === 'user')).toHaveLength(1)
+    expect(sent.messages.filter((message) => message.role === 'assistant')).toHaveLength(0)
+  })
+
+  it('keeps the earlier round once and adds only the failed tail when continuing', async () => {
+    const id = nextSessionId()
+    const call = { id: 'call-round-1', name: 'slow', arguments: {} }
+    const failure = {
+      role: 'assistant',
+      content: [],
+      usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12 },
+      stopReason: 'error',
+      errorMessage: 'rate limited',
+      timestamp: Date.now(),
+    }
+
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'text_delta', delta: 'first round' }
+        yield { type: 'toolcall_end', toolCall: call }
+        yield { type: 'done', message: replyMessage('first round', [call]) }
+      },
+      result: async () => replyMessage('first round', [call]),
+    }))
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'text_delta', delta: 'second half' }
+        yield { type: 'error', reason: 'error', error: failure }
+      },
+      result: async () => failure,
+    }))
+
+    await startSession(id, 'explain')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.error)
+    })
+
+    h.contexts.length = 0
+    h.scripts.push(textStream(' continued'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+      const last = state?.session.messages.at(-1)
+
+      return !isBusy(id) && Boolean(last?.content.includes('continued'))
+    })
+
+    const sent = JSON.stringify((h.contexts.at(-1) as { messages: unknown }).messages)
+
+    expect(sent.match(/first round/g)).toHaveLength(1)
+    expect(sent.match(/second half/g)).toHaveLength(1)
+  })
+
+  it('continues a stopped reply that wrote nothing by retrying the request', async () => {
+    const id = nextSessionId()
+    let started = false
+
+    h.scripts.push((options) => ({
+      async *[Symbol.asyncIterator]() {
+        started = true
+        yield { type: 'text_start', contentIndex: 0 }
+        await new Promise<void>((resolve) => {
+          if (options.signal.aborted) {
+            resolve()
+          } else {
+            options.signal.addEventListener('abort', () => resolve(), { once: true })
+          }
+        })
+      },
+      result: async () => ({ ...replyMessage(''), stopReason: 'aborted' }),
+    }))
+
+    await startSession(id, 'explain')
+    await waitFor(() => started)
+    expect(await invoke('chat:abort', id, 'now')).toBe(true)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+      const last = state?.session.messages.at(-1)
+
+      return !isBusy(id) && last?.role === 'assistant' && last.stopped === true
+    })
+
+    h.contexts.length = 0
+    h.scripts.push(textStream('second try'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'second try'
+    })
+
+    const sent = h.contexts.at(-1) as { messages: { role: string }[] }
+
+    expect(sent.messages.filter((message) => message.role === 'user')).toHaveLength(1)
+    expect(sent.messages.filter((message) => message.role === 'assistant')).toHaveLength(0)
+  })
+
+  it('continues a reply cut at the output token limit', async () => {
+    const id = nextSessionId()
+    const truncated = {
+      ...replyMessage('cut off here'),
+      usage: { input: 10, output: 8_192, cacheRead: 0, cacheWrite: 0, totalTokens: 8_202 },
+      stopReason: 'length',
+    }
+
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'text_delta', delta: 'cut off here' }
+        yield { type: 'done', message: truncated }
+      },
+      result: async () => truncated,
+    }))
+
+    await startSession(id, 'write a long story')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'cut off here'
+    })
+
+    expect((await stateOf(id))?.session.messages.at(-1)?.truncated).toBe(true)
+
+    h.scripts.push(textStream(' and the end'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+      const last = state?.session.messages.at(-1)
+
+      return !isBusy(id) && Boolean(last?.content.includes('and the end'))
+    })
+
+    const last = (await stateOf(id))?.session.messages.at(-1)
+
+    expect(last?.content).toBe('cut off here and the end')
+    expect(last?.truncated).toBeUndefined()
+  })
+
+  it('refuses to continue a finished reply and to regenerate an abnormal one', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('answer'))
+    await startSession(id, 'explain')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'answer'
+    })
+
+    await expect(invoke('chat:continueReply', id)).rejects.toMatchObject({
+      code: 'chat.continueMissingReply',
+    })
+
+    markLastReplyStopped(id)
+    await expect(invoke('chat:regenerate', id)).rejects.toMatchObject({
+      code: 'chat.regenerateIncomplete',
+    })
   })
 
   it('writes the streaming answer to the transcript as an aborted entry until its round lands', async () => {
@@ -2659,6 +2936,55 @@ describe('chat run flow', () => {
     expect(childState?.session.messages.at(-1)?.content).toBe('Found 3 widgets.')
   })
 
+  it('dispatches SubagentStart and SubagentStop hooks for delegated child sessions', async () => {
+    const events: { event: string; sessionId: string; agentType?: string }[] = []
+
+    h.dispatch = async (event, input, ctx) => {
+      const payload = input as { agent_type?: unknown }
+      const context = ctx as { sessionId: string }
+
+      events.push({
+        event,
+        sessionId: context.sessionId,
+        ...(typeof payload.agent_type === 'string' ? { agentType: payload.agent_type } : {}),
+      })
+
+      return { results: [], additionalContext: [], notices: [] }
+    }
+
+    const id = nextSessionId()
+    const exploreCall = {
+      id: 'call-hook-explore',
+      name: 'explore',
+      arguments: { prompt: 'check hooks', title: 'Hook scan' },
+    }
+
+    h.scripts.push(toolScript(exploreCall))
+    h.scripts.push(textStream('Hook scan done.'))
+    h.scripts.push(textStream('Parent finished.'))
+
+    await startSession(id, 'delegate with hooks', undefined, [
+      { agentId: 'explore', name: 'Explore' },
+    ])
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'Parent finished.'
+    })
+
+    const subagents = (await invoke('chat:listSubagents', id)) as { id: string }[]
+    const childId = subagents[0]!.id
+    const childEvents = events.filter((entry) => entry.sessionId === childId)
+
+    expect(childEvents.map((entry) => entry.event)).toEqual([
+      'SubagentStart',
+      'SubagentStop',
+      'MessageDisplay',
+    ])
+    expect(childEvents[0]?.agentType).toBe('explore')
+    expect(childEvents[1]?.agentType).toBe('explore')
+  })
+
   it('cascades parent abort and delete to background child subagents', async () => {
     const id = nextSessionId()
     const childGate = deferred()
@@ -3110,5 +3436,91 @@ describe('chat run flow', () => {
 
     expect(board.some((entry) => entry.authorAgentId === 'writer')).toBe(true)
     expect(board.some((entry) => entry.targetAgentId === 'writer')).toBe(true)
+  })
+
+  it('emits incremental remove ops on continueReply and regenerate and supports chat:get fromSeq', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('first answer'))
+    await startSession(id, 'explain')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'first answer'
+    })
+
+    const initialReplyId = (await stateOf(id))?.session.messages.at(-1)?.id ?? ''
+
+    markLastReplyStopped(id)
+    h.sentEvents.length = 0
+    h.scripts.push(textStream(' continued'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.content.includes('continued'))
+    })
+
+    const continueOps = h.sentEvents
+      .filter((entry) => entry.channel === 'chat:event')
+      .map(
+        (entry) =>
+          entry.payload as {
+            type: string
+            sessionId?: string
+            ops?: { op: string; id?: string; message?: { role: string } }[]
+          },
+      )
+      .filter((event) => event.type === 'messages' && event.sessionId === id)
+      .flatMap((event) => event.ops ?? [])
+
+    expect(continueOps[0]).toEqual({ op: 'remove', id: initialReplyId })
+    expect(continueOps.some((op) => op.op === 'reset')).toBe(false)
+    expect(continueOps.some((op) => op.op === 'append' && op.message?.role === 'user')).toBe(false)
+
+    h.sentEvents.length = 0
+    h.scripts.push(textStream('regenerated answer'))
+    await invoke('chat:regenerate', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'regenerated answer'
+    })
+
+    const regenerateOps = h.sentEvents
+      .filter((entry) => entry.channel === 'chat:event')
+      .map(
+        (entry) =>
+          entry.payload as {
+            type: string
+            sessionId?: string
+            ops?: { op: string; id?: string }[]
+          },
+      )
+      .filter((event) => event.type === 'messages' && event.sessionId === id)
+      .flatMap((event) => event.ops ?? [])
+
+    expect(regenerateOps[0]).toEqual({ op: 'remove', id: initialReplyId })
+    expect(regenerateOps.some((op) => op.op === 'reset')).toBe(false)
+
+    const { chatHistoryPageChars } = await import('../../shared/chat/chat.js')
+    const insert = chatDatabase().prepare(
+      `insert into messages (id, session_id, seq, role, created_at, parts)
+       values (?, ?, ?, 'user', ?, ?)`,
+    )
+    const big = JSON.stringify([
+      { id: 'big-text', type: 'text', text: 'x'.repeat(chatHistoryPageChars + 10) },
+    ])
+
+    insert.run('33333333-3333-4333-8333-333333333301', id, 3, new Date().toISOString(), big)
+    insert.run('33333333-3333-4333-8333-333333333302', id, 4, new Date().toISOString(), big)
+
+    const paged = (await invoke('chat:get', id)) as ChatSessionState
+    expect(paged.session.messages.map((message) => message.seq)).toEqual([4])
+    expect(paged.session.history.hasEarlier).toBe(true)
+
+    const kept = (await invoke('chat:get', id, 1)) as ChatSessionState
+    expect(kept.session.messages.map((message) => message.seq)).toEqual([1, 2, 3, 4])
+    expect(kept.session.history.hasEarlier).toBe(false)
   })
 })

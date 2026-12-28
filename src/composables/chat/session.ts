@@ -117,7 +117,7 @@ const withLoadedEarlier = (latest: ChatSessionState, next: ChatSessionState): Ch
     latest.session.messages,
     latest.session.history.hasEarlier,
     next.session.messages,
-    next.session.history.hasEarlier,
+    next.session.history,
   )
 
   if (
@@ -356,7 +356,12 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
     }
 
     const generation = openEpoch.current()
-    const next = await api.chat.get(current.session.id).catch(() => undefined)
+    const fromSeq = current.session.messages[0]?.seq
+    const next = await (
+      fromSeq !== undefined
+        ? api.chat.get(current.session.id, fromSeq)
+        : api.chat.get(current.session.id)
+    ).catch(() => undefined)
 
     // A reply that landed during the read is newer than a state assembled before it; the id alone
     // cannot tell A read twice from A read once, so reopening bumps the generation.
@@ -925,10 +930,11 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
     }
 
     const generation = openEpoch.current()
+    const fromSeq = current.session.messages[0]?.seq
     let next: ChatSessionState | null
 
     try {
-      next = await api.chat.get(id)
+      next = fromSeq !== undefined ? await api.chat.get(id, fromSeq) : await api.chat.get(id)
     } catch {
       return
     }
@@ -1096,7 +1102,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
     // Sending replaces the edited message; a failure keeps both the box and the edit alive
     if (composerEdit.value) {
       try {
-        const snapshot = await api.chat.editResend(
+        await api.chat.editResend(
           current.session.id,
           composerEdit.value.messageId,
           value,
@@ -1108,9 +1114,8 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
 
         clearBox()
         composerEdit.value = undefined
-        applySnapshot(snapshot)
 
-        return snapshot.session.id
+        return current.session.id
       } catch (cause) {
         fail(cause)
 
@@ -1134,34 +1139,41 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
     }
 
     try {
-      const snapshot = wasDraft
-        ? await api.chat.start(
-            current.session.id,
-            current.session.containerId,
-            current.session.agentId,
-            model,
-            current.session.effort,
-            value,
-            images,
-            shown || undefined,
-            refsArg,
-            current.session.squadId ?? null,
-            agentRefsArg,
-          )
-        : await api.chat.send(
-            current.session.id,
-            value,
-            images,
-            shown || undefined,
-            refsArg,
-            agentRefsArg,
-          )
+      if (wasDraft) {
+        const snapshot = await api.chat.start(
+          current.session.id,
+          current.session.containerId,
+          current.session.agentId,
+          model,
+          current.session.effort,
+          value,
+          images,
+          shown || undefined,
+          refsArg,
+          current.session.squadId ?? null,
+          agentRefsArg,
+        )
+
+        draft.value = false
+        forgetDraft(current.session.id)
+        applySnapshot(snapshot)
+
+        return snapshot.session.id
+      }
+
+      await api.chat.send(
+        current.session.id,
+        value,
+        images,
+        shown || undefined,
+        refsArg,
+        agentRefsArg,
+      )
 
       draft.value = false
       forgetDraft(current.session.id)
-      applySnapshot(snapshot)
 
-      return snapshot.session.id
+      return current.session.id
     } catch (cause) {
       fail(cause)
       state.value = current
@@ -1227,13 +1239,13 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
 
   const regenerate = () =>
     forCurrent(async (current, bridge) => {
-      applySnapshot(await bridge.chat.regenerate(current.session.id))
+      await bridge.chat.regenerate(current.session.id)
       error.value = ''
     })
 
   const continueReply = () =>
     forCurrent(async (current, bridge) => {
-      applySnapshot(await bridge.chat.continueReply(current.session.id))
+      await bridge.chat.continueReply(current.session.id)
       error.value = ''
     })
 
@@ -1275,7 +1287,6 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
 
     try {
       const outcome = await api.chat.rollback(current.session.id, messageId, restore, confirmation)
-      adoptState(outcome.state)
       error.value = ''
 
       return outcome
@@ -1360,7 +1371,12 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
       if (draft.value) {
         state.value = { ...current, session: { ...current.session, effort: level } }
       } else {
-        adoptState(await api.chat.setEffort(current.session.id, level))
+        await api.chat.setEffort(current.session.id, level)
+        const latest = state.value
+
+        if (latest?.session.id === current.session.id && latest.session.effort !== level) {
+          state.value = { ...latest, session: { ...latest.session, effort: level } }
+        }
       }
 
       if (current.session.model) {
@@ -1416,11 +1432,30 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
           current.session.squadId ?? null,
         )
       } else {
-        adoptState(await api.chat.setModel(current.session.id, model))
+        await api.chat.setModel(current.session.id, model)
+        const afterModel = state.value
+
+        if (
+          afterModel?.session.id === current.session.id &&
+          (!afterModel.session.model || !sameModel(afterModel.session.model, model))
+        ) {
+          state.value = { ...afterModel, session: { ...afterModel.session, model } }
+        }
 
         // A session has one effort field, not one per model, so the level is written here
         if (current.session.effort !== nextEffort) {
-          adoptState(await api.chat.setEffort(current.session.id, nextEffort))
+          await api.chat.setEffort(current.session.id, nextEffort)
+          const afterEffort = state.value
+
+          if (
+            afterEffort?.session.id === current.session.id &&
+            afterEffort.session.effort !== nextEffort
+          ) {
+            state.value = {
+              ...afterEffort,
+              session: { ...afterEffort.session, effort: nextEffort },
+            }
+          }
         }
       }
 

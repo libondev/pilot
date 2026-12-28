@@ -14,18 +14,34 @@ export type ChatSessionEvent = Extract<
   { type: 'session' | 'messages' | 'run' | 'delta' | 'part' }
 >
 
-/** A read or reset hands over the newest page; messages already loaded before it stay. */
+/** A read or reset hands over a tail window; contiguous messages already loaded before it stay. */
 export const keepLoadedEarlier = (
   loaded: readonly ChatMessage[],
   loadedHasEarlier: boolean,
   page: ChatMessage[],
-  pageHasEarlier: boolean,
+  pageHistory: ChatHistory,
 ): { messages: ChatMessage[]; hasEarlier: boolean } => {
   const first = page[0]
   const loadedFirst = loaded[0]
+  const loadedLast = loaded.at(-1)
 
-  if (!pageHasEarlier || !first || !loadedFirst || loadedFirst.seq >= first.seq) {
-    return { messages: page, hasEarlier: pageHasEarlier }
+  if (
+    !pageHistory.hasEarlier ||
+    !first ||
+    !loadedFirst ||
+    !loadedLast ||
+    loadedFirst.seq >= first.seq
+  ) {
+    return { messages: page, hasEarlier: pageHistory.hasEarlier }
+  }
+
+  const hasMiddleGap =
+    pageHistory.entries.length > 0
+      ? pageHistory.entries.some((entry) => entry.seq > loadedLast.seq && entry.seq < first.seq)
+      : loadedLast.seq + 1 < first.seq
+
+  if (hasMiddleGap) {
+    return { messages: page, hasEarlier: pageHistory.hasEarlier }
   }
 
   return {
@@ -96,20 +112,18 @@ export const applyTranscriptOps = (
     }
   }
 
-  const applyMessage = (message: ChatMessage, append: boolean) => {
+  const appendMessage = (message: ChatMessage) => {
     const last = messages.length - 1
 
     if (last >= 0 && messages[last]!.id === message.id) {
+      copyMessages()
       messages[last] = message
       return
     }
 
-    if (append) {
-      messages.push(message)
-      return
-    }
-
     const index = messages.findIndex((item) => item.id === message.id)
+
+    copyMessages()
 
     if (index < 0) {
       messages.push(message)
@@ -118,9 +132,40 @@ export const applyTranscriptOps = (
     }
   }
 
+  const replaceMessage = (message: ChatMessage) => {
+    const last = messages.length - 1
+
+    if (last >= 0 && messages[last]!.id === message.id) {
+      copyMessages()
+      messages[last] = message
+      return
+    }
+
+    const index = messages.findIndex((item) => item.id === message.id)
+
+    if (index >= 0) {
+      copyMessages()
+      messages[index] = message
+      return
+    }
+
+    if (hasEarlier && (messages.length === 0 || message.seq < messages[0]!.seq)) {
+      return
+    }
+
+    copyMessages()
+    const insertAt = messages.findIndex((item) => item.seq > message.seq)
+
+    if (insertAt < 0) {
+      messages.push(message)
+    } else {
+      messages.splice(insertAt, 0, message)
+    }
+  }
+
   for (const op of ops) {
     if (op.op === 'reset') {
-      const kept = keepLoadedEarlier(messages, hasEarlier, op.messages, op.history.hasEarlier)
+      const kept = keepLoadedEarlier(messages, hasEarlier, op.messages, op.history)
       messages = kept.messages
       hasEarlier = kept.hasEarlier
       entries = [...op.history.entries]
@@ -130,18 +175,25 @@ export const applyTranscriptOps = (
     }
 
     if (op.op === 'remove') {
-      messages = messages.filter((message) => message.id !== op.id)
-      entries = entries.filter((entry) => entry.id !== op.id)
-      copiedMessages = true
-      copiedEntries = true
+      const nextMessages = messages.filter((message) => message.id !== op.id)
+      const nextEntries = entries.filter((entry) => entry.id !== op.id)
+
+      if (nextMessages.length !== messages.length) {
+        messages = nextMessages
+        copiedMessages = true
+      }
+
+      if (nextEntries.length !== entries.length) {
+        entries = nextEntries
+        copiedEntries = true
+      }
+
       continue
     }
 
-    copyMessages()
-    applyMessage(op.message, op.op === 'append')
-    copyEntries()
-
     if (op.op === 'append') {
+      appendMessage(op.message)
+      copyEntries()
       const entry = historyEntryOf(op.message)
       const last = entries.length - 1
 
@@ -151,6 +203,8 @@ export const applyTranscriptOps = (
         entries.push(entry)
       }
     } else {
+      replaceMessage(op.message)
+      copyEntries()
       applyEntry(historyEntryOf(op.message))
     }
   }

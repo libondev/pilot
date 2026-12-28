@@ -32,6 +32,7 @@ type ChatSessionActionsDeps = {
     modelRef?: ChatModelRef,
   ) => Promise<{ images: ChatImage[]; notes: readonly string[] }>
   readSession: (id: string) => ChatSession | undefined
+  readViewState: (id: string) => ChatSessionState
   load: (id: string) => ChatSession
   asAgentId: (value: unknown, roots: readonly NamedRoot[]) => Promise<string | null>
   asSquadId?: (value: unknown, roots: readonly NamedRoot[]) => Promise<string | null>
@@ -82,7 +83,9 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     const agent = await deps.asAgentId(agentId, roots)
 
     if (deps.readSession(id)) {
-      return queue.send(id, body, attached, shown, refs, parsedAgentRefs)
+      await queue.send(id, body, attached, shown, refs, parsedAgentRefs)
+
+      return deps.readViewState(id)
     }
 
     await queue.assertWorkspaceConnection(containerId)
@@ -97,7 +100,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
         run.hookContext.push(hookContext)
       }
 
-      return queue.beginClaimedRun({
+      await queue.beginClaimedRun({
         id,
         run,
         model: ref,
@@ -120,10 +123,12 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
             ...(parsedAgentRefs.length ? { agentRefs: parsedAgentRefs } : {}),
           }),
       })
+
+      return deps.readViewState(id)
     })
   }
 
-  const regenerate = async (id: string): Promise<ChatSessionState> => {
+  const regenerate = async (id: string): Promise<void> => {
     if (isBusy(id)) {
       throw new AppError('chat.busy')
     }
@@ -131,30 +136,30 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     const session = deps.load(id)
     abortBackgroundCompaction(id)
 
-    return queue.withRunClaim(id, async (run) =>
+    await queue.withRunClaim(id, async (run) =>
       queue.beginClaimedRun({
         id,
         run,
         model: session.model,
-        transcript: 'reset',
+        transcript: 'reopen',
         begin: (runId) => beginRegenerateRun({ sessionId: id, runId, owner: instanceId() }),
       }),
     )
   }
 
-  const continueReply = async (id: string): Promise<ChatSessionState> => {
+  const continueReply = async (id: string): Promise<void> => {
     if (isBusy(id)) {
       throw new AppError('chat.busy')
     }
 
     const session = deps.load(id)
 
-    return queue.withRunClaim(id, async (run) =>
+    await queue.withRunClaim(id, async (run) =>
       queue.beginClaimedRun({
         id,
         run,
         model: session.model,
-        transcript: 'append',
+        transcript: 'reopen',
         begin: (runId) => {
           const begun = beginContinueRun({ sessionId: id, runId, owner: instanceId() })
 
@@ -187,7 +192,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     display?: unknown,
     sessionRefs?: unknown,
     agentRefs?: unknown,
-  ): Promise<ChatSessionState> => {
+  ): Promise<void> => {
     const {
       attached,
       body,
@@ -207,7 +212,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     abortBackgroundCompaction(id)
     const prepared = await queue.fitAttached(attached, body, session.model)
 
-    return queue.withRunClaim(id, async (run) =>
+    await queue.withRunClaim(id, async (run) =>
       queue.beginClaimedRun({
         id,
         run,

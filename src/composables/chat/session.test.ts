@@ -435,7 +435,7 @@ describe('draft saving and sending', () => {
     chat.release()
   })
 
-  it('keeps earlier loaded messages when a send returns only the newest page', async () => {
+  it('keeps earlier loaded message references on incremental send and pages on new open', async () => {
     stubDocument()
     const message = (id: string, seq: number): ChatMessage => ({
       id,
@@ -454,21 +454,71 @@ describe('draft saving and sending', () => {
 
     const chat = createChatSession()
     await chat.open('s1')
+    expect(h.api.get).toHaveBeenLastCalledWith('s1')
     await chat.loadEarlier()
     expect(chat.chat.value?.session.messages.map((entry) => entry.id)).toEqual(['m1', 'm2', 'm3'])
 
-    h.api.send.mockResolvedValueOnce(
-      sessionState('s1', { revision: 2, messages: [latest, sent], hasEarlier: true }),
-    )
+    h.api.send.mockImplementationOnce(async () => {
+      chat.handleEvent({
+        type: 'messages',
+        sessionId: 's1',
+        revision: 2,
+        ops: [{ op: 'append', message: sent }],
+      })
+    })
 
     expect(await chat.send('继续')).toBe('s1')
-    expect(chat.chat.value?.session.messages.map((entry) => entry.id)).toEqual([
-      'm1',
-      'm2',
-      'm3',
-      'm4',
-    ])
+    const afterSend = chat.chat.value?.session.messages ?? []
+    expect(afterSend.map((entry) => entry.id)).toEqual(['m1', 'm2', 'm3', 'm4'])
+    expect(afterSend[0]).toBe(older)
+    expect(afterSend[1]).toBe(middle)
+    expect(afterSend[2]).toBe(latest)
     expect(chat.chat.value?.session.history.hasEarlier).toBe(false)
+
+    h.api.get.mockResolvedValueOnce(sessionState('s2', { messages: [sent], hasEarlier: true }))
+    await chat.open('s2')
+    expect(h.api.get).toHaveBeenLastCalledWith('s2')
+    expect(chat.chat.value?.session.messages.map((entry) => entry.id)).toEqual(['m4'])
+    expect(chat.chat.value?.session.history.hasEarlier).toBe(true)
+    chat.release()
+  })
+
+  it('requests fromSeq on resync and revalidate for an open session', async () => {
+    vi.useFakeTimers()
+    stubDocument()
+    const first: ChatMessage = {
+      id: 'm3',
+      role: 'user',
+      seq: 3,
+      content: 'three',
+      createdAt: '2026-12-19T00:00:00.000Z',
+    }
+    const second: ChatMessage = {
+      id: 'm4',
+      role: 'assistant',
+      seq: 4,
+      content: 'four',
+      createdAt: '2026-12-19T00:00:00.000Z',
+    }
+
+    h.api.get.mockResolvedValueOnce(
+      sessionState('s1', { streaming: true, revision: 1, messages: [first, second] }),
+    )
+    const chat = createChatSession()
+    await chat.open('s1')
+    expect(h.api.get).toHaveBeenLastCalledWith('s1')
+
+    h.api.get.mockResolvedValueOnce(
+      sessionState('s1', { streaming: false, revision: 2, messages: [first, second] }),
+    )
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(h.api.get).toHaveBeenLastCalledWith('s1', 3)
+
+    h.api.get.mockResolvedValueOnce(
+      sessionState('s1', { streaming: false, revision: 3, messages: [first, second] }),
+    )
+    await chat.revalidate('s1')
+    expect(h.api.get).toHaveBeenLastCalledWith('s1', 3)
     chat.release()
   })
 

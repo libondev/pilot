@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vite-plus/test'
 import {
   agentRefsOf,
   historyEntryOf,
+  messageMetaOf,
   messageShownSizeOf,
   maxChatImageBytes,
   outputRateOf,
@@ -433,7 +434,7 @@ describe('history pages', () => {
   })
 
   it('counts folded tool output only by the text it shows, up to the raw ceiling', () => {
-    const toolHeavy = (seq: number, output = 100_000): ChatMessage => ({
+    const toolHeavy = (seq: number, output = 450_000): ChatMessage => ({
       ...message(seq, 'ok'),
       parts: [
         { id: `t${seq}`, type: 'text', text: 'ok' },
@@ -448,6 +449,37 @@ describe('history pages', () => {
     const capped = pageOfMessages(many, 300_000)
     expect(capped.messages.map((entry) => entry.seq)).toEqual([5, 6, 7, 8])
     expect(capped.hasEarlier).toBe(true)
+  })
+
+  it('pulls the preceding oversized message onto the page after a short trailing prompt', () => {
+    const toolHeavy = (seq: number): ChatMessage => ({
+      ...message(seq, 'done'),
+      parts: [
+        { id: `t${seq}`, type: 'text', text: 'done' },
+        { id: `o${seq}`, type: 'tool', name: 'bash', input: '{}', output: 'x'.repeat(2_500_000) },
+      ],
+    })
+    const shortPrompt = message(3, '继续')
+
+    const toolPage = pageOfMessages([toolHeavy(1), toolHeavy(2), shortPrompt])
+    expect(toolPage.messages.map((entry) => entry.seq)).toEqual([2, 3])
+    expect(toolPage.hasEarlier).toBe(true)
+
+    const textPage = pageOfMessages([
+      message(1, 'x'.repeat(60_000)),
+      message(2, 'x'.repeat(60_000)),
+      shortPrompt,
+    ])
+    expect(textPage.messages.map((entry) => entry.seq)).toEqual([2, 3])
+    expect(textPage.hasEarlier).toBe(true)
+  })
+
+  it('does not double-count text across content and parts against the raw budget', () => {
+    const messages = [1, 2].map((seq) => message(seq, 'x'.repeat(200_000)))
+    const page = pageOfMessages(messages, 500_000, 450_000)
+
+    expect(page.messages.map((entry) => entry.seq)).toEqual([1, 2])
+    expect(page.hasEarlier).toBe(false)
   })
 
   it('keeps usage and model without copying message parts', () => {
@@ -483,6 +515,19 @@ describe('history pages', () => {
     const long = historyEntryOf({ ...message(2, 'x'.repeat(200)), role: 'user' })
 
     expect(long.prompt?.text).toBe(`${'x'.repeat(120)}…`)
+
+    const wakeupParts = [
+      { id: 'w1', type: 'wakeup' as const },
+      { id: 't1', type: 'text' as const, text: '[@Worker #2] done' },
+    ]
+    const wakeupEntry = historyEntryOf({
+      ...message(3, '[@Worker #2] done'),
+      role: 'user',
+      parts: wakeupParts,
+    })
+
+    expect(wakeupEntry.prompt).toBeUndefined()
+    expect(messageMetaOf('user', wakeupParts).tocPreview).toBeNull()
   })
 })
 
