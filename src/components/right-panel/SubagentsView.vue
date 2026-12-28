@@ -182,6 +182,18 @@ const openNote = (note: SharedNote) => {
   saveState.value = 'idle'
 }
 
+const pickNote = (value: unknown) => {
+  if (typeof value !== 'string' || value === activeNoteName.value) {
+    return
+  }
+
+  const note = notes.value.find((entry) => entry.name === value)
+
+  if (note) {
+    openNote(note)
+  }
+}
+
 const renameNote = async (oldName: string, next: string) => {
   clearTimeout(contentTimer)
   contentTimer = undefined
@@ -265,9 +277,23 @@ const commitNoteRename = () => {
   const next = renameText.value.trim()
   commitRename()
 
-  if (!next || next === name) {
+  if (!next) {
     void discardPendingNewNote(name)
+    return
   }
+
+  if (next === name && pendingNewNote.value === name) {
+    pendingNewNote.value = ''
+  }
+}
+
+const commitNoteRenameOnEnter = (event: KeyboardEvent) => {
+  if (event.isComposing) {
+    return
+  }
+
+  event.preventDefault()
+  commitNoteRename()
 }
 
 const setRenameInput = (element: unknown) => {
@@ -422,11 +448,12 @@ const handleDeleteNote = async () => {
           :confirm-text="t('rightPanel.shared.notes.deleteConfirm')"
           confirm-variant="error"
           position="bottom-end"
+          @confirm="handleDeleteNote"
         >
-          <div class="flex w-full min-w-0 flex-wrap items-center gap-1 border-b p-2">
+          <div class="flex min-h-8 w-full min-w-0 flex-wrap items-center gap-1 border-b p-1">
             <PButton
               icon-only
-              size="xs"
+              size="xxs"
               variant="ghost"
               :title="t('rightPanel.shared.notes.new')"
               :aria-label="t('rightPanel.shared.notes.new')"
@@ -435,57 +462,61 @@ const handleDeleteNote = async () => {
               <ITablerPlus />
             </PButton>
 
-            <div
-              v-for="note in notes"
-              :key="note.name"
-              class="group flex max-w-full items-center rounded-sm border"
-              :class="
-                activeNoteName === note.name
-                  ? 'border-primary bg-primary text-primary-foreground'
-                  : 'border-transparent hover:bg-background-hover'
-              "
+            <PToggleButtonGroup
+              :model-value="activeNoteName"
+              :multiple="false"
+              size="xxs"
+              variant="ghost"
+              gap="1"
+              class="min-w-0 flex-1"
+              @update:model-value="pickNote"
             >
-              <input
-                v-if="renaming === note.name"
-                :ref="setRenameInput"
-                v-model="renameText"
-                spellcheck="false"
-                :placeholder="t('rightPanel.shared.notes.namePlaceholder')"
-                class="h-7 w-36 min-w-0 appearance-none bg-transparent px-1.5 text-xs outline-none"
-                @click.stop
-                @keydown.stop
-                @blur.stop="commitNoteRename"
-                @keydown.escape.prevent="abortRename"
-                @keydown.enter.prevent="commitNoteRename"
-              />
-              <button
-                v-else
-                type="button"
-                class="h-7 min-w-0 cursor-pointer truncate px-1.5 text-xs outline-none self-focus-ring"
-                :title="note.name"
-                @click="openNote(note)"
-                @dblclick="beginRename(note.name)"
-              >
-                {{ note.name }}
-              </button>
-              <button
-                v-if="renaming !== note.name"
-                type="button"
-                class="h-7 w-5 shrink-0 cursor-pointer flex items-center justify-center rounded-sm outline-none self-focus-ring"
-                :class="
-                  activeNoteName === note.name
-                    ? 'opacity-100'
-                    : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
-                "
-                data-remove-note
-                :data-agent-confirm="t('rightPanel.shared.notes.deleteConfirm')"
-                :title="t('rightPanel.shared.notes.delete')"
-                :aria-label="t('rightPanel.shared.notes.delete')"
-                @click="pendingDeleteNote = note.name"
-              >
-                <ITablerX class="size-3" />
-              </button>
-            </div>
+              <template v-for="note in notes" :key="note.name">
+                <input
+                  v-if="renaming === note.name"
+                  :ref="setRenameInput"
+                  v-model="renameText"
+                  spellcheck="false"
+                  :placeholder="t('rightPanel.shared.notes.namePlaceholder')"
+                  class="h-6 leading-6 w-36 min-w-0 appearance-none rounded-sm border px-1.5 text-xs outline-none"
+                  :class="
+                    activeNoteName === note.name
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-gray-400 bg-background-100'
+                  "
+                  @click.stop
+                  @keydown.stop
+                  @blur.stop="commitNoteRename"
+                  @keydown.escape.prevent="abortRename"
+                  @keydown.enter="commitNoteRenameOnEnter"
+                />
+                <PToggleButton
+                  v-else
+                  :value="note.name"
+                  :title="note.name"
+                  class="group/note min-w-0 max-w-full shrink gap-1 ps-1.5 pe-0.5"
+                  @dblclick="beginRename(note.name)"
+                >
+                  <span class="min-w-0 truncate">{{ note.name }}</span>
+                  <button
+                    type="button"
+                    class="h-full w-4 shrink-0 cursor-pointer flex items-center justify-center rounded-sm outline-none self-focus-ring"
+                    :class="
+                      activeNoteName === note.name
+                        ? 'opacity-100'
+                        : 'opacity-0 group-hover/note:opacity-100 focus-visible:opacity-100'
+                    "
+                    data-remove-note
+                    :data-agent-confirm="t('rightPanel.shared.notes.deleteConfirm')"
+                    :title="t('rightPanel.shared.notes.delete')"
+                    :aria-label="t('rightPanel.shared.notes.delete')"
+                    @click.stop="pendingDeleteNote = note.name"
+                  >
+                    <ITablerX class="size-3" />
+                  </button>
+                </PToggleButton>
+              </template>
+            </PToggleButtonGroup>
 
             <span
               v-if="saveState !== 'idle'"
@@ -503,10 +534,6 @@ const handleDeleteNote = async () => {
             :rows="12"
             :placeholder="t('rightPanel.shared.notes.contentPlaceholder')"
           />
-
-          <p v-if="!notes.length" class="text-xs text-foreground-secondary">
-            {{ t('rightPanel.shared.notes.empty') }}
-          </p>
         </div>
       </div>
     </template>

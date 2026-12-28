@@ -253,16 +253,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
       :input-language="toolInputLanguage"
       :output="part.output"
       :expand="false"
-    >
-      <template v-if="part.childSessionId" #output>
-        <ChatMarkdown
-          v-if="part.output"
-          :value="part.output"
-          class="p-3 border rounded-lg bg-background-100"
-          compact
-        />
-      </template>
-    </PToolCall>
+    />
   </template>
 
   <p v-else-if="part.type === 'notice'" class="text-sm text-foreground-secondary">

@@ -21,8 +21,25 @@ const { t } = useI18n()
 
 const toolLabel = useToolLabel()
 
+const parsedInput = computed(() => parseToolInput(props.part.input))
+
+const heading = computed(() => {
+  const base = toolLabel(props.part.name)
+
+  if (props.part.name !== delegateName) {
+    return base
+  }
+
+  const input = parsedInput.value
+  const title = typeof input?.title === 'string' ? input.title.trim() : ''
+  const agent = typeof input?.agent === 'string' ? input.agent.trim() : ''
+  const target = title || (agent ? `@${agent}` : '')
+
+  return target ? `${base} · ${target}` : base
+})
+
 const inputOf = computed(() => {
-  const parsed = parseToolInput(props.part.input)
+  const parsed = parsedInput.value
 
   if (parsed) {
     if ('code' in parsed) {
@@ -75,7 +92,7 @@ const detailOf = (call: ChatNestedCall) => {
 <template>
   <PToolCall
     variant="simple"
-    :heading="toolLabel(part.name)"
+    :heading="heading"
     :status="toolStatus(part, streaming)"
     :expand="false"
   >

@@ -212,7 +212,7 @@ onUnmounted(() => {
 
 .chat-markdown.chat-markdown--compact {
   --typeset-size: 0.875rem;
-  --typeset-leading: 1.6;
+  --typeset-leading: 1.55;
   --typeset-flow: 1em;
 }
 
