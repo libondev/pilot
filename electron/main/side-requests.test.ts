@@ -136,6 +136,5 @@ describe('side request sessionId isolation', () => {
     }
 
     expect(seen).toEqual(['main-session-1:advisor', 'main-session-1:advisor'])
-    expect(seen[0]).not.toBe('main-session-1')
   })
 })

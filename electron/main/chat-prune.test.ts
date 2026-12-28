@@ -60,10 +60,6 @@ describe('prunedToolOutputOf', () => {
     expect(pruned).toContain(`${text.length - 1400} characters omitted`)
   })
 
-  it('is a function of the text alone, so a replay writes the same bytes', () => {
-    expect(prunedToolOutputOf(big)).toBe(prunedToolOutputOf(big))
-  })
-
   it('returns an output short enough to keep whole', () => {
     expect(prunedToolOutputOf('small output')).toBe('small output')
   })

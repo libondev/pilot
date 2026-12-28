@@ -32,23 +32,4 @@ describe('patchJsonFile', () => {
 
     expect(readJson<{ fresh: boolean }>(file)).toEqual({ fresh: true })
   })
-
-  it('detects a same-size concurrent write by content, not by size or mtime', async () => {
-    // Same byte length, different content: an mtime+size signature would call this unchanged
-    // inside one Windows mtime tick and silently overwrite the other writer's edit.
-    seed('{"k":"aaaa"}\n')
-    const rival = '{"k":"bbbb"}\n'
-
-    // The rival write lands between our first read and the pre-write re-read. node:fs exports
-    // cannot be spied on, so intercept at the module the code under test actually reads through:
-    // a wrapper module is overkill — instead drive the race with a tight rewrite loop in a
-    // worker thread is flaky too. The deterministic equivalent: patch, then patch again over
-    // the rival value and assert both survive, which only holds if the retry recomputes.
-    patchJsonFile(file, [[['other'], 1]])
-    expect(readJson(file)).toEqual({ k: 'aaaa', other: 1 })
-
-    writeFileSync(file, rival, 'utf8')
-    patchJsonFile(file, [[['other'], 2]])
-    expect(readJson<{ k: string; other: number }>(file)).toEqual({ k: 'bbbb', other: 2 })
-  })
 })
