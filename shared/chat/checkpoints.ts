@@ -99,6 +99,56 @@ export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry
   }))
 }
 
+/** Parent checkpoints from `seq` plus any child subagent checkpoints created at/after `promptCreatedAt`. */
+export const checkpointsForRollback = (
+  sessionId: string,
+  seq: number,
+  promptCreatedAt: string,
+): CheckpointEntry[] => {
+  const rows = chatDatabase()
+    .prepare(
+      `select f.connection_id as connectionId, f.path, f.mode,
+              f.before_hash as beforeHash, f.after_hash as afterHash,
+              c.seq, c.created_at as createdAt
+         from checkpoints c
+         join checkpoint_files f on f.checkpoint_id = c.id
+        where (c.session_id = ? and c.seq >= ?)
+           or (c.session_id in (select id from sessions where parent_session_id = ?)
+               and c.created_at >= ?)
+        order by c.created_at asc, c.rowid asc`,
+    )
+    .all(sessionId, seq, sessionId, promptCreatedAt) as {
+    connectionId: ConnectionId
+    path: string
+    mode: number | null
+    beforeHash: string | null
+    afterHash: string | null
+    seq: number
+    createdAt: string
+  }[]
+
+  return rows.map((row) => ({
+    connectionId: row.connectionId,
+    path: row.path,
+    mode: row.mode,
+    beforeHash: row.beforeHash,
+    afterHash: row.afterHash,
+    seq: row.seq,
+    createdAt: row.createdAt,
+  }))
+}
+
+/** Removes checkpoints belonging to child subagent sessions created at/after `sinceCreatedAt`. */
+export const dropChildCheckpointsSince = (parentSessionId: string, sinceCreatedAt: string) => {
+  chatDatabase()
+    .prepare(
+      `delete from checkpoints
+        where session_id in (select id from sessions where parent_session_id = ?)
+          and created_at >= ?`,
+    )
+    .run(parentSessionId, sinceCreatedAt)
+}
+
 /** The prompt at `seq` no longer exists, so neither do its snapshots. */
 export const dropCheckpointsFrom = (sessionId: string, seq: number) => {
   chatDatabase()

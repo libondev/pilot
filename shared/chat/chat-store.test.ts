@@ -219,6 +219,67 @@ it('caps pages by raw payload size while keeping history entries and paging clea
   expect(before4.hasEarlier).toBe(false)
 })
 
+it('preserves messages from fromSeq onward while keeping default view paged', () => {
+  const { id } = usageSession({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 })
+  const insert = chatDatabase().prepare(
+    `insert into messages (id, session_id, seq, role, created_at, parts)
+     values (?, ?, ?, 'user', ?, ?)`,
+  )
+  const fill = 'x'.repeat(chatHistoryPageChars + 10)
+
+  for (const seq of [3, 4, 5]) {
+    insert.run(
+      randomUUID(),
+      id,
+      seq,
+      new Date().toISOString(),
+      JSON.stringify([{ id: randomUUID(), type: 'text', text: fill }]),
+    )
+  }
+
+  const defaultView = readChatSessionView(id)
+  expect(defaultView?.session.messages.map((message) => message.seq)).toEqual([5])
+  expect(defaultView?.history.hasEarlier).toBe(true)
+
+  const fromThree = readChatSessionView(id, { fromSeq: 3 })
+  expect(fromThree?.session.messages.map((message) => message.seq)).toEqual([3, 4, 5])
+  expect(fromThree?.history.hasEarlier).toBe(true)
+
+  const fromOne = readChatSessionView(id, { fromSeq: 1 })
+  expect(fromOne?.session.messages.map((message) => message.seq)).toEqual([1, 2, 3, 4, 5])
+  expect(fromOne?.history.hasEarlier).toBe(false)
+
+  const pastEnd = readChatSessionView(id, { fromSeq: 99 })
+  expect(pastEnd?.session.messages.map((message) => message.seq)).toEqual([5])
+  expect(pastEnd?.history.hasEarlier).toBe(true)
+})
+
+it('includes the oversized reply before a short trailing prompt on initial load', () => {
+  const { id } = usageSession({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 })
+  const insert = chatDatabase().prepare(
+    `insert into messages (id, session_id, seq, role, created_at, parts)
+     values (?, ?, ?, ?, ?, ?)`,
+  )
+  const oversized = JSON.stringify([
+    { id: 't', type: 'text', text: 'done' },
+    {
+      id: 'o',
+      type: 'tool',
+      name: 'bash',
+      input: '{}',
+      output: 'x'.repeat(chatHistoryPageRawChars + 100_000),
+    },
+  ])
+  const shortPrompt = JSON.stringify([{ id: 'u', type: 'text', text: '继续' }])
+
+  insert.run(randomUUID(), id, 3, 'assistant', new Date().toISOString(), oversized)
+  insert.run(randomUUID(), id, 4, 'user', new Date().toISOString(), shortPrompt)
+
+  const view = readChatSessionView(id)
+  expect(view?.session.messages.map((message) => message.seq)).toEqual([3, 4])
+  expect(view?.history.hasEarlier).toBe(true)
+})
+
 it('prices replies from their complete totals', () => {
   const usage = { input: 10, output: 5, cacheRead: 3, cacheWrite: 2, totalTokens: 20 }
   const current = usageSession({ ...usage, totals: { ...usage, input: 30 } })
@@ -327,6 +388,9 @@ it('bills only new requests when continuing or redrawing a copied reply', () => 
   const first = { input: 100, output: 20, cacheRead: 4, cacheWrite: 3, totalTokens: 127 }
   const { id } = usageSession({ ...first, totals: { ...first, requests: [first] } })
   const { id: fork } = duplicateSession({ sourceId: id, newId: randomUUID() })
+  chatDatabase()
+    .prepare("update messages set stopped = 1 where session_id = ? and role = 'assistant'")
+    .run(fork)
   const runId = randomUUID()
   const { replyId } = beginContinueRun({ sessionId: fork, runId, owner })
   const next = { input: 12, output: 5, cacheRead: 3, cacheWrite: 1, totalTokens: 21 }
@@ -762,6 +826,108 @@ it('lets an interrupted reply be continued once its dead run is settled', () => 
 
   expect(continued.replyId).toBe(replyId)
   expect(leaseRow(runId)).toMatchObject({ owner, ended_at: null })
+  expect(
+    chatDatabase()
+      .prepare('select finished, error, stopped, interrupted from messages where id = ?')
+      .get(replyId),
+  ).toEqual({ finished: 0, error: null, stopped: 0, interrupted: 0 })
+})
+
+it('refuses to continue a reply that finished normally', () => {
+  const { id, runId } = startWith(owner)
+
+  finishRun({
+    runId,
+    owner,
+    outcome: 'done',
+    parts: [{ id: randomUUID(), type: 'text', text: 'done' }],
+  })
+
+  const refused = errorOf(() =>
+    beginContinueRun({ sessionId: id, runId: randomUUID(), owner }),
+  ) as AppError
+
+  expect(refused.code).toBe('chat.continueMissingReply')
+})
+
+it('continues an errored or stopped reply and clears the ending flags', () => {
+  for (const outcome of ['error', 'aborted'] as const) {
+    const { id, runId, replyId } = startWith(owner)
+
+    finishRun({
+      runId,
+      owner,
+      outcome,
+      parts: [{ id: randomUUID(), type: 'text', text: 'half' }],
+      ...(outcome === 'error' ? { error: 'provider failed' } : {}),
+    })
+
+    beginContinueRun({ sessionId: id, runId: randomUUID(), owner })
+
+    expect(
+      chatDatabase()
+        .prepare('select finished, error, stopped, interrupted from messages where id = ?')
+        .get(replyId),
+    ).toEqual({ finished: 0, error: null, stopped: 0, interrupted: 0 })
+  }
+})
+
+it('refuses to regenerate a reply that ended abnormally', () => {
+  for (const outcome of ['error', 'aborted'] as const) {
+    const { id, runId } = startWith(owner)
+
+    finishRun({
+      runId,
+      owner,
+      outcome,
+      parts: [{ id: randomUUID(), type: 'text', text: 'half' }],
+      ...(outcome === 'error' ? { error: 'provider failed' } : {}),
+    })
+
+    const refused = errorOf(() =>
+      beginRegenerateRun({ sessionId: id, runId: randomUUID(), owner }),
+    ) as AppError
+
+    expect(refused.code).toBe('chat.regenerateIncomplete')
+  }
+
+  const { id, runId } = startWith(owner)
+
+  finishRun({
+    runId,
+    owner,
+    outcome: 'done',
+    truncated: true,
+    parts: [{ id: randomUUID(), type: 'text', text: 'cut off' }],
+  })
+
+  const refused = errorOf(() =>
+    beginRegenerateRun({ sessionId: id, runId: randomUUID(), owner }),
+  ) as AppError
+
+  expect(refused.code).toBe('chat.regenerateIncomplete')
+})
+
+it('continues a reply cut at the output limit and clears the truncation flag', () => {
+  const { id, runId, replyId } = startWith(owner)
+
+  finishRun({
+    runId,
+    owner,
+    outcome: 'done',
+    truncated: true,
+    parts: [{ id: randomUUID(), type: 'text', text: 'cut off' }],
+  })
+
+  expect(
+    chatDatabase().prepare('select truncated from messages where id = ?').get(replyId),
+  ).toEqual({ truncated: 1 })
+
+  beginContinueRun({ sessionId: id, runId: randomUUID(), owner })
+
+  expect(
+    chatDatabase().prepare('select finished, truncated from messages where id = ?').get(replyId),
+  ).toEqual({ finished: 0, truncated: 0 })
 })
 
 it('refuses a prompt, rollback or context refresh while another instance runs the session', () => {
@@ -1087,4 +1253,97 @@ it('stores agent reference parts on a started session and a follow-up prompt', (
     parts: [{ id: randomUUID(), type: 'text', text: 'done again' }],
     usage,
   })
+})
+
+it('preserves squadId, shared_notes, and shared_board across export/import and duplicate, and cleans up child activity on rollback', async () => {
+  const { exportChatSession, importChatSession, rollbackToPrompt } = await import('./chat-store.js')
+  const { listSharedBoard, listSharedNotes, postSharedBoard, writeSharedNote } =
+    await import('./shared-store.js')
+  const parentId = randomUUID()
+  const childId = randomUUID()
+  const runId = randomUUID()
+  const childRunId = randomUUID()
+
+  startSession({
+    id: parentId,
+    containerId: defaultChatContainerId,
+    squadId: 'dev-team',
+    model: { providerId: 'test', modelId: 'm' },
+    effort: 'off',
+    prompt: 'build feature',
+    runId,
+    owner,
+    replyId: randomUUID(),
+  })
+  writeSharedNote(parentId, {
+    name: 'plan.md',
+    content: 'Step 1',
+    authorAgentId: 'architect',
+    authorName: 'Architect',
+  })
+  postSharedBoard(parentId, {
+    authorSessionId: parentId,
+    authorName: 'Leader',
+    kind: 'dispatch',
+    body: 'Implement step 1',
+    targetAgentId: 'worker',
+    mentions: ['worker'],
+  })
+  startSession({
+    id: childId,
+    containerId: defaultChatContainerId,
+    agentId: 'worker',
+    squadId: 'dev-team',
+    parentSessionId: parentId,
+    subagentName: 'Worker',
+    model: { providerId: 'test', modelId: 'm' },
+    effort: 'off',
+    prompt: 'implement',
+    runId: childRunId,
+    owner,
+    replyId: randomUUID(),
+  })
+  finishRun({
+    runId: childRunId,
+    owner,
+    outcome: 'done',
+    parts: [{ id: randomUUID(), type: 'text', text: 'done' }],
+  })
+  finishRun({
+    runId,
+    owner,
+    outcome: 'done',
+    parts: [{ id: randomUUID(), type: 'text', text: 'parent done' }],
+  })
+
+  // Export/import round trip
+  const archive = exportChatSession(parentId)
+  expect(archive.session.squadId).toBe('dev-team')
+  expect(archive.sharedNotes).toHaveLength(1)
+  expect(archive.sharedBoard).toHaveLength(1)
+
+  const importedId = importChatSession(archive, 'imported')
+  expect(readChatSession(importedId)?.squadId).toBe('dev-team')
+  expect(listSharedNotes(importedId).map((note) => [note.name, note.content])).toEqual([
+    ['plan.md', 'Step 1'],
+  ])
+  expect(listSharedBoard(importedId).map((entry) => entry.body)).toEqual(['Implement step 1'])
+
+  // Duplicate copies shared notes and board entries
+  const forkId = randomUUID()
+  duplicateSession({ sourceId: parentId, newId: forkId })
+  expect(listSharedNotes(forkId).map((note) => [note.name, note.content])).toEqual([
+    ['plan.md', 'Step 1'],
+  ])
+  expect(listSharedBoard(forkId).map((entry) => entry.body)).toEqual(['Implement step 1'])
+
+  // Rollback removes child sessions and board entries created at/after the prompt
+  const promptId = readChatSession(parentId)!.messages[0]!.id
+  rollbackToPrompt({ sessionId: parentId, messageId: promptId })
+  expect(listChildSessions(parentId)).toEqual([])
+  expect(listSharedBoard(parentId)).toEqual([])
+
+  deleteChatSession(parentId, owner)
+  deleteChatSession(importedId, owner)
+  deleteChatSession(forkId, owner)
 })

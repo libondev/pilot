@@ -11,7 +11,7 @@ import {
   dropSessionCheckpoints,
   expireCheckpoints,
   insertCheckpoint,
-  checkpointsFrom,
+  checkpointsForRollback,
   pruneSessionCheckpoints,
   releaseStaleBlobs,
   retainBlob,
@@ -576,8 +576,8 @@ export const planRollback = async (
 ): Promise<RollbackPlan | null> => {
   const db = chatDatabase()
   const row = db
-    .prepare('select seq, role from messages where id = ? and session_id = ?')
-    .get(messageId, sessionId) as { seq: number; role: string } | undefined
+    .prepare('select seq, role, created_at from messages where id = ? and session_id = ?')
+    .get(messageId, sessionId) as { seq: number; role: string; created_at: string } | undefined
 
   if (!row || row.role !== 'user') {
     return null
@@ -591,7 +591,7 @@ export const planRollback = async (
     messageId,
     seq: row.seq,
     messages: messages.count,
-    ...(await planOf(checkpointsFrom(sessionId, row.seq))),
+    ...(await planOf(checkpointsForRollback(sessionId, row.seq, row.created_at))),
   }
 }
 
