@@ -33,6 +33,49 @@ const streamOf = (message: AssistantMessage) => ({
 })
 
 describe('runAdvisor', () => {
+  it('sends only the question, without any conversation history', async () => {
+    const runtime = createModelRuntime(
+      [
+        {
+          id: 'gemini',
+          name: 'Gemini',
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+          protocol: 'openai-completions',
+          auth: 'api-key',
+          models: [{ id: 'models/gemini-4-neon', contextWindow: 1_048_576, maxTokens: 65_536 }],
+        },
+      ],
+      () => 'test-key',
+    )
+    const gemini = runtime.getModel('gemini', 'models/gemini-4-neon')!
+    let sent: Context | undefined
+
+    const models = {
+      getProvider: () => undefined,
+      streamSimple: (_requestModel: Model<Api>, context: Context) => {
+        sent = context
+
+        return streamOf(reply('Answer.'))
+      },
+    } as unknown as Models
+
+    await runAdvisor({
+      question: 'Any hidden pitfall?',
+      roots: [],
+      models,
+      model: gemini,
+      sessionId: 'session-1',
+      signal: new AbortController().signal,
+    })
+
+    expect(sent?.messages).toHaveLength(1)
+    expect(sent?.messages[0]).toMatchObject({
+      role: 'user',
+      content: 'Any hidden pitfall?',
+    })
+    expect(sent?.systemPrompt).toContain('no conversation history')
+  })
+
   it('leaves maxTokens uncapped and omits reasoning when the model declares no thinking levels', async () => {
     const runtime = createModelRuntime(
       [
@@ -65,8 +108,6 @@ describe('runAdvisor', () => {
 
     const result = await runAdvisor({
       question: 'Any hidden pitfall?',
-      transcript: [{ role: 'user', content: 'Review this change', timestamp: 1 }],
-      turns: 6,
       roots: [],
       models,
       model: gemini,
@@ -130,8 +171,6 @@ describe('runAdvisor', () => {
 
     await runAdvisor({
       question: 'Check?',
-      transcript: [{ role: 'user', content: 'hello', timestamp: 1 }],
-      turns: 0,
       roots: [],
       models,
       model: qwen,
@@ -187,8 +226,6 @@ describe('runAdvisor', () => {
 
     await runAdvisor({
       question: 'Check?',
-      transcript: [{ role: 'user', content: 'hello', timestamp: 1 }],
-      turns: 0,
       roots: [],
       models,
       model: qwen,
@@ -244,8 +281,6 @@ describe('runAdvisor', () => {
 
     await runAdvisor({
       question: 'Check?',
-      transcript: [{ role: 'user', content: 'hello', timestamp: 1 }],
-      turns: 0,
       roots: [],
       models,
       model: qwen,
@@ -299,8 +334,6 @@ describe('runAdvisor', () => {
 
     await runAdvisor({
       question: 'Check?',
-      transcript: [{ role: 'user', content: 'hello', timestamp: 1 }],
-      turns: 0,
       roots: [],
       models,
       model: qwen,
@@ -352,8 +385,6 @@ describe('runAdvisor', () => {
 
     await runAdvisor({
       question: 'Check?',
-      transcript: [{ role: 'user', content: 'hello', timestamp: 1 }],
-      turns: 0,
       roots: [],
       models,
       model: qwen,
@@ -397,8 +428,6 @@ describe('runAdvisor', () => {
 
     const result = await runAdvisor({
       question: 'Any pitfall?',
-      transcript: [{ role: 'user', content: 'Review this', timestamp: 1 }],
-      turns: 6,
       roots: [],
       models,
       model: gemini,
@@ -448,8 +477,6 @@ describe('runAdvisor', () => {
 
     const result = await runAdvisor({
       question: 'Any pitfall?',
-      transcript: [{ role: 'user', content: 'Review this', timestamp: 1 }],
-      turns: 6,
       roots: [],
       models,
       model: gemini,
@@ -486,8 +513,6 @@ describe('runAdvisor', () => {
 
     const result = await runAdvisor({
       question: 'Any hidden pitfall?',
-      transcript: [{ role: 'user', content: 'Review this change', timestamp: 1 }],
-      turns: 6,
       roots: [],
       models,
       model: gemini,
@@ -521,8 +546,6 @@ describe('runAdvisor', () => {
 
     const result = await runAdvisor({
       question: 'Any hidden pitfall?',
-      transcript: [{ role: 'user', content: 'Review this change', timestamp: 1 }],
-      turns: 6,
       roots: [],
       models,
       model: gemini,

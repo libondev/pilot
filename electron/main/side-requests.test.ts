@@ -127,8 +127,6 @@ describe('side request sessionId isolation', () => {
     for (let call = 0; call < 2; call += 1) {
       await runAdvisor({
         question: 'Looks good?',
-        transcript: [{ role: 'user', content: 'check this', timestamp: 1 }],
-        turns: 0,
         roots: [],
         models,
         model,

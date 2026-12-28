@@ -15,7 +15,6 @@ import ITablerPackage from '~icons/tabler/package'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { chatThinkingLevels, isChatThinkingLevel, modelValueOf } from '../../../shared/chat/chat.js'
 import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
-import { advisorTurnsBounds, clampAdvisorTurns } from '../../../shared/tools/advisor-context.js'
 import {
   isToolMode,
   toolModes,
@@ -392,12 +391,6 @@ const setFollowUpSuggestions = (value: unknown) => {
   void setSetting('toolsFollowUpSuggestions', Boolean(value))
 }
 
-const setAdvisorTurns = (value: unknown) => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    void setSetting('toolsAdvisorTurns', clampAdvisorTurns(value))
-  }
-}
-
 const setToolLimitsEnabled = (value: unknown) => {
   void setSetting('toolLimitsEnabled', Boolean(value))
 }
@@ -718,21 +711,6 @@ const revoke = (rule: ApprovalRule) => {
               class="w-40"
               :aria-labelledby="labelId"
               @change="setToolMaxConcurrency"
-            />
-          </template>
-        </SettingRow>
-        <SettingRow
-          :label="t('settings.tools.advisorTurns.label')"
-          :hint="t('settings.tools.advisorTurns.hint')"
-        >
-          <template #default="{ labelId }">
-            <PInputNumber
-              :model-value="appSettings.toolsAdvisorTurns"
-              :min="advisorTurnsBounds.min"
-              :max="advisorTurnsBounds.max"
-              class="w-40"
-              :aria-labelledby="labelId"
-              @change="setAdvisorTurns"
             />
           </template>
         </SettingRow>

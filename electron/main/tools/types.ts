@@ -192,7 +192,7 @@ export type ToolHost = {
   notify: () => void
   ask: (questions: ChatQuestion[], callId?: string) => Promise<ChatAnswers>
   setTodos: (todos: ChatTodo[]) => void | Promise<void>
-  advise?: (question: string, signal?: AbortSignal) => Promise<{ text: string; trimmed: boolean }>
+  advise?: (question: string, signal?: AbortSignal) => Promise<{ text: string }>
   generateImage?: (prompt: string, options: DrawImageOptions) => Promise<GeneratedImages>
   decide?: (context: ClassifierContext, options?: DecideOptions) => Promise<DecideResult>
   subagents?: SubagentHost

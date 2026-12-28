@@ -11,7 +11,7 @@ import type {
   ToolDeclaration,
   ToolHost,
 } from './tools/types.js'
-import type { Api, Message, Model, Models } from '@earendil-works/pi-ai'
+import type { Api, Model, Models } from '@earendil-works/pi-ai'
 import {
   applyCodemodeStoreWrites,
   readCodemodeStore,
@@ -19,7 +19,6 @@ import {
 } from '../../shared/chat/chat-store.js'
 import { isChatThinkingLevel } from '../../shared/chat/chat.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { readAdvisorTurns } from '../../shared/tools/advisor-context.js'
 import { runAdvisor } from './advisor.js'
 import { askUser } from './chat-questions.js'
 import { makeDecision } from './decision.js'
@@ -58,8 +57,6 @@ type ToolHostDeps = {
   notifySession: () => void
   /** The hook context a ToolHost's own `setTodos` hooks dispatch through. */
   hookCtx: (cwd: string) => DispatchContext
-  /** The run's transcript as it stands when the advisor is called. */
-  transcript: () => Message[]
   addSideUsage: (requests: readonly ChatUsageRequest[]) => void
   callable: () => readonly ToolDeclaration[]
   callTool: (input: NestedCallInput) => Promise<NestedCallOutcome>
@@ -92,8 +89,6 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
 
       const result = await runAdvisor({
         question,
-        transcript: deps.transcript(),
-        turns: readAdvisorTurns(settings[settingsKeys.tools.advisorTurns]),
         roots,
         agent,
         models,
@@ -108,7 +103,7 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
 
       deps.addSideUsage(result.requests)
 
-      return { text: result.text, trimmed: result.trimmed }
+      return { text: result.text }
     },
     generateImage: async (prompt, options) => {
       const result = await drawPicture(prompt, {
