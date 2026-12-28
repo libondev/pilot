@@ -83,7 +83,6 @@ export const settingsKeys = {
     imageModel: 'tools.imageModel',
     // The model of the decision tool; empty uses the first decision model on offer
     decisionModel: 'tools.decisionModel',
-    advisorTurns: 'tools.advisorTurns',
     webSearchProvider: 'tools.webSearchProvider',
     webFetchProvider: 'tools.webFetchProvider',
   },
@@ -103,6 +102,8 @@ export const settingsKeys = {
   },
   agents: {
     toggles: 'agents.toggles',
+    // Model and effort overrides for built-in agents, keyed by agent id
+    overrides: 'agents.overrides',
   },
   squads: {
     toggles: 'squads.toggles',

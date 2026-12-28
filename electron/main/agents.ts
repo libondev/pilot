@@ -1,7 +1,14 @@
-import type { AgentRow } from '../../shared/agents/profile.js'
+import type { AgentOverride, AgentRow } from '../../shared/agents/profile.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import { ipcMain } from 'electron'
-import { emptyAgentProfile, fallbackAgentId, isAgentId } from '../../shared/agents/profile.js'
+import {
+  applyAgentOverride,
+  decodeAgentOverride,
+  emptyAgentProfile,
+  fallbackAgentId,
+  isAgentId,
+  parseStoredAgentOverrides,
+} from '../../shared/agents/profile.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { toggledOff } from '../../shared/settings/toggles.js'
@@ -40,23 +47,56 @@ const catalog = createMarkdownCatalog({
     prompt: '',
     profile: emptyAgentProfile(),
   }),
+  workspaceMissingError: 'agents.workspaceMissing',
   disabled: (row) =>
     row.source === 'builtin' && toggledOff(currentSettings()[settingsKeys.agents.toggles], row.id),
 })
 
+/** Applies the settings overrides that stand in for a built-in agent's read-only file. */
+const withOverrides = (rows: AgentRow[]): AgentRow[] => {
+  const stored = parseStoredAgentOverrides(currentSettings()[settingsKeys.agents.overrides])
+  const overrides: Record<string, AgentOverride> = Object.fromEntries(
+    Object.entries(stored).map(([id, entry]) => [id, decodeAgentOverride(entry)]),
+  )
+
+  return rows.map((row) => {
+    const override = row.source === 'builtin' ? overrides[row.id] : undefined
+
+    if (!override) {
+      return row
+    }
+
+    return {
+      ...applyAgentOverride(row, override),
+      overridden: {
+        description: row.description,
+        model: row.model,
+        effort: row.effort,
+        prompt: row.prompt,
+        profile: row.profile,
+      },
+    }
+  })
+}
+
 /** All active (non-error, non-shadowed) agents visible to the given roots. */
-export const agentsForRoots = (roots: readonly NamedRoot[]): Promise<AgentRow[]> =>
-  catalog.activeForRoots(roots)
+export const agentsForRoots = async (roots: readonly NamedRoot[]): Promise<AgentRow[]> =>
+  withOverrides(await catalog.activeForRoots(roots))
 
 /** The agent a conversation names, resolved against the folders that conversation runs in. */
-export const agentFor = (
+export const agentFor = async (
   roots: readonly NamedRoot[],
   id: string | null | undefined,
-): Promise<AgentRow | null> => catalog.findForRoots(roots, id)
+): Promise<AgentRow | null> => {
+  const row = await catalog.findForRoots(roots, id)
+
+  return row ? (withOverrides([row])[0] ?? null) : null
+}
 
 const announce = () => broadcastToWindows(ipcChannels.agents.changed, null)
 
-export const listAgents = (workspaces: unknown) => catalog.list(workspaces)
+export const listAgents = async (workspaces: unknown) =>
+  withOverrides(await catalog.list(workspaces))
 
 export const saveAgent = async (path: unknown, agent: unknown) => {
   const row = await catalog.save(path, agent)

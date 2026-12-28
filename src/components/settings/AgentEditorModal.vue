@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import type { Agent, AgentRow } from '../../../shared/agents/profile.js'
+import type {
+  Agent,
+  AgentDefinition,
+  AgentOverride,
+  AgentProfile,
+  AgentRow,
+} from '../../../shared/agents/profile.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
@@ -21,6 +27,7 @@ import {
   toolPatternMatches,
 } from '../../../shared/tools/tool-catalog.js'
 import { availableModels, chatModelOptions } from '../../composables/chat/catalog.js'
+import { setAgentOverride } from '../../composables/settings/agent-overrides.js'
 import { useTargetWorkspaceScope } from '../../composables/settings/use-workspace-scope.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
 import { errorText } from '../../i18n/errors.js'
@@ -35,7 +42,7 @@ const props = defineProps<{
 }>()
 
 const emits = defineEmits<{
-  saved: [row: AgentRow]
+  saved: []
   deleted: []
 }>()
 
@@ -49,8 +56,13 @@ const draft = shallowRef<Agent | null>(null)
 const saving = shallowRef(false)
 
 const isNew = computed(() => !props.agent)
+const builtin = computed(() => !isNew.value && props.agent?.source === 'builtin')
 const writable = computed(() => props.agent?.writable !== false)
-const deletable = computed(() => props.agent?.source === 'global' && props.agent.writable)
+const editable = computed(() => writable.value || builtin.value)
+const deletable = computed(
+  () => props.agent?.source !== 'builtin' && props.agent?.writable === true,
+)
+const builtinBase = shallowRef<AgentDefinition | null>(null)
 const {
   scope,
   workspaceId,
@@ -64,17 +76,17 @@ const {
 const tools = shallowRef<ToolInfo[]>([])
 const skills = shallowRef<SkillRow[]>([])
 
-const title = computed(() => {
-  if (isNew.value) {
-    return t('settings.agents.addTitle')
+const saveLabel = computed(() => {
+  if (builtin.value) {
+    return t('settings.agents.saveOverride')
   }
 
-  if (writable.value) {
-    return t('settings.agents.editTitle')
-  }
-
-  return t('settings.agents.viewTitle')
+  return isNew.value ? t('settings.agents.create') : t('settings.agents.save')
 })
+
+const title = computed(() =>
+  isNew.value ? t('settings.agents.addTitle') : t('settings.agents.editTitle'),
+)
 
 const targetRootCount = computed(() => targetWorkspace.value?.roots.length ?? 0)
 
@@ -88,7 +100,74 @@ const blank = (): Agent => ({
   profile: emptyAgentProfile(),
 })
 
-const prepare = async () => {
+const definitionOf = (source: AgentDefinition): AgentDefinition => ({
+  description: source.description,
+  model: source.model,
+  effort: source.effort,
+  prompt: source.prompt,
+  profile: {
+    ...emptyAgentProfile(),
+    ...source.profile,
+    tools: { ...source.profile.tools },
+    skillNames: [...source.profile.skillNames],
+  },
+})
+
+let toolsRequest = 0
+let skillsRequest = 0
+let skillsKey = ''
+
+const loadTools = async () => {
+  if (!api) {
+    return
+  }
+
+  const request = (toolsRequest += 1)
+
+  try {
+    const rows = await api.tools.list()
+
+    if (request === toolsRequest) {
+      tools.value = rows
+    }
+  } catch {
+    // The picker stays empty; the fields the file already holds are untouched
+  }
+}
+
+const loadSkills = async (key: string) => {
+  if (!api) {
+    return
+  }
+
+  const request = (skillsRequest += 1)
+
+  try {
+    const rows = await api.skills.list(props.workspaces)
+
+    if (request === skillsRequest) {
+      // A name another folder already claims is one choice, and it is the file that name resolves to
+      skills.value = rows.filter((row) => !row.shadowedBy)
+    }
+  } catch {
+    if (request === skillsRequest && skillsKey === key) {
+      skillsKey = ''
+    }
+  }
+}
+
+const ensureSkills = () => {
+  const key = JSON.stringify(props.workspaces.map((entry) => [entry.id, entry.roots]))
+
+  if (skillsKey === key) {
+    return
+  }
+
+  skillsKey = key
+  void loadSkills(key)
+}
+
+const prepare = () => {
   const agent = props.agent
   const preset = props.preset
   // A local deep copy, not an IPC unwrap: the draft must not share references with props.
@@ -111,23 +190,15 @@ const prepare = async () => {
       }
     : blank()
 
+  const baseSource = source?.source === 'builtin' ? (source.overridden ?? source) : null
+
+  builtinBase.value = baseSource ? definitionOf(baseSource) : null
   initScope(Boolean(agent), preset?.workspace?.id)
 
-  if (!api) {
-    return
-  }
+  void loadTools()
 
-  try {
-    const [toolRows, skillRows] = await Promise.all([
-      api.tools.list(),
-      api.skills.list(props.workspaces),
-    ])
-
-    tools.value = toolRows
-    // A name another folder already claims is one choice, and it is the file that name resolves to
-    skills.value = skillRows.filter((row) => !row.shadowedBy)
-  } catch {
-    // The pickers stay empty; the fields the file already holds are untouched
+  if (draft.value?.profile.skillScope === 'isolated') {
+    ensureSkills()
   }
 }
 
@@ -135,7 +206,7 @@ watch(
   open,
   (value) => {
     if (value) {
-      void prepare()
+      prepare()
     }
   },
   { immediate: true },
@@ -146,7 +217,7 @@ watch(
   () => [props.agent, props.preset] as const,
   () => {
     if (open.value) {
-      void prepare()
+      prepare()
     }
   },
 )
@@ -171,6 +242,109 @@ const setText = (field: 'name' | 'description' | 'prompt', value: unknown) => {
   }
 }
 
+const sameStringList = (left: string[], right: string[]) => {
+  if (left.length !== right.length) {
+    return false
+  }
+
+  const a = [...left].sort()
+  const b = [...right].sort()
+
+  return a.every((entry, index) => entry === b[index])
+}
+
+const sameToolModes = (left: AgentProfile['tools'], right: AgentProfile['tools']) => {
+  const keys = Object.keys(left)
+
+  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key])
+}
+
+/** Only fields that differ from the built-in definition are stored, so the rest follow app updates. */
+const buildOverride = (current: Agent, base: AgentDefinition): AgentOverride => {
+  const override: AgentOverride = {}
+
+  if (current.description !== base.description) {
+    override.description = current.description
+  }
+
+  if (modelValueOf(current.model) !== modelValueOf(base.model)) {
+    override.model = current.model
+  }
+
+  if ((current.effort ?? '') !== (base.effort ?? '')) {
+    override.effort = current.effort
+  }
+
+  if (current.prompt !== base.prompt) {
+    override.prompt = current.prompt
+  }
+
+  const profile: Partial<AgentProfile> = {}
+
+  if (!sameToolModes(current.profile.tools, base.profile.tools)) {
+    profile.tools = { ...current.profile.tools }
+  }
+
+  if (current.profile.skillScope !== base.profile.skillScope) {
+    profile.skillScope = current.profile.skillScope
+  }
+
+  if (!sameStringList(current.profile.skillNames, base.profile.skillNames)) {
+    profile.skillNames = [...current.profile.skillNames]
+  }
+
+  if (current.profile.instructionScope !== base.profile.instructionScope) {
+    profile.instructionScope = current.profile.instructionScope
+  }
+
+  if (Object.keys(profile).length) {
+    override.profile = profile
+  }
+
+  return override
+}
+
+/** Whether the draft differs from what the built-in row currently resolves to. */
+const overridePending = computed(() => {
+  const agent = props.agent
+  const current = draft.value
+
+  if (!agent || agent.source !== 'builtin' || !current) {
+    return false
+  }
+
+  return Object.keys(buildOverride(current, definitionOf(agent))).length > 0
+})
+
+const canResetOverride = computed(() => {
+  const base = builtinBase.value
+  const current = draft.value
+
+  return Boolean(
+    builtin.value && base && current && Object.keys(buildOverride(current, base)).length > 0,
+  )
+})
+
+const resetOverride = () => {
+  const base = builtinBase.value
+  const current = draft.value
+
+  if (!base || !current) {
+    return
+  }
+
+  draft.value = {
+    ...current,
+    ...base,
+    profile: {
+      ...emptyAgentProfile(),
+      ...base.profile,
+      tools: { ...base.profile.tools },
+      skillNames: [...base.profile.skillNames],
+    },
+  }
+}
+
 const commit = async () => {
   const current = draft.value
 
@@ -181,13 +355,28 @@ const commit = async () => {
   saving.value = true
 
   try {
-    const agent = { ...current, name: current.name.trim() || t('settings.agents.defaultName') }
-    const target = scope.value === 'workspace' ? targetWorkspace.value : null
-    const row = props.agent
-      ? await api.agents.save(props.agent.path, agent)
-      : await api.agents.create(agent, target)
+    const agent = props.agent
 
-    emits('saved', row)
+    if (agent && agent.source === 'builtin') {
+      const base = builtinBase.value ?? definitionOf(agent.overridden ?? agent)
+      const override = buildOverride(current, base)
+
+      await setAgentOverride(agent.id, Object.keys(override).length ? override : null)
+      emits('saved')
+      open.value = false
+      return
+    }
+
+    const payload = { ...current, name: current.name.trim() || t('settings.agents.defaultName') }
+    const target = scope.value === 'workspace' ? targetWorkspace.value : null
+
+    if (agent) {
+      await api.agents.save(agent.path, payload)
+    } else {
+      await api.agents.create(payload, target)
+    }
+
+    emits('saved')
     open.value = false
   } catch (cause) {
     showMessage(errorText(cause), { variant: 'error' })
@@ -440,7 +629,13 @@ const setSkills = (value: unknown) => {
 }
 
 const setSkillScope = (value: unknown) => {
-  updateProfile({ skillScope: value === 'isolated' ? 'isolated' : 'inherit' })
+  const scope = value === 'isolated' ? 'isolated' : 'inherit'
+
+  updateProfile({ skillScope: scope })
+
+  if (scope === 'isolated') {
+    ensureSkills()
+  }
 }
 
 const setInstructionScope = (value: unknown) => {
@@ -458,7 +653,7 @@ const setInstructionScope = (value: unknown) => {
     :close-on-outside-click="false"
     :close-on-press-escape="!saving"
   >
-    <PForm v-if="draft" :model="draft" :disabled="!writable" class="space-y-4 -me-1.5">
+    <PForm v-if="draft" :model="draft" class="space-y-4 -me-1.5">
       <div v-if="isNew" class="grid gap-2 sm:grid-cols-2">
         <PFormItem :label="t('settings.agents.target.label')" label-class="text-xs font-medium">
           <PSelect v-model="scope" class="w-full" :options="scopeOptions" />
@@ -497,6 +692,7 @@ const setInstructionScope = (value: unknown) => {
           <PInput
             :model-value="draft.name"
             :max-length="120"
+            :disabled="!writable"
             :placeholder="t('settings.agents.name.placeholder')"
             @update:model-value="setText('name', $event)"
           />
@@ -514,9 +710,11 @@ const setInstructionScope = (value: unknown) => {
           </template>
 
           <PSelect
+            filterable
             class="w-full"
             :model-value="draftModelValue"
             :options="modelOptions"
+            :disabled="!editable"
             @update:model-value="setModel"
           />
         </PFormItem>
@@ -537,6 +735,7 @@ const setInstructionScope = (value: unknown) => {
           class="w-full sm:w-1/2"
           :model-value="draftEffortValue"
           :options="effortOptions"
+          :disabled="!editable"
           @update:model-value="setEffort"
         />
       </PFormItem>
@@ -555,6 +754,7 @@ const setInstructionScope = (value: unknown) => {
         <PInput
           :model-value="draft.description"
           :max-length="500"
+          :disabled="!editable"
           :placeholder="t('settings.agents.description.placeholder')"
           @update:model-value="setText('description', $event)"
         />
@@ -575,8 +775,8 @@ const setInstructionScope = (value: unknown) => {
           :model-value="draft.prompt"
           :rows="8"
           :max-length="20000"
+          :disabled="!editable"
           trim-overflow
-          show-word-limit
           :placeholder="t('settings.agents.prompt.placeholder')"
           @update:model-value="setText('prompt', $event)"
         />
@@ -597,6 +797,7 @@ const setInstructionScope = (value: unknown) => {
           <PSelect
             :model-value="draft.profile.instructionScope"
             :options="instructionScopeOptions"
+            :disabled="!editable"
             @update:model-value="setInstructionScope"
           />
         </PFormItem>
@@ -615,16 +816,18 @@ const setInstructionScope = (value: unknown) => {
           <PSelect
             :model-value="draft.profile.skillScope"
             :options="skillScopeOptions"
+            :disabled="!editable"
             @update:model-value="setSkillScope"
           />
         </PFormItem>
       </div>
 
-      <PFormItem v-if="draft.profile.skillScope === 'isolated'">
+      <PFormItem v-if="draft.profile.skillScope === 'isolated'" class="-mbs-1">
         <PSelect
           multiple
           filterable
           class="w-full"
+          :disabled="!editable"
           :placeholder="t('settings.agents.skills.pick')"
           :options="skillOptions"
           :model-value="draft.profile.skillNames"
@@ -646,15 +849,15 @@ const setInstructionScope = (value: unknown) => {
 
             <PButton
               variant="ghost"
-              :disabled="!writable"
+              :disabled="!editable"
               class="ms-auto"
               @click="setAllTools('inherit')"
             >
-              {{ t('settings.agents.tools.selectAll') }}
+              {{ t('settings.agents.tools.enableAll') }}
             </PButton>
 
-            <PButton variant="ghost" :disabled="!writable" @click="setAllTools('off')">
-              {{ t('settings.agents.tools.clear') }}
+            <PButton variant="ghost" :disabled="!editable" @click="setAllTools('off')">
+              {{ t('settings.agents.tools.disableAll') }}
             </PButton>
           </div>
 
@@ -676,7 +879,7 @@ const setInstructionScope = (value: unknown) => {
                   class="w-40"
                   :model-value="shownModeOf(tool)"
                   :options="modeOptionsFor(tool)"
-                  :disabled="isReadOnly(tool)"
+                  :disabled="isReadOnly(tool) || !editable"
                   @update:model-value="setTool(tool.name, $event)"
                 />
               </SettingRow>
@@ -690,13 +893,14 @@ const setInstructionScope = (value: unknown) => {
                 class="w-40"
                 :model-value="toolModeOf('mcp__*')"
                 :options="modeOptions"
+                :disabled="!editable"
                 @update:model-value="setTool('mcp__*', $event)"
               />
 
               <PButton
                 v-if="exactMcpOverrides.length"
                 variant="ghost"
-                :disabled="!writable"
+                :disabled="!editable"
                 @click="clearMcpOverrides"
               >
                 {{ t('settings.agents.tools.clearMcpOverrides') }}
@@ -726,26 +930,35 @@ const setInstructionScope = (value: unknown) => {
       <PButton
         v-if="deletable"
         variant="ghost"
-        class="me-auto text-red-900"
+        class="text-red-900"
         :title="t('settings.agents.removeHint')"
         :disabled="saving"
         @click="remove"
       >
         {{ t('settings.agents.remove') }}
       </PButton>
-
-      <PButton :disabled="saving" @click="open = false">
-        {{ writable ? t('settings.agents.cancel') : t('settings.agents.close') }}
+      
+      <PButton class="me-auto" :disabled="saving" @click="open = false">
+        {{ editable ? t('settings.agents.cancel') : t('settings.agents.close') }}
+      </PButton>
+      
+      <PButton
+        v-if="canResetOverride"
+        variant="ghost"
+        :disabled="saving"
+        @click="resetOverride"
+      >
+        {{ t('settings.agents.resetOverride') }}
       </PButton>
 
       <PButton
-        v-if="writable"
+        v-if="editable"
         variant="primary"
         :loading="saving"
-        :disabled="workspaceMissing"
+        :disabled="workspaceMissing || (builtin && !overridePending)"
         @click="commit"
       >
-        {{ isNew ? t('settings.agents.create') : t('settings.agents.save') }}
+        {{ saveLabel }}
       </PButton>
     </template>
   </PModal>

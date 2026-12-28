@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { narrowToolMode, parseAgentTools } from './profile.js'
+import {
+  decodeAgentOverride,
+  narrowToolMode,
+  parseAgentTools,
+  parseStoredAgentOverrides,
+  storedAgentOverride,
+} from './profile.js'
 
 describe('parseAgentTools', () => {
   it('reads a list as the agent whole set', () => {
@@ -46,5 +52,83 @@ describe('narrowToolMode', () => {
 
   it('lets the agent pick how an enabled tool reaches the model', () => {
     expect(narrowToolMode('lazy', 'always')).toBe('always')
+  })
+})
+
+describe('agent overrides', () => {
+  it('round-trips every overridable field through its stored form', () => {
+    const override = {
+      description: 'Edited',
+      model: { providerId: 'provider-a', modelId: 'model/x' },
+      effort: 'high' as const,
+      prompt: 'Do it.',
+      profile: {
+        tools: { read: 'lazy' as const },
+        skillScope: 'isolated' as const,
+        skillNames: ['git'],
+        instructionScope: 'isolated' as const,
+      },
+    }
+    const stored = storedAgentOverride(override)
+
+    expect(stored).toEqual({
+      description: 'Edited',
+      model: 'provider-a/model/x',
+      effort: 'high',
+      prompt: 'Do it.',
+      profile: {
+        tools: { read: 'lazy' },
+        skillScope: 'isolated',
+        skillNames: ['git'],
+        instructionScope: 'isolated',
+      },
+    })
+    expect(decodeAgentOverride(stored)).toEqual(override)
+  })
+
+  it('keeps empty values as explicitly unset', () => {
+    expect(storedAgentOverride({ model: null, effort: null })).toEqual({ model: '', effort: '' })
+    expect(decodeAgentOverride({ model: '', effort: '' })).toEqual({ model: null, effort: null })
+  })
+
+  it('drops unreadable fields and entries, keeping the readable ones', () => {
+    expect(
+      parseStoredAgentOverrides({
+        good: {
+          model: 'provider-a/model-x',
+          effort: '',
+          description: 'Edited',
+          profile: {
+            tools: ['read', 'bash'],
+            skillNames: ['a', 'b'],
+            skillScope: 'isolated',
+            instructionScope: 'nope',
+          },
+        },
+        partial: {
+          description: 'Kept',
+          model: 'no-slash',
+          effort: 'enormous',
+          prompt: 42,
+          profile: { instructionScope: 'nope' },
+        },
+        empty: { model: 'no-slash' },
+        'bad id': { description: 'x' },
+        notRecord: 'x',
+      }),
+    ).toEqual({
+      good: {
+        model: 'provider-a/model-x',
+        effort: '',
+        description: 'Edited',
+        profile: {
+          tools: { read: 'inherit', bash: 'inherit' },
+          skillNames: ['a', 'b'],
+          skillScope: 'isolated',
+        },
+      },
+      partial: { description: 'Kept' },
+    })
+    expect(parseStoredAgentOverrides(null)).toEqual({})
   })
 })

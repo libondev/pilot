@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { AgentRow } from '../../../shared/agents/profile.js'
 import { computed, defineAsyncComponent, shallowRef } from 'vue'
-import ITablerEye from '~icons/tabler/eye'
 import ITablerFolderOpen from '~icons/tabler/folder-open'
 import ITablerGitFork from '~icons/tabler/git-fork'
 import ITablerPencil from '~icons/tabler/pencil'
@@ -75,7 +74,9 @@ const openFile = (path: string) => {
 
 // A builtin lives in the app bundle and a workspace agent belongs to the repository, so only the
 // user's own file is the window's to remove
-const canRemove = (row: AgentRow) => row.source === 'global' && row.writable
+const canRemove = (row: AgentRow) => row.source !== 'builtin' && row.writable
+
+const canReveal = (row: AgentRow) => row.source !== 'builtin' && row.canReveal !== false
 
 const removing = shallowRef<AgentRow | null>(null)
 
@@ -208,24 +209,15 @@ const groups = computed(() =>
                     icon-only
                     size="xs"
                     variant="ghost"
-                    :title="
-                      row.source === 'builtin'
-                        ? t('settings.agents.viewTitle')
-                        : t('settings.agents.edit')
-                    "
-                    :aria-label="
-                      row.source === 'builtin'
-                        ? t('settings.agents.viewTitle')
-                        : t('settings.agents.edit')
-                    "
+                    :title="t('settings.agents.edit')"
+                    :aria-label="t('settings.agents.edit')"
                     @click="edit(row)"
                   >
-                    <ITablerEye v-if="row.source === 'builtin'" />
-                    <ITablerPencil v-else />
+                    <ITablerPencil />
                   </PButton>
 
                   <PButton
-                    v-if="row.source !== 'builtin'"
+                    v-if="canReveal(row)"
                     icon-only
                     size="xs"
                     variant="ghost"
