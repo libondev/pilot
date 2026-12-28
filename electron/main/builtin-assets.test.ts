@@ -23,7 +23,6 @@ const agentOf = (id: string): Agent => {
 describe('builtin agents', () => {
   it('ships builtin agents under valid ids', () => {
     expect(agents.map((entry) => entry.id).sort()).toEqual([
-      'codemode',
       'explore',
       'minimal',
       'reviewer',
@@ -35,31 +34,6 @@ describe('builtin agents', () => {
       expect(entry.name.trim()).not.toBe('')
       expect(entry.description.trim()).not.toBe('')
     }
-  })
-
-  it('routes code mode through codemode, leaving the tools it cannot script direct', () => {
-    const tools = agentOf('codemode').profile.tools
-
-    expect(tools.codemode).toBe('always')
-    // A script cannot ask the user, so a lazy listing would hide the only way to ask
-    expect(tools.ask_user).toBe('always')
-    expect(tools.bash).toBe('lazy')
-    expect(tools.edit).toBe('lazy')
-    expect(Object.keys(tools).sort()).toEqual([
-      'ask_user',
-      'bash',
-      'codemode',
-      'delegate',
-      'edit',
-      'find',
-      'grep',
-      'ls',
-      'pilot_config',
-      'subagent',
-      'todo_list',
-      'web_search',
-      'write',
-    ])
   })
 
   it('keeps minimal to a one-line system prompt and the shell and file tools', () => {
