@@ -93,11 +93,11 @@ const memberColors: readonly SubagentsColor[] = ['teal', 'purple', 'amber', 'pin
 const kindStyle: Record<SubagentActivityKind, { color?: SubagentsColor; badge: TagVariant }> = {
   turn: { badge: 'blue-subtle' },
   task: { badge: 'teal-subtle' },
-  dispatch: { color: 'blue', badge: 'blue-subtle' },
-  update: { color: 'teal', badge: 'teal-subtle' },
-  result: { color: 'green', badge: 'green-subtle' },
+  dispatch: { badge: 'blue-subtle' },
+  update: { badge: 'teal-subtle' },
+  result: { badge: 'green-subtle' },
   error: { color: 'red', badge: 'red-subtle' },
-  note: { color: 'gray', badge: 'gray-subtle' },
+  note: { badge: 'gray-subtle' },
 }
 
 const agents = computed<SubagentsAgent[]>(() => {
@@ -165,16 +165,14 @@ const tasks = computed<SubagentsTask[]>(() => {
   const origin = Date.parse(list[0]!.startedAt)
   const now = Date.now()
 
-  return list.map((activity, index) => {
+  return list.map((activity) => {
     const start = Math.max(0, Date.parse(activity.startedAt) - origin)
-    const next = list[index + 1]
+    // A point activity has no end of its own: give it a fixed stub instead of stretching it to the next one.
     const end = activity.endedAt
       ? Math.max(start, Date.parse(activity.endedAt) - origin)
       : activity.open
         ? Math.max(start, now - origin)
-        : next
-          ? Math.max(start, Date.parse(next.startedAt) - origin)
-          : start + tailMs
+        : start + tailMs
     const style = kindStyle[activity.kind]
     const color = activity.status === 'error' ? 'red' : style.color
     const status = taskStatusOf(activity)

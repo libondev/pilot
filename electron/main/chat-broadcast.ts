@@ -13,6 +13,7 @@ import type {
 import {
   listChatContainers,
   listChatSessions,
+  listChildIdsByParent,
   listChildSessions,
   readChatSessionMeta,
 } from '../../shared/chat/chat-store.js'
@@ -79,12 +80,32 @@ export const broadcastChatEvent = (event: ChatEvent) =>
 // lease row does; the store only holds what has landed in the database.
 export const listSummaries = (): ChatSessionSummary[] => {
   const pauses = storedPauseKinds()
+  const childrenByParent = listChildIdsByParent()
 
-  return listChatSessions().map((session) => ({
-    ...session,
-    running: runOf(session.id) !== undefined,
-    waiting: pauseKindOf(session.id) ?? pauses.get(session.id) ?? null,
-  }))
+  return listChatSessions().map((session) => {
+    const childIds = childrenByParent.get(session.id) ?? []
+    const running =
+      runOf(session.id) !== undefined || childIds.some((childId) => runOf(childId) !== undefined)
+    const ownWaiting = pauseKindOf(session.id) ?? pauses.get(session.id)
+    let waiting = ownWaiting ?? null
+
+    if (!waiting) {
+      for (const childId of childIds) {
+        const childWaiting = pauseKindOf(childId) ?? pauses.get(childId)
+
+        if (childWaiting) {
+          waiting = childWaiting
+          break
+        }
+      }
+    }
+
+    return {
+      ...session,
+      running,
+      waiting,
+    }
+  })
 }
 
 export const listSubagentSummaries = (parentSessionId: string): ChatSubagentSummary[] => {
@@ -110,6 +131,7 @@ export const emitSubagents = (parentSessionId: string) => {
       parentSessionId,
       subagents: listSubagentSummaries(parentSessionId),
     })
+    broadcastSessions()
   } catch (error) {
     logError('chat', 'failed to list subagents', error)
   }
@@ -220,12 +242,6 @@ const stateWith = (
     revision: revisionOf(session.id),
     ...runStateOf(session.id),
   }
-}
-
-export const stateOf = (session: ChatSession): ChatSessionState => {
-  const page = pageOfMessages(session.messages)
-
-  return stateWith(session, page.messages.map(wireMessageOf), historyOf(session, page.hasEarlier))
 }
 
 /** The store already split the window and wired image refs; no message is parsed twice here. */
