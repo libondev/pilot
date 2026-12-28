@@ -31,7 +31,7 @@
     "sendNowConfirm": "Sends this message next, once the current step finishes, without stopping it.",
     "thinking": "Thinking…",
     "thought": "Thought",
-    "skillCall": "Skill: {name}",
+    "skillCall": "Use skill: {name}",
     "sessionCall": "Read chat: {title}",
     "thoughtRedacted": "Thought redacted",
     "waiting": "Waiting for the model…",
@@ -244,10 +244,6 @@
       "retry": "Resume the task an interruption or failure cut short, with the same scope"
     },
     "builtinAgents": {
-      "codemode": {
-        "name": "Code mode",
-        "description": "Multi-step tool work as one JavaScript program, with the tools called from code."
-      },
       "minimal": {
         "name": "Minimal",
         "description": "A one-line instruction with the shell and file tools; no inherited persona or skills."
@@ -514,6 +510,9 @@
     "agents": {
       "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the agent."
     },
+    "squads": {
+      "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the squad."
+    },
     "chat": {
       "busy": "This chat is still running. Stop it before trying again.",
       "compactionFailed": "The history could not be compacted. Nothing was changed.",
@@ -533,7 +532,8 @@
       "notFound": "This chat does not exist.",
       "providerDisabled": "The provider {provider} is turned off. Turn it on in settings to use its models.",
       "regenerateMissingReply": "The last message is not a reply, so there is nothing to regenerate.",
-      "continueMissingReply": "The last message is not a finished reply, so there is nothing to continue.",
+      "regenerateIncomplete": "The last reply did not finish normally, so it cannot be regenerated. Continue it instead.",
+      "continueMissingReply": "The last message is not a stopped, interrupted or failed reply, so there is nothing to continue.",
       "importInvalid": "That file is not a Pilot conversation.",
       "importTooLarge": "That file is too large to import.",
       "rollbackChanged": "Files changed since the preview. Review the changes and try again.",
@@ -913,8 +913,7 @@
         "saving": "Saving…",
         "saved": "Saved",
         "namePlaceholder": "plan.md",
-        "contentPlaceholder": "Shared document visible to the main conversation and every delegated agent…",
-        "empty": "No shared docs yet. Create one here or let a delegated agent write to it."
+        "contentPlaceholder": "Shared document visible to the main conversation and every delegated agent…"
       }
     }
   },
@@ -1002,7 +1001,6 @@
       },
       "edit": "Edit agent",
       "editTitle": "Edit agent",
-      "viewTitle": "View agent",
       "invalid": "Invalid file",
       "model": {
         "hint": "A model this computer cannot reach is left alone.",
@@ -1032,7 +1030,9 @@
       "removeDescription": "“{name}”'s agent file goes to the system trash. Conversations already started keep the instructions and tools they froze.",
       "removeHint": "Moves this agent's file to the system trash. Conversations already started keep the instructions and tools they froze.",
       "removeTitle": "Move to trash?",
+      "resetOverride": "Restore built-in default",
       "save": "Save file",
+      "saveOverride": "Save settings",
       "search": "Filter agents by name, description or instructions",
       "shadowed": "Shadowed",
       "shadowedBy": "Another agent already uses this id, so this file is not used.",
@@ -1070,13 +1070,13 @@
         "allMcp": "All MCP tools",
         "allMcpAlways": "Always declares every MCP tool in the first request; delayed is usually better.",
         "allMcpHint": "Every MCP tool, including servers added later.",
-        "clear": "Clear",
+        "disableAll": "Disable all",
         "clearMcpOverrides": "Clear overrides",
         "hint": "Only the tools listed here can be called; locked tools stay available. A tool that is off on the Tools page can be turned on for this agent.",
         "label": "Tools",
         "offOverridable": "Off on the Tools page; this agent can turn it on.",
         "search": "Delayed tools also add `tool_search`, which can load only the tools listed here.",
-        "selectAll": "Select all",
+        "enableAll": "Enable all",
         "subagents": "Delegated agents run with their own tools, model, and thinking level; disable `delegate` to keep this agent standalone.",
         "unknown": "Listed in the file but not registered on this computer, so unusable right now: {names}"
       },
@@ -1114,7 +1114,8 @@
         "label": "Leader",
         "hint": "Runs the squad's root session; members wake it with {'@'}leader. Default uses the default assistant with your global tools and instructions.",
         "default": "Default coordinator",
-        "others": "Other agents"
+        "others": "Other agents",
+        "delegateDisabled": "{name} disables delegation in its own tool rules, so it cannot dispatch tasks to squad members."
       },
       "members": {
         "label": "Members",
@@ -1126,14 +1127,9 @@
         "rolePlaceholder": "Leave blank to use this agent's default description",
         "remove": "Remove member"
       },
-      "wakeups": {
-        "label": "Member wakeups",
-        "summaryOff": "Off",
-        "summaryOn": "Up to {count} per turn"
-      },
       "peerCommunication": {
         "label": "Peer {'@'}mention wakeups",
-        "hint": "Allows squad members to wake each other or {'@'}leader directly via shared_board. When off, only you and the leader wake members."
+        "hint": "When off, only member-to-member {'@'}mention wakeups are disabled; members can still {'@'}leader, and you or the leader can wake members."
       },
       "maxWakeups": {
         "label": "Max wakeups per turn",
@@ -1143,6 +1139,9 @@
         "label": "Coordination instructions",
         "hint": "Shared by the leader and every delegated member of this squad.",
         "placeholder": "For example: write shared interfaces to shared docs (shared_note) before parallel edits."
+      },
+      "target": {
+        "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the squad."
       }
     },
     "fonts": {
@@ -1487,7 +1486,7 @@
       },
       "advisorModel": {
         "label": "Advisor model",
-        "hint": "The model the advisor consults; empty uses the chat's. Every call resends the turns it reads."
+        "hint": "The model the advisor consults; empty uses the chat's."
       },
       "advisorEffort": {
         "label": "Advisor thinking",
@@ -1502,10 +1501,6 @@
         "label": "Decision model",
         "hint": "The model decision uses. Automatic picks the first decision model in Model providers; mark a model there to make one available.",
         "auto": "Automatic"
-      },
-      "advisorTurns": {
-        "label": "Advisor context turns",
-        "hint": "Turns the advisor reads (one turn = a user message and its reply). 0 sends the whole conversation; the current turn is always included."
       },
       "bulk": {
         "always": "All always",
@@ -1726,7 +1721,7 @@
       "label": "Use shared board"
     },
     "advisor": {
-      "description": "Consult a stronger model at a decision point; it reads the recent turns of the conversation and answers with guidance only.",
+      "description": "Consult a stronger model at a decision point; it answers only the question you send, with guidance and no tools.",
       "label": "Consult advisor"
     },
     "generate_image": {

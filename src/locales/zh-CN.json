@@ -31,7 +31,7 @@
     "sendNowConfirm": "等当前步骤结束后优先发送这段内容，不会中止正在进行的步骤",
     "thinking": "思考中",
     "thought": "思考过程",
-    "skillCall": "技能：{name}",
+    "skillCall": "使用技能：{name}",
     "sessionCall": "读取会话：{title}",
     "thoughtRedacted": "思考过程已隐藏",
     "waiting": "等待模型响应…",
@@ -244,10 +244,6 @@
       "retry": "任务被中断或失败后原地续跑：只补没跑完的部分，不扩大范围"
     },
     "builtinAgents": {
-      "codemode": {
-        "name": "代码模式",
-        "description": "把多步工具调用写成一个 JavaScript 程序，由代码调用工具"
-      },
       "minimal": {
         "name": "极简模式",
         "description": "一行指令加上 shell 和文件工具，不继承内置身份和技能"
@@ -514,6 +510,9 @@
     "agents": {
       "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入智能体"
     },
+    "squads": {
+      "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入小队"
+    },
     "chat": {
       "busy": "这个对话仍在运行，请先停止再重试",
       "compactionFailed": "历史压缩失败，未做任何改动",
@@ -533,7 +532,8 @@
       "notFound": "这个对话不存在",
       "providerDisabled": "服务商 {provider} 已停用，请先在设置中启用",
       "regenerateMissingReply": "最后一条不是回复，没有可重新生成的内容",
-      "continueMissingReply": "最后一条不是已完成的回复，无法继续",
+      "regenerateIncomplete": "最后一条回复未正常完成，无法重新生成，请先继续它",
+      "continueMissingReply": "最后一条不是被停止、中断或失败的回复，无法继续",
       "importInvalid": "这个文件不是 Pilot 对话",
       "importTooLarge": "文件过大，无法导入",
       "rollbackChanged": "预览后文件又有改动，请重新核对后再回滚",
@@ -913,8 +913,7 @@
         "saving": "保存中…",
         "saved": "已保存",
         "namePlaceholder": "plan.md",
-        "contentPlaceholder": "主控与所有子智能体共享的公共文档内容…",
-        "empty": "还没有共享文档，可在这里新建或由子智能体写入"
+        "contentPlaceholder": "主控与所有子智能体共享的公共文档内容…"
       }
     }
   },
@@ -1002,7 +1001,6 @@
       },
       "edit": "编辑智能体",
       "editTitle": "编辑智能体",
-      "viewTitle": "查看智能体",
       "invalid": "文件无效",
       "model": {
         "hint": "本机没有的模型会被忽略",
@@ -1032,7 +1030,9 @@
       "removeDescription": "「{name}」的智能体文件会被移到系统回收站；已开始的对话仍使用开始时冻结的指令和工具",
       "removeHint": "把这个智能体的文件移到系统回收站。已开始的对话仍使用开始时冻结的指令和工具",
       "removeTitle": "移到回收站？",
+      "resetOverride": "恢复内置默认",
       "save": "保存文件",
+      "saveOverride": "保存设置",
       "search": "按名称、说明或指令筛选智能体",
       "shadowed": "被覆盖",
       "shadowedBy": "同一个 id 已被其他智能体使用，这个文件不生效",
@@ -1070,13 +1070,13 @@
         "allMcp": "所有 MCP 工具",
         "allMcpAlways": "总是会把所有 MCP 工具声明在首个请求里，通常用延迟更合适",
         "allMcpHint": "包括以后添加的 server",
-        "clear": "清空",
+        "disableAll": "全部禁用",
         "clearMcpOverrides": "清除覆盖",
         "hint": "只有这里列出的工具可以调用；锁定工具始终可用。在“工具”页关闭的工具，可以在这里为智能体重新启用",
         "label": "工具",
         "offOverridable": "已在“工具”页关闭，这个智能体可以重新启用",
         "search": "改为延迟的工具会自动带上 `tool_search`，它只能加载这里列出的工具",
-        "selectAll": "全选",
+        "enableAll": "全部启用",
         "subagents": "被委派的智能体使用各自配置的模型、思考强度和工具集；禁用 `delegate` 可保持此智能体单兵运行",
         "unknown": "文件里列了、但这台电脑当前没有注册，因此暂时不可用：{names}"
       },
@@ -1114,7 +1114,8 @@
         "label": "主控",
         "hint": "小队根会话由它运行；成员可用 {'@'}leader 唤醒它。选默认时使用默认助手与全局工具与指令",
         "default": "默认主控",
-        "others": "其他智能体"
+        "others": "其他智能体",
+        "delegateDisabled": "「{name}」在自身工具配置中禁用了委派工具，作为主控时将无法向小队成员分派任务"
       },
       "members": {
         "label": "成员",
@@ -1126,14 +1127,9 @@
         "rolePlaceholder": "留空则沿用该智能体的默认说明",
         "remove": "移除成员"
       },
-      "wakeups": {
-        "label": "成员唤醒",
-        "summaryOff": "已关闭",
-        "summaryOn": "每轮最多 {count} 次"
-      },
       "peerCommunication": {
         "label": "成员 {'@'}mention 互唤醒",
-        "hint": "允许成员在动态板上直接 {'@'}其他成员或 {'@'}leader 触发唤醒；关闭后仅你和主控可以唤醒成员"
+        "hint": "关闭后仅禁用成员间的 {'@'}mention 互唤醒；成员仍可 {'@'}leader，你和主控仍可唤醒成员"
       },
       "maxWakeups": {
         "label": "每轮最大唤醒次数",
@@ -1143,6 +1139,9 @@
         "label": "协作指令",
         "hint": "同时注入本小队的主控与所有被委派成员",
         "placeholder": "例如：并行修改代码前先在共享文档中写明接口约定"
+      },
+      "target": {
+        "workspaceMissing": "该工作区没有已保存的文件夹，无法写入小队"
       }
     },
     "fonts": {
@@ -1487,7 +1486,7 @@
       },
       "advisorModel": {
         "label": "顾问模型",
-        "hint": "顾问工具咨询的模型；留空则用当前对话的模型。每次调用都会重新发送它读取的那几轮"
+        "hint": "顾问工具咨询的模型；留空则用当前对话的模型"
       },
       "advisorEffort": {
         "label": "顾问思考等级",
@@ -1502,10 +1501,6 @@
         "label": "决策模型",
         "hint": "decision 工具使用的模型。自动模式使用「模型供应商」里的第一个决策模型；在那里标记一个模型即可使用",
         "auto": "自动"
-      },
-      "advisorTurns": {
-        "label": "顾问读取轮数",
-        "hint": "顾问读取最近 N 轮（一轮 = 一条用户消息和它的回复）。0 表示整段对话，当前这一轮始终包含在内"
       },
       "bulk": {
         "always": "全部总是",
@@ -1726,7 +1721,7 @@
       "label": "读写共享动态"
     },
     "advisor": {
-      "description": "在关键决策点咨询更强的模型；它读取最近几轮对话，只返回建议",
+      "description": "在关键决策点咨询更强的模型；它只根据你发去的提问作答，不读对话、不带工具",
       "label": "咨询顾问"
     },
     "generate_image": {
